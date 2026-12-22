@@ -50,7 +50,7 @@ pub(crate) fn still(source: &[u8], job: &SandboxJob) -> Result<Converted, Conver
         ..source_facts(source, job.file_kind, &probed)
     };
     Ok(Converted::builder()
-        .pack(write_pack(pack)?)
+        .pack(write_pack(pack).map_err(failed)?)
         .facts(facts)
         .build())
 }
@@ -97,7 +97,7 @@ pub(crate) fn sprite(source: &[u8], job: &SandboxJob) -> Result<Converted, Conve
     let mut pack = Pack::default();
     pack.part(SPRITE_PART, encoded.media_type, encoded.bytes);
     Ok(Converted::builder()
-        .pack(write_pack(pack)?)
+        .pack(write_pack(pack).map_err(failed)?)
         .facts(facts)
         .build())
 }
@@ -282,7 +282,7 @@ fn transcode(input: &Path, job: &SandboxJob) -> Result<Vec<u8>, ConvertError> {
     }
     let mut pack = Pack::default();
     pack.part(PLAYABLE_PART, media_type, bytes);
-    write_pack(pack)
+    write_pack(pack).map_err(failed)
 }
 
 fn ffmpeg(

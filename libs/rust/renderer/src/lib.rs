@@ -4,6 +4,8 @@
 pub use cli::run_cli;
 pub use client::*;
 pub use config::*;
+pub use cut::{Cut, CutUnit};
+pub use lines::{Breaks, LINES_MAX_BYTES, Line, LinesText, Mark, PreviewText, Span, lines};
 pub use pack::*;
 pub use renderer::*;
 pub use rendition::*;
@@ -24,12 +26,12 @@ mod client;
 mod config;
 #[cfg(feature = "sidecar")]
 mod convert;
-#[cfg(feature = "sidecar")]
 mod cut;
 #[cfg(feature = "sidecar")]
 mod hidden;
 #[cfg(feature = "sidecar")]
 mod job;
+mod lines;
 #[cfg(feature = "sidecar")]
 mod media;
 #[cfg(feature = "sidecar")]

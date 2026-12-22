@@ -37,7 +37,7 @@ pub(crate) fn listing(source: &[u8], extension: Option<&str>) -> Result<Converte
         serde_json::to_vec(&listing).map_err(failed)?,
     );
     Ok(Converted::builder()
-        .pack(write_pack(pack)?)
+        .pack(write_pack(pack).map_err(failed)?)
         .facts(facts)
         .build())
 }

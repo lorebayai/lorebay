@@ -22,7 +22,7 @@ pub(crate) fn still(source: &[u8]) -> Result<Converted, ConvertError> {
         .pages(page_count(&document)?)
         .build();
     Ok(Converted::builder()
-        .pack(write_pack(pack)?)
+        .pack(write_pack(pack).map_err(failed)?)
         .facts(facts)
         .build())
 }
@@ -65,7 +65,7 @@ fn fitted_pages(
         let Some(pack) = packed_pages(document, long_side, bound, hashes.as_deref_mut())? else {
             continue;
         };
-        let packed = write_pack(pack)?;
+        let packed = write_pack(pack).map_err(failed)?;
         if u64::try_from(packed.len()).map_err(failed)? <= bound {
             return Ok(packed);
         }

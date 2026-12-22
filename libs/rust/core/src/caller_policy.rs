@@ -280,6 +280,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::AddPin
             | WriteOperation::ChangeGoal
             | WriteOperation::ChangeGoalGates
+            | WriteOperation::AddRenditions
             | WriteOperation::ChangeGoalHealth
             | WriteOperation::DropGoal
             | WriteOperation::ReopenGoal

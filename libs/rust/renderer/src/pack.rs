@@ -3,8 +3,6 @@ use serde_json::Error as JsonError;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
-#[cfg(feature = "sidecar")]
-use crate::convert::{ConvertError, failed};
 use crate::wire::{JsonObject, deserialize_objects};
 
 /// A part named by the pack's index, borrowing its bytes from the pack.
@@ -26,6 +24,8 @@ pub enum PackError {
     IndexBounds,
     #[error("a part extends past the pack's payload")]
     PartBounds,
+    #[error("the pack is too large to write")]
+    TooLarge,
 }
 
 /// Reads the pack's parts in index order, checking their ranges before borrowing the bytes.
@@ -47,33 +47,27 @@ pub fn read_pack(input: &[u8]) -> Result<Vec<PackPart<'_>>, PackError> {
         .collect()
 }
 
-#[cfg(feature = "sidecar")]
+/// The parts of a pack to write, in index order.
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct Pack {
+pub struct Pack {
     parts: Vec<(String, &'static str, Vec<u8>)>,
 }
 
-#[cfg(feature = "sidecar")]
 impl Pack {
-    pub(crate) fn part(
-        &mut self,
-        name: impl Into<String>,
-        media_type: &'static str,
-        bytes: Vec<u8>,
-    ) {
+    pub fn part(&mut self, name: impl Into<String>, media_type: &'static str, bytes: Vec<u8>) {
         self.parts.push((name.into(), media_type, bytes));
     }
 
     /// The parts' bytes alone. The finished pack adds its header and index.
+    #[cfg(feature = "sidecar")]
     pub(crate) fn byte_count(&self) -> usize {
         self.parts.iter().map(|(_, _, bytes)| bytes.len()).sum()
     }
 }
 
-#[cfg(feature = "sidecar")]
-pub(crate) fn write_pack(pack: Pack) -> Result<Vec<u8>, ConvertError> {
-    let size_error = || failed("the pack is too large to write");
+pub fn write_pack(pack: Pack) -> Result<Vec<u8>, PackError> {
+    let size_error = || PackError::TooLarge;
     let mut offset = 0_usize;
     let mut entries = Vec::with_capacity(pack.parts.len());
     let mut payloads = Vec::with_capacity(pack.parts.len());
@@ -90,14 +84,16 @@ pub(crate) fn write_pack(pack: Pack) -> Result<Vec<u8>, ConvertError> {
         offset = offset.checked_add(length).ok_or_else(size_error)?;
         payloads.push(bytes);
     }
-    let index = serde_json::to_vec(&Index::builder().parts(entries).build()).map_err(failed)?;
-    let index_length = u32::try_from(index.len()).map_err(failed)?;
+    let index = serde_json::to_vec(&Index::builder().parts(entries).build())?;
+    let index_length = u32::try_from(index.len()).map_err(|_| size_error())?;
     let capacity = (MAGIC.len() + LENGTH_BYTES)
         .checked_add(index.len())
         .and_then(|length| length.checked_add(offset))
         .ok_or_else(size_error)?;
     let mut packed = Vec::new();
-    packed.try_reserve_exact(capacity).map_err(failed)?;
+    packed
+        .try_reserve_exact(capacity)
+        .map_err(|_| size_error())?;
     packed.extend_from_slice(MAGIC);
     packed.extend_from_slice(&index_length.to_be_bytes());
     packed.extend_from_slice(&index);

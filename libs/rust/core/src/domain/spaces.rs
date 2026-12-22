@@ -1642,27 +1642,28 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
     use super::personal_context::PersonalContextAction;
     use WriteOperation::{
         AcceptTask, AddCheckpoint, AddComment, AddExportContents, AddMember, AddPerson, AddPin,
-        AddRequestReminders, AnswerRequest, ApprovePersonRequest, ApprovePersonalContextProposal,
-        ApproveRequest, ArchiveSpace, AskApproval, AskQuestion, BindAgentSession, CancelTask,
-        ChangeKnowledgeEntry, ChangeLapsedClaims, ChangeMember, ChangeNotificationSettings,
-        ChangePerson, ChangePersonGrants, ChangeProfile, ChangeQuietFlags, ChangeSpace,
-        ChangeSpaceHold, ChangeSpaceRoleCap, ChangeTask, ChangeTenant, ClaimTask,
-        CompleteAgentFile, CreateAccount, CreateAgentSignIn, CreateCliSignIn, CreateConfirmLink,
-        CreateExport, CreateKnowledgeEntry, CreateSession, CreateSetupLink, CreateSpace,
-        CreateTask, CreateTenant, DeclineAgent, DeclinePersonalContextProposal, DeclineRequest,
-        DeclineTask, DeleteAccount, DeleteAgentFile, DeleteComment,
-        DeleteExpiredAuthorizationCodes, DeleteExpiredConsentHandOffs,
-        DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns, DeleteKnowledgeEntry,
-        DeletePersonalContext, DeleteReadyExports, DeleteReplacedRefreshTokens, DeleteSession,
-        DeleteSpace, DeleteTask, DeleteTenant, DeleteUnusedClients, DisconnectAgent,
-        DisconnectSignIn, DismissKnowledge, EditComment, EndAbandonedStores, FinishTask, JoinSpace,
-        JoinSpaceAsOwner, LinkFile, MarkInboxRead, MarkSeen, MarkUnusedAgentSignIn, MovePin,
-        NotMeKnowledge, NotMeRequest, OkAgent, PassPersonRequest, ProposePersonalContext,
-        RecordRequestPickup, RecordSpaceContextDelivery, RefuseAgentFile, RegisterAgentFile,
-        RejectPersonRequest, RemoveAgent, RemoveComment, RemoveMember, RemovePerson, RemovePin,
-        RestoreSpace, ReturnTask, ReviewTask, RevisePersonRequest, RevokeExports,
-        RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal, SetPersonalContext,
-        StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest, WithdrawRequest,
+        AddRenditions, AddRequestReminders, AnswerRequest, ApprovePersonRequest,
+        ApprovePersonalContextProposal, ApproveRequest, ArchiveSpace, AskApproval, AskQuestion,
+        BindAgentSession, CancelTask, ChangeKnowledgeEntry, ChangeLapsedClaims, ChangeMember,
+        ChangeNotificationSettings, ChangePerson, ChangePersonGrants, ChangeProfile,
+        ChangeQuietFlags, ChangeSpace, ChangeSpaceHold, ChangeSpaceRoleCap, ChangeTask,
+        ChangeTenant, ClaimTask, CompleteAgentFile, CreateAccount, CreateAgentSignIn,
+        CreateCliSignIn, CreateConfirmLink, CreateExport, CreateKnowledgeEntry, CreateSession,
+        CreateSetupLink, CreateSpace, CreateTask, CreateTenant, DeclineAgent,
+        DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
+        DeleteAgentFile, DeleteComment, DeleteExpiredAuthorizationCodes,
+        DeleteExpiredConsentHandOffs, DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns,
+        DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
+        DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask, DeleteTenant,
+        DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, EditComment,
+        EndAbandonedStores, FinishTask, JoinSpace, JoinSpaceAsOwner, LinkFile, MarkInboxRead,
+        MarkSeen, MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest, OkAgent,
+        PassPersonRequest, ProposePersonalContext, RecordRequestPickup, RecordSpaceContextDelivery,
+        RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, RemoveAgent, RemoveComment,
+        RemoveMember, RemovePerson, RemovePin, RestoreSpace, ReturnTask, ReviewTask,
+        RevisePersonRequest, RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
+        SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask,
+        WithdrawPersonRequest, WithdrawRequest,
     };
     match operation {
         WriteOperation::ChangeGoal
@@ -1768,6 +1769,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | DisconnectAgent
         | DisconnectSignIn
         | EndAbandonedStores
+        | AddRenditions
         | AddExportContents
         | DeleteReadyExports
         | RevokeExports

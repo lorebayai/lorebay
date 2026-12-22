@@ -1,13 +1,16 @@
+use std::time::Duration;
+
 use base64::{Engine, prelude::BASE64_STANDARD};
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use crate::agent_files::helpers::{complete, prepare, registration};
 use crate::helpers::{
-    DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, create_password_session_ok,
-    password_session, request,
+    DEVICE_A, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem,
+    create_password_session_ok, observe_postgres_event_log, password_session, request,
 };
 use crate::tasks::helpers::SPACE;
 
@@ -16,9 +19,9 @@ async fn get_file_preview_reads_preparing_for_plain_kinds() {
     let server = Server::configured(|settings| settings["release"]["previews"] = json!(true)).await;
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
+    // No `.txt` or `.log`: dispatch can record their text between these reads.
     for (name, kinds) in [
         ("notes.md", vec!["still", "text"]),
-        ("report.txt", vec!["still", "text"]),
         ("main.rs", vec!["still", "text"]),
         ("data.json", vec!["still", "text"]),
         ("data.csv", vec!["text"]),
@@ -109,7 +112,92 @@ async fn get_file_preview_refuses_other_callers_namespaces_and_versions() {
         .await;
     }
     assert_preview_versions(&server, &browser, id).await;
-    assert_preview_namespaces(&server, &browser, &person, id).await;
+    let path = preview_path(id, "1");
+    assert_preview_namespaces(&server, &browser, &person, &path).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn preview_text_reads_plain_text_lines() {
+    let server = Server::configured(|settings| settings["release"]["previews"] = json!(true)).await;
+    let (_, agent, task) = prepare(&server).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let text = "one\r\ntwo\u{200B}x\nthree\n".as_bytes();
+    let file = store_inline(&server, &agent, &task, "report.txt", text).await;
+    let id = file["id"].as_str().unwrap();
+    let body = text_ready(&server, &browser, id).await;
+    assert_eq!(body["state"], "preparing");
+    assert!(body["reason"].is_null() && body["detail"].is_null());
+    assert_eq!(
+        body["renditions"],
+        json!([
+            {"kind":"still","state":"preparing","reason":null,"parts":0},
+            {"kind":"text","state":"ready","reason":null,"parts":1},
+        ])
+    );
+    let lines = json!({"form":"lines","language":null,"lines":[
+        {"number":1,"spans":[{"text":"one","marks":[]}]},
+        {"number":2,"spans":[{"text":"two","marks":[]},{"text":"\u{200B}","marks":["hidden"]},{"text":"x","marks":[]}]},
+        {"number":3,"spans":[{"text":"three","marks":[]}]},
+    ],"cut":null,"hidden_runs":1});
+    for version in ["1", body["version_id"].as_str().unwrap()] {
+        let response = preview_text(&server, &browser, id, version).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        assert_eq!(response.json::<Value>().await.unwrap(), lines);
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn preview_text_cuts_long_plain_text() {
+    let server = Server::configured(|settings| settings["release"]["previews"] = json!(true)).await;
+    let (_, agent, task) = prepare(&server).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let text = "x\n".repeat(5_001);
+    let file = store_inline(&server, &agent, &task, "long.log", text.as_bytes()).await;
+    let id = file["id"].as_str().unwrap();
+    text_ready(&server, &browser, id).await;
+    let response = preview_text(&server, &browser, id, "1").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["lines"].as_array().unwrap().len(), 5_000);
+    assert_eq!(
+        body["cut"],
+        json!({"shown":5_000,"total":5_001,"unit":"lines"})
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn preview_text_refuses_unready_absent_and_other_callers() {
+    let server = Server::restart_with_users_configured(
+        TempDir::new().unwrap(),
+        &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+        |settings| settings["release"]["previews"] = json!(true),
+    )
+    .await;
+    let (person, agent, task) = prepare(&server).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let markdown = inline(&server, &agent, &task, "notes.md").await;
+    let response = preview_text(&server, &browser, markdown["id"].as_str().unwrap(), "1").await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["code"], "previews.not_ready");
+    assert_eq!(body["state"], "preparing");
+    assert_eq!(body["exit_code"], 1);
+    assert!(body.get("reason").is_none());
+    let image = inline(&server, &agent, &task, "photo.png").await;
+    let response = preview_text(&server, &browser, image["id"].as_str().unwrap(), "1").await;
+    assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+    let file = inline(&server, &agent, &task, "report.txt").await;
+    let id = file["id"].as_str().unwrap();
+    for caller in [&person, &agent] {
+        let response = preview_text(&server, caller, id, "1").await;
+        assert_problem(response, StatusCode::FORBIDDEN, "caller.browser_only").await;
+    }
+    let path = format!("{}/text", preview_path(id, "1"));
+    assert_preview_namespaces(&server, &browser, &person, &path).await;
     server.stop().await;
 }
 
@@ -119,22 +207,61 @@ async fn inline(server: &Server, agent: &Value, task: &Value, name: &str) -> Val
     } else {
         b"ok".as_slice()
     };
+    store_inline(server, agent, task, name, bytes).await
+}
+
+async fn store_inline(
+    server: &Server,
+    agent: &Value,
+    task: &Value,
+    name: &str,
+    bytes: &[u8],
+) -> Value {
     let response = registration(server, agent, SPACE, task["task_id"].as_str().unwrap(), json!({"name":name,"size":bytes.len(),"description":"Preview source","content":BASE64_STANDARD.encode(bytes),"encoding":"base64"})).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     response.json().await.unwrap()
 }
 
 async fn preview(server: &Server, caller: &Value, file: &str, version: &str) -> Response {
+    internal_get(server, caller, &preview_path(file, version)).await
+}
+
+async fn preview_text(server: &Server, caller: &Value, file: &str, version: &str) -> Response {
+    let path = format!("{}/text", preview_path(file, version));
+    internal_get(server, caller, &path).await
+}
+
+fn preview_path(file: &str, version: &str) -> String {
+    format!("/v1/namespaces/team/spaces/{SPACE}/files/{file}/versions/{version}/preview")
+}
+
+async fn internal_get(server: &Server, caller: &Value, path: &str) -> Response {
     server
-        .internal(
-            Method::GET,
-            &format!("/v1/namespaces/team/spaces/{SPACE}/files/{file}/versions/{version}/preview"),
-            "127.0.0.1",
-        )
+        .internal(Method::GET, path, "127.0.0.1")
         .bearer_auth(caller["access_token"].as_str().unwrap())
         .send()
         .await
         .unwrap()
+}
+
+async fn text_ready(server: &Server, browser: &Value, file: &str) -> Value {
+    let _event_log_visibility = observe_postgres_event_log().await;
+    timeout(TEST_TIMEOUT, async {
+        loop {
+            let response = preview(server, browser, file, "1").await;
+            let body: Value = response.json().await.unwrap();
+            let ready = body["renditions"].as_array().unwrap().iter();
+            if ready
+                .filter(|rendition| rendition["kind"] == "text")
+                .any(|rendition| rendition["state"] == "ready")
+            {
+                return body;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap()
 }
 
 async fn large_image(server: &Server, agent: &Value, task: &Value) -> Value {
@@ -196,10 +323,9 @@ async fn assert_preview_versions(server: &Server, browser: &Value, id: &str) {
     }
 }
 
-async fn assert_preview_namespaces(server: &Server, browser: &Value, person: &Value, id: &str) {
-    let path = format!("/v1/namespaces/team/spaces/{SPACE}/files/{id}/versions/1/preview");
+async fn assert_preview_namespaces(server: &Server, browser: &Value, person: &Value, path: &str) {
     assert_problem(
-        request(server, person, Method::GET, &path, Value::Null).await,
+        request(server, person, Method::GET, path, Value::Null).await,
         StatusCode::NOT_FOUND,
         "not_found.generic",
     )
@@ -215,19 +341,14 @@ async fn assert_preview_namespaces(server: &Server, browser: &Value, person: &Va
     assert_eq!(response.status(), StatusCode::CREATED);
     let bob: Value = response.json().await.unwrap();
     assert_problem(
-        preview(server, &bob, id, "1").await,
+        internal_get(server, &bob, path).await,
         StatusCode::NOT_FOUND,
         "not_found.generic",
     )
     .await;
     for caller in [browser, &bob] {
         let path = path.replacen("/namespaces/team/", "/namespaces/bob/", 1);
-        let response = server
-            .internal(Method::GET, &path, "127.0.0.1")
-            .bearer_auth(caller["access_token"].as_str().unwrap())
-            .send()
-            .await
-            .unwrap();
+        let response = internal_get(server, caller, &path).await;
         assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
     }
 }

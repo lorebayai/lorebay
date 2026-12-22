@@ -1,18 +1,18 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 
 /// How much a rendition shows of the whole, where it shows less.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct Cut {
-    pub(crate) shown: u64,
-    pub(crate) total: u64,
-    pub(crate) unit: CutUnit,
+pub struct Cut {
+    pub shown: u64,
+    pub total: u64,
+    pub unit: CutUnit,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum CutUnit {
+pub enum CutUnit {
     Bytes,
     Lines,
     Rows,

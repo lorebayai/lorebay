@@ -1,23 +1,25 @@
-use lorebay_renderer::{Facts, PreviewKind, RenditionKind};
-use lorebay_storage::StorageError;
+use lorebay_renderer::{Facts, PreviewKind, PreviewText, RenditionKind, read_pack};
+use lorebay_storage::{Location, ObjectKind, ScopeChain, StorageError, sealed_len};
 use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use url::{Position, Url};
 use uuid::Uuid;
 
-use super::super::agent_file_stores::{check_scopes, resolve_file_version};
+use super::super::agent_file_stores::{
+    check_scopes, collect_stream, content_bytes, object_location, resolve_file_version, scope_chain,
+};
 use super::super::agent_files::path_file;
 use super::super::key::{ItemRef, KeyKind};
 use super::super::space_access::check_caller_namespace;
 use super::super::stored::stored_id;
-use super::RenditionState;
-use super::kinds::{Planned, PreviewFileKind, plan, rendition_name};
+use super::kinds::{Planned, PreviewFileKind, Reason, plan, rendition_name};
+use super::{RenditionState, TEXT_PART};
 use crate::entity::{render_job, space_agent_file as file, space_agent_file_version as version};
 use crate::repository::{AgentFileVersionRepository, RenderJobRepository};
 use crate::{
-    ActorChannel, AgentFileError, CallTarget, Caller, CallerError, FileAt, LibraryState,
-    TenantError,
+    ActorChannel, AgentFileError, CallTarget, Caller, CallerError, FileAt, FileStreams,
+    LibraryState, OperationHandle, TenantError,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -47,6 +49,12 @@ pub enum PreviewError {
     BrowserOnly(String),
     #[error(transparent)]
     File(#[from] AgentFileError),
+    /// A rendition asked for before it is recorded, with its state and a failed one's reason.
+    #[error("this preview is {state}")]
+    NotReady {
+        state: &'static str,
+        reason: Option<String>,
+    },
 }
 
 impl From<CallerError> for PreviewError {
@@ -78,51 +86,60 @@ pub async fn get_file_preview(
     at: FileAt<'_>,
     version: &str,
 ) -> Result<FilePreview, PreviewError> {
-    if caller.is_agent() || caller.channel != Some(ActorChannel::Web) {
-        return Err(PreviewError::BrowserOnly(browser_only_refusal(state)));
-    }
+    refuse_other_channels(state, caller)?;
     let result = state
         .run_read(
             caller,
             "get_file_preview",
             CallTarget::Space(at.space),
             async |handle| {
-                let tx = handle.transaction();
-                check_caller_namespace(tx, caller, namespace).await?;
-                let parent = path_file(
-                    handle,
-                    caller,
-                    at.space,
-                    ItemRef::parse(KeyKind::File, at.file),
-                )
-                .await?;
-                let name = parent
-                    .file_name
-                    .as_deref()
-                    .ok_or(AgentFileError::NotFound)?;
-                let row = preview_version(tx, &parent, version).await?;
-                check_scopes(tx, &row).await?;
-                let size = row
-                    .size
-                    .and_then(|size| u64::try_from(size).ok())
-                    .ok_or_else(|| anyhow::Error::from(StorageError::Corrupt))?;
+                let found = checked_version(handle, caller, namespace, &at, version).await?;
                 let jobs = RenderJobRepository::builder()
-                    .connection(tx)
+                    .connection(handle.transaction())
                     .build()
-                    .for_version(row.id)
+                    .for_version(found.row.id)
                     .await?;
-                let preview =
-                    file_preview(row.id, name, size, &state.settings().preview_kinds, &jobs)?;
+                let preview = file_preview(
+                    found.row.id,
+                    &found.name,
+                    found.size,
+                    &state.settings().preview_kinds,
+                    &jobs,
+                )?;
                 Ok(preview)
             },
         )
         .await;
-    match result {
-        Err(PreviewError::File(AgentFileError::VersionDeleted { .. })) => {
-            Err(AgentFileError::NotFound.into())
-        }
-        other => other,
-    }
+    hide_deleted(result)
+}
+
+/// Reads a live version's recorded `text` rendition for a browser session in its current namespace.
+pub async fn get_file_preview_text(
+    (state, streams): (&LibraryState, &FileStreams),
+    caller: &Caller,
+    namespace: &str,
+    at: FileAt<'_>,
+    version: &str,
+) -> Result<PreviewText, PreviewError> {
+    refuse_other_channels(state, caller)?;
+    let result = state
+        .run_read(
+            caller,
+            "get_file_preview_text",
+            CallTarget::Space(at.space),
+            async |handle| {
+                let found = checked_version(handle, caller, namespace, &at, version).await?;
+                let jobs = RenderJobRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .for_version(found.row.id)
+                    .await?;
+                recorded_text(&found, &state.settings().preview_kinds, &jobs)
+            },
+        )
+        .await;
+    let recorded = hide_deleted(result)?;
+    read_text(streams, recorded).await
 }
 
 pub(crate) fn browser_only_refusal(state: &LibraryState) -> String {
@@ -131,6 +148,133 @@ pub(crate) fn browser_only_refusal(state: &LibraryState) -> String {
         &url[Position::BeforeHost..Position::AfterPort]
     });
     lorebay_http::browser_only_detail(host)
+}
+
+/// A live version the caller may read, and the name and size that decide its renditions.
+struct Found {
+    row: version::Model,
+    name: String,
+    size: u64,
+}
+
+/// Where a recorded rendition's pack lies and what opens it.
+struct RecordedRendition {
+    location: Location,
+    size: u64,
+    chain: ScopeChain,
+}
+
+fn refuse_other_channels(state: &LibraryState, caller: &Caller) -> Result<(), PreviewError> {
+    if caller.is_agent() || caller.channel != Some(ActorChannel::Web) {
+        return Err(PreviewError::BrowserOnly(browser_only_refusal(state)));
+    }
+    Ok(())
+}
+
+fn hide_deleted<T>(result: Result<T, PreviewError>) -> Result<T, PreviewError> {
+    match result {
+        Err(PreviewError::File(AgentFileError::VersionDeleted { .. })) => {
+            Err(AgentFileError::NotFound.into())
+        }
+        other => other,
+    }
+}
+
+async fn checked_version(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    namespace: &str,
+    at: &FileAt<'_>,
+    version: &str,
+) -> Result<Found, PreviewError> {
+    let tx = handle.transaction();
+    check_caller_namespace(tx, caller, namespace).await?;
+    let parent = path_file(
+        handle,
+        caller,
+        at.space,
+        ItemRef::parse(KeyKind::File, at.file),
+    )
+    .await?;
+    let name = parent.file_name.clone().ok_or(AgentFileError::NotFound)?;
+    let row = preview_version(tx, &parent, version).await?;
+    check_scopes(tx, &row).await?;
+    let size = row
+        .size
+        .and_then(|size| u64::try_from(size).ok())
+        .ok_or_else(|| anyhow::Error::from(StorageError::Corrupt))?;
+    Ok(Found { row, name, size })
+}
+
+fn recorded_text(
+    found: &Found,
+    renderer: &[PreviewKind],
+    jobs: &[render_job::Model],
+) -> Result<RecordedRendition, PreviewError> {
+    let file_kind = match plan(&found.name, found.size, renderer) {
+        Planned::Jobs(kind, kinds) if kinds.contains(&RenditionKind::Text) => kind,
+        _ => return Err(AgentFileError::NotFound.into()),
+    };
+    let rendition = rendition_state(RenditionKind::Text, file_kind, jobs)?;
+    if rendition.state != RenditionState::Recorded.preview_state() {
+        return Err(PreviewError::NotReady {
+            state: rendition.state,
+            reason: rendition.reason,
+        });
+    }
+    let row = jobs
+        .iter()
+        .find(|row| row.rendition_kind == rendition.kind)
+        .ok_or_else(|| anyhow::Error::from(StorageError::Corrupt))?;
+    let location = row
+        .location
+        .as_deref()
+        .map(|location| object_location(location, ObjectKind::Renditions))
+        .transpose()?
+        .flatten();
+    let size = row.rendition_size.and_then(|size| u64::try_from(size).ok());
+    let (Some(location), Some(size)) = (location, size) else {
+        return Err(anyhow::Error::from(StorageError::Corrupt).into());
+    };
+    let chain = scope_chain(&found.row)?;
+    Ok(RecordedRendition {
+        location,
+        size,
+        chain,
+    })
+}
+
+async fn read_text(
+    streams: &FileStreams,
+    recorded: RecordedRendition,
+) -> Result<PreviewText, PreviewError> {
+    // A removal since the read's snapshot takes the key or the object with it.
+    let gone = |error| match error {
+        AgentFileError::Storage(StorageError::ScopeErased(_) | StorageError::NotFound)
+        | AgentFileError::VersionDeleted { .. } => AgentFileError::NotFound,
+        error => error,
+    };
+    let bytes = rendition_bytes(streams, &recorded).await.map_err(gone)?;
+    let corrupt = || anyhow::Error::from(StorageError::Corrupt);
+    let part = read_pack(&bytes)
+        .map_err(|_| corrupt())?
+        .into_iter()
+        .find(|part| part.name == TEXT_PART)
+        .ok_or_else(corrupt)?;
+    Ok(serde_json::from_slice(part.bytes).map_err(|_| corrupt())?)
+}
+
+async fn rendition_bytes(
+    streams: &FileStreams,
+    recorded: &RecordedRendition,
+) -> Result<Vec<u8>, AgentFileError> {
+    if recorded.size > RenditionKind::Text.bound_limit() {
+        return Err(StorageError::Corrupt.into());
+    }
+    let key = streams.keys.for_read(&recorded.chain).await?;
+    let sealed = sealed_len(recorded.size);
+    let bytes = content_bytes(streams, &key, &recorded.location, sealed, None).await?;
+    collect_stream(bytes, usize::try_from(recorded.size).unwrap_or_default()).await
 }
 
 async fn preview_version(
@@ -175,11 +319,18 @@ fn rendition_state(
         }
         None => RenditionState::Pending,
     };
+    let parts = match (state, row) {
+        (RenditionState::Recorded, Some(row)) => row
+            .parts
+            .and_then(|parts| u32::try_from(parts).ok())
+            .ok_or(StorageError::Corrupt)?,
+        _ => 0,
+    };
     Ok(FileRendition {
         kind: rendition_name(kind),
         state: state.preview_state(),
         reason: row.and_then(|row| row.reason.clone()),
-        parts: 0,
+        parts,
     })
 }
 
@@ -217,6 +368,10 @@ fn file_preview(
             {
                 preview.state = "failed";
                 preview.reason.clone_from(&failed.reason);
+                if let Some(code) = &failed.reason {
+                    let reason = Reason::parse(code).ok_or(StorageError::Corrupt)?;
+                    preview.detail = Some(reason.detail(size));
+                }
             } else if preview
                 .renditions
                 .iter()

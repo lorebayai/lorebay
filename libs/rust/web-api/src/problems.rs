@@ -179,6 +179,13 @@ pub(crate) const TASK_PASSAGE_OUT_OF_RANGE: ErrorCode = ErrorCode {
     exit_code: 2,
 };
 
+pub(crate) const PREVIEWS_NOT_READY: ErrorCode = ErrorCode {
+    code: "previews.not_ready",
+    status: 409,
+    title: "Preview not ready",
+    exit_code: 1,
+};
+
 /// A Web API refusal; the server's `apply_problems` layer renders it.
 #[derive(Debug)]
 pub(crate) struct ApiProblem(ProblemResponse, bool);

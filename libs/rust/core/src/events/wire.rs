@@ -145,6 +145,11 @@ pub const FILE_LINKED: EventKind = EventKind {
     name: "file.linked",
     version: 1,
 };
+/// `AddRenditions`: a rendition was recorded or gave up, with its `rendition` and `state`.
+pub const FILE_VERSION_PREVIEW_CHANGED: EventKind = EventKind {
+    name: "file_version.preview_changed",
+    version: 1,
+};
 /// A storage job or caller write ended a store with nothing committed.
 pub const FILE_STORE_ENDED: EventKind = EventKind {
     name: "file.store_ended",
@@ -403,6 +408,7 @@ const CORE_KINDS: &[EventKind] = &[
     FILE_BYTES_FREED,
     FILE_LINKED,
     FILE_STORE_ENDED,
+    FILE_VERSION_PREVIEW_CHANGED,
     FILE_UPLOADED,
     FILE_VERSION_DELETED,
     KNOWLEDGE_APPROVED,
@@ -490,6 +496,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::AddExportContents => "AddExportContents",
         WriteOperation::AddMember => "AddMember",
         WriteOperation::AddPerson => "AddPerson",
+        WriteOperation::AddRenditions => "AddRenditions",
         WriteOperation::AddRequestReminders => "AddRequestReminders",
         WriteOperation::ApprovePersonRequest => "ApprovePersonRequest",
         WriteOperation::ApprovePersonalContextProposal => "ApprovePersonalContextProposal",
@@ -607,6 +614,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::AddComment => Some(COMMENT_ADDED),
         WriteOperation::AddMember => Some(MEMBER_ADDED),
         WriteOperation::AddPerson => Some(PERSON_ADDED),
+        WriteOperation::AddRenditions => Some(FILE_VERSION_PREVIEW_CHANGED),
         WriteOperation::AddRequestReminders => Some(REQUEST_REMINDER_DUE),
         WriteOperation::ApprovePersonRequest => Some(REQUEST_RESOLVED),
         WriteOperation::ApprovePersonalContextProposal => None,
@@ -780,6 +788,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::AddComment
         | WriteOperation::AddMember
         | WriteOperation::AddPerson
+        | WriteOperation::AddRenditions
         | WriteOperation::AddRequestReminders
         | WriteOperation::AnswerRequest
         | WriteOperation::ApprovePersonRequest

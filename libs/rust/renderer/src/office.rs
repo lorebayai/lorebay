@@ -10,10 +10,11 @@ use zip::ZipArchive;
 
 use crate::convert::{ConvertError, Converted, failed};
 use crate::job::SandboxJob;
+use crate::lines::LINES_MAX_BYTES;
 use crate::odf::{self, OdfText, SheetCells, TextSink};
 use crate::pack::{Pack, write_pack};
 use crate::table::table_text;
-use crate::text::{self, lines_text};
+use crate::text::lines_text;
 use crate::tool::{SCRATCH, TOOL_LIMIT, Tool, ToolExit, read_capped, write_source};
 use crate::wire::JSON;
 use crate::{Extract, Facts, FileKind, RenditionKind, pdf, places};
@@ -82,7 +83,7 @@ pub(crate) fn text(source: &[u8], job: &SandboxJob) -> Result<Converted, Convert
     let mut pack = Pack::default();
     pack.part(TEXT_PART, JSON, json);
     Ok(Converted::builder()
-        .pack(write_pack(pack)?)
+        .pack(write_pack(pack).map_err(failed)?)
         .facts(facts)
         .build())
 }
@@ -159,7 +160,7 @@ const SOFFICE_FLAGS: [&str; 7] = [
 ];
 // Past the 1,000,000 bytes the lines form shows, so the line break ending its last shown line is kept too.
 const TEXT_KEEP: usize = 1_100_000;
-const _: () = assert!(TEXT_KEEP > text::MAX_BYTES);
+const _: () = assert!(TEXT_KEEP > LINES_MAX_BYTES);
 const TEXT_PART: &str = "text";
 const THREADS: &str = "2";
 // LibreOffice sizes its thread pool by the host's cores, not by the sandbox's two CPUs and 512 pids.

@@ -20,11 +20,6 @@ pub(crate) fn operation_routes(state: &AppState) -> Router<AppState> {
             "/namespaces/{namespace}/preview-grants/renewals",
             any(unsupported),
         )
-        // TODO(#589): read preview text.
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview/text",
-            any(unsupported),
-        )
         // TODO(#589): read preview listings.
         .route(
             "/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview/listing",

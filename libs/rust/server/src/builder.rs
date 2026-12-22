@@ -25,7 +25,7 @@ use lorebay_core::{
     comment_purge_functions, default_entitlements, export_location_owners, export_purge_functions,
     file_location_owners, file_purge_functions, log_jobs, moment_fact_purge_functions,
     personal_context_purge_function, pin_purge_functions, record_deletion_purge_functions,
-    register_positions, render_job_purge_functions,
+    register_positions, render_job_location_owners, render_job_purge_functions,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::{
@@ -662,7 +662,12 @@ impl ServerBuilder {
                 take(&mut self.purge_functions),
             ]
             .concat(),
-            [file_location_owners(), export_location_owners()].concat(),
+            [
+                file_location_owners(),
+                export_location_owners(),
+                render_job_location_owners(),
+            ]
+            .concat(),
         )
         .and_then(|registry| registry.with_personal_context(personal_context_purge_function()))
         .map_err(purge_failure)?;
