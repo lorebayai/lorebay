@@ -19,7 +19,7 @@ use super::space_hold::HoldEpisodes;
 use super::stored::{require_stored_id, stored_id, stored_time};
 use super::task_leases::{flags, record_flag_change, task_claim, task_episodes};
 use crate::entity::{
-    member, space_agent_approval, space_goal, space_person, space_person_request,
+    member, space, space_agent_approval, space_goal, space_person, space_person_request,
     space_request_hold, space_task,
 };
 use crate::operation::{OperationAccess, object_refs};
@@ -900,12 +900,32 @@ pub async fn remove_agent_for_sponsor_keyed(
     input: RemoveAgentInput,
     keyed: Option<&KeyedWrite>,
 ) -> Result<AgentRemoval, AgentMembershipError> {
+    // Reruns wrap the role refresh, so a refresh never restarts the count of stale attempts.
+    crate::run_retrying_write(
+        || remove_agent_with_refreshed_role(state, caller, space, &input, keyed),
+        |error| {
+            matches!(
+                error,
+                AgentMembershipError::Space(SpaceAccessError::StalePlan)
+            )
+        },
+    )
+    .await
+}
+
+async fn remove_agent_with_refreshed_role(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    input: &RemoveAgentInput,
+    keyed: Option<&KeyedWrite>,
+) -> Result<AgentRemoval, AgentMembershipError> {
     let mut current_caller = caller.clone();
     loop {
-        match try_remove_agent_for_sponsor(state, &current_caller, space, &input, keyed).await {
+        match try_remove_agent_for_sponsor(state, &current_caller, space, input, keyed).await {
             Ok(removal) => return Ok(removal),
             Err(RemoveAgentStep::Repeated) => {
-                return replay_agent_removal(state, &current_caller, space, &input).await;
+                return replay_agent_removal(state, &current_caller, space, input).await;
             }
             Err(RemoveAgentStep::RefreshRole(role)) => current_caller.org_role = role,
             Err(RemoveAgentStep::Failed(error)) => return Err(error),
@@ -1816,26 +1836,11 @@ async fn locked_removal_target(
     if let Some(sponsor) = sponsor {
         return locked_sponsored_removal(write, caller, space, agent, sponsor).await;
     }
-    let discovered = super::space_access::check_space(
-        write.access(),
-        caller,
-        space,
-        super::space_access::READ_ROLES,
-    )
-    .await?;
-    let agent_id = stored_id(agent).ok_or(AgentMembershipError::NotFound)?;
-    let member = lock_agent_space_member(
-        write.transaction(),
-        &caller.tenant_id,
-        discovered.space.id,
-        agent_id,
-    )
-    .await?;
-    let locked_space_id = discovered.space.id.to_string();
+    let (locked, member) = lock_planned_removal(write, caller, space, agent).await?;
     let authorized = super::space_access::check_space(
         write.access(),
         caller,
-        &locked_space_id,
+        &locked.id.to_string(),
         super::space_access::READ_ROLES,
     )
     .await?;
@@ -1849,6 +1854,30 @@ async fn locked_removal_target(
         return Err(AgentMembershipError::from(SpaceAccessError::PermissionRequired).into());
     }
     Ok((authorized.identity(write.transaction()).await?, member))
+}
+
+// Judges nothing about the member, so a stale plan never surfaces as that member's 404 or 403.
+async fn lock_planned_removal(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &str,
+    agent: &str,
+) -> Result<(space::Model, Option<member::Model>), AgentMembershipError> {
+    write
+        .access()
+        .handle()
+        .check_live_tenant(&caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    let (space, _) = tenant_space(write.transaction(), caller, space).await?;
+    let member = match stored_id(agent) {
+        Some(agent) => {
+            lock_agent_space_member(write.transaction(), &caller.tenant_id, space.id, agent).await?
+        }
+        None => None,
+    };
+    write.check_planned_space(space.id)?;
+    Ok((space, member))
 }
 
 async fn lock_agent_space_member(
@@ -1906,28 +1935,13 @@ async fn locked_sponsored_removal(
     agent: &str,
     sponsor: &str,
 ) -> Result<(super::SpaceIdentity, member::Model), RemoveAgentStep> {
-    let agent = stored_id(agent).ok_or(AgentMembershipError::NotFound)?;
     // Refresh and lock the actor's org link before space_person/member/space locks.
     let fresh_caller = refresh_locked_caller(write, caller).await?;
     if fresh_caller.org_role != caller.org_role {
         return Err(RemoveAgentStep::RefreshRole(fresh_caller.org_role));
     }
-    write
-        .access()
-        .handle()
-        .check_live_tenant(&fresh_caller.tenant_id)
-        .await
-        .map_err(SpaceAccessError::from)?;
-    let (space, _) =
-        super::space_access::tenant_space(write.transaction(), &fresh_caller, space).await?;
-    let member = lock_agent_space_member(
-        write.transaction(),
-        &fresh_caller.tenant_id,
-        space.id,
-        agent,
-    )
-    .await?
-    .ok_or(AgentMembershipError::NotFound)?;
+    let (space, member) = lock_planned_removal(write, &fresh_caller, space, agent).await?;
+    let member = member.ok_or(AgentMembershipError::NotFound)?;
     let person = crate::person_by_id(
         write.transaction(),
         &fresh_caller.tenant_id,
@@ -1941,7 +1955,6 @@ async fn locked_sponsored_removal(
     }
     require_sponsored_removal_permission(write, &fresh_caller, &member, person.name, &space.name)
         .await?;
-    write.check_planned_space(space.id)?;
     super::space_state::open_spaces_for(
         write,
         &[space.id],
