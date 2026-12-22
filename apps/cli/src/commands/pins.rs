@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::addressing::{Space, is_knowledge_key};
+use crate::addressing::{Space, is_knowledge_key, missing_space};
 use crate::args::{OutputMode, Page, PinCommand, PinKind};
 use crate::constants::{
     AMBIGUOUS_RECORD, CLI_USAGE, NOT_FOUND_EXIT, PIN_GROUP, PIN_TARGETS, PINS_SURFACE,
@@ -297,17 +297,12 @@ fn reference(store: &Store, supplied: Option<&str>, input: &str) -> Result<(Spac
         let (space, item) = Space::item(store, supplied, input, PIN_GROUP)?;
         return Ok((space, key(&item).unwrap_or(item)));
     }
-    let supplied = supplied.ok_or_else(|| {
-        Failure::local(
-            CLI_USAGE,
-            "Supply --space namespace/space or a full text reference.",
-        )
-    })?;
+    let canonical = key(input).unwrap_or_else(|| input.to_owned());
+    let supplied = supplied
+        .or_else(|| store.agent_space())
+        .ok_or_else(|| missing_space(store, &canonical))?;
     api_path(&input.split('/').collect::<Vec<_>>())?;
-    Ok((
-        Space::resolve(store, supplied, PIN_GROUP)?,
-        key(input).unwrap_or_else(|| input.to_owned()),
-    ))
+    Ok((Space::resolve(store, supplied, PIN_GROUP)?, canonical))
 }
 
 fn edit_target(record: &Record) -> Result<EditTarget<'_>> {

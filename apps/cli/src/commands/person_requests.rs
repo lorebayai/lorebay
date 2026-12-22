@@ -92,19 +92,22 @@ async fn run_proposal_write(command: PersonRequestCommand, store: &Store) -> Res
             entry,
             changes,
             version,
-        } => change(store, (space, entry), version, changes).await,
+            rationale,
+        } => change(store, (space, entry), version, (changes, rationale)).await,
         PersonRequestCommand::Create {
             space,
             path,
             name,
             summary,
             content: source,
-        } => create(store, &space, (path, name), summary, source).await,
+            rationale,
+        } => create(store, &space, (path, name), (summary, rationale), source).await,
         PersonRequestCommand::Delete {
             space,
             entry,
             version,
-        } => delete(store, (space, entry), version).await,
+            rationale,
+        } => delete(store, (space, entry), version, rationale).await,
         PersonRequestCommand::Revise {
             space,
             person_request,
@@ -222,7 +225,7 @@ async fn change(
     store: &Store,
     (supplied, entry): (Option<String>, String),
     version: i64,
-    changes: KnowledgeChanges,
+    (changes, rationale): (KnowledgeChanges, Option<String>),
 ) -> Result<Outcome> {
     let (space, key, _) = entry_named(store, supplied.as_deref(), &entry, REQUEST_GROUP).await?;
     let mut body = target("change", &key, version);
@@ -232,6 +235,7 @@ async fn change(
         ("name", changes.name),
         ("summary", changes.summary),
         ("content", text),
+        ("rationale", rationale),
     ] {
         if let Some(value) = value {
             body[field] = json!(value);
@@ -244,9 +248,14 @@ async fn delete(
     store: &Store,
     (supplied, entry): (Option<String>, String),
     version: i64,
+    rationale: Option<String>,
 ) -> Result<Outcome> {
     let (space, key, _) = entry_named(store, supplied.as_deref(), &entry, REQUEST_GROUP).await?;
-    submit(&space, &target("delete", &key, version), None).await
+    let mut body = target("delete", &key, version);
+    if let Some(rationale) = rationale {
+        body["rationale"] = json!(rationale);
+    }
+    submit(&space, &body, None).await
 }
 
 async fn revise(
@@ -291,15 +300,18 @@ async fn create(
     store: &Store,
     supplied: &str,
     (path, name): (String, Option<String>),
-    summary: String,
+    (summary, rationale): (String, Option<String>),
     source: ContentOptions,
 ) -> Result<Outcome> {
     let space = Space::resolve(store, supplied, REQUEST_GROUP)?;
     let (text, digest) = content::read(source)?;
-    let body = json!({
+    let mut body = json!({
         "action": "create", "path":path, "name": name, "summary": summary,
         "content": text,
     });
+    if let Some(rationale) = rationale {
+        body["rationale"] = json!(rationale);
+    }
     submit(&space, &body, digest.as_deref()).await
 }
 

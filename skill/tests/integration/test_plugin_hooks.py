@@ -1684,6 +1684,34 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             trickle_circuit = json.loads((data_trickle / "circuit.json").read_text(encoding="utf-8"))
             self.assertGreater(trickle_circuit["servers"][trickle_url]["skip_until"], time.time() + 40)
 
+    def test_session_start_uses_sign_in_only_when_it_records_server_address(self):
+        for harness, setup_fn in (("claude", _setup_claude_env), ("codex", _setup_codex_env)):
+            with (
+                self.subTest(harness=harness),
+                _fake_server_ctx(lambda _q, _a, _n: (200, {"agent": {"id": "a1", "name": "Harbor"}, "text": "ok"})) as server,
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                root = Path(tmp)
+                mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+                env, _ = setup_fn(root / "home", mcp_url)
+                cred = Path(env["CLAUDE_CONFIG_DIR"] if harness == "claude" else env["CODEX_HOME"]) / ".credentials.json"
+                with_address = cred.read_text(encoding="utf-8")
+                store = json.loads(with_address)
+                for entry in (store["mcpOAuth"] if harness == "claude" else store).values():
+                    del entry["serverUrl" if harness == "claude" else "server_url"]
+                cred.write_text(json.dumps(store), encoding="utf-8")
+
+                without = _run_hook("session-start", {"session_id": "s1", "cwd": tmp, "source": "startup"}, env)
+                self.assertIn(
+                    "Call get_session_start over MCP to sign in",
+                    json.loads(without.stdout)["hookSpecificOutput"]["additionalContext"],
+                )
+                self.assertEqual(server.state["requests"], [])
+
+                cred.write_text(with_address, encoding="utf-8")
+                _run_hook("session-start", {"session_id": "s2", "cwd": tmp, "source": "startup"}, env)
+                self.assertEqual(len(server.state["requests"]), 1)
+
     def test_user_prompt_submit_timeout_60s_circuit_and_recovery(self):
         live_body = {"items": [{"id": "arr-live-1", "kind": "answer", "words": "Back online", "at": "2026-12-18T10:00:00Z"}]}
         with (
@@ -4465,6 +4493,69 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         self.assertNotIn("Personal context (only you", ctx)
                         self.assertIn(rules_text, ctx)
                         self.assertIn("- ops/checklist.md — Deployment checklist", ctx)
+
+    def test_session_start_writes_agent_shell_pointer_for_all_sources(self):
+        hooks = json.loads((REPO_ROOT / "skill" / "hooks" / "hooks.json").read_text(encoding="utf-8"))
+        groups = hooks["hooks"]["SessionStart"]
+        with _fake_server_ctx(lambda _q, _a, _n: (200, _named_session_start_payload())) as server, tempfile.TemporaryDirectory() as tmp:
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            for source in ("startup", "resume", "clear", "compact", "fork"):
+                matched = [g for g in groups if re.search(g["matcher"], source)]
+                self.assertTrue(matched, f"no SessionStart group matches {source}")
+                env, _ = _setup_claude_env(Path(tmp) / source, mcp_url)
+                env_file = Path(tmp) / f"{source}.env"
+                env["CLAUDE_ENV_FILE"] = str(env_file)
+                cmd = matched[0]["hooks"][0]["command"].replace("${CLAUDE_PLUGIN_ROOT}", str(REPO_ROOT / "skill"))
+                res = subprocess.run(cmd, shell=True, input=json.dumps({"session_id": f"s-{source}", "cwd": tmp, "source": source}), text=True, capture_output=True, env=env, timeout=5.0, check=False)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                line = env_file.read_text(encoding="utf-8").strip()
+                self.assertTrue(line.startswith("export LOREBAY_AGENT_SHELL="))
+
+    def test_session_start_writes_agent_shell_pointer_when_server_unreachable(self):
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            dead_port = sock.getsockname()[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            env, _ = _setup_claude_env(Path(tmp), f"http://127.0.0.1:{dead_port}/mcp/acme")
+            env_file = Path(tmp) / "claude.env"
+            env["CLAUDE_ENV_FILE"] = str(env_file)
+            res = _run_hook("session-start", {"session_id": "s-down", "cwd": tmp, "source": "startup"}, env)
+            self.assertEqual(res.returncode, 0)
+            self.assertIn("export LOREBAY_AGENT_SHELL=", env_file.read_text(encoding="utf-8"))
+
+    def test_agent_sign_in_command_ignores_outer_env_and_omits_token_from_pointer(self):
+        with _fake_server_ctx(lambda _q, _a, _n: (200, _named_session_start_payload())) as server, tempfile.TemporaryDirectory() as tmp:
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            env, _ = _setup_claude_env(Path(tmp) / "home", mcp_url, token="tok-secret-val")
+            env.pop("CLAUDE_PLUGIN_DATA")
+            env_file = Path(tmp) / "claude.env"
+            env["CLAUDE_ENV_FILE"] = str(env_file)
+            res = _run_hook("session-start", {"session_id": "s1", "cwd": tmp, "source": "startup"}, env)
+            self.assertEqual(res.returncode, 0)
+            exported = env_file.read_text(encoding="utf-8")
+            self.assertNotIn("tok-secret-val", exported)
+            val = subprocess.run(["sh", "-c", '. "$1" && printf "%s" "$LOREBAY_AGENT_SHELL"', "_", str(env_file)], text=True, capture_output=True, check=True).stdout
+            pointer = json.loads(val)
+            other_cfg, other_data = Path(tmp) / "other-cfg", Path(tmp) / "other-data"
+            other_cfg.mkdir()
+            other_data.mkdir()
+            ans = subprocess.run(pointer["command"], stdin=subprocess.DEVNULL, text=True, capture_output=True, env={"PATH": env["PATH"], "HOME": tmp, "CLAUDE_CONFIG_DIR": str(other_cfg), "CLAUDE_PLUGIN_DATA": str(other_data)}, timeout=5.0, check=True)
+            self.assertEqual(ans.stderr, "")
+            self.assertEqual(json.loads(ans.stdout), {"access_token": "tok-secret-val", "agent_id": "a-1", "session": "s1", "space": "annual-plans"})
+
+    def test_agent_sign_in_requires_matching_server_url_and_session_server(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mcp_url = "https://lorebay.example.com/mcp/acme"
+            env, data_dir = _setup_claude_env(Path(tmp), mcp_url, token=None)
+            cred_path = Path(env["CLAUDE_CONFIG_DIR"]) / ".credentials.json"
+            cred_path.write_text(json.dumps({"mcpOAuth": {
+                "lorebay|no-url": {"serverName": "lorebay", "accessToken": "tok-no-url"},
+                "lorebay|other": {"serverName": "lorebay", "serverUrl": "https://other.example.com/mcp/acme", "accessToken": "tok-other"},
+            }}), encoding="utf-8")
+            _seed_session("claude", data_dir, "s1", "https://other.example.com/mcp/acme", agent_id="ag-other", space_slug="sp-other")
+            res = subprocess.run([str(RUN_SH), "agent-sign-in", "claude", mcp_url, "s1"], stdin=subprocess.DEVNULL, text=True, capture_output=True, env=env, timeout=5.0, check=True)
+            self.assertEqual(res.stderr, "")
+            self.assertEqual(json.loads(res.stdout), {"access_token": None, "agent_id": None, "session": "s1", "space": None})
 
 
 if __name__ == "__main__":

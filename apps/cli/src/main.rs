@@ -5,10 +5,11 @@ use clap::error::ErrorKind;
 use clap::{CommandFactory, FromArgMatches};
 
 use crate::args::{Cli, Command, OutputMode};
-use crate::constants::GATED_COMMANDS;
+use crate::constants::{AGENT_SHELL_ENV, GATED_COMMANDS};
 use crate::error::{Failure, Result};
 
 mod addressing;
+mod agent_shell;
 mod args;
 mod commands;
 mod constants;
@@ -68,6 +69,9 @@ async fn main() -> ExitCode {
 
 fn help_command() -> clap::Command {
     let command = Cli::command();
+    if env::var_os(AGENT_SHELL_ENV).is_some() {
+        return command;
+    }
     let saved = credentials::Store::from_environment()
         .and_then(|store| store.read())
         .ok();
@@ -83,7 +87,7 @@ fn help_command() -> clap::Command {
     };
     let gated: Vec<&str> = GATED_COMMANDS
         .iter()
-        .filter(|(surface, _)| !sign_in.lists(surface))
+        .filter(|(surface, _)| !sign_in.surfaces.iter().any(|listed| listed == surface))
         .flat_map(|(_, paths)| paths.iter().copied())
         .collect();
     command.mut_subcommands(|group| {

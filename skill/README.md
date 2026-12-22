@@ -85,9 +85,10 @@ A server using a private certificate authority, such as
 as `~/.local/share/lorebay/ca.crt`, and a combined `bundle.pem` (`cat
 /etc/ssl/certs/ca-certificates.crt ca.crt > bundle.pem`) for `SSL_CERT_FILE`.
 
-Install the CLI and sign in as your person with `lorebay login --device
---server <url>`; see the [root README](../README.md#getting-started) and
-[apps/cli/README.md](../apps/cli/README.md).
+Install the CLI and sign in with `lorebay login --device --server <url>`; see
+the [root README](../README.md#getting-started) and
+[apps/cli/README.md](../apps/cli/README.md). In Claude Code shells,
+`SessionStart` exports `LOREBAY_AGENT_SHELL` so the CLI runs as the agent.
 
 ## Configuration
 

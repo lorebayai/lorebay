@@ -46,15 +46,18 @@ export interface CliSetup {
   readonly executable: string;
   readonly home: string;
   readonly certificateFile?: string;
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 const run = promisify(execFile);
 const codeLine = /Code ([0-9A-Z]+-[0-9A-Z]+)\./;
 
-function environment({ home, certificateFile }: CliSetup) {
-  return certificateFile
-    ? { LOREBAY_HOME: home, SSL_CERT_FILE: certificateFile }
-    : { LOREBAY_HOME: home };
+function environment({ home, certificateFile, env }: CliSetup) {
+  return {
+    ...env,
+    LOREBAY_HOME: home,
+    ...(certificateFile ? { SSL_CERT_FILE: certificateFile } : {}),
+  };
 }
 
 function jsonLines(text: string): unknown[] {

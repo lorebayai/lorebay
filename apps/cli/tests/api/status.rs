@@ -7,6 +7,7 @@ use chrono::{DateTime, SubsecRound, Utc};
 use reqwest::Method;
 use serde_json::{Value, json};
 
+use crate::agent_shell::{agent_shell, find_agent_id, run_shell};
 use crate::helpers::{
     CREDENTIALS_FILE, DeviceSigningIn, SECOND_USERNAME, Server, api, assert_json_error,
     assert_signed_out, assert_success, body, expected_device_name,
@@ -171,6 +172,22 @@ async fn profile_show_is_hidden_and_exits_seven_when_profile_is_off() {
         );
     }
     assert_eq!(proxy.calls.load(Ordering::SeqCst), calls);
+
+    let tokens = proxy.server.agent("Harbor").await;
+    let agent_id = find_agent_id(&proxy.server, "Harbor").await;
+    let env = agent_shell(
+        &proxy.server,
+        Some(&tokens),
+        (Some(&agent_id), None),
+        "prof-off",
+    )
+    .await;
+    let refused = run_shell(&proxy.server, &env, &["profile", "show", "--json"]).await;
+    let error = assert_json_error(&refused, 7, "server.feature_unsupported");
+    assert_eq!(
+        error["detail"],
+        "This Lorebay server doesn't support `profile`."
+    );
 }
 
 #[tokio::test]

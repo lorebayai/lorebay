@@ -330,15 +330,12 @@ def _extract_token_from_entry(entry: dict[str, Any]) -> str | None:
     return None
 
 
-def _entry_matches_server(key: str, entry: dict[str, Any], mcp_url: str) -> bool:
+def _entry_matches_server(entry: dict[str, Any], mcp_url: str) -> bool:
     for field in ("serverUrl", "server_url", "url"):
         val = _normalize_url(entry.get(field))
         if val:
             return val == mcp_url
-    name = entry.get("serverName") or entry.get("server_name")
-    if isinstance(name, str) and name in {"lorebay", "plugin:lorebay:lorebay"}:
-        return True
-    return key.startswith("lorebay|") or key.startswith("plugin:lorebay:lorebay|") or key == mcp_url
+    return False
 
 
 def _find_token_in_store(data: dict[str, Any], harness: str, mcp_url: str) -> str | None:
@@ -346,11 +343,11 @@ def _find_token_in_store(data: dict[str, Any], harness: str, mcp_url: str) -> st
         oauth = data.get("mcpOAuth")
         if not isinstance(oauth, dict):
             return None
-        items = oauth.items()
+        entries = oauth.values()
     else:
-        items = data.items()
-    for key, entry in items:
-        if isinstance(key, str) and isinstance(entry, dict) and _entry_matches_server(key, entry, mcp_url):
+        entries = data.values()
+    for entry in entries:
+        if isinstance(entry, dict) and _entry_matches_server(entry, mcp_url):
             token = _extract_token_from_entry(entry)
             if token:
                 return token
@@ -1208,11 +1205,75 @@ def _format_session_start(session_id: str, data: dict[str, Any], namespace: str,
     return rendered
 
 
+def _write_agent_shell_pointer(mcp_url: str, session_id: str) -> None:
+    env_file = _nonempty_str(os.environ.get("CLAUDE_ENV_FILE"))
+    if not env_file:
+        return
+    pointer = {
+        "tool": "claude-code",
+        "server": mcp_url,
+        "session": session_id,
+        "command": [
+            "env",
+            f"CLAUDE_CONFIG_DIR={os.environ.get('CLAUDE_CONFIG_DIR', '')}",
+            f"CLAUDE_PLUGIN_DATA={os.environ.get('CLAUDE_PLUGIN_DATA', '')}",
+            str(Path(__file__).resolve().parent / "run.sh"),
+            "agent-sign-in",
+            "claude",
+            mcp_url,
+            session_id,
+        ],
+    }
+    line = f"export LOREBAY_AGENT_SHELL={shlex.quote(json.dumps(pointer, separators=(',', ':')))}"
+    try:
+        with open(env_file, "a+b") as handle:
+            handle.seek(0, os.SEEK_END)
+            size = handle.tell()
+            prefix = b""
+            if size > 0:
+                handle.seek(size - 1, os.SEEK_SET)
+                if handle.read(1) != b"\n":
+                    prefix = b"\n"
+            handle.seek(0, os.SEEK_END)
+            handle.write(prefix + line.encode("utf-8") + b"\n")
+    except OSError:
+        return
+
+
+def handle_agent_sign_in(harness: str, server: str, session_id: str) -> int:
+    if harness != "claude" or not _nonempty_str(session_id):
+        return 0
+    mcp_url = _normalize_url(server)
+    if not mcp_url:
+        return 0
+    token = read_access_token("claude", mcp_url)
+    sessions_doc = read_json(state_paths("claude")["sessions"])
+    sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
+    entry = sessions.get(session_id) if isinstance(sessions.get(session_id), dict) else None
+    if entry is not None and _normalize_url(entry.get("server")) == mcp_url:
+        agent_id = _nonempty_str(entry.get("agent_id"))
+        space = _nonempty_str(entry.get("space_slug")) or _nonempty_str(entry.get("space_id"))
+    else:
+        agent_id = None
+        space = None
+    payload = {
+        "access_token": token,
+        "agent_id": agent_id,
+        "session": session_id,
+        "space": space,
+    }
+    sys.stdout.write(json.dumps(payload, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+    return 0
+
+
 def handle_session_start(payload: dict[str, Any]) -> int:
     ctx = _session_hook_context(payload)
     if ctx is None:
         return 0
     harness, mcp_url, namespace, session_id = ctx
+    if harness == "claude":
+        _write_agent_shell_pointer(mcp_url, session_id)
     raw_cwd = payload.get("cwd")
     real_cwd = os.path.realpath(raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd())
     source = payload.get("source") if isinstance(payload.get("source"), str) else "startup"
@@ -3784,6 +3845,10 @@ def main() -> int:
         if len(sys.argv) < 4:
             return 0
         return handle_mint_renewal_token(sys.argv[2], sys.argv[3])
+    if mode == "agent-sign-in":
+        if len(sys.argv) < 5:
+            return 0
+        return handle_agent_sign_in(sys.argv[2], sys.argv[3], sys.argv[4])
     raw = sys.stdin.read()
     if not raw.strip():
         return 0

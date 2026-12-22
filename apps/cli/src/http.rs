@@ -18,14 +18,17 @@ use typed_builder::TypedBuilder;
 use url::{Host, Url};
 use uuid::Uuid;
 
+use crate::agent_shell::{self, AgentShell};
 use crate::constants::{
-    CLI_CONNECTION, CLI_CREDENTIALS, CLI_LOGIN_REQUIRED, CLI_USAGE, CLIENT_ID_FIELD, CODE, DETAIL,
-    DEVICE_CODE, DISCOVERY_PATH, ERROR, EXIT_CODE, FAILURE_EXIT, GRANT_TYPE,
-    IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY, INVALID_GRANT, LOGIN_REQUIRED_EXIT, REFRESH_TOKEN,
-    RESOURCE, SIGN_IN_PATH,
+    AGENT_HEADER, AUTH_UNAUTHORIZED, CLI_CONNECTION, CLI_CREDENTIALS, CLI_LOGIN_REQUIRED,
+    CLI_USAGE, CLIENT_ID_FIELD, CODE, DETAIL, DEVICE_CODE, DISCOVERY_PATH, ERROR, EXIT_CODE,
+    FAILURE_EXIT, GRANT_TYPE, IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY, INVALID_GRANT,
+    LOGIN_REQUIRED_EXIT, REFRESH_TOKEN, RESOURCE, SESSION_HEADER, SIGN_IN_PATH,
 };
 
-use crate::credentials::{Bases, CliSignIn, PrivateWriteIndex, Session, Store, now};
+use crate::credentials::{
+    Bases, CliSignIn, Credential, PrivateWriteIndex, Session, SignIn, Store, now,
+};
 use crate::error::{Failure, Result};
 use crate::fresh;
 use crate::links::authority;
@@ -328,14 +331,69 @@ impl Http {
     async fn request(
         &self,
         store: &Store,
-        mut sign_in: CliSignIn,
+        sign_in: SignIn,
+        request: &ApiRequest<'_>,
+        retry: &mut Option<WriteRetry>,
+    ) -> Result<Response> {
+        match sign_in.credential {
+            Credential::Agent(agent) => {
+                self.request_agent(&agent, &sign_in.bases, request, retry)
+                    .await
+            }
+            Credential::Person(mut person) => {
+                self.request_person(store, &mut person, request, retry)
+                    .await
+            }
+        }
+    }
+
+    async fn request_agent(
+        &self,
+        agent: &AgentShell,
+        bases: &Bases,
+        request: &ApiRequest<'_>,
+        retry: &mut Option<WriteRetry>,
+    ) -> Result<Response> {
+        let token = agent.token().await;
+        let headers = AgentHeaders {
+            agent: agent.id.to_string(),
+            session: agent.session.clone(),
+        };
+        let auth = CallAuth {
+            bases,
+            access_token: token.expose(),
+            refresh_token: "",
+            agent: Some(&headers),
+        };
+        match self.call(&auth, request, retry).await {
+            Err(error) if error.body()[CODE] == AUTH_UNAUTHORIZED => {
+                let new_token = within_retry(retry.as_ref(), agent.refresh_token()).await?;
+                let retry_auth = CallAuth {
+                    bases,
+                    access_token: new_token.expose(),
+                    refresh_token: "",
+                    agent: Some(&headers),
+                };
+                match self.call(&retry_auth, request, retry).await {
+                    Err(err) if err.body()[CODE] == AUTH_UNAUTHORIZED => {
+                        Err(agent_shell::sentence_a())
+                    }
+                    other => other,
+                }
+            }
+            other => other,
+        }
+    }
+
+    async fn request_person(
+        &self,
+        store: &Store,
+        sign_in: &mut CliSignIn,
         request: &ApiRequest<'_>,
         retry: &mut Option<WriteRetry>,
     ) -> Result<Response> {
         let result = async {
-            let result = self
-                .call_with_refresh(store, &mut sign_in, request, retry)
-                .await;
+            let result = self.call_with_refresh(store, sign_in, request, retry).await;
             let Err(mut error) = result else {
                 return result;
             };
@@ -343,8 +401,8 @@ impl Http {
                 return Err(error);
             };
             *retry = None;
-            fresh::confirm(self, store, &mut sign_in, &challenge).await?;
-            self.call_with_refresh(store, &mut sign_in, request, retry)
+            fresh::confirm(self, store, sign_in, &challenge).await?;
+            self.call_with_refresh(store, sign_in, request, retry)
                 .await
                 .map_err(|mut error| {
                     if fresh::take_challenge(&mut error).is_some()
@@ -358,7 +416,7 @@ impl Http {
         .await;
         if result.as_ref().is_err_and(Failure::is_ended) {
             let _lock = store.lock().await?;
-            store.remove_sign_in(&sign_in)?;
+            store.remove_sign_in(sign_in)?;
         }
         result
     }
@@ -375,11 +433,11 @@ impl Http {
             *sign_in = self.refresh_latest(store, sign_in).await?;
             refreshed = true;
         }
-        match self.call(sign_in, request, retry).await {
+        match self.call(&CallAuth::person(sign_in), request, retry).await {
             Err(error) if !refreshed && can_refresh(&error) => {
                 *sign_in =
                     within_retry(retry.as_ref(), self.refresh_latest(store, sign_in)).await?;
-                self.call(sign_in, request, retry).await
+                self.call(&CallAuth::person(sign_in), request, retry).await
             }
             result => result,
         }
@@ -444,12 +502,12 @@ impl Http {
 
     async fn call(
         &self,
-        sign_in: &CliSignIn,
+        auth: &CallAuth<'_>,
         request: &ApiRequest<'_>,
         retry: &mut Option<WriteRetry>,
     ) -> Result<Response> {
         loop {
-            let response = within_retry(retry.as_ref(), self.send(sign_in, request)).await?;
+            let response = within_retry(retry.as_ref(), self.send(auth, request)).await?;
             if response.status().is_success() {
                 return Ok(response);
             }
@@ -459,13 +517,7 @@ impl Http {
                 .max(DEFAULT_WRITE_RETRY_DELAY);
             let error = match within_retry(
                 retry.as_ref(),
-                decode(
-                    response,
-                    &[
-                        sign_in.access_token.expose(),
-                        sign_in.refresh_token.expose(),
-                    ],
-                ),
+                decode(response, &[auth.access_token, auth.refresh_token]),
             )
             .await
             {
@@ -496,13 +548,18 @@ impl Http {
         }
     }
 
-    async fn send(&self, sign_in: &CliSignIn, request: &ApiRequest<'_>) -> Result<Response> {
-        let url = api_url(&sign_in.bases, request.path)?;
+    async fn send(&self, auth: &CallAuth<'_>, request: &ApiRequest<'_>) -> Result<Response> {
+        let url = api_url(auth.bases, request.path)?;
         let mut outgoing = request
             .client
             .unwrap_or(&self.client)
             .request(request.method.clone(), url)
-            .bearer_auth(sign_in.access_token.expose());
+            .bearer_auth(auth.access_token);
+        if let Some(agent) = auth.agent {
+            outgoing = outgoing
+                .header(AGENT_HEADER, &agent.agent)
+                .header(SESSION_HEADER, &agent.session);
+        }
         if let Some(accept) = request.accept {
             outgoing = outgoing.header(ACCEPT, accept);
         }
@@ -528,8 +585,9 @@ pub(crate) async fn logout(store: &Store) -> Result<()> {
     let Some(sign_in) = loaded? else {
         return Ok(());
     };
+    let wrapped = SignIn::from(sign_in.clone());
     let result = async {
-        let write = WriteKey::begin(store, &sign_in, None).await?;
+        let write = WriteKey::begin(store, &wrapped, None).await?;
         let request = ApiRequest::builder()
             .method(Method::DELETE)
             .path(SIGN_IN_PATH)
@@ -537,7 +595,7 @@ pub(crate) async fn logout(store: &Store) -> Result<()> {
             .write(Some(&write))
             .build();
         Http::new()?
-            .request(store, sign_in.clone(), &request, &mut None)
+            .request(store, wrapped, &request, &mut None)
             .await
     }
     .await;
@@ -590,7 +648,6 @@ pub(crate) fn sign_in_from_tokens(
         .id(Uuid::now_v7())
         .namespace(namespace)
         .surfaces(surfaces)
-        .pending(Vec::new())
         .bases(bases)
         .token_endpoint(token_endpoint)
         .access_token(tokens.access_token)
@@ -669,6 +726,29 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(35);
 const DOWNLOAD_IDLE_TIMEOUT: Duration = Duration::from_secs(35);
 
+struct AgentHeaders {
+    agent: String,
+    session: String,
+}
+
+struct CallAuth<'a> {
+    bases: &'a Bases,
+    access_token: &'a str,
+    refresh_token: &'a str,
+    agent: Option<&'a AgentHeaders>,
+}
+
+impl<'a> CallAuth<'a> {
+    fn person(sign_in: &'a CliSignIn) -> Self {
+        Self {
+            bases: &sign_in.bases,
+            access_token: sign_in.access_token.expose(),
+            refresh_token: sign_in.refresh_token.expose(),
+            agent: None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct ApiRequest<'a> {
@@ -745,7 +825,7 @@ fn loopback(url: &Url) -> bool {
     }
 }
 
-fn allowed(url: &Url) -> bool {
+pub(crate) fn allowed(url: &Url) -> bool {
     url.host().is_some()
         && (url.scheme() == "https" || url.scheme() == "http" && loopback(url))
         && url.username().is_empty()
