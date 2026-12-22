@@ -852,13 +852,16 @@ fn catalog() -> Vec<CatalogRow> {
     rows
 }
 
-fn activity_catalog() -> [CatalogRow; 6] {
+fn activity_catalog() -> [CatalogRow; 9] {
     let activity = NotificationClass::Activity { category: None };
     [
         ("member.added", "spaces.added", UpdateKind::Space),
         ("member.removed", "spaces.removed", UpdateKind::Space),
         ("task.finished", "tasks.finished", UpdateKind::Task),
         ("task.canceled", "tasks.canceled", UpdateKind::Task),
+        ("task.accepted", "tasks.verdict", UpdateKind::Result),
+        ("task.declined", "tasks.verdict", UpdateKind::Result),
+        ("task.returned", "tasks.verdict", UpdateKind::Result),
         (
             "knowledge.out_of_date",
             "knowledge.out_of_date",

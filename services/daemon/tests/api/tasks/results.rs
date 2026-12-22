@@ -1,6 +1,7 @@
 use crate::comments::{add as add_comment, server_with_comments};
 use crate::helpers::done_result;
 use crate::idempotency;
+use crate::inbox::{get_inbox, wait_for_inbox_update};
 use chrono::{TimeDelta, Utc};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -19,6 +20,8 @@ use super::{
     assert_outline_reset_after_write, outline_files, outline_has_object, outline_objects,
     read_settled_outline, wait_for_outline_changes,
 };
+
+const RESULT_UPDATES: &str = "/inbox?kind=results_and_tasks";
 
 #[tokio::test]
 #[expect(
@@ -1707,6 +1710,125 @@ async fn task_verdicts_and_next_attempt_web_api_flow() {
     )
     .await;
     server.stop().await;
+}
+
+#[tokio::test]
+async fn task_verdicts_tell_sponsor_of_each_recorded_verdict() {
+    let (server, alice, agent) = setup().await;
+    let bob = login(&server, "bob").await;
+    space_member(&server, &alice, Method::POST, "admin").await;
+
+    record_sponsored_verdicts(&server, (&alice, &bob), &agent).await;
+
+    let declined = assert_sponsor_updates(&server, &alice).await;
+    let others = get_inbox(
+        &server,
+        bob["access_token"].as_str().unwrap(),
+        &namespace_path(RESULT_UPDATES),
+    )
+    .await
+    .unwrap();
+    assert_eq!(others["items"], json!([]));
+    assert_declined_task_update(&server, &alice, &declined).await;
+    server.stop().await;
+}
+
+async fn record_sponsored_verdicts(server: &Server, (alice, bob): (&Value, &Value), agent: &Value) {
+    finish_for_verdict(server, agent, "First work", false, None).await;
+    post_verdict_ok(server, bob, "T-1", "accept", json!({"version": 1})).await;
+    let returned = json!({"version": 1, "reason": "Add a citation", "review_revision": 1});
+    post_verdict_ok(server, bob, "T-1", "return", returned).await;
+
+    let claim_path = format!("{}/T-1/claim", tasks_path());
+    let claimed = request(server, agent, Method::POST, &claim_path, json!({})).await;
+    assert_eq!(claimed.status(), StatusCode::OK);
+    let claimed = claimed.json::<Value>().await.unwrap();
+    let cited = json!({"state": "done", "result": {"headline": "First work, cited"}});
+    finish_done(server, agent, &claimed, cited).await;
+    let stale_path = format!("{}/T-1/accept", tasks_path());
+    assert_problem(
+        request(
+            server,
+            bob,
+            Method::POST,
+            &stale_path,
+            json!({"version": 1}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "request.version_changed",
+    )
+    .await;
+    post_verdict_ok(server, alice, "T-1", "accept", json!({"version": 2})).await;
+
+    finish_for_verdict(server, agent, "Second work", false, None).await;
+    let declined = json!({"version": 1, "reason": "not_needed"});
+    post_verdict_ok(server, bob, "T-2", "decline", declined).await;
+}
+
+async fn assert_sponsor_updates(server: &Server, alice: &Value) -> String {
+    let token = alice["access_token"].as_str().unwrap();
+    let decline = "bob declined T-2's result v1 · Team";
+    let inbox = wait_for_inbox_update(server, token, &namespace_path(RESULT_UPDATES), |item| {
+        item["text"] == decline
+    })
+    .await
+    .unwrap();
+    let items = inbox["items"].as_array().unwrap();
+    for item in items {
+        assert_eq!(
+            json!([item["kind"], item["space"]["name"], item["agent"]["name"]]),
+            json!(["result", "Team", "Research agent"])
+        );
+    }
+    let lines: Vec<_> = items
+        .iter()
+        .map(|item| json!([item["text"], item["record_key"]]))
+        .collect();
+    let delivered = |key: &str| {
+        json!([
+            format!("Research agent delivered a result on {key} · Team"),
+            key
+        ])
+    };
+    assert_eq!(
+        json!(lines),
+        json!([
+            [decline, "T-2"],
+            delivered("T-2"),
+            [
+                "alice accepted T-1's result v2 · alice's own agent's work · Team",
+                "T-1"
+            ],
+            delivered("T-1"),
+            ["bob requested changes on T-1's result v1 · Team", "T-1"],
+            ["bob accepted T-1's result v1 · Team", "T-1"],
+            delivered("T-1"),
+        ])
+    );
+    items[0]["id"].as_str().unwrap().to_owned()
+}
+
+async fn assert_declined_task_update(server: &Server, alice: &Value, id: &str) {
+    let token = alice["access_token"].as_str().unwrap();
+    let shown = get_inbox(server, token, &namespace_path(&format!("/inbox/{id}")))
+        .await
+        .unwrap();
+    let record = &shown["records"][0];
+    assert_eq!(
+        json!([
+            record["key"],
+            record["state"],
+            record["read_command"],
+            shown["not_me"]
+        ]),
+        json!([
+            "T-2",
+            "Done",
+            "lorebay task show T-2 --space team/team",
+            null
+        ])
+    );
 }
 
 async fn finish_for_verdict(
