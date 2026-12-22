@@ -1220,11 +1220,10 @@ fn member_group(
                 .split_whitespace()
                 .all(|word| name.contains(word))
         });
-    let nested = agents
+    let mut nested = agents
         .iter()
         .filter(|agent| agent.account_id == record.id)
         .filter(|_| filters.kind != Some(SpaceMemberKind::Person))
-        .filter(|agent| filters.role.is_none_or(|role| agent.role == role.as_str()))
         .filter(|agent| {
             person_matches
                 || filters.q.as_ref().is_none_or(|q| {
@@ -1241,6 +1240,7 @@ fn member_group(
         })
         .map(|agent| member_agent(agent, sponsor_role))
         .collect::<Result<Vec<_>, _>>()?;
+    nested.retain(|agent| filters.role.is_none_or(|role| agent.role == role));
     let joined_at = record.created_at.timestamp_millis();
     Ok(SpaceMemberGroup {
         kind: "person",

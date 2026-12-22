@@ -21,7 +21,8 @@ use crate::entity::member::{ActiveModel, Column, Entity, Model, Relation};
 use crate::entity::{space, space_person};
 use crate::members::PersonMemberRoles;
 use crate::{
-    MembershipPage, SpaceMemberFilters, SpaceMemberKind, SpaceRoleCounts, person_name_search_key,
+    MembershipPage, SpaceMemberFilters, SpaceMemberKind, SpaceRole, SpaceRoleCounts,
+    person_name_search_key,
 };
 
 #[derive(Clone, Debug, Default, Serialize, TypedBuilder)]
@@ -1051,7 +1052,7 @@ fn agent_match_query(
     let filters = roster.filters;
     let mut agents = roster_agents(filters.former);
     if let Some(role) = filters.role {
-        agents.and_where(Expr::col((RosterAgents::Table, Column::Role)).eq(role.as_str()));
+        agents.cond_where(agent_role_condition(role));
     }
     if let Some(q) = &filters.q {
         // A matching person includes all role-matching agents when kind is unset.
@@ -1070,6 +1071,24 @@ fn agent_match_query(
         });
     }
     agents
+}
+
+fn agent_role_condition(role: SpaceRole) -> Condition {
+    let viewer = SpaceRole::Viewer.as_str();
+    let own_role = Expr::col((Entity, Column::OwnRole));
+    let cap = Expr::col((SpacePerson::Table, SpacePerson::SpaceRoleCap));
+    let stored = Expr::col((RosterAgents::Table, Column::Role)).eq(role.as_str());
+    if role == SpaceRole::Viewer {
+        Cond::any()
+            .add(stored)
+            .add(own_role.eq(viewer))
+            .add(cap.eq(viewer))
+    } else {
+        Cond::all()
+            .add(stored)
+            .add(own_role.ne(viewer))
+            .add(Cond::any().add(cap.clone().is_null()).add(cap.ne(viewer)))
+    }
 }
 
 fn roster_agents(former: bool) -> SelectStatement {
