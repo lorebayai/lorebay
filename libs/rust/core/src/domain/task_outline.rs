@@ -272,23 +272,21 @@ impl OutlineRead<'_> {
             return Ok(self.empty_page(cursor.revision));
         }
         let chapters = self.chapters().await?;
-        let checkpoints = delta.map(|delta| checkpoint_positions(&chapters, &delta.checkpoints));
-        let mut changed_chapters = BTreeSet::new();
-        for key in checkpoints.iter().flatten() {
-            changed_chapters.extend([key.0 - 1, key.0]);
-        }
-        if delta.is_some_and(|delta| delta.fields.contains(&TaskOutlineHeaderField::Timing))
-            && let Some(chapter) = chapters.last()
-        {
-            changed_chapters.insert(chapter.heading.number);
-        }
+        let checkpoints = delta
+            .map(|delta| checkpoint_positions(&chapters, &delta.checkpoints))
+            .unwrap_or_default();
+        let first_new = checkpoints.first().map(|key| key.0);
+        let mut changed_chapters = changed_headings(&chapters, &checkpoints, delta);
         let scope = delta
             .filter(|delta| delta.only_summary())
-            .map(|_| &changed_chapters);
-        let (header, mut records) = self.records(&chapters, scope, delta).await?;
+            .map(|_| record_scope(&chapters, &changed_chapters, first_new));
+        let (header, mut records) = self.records(&chapters, scope.as_ref(), delta).await?;
         let counts = counts(&records);
         if let Some(delta) = delta {
-            records.retain(|key, content| delta.includes(key.3, content));
+            // A new chapter can take any record whose timestamp follows its checkpoint.
+            records.retain(|key, content| {
+                first_new.is_some_and(|first| key.0 >= first) || delta.includes(key.3, content)
+            });
             delta.check_visibility(&records)?;
             changed_chapters.extend(records.keys().map(|key| key.0));
         }
@@ -310,7 +308,7 @@ impl OutlineRead<'_> {
             .chain(records.keys())
             .copied()
             .chain(selected_checkpoint)
-            .chain(checkpoints.into_iter().flatten());
+            .chain(checkpoints);
         let (keys, next_cursor) = cursor.page(&query, keys)?;
         let selected = keys.iter().filter_map(|key| headings.remove(key)).collect();
         let objects = self.objects(keys, records).await?;
@@ -364,6 +362,35 @@ impl OutlineRead<'_> {
             })
             .collect())
     }
+}
+
+fn changed_headings(
+    chapters: &[Chapter],
+    checkpoints: &[Position],
+    delta: Option<&changes::Changes>,
+) -> BTreeSet<i64> {
+    let mut changed = checkpoints
+        .iter()
+        .flat_map(|key| [key.0 - 1, key.0])
+        .collect::<BTreeSet<_>>();
+    if delta.is_some_and(|delta| delta.fields.contains(&TaskOutlineHeaderField::Timing))
+        && let Some(chapter) = chapters.last()
+    {
+        changed.insert(chapter.heading.number);
+    }
+    changed
+}
+
+fn record_scope(
+    chapters: &[Chapter],
+    changed: &BTreeSet<i64>,
+    first_new: Option<i64>,
+) -> BTreeSet<i64> {
+    let mut scope = changed.clone();
+    if let Some((first, last)) = first_new.zip(chapters.last()) {
+        scope.extend(first..=last.heading.number);
+    }
+    scope
 }
 
 fn checkpoint_positions(chapters: &[Chapter], checkpoints: &BTreeSet<Uuid>) -> Vec<Position> {

@@ -10,6 +10,7 @@ use super::cursor::Revision;
 use super::{
     OutlineRead, Records, TaskError, TaskOutlineContent as Content, TaskOutlineHeaderField as Field,
 };
+use crate::domain::stored::stored_id;
 use crate::events::{
     EVENT_RETENTION, Event, FILE_LINKED, FILE_VERSION_DELETED, Position, REQUEST_DECISION_VOIDED,
     backfill_position, outline_event_id, read_events,
@@ -138,10 +139,13 @@ impl Changes {
     }
 
     async fn select(read: &OutlineRead<'_>, mut events: Vec<Event>) -> Result<Self, TaskError> {
-        let tx = read.handle.transaction();
+        events.retain(|event| event.tenant_id == Some(read.task.tenant_id));
+        if events.iter().any(|event| resets_context(read, event)) {
+            return Err(reset());
+        }
+        let count_reader = request_count_reader(read, &events);
         events.retain(|event| {
-            event.tenant_id == Some(read.task.tenant_id)
-                && event.refs.space_id == Some(read.task.space_id)
+            event.refs.space_id == Some(read.task.space_id)
                 && !matches!(
                     event.kind.as_str(),
                     "request.reminder_due" | "file.store_ended" | "file.bytes_freed"
@@ -150,11 +154,13 @@ impl Changes {
         let requests = request_tasks(read, &events).await?;
         let mut changes = Self::default();
         let mut other = BTreeSet::new();
-        for event in events {
+        let mut planned = BTreeSet::new();
+        let mut refresh_titles = false;
+        for event in &events {
             let Some(record) = &event.refs.record else {
                 continue;
             };
-            let request = request_id(&event);
+            let request = request_id(event);
             let task = match (request, record.kind.as_str()) {
                 (Some(id), _) => requests
                     .get(&id)
@@ -172,25 +178,66 @@ impl Changes {
             if task == Some(read.task.id) {
                 let (kind, id) =
                     request.map_or((record.kind.as_str(), record.id), |id| ("request", id));
-                changes.task_event(&event, kind, id)?;
+                changes.task_event(event, kind, id)?;
+                refresh_titles |= event.operation == "ChangeTask" && kind == "task";
             } else if let Some(task) = task {
                 other.insert(task);
+                if event.kind == "task.planned" {
+                    planned.insert(task);
+                }
             }
         }
-        changes.children = TaskRepository::builder()
-            .connection(tx)
-            .build()
-            .by_ids(&other.into_iter().collect::<Vec<_>>())
-            .await?
-            .into_iter()
-            .filter(|row| {
-                row.parent_id == Some(read.task.id)
-                    && row.tenant_id == read.task.tenant_id
-                    && row.space_id == read.task.space_id
-            })
-            .map(|row| row.id)
-            .collect();
+        changes.children = changed_children(read, other, &planned).await?;
+        changes
+            .refresh_requests(read, &events, refresh_titles, count_reader)
+            .await?;
+        if changes != Self::default() {
+            changes.fields.insert(Field::Summary);
+        }
         Ok(changes)
+    }
+
+    async fn refresh_requests(
+        &mut self,
+        read: &OutlineRead<'_>,
+        events: &[Event],
+        refresh_titles: bool,
+        count_reader: Option<Uuid>,
+    ) -> Result<(), TaskError> {
+        let knowledge_changes = events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event.kind.as_str(),
+                    "knowledge.approved"
+                        | "knowledge.edited"
+                        | "knowledge.removed"
+                        | "knowledge.restored"
+                        | "knowledge.rule_changed"
+                        | "knowledge.taken_back"
+                )
+            })
+            .collect::<Vec<_>>();
+        if !refresh_titles && count_reader.is_none() && knowledge_changes.is_empty() {
+            return Ok(());
+        }
+        for row in read.repo().requests().await? {
+            if row.kind == "knowledge"
+                && knowledge_changes.iter().any(|event| {
+                    event.kind == "knowledge.taken_back" || request_id(event) != Some(row.id)
+                })
+            {
+                return Err(reset());
+            }
+            if (refresh_titles && matches!(row.kind.as_str(), "question" | "approval" | "result"))
+                || (row.status == "pending"
+                    && row.requester_agent_id.is_some()
+                    && count_reader.is_some_and(|person| row.waits_on == Some(person)))
+            {
+                self.requests.insert(row.id);
+            }
+        }
+        Ok(())
     }
 
     fn task_event(&mut self, event: &Event, record: &str, id: Uuid) -> Result<(), TaskError> {
@@ -209,11 +256,10 @@ impl Changes {
         match record {
             "checkpoint" => {
                 self.checkpoints.insert(id);
-                self.fields.extend([Field::Summary, Field::Timing]);
+                self.fields.insert(Field::Timing);
             }
             "request" => {
                 self.requests.insert(id);
-                self.fields.insert(Field::Summary);
             }
             "file" => {
                 let version = event
@@ -226,7 +272,7 @@ impl Changes {
                     .entry(id)
                     .and_modify(|previous| *previous = (*previous).min(version))
                     .or_insert(version);
-                self.fields.extend([Field::Summary, Field::Draft]);
+                self.fields.insert(Field::Draft);
             }
             "task" if event.kind.starts_with("task.") => {
                 self.fields.insert(Field::Summary);
@@ -249,6 +295,75 @@ impl Changes {
         }
         Ok(())
     }
+}
+
+fn resets_context(read: &OutlineRead<'_>, event: &Event) -> bool {
+    let space = event.refs.space_id;
+    // A rename updates agent memberships across the tenant in one write.
+    matches!(
+        event.kind.as_str(),
+        "agent.renamed"
+            | "person.changed"
+            | "person.grants_changed"
+            | "person.space_role_cap_changed"
+    ) || (event.kind == "space.hold_changed" && space.is_none())
+        || (space == Some(read.task.space_id)
+            && matches!(
+                event.kind.as_str(),
+                "space.changed"
+                    | "space.hold_changed"
+                    | "space.archived"
+                    | "space.restored"
+                    | "member.changed"
+                    | "member.left"
+                    | "member.removed"
+                    | "member.added"
+                    | "member.joined"
+                    | "agent.removed_from_space"
+            ))
+}
+
+fn request_count_reader(read: &OutlineRead<'_>, events: &[Event]) -> Option<Uuid> {
+    if read.caller.is_agent()
+        || !events.iter().any(|event| {
+            event.kind != "request.reminder_due"
+                && (event.kind.starts_with("request.") || request_id(event).is_some())
+        })
+    {
+        return None;
+    }
+    stored_id(read.caller.person_id())
+}
+
+async fn changed_children(
+    read: &OutlineRead<'_>,
+    other: BTreeSet<Uuid>,
+    planned: &BTreeSet<Uuid>,
+) -> Result<BTreeSet<Uuid>, TaskError> {
+    let repo = TaskRepository::builder()
+        .connection(read.handle.transaction())
+        .build();
+    let rows = repo.by_ids(&other.into_iter().collect::<Vec<_>>()).await?;
+    // Planning a task also renews its parent's claim.
+    let parents = rows
+        .iter()
+        .filter(|row| planned.contains(&row.id))
+        .filter_map(|row| row.parent_id)
+        .filter(|id| *id != read.task.id)
+        .collect::<BTreeSet<_>>();
+    Ok(rows
+        .into_iter()
+        .chain(
+            repo.by_ids(&parents.into_iter().collect::<Vec<_>>())
+                .await?,
+        )
+        .filter(|row| {
+            row.parent_id == Some(read.task.id)
+                && row.tenant_id == read.task.tenant_id
+                && row.space_id == read.task.space_id
+        })
+        .map(|row| row.id)
+        .collect())
 }
 
 #[derive(Deserialize, PartialEq, Serialize)]

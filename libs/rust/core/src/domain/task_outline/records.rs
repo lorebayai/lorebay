@@ -85,7 +85,7 @@ impl OutlineRead<'_> {
         let mut audience = None;
         let needs_records =
             latest.is_some() && affected.is_none_or(|chapters| !chapters.is_empty());
-        if needs_records && self.space_allows("get_request").await? {
+        if latest.is_some() && self.space_allows("get_request").await? {
             let result = self
                 .state
                 .request_audience(self.handle.transaction(), self.caller)
@@ -109,7 +109,7 @@ impl OutlineRead<'_> {
             children,
             request_links: Vec::new(),
         };
-        if let Some(audience) = audience {
+        if needs_records && let Some(audience) = audience {
             self.request_records(&mut records, &mut header, db_now, audience)
                 .await?;
         }

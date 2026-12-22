@@ -1,6 +1,7 @@
 use crate::comments::{add as add_comment, server_with_comments};
 use crate::helpers::done_result;
 use crate::idempotency;
+use chrono::{TimeDelta, Utc};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
@@ -1446,18 +1447,16 @@ async fn append_checkpoint_and_link(
     task: &Value,
 ) -> Value {
     let path = format!("{}/{}/outline", tasks_path(), task["key"].as_str().unwrap());
-    let saved = list_page(server, person, &path, &[]).await;
-    let checkpoint = append(server, agent, task, "Second checkpoint").await;
-    wait_for_outline_changes(
+    let before = list_page(server, person, &path, &[]).await;
+    let future = json!((Utc::now() + TimeDelta::hours(1)).to_rfc3339());
+    link_deliverable(
         server,
-        person,
-        (&path, saved["revision"].as_str().unwrap()),
-        "the second checkpoint",
-        |page| outline_has_object(page, &checkpoint["checkpoint"]["id"]),
+        agent,
+        task,
+        "https://example.com/two",
+        Some(&future),
     )
     .await;
-    let before = list_page(server, person, &path, &[]).await;
-    link_deliverable(server, agent, task, "https://example.com/two", None).await;
     let delta = wait_for_outline_changes(
         server,
         person,
@@ -1474,7 +1473,38 @@ async fn append_checkpoint_and_link(
     assert_ne!(before["header"]["draft"], fresh["header"]["draft"]);
     assert_eq!(delta["header"]["draft"], fresh["header"]["draft"]);
     assert_eq!(outline_files([&before, &delta]), outline_files([&fresh]));
+
+    let old = future_link_status(&fresh);
+    let checkpoint = append(server, agent, task, "Second checkpoint").await;
+    let delta = wait_for_outline_changes(
+        server,
+        person,
+        (&path, fresh["revision"].as_str().unwrap()),
+        "the second checkpoint",
+        |page| outline_has_object(page, &checkpoint["checkpoint"]["id"]),
+    )
+    .await;
+    let updated = list_page(server, person, &path, &[]).await;
+    let moved = future_link_status(&delta);
+    assert_eq!(old["id"], moved["id"]);
+    assert_eq!(old["at"], moved["at"]);
+    assert_eq!(old["chapter"].as_i64().unwrap() + 1, moved["chapter"]);
+    assert_eq!(moved, future_link_status(&updated));
+    assert_eq!(
+        delta["chapters"],
+        json!(&updated["chapters"].as_array().unwrap()[1..])
+    );
     checkpoint
+}
+
+fn future_link_status(outline: &Value) -> &Value {
+    outline_objects(outline)
+        .iter()
+        .find(|row| {
+            row["kind"] == "link_status"
+                && row["record"]["link"]["address"] == "https://example.com/two"
+        })
+        .unwrap()
 }
 
 async fn assert_dated_link(
@@ -1486,18 +1516,15 @@ async fn assert_dated_link(
 ) {
     let path = format!("{}/{}", tasks_path(), task["key"].as_str().unwrap());
     let outline = list_page(server, person, &format!("{path}/outline"), &[]).await;
-    let objects = outline["objects"].as_array().unwrap();
-    assert_eq!(
-        objects
-            .iter()
-            .filter(|row| row["kind"] == "link_status")
-            .count(),
-        1
-    );
-    let status = objects
+    let objects = outline_objects(&outline);
+    let statuses = objects
         .iter()
-        .find(|row| row["kind"] == "link_status")
-        .unwrap();
+        .filter(|row| {
+            row["kind"] == "link_status" && row["record"]["link"]["address"] == REVIEWED_LINK
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(statuses.len(), 1);
+    let status = statuses[0];
     assert_eq!(status["record"]["link"]["status"], "Reviewed");
     assert_eq!(status["at"], *at);
     assert_eq!(status["chapter"], 1);

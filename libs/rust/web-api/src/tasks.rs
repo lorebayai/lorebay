@@ -2620,7 +2620,7 @@ pub(crate) async fn history<S: WebApiState>(
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
         ("chapter" = Option<i64>, Query, minimum = 1, description = "One chapter number, including its body and records"),
-        ("since" = Option<String>, Query, description = "A saved outline revision. An unusable revision requires a fresh outline."),
+        ("since" = Option<String>, Query, description = "A saved outline revision. An unusable revision requires a fresh outline. Changes without an event, such as a renewed claim, held pick, passed deadline, or Host rule change, appear on a read without since."),
         ("order" = inline(Option<OutlineOrderParam>), Query, description = "oldest (default) or newest"),
         PageQuery,
     ),
