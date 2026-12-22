@@ -3159,6 +3159,7 @@ async fn check_private_allowance(fixture: &Fixture) -> anyhow::Result<()> {
         entitlements: Some(Arc::new(SpaceAllowance::Private {
             existing: used.id.clone(),
         })),
+        personal_spaces: true,
         ..Gates::default()
     });
     let duplicate = access_change(Some(SpaceVisibility::Private), None)?;
@@ -3182,6 +3183,13 @@ async fn check_private_allowance(fixture: &Fixture) -> anyhow::Result<()> {
         create_space_as_owner(&custom, &personal, private).await,
         Err(SpaceError::Input(SpaceInputError::PersonalVisibility))
     ));
+    let events = persisted_event_count(&fixture.database).await?;
+    let mine = NewSpace::new("Mine".into(), None)?;
+    assert!(matches!(
+        create_space_as_owner(state, &personal, mine).await,
+        Err(SpaceError::FeatureUnsupported)
+    ));
+    assert_eq!(persisted_event_count(&fixture.database).await?, events);
     Ok(())
 }
 

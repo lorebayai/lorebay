@@ -229,6 +229,7 @@ async fn approve_device_request_issues_cli_tokens_on_internal_route() {
     let server = Server::configured_with_users(
         &[("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)],
         |config| {
+            config["release"]["personal_spaces"] = json!(true);
             config["identity"]["device_poll_interval_seconds"] = json!(1);
             config["identity"]["device_verification_rate_limit"] = json!(2);
             config["identity"]["device_verification_rate_window_seconds"] = json!(60);

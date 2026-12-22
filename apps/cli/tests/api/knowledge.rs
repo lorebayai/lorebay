@@ -21,7 +21,9 @@ use reqwest::Method;
 
 #[tokio::test]
 async fn knowledge_write_then_show_prints_content() {
-    let (server, space) = knowledge_context().await;
+    let settings = json!({"release": {"personal_spaces": true}});
+    let server = Server::signed_in_with(settings).await;
+    let space = create(&server, "Team").await;
     let content = "# Guide\n\t**source**\r\n\u{1b}[31m\u{7}\u{200f}";
     let summary = "Summary\n\t\u{1b}[31m\u{200f}";
     let entry = create_entry(&server, &space, "guide.md", summary, content).await;

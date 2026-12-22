@@ -115,7 +115,7 @@ fn strip_notices(value: &mut Value) {
     reason = "one API replay flow includes its successful writes and required refusal boundaries"
 )]
 async fn cross_tenant_and_cross_account_idempotency_isolation() {
-    let server = api_helpers::two_people().await;
+    let server = api_helpers::two_people_with_personal_spaces().await;
     let alice = api_helpers::create_password_session_ok(&server, api_helpers::DEVICE_A).await;
     let bob_response = server
         .create_session(

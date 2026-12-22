@@ -1,5 +1,5 @@
 use axum::extract::FromRequestParts;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::env;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::fs;
@@ -35,10 +35,11 @@ use lorebay_auth::{
 use lorebay_core::{
     Caller, CallerError, CallerPolicy, CallerResolver, ChangeConsumer, CliSignInEndReason,
     DatabaseTransactions, Entitlements, EventLog, EventWake, IneligibleReason, LibraryInterfaces,
-    LibrarySettings, LibraryState, NewTenant, OperationWriteRecord, Person, PersonalContextAccess,
-    PersonalContextJournal, RecordRef, Refs, RequestKinds, Tenant, TenantDetails, TenantKind,
-    TenantSlug, WriteOperation, WriteRecord, WriteScope, create_tenant, delete_tenant,
-    people_in_tenant, personal_context_purge_function, resolve_tenant_slug, tenants_by_id,
+    LibrarySettings, LibraryState, NewTenant, OperationWriteRecord, PERSONAL_SPACES_SURFACE,
+    Person, PersonalContextAccess, PersonalContextJournal, RecordRef, Refs, RequestKinds,
+    SHORT_LINKS_SURFACE, Tenant, TenantDetails, TenantKind, TenantSlug, WriteOperation,
+    WriteRecord, WriteScope, create_tenant, delete_tenant, people_in_tenant,
+    personal_context_purge_function, resolve_tenant_slug, tenants_by_id,
 };
 use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{
@@ -55,7 +56,7 @@ use lorebay_storage::{
     Upload, default_blob_store, journal_entry, purge_functions,
 };
 use lorebay_testkit::database::{postgres, sqlite};
-use lorebay_types::{Bases, Clock, HashKey, Parts, Secret};
+use lorebay_types::{Bases, Clock, HashKey, Parts, Released, Secret};
 use sea_orm::sea_query::{
     Alias, Asterisk, Cond, Expr, ExprTrait, Func, LockBehavior, LockType, Query,
 };
@@ -2255,8 +2256,10 @@ fn build_library_state_with(
     if let Some(policy) = policy {
         interfaces.caller_policy = policy;
     }
+    let surfaces = HashSet::from([PERSONAL_SPACES_SURFACE, SHORT_LINKS_SURFACE]);
     LibraryState::new(
         LibrarySettings::builder()
+            .released(Released::builder().surfaces(surfaces).build())
             .web_base("http://localhost")
             .public_url("http://127.0.0.1:8080")
             .mcp_path("/mcp")

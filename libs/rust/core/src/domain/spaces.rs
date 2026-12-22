@@ -43,8 +43,8 @@ use crate::repository::{
 };
 use crate::{
     CallContext, CallTarget, Caller, LibrarySettings, LibraryState, Membership, MembershipPage,
-    MembershipPosition, OperationHandle, SpaceRoleCap, TenantKind, Write, WriteOperation,
-    WriteSubject, lock_tenant_for_space_state, read_memberships, space_of_target,
+    MembershipPosition, OperationHandle, PERSONAL_SPACES_SURFACE, SpaceRoleCap, TenantKind, Write,
+    WriteOperation, WriteSubject, lock_tenant_for_space_state, read_memberships, space_of_target,
 };
 
 mod discovery;
@@ -651,6 +651,7 @@ pub(crate) async fn begin_space_creation(
     caller: &Caller,
     mut input: NewSpace,
 ) -> Result<NewSpace, SpaceError> {
+    check_personal_release(write.state().settings(), caller.tenant_kind)?;
     input.visibility = input.resolved_visibility(caller.tenant_kind)?;
     write
         .begin_operation(caller, WriteOperation::CreateSpace, CallTarget::None)
@@ -1387,6 +1388,13 @@ pub(super) async fn person_for(
         .ok_or_else(|| DbErr::Type("Missing caller person".into()).into())
 }
 
+fn check_personal_release(settings: &LibrarySettings, kind: TenantKind) -> Result<(), SpaceError> {
+    if kind == TenantKind::Personal && !settings.released.contains(PERSONAL_SPACES_SURFACE) {
+        return Err(SpaceError::FeatureUnsupported);
+    }
+    Ok(())
+}
+
 async fn insert_space(
     write: &Write<'_>,
     caller: &Caller,
@@ -1579,6 +1587,7 @@ pub async fn create_space_for_agent_in(
     mut input: NewSpace,
 ) -> Result<CreatedAgentSpace, SpaceError> {
     caller.agent()?;
+    check_personal_release(write.state().settings(), caller.tenant_kind)?;
     input.visibility = input.resolved_visibility(caller.tenant_kind)?;
     write
         .begin_space_for_agent(caller, input.visibility)
@@ -1612,14 +1621,6 @@ pub async fn create_space_for_agent(
     input: NewSpace,
 ) -> Result<CreatedAgentSpace, SpaceError> {
     caller.agent()?;
-    if caller.tenant_kind == crate::TenantKind::Personal
-        && !state
-            .settings()
-            .released
-            .contains(crate::PERSONAL_SPACES_SURFACE)
-    {
-        return Err(SpaceError::FeatureUnsupported);
-    }
     state
         .run_write(async |write| create_space_for_agent_in(write, caller, input).await)
         .await
