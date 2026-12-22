@@ -179,7 +179,8 @@ impl Changes {
                 let (kind, id) =
                     request.map_or((record.kind.as_str(), record.id), |id| ("request", id));
                 changes.task_event(event, kind, id)?;
-                refresh_titles |= event.operation == "ChangeTask" && kind == "task";
+                refresh_titles |= kind == "task"
+                    && matches!(event.operation.as_str(), "ChangeTask" | "FinishTask");
             } else if let Some(task) = task {
                 other.insert(task);
                 if event.kind == "task.planned" {

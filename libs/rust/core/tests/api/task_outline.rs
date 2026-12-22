@@ -241,7 +241,7 @@ async fn check_chapters(fixture: &Fixture) {
     append(&later, &fixture.agent, &task, "Second checkpoint").await;
     assert_walk(fixture, &later, &task, first, &request).await;
 
-    let closed = finish_with_reviews(fixture, &later, &task, &child).await;
+    let closed = finish_with_reviews(fixture, &later, (&task, &request), &child).await;
     assert_finished(&closed);
     assert_rename_resets_outline(fixture, &later, &task, &closed.revision).await;
 }
@@ -362,7 +362,7 @@ impl CallerPolicy for DenyRequest {
 async fn finish_with_reviews(
     fixture: &Fixture,
     state: &LibraryState,
-    task: &CreatedTask,
+    (task, answered): (&CreatedTask, &str),
     child: &CreatedTask,
 ) -> TaskOutline {
     let reviewer = super::add_space_admin(fixture, "bob", "Bob").await;
@@ -371,7 +371,17 @@ async fn finish_with_reviews(
         .await
         .unwrap();
     finish(fixture, state, child).await;
+    wait_for_events(&fixture.database, 1, |event| event.kind == "task.finished")
+        .await
+        .unwrap();
+    let before = read(fixture, state, task, None, None).await.revision;
     finish(fixture, state, task).await;
+    wait_for_outline("the answered request's new task title", async || {
+        let page = saved_outline(fixture, state, task, Some(&before));
+        let objects = page.await.unwrap().objects;
+        objects.iter().any(|row| row.id == answered).then_some(())
+    })
+    .await;
     let closed = read(fixture, state, task, None, None).await;
     let summary = &closed.header.as_ref().unwrap().summary;
     assert_to_review(summary, &reviewer);
@@ -662,6 +672,7 @@ async fn ask(fixture: &Fixture, state: &LibraryState, task: &CreatedTask) -> Str
 
 async fn finish(fixture: &Fixture, state: &LibraryState, task: &CreatedTask) {
     let finish = TaskFinishInput::builder()
+        .title(Some("Finished run".to_owned().try_into().unwrap()))
         .result(
             TaskResultInput::try_new(
                 TaskResultDraft::builder()
