@@ -63,11 +63,12 @@ status with `/lorebay:status` / `$lorebay:status`, or change/clear choices
 with `/lorebay:choose` / `/lorebay:clear-choice` or `$lorebay:choose` /
 `$lorebay:clear-choice` (`--folder` for one folder); `choices.json` is editable.
 `UserPromptSubmit` adds unread session arrivals (`Arrived`) when present.
-`PreToolUse` adds `session_id` (and bound `agent_id` when unset) to Lorebay
-tool calls; `PostToolUse` renews held task leases in the background every 5
-minutes without blocking calls. On uncheckpointed working tasks, `Stop` holds
-the stop once per task every 30 minutes (passing when unreachable); toggle it
-per repository with `/lorebay:stop-reminder [on|off]` or
+`PreToolUse` adds `session_id` (and bound `agent_id` when unset) to Lorebay tool
+calls (in Claude Code's auto mode a script's call is denied with the values to
+pass, except sign-in tools); `PostToolUse` renews held task leases in the
+background every 5 minutes without blocking calls. On uncheckpointed working
+tasks, `Stop` holds the stop once per task every 30 minutes (passing when
+unreachable); toggle it per repository with `/lorebay:stop-reminder [on|off]` or
 `$lorebay:stop-reminder [on|off]`. On `SessionStart` or after a Lorebay tool
 call, it mints a renewal-only token in `${CLAUDE_PLUGIN_DATA}/renewal.json`
 (fallback `$CLAUDE_CONFIG_DIR/lorebay-renewal.json`) or

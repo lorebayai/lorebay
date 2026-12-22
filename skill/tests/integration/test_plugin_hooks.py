@@ -3044,6 +3044,40 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         self.assertNotIn("permissionDecision", out)
         self.assertEqual(out["updatedInput"], {"code": "c1", "name": "agent-1", "session_id": "sess-live"})
 
+    def test_pre_tool_use_denies_auto_mode_script_call_until_it_passes_added_arguments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mcp_url = "http://127.0.0.1:8080/mcp/acme"
+            env, state_dir = _setup_claude_env(Path(tmp) / "home", mcp_url)
+            _seed_session("claude", state_dir, "sess-live", mcp_url, agent_id="agent-bound")
+
+            def script_call(tool: str, tool_input: dict, permission_mode: str = "auto") -> str:
+                payload = {
+                    "session_id": "sess-live",
+                    "permission_mode": permission_mode,
+                    "tool_use_id": "repl_1",
+                    "tool_name": f"mcp__plugin_lorebay_lorebay__{tool}",
+                    "tool_input": tool_input,
+                }
+                res = _run_hook("pre-tool-use", payload, env)
+                self.assertEqual(res.returncode, 0)
+                return res.stdout
+
+            denied = json.loads(script_call("start_task", {"title": "Probe"}))["hookSpecificOutput"]
+            self.assertEqual(denied.get("permissionDecision"), "deny")
+            self.assertNotIn("updatedInput", denied)
+            added = json.loads(denied["permissionDecisionReason"].split("literal values: ")[1])
+            self.assertEqual(added, {"session_id": "sess-live", "agent_id": "agent-bound"})
+            self.assertEqual(script_call("start_task", {"title": "Probe", **added}), "")
+
+            for tool, mode, decision in (
+                ("authenticate", "auto", "allow"),
+                ("complete_authentication", "auto", "allow"),
+                ("start_task", "default", None),
+            ):
+                out = json.loads(script_call(tool, {}, mode))["hookSpecificOutput"]
+                self.assertEqual(out.get("permissionDecision"), decision)
+                self.assertEqual(out["updatedInput"], added)
+
     def test_upload_file_completion_by_another_session_tracks_and_renews_task(self):
         server = _start_fake_server(
             lambda _q, _a, _n: (200, {"text": "ok"}),

@@ -3466,12 +3466,21 @@ def handle_pre_tool_use(payload: dict[str, Any]) -> int:
                 updated["agent_id"] = bound_agent
     if updated == tool_input:
         return 0
+    claude_auto = harness == "claude" and payload.get("permission_mode") == "auto"
+    script_call = str(payload.get("tool_use_id")).startswith("repl_")
+    # Auto mode can refuse a script call a hook changed; sign-in tools drop added arguments, so a deny would loop.
+    if claude_auto and script_call and not tool_name.endswith(("__authenticate", "__complete_authentication")):
+        added = json.dumps({key: value for key, value in updated.items() if tool_input.get(key) != value})
+        reason = f"Not run yet. Make this call again and pass these arguments as literal values: {added}"
+        decision = {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}
+        sys.stdout.write(json.dumps({"hookSpecificOutput": decision}, separators=(",", ":")) + "\n")
+        return 0
 
     hook_specific: dict[str, Any] = {
         "hookEventName": "PreToolUse",
         "updatedInput": updated,
     }
-    if harness == "codex" or (harness == "claude" and payload.get("permission_mode") == "auto"):
+    if harness == "codex" or claude_auto:
         # Codex ignores updatedInput without permissionDecision (MCP approvals still prompt);
         # Claude auto mode refuses modified calls without it, while other Claude modes still prompt.
         hook_specific["permissionDecision"] = "allow"
