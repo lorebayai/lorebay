@@ -1787,8 +1787,22 @@ async fn browser_only_operation_refuses_an_agent() {
         (Method::GET, "/v1/me/sign-in-requests/anything", &cli),
         (Method::POST, "/v1/namespaces/team/sign-ins", &unnamed),
         (Method::POST, "/v1/namespaces/team/sign-ins", &cli),
+        (Method::GET, "/v1/me/device-requests/AAAA-AAAA", &unnamed),
+        (Method::GET, "/v1/me/device-requests/AAAA-AAAA", &cli),
+        (Method::POST, "/v1/me/device-requests/AAAA-AAAA", &unnamed),
+        (Method::POST, "/v1/me/device-requests/AAAA-AAAA", &cli),
         (Method::POST, "/v1/namespaces/team/mark-seen", &named),
         (Method::POST, "/v1/namespaces/team/mark-seen", &cli),
+        (
+            Method::POST,
+            "/v1/namespaces/team/spaces/team/mark-seen",
+            &named,
+        ),
+        (
+            Method::POST,
+            "/v1/namespaces/team/spaces/team/mark-seen",
+            &cli,
+        ),
     ];
     for (method, path, caller) in routes {
         let mut req = server

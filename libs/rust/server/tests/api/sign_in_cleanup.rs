@@ -3,6 +3,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
+use jsonwebtoken::dangerous::insecure_decode_claims;
 use lorebay_audit::{AuditQuery, list_audit_entries};
 use lorebay_auth::{
     AuthState, OrgTenant, UsersFileAccounts, delete_account, delete_org_tenant,
@@ -199,6 +200,11 @@ pub(super) async fn register_client(auth: &AuthState, name: &str) -> Result<Stri
 }
 
 async fn browser_for(auth: &AuthState, bearer: &str) -> Result<String> {
+    if insecure_decode_claims::<Value>(bearer)
+        .is_ok_and(|claims| claims["kind"].as_str() != Some("person_sign_in"))
+    {
+        return Ok(bearer.to_owned());
+    }
     let namespaces = credential_body(
         credential_request(
             auth,

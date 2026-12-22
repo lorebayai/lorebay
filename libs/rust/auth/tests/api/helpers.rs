@@ -1819,7 +1819,23 @@ pub(super) async fn approved_device_code(
         .as_str()
         .context("missing namespace slug")?;
     if let Some(cli) = cli {
-        assert_device_code_requires_fresh_sign_in(state, &path, cli, namespace).await?;
+        for (method, body) in [
+            (Method::GET, Value::Null),
+            (
+                Method::POST,
+                json!({"decision":"confirm", "namespace":namespace}),
+            ),
+        ] {
+            let refusal = auth_json(
+                state,
+                (method, &path),
+                body,
+                Some(cli),
+                StatusCode::FORBIDDEN,
+            )
+            .await?;
+            assert_eq!(refusal["code"], "caller.browser_only");
+        }
     }
     response_json(
         auth_request(

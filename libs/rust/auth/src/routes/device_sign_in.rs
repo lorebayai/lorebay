@@ -12,7 +12,7 @@ use utoipa::ToSchema;
 
 use super::present_field;
 use crate::AuthState;
-use crate::caller::PersonAccount;
+use crate::caller::SignedInAccount;
 use crate::domain::device_sign_in::{
     self, DeviceDecision, DeviceDetails, DeviceError, DeviceTarget, DeviceVerification,
 };
@@ -46,7 +46,7 @@ pub(crate) struct DeviceDecisionRequest {
         ),
         (status = 401, description = "auth.unauthorized, caller.account_deleted, cli_sign_in.ended, or session.ended", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "session.fresh_sign_in_required, caller.person_only or a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "session.fresh_sign_in_required, caller.browser_only or a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic for an unknown, expired or already decided request", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "sign_in.locked. retry_at gives the time verification can be retried.", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))
@@ -59,7 +59,7 @@ pub(crate) struct DeviceDecisionRequest {
 )]
 pub(crate) async fn read(
     State(state): State<AuthState>,
-    caller: PersonAccount,
+    caller: SignedInAccount,
     Extension(ClientIp(address)): Extension<ClientIp>,
     path: Result<Path<Secret<String>>, PathRejection>,
 ) -> Result<Response, AuthProblem> {
@@ -91,7 +91,7 @@ pub(crate) async fn read(
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized, caller.account_deleted, cli_sign_in.ended, or session.ended", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "session.fresh_sign_in_required, caller.person_only or a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "session.fresh_sign_in_required, caller.browser_only or a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic for an unknown, expired or already decided request or an unavailable namespace", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
@@ -108,7 +108,7 @@ pub(crate) async fn read(
 )]
 pub(crate) async fn decide(
     State(state): State<AuthState>,
-    caller: PersonAccount,
+    caller: SignedInAccount,
     Extension(ClientIp(address)): Extension<ClientIp>,
     path: Result<Path<Secret<String>>, PathRejection>,
     request: Request,

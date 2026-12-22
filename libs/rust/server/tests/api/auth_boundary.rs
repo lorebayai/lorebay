@@ -2522,11 +2522,9 @@ async fn mounted_callers_and_signed_files_keep_active_outcomes() {
     with_mounted(&fixture, async |mounted| {
         let auth = &mounted.auth;
         let person = log_in(auth).await?;
-        let session = sign_in_session(auth).await?;
-        let browser = session["access_token"].as_str().unwrap();
         let registered = credential_body(credential_request(auth, (Method::POST, "/oauth/register", json!({"client_name":"Worker", "redirect_uris":[CREDENTIAL_REDIRECT], "token_endpoint_auth_method":"none"}), None)).await?, StatusCode::CREATED).await?;
         let client = registered["client_id"].as_str().unwrap();
-        let code = approve_code(auth, client, browser).await?;
+        let code = approve_code(auth, client, &person).await?;
         let tokens = credential_body(credential_request(auth, (Method::POST, "/oauth/token", json!({"grant_type":"authorization_code", "client_id":client, "code":code, "redirect_uri":CREDENTIAL_REDIRECT, "code_verifier":CREDENTIAL_VERIFIER}), None)).await?, StatusCode::OK).await?;
         let agent = credential_bearer(&tokens);
         let owner = people_in_tenant(auth.database.connection(), auth.org_tenant.get().unwrap()).await?.remove(0);
