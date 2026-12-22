@@ -1,6 +1,7 @@
 #![cfg(test)]
 
 mod agent_files;
+mod agent_headers;
 mod agents;
 mod authorization;
 mod claim_renewals;
