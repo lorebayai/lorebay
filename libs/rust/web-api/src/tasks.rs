@@ -9,12 +9,12 @@ use lorebay_core::{
     AcceptTaskInput, AgentCheckpointPreview, AgentFile, AgentFileRole, Caller, CancelTaskInput,
     Checkpoint, CheckpointAdded, CheckpointSteps, ConfidenceLevel, CreatedTask, DecisionInput,
     DecisionItem, DeclineTaskInput, HistoryPageInput, LatestCheckpoint, NamespaceTaskSummary,
-    NewCheckpoint, NotePassage, NotePassageInput, OpenNote, OpenNoteInput, OpenNoteKind,
+    NewCheckpoint, NewTask, NotePassage, NotePassageInput, OpenNote, OpenNoteInput, OpenNoteKind,
     PageArgument, PageOptions, ParentTask, ResultConfidence, ResultDeliverable,
     ResultDeliverableTombstone, ResultSection, ReturnTaskInput, ReviewTaskInput, ReviewTaskResult,
     ReviewerRef, SpaceIdentity, TargetKind, TaskCancelCode, TaskCancelReason, TaskCancellation,
     TaskChanges, TaskClaim, TaskDeclineReason, TaskEnding, TaskFailure, TaskFailureInput,
-    TaskFailureSource, TaskFilters, TaskFinishInput, TaskFlag, TaskGroup, TaskGroupPage,
+    TaskFailureSource, TaskFilters, TaskFinishInput, TaskFlag, TaskGoal, TaskGroup, TaskGroupPage,
     TaskGroupQuery, TaskGroups, TaskHistory, TaskInclude, TaskIncludeRequest, TaskKeyword,
     TaskNote, TaskOutlineInput, TaskRead, TaskReason, TaskResult, TaskResultDraft, TaskResultInput,
     TaskResultVersion, TaskReturnTag, TaskReviewState, TaskState, TaskSummary, TaskTarget,
@@ -75,6 +75,13 @@ pub(crate) struct CreateTaskRequest {
     )]
     #[schema(nullable = false)]
     parent: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    goal: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -462,6 +469,7 @@ pub(crate) struct TaskPath {
 pub(crate) struct ListTasksQuery {
     person: Option<String>,
     agent: Option<String>,
+    goal: Option<String>,
     state: Option<String>,
     /// Selects the calling agent's Working and Waiting tasks, or those of the calling person's agents.
     #[param(required = false)]
@@ -764,12 +772,33 @@ pub(crate) struct CreatedTaskResponse {
     outcome: WriteOutcome,
     #[schema(required = true)]
     parent: Option<ParentTaskResponse>,
+    #[schema(required = true)]
+    goal: Option<TaskGoalResponse>,
     title: String,
     key: String,
     #[schema(value_type = String)]
     task_id: Secret<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     removed: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskGoalResponse {
+    #[schema(value_type = String, format = "uuid")]
+    id: Uuid,
+    key: String,
+    title: String,
+}
+
+impl From<TaskGoal> for TaskGoalResponse {
+    fn from(goal: TaskGoal) -> Self {
+        Self {
+            id: goal.id,
+            key: goal.key,
+            title: goal.title,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -814,6 +843,8 @@ pub(crate) struct TaskSummaryResponse {
     flags: Vec<TaskFlag>,
     #[schema(required = true)]
     parent: Option<ParentTaskResponse>,
+    #[schema(required = true)]
+    goal: Option<TaskGoalResponse>,
     key: String,
     #[schema(value_type = String)]
     task_id: Secret<String>,
@@ -1731,6 +1762,7 @@ impl TryFrom<ListTasksQuery> for TaskGroupQuery {
         let filters = TaskFilters::builder()
             .person(query.person)
             .agent(query.agent)
+            .goal(query.goal)
             .state(state)
             .own(query.own)
             .claimable(query.claimable)
@@ -1790,6 +1822,7 @@ impl TryFrom<CreatedTask> for CreatedTaskResponse {
             .claim(task.claim.map(TryInto::try_into).transpose()?)
             .outcome(WriteOutcome::Done)
             .parent(task.parent.map(Into::into))
+            .goal(task.goal.map(Into::into))
             .key(task.key)
             .task_id(task.task_id)
             .title(task.task_title)
@@ -1806,6 +1839,7 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
             .claim(task.claim.map(TryInto::try_into).transpose()?)
             .flags(task.flags)
             .parent(task.parent.map(Into::into))
+            .goal(task.goal.map(Into::into))
             .key(task.key)
             .task_id(task.task_id)
             .title(task.title)
@@ -2195,7 +2229,7 @@ pub(crate) async fn list<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; task.agent_only; task.other_sponsor; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "task.claim_lapsed; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.claim_lapsed; task.goal_not_in_force; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -2213,8 +2247,11 @@ pub(crate) async fn create<S: WebApiState>(
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<CreateTaskRequest>,
 ) -> Result<(StatusCode, Json<CreatedTaskResponse>), ApiProblem> {
-    let (parent, title): (Option<String>, TaskTitle) =
-        (request.parent.clone(), request.clone().try_into()?);
+    let (parent, goal, title): (Option<String>, Option<String>, TaskTitle) = (
+        request.parent.clone(),
+        request.goal.clone(),
+        request.clone().try_into()?,
+    );
     caller.agent()?;
     let operation = if parent.is_some() {
         WriteOperation::CreateTask
@@ -2243,10 +2280,11 @@ pub(crate) async fn create<S: WebApiState>(
         target: CallTarget::Space(&space),
     };
     let task = match write_once(state.library(), call, async |write| {
+        let new_task = NewTask::builder().title(title).goal(goal).build();
         let task = if let Some(parent) = parent.as_deref() {
-            plan_task(write, &caller, &space, parent, title).await?
+            plan_task(write, &caller, &space, parent, new_task).await?
         } else {
-            create_task(write, &caller, &space, title).await?
+            create_task(write, &caller, &space, new_task).await?
         };
         let outcome = RecordedOutcome {
             status: 201_u16,
@@ -2259,20 +2297,28 @@ pub(crate) async fn create<S: WebApiState>(
     {
         Written::First(task) => task,
         Written::Repeated(outcome) => {
-            let id = encode_task_id(outcome.result_ids[0]);
-            let read = read_task_by_id(state.library(), &caller, &id, None).await?;
-            CreatedTask {
-                claim: read.task.claim,
-                parent: read.task.parent,
-                goal: read.task.goal,
-                task_title: read.task.title,
-                key: read.task.key,
-                task_id: read.task.task_id,
-                removed: Vec::new(),
-            }
+            repeat_created_task(state.library(), &caller, &outcome).await?
         }
     };
     Ok((StatusCode::CREATED, Json(task.try_into()?)))
+}
+
+async fn repeat_created_task(
+    library: &lorebay_core::LibraryState,
+    caller: &Caller,
+    outcome: &RecordedOutcome,
+) -> Result<CreatedTask, ApiProblem> {
+    let id = encode_task_id(outcome.result_ids[0]);
+    let read = read_task_by_id(library, caller, &id, None).await?;
+    Ok(CreatedTask {
+        claim: read.task.claim,
+        parent: read.task.parent,
+        goal: read.task.goal,
+        task_title: read.task.title,
+        key: read.task.key,
+        task_id: read.task.task_id,
+        removed: Vec::new(),
+    })
 }
 
 #[utoipa::path(
@@ -2346,7 +2392,7 @@ pub(crate) async fn read<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "task.claim_lapsed; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.claim_lapsed; task.goal_not_in_force; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired; task.passage_not_deliverable; task.passage_not_text; task.passage_version_mismatch; task.passage_out_of_range", body = ProblemDocument, content_type = "application/problem+json"),
@@ -2505,7 +2551,7 @@ pub(crate) async fn claim<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; task.agent_only; task.other_sponsor; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "task.claim_lapsed; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.claim_lapsed; task.goal_not_in_force; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -2683,7 +2729,7 @@ pub(crate) async fn outline<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "task.claim_lapsed; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.claim_lapsed; task.goal_not_in_force; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired; task.passage_not_deliverable; task.passage_not_text; task.passage_version_mismatch; task.passage_out_of_range", body = ProblemDocument, content_type = "application/problem+json"),
