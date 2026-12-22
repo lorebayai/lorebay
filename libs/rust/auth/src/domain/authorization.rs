@@ -18,7 +18,9 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use url::Url;
 
-use super::access::{AccessError, active_linked_person, linked_person, lock_account_link};
+use super::access::{
+    AccessError, active_account_namespaces, active_linked_person, linked_person, lock_account_link,
+};
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::oauth_client::RegisteredClientMetadata;
 use super::resource::{ResourceError, resolve_resource};
@@ -130,12 +132,18 @@ pub(crate) struct AuthorizationDetails {
     pub posts: Option<bool>,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) enum AuthorizationTarget {
+    Namespaces(Vec<Tenant>),
+    Tenant(Tenant),
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SignInRequestDetails {
     pub authorization: AuthorizationDetails,
     pub person: Person,
-    pub tenant: Tenant,
+    pub target: AuthorizationTarget,
 }
 
 pub(crate) async fn read_sign_in_request(
@@ -144,19 +152,37 @@ pub(crate) async fn read_sign_in_request(
     input: &AuthorizationInput,
 ) -> Result<SignInRequestDetails, AuthorizationError> {
     let transaction = state.database.connection().begin().await?;
-    let (tenant_id, person) =
-        resolve_authorized_tenant(state, &transaction, account_id, input.resource.as_deref())
-            .await?;
-    let tenant = tenants_by_id(&transaction, slice::from_ref(&tenant_id))
-        .await?
-        .remove(&tenant_id)
-        .ok_or(AuthorizationError::InvalidTarget)?;
+    let (target, person) = match input.resource.as_deref() {
+        Some(resource) => {
+            let (tenant_id, person) =
+                resolve_authorized_tenant(state, &transaction, account_id, Some(resource)).await?;
+            let tenant = tenants_by_id(&transaction, slice::from_ref(&tenant_id))
+                .await?
+                .remove(&tenant_id)
+                .ok_or(AuthorizationError::InvalidTarget)?;
+            (AuthorizationTarget::Tenant(tenant), person)
+        }
+        None => {
+            let namespaces = active_account_namespaces(&transaction, account_id).await?;
+            let personal = namespaces
+                .first()
+                .ok_or(AuthorizationError::InvalidTarget)?;
+            let person = linked_person(&transaction, account_id, &personal.tenant.id)
+                .await?
+                .ok_or(AuthorizationError::InvalidTarget)?;
+            let tenants = namespaces
+                .into_iter()
+                .map(|namespace| namespace.tenant)
+                .collect();
+            (AuthorizationTarget::Namespaces(tenants), person)
+        }
+    };
     let authorization = client_details(&transaction, input).await?;
     transaction.commit().await?;
     Ok(SignInRequestDetails::builder()
         .authorization(authorization)
         .person(person)
-        .tenant(tenant)
+        .target(target)
         .build())
 }
 

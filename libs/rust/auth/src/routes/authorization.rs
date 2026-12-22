@@ -25,8 +25,8 @@ use crate::AuthState;
 use crate::caller::PersonAccount;
 use crate::domain::access::{linked_person, person_in_tenant};
 use crate::domain::authorization::{
-    self, AuthorizationDecision, AuthorizationError, AuthorizationInput, CLI_CLIENT_ID,
-    SignInRequestDetails,
+    self, AuthorizationDecision, AuthorizationError, AuthorizationInput, AuthorizationTarget,
+    CLI_CLIENT_ID, SignInRequestDetails,
 };
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::named_agents::{self, HandOffDecisionError, HandOffDecisionInput};
@@ -56,9 +56,7 @@ pub(crate) struct AuthorizationRequest {
     code_challenge_method: Option<String>,
     /// The client value to send back in the redirect.
     state: Option<String>,
-    /// The namespace's MCP address or the server's bare MCP address, which resolves to the live bootstrap org.
-    #[param(required = true)]
-    #[schema(required = true, nullable = false)]
+    /// The namespace's MCP address, when the client names one.
     resource: Option<String>,
 }
 
@@ -341,7 +339,12 @@ struct SignInRequestResponse {
     name: Option<String>,
     tool: ToolResponse,
     person: PersonResponse,
-    tenant: TenantResponse,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    tenant: Option<TenantResponse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    namespaces: Option<Vec<TenantResponse>>,
     read_only: bool,
     posts: bool,
     #[schema(required = true)]
@@ -396,10 +399,27 @@ struct TenantResponse {
     name: String,
 }
 
+impl From<lorebay_core::Tenant> for TenantResponse {
+    fn from(tenant: lorebay_core::Tenant) -> Self {
+        Self::builder()
+            .id(tenant.id)
+            .slug(tenant.slug)
+            .name(tenant.name)
+            .build()
+    }
+}
+
 impl From<SignInRequestDetails> for SignInRequestResponse {
     fn from(details: SignInRequestDetails) -> Self {
         let posts = details.authorization.posts;
         let data_terms = details.authorization.vendor.data_terms;
+        let (tenant, namespaces) = match details.target {
+            AuthorizationTarget::Tenant(tenant) => (Some(TenantResponse::from(tenant)), None),
+            AuthorizationTarget::Namespaces(namespaces) => (
+                None,
+                Some(namespaces.into_iter().map(TenantResponse::from).collect()),
+            ),
+        };
         Self::builder()
             .kind("first_sign_in")
             .agent(None)
@@ -419,13 +439,8 @@ impl From<SignInRequestDetails> for SignInRequestResponse {
                     .name(details.person.name)
                     .build(),
             )
-            .tenant(
-                TenantResponse::builder()
-                    .id(details.tenant.id)
-                    .slug(details.tenant.slug)
-                    .name(details.tenant.name)
-                    .build(),
-            )
+            .tenant(tenant)
+            .namespaces(namespaces)
             .read_only(false)
             .posts(posts.unwrap_or(false))
             .posts_set_by(posts.map(|_| "tool"))
@@ -576,11 +591,8 @@ fn hand_off_details(
             id: person.id,
             name: person.name,
         },
-        tenant: TenantResponse {
-            id: tenant.id,
-            slug: tenant.slug,
-            name: tenant.name,
-        },
+        tenant: Some(TenantResponse::from(tenant)),
+        namespaces: None,
         read_only: false,
         posts: sign_in.posts,
         posts_set_by: match sign_in.posts_source.as_deref() {
