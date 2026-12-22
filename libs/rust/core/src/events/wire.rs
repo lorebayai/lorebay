@@ -351,6 +351,19 @@ pub const TENANT_DELETED: EventKind = EventKind {
     version: 1,
 };
 
+pub const ACCOUNT_CREATED: EventKind = EventKind {
+    name: "account.created",
+    version: 1,
+};
+pub const ACCOUNT_DELETION_STARTED: EventKind = EventKind {
+    name: "account.deletion_started",
+    version: 1,
+};
+pub const ACCOUNT_DELETED: EventKind = EventKind {
+    name: "account.deleted",
+    version: 1,
+};
+
 /// A kind and its schema version, defined beside the write operations that record it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -375,19 +388,6 @@ pub const KNOWLEDGE_DISMISSED: EventKind = EventKind {
 };
 pub const KNOWLEDGE_TAKEN_BACK: EventKind = EventKind {
     name: "knowledge.taken_back",
-    version: 1,
-};
-
-pub const ACCOUNT_CREATED: EventKind = EventKind {
-    name: "account.created",
-    version: 1,
-};
-pub const ACCOUNT_DELETION_STARTED: EventKind = EventKind {
-    name: "account.deletion_started",
-    version: 1,
-};
-pub const ACCOUNT_DELETED: EventKind = EventKind {
-    name: "account.deleted",
     version: 1,
 };
 

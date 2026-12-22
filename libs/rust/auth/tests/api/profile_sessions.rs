@@ -6,13 +6,14 @@ use axum::http::{Method, StatusCode};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_auth::{AccountInbound, AuthState, ClaimsConfig, Config, SignUpMode};
+use lorebay_http::IdempotencyKey;
 use lorebay_types::Secret;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::helpers::{
-    AuthHarness, TestDatabase, auth_json, auth_request_with_headers, past_org_id, response_json,
-    token, token_sid, wait_for_events, with_database,
+    AuthHarness, RecordingAccountStore, TestDatabase, auth_json, auth_request_with_headers,
+    past_org_id, response_json, token, token_sid, wait_for_events, with_database,
 };
 
 lorebay_testkit::identity_fixture!();
@@ -169,6 +170,72 @@ async fn end_others_records_one_signed_out_elsewhere() -> Result<()> {
     .await
 }
 
+#[tokio::test]
+async fn end_others_calls_account_store_once_when_request_is_replayed() -> Result<()> {
+    with_database(async |db| {
+        let account = org_free_account(db).await?;
+        let auth = &account.harness.state;
+        let current = hosted_token(&account, 0).await?;
+        let other = hosted_token(&account, 0).await?;
+        let current_session = register_browser(auth, current.expose()).await?;
+        register_browser(auth, other.expose()).await?;
+        let session_id = current_session["session"]["id"]
+            .as_str()
+            .context("session ID")?;
+        let key = IdempotencyKey::mint();
+        let expected = [(session_id.to_owned(), key)];
+
+        for _ in 0..2 {
+            let response = auth_request_with_headers(
+                auth,
+                (Method::DELETE, "/me/sessions/others"),
+                Value::Null,
+                Some(current.expose()),
+                &[("Idempotency-Key", &key.get().to_string())],
+            )
+            .await?;
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(account.harness.store.ended_other_sessions(), expected);
+        }
+        account.guard.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn end_others_signs_out_other_browser_when_account_store_fails() -> Result<()> {
+    with_database(async |db| {
+        let account = org_free_account(db).await?;
+        let auth = &account.harness.state;
+        let current = hosted_token(&account, 0).await?;
+        let other = hosted_token(&account, 0).await?;
+        register_browser(auth, current.expose()).await?;
+        register_browser(auth, other.expose()).await?;
+        account.harness.store.fail_end_other_sessions();
+
+        auth_json(
+            auth,
+            (Method::DELETE, "/me/sessions/others"),
+            Value::Null,
+            Some(current.expose()),
+            StatusCode::OK,
+        )
+        .await?;
+        assert_eq!(account.harness.store.ended_other_sessions().len(), 1);
+        let refused = auth_json(
+            auth,
+            (Method::GET, "/me/profile"),
+            Value::Null,
+            Some(other.expose()),
+            StatusCode::UNAUTHORIZED,
+        )
+        .await?;
+        assert_eq!(refused["code"], "session.ended");
+        account.guard.finish().await
+    })
+    .await
+}
+
 async fn profile_account(db: &TestDatabase) -> Result<(AuthHarness, AuthState)> {
     let harness = AuthHarness::new(db).await?;
     let org = past_org_id(1);
@@ -244,6 +311,7 @@ pub(super) async fn org_free_account(db: &TestDatabase) -> Result<HostedAccount>
     let key = identity_fixture::TestSigningKey::new("profile")?;
     issuer.publish(&[&key]);
     let store = Arc::new(identity_fixture::FakeHostedStore::new(issuer.url.clone()));
+    harness.store = Arc::new(RecordingAccountStore::new(store.clone()));
     harness
         .configure(
             Config::builder()
@@ -258,7 +326,7 @@ pub(super) async fn org_free_account(db: &TestDatabase) -> Result<HostedAccount>
                     ),
                 ])
                 .build(),
-            store.clone(),
+            harness.store.clone(),
             vec![],
         )
         .await?;
@@ -302,7 +370,7 @@ impl HostedAccount {
     }
 }
 
-async fn register_browser(auth: &AuthState, bearer: &str) -> Result<()> {
+async fn register_browser(auth: &AuthState, bearer: &str) -> Result<Value> {
     auth_json(
         auth,
         (Method::POST, "/me/sessions"),
@@ -310,6 +378,5 @@ async fn register_browser(auth: &AuthState, bearer: &str) -> Result<()> {
         Some(bearer),
         StatusCode::CREATED,
     )
-    .await?;
-    Ok(())
+    .await
 }

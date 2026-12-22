@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::fs;
-use std::future::pending;
+use std::future::{pending, ready};
 use std::mem::take;
 use std::net::SocketAddr;
 use std::ops::Range;
@@ -116,6 +116,10 @@ pub(super) struct RecordingAccountStore {
     fail_delete: Arc<AtomicBool>,
     #[builder(default = Arc::new(Mutex::new(Vec::new())))]
     deletes: Arc<Mutex<Vec<(bool, OutsideIdentity)>>>,
+    #[builder(default = Arc::default())]
+    fail_end_other_sessions: Arc<AtomicBool>,
+    #[builder(default = Arc::default())]
+    ended_other_sessions: Arc<Mutex<Vec<(String, IdempotencyKey)>>>,
 }
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
@@ -321,6 +325,17 @@ impl RecordingAccountStore {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
+
+    pub fn fail_end_other_sessions(&self) {
+        self.fail_end_other_sessions.store(true, Ordering::Release);
+    }
+
+    pub fn ended_other_sessions(&self) -> Vec<(String, IdempotencyKey)> {
+        self.ended_other_sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
 }
 
 impl AccountStore for RecordingAccountStore {
@@ -378,6 +393,13 @@ impl AccountStore for RecordingAccountStore {
         session_id: &'a str,
         key: IdempotencyKey,
     ) -> BoxFuture<'a, Result<(), AccountChangeError>> {
+        self.ended_other_sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((session_id.to_owned(), key));
+        if self.fail_end_other_sessions.load(Ordering::Acquire) {
+            return Box::pin(ready(Err(AccountChangeError::PlatformFailure)));
+        }
         self.inner.end_other_sessions(credential, session_id, key)
     }
 
