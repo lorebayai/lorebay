@@ -81,6 +81,8 @@ pub async fn join_space_in(
 }
 
 /// Joins a space pinned by a transport to its canonical ID before claiming a key.
+/// On `SpaceAccessError::StalePlan`, roll back and find the space again: `reference` no longer
+/// names `id`, so running the same write again can't help.
 pub async fn join_space_at_in(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -90,7 +92,8 @@ pub async fn join_space_at_in(
     caller.person()?;
     let observed = person_join_target(write.handle(), caller, reference).await?;
     check_join_id(observed, id)?;
-    join_prepared_in(write, caller, reference, id).await
+    // By ID, so a slug that moves during the write still joins the space found.
+    join_prepared_in(write, caller, &id.to_string(), id).await
 }
 
 async fn join_target(
@@ -143,8 +146,7 @@ async fn join_prepared_in(
         .lock_space(&key)
         .await?;
     let (space, existing) = join_target(write.handle(), caller, reference).await?;
-    check_join_id(space.id, id)?;
-    write.check_planned_space(id)?;
+    write.check_planned_space(space.id)?;
     let space = open_space(write, id, SpaceEntry::Other).await?;
     if let Some(row) = existing.as_ref().filter(|row| row.state == "active") {
         write.finish_without_record();

@@ -61,8 +61,9 @@ pub async fn space_storage_in(
 
 /// Recounts held bytes and the committed event prefix in one statement in the host's transaction.
 ///
-/// On `StalePlan`, roll back and use [crate::retry_stale_plan] around the whole
-/// write. If the attempts are exhausted, answer 503 with `Retry-After: 1`.
+/// On `StalePlan`, roll back and use [crate::retry_stale_plan] around the whole write, run with
+/// `run_write` or your own transaction: `write_once` doesn't rerun this, but loops on others.
+/// If the attempts are exhausted, answer 503 with `Retry-After: 1`.
 pub async fn tenant_storage_in(
     tx: &DatabaseTransaction,
     tenant: &str,

@@ -1368,35 +1368,30 @@ pub(crate) async fn approve<S: WebApiState>(
         target: CallTarget::Space(&space),
     };
     let input = (request.hash, request.quote);
-    let written = lorebay_core::run_retrying_write(
-        || {
-            let input = input.clone();
-            let (caller, space, proposal) = (&caller, &space, &path.proposal);
-            write_once(state.library(), call.clone(), async move |write| {
-                match approve_person_request(write, caller, space, proposal, input)
-                    .await
-                    .map_err(ApiProblem::from)
-                    .map_err(ApproveExit::Problem)?
-                {
-                    ApprovePersonRequestOutcome::Done { request, removed } => Ok((
-                        PersonRequestWrite {
-                            request: *request,
-                            removed,
-                        },
-                        RecordedOutcome {
-                            status: 200_u16,
-                            result_ids: vec![
-                                Uuid::parse_str(proposal)
-                                    .map_err(|_| ApproveExit::Problem(ApiProblem::not_found()))?,
-                            ],
-                            erasure_entry_id: None,
-                        },
-                    )),
-                    ApprovePersonRequestOutcome::Waiting(wait) => Err(ApproveExit::Waiting(wait)),
-                }
-            })
+    let written = write_once(
+        state.library(),
+        call,
+        async |write| match approve_person_request(write, &caller, &space, &path.proposal, input)
+            .await
+            .map_err(ApiProblem::from)
+            .map_err(ApproveExit::Problem)?
+        {
+            ApprovePersonRequestOutcome::Done { request, removed } => Ok((
+                PersonRequestWrite {
+                    request: *request,
+                    removed,
+                },
+                RecordedOutcome {
+                    status: 200_u16,
+                    result_ids: vec![
+                        Uuid::parse_str(&path.proposal)
+                            .map_err(|_| ApproveExit::Problem(ApiProblem::not_found()))?,
+                    ],
+                    erasure_entry_id: None,
+                },
+            )),
+            ApprovePersonRequestOutcome::Waiting(wait) => Err(ApproveExit::Waiting(wait)),
         },
-        |error| matches!(error, ApproveExit::Problem(problem) if problem.is_stale_plan()),
     )
     .await;
     finish_approve(&state, &caller, written).await
@@ -1929,22 +1924,15 @@ async fn withdraw_in<S: WebApiState>(
         },
     };
     let proposal = body.proposal.as_deref();
-    let request = match lorebay_core::run_retrying_write(
-        || {
-            write_once(state.library(), call.clone(), async move |write| {
-                let request = withdraw_person_request(write, caller, target, proposal).await?;
-                let outcome = RecordedOutcome {
-                    status: 200_u16,
-                    result_ids: vec![
-                        Uuid::parse_str(&request.details.id).map_err(anyhow::Error::from)?,
-                    ],
-                    erasure_entry_id: None,
-                };
-                Ok::<_, ApiProblem>((request, outcome))
-            })
-        },
-        ApiProblem::is_stale_plan,
-    )
+    let request = match write_once(state.library(), call, async |write| {
+        let request = withdraw_person_request(write, caller, target, proposal).await?;
+        let outcome = RecordedOutcome {
+            status: 200_u16,
+            result_ids: vec![Uuid::parse_str(&request.details.id).map_err(anyhow::Error::from)?],
+            erasure_entry_id: None,
+        };
+        Ok::<_, ApiProblem>((request, outcome))
+    })
     .await?
     {
         Written::First(request) => request,

@@ -260,7 +260,7 @@ pub(crate) async fn remove<S: WebApiState>(
     .await
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(untagged)]
 enum Mutation<'a> {
     Add(AddPinRequest),
@@ -359,6 +359,9 @@ async fn mutate(
     } else {
         (None, None)
     };
+    // The slug can move to another space, so a keyed write names the space it found by ID.
+    let found = expected.map(|ids| ids.space_id.to_string());
+    let space = found.as_deref().unwrap_or(space);
     let call = WriteCall {
         caller,
         keyed: keyed.as_ref(),

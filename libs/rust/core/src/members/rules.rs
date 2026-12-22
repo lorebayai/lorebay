@@ -748,7 +748,7 @@ pub async fn change_space_member_role(
     role: SpaceRole,
 ) -> Result<SpaceMember, SpaceMemberError> {
     state
-        .run_write(async |write| {
+        .run_retrying_write(async |write| {
             change_space_member_role_in(write, caller, slug, (username, None), role).await
         })
         .await
@@ -836,7 +836,7 @@ pub async fn change_agent_member_role(
         resolved: None,
     };
     state
-        .run_write(async |write| {
+        .run_retrying_write(async |write| {
             change_agent_member_role_in(write, caller, slug, target, role).await
         })
         .await
@@ -948,7 +948,7 @@ pub async fn remove_space_member(
     confirmation: RemovalConfirmation,
 ) -> Result<(), SpaceMemberError> {
     state
-        .run_write(async |write| {
+        .run_retrying_write(async |write| {
             remove_space_member_in(write, caller, slug, (username, None), confirmation).await
         })
         .await

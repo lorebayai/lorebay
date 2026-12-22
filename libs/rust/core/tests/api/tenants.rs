@@ -16,23 +16,24 @@ use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
-    ActorChannel, Allowance, AuditLog, CallContext, CallOperation, Caller, CallerError,
+    ActorChannel, Allowance, AuditLog, CallContext, CallOperation, CallTarget, Caller, CallerError,
     CallerPolicy, CallerResolver, CreatedTask, LibraryState, MemberAddition, NewSpace, NewTenant,
     OrgRole, PageOptions, PeopleListOptions, PeopleSort, Person, PersonAddOffer, PersonAddVia,
     PersonChange, PersonDetails, PersonError, Preview, Refusal, RefusalKind, RemovalConfirmation,
     RoleChange, SpaceAccessError, SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError,
     SpaceMemberError, SpaceRole, SpaceRoleCapInput, SpaceVisibility, Tenant, TenantDetails,
-    TenantError, TenantInputError, TenantKind, TenantSlug, Write, WriteAsk, WriteOperation,
-    WriteScope, WriteSubject, active_space_count_in, add_person, add_person_from_setup_link,
-    add_space_member, archive_space, change_person, change_person_as, change_space,
-    change_space_hold, change_space_role_cap, change_tenant, count_private_spaces,
+    TenantError, TenantInputError, TenantKind, TenantSlug, Write, WriteAsk, WriteCall,
+    WriteOperation, WriteScope, WriteSubject, active_space_count_in, add_person,
+    add_person_from_setup_link, add_space_member, archive_space, change_person, change_person_as,
+    change_space, change_space_hold, change_space_role_cap, change_tenant, count_private_spaces,
     create_space_as_owner, create_task, create_tenant, default_entitlements, delete_tenant,
     list_directory_people, list_namespace_tasks, list_people, list_spaces, lock_tenant_for_rename,
     people_in_tenant, person_by_id, plan_task, preview_add_member, read_namespace, read_role,
     read_space, release_tenant_slug_reservations, remove_person, remove_person_as,
     remove_space_member, resolve_space, restore_space, tenant_slug_availability, tenants_by_id,
-    tenants_by_slug, tenants_without_creator,
+    tenants_by_slug, tenants_without_creator, write_once,
 };
+use lorebay_http::RecordedOutcome;
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::RESERVED_WORDS;
 use sea_orm::sea_query::{Alias, ColumnDef, Expr, ExprTrait, Func, Query, Table};
@@ -3665,6 +3666,80 @@ async fn check_person_join_refusal(
     Ok(())
 }
 
+#[tokio::test]
+async fn person_join_runs_again_when_its_slug_moves() {
+    with_postgres(async |fixture| check_moved_join(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| check_moved_join(fixture).await.unwrap()).await;
+}
+
+async fn check_moved_join(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (state, owner) = (&fixture.state, &fixture.person);
+    let first = read_space(state, owner, SPACE).await?;
+    let second = create_space_as_owner(state, owner, NewSpace::new("Other".into(), None)?).await?;
+    let renamed = SpaceChanges::new(None, None, Some("renamed".into()), None, None)?;
+    state
+        .run_write(async |write| change_space(write, owner, SPACE, renamed).await)
+        .await?;
+    let (person, _) = org_member(state, &Default::default(), owner, "joiner", &[]).await;
+    let asks = Arc::new(AtomicUsize::new(0));
+    let moving = fixture.state_with(Gates {
+        entitlements: Some(Arc::new(SpaceAllowance::JoinMoved {
+            replacement: Uuid::parse_str(&second.id)?,
+            asks: asks.clone(),
+        })),
+        ..Gates::default()
+    });
+    let call = WriteCall::builder()
+        .caller(&person)
+        .keyed(None)
+        .operation(WriteOperation::JoinSpace)
+        .target(CallTarget::Space(SPACE))
+        .build();
+    write_once(&moving, call, async |write| {
+        lorebay_core::join_space_in(write, &person, SPACE).await?;
+        let outcome = RecordedOutcome::builder()
+            .status(200_u16)
+            .result_ids(Vec::new())
+            .build();
+        Ok::<_, anyhow::Error>(((), outcome))
+    })
+    .await?;
+    assert_eq!(asks.load(Ordering::SeqCst), 2);
+    let role = read_space(state, &person, &first.id).await?.role;
+    assert_eq!(role, SpaceRole::Contributor);
+    asks.store(0, Ordering::SeqCst);
+    check_pinned_moved_join(fixture, &moving, Uuid::parse_str(&first.id)?).await
+}
+
+/// `moving` moves the slug during the first write, and the move commits with that write.
+async fn check_pinned_moved_join(
+    fixture: &Fixture,
+    moving: &LibraryState,
+    pinned: Uuid,
+) -> anyhow::Result<()> {
+    let (state, owner) = (&fixture.state, &fixture.person);
+    let (person, _) = org_member(state, &Default::default(), owner, "pinned", &[]).await;
+    let runs = AtomicUsize::new(0);
+    let join = || {
+        moving.run_retrying_write(async |write| {
+            runs.fetch_add(1, Ordering::SeqCst);
+            lorebay_core::join_space_at_in(write, &person, SPACE, pinned).await
+        })
+    };
+    join().await?;
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+    let role = read_space(state, &person, &pinned.to_string()).await?.role;
+    assert_eq!(role, SpaceRole::Contributor);
+    let moved = join().await;
+    assert!(matches!(
+        moved,
+        Err(SpaceMemberError::Access(SpaceAccessError::StalePlan))
+    ));
+    assert_eq!(runs.load(Ordering::SeqCst), 2);
+    Ok(())
+}
+
 async fn person_join(
     state: &LibraryState,
     caller: &Caller,
@@ -4088,6 +4163,18 @@ impl CallerResolver for MemberAsks {
     }
 }
 
+async fn move_slug(tx: &DatabaseTransaction, space: Uuid) -> anyhow::Result<()> {
+    tx.execute(
+        &Query::update()
+            .table(Alias::new("space_slug"))
+            .value(Alias::new("space_id"), space)
+            .and_where(Expr::col(Alias::new("slug")).eq(SPACE))
+            .to_owned(),
+    )
+    .await?;
+    Ok(())
+}
+
 enum SpaceAllowance {
     Archive {
         original: Uuid,
@@ -4098,6 +4185,10 @@ enum SpaceAllowance {
         refuse: bool,
     },
     Join,
+    JoinMoved {
+        replacement: Uuid,
+        asks: Arc<AtomicUsize>,
+    },
     Member {
         recorder: Arc<MemberAsks>,
         registered: bool,
@@ -4132,6 +4223,12 @@ impl lorebay_core::Entitlements for SpaceAllowance {
                             .build(),
                     ));
                 }
+                Self::JoinMoved { replacement, asks } => {
+                    if asks.fetch_add(1, Ordering::SeqCst) == 0 {
+                        move_slug(tx, *replacement).await?;
+                    }
+                    return Ok(Allowance::Allowed);
+                }
                 Self::Private { existing } => return private_allowance(tx, ask, existing).await,
                 Self::Member { recorder, .. } => return recorder.allow(tx, ask).await,
             };
@@ -4144,14 +4241,7 @@ impl lorebay_core::Entitlements for SpaceAllowance {
                 }));
             }
             assert_eq!(ask.space_id, Some(original.to_string().as_str()));
-            tx.execute(
-                &Query::update()
-                    .table(Alias::new("space_slug"))
-                    .value(Alias::new("space_id"), *replacement)
-                    .and_where(Expr::col(Alias::new("slug")).eq(SPACE))
-                    .to_owned(),
-            )
-            .await?;
+            move_slug(tx, *replacement).await?;
             Ok(Allowance::Allowed)
         }
         .boxed()
@@ -4165,7 +4255,7 @@ impl lorebay_core::Entitlements for SpaceAllowance {
                 }
                 Self::Private { .. } => &[WriteOperation::ChangeSpace, WriteOperation::CreateSpace],
                 Self::Delete { .. } => &[WriteOperation::DeleteSpace],
-                Self::Join => &[WriteOperation::JoinSpace],
+                Self::Join | Self::JoinMoved { .. } => &[WriteOperation::JoinSpace],
                 Self::Member {
                     registered: true, ..
                 } => &[WriteOperation::AddMember],

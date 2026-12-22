@@ -2935,6 +2935,7 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
         )
 }
 
+#[derive(Clone)]
 enum VerdictCommand {
     Accept(AcceptTaskInput),
     Decline(DeclineTaskInput),

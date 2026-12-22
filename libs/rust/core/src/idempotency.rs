@@ -10,6 +10,9 @@ use crate::{
     WriteOperation, authorize_repeat,
 };
 
+/// How many times a write runs again after a stale plan.
+pub(crate) const STALE_PLAN_RERUNS: usize = 3;
+
 /// The authorization target and optional claim for a write.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -54,15 +57,22 @@ where
 }
 
 /// Claims before any operation and commits its successful outcome with the write.
+/// A stale plan reruns the claim and the write, as [`LibraryState::run_retrying_write`] does.
 pub async fn write_once<T, E>(
     state: &LibraryState,
     call: WriteCall<'_>,
-    write: impl AsyncFnOnce(&mut Write<'_>) -> Result<(T, RecordedOutcome), E>,
+    write: impl AsyncFnOnce(&mut Write<'_>) -> Result<(T, RecordedOutcome), E> + Clone,
 ) -> Result<Written<T>, E>
 where
     E: From<IdempotencyError> + From<SpaceError> + From<anyhow::Error>,
 {
-    write_once_authorized(state, call.keyed, write, async || {
+    let keyed = call.keyed;
+    // Keep the transaction future off the stack of routes that await this helper.
+    let result = Box::pin(
+        state.run_retrying_write(async move |context| claim_and_write(context, keyed, write).await),
+    )
+    .await;
+    finish_once(state, result, async || {
         Ok(authorize_repeat(state, call.caller, call.operation, call.target).await?)
     })
     .await
@@ -83,7 +93,12 @@ where
         _ if call.keyed.is_none() => None,
         _ => return Err(anyhow::anyhow!("A keyed member addition must pin a space").into()),
     };
-    write_once_authorized(state, call.keyed, write, async || {
+    // Keep the transaction future off the stack of routes that await this helper.
+    let result = Box::pin(
+        state.run_write(async |context| claim_and_write(context, call.keyed, write).await),
+    )
+    .await;
+    finish_once(state, result, async || {
         if let Some(target) = target {
             authorize_add_member_repeat(state, call.caller, target, role).await?;
         }
@@ -92,36 +107,41 @@ where
     .await
 }
 
-async fn write_once_authorized<T, E>(
-    state: &LibraryState,
+async fn claim_and_write<T, E>(
+    context: &mut Write<'_>,
     keyed: Option<&KeyedWrite>,
     write: impl AsyncFnOnce(&mut Write<'_>) -> Result<(T, RecordedOutcome), E>,
-    authorize: impl AsyncFnOnce() -> Result<(), E>,
-) -> Result<Written<T>, E>
+) -> Result<T, Exit<E>>
 where
     E: From<IdempotencyError> + From<anyhow::Error>,
 {
-    // Keep the transaction future off the stack of routes that await this helper.
-    let result = Box::pin(state.run_write(async |context| {
-        let Some(keyed) = keyed else {
-            return Ok(write(context).await.map_err(Exit::Failed)?.0);
-        };
-        let run = match claim_write(context.transaction(), keyed)
-            .await
-            .map_err(E::from)
-            .map_err(Exit::Failed)?
-        {
-            Claim::Fresh(run) => run,
-            Claim::Recorded(outcome) => return Err(Exit::Repeated(outcome)),
-        };
-        let (value, outcome) = write(context).await.map_err(Exit::Failed)?;
-        run.record(context.transaction(), &outcome)
-            .await
-            .map_err(E::from)
-            .map_err(Exit::Failed)?;
-        Ok(value)
-    }))
-    .await;
+    let Some(keyed) = keyed else {
+        return Ok(write(context).await.map_err(Exit::Failed)?.0);
+    };
+    let run = match claim_write(context.transaction(), keyed)
+        .await
+        .map_err(E::from)
+        .map_err(Exit::Failed)?
+    {
+        Claim::Fresh(run) => run,
+        Claim::Recorded(outcome) => return Err(Exit::Repeated(outcome)),
+    };
+    let (value, outcome) = write(context).await.map_err(Exit::Failed)?;
+    run.record(context.transaction(), &outcome)
+        .await
+        .map_err(E::from)
+        .map_err(Exit::Failed)?;
+    Ok(value)
+}
+
+async fn finish_once<T, E>(
+    state: &LibraryState,
+    result: Result<T, Exit<E>>,
+    authorize: impl AsyncFnOnce() -> Result<(), E>,
+) -> Result<Written<T>, E>
+where
+    E: From<anyhow::Error>,
+{
     match result {
         Ok(value) => Ok(Written::First(value)),
         Err(Exit::Failed(error)) => Err(error),
@@ -136,29 +156,13 @@ where
     }
 }
 
-/// Reruns a write from a fresh transaction after a stale request lock plan.
-pub async fn run_retrying_write<T, E, F: Future<Output = Result<T, E>>>(
-    write: impl Fn() -> F,
-    is_stale: impl Fn(&E) -> bool,
-) -> Result<T, E> {
-    retry_write(write, is_stale, 4).await
-}
-
-/// Retries a stale decision up to three total attempts, returning the last error.
+/// Retries a stale decision up to four total attempts, returning the last error.
 /// Each invocation must start and finish its own transaction.
 pub async fn retry_stale_plan<T, E, F: Future<Output = Result<T, E>>>(
     write: impl Fn() -> F,
     is_stale: impl Fn(&E) -> bool,
 ) -> Result<T, E> {
-    retry_write(write, is_stale, 3).await
-}
-
-async fn retry_write<T, E, F: Future<Output = Result<T, E>>>(
-    write: impl Fn() -> F,
-    is_stale: impl Fn(&E) -> bool,
-    attempts: usize,
-) -> Result<T, E> {
-    for _ in 1..attempts {
+    for _ in 0..STALE_PLAN_RERUNS {
         match write().await {
             Err(error) if is_stale(&error) => (),
             result => return result,

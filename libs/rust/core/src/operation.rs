@@ -5,6 +5,7 @@ use std::mem::take;
 use std::num::NonZeroU32;
 use std::result::Result;
 use std::slice::from_ref;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -30,6 +31,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::FactName;
+use crate::STALE_PLAN_RERUNS;
 use crate::caller_policy::{space_of_target, target_space_row, visible_target_space};
 use crate::domain::agent_departure_notice::take_departure;
 use crate::domain::agent_space_access::{check_agent_in_space, no_space_exempt};
@@ -781,16 +783,26 @@ impl LibraryState {
         Ok(outcome.value)
     }
 
-    /// Retries when the request's attached spaces change before its lock is acquired.
-    pub async fn run_retrying_write<T>(
+    /// Reruns the whole write, up to three times, when Core marks its plan stale.
+    pub async fn run_retrying_write<T, E: From<anyhow::Error>>(
         &self,
-        write: impl AsyncFnOnce(&mut Write<'_>) -> Result<T, crate::PersonRequestError> + Clone,
-    ) -> Result<T, crate::PersonRequestError> {
-        crate::run_retrying_write(
-            || self.run_write(write.clone()),
-            |error| matches!(error, crate::PersonRequestError::StalePlan),
-        )
-        .await
+        write: impl AsyncFnOnce(&mut Write<'_>) -> Result<T, E> + Clone,
+    ) -> Result<T, E> {
+        for _ in 0..STALE_PLAN_RERUNS {
+            let attempt = write.clone();
+            let mut stale = false;
+            let result = self
+                .run_write(async |context| {
+                    let result = attempt(context).await;
+                    stale = result.is_err() && context.is_plan_stale();
+                    result
+                })
+                .await;
+            if !stale {
+                return result;
+            }
+        }
+        self.run_write(write).await
     }
 
     /// Appends the records' events and commits the host's original transaction; a failed append abandons the transaction.
@@ -884,6 +896,7 @@ impl LibraryState {
             task_operation: None,
             current_operation: None,
             planned_space: None,
+            stale_plan: AtomicBool::new(false),
             task_time: OnceLock::new(),
             pick_clock: OnceCell::new(),
             first_authorized_caller: None,
@@ -1358,6 +1371,7 @@ pub struct Write<'a> {
     task_operation: Option<WriteOperation>,
     current_operation: Option<WriteOperation>,
     planned_space: Option<Option<Uuid>>,
+    stale_plan: AtomicBool,
     task_time: OnceLock<i64>,
     pick_clock: OnceCell<(DateTime<Utc>, i64)>,
     first_authorized_caller: Option<Caller>,
@@ -2661,9 +2675,19 @@ impl<'a> Write<'a> {
             .planned_space
             .is_some_and(|planned| planned != Some(space))
         {
+            self.mark_stale_plan();
             return Err(SpaceAccessError::StalePlan);
         }
         Ok(())
+    }
+
+    /// Records that running the whole write again can clear the stale plan it is about to return.
+    pub(crate) fn mark_stale_plan(&self) {
+        self.stale_plan.store(true, Ordering::Relaxed);
+    }
+
+    fn is_plan_stale(&self) -> bool {
+        self.stale_plan.load(Ordering::Relaxed)
     }
 
     pub(crate) fn mark_space_open(&self, space: Uuid) -> InterfaceResult<()> {

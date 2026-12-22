@@ -1091,6 +1091,7 @@ async fn lock_proposal_parent(
             .iter()
             .any(|batch| !batches.contains(batch))
     {
+        write.mark_stale_plan();
         return Err(PersonRequestError::StalePlan);
     }
     let parents = PersonRequestRepository::builder()

@@ -37,7 +37,9 @@ pub async fn delete_space(
     name: Option<&str>,
 ) -> Result<Uuid, SpaceError> {
     state
-        .run_write(async |write| delete_space_in(write, caller, target, confirm, name).await)
+        .run_retrying_write(async |write| {
+            delete_space_in(write, caller, target, confirm, name).await
+        })
         .await
 }
 

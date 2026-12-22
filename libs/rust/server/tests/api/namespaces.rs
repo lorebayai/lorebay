@@ -12,6 +12,7 @@ use lorebay_database::DatabaseOptions;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, TransactionTrait};
 use serde_json::{Value, json};
+use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use crate::audit_events::support::{add_space_member, connect_agent};
@@ -41,6 +42,20 @@ struct RecordingNamespacePolicy {
     inner: ConfigurableReadPolicy,
     calls: Mutex<Vec<(CallOperation, String)>>,
     member_calls: Option<Arc<MemberCalls>>,
+    /// The operation whose asks move the slug, after letting this many pass.
+    moving: Mutex<(CallOperation, usize)>,
+}
+
+impl RecordingNamespacePolicy {
+    fn moves_slug(&self, operation: CallOperation) -> bool {
+        let (chosen, passes) = &mut *self.moving.lock().unwrap();
+        if *chosen != operation {
+            return false;
+        }
+        let moves = *passes == 0;
+        *passes = passes.saturating_sub(1);
+        moves
+    }
 }
 
 impl CallerPolicy for RecordingNamespacePolicy {
@@ -84,8 +99,8 @@ impl CallerPolicy for RecordingNamespacePolicy {
                 });
             }
         }
-        if call.operation == CallOperation::Write(WriteOperation::JoinSpaceAsOwner)
-            && let Some(recorder) = &self.member_calls
+        if let Some(recorder) = &self.member_calls
+            && self.moves_slug(call.operation)
         {
             return Box::pin(async move {
                 recorder.move_team_slug(transaction).await?;
@@ -117,7 +132,126 @@ fn namespace_policy() -> RecordingNamespacePolicy {
         inner,
         calls: Mutex::new(Vec::new()),
         member_calls: None,
+        moving: Mutex::new((CallOperation::Write(WriteOperation::JoinSpaceAsOwner), 0)),
     }
+}
+
+/// Alice's two spaces, where `team` is a retained slug of the first.
+struct SlugRace {
+    fixture: Fixture,
+    serving: JoinHandle<anyhow::Result<()>>,
+    internal: SocketAddr,
+    alice: String,
+    policy: Arc<RecordingNamespacePolicy>,
+    recorder: Arc<MemberCalls>,
+    database: DatabaseConnection,
+    team: String,
+    other: String,
+}
+
+impl SlugRace {
+    async fn start() -> Self {
+        let mut fixture = Fixture::new().await;
+        configure(&mut fixture.config);
+        fixture.config.release.insert("comments".into(), true);
+        let users = write_users_file(fixture.directory.path(), "users.json", &["alice", "bob"]);
+        fixture.config.users_file = Some(users);
+        let recorder = Arc::new(MemberCalls::default());
+        let policy = Arc::new(RecordingNamespacePolicy {
+            member_calls: Some(recorder.clone()),
+            ..namespace_policy()
+        });
+        let builder = users_file_builder(fixture.config.clone()).caller_policy(policy.clone());
+        let (serving, (_, internal, _)) = serve(builder).await;
+        let alice = browser_session(internal, "alice").await;
+        create_team_spaces(internal, &alice).await;
+        let path = format!("{SPACES}/team");
+        let renamed = json!({"slug":"main-room"});
+        let team = json_call(internal, ("PATCH", &path), &alice, renamed, 200).await;
+        let other = get(internal, &format!("{SPACES}/at-capacity"), &alice).await;
+        let other = other["id"].as_str().unwrap().to_owned();
+        recorder
+            .replacement
+            .set(Uuid::parse_str(&other).unwrap())
+            .unwrap();
+        let url = fixture.config.database_url.clone().unwrap();
+        let database = DatabaseOptions::from_url(url)
+            .unwrap()
+            .connect_for_migrations()
+            .await
+            .unwrap();
+        Self {
+            fixture,
+            serving,
+            internal,
+            alice,
+            policy,
+            recorder,
+            database,
+            team: team["id"].as_str().unwrap().to_owned(),
+            other,
+        }
+    }
+
+    /// Moves `team` on `moves` asks of the operation, after letting `passes` pass.
+    fn move_slug(&self, operation: WriteOperation, passes: usize, moves: usize) {
+        *self.policy.moving.lock().unwrap() = (CallOperation::Write(operation), passes);
+        self.recorder.stale_attempts.store(moves, Ordering::SeqCst);
+        self.policy.calls.lock().unwrap().clear();
+    }
+
+    fn asked(&self, operation: WriteOperation) -> usize {
+        let calls = self.policy.calls.lock().unwrap();
+        let asked = CallOperation::Write(operation);
+        calls.iter().filter(|(call, _)| *call == asked).count()
+    }
+
+    async fn post(&self, token: &str, path: &str, body: &str, key: Option<Uuid>) -> String {
+        let mut headers =
+            format!("Authorization: Bearer {token}\r\nContent-Type: application/json\r\n");
+        if let Some(key) = key {
+            headers.push_str(&format!("Idempotency-Key: {key}\r\n"));
+        }
+        let path = format!("{SPACES}/team/{path}");
+        request_headers(self.internal, "POST", &path, body, &headers).await
+    }
+
+    async fn read(&self, token: &str, space: &str, path: &str) -> Value {
+        let path = format!("{SPACES}/{space}{path}");
+        get(self.internal, &path, token).await
+    }
+
+    async fn close(self) {
+        self.database.close().await.unwrap();
+        self.serving.abort();
+        let _ = self.serving.await;
+        self.fixture.close().await;
+    }
+}
+
+const ENTRY: &str = r#"{"path":"guide","summary":"A guide","content":"Check each handoff."}"#;
+
+#[tokio::test]
+async fn stale_lock_plan_retries_then_answers_503() {
+    let race = SlugRace::start().await;
+    let operation = WriteOperation::CreateKnowledgeEntry;
+    for (stale, status, entries) in [(4, 503, 0), (3, 201, 1)] {
+        race.move_slug(operation, 0, stale);
+        let answer = race.post(&race.alice, "knowledge", ENTRY, None).await;
+        let status_line = format!("HTTP/1.1 {status}");
+        assert!(answer.starts_with(&status_line), "{answer}");
+        if status == 503 {
+            assert_eq!(body(&answer)["code"], "server.timeout");
+            let headers = answer.to_ascii_lowercase();
+            assert!(headers.contains("\r\nretry-after: 1\r\n"), "{answer}");
+        }
+        assert_eq!(race.asked(operation), 4);
+        for (space, listed) in [(&race.team, entries), (&race.other, 0)] {
+            let knowledge = race.read(&race.alice, space, "/knowledge").await;
+            assert_eq!(knowledge["items"].as_array().unwrap().len(), listed);
+        }
+    }
+    race.close().await;
 }
 
 #[tokio::test]
@@ -202,7 +336,7 @@ async fn check_join_owner_retries(
     .unwrap();
     let join = CallOperation::Write(WriteOperation::JoinSpaceAsOwner);
     let headers = format!("Authorization: Bearer {eve}\r\nContent-Type: application/json\r\n");
-    for (stale, attempts, status) in [(3, 3, 503), (1, 2, 201)] {
+    for (stale, attempts, status) in [(4, 4, 503), (1, 2, 201)] {
         recorder.stale_attempts.store(stale, Ordering::SeqCst);
         let path = format!("{SPACES}/team/join-as-owner");
         let answer =
@@ -341,7 +475,7 @@ async fn check_member_retries(
     let key = Some(Uuid::now_v7());
     let before = member_events_and_role(db, person, space).await;
     let expected = [("policy", space.to_owned()), ("allow", space.to_owned())];
-    for (stale_attempts, attempts, status) in [(3, 3, 503), (1, 2, 201)] {
+    for (stale_attempts, attempts, status) in [(4, 4, 503), (1, 2, 201)] {
         recorder
             .stale_attempts
             .store(stale_attempts, Ordering::SeqCst);
@@ -385,6 +519,55 @@ async fn member_events_and_role(
     let role = read_role(&tx, person, space).await.unwrap();
     tx.commit().await.unwrap();
     (count, role)
+}
+
+#[tokio::test]
+async fn write_finishes_in_the_space_it_found_when_slug_moves() {
+    let race = SlugRace::start().await;
+    let created = race.post(&race.alice, "knowledge", ENTRY, None).await;
+    let entry = body(&created)["key"].as_str().unwrap().to_owned();
+    let bob = browser_session(race.internal, "bob").await;
+    let comments = format!("knowledge/{entry}/comments");
+    let pin = json!({"target": entry}).to_string();
+    let alice = race.alice.as_str();
+    let rows = [
+        (
+            WriteOperation::AddComment,
+            (alice, comments.as_str(), r#"{"body":"Looks right."}"#),
+            None,
+        ),
+        (
+            WriteOperation::AddPin,
+            (alice, "pins", pin.as_str()),
+            Some(Uuid::now_v7()),
+        ),
+        (
+            WriteOperation::JoinSpace,
+            (bob.as_str(), "join", "{}"),
+            None,
+        ),
+    ];
+    let restore = Query::update()
+        .table(Alias::new("space_slug"))
+        .value(Alias::new("space_id"), Uuid::parse_str(&race.team).unwrap())
+        .and_where(Expr::col(Alias::new("slug")).eq("team"))
+        .to_owned();
+    let mut statuses = Vec::new();
+    for (operation, (token, path, request), key) in rows {
+        race.move_slug(operation, 1, usize::MAX);
+        let answer = race.post(token, path, request, key).await;
+        statuses.push(answer.split(' ').nth(1).unwrap().to_owned());
+        // The move commits with a write that succeeds, so put `team` back.
+        race.recorder.stale_attempts.store(0, Ordering::SeqCst);
+        race.database.execute(&restore).await.unwrap();
+    }
+    assert_eq!(statuses, ["201", "201", "200"]);
+    let comments = race.read(alice, &race.team, &format!("/{comments}")).await;
+    assert_eq!(comments["items"][0]["body"], "Looks right.");
+    let pins = race.read(alice, &race.team, "/pins").await;
+    assert_eq!(pins["items"][0]["target"]["key"], entry);
+    assert_eq!(race.read(&bob, &race.team, "").await["role"], "contributor");
+    race.close().await;
 }
 
 #[tokio::test]

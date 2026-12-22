@@ -35,14 +35,9 @@ pub(super) struct ToolError {
 #[builder(field_defaults(setter(into)))]
 struct ToolErrorContext {
     preview: Option<Vec<PreviewItem>>,
-    stale_plan: bool,
 }
 
 impl ToolError {
-    pub(super) fn is_stale_plan(&self) -> bool {
-        self.context.stale_plan
-    }
-
     pub fn is_timeout(&self) -> bool {
         self.code.as_ref() == SERVER_TIMEOUT.code
     }
@@ -83,10 +78,7 @@ impl ToolError {
                 suggestion: None,
                 notice: error.notice.clone().map(String::into_boxed_str),
                 reason: error.reason.clone().map(String::into_boxed_str),
-                context: Box::new(ToolErrorContext {
-                    preview: None,
-                    stale_plan: false,
-                }),
+                context: Box::new(ToolErrorContext { preview: None }),
             };
         }
         if let Some(error) = error.downcast_ref::<SpaceError>() {
@@ -136,10 +128,7 @@ impl ToolError {
             suggestion: None,
             notice: None,
             reason: None,
-            context: Box::new(ToolErrorContext {
-                preview: None,
-                stale_plan: false,
-            }),
+            context: Box::new(ToolErrorContext { preview: None }),
         }
     }
 
@@ -194,10 +183,7 @@ impl ToolError {
             suggestion: None,
             notice: None,
             reason: None,
-            context: Box::new(ToolErrorContext {
-                preview: None,
-                stale_plan: false,
-            }),
+            context: Box::new(ToolErrorContext { preview: None }),
         }
     }
 
@@ -216,7 +202,6 @@ impl ToolError {
             reason: problem.reason,
             context: Box::new(ToolErrorContext {
                 preview: problem.preview,
-                stale_plan: false,
             }),
         }
     }
@@ -391,13 +376,7 @@ impl From<PersonRequestError> for ToolError {
             PersonRequestError::Access(error @ SpaceAccessError::Held { .. }) => {
                 Self::from_space_access(&error)
             }
-            PersonRequestError::StalePlan => Self {
-                context: Box::new(ToolErrorContext {
-                    preview: None,
-                    stale_plan: true,
-                }),
-                ..Self::from_problem(server_timeout())
-            },
+            PersonRequestError::StalePlan => Self::from_problem(server_timeout()),
             PersonRequestError::Task(TaskAccessError::Space(
                 error @ SpaceAccessError::Held { .. },
             )) => Self::from_space_access(&error),

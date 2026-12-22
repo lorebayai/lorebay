@@ -98,7 +98,7 @@ pub(super) async fn join_person(
         .target(CallTarget::Space(&canonical))
         .build();
     let joined = write_once(&state.library, call, async |write| {
-        let member = join_space_at_in(write, caller, reference, id).await?;
+        let member = join_space_at_in(write, caller, &canonical, id).await?;
         let outcome = RecordedOutcome::builder()
             .status(200_u16)
             .result_ids(vec![id, person])

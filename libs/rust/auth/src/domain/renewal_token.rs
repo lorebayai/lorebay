@@ -184,7 +184,7 @@ pub(crate) async fn renew_claim_with_renewal_token(
         .map_err(map_library_error)?;
     let read = state
         .library
-        .run_write(async |write| {
+        .run_retrying_write(async |write| {
             renew_task_claim(
                 write,
                 &selected,
