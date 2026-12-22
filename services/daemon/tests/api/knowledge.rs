@@ -1082,35 +1082,7 @@ async fn assert_contributor_deleted_restore(
 
 async fn assert_contributor_refusals(server: &Server, owner: &Value, bob: &Value) {
     let entry_path = by_key(&knowledge_key(1));
-    let outdated = assert_contributor_proposal(
-        server,
-        owner,
-        request(
-            server,
-            bob,
-            Method::PATCH,
-            &entry_path,
-            json!({"version":1, "summary":"Outdated edit"}),
-        )
-        .await,
-        "change",
-    )
-    .await;
-    assert_eq!(outdated["proposals"][0]["outdated"], true);
-
-    assert_problem(
-        request(
-            server,
-            bob,
-            Method::PATCH,
-            &entry_path,
-            json!({"version":99, "summary":"Future edit"}),
-        )
-        .await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
+    assert_contributor_version_refusals(server, owner, bob, &entry_path).await;
     assert_problem(
         request(
             server,
@@ -1125,6 +1097,49 @@ async fn assert_contributor_refusals(server: &Server, owner: &Value, bob: &Value
     )
     .await;
     assert_contributor_move_path_taken(server, owner, bob, &entry_path).await;
+}
+
+async fn assert_contributor_version_refusals(
+    server: &Server,
+    owner: &Value,
+    bob: &Value,
+    path: &str,
+) {
+    let requests = request_helpers::requests_path();
+    let before = list_page(server, owner, &requests, &[]).await;
+    let restore = resource(path, "restore");
+    let older = json!({"version":1, "summary":"Outdated edit"});
+    let newer = json!({"version":99, "summary":"Future edit"});
+    for (method, target, payload) in [
+        (Method::PATCH, path.to_owned(), older),
+        (Method::PATCH, path.to_owned(), newer),
+        (
+            Method::POST,
+            resource(path, "move"),
+            json!({"version":1, "to":"Outdated/Guide"}),
+        ),
+        (Method::DELETE, format!("{path}?version=1"), Value::Null),
+        (
+            Method::POST,
+            restore.clone(),
+            json!({"from":1, "version":1}),
+        ),
+        (Method::POST, restore, json!({"from":5, "version":1})),
+        (
+            Method::POST,
+            resource(path, "rule"),
+            json!({"version":1, "rule":true}),
+        ),
+    ] {
+        let problem = assert_problem(
+            request(server, bob, method, &target, payload).await,
+            StatusCode::CONFLICT,
+            "knowledge.version_changed",
+        )
+        .await;
+        assert!(problem["detail"].as_str().unwrap().contains("version 6"));
+    }
+    assert_eq!(list_page(server, owner, &requests, &[]).await, before);
 }
 
 async fn assert_contributor_move_path_taken(

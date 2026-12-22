@@ -310,9 +310,7 @@ pub async fn roll_back_knowledge_entry(
         async |transaction, space_id| rollback_entry(transaction, space_id, &target.target).await,
     )
     .await?;
-    if role != SpaceRole::Contributor {
-        check_version(&entry, target.version)?;
-    }
+    check_version(&entry, target.version)?;
     let source = KnowledgeVersionRepository::builder()
         .connection(write.transaction())
         .build()

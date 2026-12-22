@@ -2536,85 +2536,46 @@ async fn proposal_contract(fixture: &Fixture) -> anyhow::Result<()> {
             .await
         })
         .await?;
-    stale_agent_proposals(fixture, &created.entry.key).await?;
-    person_proposal_versions(fixture, &created.entry.key).await?;
+    stale_proposal_versions(fixture, &created.entry.key).await?;
     proposal_rationales(fixture).await
 }
 
-async fn stale_agent_proposals(fixture: &Fixture, key: &str) -> anyhow::Result<()> {
+async fn stale_proposal_versions(fixture: &Fixture, key: &str) -> anyhow::Result<()> {
     let versioned = |version| {
         VersionedKnowledgeTarget::new(KnowledgeTarget::new(None, Some(key.to_owned()))?, version)
     };
-    for content in [
-        PersonRequestContent::Change {
-            target: versioned(1)?,
-            changes: KnowledgeChanges::new(
-                None,
-                lorebay_core::DisplayNameChange::Keep,
-                None,
-                Some("Old".into()),
-                None,
-            )?,
-            rationale: Some("Improve the guide".into()),
-        },
-        PersonRequestContent::Delete {
-            target: versioned(1)?,
-            rationale: Some("Remove the guide".into()),
-        },
+    for (caller, rationale) in [
+        (&fixture.agent, Some("Improve the guide".to_owned())),
+        (&fixture.person, None),
     ] {
-        let error = submit_content(fixture, &fixture.agent, content)
-            .await
-            .unwrap_err();
-        assert!(matches!(
-            error,
-            PersonRequestError::Knowledge(lorebay_core::KnowledgeError::VersionChanged {
-                current_version: 2
-            })
-        ));
+        for version in [1, 3] {
+            for content in [
+                PersonRequestContent::Change {
+                    target: versioned(version)?,
+                    changes: KnowledgeChanges::new(
+                        None,
+                        lorebay_core::DisplayNameChange::Keep,
+                        None,
+                        Some("Old".into()),
+                        None,
+                    )?,
+                    rationale: rationale.clone(),
+                },
+                PersonRequestContent::Delete {
+                    target: versioned(version)?,
+                    rationale: rationale.clone(),
+                },
+            ] {
+                let error = submit_content(fixture, caller, content).await.unwrap_err();
+                assert!(matches!(
+                    error,
+                    PersonRequestError::Knowledge(lorebay_core::KnowledgeError::VersionChanged {
+                        current_version: 2
+                    })
+                ));
+            }
+        }
     }
-    Ok(())
-}
-
-async fn person_proposal_versions(fixture: &Fixture, key: &str) -> anyhow::Result<()> {
-    let versioned = |version| {
-        VersionedKnowledgeTarget::new(KnowledgeTarget::new(None, Some(key.to_owned()))?, version)
-    };
-    let older = submit_content(
-        fixture,
-        &fixture.person,
-        PersonRequestContent::Delete {
-            target: versioned(1)?,
-            rationale: None,
-        },
-    )
-    .await?;
-    assert_eq!(
-        older.person_request.details.proposals[0].base_version,
-        Some(1)
-    );
-    assert_eq!(
-        older.person_request.details.proposals[0].outdated,
-        Some(true)
-    );
-    assert!(
-        older.person_request.details.proposals[0]
-            .rationale
-            .is_none()
-    );
-    let unknown = submit_content(
-        fixture,
-        &fixture.person,
-        PersonRequestContent::Delete {
-            target: versioned(3)?,
-            rationale: None,
-        },
-    )
-    .await
-    .unwrap_err();
-    assert!(matches!(
-        unknown,
-        PersonRequestError::Input(lorebay_core::KnowledgeInputError::UnknownVersion)
-    ));
     Ok(())
 }
 
