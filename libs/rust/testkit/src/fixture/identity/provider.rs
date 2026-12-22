@@ -101,14 +101,12 @@ macro_rules! __identity_provider {
                     return Ok(value.clone());
                 }
                 let refusal = state.refuse_next.remove(subject);
-                match refusal.as_deref() {
-                    Some("platform_failure") => {
-                        return Err(refusal_error(StatusCode::BAD_GATEWAY, "platform_failure", None));
-                    }
-                    Some("sign_in_required") => {
-                        return Err(refusal_error(StatusCode::UNAUTHORIZED, "sign_in_required", None));
-                    }
-                    _ => {}
+                if refusal.as_deref() == Some("platform_failure") {
+                    return Err(refusal_error(
+                        StatusCode::BAD_GATEWAY,
+                        "platform_failure",
+                        None,
+                    ));
                 }
                 validate_credential_update(state, action, subject, value, body)?;
                 let value = state
@@ -129,33 +127,37 @@ macro_rules! __identity_provider {
                 current: &Value,
                 body: &Value,
             ) -> Result<(), ProviderError> {
-                match action {
-                    "set_password" => {
-                        let password = required_str(body, "password")?;
-                        if current["password"].as_str() == Some(password) {
-                            return Err(refusal_error(StatusCode::CONFLICT, "password_unchanged", None));
-                        }
-                        if password.chars().count() < 12 {
-                            return Err(refusal_error(
-                                StatusCode::UNPROCESSABLE_ENTITY,
-                                "password_rule",
-                                Some("Use at least 12 characters."),
-                            ));
-                        }
+                if action == "set_password" {
+                    let password = required_str(body, "password")?;
+                    if current["password"].as_str() == Some(password) {
+                        return Err(refusal_error(
+                            StatusCode::CONFLICT,
+                            "password_unchanged",
+                            None,
+                        ));
                     }
-                    "change_email" => {
-                        let email = required_str(body, "email")?;
-                        let taken = state.accounts.iter().any(|(other_subject, other)| {
-                            other_subject != subject
-                                && other["email"]
-                                    .as_str()
-                                    .is_some_and(|existing| existing.eq_ignore_ascii_case(email))
-                        });
-                        if taken {
-                            return Err(refusal_error(StatusCode::CONFLICT, "email_unavailable", None));
-                        }
+                    if password.chars().count() < 12 {
+                        return Err(refusal_error(
+                            StatusCode::UNPROCESSABLE_ENTITY,
+                            "password_rule",
+                            Some("Use at least 12 characters."),
+                        ));
                     }
-                    _ => return Err(status_error(StatusCode::NOT_FOUND)),
+                } else {
+                    let email = required_str(body, "email")?;
+                    let taken = state.accounts.iter().any(|(other_subject, other)| {
+                        other_subject != subject
+                            && other["email"]
+                                .as_str()
+                                .is_some_and(|existing| existing.eq_ignore_ascii_case(email))
+                    });
+                    if taken {
+                        return Err(refusal_error(
+                            StatusCode::CONFLICT,
+                            "email_unavailable",
+                            None,
+                        ));
+                    }
                 }
                 Ok(())
             }
@@ -183,8 +185,6 @@ macro_rules! __identity_provider {
                         applied.insert(action.to_owned(), json!(key));
                     }
                 }
-                value["session_id"] = body["session_id"].clone();
-                value["reason"] = body["reason"].clone();
             }
 
             fn required_str<'a>(body: &'a Value, field: &str) -> Result<&'a str, ProviderError> {

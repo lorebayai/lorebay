@@ -23,11 +23,15 @@ macro_rules! __identity_store {
             use ::typed_builder::TypedBuilder;
             use ::uuid::Uuid;
 
-            type PasswordAttempt = (DateTime<Utc>, Option<EndedCounts>);
+            type PasswordAttempt = (DateTime<Utc>, Option<Result<EndedCounts, AccountChangeError>>);
             type PasswordChanges = HashMap<(String, IdempotencyKey), PasswordAttempt>;
-            type EmailChanges = HashMap<(String, IdempotencyKey), EmailChange>;
+            type EmailChanges =
+                HashMap<(String, IdempotencyKey), Result<EmailChange, AccountChangeError>>;
 
+            #[derive(Clone, Copy, Debug, TypedBuilder)]
+            #[builder(field_defaults(setter(into)))]
             struct ChangeCall<'a> {
+                credential: Option<&'a Secret<String>>,
                 account: &'a str,
                 session_id: Option<&'a str>,
                 key: IdempotencyKey,
@@ -123,9 +127,14 @@ macro_rules! __identity_store {
                     password: Secret<String>,
                     reason: PasswordChangeReason,
                 ) -> Result<EndedCounts, AccountChangeError> {
-                    let (inbound_reason, reason_name) = match reason {
-                        PasswordChangeReason::Recovery => (SessionsEnd::PasswordRecovered, "recovery"),
-                        PasswordChangeReason::Settings => (SessionsEnd::PasswordChanged, "settings"),
+                    let inbound_reason = match reason {
+                        PasswordChangeReason::Recovery => SessionsEnd::PasswordRecovered,
+                        PasswordChangeReason::Settings => {
+                            if call.credential.is_none() {
+                                return Err(AccountChangeError::ProviderSignInRequired);
+                            }
+                            SessionsEnd::PasswordChanged
+                        }
                         PasswordChangeReason::SetupLink => return Err(AccountChangeError::Unsupported),
                     };
                     let map_key = (call.account.to_owned(), call.key);
@@ -134,9 +143,9 @@ macro_rules! __identity_store {
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
                         .get(&map_key)
-                        .copied();
-                    if let Some((_, Some(counts))) = existing {
-                        return Ok(counts);
+                        .cloned();
+                    if let Some((_, Some(outcome))) = existing {
+                        return outcome;
                     }
                     let subject = self.subject(call.account).map_err(|_| AccountChangeError::NotFound)?;
                     let account_id = Uuid::parse_str(call.account).map_err(|_| AccountChangeError::NotFound)?;
@@ -146,60 +155,51 @@ macro_rules! __identity_store {
                     let body = json!({
                         "subject": subject,
                         "password": password.expose(),
-                        "session_id": call.session_id,
                         "key": call.key.get().to_string(),
-                        "reason": reason_name,
                     });
-                    self.post_password_change(&map_key, body).await?;
-                    let except = call.session_id.and_then(|id| Uuid::parse_str(id).ok());
-                    let ended = inbound
-                        .delete_account_sessions(account_id, except, inbound_reason, started)
-                        .await
-                        .map_err(inbound_change_error)?;
-                    let counts = EndedCounts::builder()
-                        .browsers(ended.browsers)
-                        .cli_sign_ins(ended.cli_sign_ins)
-                        .tokens(ended.tokens)
-                        .build();
-                    self.record_password_attempt(&map_key, started, Some(counts));
-                    Ok(counts)
+                    let outcome = match self.post_change("set_password", body).await {
+                        Ok(_) => {
+                            let except = call.session_id.and_then(|id| Uuid::parse_str(id).ok());
+                            inbound
+                                .delete_account_sessions(account_id, except, inbound_reason, started)
+                                .await
+                                .map(|ended| {
+                                    EndedCounts::builder()
+                                        .browsers(ended.browsers)
+                                        .cli_sign_ins(ended.cli_sign_ins)
+                                        .tokens(ended.tokens)
+                                        .build()
+                                })
+                                .map_err(inbound_change_error)
+                        }
+                        Err(error) => Err(error),
+                    };
+                    if outcome != Err(AccountChangeError::Unsettled) {
+                        self.record_password_attempt(&map_key, started, Some(outcome.clone()));
+                    }
+                    outcome
                 }
 
                 fn record_password_attempt(
                     &self,
                     map_key: &(String, IdempotencyKey),
                     started: DateTime<Utc>,
-                    counts: Option<EndedCounts>,
+                    outcome: Option<Result<EndedCounts, AccountChangeError>>,
                 ) {
                     self.password_changes
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
-                        .insert(map_key.clone(), (started, counts));
-                }
-
-                async fn post_password_change(
-                    &self,
-                    map_key: &(String, IdempotencyKey),
-                    body: Value,
-                ) -> Result<Value, AccountChangeError> {
-                    self.post_change("set_password", body)
-                        .await
-                        .inspect_err(|error| {
-                            if *error != AccountChangeError::Unsettled {
-                                self.password_changes
-                                    .lock()
-                                    .unwrap_or_else(PoisonError::into_inner)
-                                    .remove(map_key);
-                            }
-                        })
+                        .insert(map_key.clone(), (started, outcome));
                 }
 
                 async fn run_email_change(
                     &self,
                     call: ChangeCall<'_>,
                     email: &str,
-                    reason: EmailChangeReason,
                 ) -> Result<EmailChange, AccountChangeError> {
+                    if call.credential.is_none() {
+                        return Err(AccountChangeError::ProviderSignInRequired);
+                    }
                     let map_key = (call.account.to_owned(), call.key);
                     if let Some(saved) = self
                         .email_changes
@@ -208,31 +208,29 @@ macro_rules! __identity_store {
                         .get(&map_key)
                         .cloned()
                     {
-                        return Ok(saved);
+                        return saved;
                     }
-                    let reason_name = match reason {
-                        EmailChangeReason::Profile => "profile",
-                    };
                     let subject = self.subject(call.account).map_err(|_| AccountChangeError::NotFound)?;
                     let body = json!({
                         "subject": subject,
                         "email": email,
-                        "session_id": call.session_id,
                         "key": call.key.get().to_string(),
-                        "reason": reason_name,
                     });
-                    let value = self.post_change("change_email", body).await?;
-                    let mut addresses = Vec::new();
-                    if let Some(previous) = value["previous_email"].as_str() {
-                        addresses.push(previous.to_owned());
+                    let outcome = self.post_change("change_email", body).await.map(|value| {
+                        let mut addresses = Vec::new();
+                        if let Some(previous) = value["previous_email"].as_str() {
+                            addresses.push(previous.to_owned());
+                        }
+                        addresses.push(value["email"].as_str().unwrap_or(email).to_owned());
+                        EmailChange::builder().addresses(addresses).build()
+                    });
+                    if outcome != Err(AccountChangeError::Unsettled) {
+                        self.email_changes
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .insert(map_key, outcome.clone());
                     }
-                    addresses.push(value["email"].as_str().unwrap_or(email).to_owned());
-                    let change = EmailChange::builder().addresses(addresses).build();
-                    self.email_changes
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .insert(map_key, change.clone());
-                    Ok(change)
+                    outcome
                 }
 
                 fn now(&self) -> DateTime<Utc> {
@@ -284,7 +282,6 @@ macro_rules! __identity_store {
             fn refusal_error(value: &Value) -> Option<AccountChangeError> {
                 match value["refusal"].as_str()? {
                     "platform_failure" => Some(AccountChangeError::PlatformFailure),
-                    "sign_in_required" => Some(AccountChangeError::ProviderSignInRequired),
                     "email_unavailable" => Some(AccountChangeError::EmailUnavailable),
                     "password_unchanged" => Some(AccountChangeError::PasswordUnchanged),
                     "password_rule" => Some(AccountChangeError::PasswordRule {
@@ -322,14 +319,20 @@ macro_rules! __identity_store {
 
                 fn change_email<'a>(
                     &'a self,
-                    _credential: Option<&'a Secret<String>>,
+                    credential: Option<&'a Secret<String>>,
                     account: &'a str,
                     email: &'a str,
                     session_id: Option<&'a str>,
                     key: IdempotencyKey,
-                    reason: EmailChangeReason,
+                    _reason: EmailChangeReason,
                 ) -> BoxFuture<'a, Result<EmailChange, AccountChangeError>> {
-                    Box::pin(self.run_email_change(ChangeCall { account, session_id, key }, email, reason))
+                    let call = ChangeCall::builder()
+                        .credential(credential)
+                        .account(account)
+                        .session_id(session_id)
+                        .key(key)
+                        .build();
+                    Box::pin(self.run_email_change(call, email))
                 }
 
                 fn check_password<'a>(
@@ -402,14 +405,20 @@ macro_rules! __identity_store {
 
                 fn set_password<'a>(
                     &'a self,
-                    _credential: Option<&'a Secret<String>>,
+                    credential: Option<&'a Secret<String>>,
                     account: &'a str,
                     password: Secret<String>,
                     session_id: Option<&'a str>,
                     key: IdempotencyKey,
                     reason: PasswordChangeReason,
                 ) -> BoxFuture<'a, Result<EndedCounts, AccountChangeError>> {
-                    Box::pin(self.run_password_change(ChangeCall { account, session_id, key }, password, reason))
+                    let call = ChangeCall::builder()
+                        .credential(credential)
+                        .account(account)
+                        .session_id(session_id)
+                        .key(key)
+                        .build();
+                    Box::pin(self.run_password_change(call, password, reason))
                 }
 
                 fn start_recovery<'a>(
