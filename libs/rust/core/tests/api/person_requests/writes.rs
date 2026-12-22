@@ -1314,7 +1314,9 @@ pub(super) async fn person(fixture: &Fixture, name: &str) -> anyhow::Result<Call
 pub(super) async fn member(fixture: &Fixture, name: &str, role: SpaceRole) -> anyhow::Result<()> {
     member_as(fixture, &fixture.person, name, role).await
 }
-fn new_entry(name: &str) -> Result<NewKnowledgeEntry, lorebay_core::KnowledgeInputError> {
+pub(super) fn new_entry(
+    name: &str,
+) -> Result<NewKnowledgeEntry, lorebay_core::KnowledgeInputError> {
     NewKnowledgeEntry::new(name.into(), None, "Summary".into(), "Content".into())
 }
 fn person_content(name: &str) -> Result<PersonRequestContent, PersonRequestError> {
@@ -3247,7 +3249,7 @@ fn versioned_target(key: &str, version: i64) -> anyhow::Result<VersionedKnowledg
     )?)
 }
 
-fn direct_entry<T>(outcome: KnowledgeWriteOutcome<T>) -> anyhow::Result<T> {
+pub(super) fn direct_entry<T>(outcome: KnowledgeWriteOutcome<T>) -> anyhow::Result<T> {
     let KnowledgeWriteOutcome::Direct(value) = outcome else {
         anyhow::bail!("expected owner write to apply directly");
     };

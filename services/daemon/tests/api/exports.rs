@@ -200,26 +200,44 @@ async fn export_drops_erased_duplicate_from_decline() {
     )
     .await;
 
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let duplicate = t1["key"].as_str().unwrap();
+    let sessions = (&owner, &browser);
+    assert_exported_decline(&server, sessions, t2_key, Some(duplicate)).await;
     let db = server.open_database().await;
     erase_task_record(&db, t1_id).await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let path = start_keyed_export(&server, &browser, json!({"space":SPACE})).await;
-    ready_export(&server, &owner, &path).await;
-    let (result, markdown) = exported_task(&server, &browser, &path).await;
+    let markdown = assert_exported_decline(&server, sessions, t2_key, None).await;
+    assert!(!markdown.contains(duplicate));
+    db.close().await.unwrap();
+    server.stop().await;
+}
+
+async fn assert_exported_decline(
+    server: &Server,
+    (owner, browser): (&Value, &Value),
+    declined: &str,
+    duplicate: Option<&str>,
+) -> String {
+    let path = start_keyed_export(server, browser, json!({"space":SPACE})).await;
+    ready_export(server, owner, &path).await;
+    let (result, markdown) = exported_task(server, browser, &path, Some(declined)).await;
+    let words = duplicate.map_or_else(
+        || "declined: duplicate".to_owned(),
+        |key| format!("declined: duplicate of {key}"),
+    );
     for verdict in [
         &result["task"]["verdicts"][0],
         &result["results"][0]["verdicts"][0],
     ] {
-        assert_eq!(verdict["words"], "declined: duplicate");
-        assert_eq!(verdict["decline_of"], Value::Null);
+        assert_eq!(verdict["words"], words.as_str());
+        assert_eq!(verdict["decline_of"] == Value::Null, duplicate.is_none());
+        assert_eq!(verdict["decline_of"]["key"].as_str(), duplicate);
     }
     let name = result["task"]["verdicts"][0]["by"]["name"]
         .as_str()
         .unwrap();
-    assert!(markdown.contains(&format!("- {name}: declined: duplicate\n")));
-    assert!(!markdown.contains(t1["key"].as_str().unwrap()));
-    db.close().await.unwrap();
-    server.stop().await;
+    assert!(markdown.contains(&format!("- {name}: {words}\n")));
+    markdown
 }
 
 async fn erase_task_record(db: &(impl ConnectionTrait + TransactionTrait), task_id: &str) {
@@ -1214,7 +1232,7 @@ async fn store_deleted_link_deliverable(db: &impl ConnectionTrait, file: Uuid, a
 }
 
 async fn assert_exported_deleted_link(server: &Server, browser: &Value, path: &str, address: &str) {
-    let (result, markdown) = exported_task(server, browser, path).await;
+    let (result, markdown) = exported_task(server, browser, path, None).await;
     for deliverable in [
         &result["task"]["result"]["deliverables"][0],
         &result["results"][0]["result"]["deliverables"][0],
@@ -1227,14 +1245,19 @@ async fn assert_exported_deleted_link(server: &Server, browser: &Value, path: &s
 }
 
 async fn assert_exported_link(server: &Server, browser: &Value, path: &str, address: &str) {
-    let (result, _) = exported_task(server, browser, path).await;
+    let (result, _) = exported_task(server, browser, path, None).await;
     assert_eq!(
         result["results"][0]["result"]["deliverables"][0]["link"]["address"],
         address
     );
 }
 
-async fn exported_task(server: &Server, browser: &Value, path: &str) -> (Value, String) {
+async fn exported_task(
+    server: &Server,
+    browser: &Value,
+    path: &str,
+    key: Option<&str>,
+) -> (Value, String) {
     let zip = browser_request(server, browser, Method::GET, &format!("{path}/content"))
         .send()
         .await
@@ -1246,7 +1269,11 @@ async fn exported_task(server: &Server, browser: &Value, path: &str) -> (Value, 
         .unwrap();
     let mut zip = ZipArchive::new(Cursor::new(zip.as_ref())).unwrap();
     let manifest: Value = serde_json::from_slice(&entry(&mut zip, "manifest.json")).unwrap();
-    let task = &manifest["spaces"][0]["tasks"][0];
+    let tasks = manifest["spaces"][0]["tasks"].as_array().unwrap();
+    let task = tasks
+        .iter()
+        .find(|task| key.is_none_or(|key| task["key"] == key))
+        .unwrap();
     let data = entry(&mut zip, task["path"].as_str().unwrap());
     let markdown = entry(&mut zip, task["markdown_path"].as_str().unwrap());
     (

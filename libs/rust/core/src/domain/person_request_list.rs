@@ -15,6 +15,7 @@ use uuid::Uuid;
 use super::agent_names::{agent_name, agent_names};
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
+use super::knowledge::readable_entries;
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::request_decide::{decision_channel, decision_outcome, live_database_now, option_label};
@@ -489,8 +490,9 @@ fn decode_request_cursor(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum RequestProjectionMode {
-    AgentSummary,
+pub(super) enum RequestProjectionMode<'a> {
+    /// A list read as the agent's sponsor, for this agent.
+    AgentSummary(&'a Caller),
     Full,
     Summary,
 }
@@ -500,7 +502,7 @@ pub(super) async fn project_requests(
     tenant: &str,
     caller: Option<&Caller>,
     rows: &[space_person_request::Model],
-    mode: RequestProjectionMode,
+    mode: RequestProjectionMode<'_>,
 ) -> Result<Vec<PersonRequestListItem>, PersonRequestError> {
     project_requests_at(
         (handle, state),
@@ -517,7 +519,7 @@ pub(super) async fn project_requests_at(
     tenant: &str,
     caller: Option<&Caller>,
     rows: &[space_person_request::Model],
-    (mode, now): (RequestProjectionMode, DateTime<Utc>),
+    (mode, now): (RequestProjectionMode<'_>, DateTime<Utc>),
 ) -> Result<Vec<PersonRequestListItem>, PersonRequestError> {
     if rows.is_empty() {
         return Ok(Vec::new());
@@ -526,8 +528,12 @@ pub(super) async fn project_requests_at(
     let (holds, picks) = project_picks(handle.transaction(), &ids, now).await?;
     let rows = computed_requests(rows, &holds, &picks);
     let rows = rows.as_slice();
+    let reader = match mode {
+        RequestProjectionMode::AgentSummary(agent) => Some(agent),
+        _ => caller,
+    };
     let (children, assignments, approvals, versions, duplicates) =
-        projection_history(handle, rows, &ids).await?;
+        projection_history((handle, state), reader, rows, &ids).await?;
     let (verdicts, decline_tasks) = result_verdicts((handle, state), caller, rows).await?;
     let (relays, not_me) = projection_relays(handle, tenant, caller, rows).await?;
     let mut people = projection_people(rows, &children, &assignments, &approvals);
@@ -740,7 +746,7 @@ struct RequestProjection<'a> {
     decline_tasks: &'a HashMap<Uuid, ParentTask>,
     agent_counts: &'a HashMap<(Uuid, Uuid), i64>,
     caller: Option<&'a Caller>,
-    mode: RequestProjectionMode,
+    mode: RequestProjectionMode<'a>,
 }
 
 impl RequestProjection<'_> {
@@ -1195,7 +1201,7 @@ impl RequestProjection<'_> {
         let Some(caller) = self.caller else {
             return Ok(None);
         };
-        if caller.is_agent() || self.mode == RequestProjectionMode::AgentSummary {
+        if caller.is_agent() || matches!(self.mode, RequestProjectionMode::AgentSummary(_)) {
             return Ok(None);
         }
         let Some(hold) = self.holds.iter().find(|hold| {
@@ -1721,12 +1727,12 @@ async fn request_agent_counts(
     handle: OperationHandle<'_>,
     caller: Option<&Caller>,
     rows: &[space_person_request::Model],
-    (mode, now): (RequestProjectionMode, DateTime<Utc>),
+    (mode, now): (RequestProjectionMode<'_>, DateTime<Utc>),
 ) -> Result<HashMap<(Uuid, Uuid), i64>, PersonRequestError> {
     let Some(caller) = caller else {
         return Ok(HashMap::new());
     };
-    if mode == RequestProjectionMode::AgentSummary || caller.is_agent() {
+    if matches!(mode, RequestProjectionMode::AgentSummary(_)) || caller.is_agent() {
         return Ok(HashMap::new());
     }
     let person = stored_id(caller.person_id());
@@ -1991,7 +1997,8 @@ type RequestHistory = (
     Vec<entry::Model>,
 );
 async fn projection_history(
-    handle: OperationHandle<'_>,
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    reader: Option<&Caller>,
     rows: &[space_person_request::Model],
     ids: &[Uuid],
 ) -> Result<RequestHistory, PersonRequestError> {
@@ -2039,6 +2046,7 @@ async fn projection_history(
         .build()
         .by_ids(&ids.into_iter().collect::<Vec<_>>())
         .await?;
+    let duplicates = readable_entries(state, handle.transaction(), reader, duplicates).await?;
     Ok((children, assignments, approvals, versions, duplicates))
 }
 

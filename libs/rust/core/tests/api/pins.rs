@@ -397,7 +397,7 @@ async fn assert_tombstone_while_waiting(fixture: &Fixture) {
     assert_eq!(count(fixture, "space_pin_lock").await, 0);
 }
 
-async fn space_id(fixture: &Fixture) -> Uuid {
+pub(super) async fn space_id(fixture: &Fixture) -> Uuid {
     fixture
         .state
         .run_server_read::<_, anyhow::Error>(async |handle| {
@@ -408,7 +408,7 @@ async fn space_id(fixture: &Fixture) -> Uuid {
         .unwrap()
 }
 
-async fn tombstone(fixture: &Fixture, space: Uuid, scope: Scope) {
+pub(super) async fn tombstone(fixture: &Fixture, space: Uuid, scope: Scope) {
     mark_content(fixture, space, scope, ErasureCause::Erasure).await;
 }
 
