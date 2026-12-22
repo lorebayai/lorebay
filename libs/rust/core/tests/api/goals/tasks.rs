@@ -869,7 +869,7 @@ async fn drop_goal_normalizes_multiline_dropper_name_in_task_reason() {
     databases(async |f| {
         f.space().await;
         let details =
-            PersonDetails::new("alice".into(), format!("雪\r\n{}", "é".repeat(1997))).unwrap();
+            PersonDetails::new("alice".into(), format!("€\r\n{}", "é".repeat(1997))).unwrap();
         f.state
             .run_write(async |w| {
                 change_person(w, &f.person.tenant_id, f.person.person_id(), details).await
@@ -894,7 +894,7 @@ async fn drop_goal_normalizes_multiline_dropper_name_in_task_reason() {
         let reason = task.state_reason.unwrap();
         assert_eq!(task.state, TaskState::Canceled);
         assert_eq!(reason.chars().count(), 2000);
-        assert!(reason.starts_with("not needed: G-1 was dropped by 雪  é"));
+        assert!(reason.starts_with("not needed: G-1 was dropped by €  é"));
         assert!(reason.ends_with('…'));
         assert!(!reason.contains(['\r', '\n', '\0']));
     })
