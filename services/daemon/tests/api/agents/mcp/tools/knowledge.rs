@@ -7,7 +7,7 @@ use crate::helpers::{
     login, namespace_space_path, request, request_key, with_millis,
 };
 use crate::knowledge::helpers as knowledge;
-use crate::person_requests::helpers as person_requests;
+use crate::requests::person_requests::helpers as person_requests;
 use crate::tasks::helpers::{self as tasks, SPACE};
 
 #[tokio::test]

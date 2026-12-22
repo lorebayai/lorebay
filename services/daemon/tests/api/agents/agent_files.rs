@@ -876,17 +876,18 @@ async fn assert_text_scan_refusals(server: &Server, agent: &Value, task: &Value)
 async fn assert_pdf_scan(server: &Server, agent: &Value, task: &Value) {
     for (bytes, code, place) in [
         (
-            include_bytes!("../../../../libs/rust/renderer/tests/fixtures/locked.pdf").as_slice(),
+            include_bytes!("../../../../../libs/rust/renderer/tests/fixtures/locked.pdf")
+                .as_slice(),
             "file.scan_unfinished",
             "encrypted",
         ),
         (
-            include_bytes!("../../../../libs/rust/core/tests/fixtures/secret.pdf").as_slice(),
+            include_bytes!("../../../../../libs/rust/core/tests/fixtures/secret.pdf").as_slice(),
             "file.secret_found",
             "page 2",
         ),
         (
-            include_bytes!("../../../../libs/rust/core/tests/fixtures/empty.pdf").as_slice(),
+            include_bytes!("../../../../../libs/rust/core/tests/fixtures/empty.pdf").as_slice(),
             "",
             "",
         ),

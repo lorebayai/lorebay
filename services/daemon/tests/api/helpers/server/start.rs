@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::Server;
-use crate::device_sign_in::{codes, exchange};
+use crate::accounts::device_sign_in::{codes, exchange};
 use crate::helpers::Directory;
 use crate::helpers::{REDIRECT_URI, TEST_PASSWORD, TEST_USERNAME, decode_claims};
 

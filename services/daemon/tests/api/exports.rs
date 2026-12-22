@@ -18,7 +18,7 @@ use tokio::time::{Duration, sleep, timeout};
 use uuid::Uuid;
 use zip::ZipArchive;
 
-use super::agent_files::helpers::{complete, registration};
+use super::agents::agent_files::helpers::{complete, registration};
 use super::comments::add;
 use super::helpers::{
     DEVICE_A, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem, authorize_for,

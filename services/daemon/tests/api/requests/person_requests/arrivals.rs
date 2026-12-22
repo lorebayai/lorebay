@@ -9,7 +9,7 @@ use crate::helpers::{
     create_password_session_ok, create_space, create_space_with_slug, invoke, join_agent_in_space,
     login, named_agent_id, namespace_path, namespace_space_path, request, two_people,
 };
-use crate::person_requests::actions::person_id;
+use crate::requests::person_requests::actions::person_id;
 use crate::tasks::helpers::{abandon, create as create_task, space_member, tasks_path};
 
 #[tokio::test]

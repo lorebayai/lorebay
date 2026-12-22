@@ -1,3 +1,7 @@
+pub(crate) mod agent_files;
+mod agent_headers;
+mod mcp;
+
 use crate::helpers as api_helpers;
 use crate::idempotency;
 use std::collections::BTreeSet;
@@ -13,7 +17,7 @@ use tokio::time::{sleep, timeout};
 use url::Url;
 use uuid::Uuid;
 
-use crate::authorization::read_request;
+use crate::accounts::authorization::read_request;
 use crate::tasks::helpers as tasks;
 use api_helpers::{
     AuthorizedAgent, DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME,

@@ -6,7 +6,7 @@ use crate::helpers::{
     call_error, create_space, invoke, knowledge_key, list_page, mcp_path, request, request_body,
     task_key,
 };
-use crate::person_requests::helpers::{batch, requests_path, submit_path};
+use crate::requests::person_requests::helpers::{batch, requests_path, submit_path};
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
 const MALFORMED: (StatusCode, &str) = (StatusCode::BAD_REQUEST, "validation.malformed");

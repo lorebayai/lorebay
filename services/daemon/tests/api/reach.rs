@@ -7,7 +7,7 @@ use crate::helpers::{
     two_people, walk,
 };
 use crate::idempotency::replay;
-use crate::inbox::wait_for_inbox_update;
+use crate::requests::inbox::wait_for_inbox_update;
 use crate::space_members::helpers::{add, members_path, mutation};
 use crate::spaces::create_with_visibility;
 

@@ -10,7 +10,7 @@ use tokio::net::TcpStream;
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
-use crate::agent_files::helpers::{complete, register};
+use crate::agents::agent_files::helpers::{complete, register};
 use crate::helpers::{
     ACCEPT_TYPES, DEVICE_A, NEWEST_VERSION, Server, TEST_USERNAME, VERSION_HEADER, assert_problem,
     file_url, mcp_path, namespace_path, oauth, pause_postgres_event_log, read_headers, request,

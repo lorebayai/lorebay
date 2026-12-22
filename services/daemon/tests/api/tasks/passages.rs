@@ -1,7 +1,7 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::agent_files::records::erase_version;
+use crate::agents::agent_files::records::erase_version;
 use crate::helpers::{
     Server, assert_problem, call, done_result, list_page, namespace_space_path, request, task_key,
 };

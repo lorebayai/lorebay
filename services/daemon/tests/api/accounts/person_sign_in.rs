@@ -1,4 +1,4 @@
-use crate::device_sign_in;
+use crate::accounts::device_sign_in;
 use crate::helpers as api_helpers;
 use crate::idempotency;
 use std::fs;
@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 use tokio::time::sleep;
 use uuid::Uuid;
 
-use crate::authorization::assert_permission_set;
-use crate::oauth_token::assert_oauth_error;
+use crate::accounts::authorization::assert_permission_set;
+use crate::accounts::oauth_token::assert_oauth_error;
 use api_helpers::{
     ADMIN_PERMISSIONS, DEVICE_A, Server, Settings, TEST_PASSWORD, TEST_USERNAME, assert_problem,
     create_password_session_ok, decode_claims, list, login, namespace_path, password_hash,

@@ -2,18 +2,18 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::accounts::users::rename_person;
 use crate::helpers::{
     DEVICE_A, Server, TEST_PASSWORD, assert_problem, authorize_for, create_password_session_ok,
     create_space, grant_org_admin, list_page, login, namespace_space_path,
     observe_postgres_event_log, password_session, request,
 };
 use crate::idempotency::send;
-use crate::inbox::{get_inbox, mark_read_ok, wait_for_inbox_update};
 use crate::knowledge::helpers::{by_key, mark, seed};
 use crate::live::events;
+use crate::requests::inbox::{get_inbox, mark_read_ok, wait_for_inbox_update};
 use crate::space_members::helpers::USERS;
 use crate::tasks::helpers::{SPACE, create, space_member};
-use crate::users::rename_person;
 
 pub(crate) async fn server_with_comments() -> (Server, Value) {
     let server = Server::configured_with_users(USERS, |config| {

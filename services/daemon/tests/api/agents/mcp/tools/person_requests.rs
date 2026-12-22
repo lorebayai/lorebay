@@ -11,7 +11,7 @@ use crate::knowledge::helpers::{
     CONTENT_LIMIT, body as knowledge_body, create as create_knowledge, knowledge_path, padded_body,
     text_refusals,
 };
-use crate::person_requests::helpers::{self as person_requests, requests_path};
+use crate::requests::person_requests::helpers::{self as person_requests, requests_path};
 use crate::tasks::helpers::{self as tasks, SPACE};
 
 #[tokio::test]

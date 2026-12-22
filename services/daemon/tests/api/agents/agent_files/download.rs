@@ -53,7 +53,7 @@ async fn download_content_streams_requested_range() {
         .unwrap()
         .replace("/upload", "/content");
     assert_ranges(&server, &agent, &url, &bytes).await;
-    let pdf_bytes = include_bytes!("../../../../../libs/rust/core/tests/fixtures/clean.pdf");
+    let pdf_bytes = include_bytes!("../../../../../../libs/rust/core/tests/fixtures/clean.pdf");
     let pdf = registration(&server,&agent,SPACE,task["task_id"].as_str().unwrap(),
         json!({"name":"report.pdf","size":pdf_bytes.len(),"description":"PDF","content":BASE64_STANDARD.encode(pdf_bytes),"encoding":"base64"})).await;
     assert_eq!(pdf.status(), StatusCode::CREATED);

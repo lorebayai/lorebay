@@ -12,8 +12,8 @@ use tempfile::TempDir;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
-use crate::agent_files::helpers::{prepare, registration};
-use crate::agent_files::records::erase_version;
+use crate::agents::agent_files::helpers::{prepare, registration};
+use crate::agents::agent_files::records::erase_version;
 use crate::helpers::{
     DEVICE_A, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem,
     create_password_session_for, create_password_session_ok, create_space, decode_claims,
