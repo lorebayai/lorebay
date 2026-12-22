@@ -56,8 +56,6 @@ SESSION_START_TOO_LONG_LINE = (
     "This briefing is longer than this tool shows at once. If it was saved to a file, "
     "read the whole file before you work; otherwise call get_session_start."
 )
-SESSION_START_TASKS_UNREAD_LINE = "Your tasks couldn't be read here · ask for your tasks"
-SESSION_START_REQUESTS_UNREAD_LINE = "The requests waiting on you couldn't be read here · ask for your requests"
 CONTROL_RUN_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
 # Embeddings, overrides and isolates can reverse the text that follows them.
 TEXT_DIRECTION_RE = re.compile(r"[\u202a-\u202e\u2066-\u2069]")
@@ -1036,7 +1034,6 @@ def _clean_line(value: str) -> str:
 
 
 def _clean_response(value: Any, path: tuple[str, ...] = ()) -> Any:
-    # A null is dropped, so that it reads as an absent member and is never written as `None`.
     if isinstance(value, dict):
         return {key: _clean_response(item, (*path, key)) for key, item in value.items() if item is not None}
     if isinstance(value, list):
@@ -1061,30 +1058,27 @@ def _and_list(parts: list[str]) -> str:
     return f"{', '.join(parts[:-1])} and {parts[-1]}" if len(parts) > 1 else "".join(parts)
 
 
-def _safe_text(render: Callable[..., Any], *args: Any, unread: str = "") -> str:
+def _safe_text(render: Callable[..., str], *args: Any, unread: str = "") -> str:
     # The server is updated apart from the plugin, so a member of another shape costs only its own section.
     try:
-        found = render(*args)
-    except Exception:
+        return render(*args)
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
         return unread
-    return found if isinstance(found, str) else ""
 
 
 def _render_part1_agent(data: dict[str, Any], namespace: str, harness: str) -> str:
-    # Member by member, so that an odd one does not take the IDs later calls need.
     agent, sponsor, space = (data[key] if isinstance(data.get(key), dict) else {} for key in ("agent", "sponsor", "space"))
     name, person, space_id = agent.get("name") or "this agent", sponsor.get("name"), space.get("id")
     if not agent:
-        choices = [f"{item.get('name', '')} (agent_id: {item.get('id', '')})" for item in data.get("agents") or []]
+        choices = [f"{item.get('name', '')} (agent_id: {item.get('id', '')})" for item in data.get("agents") or [] if isinstance(item, dict)]
         connected = f"This tool is connected as {_and_list(choices)}; ask your person which one this chat is."
         return connected if choices else ""
-    listed = data.get("spaces")
-    spaces = [item for item in listed if isinstance(item, dict)] if isinstance(listed, list) else []
+    spaces = [item for item in listed if isinstance(item, dict)] if isinstance(listed := data.get("spaces"), list) else []
     place = f" in {space['name']}" if space.get("name") else ""
     intro = f"You are {name}, {person}'s agent{place}." if person else f"You are {name}{place}."
     role = next((item.get("role") for item in spaces if space_id and item.get("id") == space_id), None)
     fields = (("agent_id", agent.get("id")), ("person_id", sponsor.get("id")), ("space_id", space_id), ("role", role))
-    ids = " · ".join(f"{label}: {value}" for label, value in (*fields, ("namespace", namespace)) if value)
+    ids = " · ".join(f"{label}: {value}" for label, value in (*fields, ("namespace", namespace)) if isinstance(value, str) and value)
     others = [f"{item['name']}" for item in spaces if (not space_id or item.get("id") != space_id) and item.get("name")]
 
     def render(kept: list[str], dropped: int) -> str:
@@ -1149,7 +1143,7 @@ def _render_part4_requests(data: dict[str, Any], namespace: str, harness: str) -
     server_more = waiting.get("more") or 0
     # An agent in no space gets only this count, as `waiting_count`.
     elsewhere = int(waiting.get("elsewhere") or data.get("waiting_count") or 0)
-    agent = _safe_text(lambda: data["agent"]["name"]) or "this agent"
+    agent = (_nonempty_str(data["agent"].get("name")) if isinstance(data.get("agent"), dict) else None) or "this agent"
     outside = f" in {'a space' if elsewhere == 1 else 'spaces'} {agent} hasn't joined"
     total = len(lines) + server_more
 
@@ -1172,8 +1166,8 @@ def _render_part5(data: dict[str, Any]) -> str:
         heading = f"- {rule.get('path', '')} ({rule.get('key', '')}) — {rule.get('summary', '')}"
         sections.append(f"{heading}\n\n{rule.get('content', '')}\n\n{rule.get('ending', '')}")
     context = data.get("personal_context")
-    if context:
-        quoted = json.dumps(context.get("text", ""), ensure_ascii=False)
+    if isinstance(context, dict) and isinstance(context.get("text"), str):
+        quoted = json.dumps(context["text"], ensure_ascii=False)
         quoted = PERSONAL_CONTEXT_ESCAPE_RE.sub(lambda found: f"\\u{ord(found[0]):04x}", quoted)
         sections.append(f"{context.get('heading', '')}\n{quoted}\n{context.get('guidance', '')}")
     # `splitlines` would also break a line at characters a path or summary can hold.
@@ -1183,19 +1177,20 @@ def _render_part5(data: dict[str, Any]) -> str:
 
 
 def _render_session_start_output(session_id: str, data: dict[str, Any], namespace: str, harness: str) -> str:
-    notice = _safe_text(data.get, "notice")
-    rules = data.get("rules") if isinstance(data.get("rules"), list) else []
-    # Part 5 is rendered one member, and one Rule, at a time, so that an odd one drops out alone.
-    pieces = [{"space_instruction": data.get("space_instruction")}, *({"rules": [rule]} for rule in rules)]
-    pieces += [{key: data.get(key)} for key in ("personal_context", "map")]
+    spaces, rules = data.get("spaces", []), data.get("rules", [])
+    named = isinstance(spaces, list) and all(isinstance(item, dict) and _nonempty_str(item.get("name")) for item in spaces)
+    readable = [item for item in rules if isinstance(item, dict) and _nonempty_str(item.get("content"))] if isinstance(rules, list) else []
     sections = [
         f"Lorebay session_id: {session_id}",
-        f"- {notice}" if notice else "",
+        f"- {notice}" if (notice := _nonempty_str(data.get("notice"))) else "",
         _safe_text(_render_part1_agent, data, namespace, harness),
-        _safe_text(_render_part2_tasks, data, harness, unread=SESSION_START_TASKS_UNREAD_LINE),
-        _safe_text(_render_part4_requests, data, namespace, harness, unread=SESSION_START_REQUESTS_UNREAD_LINE),
-        *(_safe_text(_render_part5, piece) for piece in pieces),
-        *(_safe_text(data.get, key) for key in ("instruction", "status", "next_step")),
+        "" if named else "Your spaces couldn't be read here · call list_spaces",
+        _safe_text(_render_part2_tasks, data, harness, unread="Your tasks couldn't be read here · ask for your tasks"),
+        _safe_text(_render_part4_requests, data, namespace, harness, unread="The requests waiting on you couldn't be read here · ask for your requests"),
+        _render_part5({"space_instruction": _nonempty_str(data.get("space_instruction")), "rules": readable}),
+        "" if readable == rules else "Some Rules couldn't be read here · call get_session_start",
+        *(_safe_text(_render_part5, {key: data.get(key)}) for key in ("personal_context", "map")),
+        *(_nonempty_str(data.get(key)) for key in ("instruction", "status", "next_step")),
     ]
     return "\n\n".join(section for section in sections if section)
 

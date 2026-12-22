@@ -4312,7 +4312,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
     def test_session_start_odd_members_cost_only_their_own_part(self):
         body = _named_session_start_payload(rule_content="Keep rule one.")
         rule = body["rules"][0]
-        body["rules"] = [rule, "#K-2", None, {**rule, "key": "#K-3", "summary": None, "content": "Keep rule three."}]
+        body["rules"] = [rule, "#K-2", None, {**rule, "content": None}, {**rule, "key": "#K-3", "summary": None, "content": "Keep rule three."}]
         body["sponsor"] = "Ana"
         body["spaces"] = {"items": [body["space"]], "next_cursor": "c2"}
         body["tasks"] = {"items": [], "more": 2}
@@ -4324,10 +4324,12 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         words = (
             "Lorebay session_id: s1\n\n"
             "You are Harbor in Annual plans.\nagent_id: a-1 · space_id: sp-1 · namespace: acme\n\n"
+            "Your spaces couldn't be read here · call list_spaces\n\n"
             "Your tasks couldn't be read here · ask for your tasks\n\n"
             "The requests waiting on you couldn't be read here · ask for your requests\n\n"
             f"- ops/rule.md (#K-1) — Core rule\n\nKeep rule one.\n\n{rule['ending']}\n\n"
             f"- ops/rule.md (#K-3) — \n\nKeep rule three.\n\n{rule['ending']}\n\n"
+            "Some Rules couldn't be read here · call get_session_start\n\n"
             "- ops/checklist.md — Deployment checklist"
         )
         with _fake_server_ctx(lambda _q, _a, _n: (200, body)) as server, tempfile.TemporaryDirectory() as tmp:
