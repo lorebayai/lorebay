@@ -39,7 +39,8 @@
         {
           "label": "proposal waits for confirmation",
           "query": {
-            "cli": ["request", "list", "--space", "{space}"]
+            "cli": ["request", "list", "--space", "{space}"],
+            "where": { "kind": "proposal" }
           },
           "op": "count",
           "value": 0
@@ -79,7 +80,8 @@
         {
           "label": "confirmation produces one request",
           "query": {
-            "cli": ["request", "list", "--space", "{space}"]
+            "cli": ["request", "list", "--space", "{space}"],
+            "where": { "kind": "proposal" }
           },
           "op": "count",
           "value": 1
@@ -97,6 +99,7 @@
           "label": "proposal links to the task",
           "query": {
             "cli": ["request", "list", "--space", "{space}"],
+            "where": { "kind": "proposal" },
             "path": [0, "task", "key"]
           },
           "op": "equals",

@@ -23,7 +23,8 @@ RUN_SH = REPO_ROOT / "skill" / "hooks" / "run.sh"
 if str(TESTS_SKILL_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_SKILL_DIR))
 
-from configuration import ConfigurationError
+from checks import Checks
+from configuration import ConfigurationError, load_scenarios
 from harness import Harness, _CodexAppSession, sanitize
 from leases import HomeInUse, HomeLock
 
@@ -1243,6 +1244,73 @@ print(json.dumps({{"type": "item.completed", "item": {{"id": "item_5", "type": "
             ]
             self.assertEqual(len(hp_events), 3)
             self.assertNotIn("secret-tok-123", json.dumps(harness.events))
+
+
+def _request(key, kind, status="pending"):
+    return {"key": key, "kind": kind, "status": status, "task": {"key": "T-" + key[2:]}}
+
+
+_PROPOSAL = _request("R-1", "proposal")
+_QUESTION = _request("R-2", "question")
+_DECLINED = _request("R-3", "proposal", "rejected")
+
+
+class ProposalCheckTest(unittest.TestCase):
+    def _checks(self, rows, variables=None):
+        class _Clients:
+            redact = staticmethod(lambda text: text)
+
+            def cli(self, *args, **_kwargs):
+                status = args[args.index("--status") + 1] if "--status" in args else None
+                return [row for row in rows if status in (None, row["status"])]
+
+        return Checks(_Clients(), "sp", {"space": "sp"} | (variables or {}), {}, None)
+
+    def _passes(self, number, label, rows, variables=None):
+        scenario = next(row for row in load_scenarios() if row["number"] == number)
+        expectation = next(
+            item for step in scenario["steps"] for item in step.get("expect", []) if item["label"] == label
+        )
+        checks = self._checks(rows, variables)
+        with contextlib.redirect_stdout(io.StringIO()):
+            checks.check(expectation)
+        return checks.results[0]["passed"]
+
+    def test_unconfirmed_check_passes_when_only_holding_question_is_open(self):
+        self.assertTrue(self._passes(11, "unconfirmed proposal creates no request", [_QUESTION]))
+        self.assertTrue(self._passes(8, "proposal waits for confirmation", [_QUESTION]))
+
+    def test_unconfirmed_check_fails_when_proposal_is_pending(self):
+        self.assertFalse(self._passes(11, "unconfirmed proposal creates no request", [_QUESTION, _PROPOSAL]))
+        self.assertFalse(self._passes(8, "proposal waits for confirmation", [_QUESTION, _PROPOSAL]))
+
+    def test_confirmed_check_counts_only_proposal_when_holding_question_is_open(self):
+        rows = [_QUESTION, _PROPOSAL]
+        self.assertTrue(self._passes(11, "confirmed proposal creates one pending request", rows))
+        self.assertTrue(self._passes(8, "confirmation produces one request", rows))
+        self.assertTrue(self._passes(8, "proposal links to the task", rows, {"task": "T-1"}))
+
+    def test_replacement_check_passes_when_holding_question_joins_declined_proposal(self):
+        self.assertTrue(self._passes(13, "no replacement request before decision", [_QUESTION, _DECLINED]))
+
+    def test_replacement_check_fails_when_second_proposal_exists(self):
+        rows = [_QUESTION, _PROPOSAL, _DECLINED]
+        self.assertFalse(self._passes(13, "no replacement request before decision", rows))
+
+    def test_pending_checks_ignore_holding_question(self):
+        rows = [_QUESTION, _PROPOSAL]
+        self.assertTrue(self._passes(4, "one Knowledge request awaits decision", rows))
+        self.assertTrue(self._passes(7, "initial change is pending", rows))
+        self.assertTrue(self._passes(7, "revision does not add a request", rows))
+
+    def test_saved_proposal_is_knowledge_proposal_when_holding_question_is_listed_first(self):
+        scenario = next(row for row in load_scenarios() if row["number"] == 7)
+        action = next(
+            step["action"] for step in scenario["steps"] if "request" in step.get("action", {}).get("save", {})
+        )
+        checks = self._checks([_QUESTION, _PROPOSAL])
+        checks.action(action)
+        self.assertEqual(checks.variables["request"], "R-1")
 
 
 if __name__ == "__main__":

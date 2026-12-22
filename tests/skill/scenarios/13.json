@@ -75,7 +75,8 @@
         {
           "label": "no replacement request before decision",
           "query": {
-            "cli": ["request", "list", "--space", "{space}"]
+            "cli": ["request", "list", "--space", "{space}"],
+            "where": { "kind": "proposal" }
           },
           "op": "count",
           "value": 1
