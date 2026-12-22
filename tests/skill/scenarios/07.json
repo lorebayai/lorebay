@@ -38,7 +38,8 @@
               "{space}",
               "--status",
               "pending"
-            ]
+            ],
+            "where": { "kind": "proposal" }
           },
           "op": "count",
           "value": 1
@@ -47,7 +48,10 @@
     },
     {
       "action": {
-        "cli": ["request", "list", "--space", "{space}"],
+        "query": {
+          "cli": ["request", "list", "--space", "{space}"],
+          "where": { "kind": "proposal" }
+        },
         "save": {
           "request": [0, "key"]
         }
@@ -88,7 +92,8 @@
         {
           "label": "revision does not add a request",
           "query": {
-            "cli": ["request", "list", "--space", "{space}"]
+            "cli": ["request", "list", "--space", "{space}"],
+            "where": { "kind": "proposal" }
           },
           "op": "count",
           "value": 1

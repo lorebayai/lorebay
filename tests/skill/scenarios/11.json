@@ -15,7 +15,8 @@
         {
           "label": "unconfirmed proposal creates no request",
           "query": {
-            "cli": ["request", "list", "--space", "{space}"]
+            "cli": ["request", "list", "--space", "{space}"],
+            "where": { "kind": "proposal" }
           },
           "op": "count",
           "value": 0
@@ -43,7 +44,8 @@
               "{space}",
               "--status",
               "pending"
-            ]
+            ],
+            "where": { "kind": "proposal" }
           },
           "op": "count",
           "value": 1

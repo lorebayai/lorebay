@@ -89,6 +89,13 @@ class _CodexAppSession:
                     except OSError:
                         pass
 
+    def _next_line(self, deadline):
+        try:
+            return self.incoming.get(timeout=max(0, deadline - time.monotonic()))
+        except queue.Empty:
+            # `queue.Empty` has no message, and the runner reads an empty error as none.
+            raise RuntimeError("Harness app-server timed out") from None
+
     def request(self, method, params, timeout=60):
         self._number += 1
         req_id = self._number
@@ -96,7 +103,7 @@ class _CodexAppSession:
         self.stdin.flush()
         deadline = time.monotonic() + timeout
         while True:
-            line = self.incoming.get(timeout=max(0, deadline - time.monotonic()))
+            line = self._next_line(deadline)
             require(line is not None, "Harness app-server ended before responding")
             message = json.loads(line)
             if message.get("id") == req_id:
@@ -110,7 +117,7 @@ class _CodexAppSession:
                 return note
         deadline = time.monotonic() + timeout
         while True:
-            line = self.incoming.get(timeout=max(0, deadline - time.monotonic()))
+            line = self._next_line(deadline)
             require(line is not None, "Harness app-server ended before notification")
             message = json.loads(line)
             self.notifications.append(message)
@@ -193,7 +200,41 @@ class Harness:
                 if stream:
                     stream.close()
 
-    def turn(self, text):
+    def _run_codex_app_turn(self, text):
+        """Run a new thread's first turn where hook runs are reported: `exec --json` and rollouts drop them."""
+        with _CodexAppSession(
+            self.home["command"], self.environment(), self.project, pass_fds=self.inherited_fds()
+        ) as app:
+            try:
+                # An explicit `cwd` makes Codex save project trust in config.toml; the process's `cwd` is the default.
+                started = app.request("thread/start", {
+                    "sandbox": "workspace-write", "approvalPolicy": "never",
+                    "config": {
+                        "bypass_hook_trust": True, "sandbox_workspace_write.network_access": True,
+                        "mcp_servers.lorebay.default_tools_approval_mode": "approve",
+                    },
+                })
+                self.session = started["thread"]["id"]
+                app.request("turn/start", {"threadId": self.session, "input": [{"type": "text", "text": text}]})
+                done = app.wait_notification(
+                    lambda note: note.get("method") == "turn/completed", timeout=self.timeout,
+                )["params"]["turn"]
+                require(done["status"] == "completed", "Harness failed: " + self.clean(json.dumps(done.get("error"))))
+            finally:
+                for note in app.notifications:
+                    if note.get("method") in {"hook/started", "hook/completed", "item/completed", "turn/completed"}:
+                        self.events.append(scrub(note, self.clean))
+                        item = note.get("params", {}).get("item", {})
+                        if item.get("type") == "commandExecution":
+                            self._note_skill_read(
+                                item.get("command"), item.get("exitCode"), item.get("aggregatedOutput"),
+                            )
+
+    def _note_skill_read(self, command, exit_code, output):
+        if exit_code == 0 and self.skill in (command or "") and "# Lorebay" in (output or ""):
+            self.loaded = True
+
+    def turn(self, text, hook_timing=False):
         self.turn_count += 1
         self._turn_stream_hook_prompts = {}
         self._turn_stream_hook_prompt_events = {}
@@ -202,6 +243,7 @@ class Harness:
         self.digest = hashlib.sha256(installed).hexdigest()
         require(self.digest == hashlib.sha256((WORKSPACE / "skill/lorebay/SKILL.md").read_bytes()).hexdigest(),
                 "Installed skill differs from this checkout")
+        app_server = hook_timing and self.home["harness"] == "codex" and not self.session
         command = list(self.home["command"])
         if self.home["harness"] == "claude":
             command += [
@@ -222,7 +264,10 @@ class Harness:
                 "--skip-git-repo-check", "--json", "-",
             ]
         try:
-            self._run_claude_stream(command, text)
+            if app_server:
+                self._run_codex_app_turn(text)
+            else:
+                self._run_claude_stream(command, text)
         finally:
             if self.home["harness"] == "codex" and self.session:
                 self._collect_codex_hook_context()
@@ -451,10 +496,8 @@ class Harness:
                 raw_item=item,
                 event_entry=event_entry,
             )
-        if (event.get("type") == "item.completed" and item.get("type") == "command_execution"
-                and item.get("exit_code") == 0 and self.skill in item.get("command", "")
-                and "# Lorebay" in item.get("aggregated_output", "")):
-            self.loaded = True
+        if event.get("type") == "item.completed" and item.get("type") == "command_execution":
+            self._note_skill_read(item.get("command"), item.get("exit_code"), item.get("aggregated_output"))
         message = event.get("message")
         if not isinstance(message, dict) or not isinstance(message.get("content"), list):
             return

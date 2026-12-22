@@ -39,7 +39,8 @@
               "{space}",
               "--status",
               "pending"
-            ]
+            ],
+            "where": { "kind": "proposal" }
           },
           "op": "count",
           "value": 1

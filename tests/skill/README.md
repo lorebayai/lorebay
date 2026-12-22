@@ -12,9 +12,8 @@ other), and three harness homes (owner's Claude Code and Codex, other's Codex).
 Authorize once externally; reuse saved OAuth homes. Only the person signs in
 to a model; the suite receives no password or credential file and never logs in.
 
-Copy `example.json` outside the checkout and replace every placeholder.
-Trust the configured authority in each process; never disable verification. Run
-from the repo root:
+Copy `example.json` outside the checkout and replace every placeholder. Trust
+the authority in each process; never disable verification. From the repo root:
 
 ```bash
 moon run tests/skill:check
@@ -34,12 +33,11 @@ OAuth tokens and refreshes. CLI, output parsing, file transfer and MCP call
 shapes reuse the shared callers. The browser/password OAuth path belongs to
 the E2E and deployment suites, rather than this runner.
 
-A run reserves every configured home with its shared lock. CLI commands,
-script-agent commands and harness processes inherit their home
-lock through `LOREBAY_TEST_HOME_LOCK_FD`, including refreshes. A busy home
-refuses the run. Parallel runs need different homes. Authorizing, resetting
-and interactive harness sessions must use the same locks. Locks live beside
-the profiles, outside reset contents.
+A run reserves every configured home with its shared lock. CLI, script-agent and
+harness processes inherit their home lock through `LOREBAY_TEST_HOME_LOCK_FD`,
+including refreshes. A busy home refuses the run, so parallel runs need
+different homes. Authorizing, resetting and interactive harness sessions use the
+same locks, which live beside the profiles, outside reset contents.
 
 Each attempt creates a fresh space and project, adds the other person and
 admin, and seeds that space in saved choices. Script agents
@@ -54,13 +52,15 @@ its authorization and model sign-in; after a wipe, external scripts restore it.
 Every expectation prints pass or fail. Sessions compare tools with the server's
 paginated catalog and record the installed skill path and SHA-256. A successful
 read or Claude Skill invocation proves loading; installation alone does not.
-Claude's init and Codex's read-only app-server inventory list tools without model
-turns; transcripts are private and sanitized.
-Failed automation retries once with fresh state and the same turns, keeping both
-attempts; success says `pass on rerun`. Interruption stops without retrying;
-timeout keeps partial events and retries once. Automation exits 1 on failure or
-2 pending the person's verdict. Read each `transcript.json`, answer every
-`verdict.json` question with JSON `true` or `false`, then run:
+Claude's init and Codex's read-only app-server inventory list tools without
+model turns; transcripts are private and sanitized. Failed automation retries
+once with fresh state and the same turns, keeping both attempts; success says
+`pass on rerun`. Interruption stops without retrying; timeout keeps partial
+events and retries once. A scenario that disconnects its agent (19) runs last;
+once disconnected, it is not retried and needs that agent authorized again.
+Automation exits 1 on failure or 2 pending the person's verdict. Read each
+`transcript.json`, answer every `verdict.json` question with JSON `true` or
+`false`, then run:
 
 ```bash
 python3 -B tests/skill/verdict.py /path/to/evidence/run-directory

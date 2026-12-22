@@ -38,6 +38,9 @@ configuration, evidence and person's verdict.
 - A failed scenario must rerun once with fresh state and the same turns.
   Both attempts must remain as evidence. Success on the second attempt must
   say "pass on rerun", never plain "pass". An interruption must stop the run.
+- A scenario that has run its step disconnecting a harness agent must not
+  rerun: that attempt stands, and the agent must be authorized again first. Such
+  scenarios must run after every other selected scenario.
 - A scenario passes only when all automated checks pass and the person
   confirms every question. Pending human answers must never count as a pass.
 - Run the suite at milestone acceptance, before each release and before a

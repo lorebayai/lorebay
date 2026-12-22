@@ -4,6 +4,7 @@ import fcntl
 import ipaddress
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -24,6 +25,14 @@ from callers import home_leases, prepare_callers
 from checks import Checks, expand, server_tools
 from clients import require
 from leases import HomeInUse
+
+
+# The plugin answers these commands itself and their skills tell the model to make no tool calls.
+PLUGIN_COMMAND = re.compile(r"\{cmd_prefix\}lorebay:(?:choose|clear-choice|status|stop-reminder)(?:[ \t][^\n]*)?$")
+
+
+def _disconnects_agent(step):
+    return step.get("action", {}).get("cli", [])[:2] == ["agent", "disconnect"]
 
 
 def write(path, value, clean):
@@ -699,8 +708,8 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
         return sanitize(text, clients.secrets)
 
     sessions, setup_sessions = {}, {}
-    result, checks = {"expectations": [], "sessions": {}, "error": None}, None
-    skip_tools_sessions = set()
+    result, checks = {"expectations": [], "sessions": {}, "error": None, "disconnected": False}, None
+    skip_tools_sessions, work_sessions, inventoried_sessions = set(), set(), set()
     try:
         created = clients.cli("space", "create", "Skill acceptance " + uuid.uuid4().hex[:12])
         space = created["slug"]
@@ -746,8 +755,20 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
             if isinstance(action, dict):
                 checks.action(action)
         for step in scenario["steps"]:
+            if _disconnects_agent(step):
+                # A revoked sign-in lists no tools, so Codex's inventory has to be read before it.
+                for name, session in sessions.items():
+                    if "-" in name and session.home["harness"] == "codex" and name not in skip_tools_sessions:
+                        inventoried_sessions.add(name)
+                        try:
+                            session.codex_tools()
+                        except RunInterrupted:
+                            raise
+                        except Exception:
+                            pass  # The session's tools row fails on the missing list.
             if "action" in step:
                 checks.action(step["action"])
+                result["disconnected"] = result["disconnected"] or _disconnects_agent(step)
             if "wait_seconds" in step:
                 time.sleep(step["wait_seconds"])
             if "folder_setup" in step:
@@ -789,6 +810,8 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
                 if step.get("compact"):
                     sessions[role].compact()
                 if "turn" in step:
+                    if not PLUGIN_COMMAND.match(step["turn"]):
+                        work_sessions.add(sessions[role])
                     backdated_at = None
                     if step.get("renewal_due"):
                         backdated_at = _backdate_renewal(config["homes"][home_name], sessions[role].session)
@@ -808,7 +831,7 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
                                 return armed
 
                         with _unreachable_home(home, config["mcp"], stall_when=stall_when) as target_url:
-                            sessions[role].turn(expand(step["turn"], variables))
+                            sessions[role].turn(expand(step["turn"], variables), hook_timing=True)
                             _wait_circuit_trip(
                                 home,
                                 target_url,
@@ -845,7 +868,7 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
                 if checks and result["error"] != "Run interrupted":
                     if name not in skip_tools_sessions:
                         try:
-                            if session.home["harness"] == "codex":
+                            if session.home["harness"] == "codex" and name not in inventoried_sessions:
                                 session.codex_tools()
                             tools_pass = session.tools == expected_tools and bool(expected_tools)
                         except RunInterrupted:
@@ -856,7 +879,7 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
                         checks.results.append({"label": "tools " + name, "passed": bool(tools_pass)})
                         print(f'{"PASS" if tools_pass else "FAIL"} tools {name}', flush=True)
                     loaded = bool(session.loaded)
-                    optional = name in skip_tools_sessions
+                    optional = name in skip_tools_sessions or session not in work_sessions
                     row = {"label": "loaded SKILL.md " + name, "passed": loaded}
                     if optional:
                         row["required"] = False
@@ -893,7 +916,8 @@ def execute(config, callers_for_attempt):
     def clean(text):
         return sanitize(text, ())
 
-    for scenario in load_scenarios():
+    # A disconnecting scenario leaves its harness agent signed out, so it runs after all others.
+    for scenario in sorted(load_scenarios(), key=lambda row: any(map(_disconnects_agent, row["steps"]))):
         if scenario["number"] not in config["scenarios"]:
             continue
         for selected in config["harnesses"]:
@@ -908,10 +932,14 @@ def execute(config, callers_for_attempt):
                     runtime = Path(temporary)
                     result = attempt(config, scenario, selected, runtime, directory, callers_for_attempt)
                 attempts.append({"passed": result["passed"], "transcript": str(directory / "transcript.json")})
-                if result["passed"]:
+                if result["passed"] or result["disconnected"]:
                     break
             status = ("pass on rerun" if len(attempts) == 2 else "pass") if attempts[-1]["passed"] else "fail"
             report["scenarios"].append({"id": identifier, "automation": status, "attempts": attempts})
+            if result["disconnected"] and not result["passed"]:
+                note = "the agent was disconnected on purpose; authorize it again before a rerun"
+                report["scenarios"][-1]["note"] = note
+                print(f"{identifier}: {note}", flush=True)
             questions.append({"id": identifier, "questions": scenario["questions"],
                               "answers": [None] * len(scenario["questions"])})
             print(f"{identifier}: {status}; person's verdict pending", flush=True)

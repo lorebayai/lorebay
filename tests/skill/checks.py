@@ -50,6 +50,8 @@ class Checks:
             value = self.variables[query["variable"]]
         else:
             value = self.clients.cli(*query["cli"], person=query.get("person", 0))
+        if "where" in query:
+            value = [row for row in value if all(row.get(key) == item for key, item in query["where"].items())]
         if "select" in query:
             selected = [row for row in value if all(row.get(key) == item for key, item in query["select"].items())]
             require(len(selected) == 1, "Expected exactly one matching record")

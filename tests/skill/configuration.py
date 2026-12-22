@@ -41,7 +41,7 @@ def validate_action(action):
 def validate_query(query):
     require(isinstance(query, dict), "Queries must be objects")
     require(("cli" in query) != ("variable" in query), "A query needs exactly one source")
-    require(set(query) <= {"cli", "person", "select", "path", "variable", "download"}, "Unknown query field")
+    require(set(query) <= {"cli", "person", "where", "select", "path", "variable", "download"}, "Unknown query field")
 
 
 def _validate_rel_paths(paths, label):
