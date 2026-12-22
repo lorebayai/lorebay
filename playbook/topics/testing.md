@@ -139,7 +139,7 @@ web, the CLI or MCP.
   project `core` runs `@lorebay/e2e`'s journeys against the `core` target,
   and project `host` runs the Host's own journeys in `specs` against `host`.
 - A nightly workflow runs the journeys against `lorebayd` with
-  `@lorebay/app`, once on SQLite and once on Postgres, and the story sweep.
+  `@lorebay/app` on Postgres, the host-page journeys, and the story sweep.
   The journeys run with `moon run root:journeys`, a root-project task that
   builds `lorebayd`, the CLI and `@lorebay/app` first, so a Host's moon
   workspace can list `tests/e2e` without them. Their moon tasks set

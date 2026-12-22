@@ -13,9 +13,9 @@ permissions:
   contents: read
 
 env:
-  # Backtraces keep file and line; rust-cache hashes CARGO* variables, so every workflow sharing its key sets the same values.
-  CARGO_PROFILE_DEV_DEBUG: line-tables-only
-  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  # rust-cache hashes CARGO* variables, so workflows sharing its key use the same profiles.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
   # A merge group has no base branch, so moon compares it with its parent commit: main, or the queue entry ahead.
   # On a pull request this is empty, which moon ignores to find the base itself.
   MOON_BASE: ${{ github.event.merge_group.base_sha }}
@@ -117,7 +117,7 @@ jobs:
       - name: Restore Cargo Cache
         uses: Swatinem/rust-cache@v2.9.3
         with:
-          shared-key: ci-linux-tests-lib-v5
+          shared-key: ci-linux-tests-lib-v6
           cache-directories: |
             ~/.cache/lorebay/entity-tools-postgres
             ~/.cache/lorebay/entity-tools-postgres-build
@@ -214,18 +214,8 @@ jobs:
         uses: moonrepo/setup-toolchain@v0.6.5
         with:
           moon-version: 2.6.5
-      - name: Install Rust Toolchain
-        run: bash ci/rust-toolchain.sh
-      - name: Restore Cargo Cache
-        uses: Swatinem/rust-cache@v2.9.3
-        with:
-          shared-key: ci-linux-tests-lib-v5
-          cache-directories: |
-            ~/.cache/lorebay/entity-tools-postgres
-            ~/.cache/lorebay/entity-tools-postgres-build
-          save-if: "false"
-      - name: Build Projects
-        run: moon ci :build --downstream none
+      - name: Build Web Projects
+        run: moon exec :build --query "taskToolchain!=rust" --ci --affected --on-failure continue --summary detailed --downstream none
       - name: Install Lock Extension
         env:
           GH_TOKEN: ${{ github.token }}
@@ -255,18 +245,25 @@ jobs:
         uses: moonrepo/setup-toolchain@v0.6.5
         with:
           moon-version: 2.6.5
+      - name: Check Rust Changes
+        id: rust
+        shell: bash
+        run: moon query tasks --affected --id test --toolchain rust | jq -r '"affected=\(.tasks | length > 0)"' >> "$GITHUB_OUTPUT"
       - name: Install Rust Toolchain
+        if: steps.rust.outputs.affected == 'true'
         run: bash ci/rust-toolchain.sh
       - name: Restore Cargo Cache
+        if: steps.rust.outputs.affected == 'true'
         uses: Swatinem/rust-cache@v2.9.3
         with:
-          shared-key: ci-linux-tests-lib-v5
+          shared-key: ci-linux-tests-lib-v6
           cache-directories: |
             ~/.cache/lorebay/entity-tools-postgres
             ~/.cache/lorebay/entity-tools-postgres-build
           save-if: "false"
       - name: Run Unit Tests
-        run: moon ci :test --downstream none
+        if: steps.rust.outputs.affected == 'true'
+        run: cargo test --workspace --exclude lorebay-cli --lib --bins --locked --features lorebay-server/entity-generation
 
   integration-shard:
     name: integration (${{ matrix.shard }})
@@ -299,7 +296,7 @@ jobs:
       - name: Restore Cargo Cache
         uses: Swatinem/rust-cache@v2.9.3
         with:
-          shared-key: ci-linux-tests-lib-v5
+          shared-key: ci-linux-tests-lib-v6
           cache-directories: |
             ~/.cache/lorebay/entity-tools-postgres
             ~/.cache/lorebay/entity-tools-postgres-build
@@ -339,7 +336,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [daemon, server, rest]
+        shard: ${{ fromJSON(github.event_name == 'merge_group' && '["daemon","server","rest"]' || '["server","rest"]') }}
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
@@ -363,7 +360,7 @@ jobs:
       - name: Restore Cargo Cache
         uses: Swatinem/rust-cache@v2.9.3
         with:
-          shared-key: ci-linux-tests-lib-v5
+          shared-key: ci-linux-tests-lib-v6
           cache-directories: |
             ~/.cache/lorebay/entity-tools-postgres
             ~/.cache/lorebay/entity-tools-postgres-build

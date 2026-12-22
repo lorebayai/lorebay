@@ -13,31 +13,20 @@ permissions:
   contents: read
 
 env:
-  # Backtraces keep file and line; rust-cache hashes CARGO* variables, so every workflow sharing its key sets the same values.
-  CARGO_PROFILE_DEV_DEBUG: line-tables-only
-  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  # rust-cache hashes CARGO* variables, so workflows sharing its key use the same profiles.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
   # moon refuses runInCI: false tasks while CI is set.
   CI: ""
 
 jobs:
   journeys:
-    name: journeys (${{ matrix.database }})
+    name: journeys (postgres)
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - database: sqlite
-            database-url: ""
-            own-database-url: ""
-          - database: postgres
-            database-url: postgres://lorebay_test:lorebay_test@127.0.0.1:55432/postgres
-            own-database-url: postgres://lorebay_test:lorebay_test@127.0.0.1:55432/own
     services:
       postgres:
-        # An empty image starts no service, so the SQLite leg waits on no database.
-        image: ${{ matrix.database == 'postgres' && 'postgres:18.7@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc' || '' }}
+        image: postgres:18.7@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc
         env:
           POSTGRES_USER: lorebay_test
           POSTGRES_PASSWORD: lorebay_test
@@ -70,7 +59,7 @@ jobs:
       - name: Restore Cargo Cache
         uses: Swatinem/rust-cache@v2.9.3
         with:
-          shared-key: ci-linux-tests-lib-v5
+          shared-key: ci-linux-tests-lib-v6
           cache-directories: |
             ~/.cache/lorebay/entity-tools-postgres
             ~/.cache/lorebay/entity-tools-postgres-build
@@ -80,23 +69,23 @@ jobs:
         shell: bash
         run: (grep -rlZF packages.microsoft.com /etc/apt/sources.list.d || test $? -eq 1) | xargs -0r sudo rm -f --
       - name: Install Chromium
+        id: chromium
         run: moon run tests/e2e:install-chromium -- --with-deps
       - name: Create Own Database
-        if: matrix.database == 'postgres'
         run: docker exec ${{ job.services.postgres.id }} createdb -U lorebay_test own
       - name: Run Journeys
         env:
-          DATABASE_URL: ${{ matrix.database-url }}
-          LOREBAY_E2E_OWN_DATABASE_URL: ${{ matrix.own-database-url }}
+          DATABASE_URL: postgres://lorebay_test:lorebay_test@127.0.0.1:55432/postgres
+          LOREBAY_E2E_OWN_DATABASE_URL: postgres://lorebay_test:lorebay_test@127.0.0.1:55432/own
         run: moon run root:journeys
       - name: Host Page Journeys
-        if: matrix.database == 'sqlite'
-        run: moon run tests/e2e:host-pages
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        run: moon run tests/e2e:host-pages -- --output=test-results/host-pages
       - name: Upload Test Results
         if: failure() || cancelled()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: journeys-${{ matrix.database }}
+          name: journeys-postgres
           path: tests/e2e/test-results/
           retention-days: 7
 

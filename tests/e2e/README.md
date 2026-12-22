@@ -33,7 +33,8 @@ server and the app on loopback. Keep `CARGO_TARGET_DIR` unset so they use the
 build outputs in the checkout's `target/debug`.
 
 The host-page journeys build `@lorebay/host-pages` and start its standalone
-server on loopback, once for each fixture variant.
+server on loopback, once for each fixture variant. Nightly runs the journeys
+with Postgres and runs the host-page journeys in the same job.
 
 Run on SQLite with `DATABASE_URL` unset.
 
@@ -67,7 +68,8 @@ Run on a disposable Postgres 18 container with Bash.
 
 If a worker is killed outright, use `lsof -nP -iTCP -sTCP:LISTEN` to find its leftover daemon and app on the run's own-org ports starting at `LOREBAY_E2E_PORT + 4`, then stop each with `kill -TERM <pid>`.
 
-The story sweep builds both Storybooks, then opens every story:
+The story sweep builds both Storybooks, then opens every story using all
+available cores.
 
 ```bash
 moon run tests/e2e:story-sweep

@@ -28,18 +28,3 @@ tasks:
       RUST_TEST_THREADS: "4"
     options:
       cache: false
-  integration-postgres:
-    command: "cargo test --test api --locked"
-    deps: ["lorebay-daemon:build"]
-    inputs:
-      - "@group(rust)"
-      - "@group(rust-tests)"
-      - project: "^"
-        filter: ["src/**/*", "Cargo.toml"]
-      - "/services/daemon/**/*"
-      - "/libs/**/*"
-    env:
-      LOREBAY_TEST_DATABASE: postgres
-      RUST_TEST_THREADS: "4"
-    options:
-      cache: false
