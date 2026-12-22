@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use lorebay_core::Event;
-use serde_json::json;
+use lorebay_core::{Event, TaskReviewState};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::moments::{ACTOR_PERSON_ID, AGENT_ID, SPACE_ID};
@@ -11,10 +11,13 @@ use super::{
     RenderedText, TypeHandler, UpdateKind, moments,
 };
 
+const OWN_PARTY: &str = "own_party";
 const STATE: &str = "state";
 const TASK_KEY: &str = "task_key";
+const VERDICT: &str = "verdict";
+const VERSION: &str = "version";
 
-pub(super) fn types() -> [NotificationType; 2] {
+pub(super) fn types() -> [NotificationType; 3] {
     [
         NotificationType::builder()
             .key("tasks.finished")
@@ -33,6 +36,18 @@ pub(super) fn types() -> [NotificationType; 2] {
             .moments(BTreeMap::from([("task.canceled".into(), vec![1])]))
             .handler(Arc::new(TaskNotice::Canceled))
             .build(),
+        NotificationType::builder()
+            .key("tasks.verdict")
+            .class(NotificationClass::Activity { category: None })
+            .update_kind(Some(UpdateKind::Result))
+            .email(EmailRule::Never)
+            .moments(BTreeMap::from([
+                ("task.accepted".into(), vec![1]),
+                ("task.declined".into(), vec![1]),
+                ("task.returned".into(), vec![1]),
+            ]))
+            .handler(Arc::new(TaskNotice::Verdict))
+            .build(),
     ]
 }
 
@@ -48,6 +63,7 @@ fn finished_policy(update_kind: UpdateKind) -> EventPolicy {
 enum TaskNotice {
     Canceled,
     Finished,
+    Verdict,
 }
 
 impl TypeHandler for TaskNotice {
@@ -57,7 +73,7 @@ impl TypeHandler for TaskNotice {
                 Some(state @ (moments::DONE | moments::FAILED)) => Some(state),
                 _ => return None,
             },
-            Self::Canceled => None,
+            Self::Canceled | Self::Verdict => None,
         };
         let mut fields = BTreeMap::from([
             (SPACE_ID.into(), json!(event.refs.space_id?)),
@@ -70,7 +86,10 @@ impl TypeHandler for TaskNotice {
         if let Some(state) = state {
             fields.insert(STATE.into(), json!(state));
         }
-        if *self == Self::Canceled {
+        if *self == Self::Verdict {
+            fields.extend(verdict_fields(event)?);
+        }
+        if matches!(self, Self::Canceled | Self::Verdict) {
             fields.insert(ACTOR_PERSON_ID.into(), json!(moments::actor_person(event)));
         }
         Some(Fields(fields))
@@ -85,7 +104,7 @@ impl TypeHandler for TaskNotice {
             Self::Finished if fields.text(STATE) == Some(moments::DONE) => {
                 Some(finished_policy(UpdateKind::Result))
             }
-            Self::Finished | Self::Canceled => None,
+            Self::Finished | Self::Canceled | Self::Verdict => None,
         }
     }
 
@@ -109,6 +128,7 @@ impl TypeHandler for TaskNotice {
                     .unwrap_or("someone");
                 format!("{actor} canceled {agent}'s {task} · {space}")
             }
+            Self::Verdict => format!("{} · {space}", verdict_words(fields, context, task)?),
         };
         let action = Action {
             sentence: format!("Open {task} in Lorebay."),
@@ -116,4 +136,37 @@ impl TypeHandler for TaskNotice {
         };
         Some(RenderedText::sentence(words, Some(action)))
     }
+}
+
+fn verdict_fields(event: &Event) -> Option<[(String, Value); 3]> {
+    let after = event.states.as_ref()?.after.as_deref()?;
+    let verdict = TaskReviewState::try_from(after).ok()?;
+    if verdict == TaskReviewState::Unreviewed {
+        return None;
+    }
+    let version = event.refs.version.filter(|version| *version >= 1)?;
+    let own_party = event.metadata.get(OWN_PARTY).and_then(Value::as_bool) == Some(true);
+    Some([
+        (VERDICT.into(), json!(verdict.as_str())),
+        (VERSION.into(), json!(version)),
+        (OWN_PARTY.into(), json!(own_party)),
+    ])
+}
+
+fn verdict_words(fields: &Fields, context: &RenderContext, task: &str) -> Option<String> {
+    let version = fields.0.get(VERSION)?.as_i64().filter(|v| *v >= 1)?;
+    let decider = context
+        .name(fields.optional_uuid(ACTOR_PERSON_ID)?)
+        .unwrap_or("Someone");
+    let own_party = fields.0.get(OWN_PARTY).and_then(Value::as_bool) == Some(true);
+    let (did, mark) = match TaskReviewState::try_from(fields.text(VERDICT)?).ok()? {
+        TaskReviewState::Accepted if own_party => {
+            ("accepted", format!(" · {decider}'s own agent's work"))
+        }
+        TaskReviewState::Accepted => ("accepted", String::new()),
+        TaskReviewState::ChangesRequested => ("requested changes on", String::new()),
+        TaskReviewState::Declined => ("declined", String::new()),
+        TaskReviewState::Unreviewed => return None,
+    };
+    Some(format!("{decider} {did} {task}'s result v{version}{mark}"))
 }
