@@ -122,6 +122,15 @@ pub(crate) async fn depart_memberships(
     let (promotions, people) =
         planned_owner_promotions(write.transaction(), tenant, &memberships, &roster, &[]).await?;
     assign_owners(write, tenant, &promotions, &roster, &people).await?;
+    let departed_person = require_stored_id(person)?;
+    pass_ineligible_goals(
+        write,
+        tenant,
+        &spaces,
+        (departed_person, Some(departed_person)),
+        (cause, None),
+    )
+    .await?;
     let locked = spaces.iter().copied().collect::<BTreeSet<_>>();
     let effects = end_org_sponsored_agent_work(write, tenant, person, cause, &locked).await?;
     withdraw_host_joins(write, tenant, person, cause).await?;
@@ -697,14 +706,6 @@ async fn pass_departed_records(
     cause: &str,
 ) -> Result<(), crate::PersonError> {
     pass_ineligible_requests(
-        write,
-        tenant,
-        spaces,
-        require_stored_id(person)?,
-        (cause, None),
-    )
-    .await?;
-    pass_ineligible_goals(
         write,
         tenant,
         spaces,

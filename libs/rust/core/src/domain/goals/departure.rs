@@ -6,21 +6,27 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::domain::stored::stored_time;
-use crate::entity::member;
+use crate::entity::{member, space_goal};
 use crate::members::goal_departure_roster;
 use crate::operation::object_refs;
 use crate::repository::GoalRepository;
-use crate::{GOAL_OWNER_CHANGED, SpaceAccessError, Write};
+use crate::{GOAL_OWNER_CHANGED, SpaceAccessError, Write, WriteOperation};
 
 pub(crate) async fn pass_ineligible_goals(
     write: &mut Write<'_>,
     tenant: &str,
     spaces: &[Uuid],
-    person: Uuid,
+    (person, departing): (Uuid, Option<Uuid>),
     (cause, removing_lead): (&str, Option<Uuid>),
 ) -> Result<(), SpaceAccessError> {
-    let roster =
-        goal_departure_roster(write.state(), write.transaction(), tenant, spaces, None).await?;
+    let roster = goal_departure_roster(
+        write.state(),
+        write.transaction(),
+        tenant,
+        spaces,
+        departing,
+    )
+    .await?;
     let eligible: HashSet<_> = roster
         .iter()
         .filter(|member| member.account_id == person && member.role != "viewer")
@@ -57,6 +63,16 @@ pub(crate) async fn pass_ineligible_goals(
     let operation = write
         .current_operation()
         .context("Missing write operation")?;
+    record_goal_transfers(write, (operation, tenant, cause), person, &transfers);
+    Ok(())
+}
+
+fn record_goal_transfers(
+    write: &mut Write<'_>,
+    (operation, tenant, cause): (WriteOperation, &str, &str),
+    person: Uuid,
+    transfers: &[(space_goal::Model, Uuid)],
+) {
     for (row, to) in transfers {
         write.record_kind_metadata(
             operation,
@@ -73,7 +89,6 @@ pub(crate) async fn pass_ineligible_goals(
             ),
         );
     }
-    Ok(())
 }
 
 pub(crate) fn goal_successor(

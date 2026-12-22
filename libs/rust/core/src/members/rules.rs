@@ -781,6 +781,16 @@ pub async fn change_space_member_role_in(
         .build()
         .update(model)
         .await?;
+    if roles.authorized() != SpaceRole::Owner {
+        pass_ineligible_goals(
+            write,
+            &caller.tenant_id,
+            &[affected_space],
+            (changed_person, None),
+            ("role_changed", None),
+        )
+        .await?;
+    }
     let effects = if roles.authorized() == SpaceRole::Viewer {
         end_sponsored_agent_work(
             write,
@@ -801,16 +811,6 @@ pub async fn change_space_member_role_in(
         ("role_changed", None),
     )
     .await?;
-    if roles.authorized() != SpaceRole::Owner {
-        pass_ineligible_goals(
-            write,
-            &caller.tenant_id,
-            &[affected_space],
-            changed_person,
-            ("role_changed", None),
-        )
-        .await?;
-    }
     write.record(WriteOperation::ChangeMember, &caller.tenant_id, vec![refs]);
     write.record_departure(&effects)?;
     Ok(person_member(account, role, roles.through_reach()))
@@ -1009,6 +1009,14 @@ async fn apply_member_removal(
         ),
     };
     retire_removed_member(write, &target, actor).await?;
+    pass_ineligible_goals(
+        write,
+        &caller.tenant_id,
+        &[affected_space],
+        (changed_person, None),
+        (member_cause, removing_lead),
+    )
+    .await?;
     let effects = end_sponsored_agent_work(
         write,
         &caller.tenant_id,
@@ -1018,14 +1026,6 @@ async fn apply_member_removal(
     )
     .await?;
     pass_ineligible_requests(
-        write,
-        &caller.tenant_id,
-        &[affected_space],
-        changed_person,
-        (member_cause, removing_lead),
-    )
-    .await?;
-    pass_ineligible_goals(
         write,
         &caller.tenant_id,
         &[affected_space],
