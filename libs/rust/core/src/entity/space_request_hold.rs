@@ -11,7 +11,8 @@ pub struct Model {
     pub space_id: Option<Uuid>,
     pub request_id: Uuid,
     pub holder_person_id: Uuid,
-    pub option_id: Uuid,
+    pub option_id: Option<Uuid>,
+    pub decision_id: Option<Uuid>,
     #[sea_orm(column_type = "Text")]
     pub kind: String,
     #[sea_orm(column_type = "Text")]

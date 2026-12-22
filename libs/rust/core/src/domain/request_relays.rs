@@ -221,13 +221,14 @@ impl RelayContext {
                 tenant_id: Set(parent.tenant_id),
                 space_id: Set(parent.space_id.ok_or(PersonRequestError::NotFound)?),
                 request_id: Set(parent.id),
-                proposal_id: Set(proposal),
+                proposal_id: Set(Some(proposal)),
                 operation: Set(act
                     .operation()
                     .ok_or_else(|| anyhow::anyhow!("Take back records no relay"))?
                     .into()),
                 knowledge_id: Set(approved.map(|(entry, _)| entry)),
                 version: Set(approved.map(|(_, version)| version)),
+                mapped_option_id: Set(None),
                 person_id: Set(require_stored_id(caller.person_id())?),
                 agent_id: Set(caller.agent_id().ok_or(CallerError::AgentNotFound)?),
                 sign_in_id: Set(require_stored_id(

@@ -809,11 +809,12 @@ fn request_hold() -> TableCreateStatement {
         .col(uuid_null(SpaceRequestHold::SpaceId))
         .col(uuid(SpaceRequestHold::RequestId))
         .col(uuid(SpaceRequestHold::HolderPersonId))
-        .col(uuid(SpaceRequestHold::OptionId))
+        .col(uuid_null(SpaceRequestHold::OptionId))
+        .col(uuid_null(SpaceRequestHold::DecisionId))
         .col(text(SpaceRequestHold::Kind))
         .check((
             "space_request_hold_kind_check",
-            Expr::col(SpaceRequestHold::Kind).is_in(["pick"]),
+            Expr::col(SpaceRequestHold::Kind).is_in(["pick", "not_me"]),
         ))
         .col(text(SpaceRequestHold::Channel))
         .check((
@@ -830,7 +831,7 @@ fn request_hold() -> TableCreateStatement {
         .col(text_null(SpaceRequestHold::BeatenChannel))
         .check((
             "space_request_hold_beaten_channel_check",
-            Expr::col(SpaceRequestHold::BeatenChannel).is_in(["web", "cli"]),
+            Expr::col(SpaceRequestHold::BeatenChannel).is_in(["web", "cli", "relay"]),
         ))
         .col(timestamp_with_time_zone_null(SpaceRequestHold::BeatenAt))
         .col(timestamp_with_time_zone(SpaceRequestHold::CreatedAt))
@@ -838,8 +839,31 @@ fn request_hold() -> TableCreateStatement {
         .col(big_integer(SpaceRequestHold::ResumeLeaseMs))
         .col(timestamp_with_time_zone(SpaceRequestHold::UpdatedAt))
         .to_owned();
+    table.check(("space_request_hold_shape_check", request_hold_shape()));
     request_hold_foreign_keys(&mut table);
     table
+}
+
+fn request_hold_shape() -> Condition {
+    use SpaceRequestHold as H;
+    Cond::any()
+        .add(
+            Cond::all()
+                .add(Expr::col(H::Kind).eq("pick"))
+                .add(Expr::col(H::OptionId).is_not_null())
+                .add(
+                    Cond::any()
+                        .add(Expr::col(H::DecisionId).is_null())
+                        .add(Expr::col(H::State).eq("beaten")),
+                ),
+        )
+        .add(
+            Cond::all()
+                .add(Expr::col(H::Kind).eq("not_me"))
+                .add(Expr::col(H::OptionId).is_null())
+                .add(Expr::col(H::DecisionId).is_not_null())
+                .add(Expr::col(H::BeatenBy).is_null()),
+        )
 }
 
 async fn create_attachment_spans(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
@@ -1413,9 +1437,10 @@ fn request_relay() -> TableCreateStatement {
         .col(uuid(R::TenantId))
         .col(uuid(R::SpaceId))
         .col(uuid(R::RequestId))
-        .col(uuid(R::ProposalId))
+        .col(uuid_null(R::ProposalId))
         .col(uuid_null(R::KnowledgeId))
         .col(big_integer_null(R::Version))
+        .col(uuid_null(R::MappedOptionId))
         .col(text(R::Operation))
         .col(uuid(R::PersonId))
         .col(uuid(R::AgentId))
@@ -1440,7 +1465,13 @@ fn request_relay() -> TableCreateStatement {
         )
         .check((
             "space_request_relay_operation_check",
-            Expr::col(R::Operation).is_in(["decline_knowledge", "approve_knowledge"]),
+            Expr::col(R::Operation).is_in([
+                "answer_request",
+                "approve_request",
+                "decline_request",
+                "decline_knowledge",
+                "approve_knowledge",
+            ]),
         ))
         .check((
             "space_request_relay_vendor_strength_check",
@@ -1547,6 +1578,27 @@ fn request_relay_checks(table: &mut TableCreateStatement) {
                     .add(Expr::col(R::KnowledgeId).is_null())
                     .add(Expr::col(R::Version).is_null()),
             ),
+    ));
+    let knowledge = || Expr::col(R::Operation).is_in(["decline_knowledge", "approve_knowledge"]);
+    table.check((
+        "space_request_relay_proposal_check",
+        Cond::any()
+            .add(
+                Cond::all()
+                    .add(knowledge())
+                    .add(Expr::col(R::ProposalId).is_not_null()),
+            )
+            .add(
+                Cond::all()
+                    .add(knowledge().not())
+                    .add(Expr::col(R::ProposalId).is_null()),
+            ),
+    ));
+    table.check((
+        "space_request_relay_mapped_option_check",
+        Cond::any()
+            .add(Expr::col(R::MappedOptionId).is_null())
+            .add(Expr::col(R::Operation).eq("answer_request")),
     ));
     table.index(
         Index::create()

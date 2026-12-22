@@ -534,7 +534,10 @@ async fn lock_not_me_target(
         &relay.space_id.to_string(),
         super::key::ItemRef::Id(&parent.id.to_string()),
         (
-            &relay.proposal_id.to_string(),
+            &relay
+                .proposal_id
+                .ok_or(PersonRequestError::NotFound)?
+                .to_string(),
             crate::WriteOperation::NotMeRequest,
             None,
         ),

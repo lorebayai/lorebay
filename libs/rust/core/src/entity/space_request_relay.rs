@@ -15,11 +15,12 @@ pub struct Model {
     pub tenant_id: Uuid,
     pub space_id: Uuid,
     pub request_id: Uuid,
-    pub proposal_id: Uuid,
+    pub proposal_id: Option<Uuid>,
     #[sea_orm(unique_key = "space_request_relay_knowledge_id_version_key")]
     pub knowledge_id: Option<Uuid>,
     #[sea_orm(unique_key = "space_request_relay_knowledge_id_version_key")]
     pub version: Option<i64>,
+    pub mapped_option_id: Option<Uuid>,
     #[sea_orm(column_type = "Text")]
     pub operation: String,
     pub person_id: Uuid,

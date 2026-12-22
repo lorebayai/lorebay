@@ -1223,11 +1223,15 @@ impl RequestProjection<'_> {
                 })
             })
             .transpose()?;
+        let option = hold
+            .option_id
+            .ok_or_else(|| anyhow::anyhow!("Held pick has no option"))?
+            .to_string();
         Ok(Some(RequestHold {
             kind: "pick".into(),
             option: HeldOption {
-                id: hold.option_id.to_string(),
-                label: option_label(row, &hold.option_id.to_string()).unwrap_or_default(),
+                label: option_label(row, &option).unwrap_or_default(),
+                id: option,
             },
             deadline: ApiTime(self.picks.get(&hold.id).map_or_else(
                 || {
@@ -1956,7 +1960,7 @@ fn computed_requests(
                 row.decided_at = Some(deadline.fixed_offset());
                 row.decided_channel = Some("web".into());
                 row.resolution_decision = Some("answer_request".into());
-                row.resolution_option_id = Some(hold.option_id);
+                row.resolution_option_id = hold.option_id;
             }
             row
         })

@@ -679,7 +679,10 @@ async fn lock_approval_target(
         &relay.space_id.to_string(),
         ItemRef::Id(&relay.request_id.to_string()),
         (
-            &relay.proposal_id.to_string(),
+            &relay
+                .proposal_id
+                .ok_or(PersonRequestError::NotFound)?
+                .to_string(),
             WriteOperation::NotMeKnowledge,
             None,
         ),

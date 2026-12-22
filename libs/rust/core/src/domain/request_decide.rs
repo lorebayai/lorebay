@@ -1710,9 +1710,12 @@ async fn hold_pick(
         request_id: row.id,
         kind: "pick".into(),
         holder_person_id: require_stored_id(caller.person_id())?,
-        option_id: option
-            .and_then(stored_id)
-            .ok_or_else(|| invalid("option", "A held pick requires an option."))?,
+        option_id: Some(
+            option
+                .and_then(stored_id)
+                .ok_or_else(|| invalid("option", "A held pick requires an option."))?,
+        ),
+        decision_id: None,
         channel: "web".into(),
         deadline_at: (db_now + Duration::seconds(10)).fixed_offset(),
         state: "held".into(),
@@ -1809,7 +1812,7 @@ fn held_decision(hold: &space_request_hold::Model) -> (KindDecider, RequestAnswe
         channel: ActorChannel::Web,
     };
     let input = RequestAnswer {
-        option: Some(hold.option_id.to_string()),
+        option: hold.option_id.map(|id| id.to_string()),
         ..RequestAnswer::default()
     };
     (decider, input)
@@ -1830,7 +1833,7 @@ async fn settle_hold(
     row.decided_channel = Some("web".into());
     row.decision_id = Some(Uuid::now_v7());
     row.resolution_decision = Some("answer_request".into());
-    row.resolution_option_id = Some(hold.option_id);
+    row.resolution_option_id = hold.option_id;
     row.open_task_id = None;
     save_request(write, row).await?;
     host_effect(write, row, &decider, decision).await?;
