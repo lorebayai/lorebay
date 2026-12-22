@@ -27,8 +27,8 @@ use crate::repository::{
     TenantRepository,
 };
 use crate::{
-    AgentDepartureInput, AgentMembershipEffect, AgentMembershipError, CallTarget, Caller,
-    CallerError, LibraryState, OperationHandle, PageOptions, PageSizeError, Preview,
+    AgentDepartureInput, AgentMembershipEffect, AgentMembershipError, CallContext, CallTarget,
+    Caller, CallerError, LibraryState, OperationHandle, PageOptions, PageSizeError, Preview,
     SpaceAccessError, SpaceEntry, SpaceReference, SpaceRole, SpaceRoleCap, SpaceVisibility,
     TargetSpace, TaskKeyword, TenantError, TenantKind, Write, WriteAsk, WriteOperation,
     WriteSubject, agent_work_reason, end_agent_work, end_sponsored_agent_work,
@@ -331,25 +331,19 @@ pub async fn preview_add_member(
 ) -> Result<Preview, SpaceMemberError> {
     let role = role.into();
     state
-        .run_read_after(
-            caller,
-            (WriteOperation::AddMember, CallTarget::Space(reference)),
-            async |handle| member_add_space(handle, caller, reference, role).await,
-            async |handle, space| {
-                let target =
-                    member_add_target(handle.transaction(), caller, space, (username, None))
-                        .await?;
-                if target.active().is_some() {
-                    return Ok(Preview::default());
-                }
-                Ok(state
-                    .preview_entitlements(
-                        handle.transaction(),
-                        &target.ask(caller, &target.person.id.to_string()),
-                    )
-                    .await?)
-            },
-        )
+        .run_server_read(async |handle| {
+            let (caller, space) =
+                read_member_add_space(state, handle, caller, reference, role).await?;
+            let tx = handle.transaction();
+            space.ask_policy(state, tx, &caller, reference).await?;
+            let target = member_add_target(tx, &caller, space, (username, None)).await?;
+            if target.active().is_some() {
+                return Ok(Preview::default());
+            }
+            Ok(state
+                .preview_entitlements(tx, &target.ask(&caller, &target.person.id.to_string()))
+                .await?)
+        })
         .await
 }
 
@@ -362,7 +356,8 @@ pub async fn resolve_add_member_space(
 ) -> Result<Uuid, SpaceMemberError> {
     state
         .run_server_read(async |handle| {
-            Ok(member_add_space(handle, caller, reference, role).await?.id)
+            let (_, space) = read_member_add_space(state, handle, caller, reference, role).await?;
+            Ok(space.id)
         })
         .await
 }
@@ -374,23 +369,23 @@ pub(crate) async fn authorize_add_member_repeat(
     role: Option<SpaceRole>,
 ) -> Result<(), SpaceMemberError> {
     state
-        .run_read_after(
-            caller,
-            (WriteOperation::AddMember, CallTarget::Space(reference)),
-            async |handle| {
-                let observed = member_add_space(handle, caller, reference, role)
-                    .await
-                    .map_err(stale_if_changed)?;
-                if observed.id != pinned {
-                    return Err(SpaceAccessError::StalePlan.into());
-                }
-                Ok(())
-            },
-            async |_, ()| Ok(()),
-        )
+        .run_server_read(async |handle| {
+            let (caller, space) = read_member_add_space(state, handle, caller, reference, role)
+                .await
+                .map_err(stale_if_changed)?;
+            if space.id != pinned {
+                return Err(SpaceAccessError::StalePlan.into());
+            }
+            space
+                .ask_policy(state, handle.transaction(), &caller, reference)
+                .await
+        })
         .await
 }
 
+/// Adds a person in the supplied write transaction.
+/// On `SpaceAccessError::StalePlan`, roll back the whole transaction, including any host
+/// writes and idempotency claim, and retry the original inputs with [`retry_stale_plan`].
 pub async fn add_space_member_in(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -402,6 +397,8 @@ pub async fn add_space_member_in(
 }
 
 /// Adds a member to a space pinned by the transport before it claims a key.
+/// On `SpaceAccessError::StalePlan`, roll back the whole transaction, including any host
+/// writes and idempotency claim, and resolve the original inputs again with [`retry_stale_plan`].
 pub async fn add_space_member_at_in(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -429,6 +426,25 @@ struct MemberAddSpace {
     grant: SpaceRole,
 }
 
+impl MemberAddSpace {
+    async fn ask_policy(
+        &self,
+        state: &LibraryState,
+        tx: &DatabaseTransaction,
+        caller: &Caller,
+        reference: &str,
+    ) -> Result<(), SpaceMemberError> {
+        let call = CallContext::builder()
+            .caller(caller)
+            .operation(WriteOperation::AddMember)
+            .target(CallTarget::Space(reference))
+            .space(Some(&self.checked))
+            .build();
+        state.allow_call(tx, &call).await??;
+        Ok(())
+    }
+}
+
 #[derive(PartialEq)]
 struct MemberAddTarget {
     space: MemberAddSpace,
@@ -449,6 +465,19 @@ impl MemberAddTarget {
             subject: Some(WriteSubject::Person(person_id)),
         }
     }
+}
+
+async fn read_member_add_space(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    reference: &str,
+    role: Option<SpaceRole>,
+) -> Result<(Caller, MemberAddSpace), SpaceMemberError> {
+    caller.person()?;
+    let caller = admission_caller(state.read_caller(handle.transaction(), caller).await)?;
+    let space = member_add_space(handle, &caller, reference, role).await?;
+    Ok((caller, space))
 }
 
 async fn member_add_space(

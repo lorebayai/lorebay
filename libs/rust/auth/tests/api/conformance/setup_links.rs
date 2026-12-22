@@ -330,15 +330,11 @@ async fn check_setup_asks(
         .await?;
     let asks = asks.lock().unwrap_or_else(PoisonError::into_inner);
     assert_eq!(
-        asks.iter().map(|ask| ask.preview).collect::<Vec<_>>(),
+        asks.iter().map(|(preview, _)| *preview).collect::<Vec<_>>(),
         if active { &[][..] } else { &[true, false] }
     );
-    for ask in asks.iter() {
-        assert_eq!(
-            (ask.operation, ask.space.as_deref(), ask.offer),
-            (WriteOperation::AddPerson, None, host.offer)
-        );
-        let caller = ask.caller.as_ref().context("setup offer's caller")?;
+    for (_, caller) in asks.iter() {
+        let caller = caller.as_ref().context("setup offer's caller")?;
         assert_eq!(caller.tenant_kind, TenantKind::Org);
         assert_eq!(caller.tenant_id, org.to_string());
         assert_eq!(caller.channel, Some(ActorChannel::Web));

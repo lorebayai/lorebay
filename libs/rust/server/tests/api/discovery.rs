@@ -1,6 +1,7 @@
 use lorebay_core::StorageOrigin;
+use std::mem::take;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use anyhow::{Context, Result};
 use axum::Router;
@@ -189,54 +190,34 @@ pub(super) struct ShownLimits {
     pub(super) member_calls: Option<Arc<MemberCalls>>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum MemberCall {
-    Allow(String, String),
-    Policy {
-        reference: String,
-        space: String,
-        name: String,
-    },
-}
-
 #[derive(Default)]
 pub(super) struct MemberCalls {
-    pub(super) calls: Mutex<Vec<MemberCall>>,
+    calls: Mutex<Vec<(&'static str, String)>>,
     pub(super) deny: AtomicBool,
     pub(super) stale_attempts: AtomicUsize,
-    pub(super) replacement: Mutex<Option<Uuid>>,
+    pub(super) replacement: OnceLock<Uuid>,
 }
 
 impl MemberCalls {
-    async fn allow(&self, tx: &DatabaseTransaction, ask: &WriteAsk<'_>) -> Result<()> {
-        let space = ask.space_id.context("AddMember names its space")?;
-        let person = match ask.subject {
-            Some(WriteSubject::Person(person)) => person,
-            Some(
-                WriteSubject::Account(_)
-                | WriteSubject::AddPerson(_)
-                | WriteSubject::PersonChange { .. }
-                | WriteSubject::SpaceRoleCap { .. }
-                | WriteSubject::SpaceVisibility(_)
-                | WriteSubject::Tenant(_),
-            )
-            | None => anyhow::bail!("AddMember must name the joining person"),
-        };
-        let allowed = MemberCall::Allow(space.to_owned(), person.to_owned());
+    pub(super) fn record(&self, source: &'static str, space: &str) {
         self.calls
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(allowed);
+            .push((source, space.to_owned()));
+    }
+
+    pub(super) fn take(&self) -> Vec<(&'static str, String)> {
+        take(&mut *self.calls.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    async fn allow(&self, tx: &DatabaseTransaction, ask: &WriteAsk<'_>) -> Result<()> {
+        self.record("allow", ask.space_id.context("AddMember names its space")?);
         if self
             .stale_attempts
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
             .is_ok()
         {
-            let replacement = self
-                .replacement
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .context("replacement space")?;
+            let replacement = *self.replacement.get().context("replacement space")?;
             tx.execute(
                 &Query::update()
                     .table(Alias::new("space_slug"))

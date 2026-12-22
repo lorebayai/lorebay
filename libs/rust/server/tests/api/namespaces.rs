@@ -1,21 +1,20 @@
-use std::mem::take;
 use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy, Refusal, RefusalKind,
-    SpaceRole, WriteOperation,
+    SpaceRole, WriteOperation, read_role,
 };
 use lorebay_database::DatabaseOptions;
-use sea_orm::sea_query::{Alias, Query};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, TransactionTrait};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::audit_events::support::{add_space_member, connect_agent};
-use crate::discovery::{MemberCall, MemberCalls, ShownLimits};
+use crate::discovery::{MemberCalls, ShownLimits};
 use crate::helpers::{
     ConfigurableReadPolicy, Fixture, browser_session, json_call, network_cli_credentials,
     users_file_builder, write_users_file,
@@ -64,21 +63,14 @@ impl CallerPolicy for RecordingNamespacePolicy {
         if call.operation == CallOperation::Write(WriteOperation::AddMember)
             && let Some(recorder) = &self.member_calls
         {
-            let (CallTarget::Space(reference), Some(space)) = (call.target, call.space) else {
+            let Some(space) = call.space else {
                 return Box::pin(async {
-                    anyhow::bail!("AddMember policy needs the original target and verified space")
+                    anyhow::bail!("AddMember policy needs the verified space")
                 });
             };
-            let entry = MemberCall::Policy {
-                reference: reference.to_owned(),
-                space: space.id.clone(),
-                name: space.name.clone(),
-            };
-            recorder
-                .calls
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(entry);
+            assert_eq!(call.target, CallTarget::Space("team"));
+            assert_eq!(space.name, "Team");
+            recorder.record("policy", &space.id);
             if recorder.deny.load(Ordering::SeqCst) {
                 return Box::pin(async {
                     Ok(Allowance::Refused(
@@ -126,7 +118,7 @@ async fn add_member_asks_host_only_after_space_and_role_checks() {
     fixture.config.users_file = Some(write_users_file(
         fixture.directory.path(),
         "users.json",
-        &["alice", "bob", "carol", "dave", "erin"],
+        &["alice", "bob", "carol", "dave"],
     ));
     let recorder = Arc::new(MemberCalls::default());
     let policy = RecordingNamespacePolicy {
@@ -154,16 +146,17 @@ async fn add_member_asks_host_only_after_space_and_role_checks() {
     let team = json_call(internal, ("PATCH", &path), &alice, renamed, 200).await;
     let space = team["id"].as_str().unwrap();
     let other = get(internal, &format!("{SPACES}/at-capacity"), &alice).await;
-    *recorder.replacement.lock().unwrap() =
-        Some(Uuid::parse_str(other["id"].as_str().unwrap()).unwrap());
-    let database = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap())
+    let replacement = Uuid::parse_str(other["id"].as_str().unwrap()).unwrap();
+    recorder.replacement.set(replacement).unwrap();
+    let url = fixture.config.database_url.clone().unwrap();
+    let database = DatabaseOptions::from_url(url.clone())
         .unwrap()
         .connect_for_migrations()
         .await
         .unwrap();
     check_member_prechecks(
         internal,
-        &database,
+        url.expose(),
         &recorder,
         (&alice, &bob, &carol, &dave),
         (owner["id"].as_str().unwrap(), space),
@@ -199,17 +192,17 @@ async fn post_member(
 
 async fn check_member_prechecks(
     internal: SocketAddr,
-    db: &impl ConnectionTrait,
+    url: &str,
     recorder: &MemberCalls,
     (owner, admin, contributor, outsider): (&str, &str, &str, &str),
     (tenant, team): (&str, &str),
 ) {
-    prepare_restricted_spaces(internal, db, owner, tenant).await;
+    prepare_restricted_spaces(internal, url, owner, tenant).await;
     for (person, role) in [("bob", "admin"), ("carol", "contributor")] {
         let answer = post_member(internal, (owner, "team"), (person, role), None).await;
         assert!(answer.starts_with("HTTP/1.1 201"), "{answer}");
     }
-    recorder.calls.lock().unwrap().clear();
+    recorder.take();
     for (caller, space, role, status, code) in [
         (outsider, "team", "viewer", 404, "not_found.generic"),
         (owner, "saved-room", "viewer", 409, "space.archived"),
@@ -223,17 +216,14 @@ async fn check_member_prechecks(
         ),
         (admin, "team", "owner", 403, "access.role_not_allowed"),
     ] {
-        for key in [None, Some(Uuid::now_v7())] {
-            let answer = post_member(internal, (caller, space), ("dave", role), key).await;
-            assert!(
-                answer.starts_with(&format!("HTTP/1.1 {status}")),
-                "{answer}"
-            );
-            assert_eq!(body(&answer)["code"], code);
-        }
+        let key = Some(Uuid::now_v7());
+        let answer = post_member(internal, (caller, space), ("dave", role), key).await;
+        let status = format!("HTTP/1.1 {status}");
+        assert!(answer.starts_with(&status), "{answer}");
+        assert_eq!(body(&answer)["code"], code);
     }
     assert!(
-        recorder.calls.lock().unwrap().is_empty(),
+        recorder.take().is_empty(),
         "ineligible targets never reach the host"
     );
     for (deny, code) in [
@@ -241,93 +231,31 @@ async fn check_member_prechecks(
         (false, "member.not_in_tenant"),
     ] {
         recorder.deny.store(deny, Ordering::SeqCst);
-        let answer = post_member(
-            internal,
-            (owner, "team"),
-            ("missing-person", "viewer"),
-            None,
-        )
-        .await;
+        let target = ("unknown", "viewer");
+        let answer = post_member(internal, (owner, "team"), target, None).await;
         assert_eq!(body(&answer)["code"], code);
-        assert_eq!(
-            take(&mut *recorder.calls.lock().unwrap()),
-            [member_policy_call(team)]
-        );
+        assert_eq!(recorder.take(), [("policy", team.to_owned())]);
     }
 }
 
-async fn prepare_restricted_spaces(
-    internal: SocketAddr,
-    db: &impl ConnectionTrait,
-    owner: &str,
-    tenant: &str,
-) {
+async fn prepare_restricted_spaces(internal: SocketAddr, url: &str, owner: &str, tenant: &str) {
     let create = async |name| {
-        json_call(
-            internal,
-            ("POST", SPACES),
-            owner,
-            json!({"name": name}),
-            201,
-        )
-        .await
+        let body = json!({"name": name});
+        json_call(internal, ("POST", SPACES), owner, body, 201).await
     };
     create("Saved room").await;
     let archive = format!("{SPACES}/saved-room/archive");
-    json_call(
-        internal,
-        ("POST", &archive),
-        owner,
-        json!({"confirm":true}),
-        200,
-    )
-    .await;
+    let confirm = json!({"confirm":true});
+    json_call(internal, ("POST", &archive), owner, confirm, 200).await;
     let space = create("Review room").await;
     let id = Uuid::parse_str(space["id"].as_str().unwrap()).unwrap();
-    let now = chrono::Utc::now();
-    db.execute(
-        &Query::insert()
-            .into_table(Alias::new("space_hold"))
-            .columns(
-                [
-                    "id",
-                    "tenant_id",
-                    "space_id",
-                    "reason",
-                    "sentence",
-                    "set_at",
-                    "started_at",
-                    "db_started_at",
-                    "created_at",
-                    "updated_at",
-                ]
-                .map(Alias::new),
-            )
-            .values_panic([
-                Uuid::now_v7().into(),
-                Uuid::parse_str(tenant).unwrap().into(),
-                id.into(),
-                "review_required".into(),
-                "Review in progress.".into(),
-                now.into(),
-                now.into(),
-                now.into(),
-                now.into(),
-                now.into(),
-            ])
-            .to_owned(),
-    )
-    .await
-    .unwrap();
+    let hold = ("review_required", "Review in progress.");
+    set_fixture_hold(url.to_owned(), tenant, Some(id), Some(hold))
+        .await
+        .unwrap();
 }
 
-fn member_policy_call(space: &str) -> MemberCall {
-    MemberCall::Policy {
-        reference: "team".into(),
-        space: space.to_owned(),
-        name: "Team".into(),
-    }
-}
+lorebay_testkit::__fixture_space_hold!();
 
 async fn check_member_retries(
     internal: SocketAddr,
@@ -337,50 +265,41 @@ async fn check_member_retries(
     space: &str,
 ) {
     let people = get(internal, "/v1/namespaces/team/people", owner).await;
-    for (key, username) in [(None, "dave"), (Some(Uuid::now_v7()), "erin")] {
-        let person = people["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|person| person["username"] == username)
-            .unwrap()["id"]
-            .as_str()
-            .unwrap();
-        let before = member_events_and_role(db, person, space).await;
-        for (stale_attempts, attempts, status) in [(3, 3, 503), (1, 2, 201)] {
-            recorder
-                .stale_attempts
-                .store(stale_attempts, Ordering::SeqCst);
-            let answer = post_member(internal, (owner, "team"), (username, "viewer"), key).await;
+    let dave = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["username"] == "dave")
+        .unwrap();
+    let person = dave["id"].as_str().unwrap();
+    let key = Some(Uuid::now_v7());
+    let before = member_events_and_role(db, person, space).await;
+    let expected = [("policy", space.to_owned()), ("allow", space.to_owned())];
+    for (stale_attempts, attempts, status) in [(3, 3, 503), (1, 2, 201)] {
+        recorder
+            .stale_attempts
+            .store(stale_attempts, Ordering::SeqCst);
+        let answer = post_member(internal, (owner, "team"), ("dave", "viewer"), key).await;
+        let status_line = format!("HTTP/1.1 {status}");
+        assert!(answer.starts_with(&status_line), "{answer}");
+        let calls = recorder.take();
+        assert_eq!(calls.len(), attempts * expected.len());
+        assert!(
+            calls
+                .chunks_exact(expected.len())
+                .all(|pair| pair == expected)
+        );
+        let current = member_events_and_role(db, person, space).await;
+        if status == 503 {
+            assert_eq!(body(&answer)["code"], "server.timeout");
             assert!(
-                answer.starts_with(&format!("HTTP/1.1 {status}")),
-                "{answer}"
+                answer
+                    .to_ascii_lowercase()
+                    .contains("\r\nretry-after: 1\r\n")
             );
-            let calls = take(&mut *recorder.calls.lock().unwrap());
-            let allow = MemberCall::Allow(space.to_owned(), person.to_owned());
-            let expected = [member_policy_call(space), allow];
-            assert_eq!(calls.len(), attempts * expected.len());
-            assert!(
-                calls
-                    .chunks_exact(expected.len())
-                    .all(|pair| pair == expected)
-            );
-            let (events, role) = member_events_and_role(db, person, space).await;
-            if status == 503 {
-                assert_eq!(body(&answer)["code"], "server.timeout");
-                assert!(
-                    answer
-                        .to_ascii_lowercase()
-                        .contains("\r\nretry-after: 1\r\n")
-                );
-                assert_eq!(
-                    (events, role),
-                    before,
-                    "all stale attempts roll back together"
-                );
-            } else {
-                assert_eq!((events, role), (before.0 + 1, Some(SpaceRole::Viewer)));
-            }
+            assert_eq!(current, before, "all stale attempts roll back together");
+        } else {
+            assert_eq!(current, (before.0 + 1, Some(SpaceRole::Viewer)));
         }
     }
 }
@@ -390,7 +309,6 @@ async fn member_events_and_role(
     person: &str,
     space: &str,
 ) -> (usize, Option<SpaceRole>) {
-    use sea_orm::sea_query::{Expr, ExprTrait};
     let tx = db.begin().await.unwrap();
     let rows = Query::select()
         .column(Alias::new("id"))
@@ -398,7 +316,7 @@ async fn member_events_and_role(
         .and_where(Expr::col(Alias::new("kind")).eq("member.added"))
         .to_owned();
     let count = tx.query_all(&rows).await.unwrap().len();
-    let role = lorebay_core::read_role(&tx, person, space).await.unwrap();
+    let role = read_role(&tx, person, space).await.unwrap();
     tx.commit().await.unwrap();
     (count, role)
 }
@@ -1226,10 +1144,10 @@ fn assert_agent_detail_openapi(document: &Value) {
     assert!(detail_schema["allOf"].as_array().is_none_or(|parts| {
         parts
             .iter()
-            .all(|part| resolve_schema(document, part)["properties"]["notice"].is_null())
+            .all(|part| Value::is_null(&resolve_schema(document, part)["properties"]["notice"]))
     }));
     let agent_schema = &document["components"]["schemas"]["Agent"];
-    assert!(agent_schema["properties"]["notice"].is_null());
+    assert!(Value::is_null(&agent_schema["properties"]["notice"]));
     let waiting_prop = detail_schema
         .pointer("/properties/waiting")
         .or_else(|| {

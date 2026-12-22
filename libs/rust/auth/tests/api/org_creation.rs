@@ -42,14 +42,7 @@ struct CreationHost {
     setup_asks: Arc<Mutex<Vec<SetupAsk>>>,
 }
 
-#[derive(Debug)]
-pub(super) struct SetupAsk {
-    pub(super) preview: bool,
-    pub(super) operation: WriteOperation,
-    pub(super) caller: Option<Caller>,
-    pub(super) space: Option<String>,
-    pub(super) offer: PersonAddOffer,
-}
+pub(super) type SetupAsk = (bool, Option<Caller>);
 
 pub(super) fn setup_link_rule(
     offer: PersonAddOffer,
@@ -68,17 +61,15 @@ pub(super) fn setup_link_rule(
 
 impl CreationHost {
     fn record_setup_ask(&self, ask: &WriteAsk<'_>, offer: PersonAddOffer, preview: bool) {
+        assert_eq!(
+            (ask.operation, ask.space_id),
+            (WriteOperation::AddPerson, None)
+        );
         assert_eq!(ask.subject, Some(WriteSubject::AddPerson(offer)));
         self.setup_asks
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(SetupAsk {
-                preview,
-                operation: ask.operation,
-                caller: ask.caller.cloned(),
-                space: ask.space_id.map(str::to_owned),
-                offer,
-            });
+            .push((preview, ask.caller.cloned()));
     }
 }
 

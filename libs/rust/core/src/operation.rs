@@ -48,9 +48,10 @@ use crate::{RequestKinds, ServerWords};
 use crate::{
     AccountCall, AllowAll, Allowance, CallContext, CallOperation, CallTarget, CallerError,
     CallerPolicy, Entitlements, EventKind, EventLog, EventWake, OperationWriteRecord, OrgRole,
-    PersonAddVia, Preview, RecordRef, Refs, SpaceAccessError, SpaceRole, SpaceView, StoreAsk,
-    TargetSpace, TaskKeyword, TenantError, TenantKind, VendorStrength, WriteAsk, WriteOutcome,
-    WriteSubject, append_write_events, lock_tenant_for_write, require_live_tenant,
+    PersonAddVia, Preview, RecordRef, Refs, SpaceAccessError, SpaceError, SpaceRole, SpaceView,
+    StoreAsk, TargetSpace, TaskKeyword, TenantError, TenantKind, VendorStrength, WriteAsk,
+    WriteOutcome, WriteSubject, append_write_events, lock_tenant_for_person_change,
+    lock_tenant_for_write, require_live_tenant,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1692,16 +1693,15 @@ impl<'a> Write<'a> {
         }
         let defer_allowance = matches!(
             operation,
-            WriteOperation::AddMember | WriteOperation::ChangeSpace | WriteOperation::RestoreSpace
+            WriteOperation::AddMember
+                | WriteOperation::ChangeSpace
+                | WriteOperation::CreateSpace
+                | WriteOperation::RestoreSpace
         ) || removal_allowed;
+        let space_id = space.map(|space| space.id.as_str());
         if !defer_allowance
             && let Err(refused) = self
-                .allow_write(
-                    caller,
-                    operation,
-                    space.map(|space| space.id.as_str()),
-                    subject,
-                )
+                .allow_write(caller, operation, space_id, subject)
                 .await?
         {
             return Ok(Err(refused));
@@ -1720,27 +1720,20 @@ impl<'a> Write<'a> {
         &mut self,
         caller: &Caller,
         visibility: Option<crate::SpaceVisibility>,
-    ) -> InterfaceResult<Result<(), CallerError>> {
+    ) -> Result<(), SpaceError> {
         let sponsor = Caller {
             agent: None,
             agent_sign_in_id: None,
             ..caller.clone()
         };
-        let result = self
-            .begin_operation_on(
-                &sponsor,
-                WriteOperation::CreateSpace,
-                CallTarget::None,
-                visibility.map(WriteSubject::SpaceVisibility),
-            )
-            .await?;
+        self.begin_operation(&sponsor, WriteOperation::CreateSpace, CallTarget::None)
+            .await??;
+        self.allow_space_creation(&sponsor, visibility).await?;
         self.caller = Some(caller.clone());
-        if result.is_ok()
-            && let Some(agent) = &caller.agent
-        {
-            return self.charge_agent_write(&agent.id, &agent.name).await;
+        if let Some(agent) = &caller.agent {
+            self.charge_agent_write(&agent.id, &agent.name).await??;
         }
-        Ok(result)
+        Ok(())
     }
 
     async fn charge_operation(
@@ -1890,6 +1883,23 @@ impl<'a> Write<'a> {
         if let Some(savepoint) = self.rate_limit_savepoint.take() {
             rollback_rate_limit_savepoint(savepoint).await;
         }
+    }
+
+    pub(crate) async fn allow_space_creation(
+        &self,
+        caller: &Caller,
+        visibility: Option<crate::SpaceVisibility>,
+    ) -> Result<(), SpaceError> {
+        self.check_tenant(&caller.tenant_id)?;
+        lock_tenant_for_person_change(self.transaction, &caller.tenant_id).await?;
+        self.allow_write(
+            caller,
+            WriteOperation::CreateSpace,
+            None,
+            visibility.map(WriteSubject::SpaceVisibility),
+        )
+        .await??;
+        Ok(())
     }
 
     pub(crate) async fn allow_space_restore(

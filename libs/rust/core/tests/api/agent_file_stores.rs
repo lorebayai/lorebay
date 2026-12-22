@@ -3414,7 +3414,7 @@ fn version_scope(file: &AgentFileStore) -> Scope {
     storage_scope(ScopeKind::Version, &file.id)
 }
 
-async fn erase_storage_scope(
+pub(super) async fn erase_storage_scope(
     tx: &DatabaseTransaction,
     scope: Scope,
     tenant: &str,

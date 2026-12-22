@@ -60,6 +60,27 @@ pub struct SetupLinkAccepted {
     pub role: Option<String>,
 }
 
+impl SetupLinkJoined {
+    pub(crate) const fn status(&self) -> StatusCode {
+        match self {
+            Self::Added(_) => StatusCode::CREATED,
+            Self::AlreadyIn(_) => StatusCode::OK,
+        }
+    }
+
+    fn person(&self) -> &Person {
+        match self {
+            Self::Added(person) | Self::AlreadyIn(person) => person,
+        }
+    }
+}
+
+impl From<DbErr> for SetupLinkError {
+    fn from(error: DbErr) -> Self {
+        Self::Internal(error.into())
+    }
+}
+
 /// Previews the verified setup offer in the supplied read snapshot.
 /// An active member needs no allowance. The caller owns the transaction.
 pub async fn preview_add_person(
@@ -109,27 +130,6 @@ pub async fn preview_add_person(
         subject: Some(WriteSubject::AddPerson(verified_offer(&context, &link)?)),
     };
     Ok(state.library.preview_entitlements(tx, &ask).await?)
-}
-
-impl SetupLinkJoined {
-    pub(crate) const fn status(&self) -> StatusCode {
-        match self {
-            Self::Added(_) => StatusCode::CREATED,
-            Self::AlreadyIn(_) => StatusCode::OK,
-        }
-    }
-
-    fn person(&self) -> &Person {
-        match self {
-            Self::Added(person) | Self::AlreadyIn(person) => person,
-        }
-    }
-}
-
-impl From<DbErr> for SetupLinkError {
-    fn from(error: DbErr) -> Self {
-        Self::Internal(error.into())
-    }
 }
 
 pub(crate) async fn accept_setup_link(

@@ -78,11 +78,16 @@ pub async fn write_add_member_once<T, E>(
 where
     E: From<IdempotencyError> + From<SpaceMemberError> + From<anyhow::Error>,
 {
+    let target = match (call.target, pinned) {
+        (CallTarget::Space(reference), Some(pinned)) => Some((reference, pinned)),
+        _ if call.keyed.is_none() => None,
+        _ => return Err(anyhow::anyhow!("A keyed member addition must pin a space").into()),
+    };
     write_once_authorized(state, call.keyed, write, async || {
-        let (CallTarget::Space(reference), Some(pinned)) = (call.target, pinned) else {
-            return Err(anyhow::anyhow!("A keyed member addition must pin a space").into());
-        };
-        Ok(authorize_add_member_repeat(state, call.caller, (reference, pinned), role).await?)
+        if let Some(target) = target {
+            authorize_add_member_repeat(state, call.caller, target, role).await?;
+        }
+        Ok(())
     })
     .await
 }

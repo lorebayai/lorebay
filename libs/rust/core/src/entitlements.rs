@@ -14,16 +14,20 @@ use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::domain::{count_active_spaces, live_archived_space};
-use crate::repository::TenantRepository;
-use crate::{Caller, OrgRole, RoleChange, SpaceAccessError, SpaceRole, WriteOperation};
+use crate::domain::live_archived_space;
+use crate::{
+    Caller, OrgRole, RoleChange, SpaceAccessError, SpaceRole, TenantError, WriteOperation,
+    active_space_count_in, require_live_tenant,
+};
 
-/// Allows or refuses each write in its transaction after the caller policy and before Core's first lock.
-/// `AddMember`, `ChangeSpace`, and `RestoreSpace` ask after access and state checks.
-/// `AddMember` asks only for an increase, before Core locks the person or roster.
+/// Allows or refuses each write in its transaction after the caller policy.
+/// `CreateSpace` and `RestoreSpace` ask under the live tenant's lock.
+/// `ChangeSpace` and `AddMember` ask after access and state checks.
+/// `AddMember` asks for a new or returning member before Core locks the person or roster.
 /// `MarkSeen` asks under its caller, space and member locks.
 pub trait Entitlements: Send + Sync {
-    /// Asked only for the operations `capabilities` lists. A rule that counts takes the locks its count needs.
+    /// Asked only for the operations `capabilities` lists. The callback can count active spaces
+    /// on the supplied transaction during `CreateSpace` and `RestoreSpace`.
     fn allow<'a>(
         &'a self,
         transaction: &'a DatabaseTransaction,
@@ -291,7 +295,7 @@ impl Entitlements for Unlimited {
             return ready(Ok(Allowance::Allowed)).boxed();
         }
         Box::pin(async move {
-            let refusal = space_refusal(transaction, ask, TenantLock::Take).await?;
+            let refusal = space_refusal(transaction, ask).await?;
             Ok(refusal.map_or(Allowance::Allowed, Allowance::Refused))
         })
     }
@@ -337,7 +341,7 @@ impl Entitlements for Unlimited {
             {
                 return Ok(Preview::default());
             }
-            let refusal = space_refusal(connection, ask, TenantLock::Skip).await?;
+            let refusal = space_refusal(connection, ask).await?;
             Ok(Preview {
                 lines: Vec::new(),
                 refusal,
@@ -403,12 +407,6 @@ struct SpaceSettings {
 enum SpaceCreators {
     Everyone,
     People { person_ids: Vec<String> },
-}
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum TenantLock {
-    Skip,
-    Take,
 }
 
 impl SpaceSettings {
@@ -544,16 +542,16 @@ fn space_caller<'a>(ask: &WriteAsk<'a>) -> Result<&'a Caller> {
 async fn space_refusal<C: ConnectionTrait>(
     connection: &C,
     ask: &WriteAsk<'_>,
-    lock: TenantLock,
 ) -> Result<Option<Refusal>> {
     let caller = space_caller(ask)?;
     if caller.tenant_kind == TenantKind::Personal {
         return Ok(None);
     }
-    // A missing or deleted tenant is Core's not found, which must not name the server's rules.
-    let tenants = TenantRepository::builder().connection(connection).build();
-    if tenants.by_id(&caller.tenant_id).await?.is_none() {
-        return Ok(None);
+    // A preview can race with tenant deletion.
+    match require_live_tenant(connection, &caller.tenant_id).await {
+        Ok(()) => (),
+        Err(TenantError::NotFound) => return Ok(None),
+        Err(error) => return Err(error.into()),
     }
     let settings = space_settings(connection).await?;
     if ask.operation == WriteOperation::CreateSpace
@@ -571,17 +569,7 @@ async fn space_refusal<C: ConnectionTrait>(
     let Some(max) = settings.max_spaces else {
         return Ok(None);
     };
-    // A write holds the tenant row so two creates can't both pass at the limit; a preview locks nothing.
-    if lock == TenantLock::Take
-        && ask.operation == WriteOperation::CreateSpace
-        && tenants
-            .lock_for_person_change(&caller.tenant_id)
-            .await?
-            .is_none()
-    {
-        return Ok(None);
-    }
-    let count = match count_active_spaces(connection, &caller.tenant_id).await {
+    let count = match active_space_count_in(connection, &caller.tenant_id).await {
         Ok(count) => count,
         Err(SpaceAccessError::NotFound) => return Ok(None),
         Err(error) => return Err(error.into()),
