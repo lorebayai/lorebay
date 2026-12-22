@@ -23,6 +23,8 @@ use crate::{
     RequestAudience, TargetKind, TaskState, TaskWaitingRequest, encode_task_id,
 };
 
+mod work;
+
 pub(super) type Records = BTreeMap<Position, Content>;
 
 struct ChapterRecords<'a> {
@@ -75,6 +77,8 @@ impl OutlineRead<'_> {
             started_at: self.task.started_at.map(wire_time),
             ended_at: self.task.ended_at.map(wire_time),
             latest_chapter: latest,
+            files: Vec::new(),
+            draft: None,
             waits: Vec::new(),
             proposals: Vec::new(),
             children,
@@ -83,6 +87,9 @@ impl OutlineRead<'_> {
         if let Some(audience) = audience {
             self.request_records(&mut records, &mut header, db_now, audience)
                 .await?;
+        }
+        if latest.is_some() {
+            self.work_records(&mut records, &mut header).await?;
         }
         Ok((self.chapter.is_none().then_some(header), records.records))
     }
@@ -214,6 +221,14 @@ impl OutlineRead<'_> {
             .map(|row| row.scope.id)
             .collect();
         targets.retain(|target| !erased.contains(&target.id()));
+        self.policy_allowed(targets).await
+    }
+
+    async fn policy_allowed(
+        &self,
+        targets: BTreeSet<Target>,
+    ) -> Result<BTreeSet<Target>, TaskError> {
+        let tx = self.handle.transaction();
         let targets = targets.into_iter().collect::<Vec<_>>();
         let mut allowed = BTreeSet::new();
         for batch in targets.chunks(RESULT_BATCH) {
@@ -306,6 +321,7 @@ impl OutlineRead<'_> {
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 enum Target {
     Entry(Uuid),
+    File(Uuid),
     Proposal(Uuid),
     Request(Uuid),
     Task(Uuid, Uuid),
@@ -314,13 +330,18 @@ enum Target {
 impl Target {
     fn id(self) -> Uuid {
         match self {
-            Self::Entry(id) | Self::Proposal(id) | Self::Request(id) | Self::Task(id, _) => id,
+            Self::Entry(id)
+            | Self::File(id)
+            | Self::Proposal(id)
+            | Self::Request(id)
+            | Self::Task(id, _) => id,
         }
     }
 
     fn call(self) -> (TargetKind, String, &'static str) {
         match self {
             Self::Entry(id) => (TargetKind::KnowledgeEntry, id.to_string(), "get_knowledge"),
+            Self::File(id) => (TargetKind::File, id.to_string(), "get_file"),
             Self::Proposal(id) => (TargetKind::KnowledgeProposal, id.to_string(), "get_request"),
             Self::Request(id) => (TargetKind::Request, id.to_string(), "get_request"),
             Self::Task(_, public) => (TargetKind::Task, encode_task_id(public), "get_task"),

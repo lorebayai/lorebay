@@ -1271,14 +1271,40 @@ async fn assert_history(server: &Server, agent: &Value, task: &Value, checkpoint
     let next = json!({"task_id":task_id,"cursor":cursor});
     let page = json!({"items":checkpoints[25..],"count":30,"next_cursor":null});
     assert_eq!(history(&[("cursor", cursor)], next).await, page);
-    let outline_path = format!("{}/{key}/outline", tasks_path());
-    let outline_first = list_page(server, agent, &outline_path, &[("limit", "20")]).await;
-    let outline_cursor = outline_first["next_cursor"].as_str().unwrap();
-    let from_outline = json!({"task_id":task_id,"cursor":outline_cursor});
+    let web = list_page(server, agent, &path, &[("limit", "20")]).await;
+    assert_eq!(with_millis(web["items"].clone()), json!(&checkpoints[..20]));
     assert_eq!(
-        call(server, agent, "get_task_history", from_outline).await["items"],
-        json!(&checkpoints[20..])
+        call(
+            server,
+            agent,
+            "get_task_history",
+            json!({
+                "task_id":task_id, "cursor":web["next_cursor"]
+            })
+        )
+        .await,
+        json!({"items": &checkpoints[20..], "count":30, "next_cursor":null})
     );
+    let outline_path = format!("{}/{key}/outline", tasks_path());
+    let outline = list_page(server, agent, &outline_path, &[("limit", "20")]).await;
+    let error = call_error(
+        server,
+        agent,
+        "get_task_history",
+        json!({
+            "task_id":task_id, "cursor":outline["next_cursor"]
+        }),
+    )
+    .await;
+    assert_eq!(error["code"], "validation.failed");
+    assert_eq!(error["errors"][0]["field"], "cursor");
+    let refused = assert_problem(
+        list_response(&outline_path, server, agent, &[("cursor", cursor)]).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(refused["errors"][0]["field"], "cursor");
     assert_invalid_cursor_times(server, agent, &path, cursor, |time| time.to_string()).await;
     assert_history_refusals(server, agent, task, cursor).await;
 }

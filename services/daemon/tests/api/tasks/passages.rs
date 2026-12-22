@@ -1,8 +1,9 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
+use crate::agent_files::records::erase_version;
 use crate::helpers::{
-    Server, assert_problem, call, done_result, namespace_space_path, request, task_key,
+    Server, assert_problem, call, done_result, list_page, namespace_space_path, request, task_key,
 };
 
 use super::helpers::{SPACE, create, read, setup, tasks_path};
@@ -58,6 +59,12 @@ async fn change_and_finish_keep_note_passages() {
     )
     .await;
     let baseline = read(&server, &person, &task_key(1)).await;
+    let outline_path = format!("{}/{}/outline", tasks_path(), task_key(1));
+    let outline = list_page(&server, &person, &outline_path, &[]).await;
+    assert_eq!(
+        outline["header"]["draft"]["open"],
+        baseline["result"]["open"]
+    );
 
     for (code, sentence, passage) in [
         (
@@ -208,7 +215,49 @@ async fn change_and_finish_keep_note_passages() {
         "not_found.generic",
     )
     .await;
+    assert_outline_passages(&server, &person, &outline_path, &faq_file, &finished).await;
     server.stop().await;
+}
+
+async fn assert_outline_passages(
+    server: &Server,
+    person: &Value,
+    path: &str,
+    file: &Value,
+    finished: &Value,
+) {
+    let detail = list_page(
+        server,
+        person,
+        &format!("{}/files/F-1", namespace_space_path(SPACE)),
+        &[],
+    )
+    .await;
+    let version = &detail["versions"][0]["id"];
+    let outline = list_page(server, person, path, &[]).await;
+    let objects = outline["objects"].as_array().unwrap();
+    let note = objects
+        .iter()
+        .find(|row| row["kind"] == "open_note" && row["record"]["text"] == "Check the user count")
+        .unwrap();
+    assert_eq!(
+        note["record"]["passage"],
+        finished["result"]["open"][0]["passage"]
+    );
+    let upload = objects.iter().find(|row| row["id"] == *version).unwrap();
+    assert_eq!(upload["kind"], "file");
+    assert_eq!(upload["record"]["id"], file["id"]);
+    assert_eq!(upload["record"]["version"], 1);
+    assert!(upload["record"]["text"].is_null());
+
+    erase_version(server, version.as_str().unwrap()).await;
+    let erased = list_page(server, person, path, &[]).await;
+    let objects = erased["objects"].as_array().unwrap();
+    assert!(!objects.iter().any(|row| row["id"] == *version));
+    let note_after = objects.iter().find(|row| row["id"] == note["id"]).unwrap();
+    assert_eq!(note_after["record"]["text"], note["record"]["text"]);
+    assert!(note_after["record"]["passage"].is_null());
+    assert!(!erased.to_string().contains("Users: 25"));
 }
 
 async fn upload_deliverable(

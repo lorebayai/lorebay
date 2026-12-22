@@ -12,16 +12,16 @@ use lorebay_core::{
     ReturnTaskInput, ReviewTaskInput, ReviewerRef, Space, SpaceChanges, SpaceIdentity, SpaceRole,
     States, TASK_ACCEPTED, TASK_DECLINED, TASK_FINISHED, TASK_ITEM_VERIFIED, TASK_RETURNED,
     TASK_REVIEW_ASKED, TaskChanges, TaskDeclineReason, TaskEnding, TaskError, TaskFilterError,
-    TaskFinishInput, TaskGroup, TaskGroupQuery, TaskInclude, TaskKeyword, TaskNote, TaskReason,
-    TaskResultDraft, TaskResultInput, TaskReturnTag, TaskReviewState, TaskState, TaskTarget,
-    TaskTextError, TaskTitle, TenantKind, TombstoneDeliverableRole, VerifiedAgentOutcome,
-    VerifiedItemInput, VerifiedItemState, VerifyTaskInput, WriteOperation, accept_task,
-    add_checkpoint, add_person, add_space_member, cancel_task, change_space, change_task,
-    create_space, create_space_for_agent, create_task, decline_task, delete_task, finish_task,
-    list_namespace_tasks, list_task_groups, plan_task, read_agent_file_content,
-    read_agent_session_start_tasks, read_space, read_space_knowledge_part5, read_task,
-    read_task_by_id, read_task_results, remove_person, resolve_space, return_task, review_task,
-    start_agent_file_store, verify_task,
+    TaskFinishInput, TaskGroup, TaskGroupQuery, TaskInclude, TaskKeyword, TaskNote,
+    TaskOutlineContent, TaskOutlineInput, TaskReason, TaskResultDraft, TaskResultInput,
+    TaskReturnTag, TaskReviewState, TaskState, TaskTarget, TaskTextError, TaskTitle, TenantKind,
+    TombstoneDeliverableRole, VerifiedAgentOutcome, VerifiedItemInput, VerifiedItemState,
+    VerifyTaskInput, WriteOperation, accept_task, add_checkpoint, add_person, add_space_member,
+    cancel_task, change_space, change_task, create_space, create_space_for_agent, create_task,
+    decline_task, delete_task, finish_task, list_namespace_tasks, list_task_groups, plan_task,
+    read_agent_file_content, read_agent_session_start_tasks, read_space,
+    read_space_knowledge_part5, read_task, read_task_by_id, read_task_outline, read_task_results,
+    remove_person, resolve_space, return_task, review_task, start_agent_file_store, verify_task,
 };
 use sea_orm::sea_query::{Alias, Expr, Query};
 use sea_orm::{ConnectionTrait, TransactionTrait};
@@ -1296,7 +1296,7 @@ async fn task_report_records(fixture: &helpers::Fixture) {
         serde_json::to_value(fixture.read(&task).await.task).unwrap(),
         before
     );
-    let draft_headline = assert_draft_reports(&state, fixture, &task).await;
+    let draft_headline = assert_draft_reports(&state, fixture, &task, &records).await;
     let mut after_result = serde_json::to_value(fixture.read(&task).await.task).unwrap();
     report_task(&state, &fixture.agent, &task, report_changes(None)).await;
     after_result["claim"] = serde_json::to_value(fixture.read(&task).await.task.claim).unwrap();
@@ -1396,6 +1396,7 @@ async fn assert_draft_reports(
     state: &LibraryState,
     fixture: &helpers::Fixture,
     task: &CreatedTask,
+    records: &Records,
 ) -> String {
     let cp1 = append(&fixture.state, &fixture.agent, task, "Checkpoint 1").await;
     let first_draft = TaskResultInput::try_new(
@@ -1444,7 +1445,17 @@ async fn assert_draft_reports(
         report_changes(Some(first_draft)),
     )
     .await;
-    let cp2 = append(&fixture.state, &fixture.agent, task, "Checkpoint 2").await;
+    let clock = Arc::new(agent_file_stores::support::FixedClock(SystemTime::now()));
+    let clocked = fixture.state_with(Gates {
+        clock: Some(clock.clone()),
+        ..Gates::default()
+    });
+    let cp2 = append(&clocked, &fixture.agent, task, "Checkpoint 2").await;
+    let recorded = fixture.state_with(Gates {
+        records: Some(records.clone()),
+        clock: Some(clock),
+        ..Gates::default()
+    });
     let second_draft = TaskResultInput::try_new(
         TaskResultDraft::builder()
             .headline(Some("Draft 2".to_owned()))
@@ -1484,13 +1495,17 @@ async fn assert_draft_reports(
     )
     .unwrap();
     report_task(
-        state,
+        &recorded,
         &fixture.agent,
         task,
         report_changes(Some(second_draft)),
     )
     .await;
     assert_draft_provenance_and_deliverables(fixture, task, &cp1, &cp2).await;
+    let outline = outline_with_files_refused(fixture, task).await;
+    let draft = outline.header.unwrap().draft.unwrap();
+    assert!(draft.deliverables.is_empty());
+    assert_eq!(draft.empty_sections, [ResultSection::Deliverables]);
     assert_draft_refusals(state, fixture, task).await;
     "Draft 2".to_owned()
 }
@@ -1692,6 +1707,7 @@ async fn assert_done_finish_and_post_end(
         Some(ConfidenceLevel::High)
     );
     assert!(versions[0].result.empty_sections.is_empty());
+    assert_tied_result_sections(fixture, task).await;
     state
         .run_write(async |write| finish_task(write, &fixture.agent, target(task), bare_done).await)
         .await
@@ -1731,6 +1747,91 @@ async fn assert_done_finish_and_post_end(
     assert_eq!(later_draft.code(), "task.state_invalid");
     assert_planned_finish_refused(state, fixture, task).await;
     assert_report_records(records);
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario asserts persisted outline records"
+)]
+async fn assert_tied_result_sections(fixture: &helpers::Fixture, task: &CreatedTask) {
+    let outline = read_task_outline(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        &task.key,
+        TaskOutlineInput::builder().build(),
+    )
+    .await
+    .unwrap();
+    let result = outline
+        .objects
+        .iter()
+        .find_map(|row| match &row.content {
+            TaskOutlineContent::Result(version) => Some(&version.result),
+            _ => None,
+        })
+        .unwrap();
+    assert!(result.empty_sections.is_empty());
+    let checkpoint_time = outline.chapters[2].at;
+    let sections = outline
+        .objects
+        .iter()
+        .filter(|row| {
+            matches!(
+                row.content,
+                TaskOutlineContent::Decision(..)
+                    | TaskOutlineContent::OpenNote(..)
+                    | TaskOutlineContent::Verification(..)
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(sections.len(), 4);
+    assert!(
+        sections
+            .iter()
+            .all(|row| row.chapter == 2 && row.at == checkpoint_time)
+    );
+
+    let hidden = outline_with_files_refused(fixture, task).await;
+    assert!(hidden.header.unwrap().files.is_empty());
+    assert!(hidden.objects.iter().all(|row| match &row.content {
+        TaskOutlineContent::Result(version) => {
+            version.result.deliverables.is_empty()
+                && version.result.empty_sections == [ResultSection::Deliverables]
+        }
+        TaskOutlineContent::File(_) | TaskOutlineContent::LinkStatus(_) => false,
+        _ => true,
+    }));
+    assert!(hidden.objects.iter().any(|row| matches!(
+        &row.content, TaskOutlineContent::Verification(_, item)
+            if item.evidence.as_deref() == Some("cargo check")
+    )));
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario reads the task under the file policy"
+)]
+async fn outline_with_files_refused(
+    fixture: &helpers::Fixture,
+    task: &CreatedTask,
+) -> lorebay_core::TaskOutline {
+    let refused = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation: "get_file",
+            space_id: None,
+        })),
+        ..Gates::default()
+    });
+    read_task_outline(
+        &refused,
+        &fixture.person,
+        SPACE,
+        &task.key,
+        TaskOutlineInput::builder().build(),
+    )
+    .await
+    .unwrap()
 }
 
 #[expect(

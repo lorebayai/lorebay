@@ -332,7 +332,7 @@ const taskFile = z.union([storedTaskFile, linkedTaskFile]);
 const page = <Item extends z.ZodType>(item: Item) =>
   z.object({ items: z.array(item), next_cursor: z.string().nullable() });
 
-const taskOutlinePage = page(taskCheckpoint);
+export const taskOutlinePage = page(taskCheckpoint);
 export const taskResultPage = page(taskResultVersion);
 
 const taskDetail = z.object({
@@ -388,14 +388,14 @@ export const readTask = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
-export const readTaskOutline = {
+export const readTaskHistory = {
   method: "GET",
-  path: "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/outline",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/history",
   input: taskPath.extend({
     limit: z.number().int().min(1).max(100).optional(),
     cursor: z.string().optional(),
   }),
-  answer: taskOutlinePage,
+  answer: taskOutlinePage.extend({ count: z.number().int().nonnegative() }),
   surface: "web_api",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;

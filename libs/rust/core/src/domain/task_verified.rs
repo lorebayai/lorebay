@@ -811,7 +811,7 @@ fn to_verified_outcome(
         .build())
 }
 
-fn derive_state(
+pub(super) fn derive_state(
     agent_outcome: VerifiedAgentOutcome,
     result_agent_name: &str,
     outcomes: &[VerifiedOutcome],

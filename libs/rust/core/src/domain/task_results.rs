@@ -451,7 +451,7 @@ fn confidence_columns(confidence: &Option<ResultConfidence>) -> (Option<String>,
     }
 }
 
-async fn build_result_versions(
+pub(super) async fn build_result_versions(
     handle: OperationHandle<'_>,
     tenant: &str,
     task: &space_task::Model,

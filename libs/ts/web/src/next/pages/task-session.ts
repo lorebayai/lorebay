@@ -12,7 +12,7 @@ import {
 import type { z } from "zod";
 
 import {
-  readTaskOutline,
+  taskOutlinePage,
   taskResultPage,
   type TaskCheckpoint,
   type TaskDetail,
@@ -129,7 +129,7 @@ export function useTaskOutline(
         const page: OutlineRead["first"] = await readPage(
           source,
           "task-outline",
-          readTaskOutline.answer,
+          taskOutlinePage,
           cursor,
         );
         added = withCheckpoints(read.rows, page.items).slice(read.rows.length);

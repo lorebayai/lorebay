@@ -70,6 +70,10 @@ async fn change_task_keeps_draft_results_until_finish() {
         list_page(&server, &person, &path, &[("include_results", "true")]).await["results"]["items"],
         json!([])
     );
+    let outline = format!("{path}/outline");
+    let working = list_page(&server, &person, &outline, &[]).await;
+    assert_eq!(working["header"]["draft"], third["result"]);
+    assert_eq!(working["objects"], json!([]));
     assert_result_version_malformed(&server, &agent, &task).await;
     let draft_comment = add_comment(
         &server,
@@ -98,6 +102,18 @@ async fn change_task_keeps_draft_results_until_finish() {
     assert_task_space(&server, &person, &history).await;
     assert_eq!(history["task_id"], task["task_id"]);
     assert_result_history(&history, &finished);
+    let closed = list_page(&server, &person, &outline, &[]).await;
+    assert!(closed["header"]["draft"].is_null());
+    assert_eq!(closed["chapters"][1]["state"], "closed");
+    assert_eq!(
+        closed["chapters"][1]["closed_at"],
+        closed["header"]["ended_at"]
+    );
+    assert_eq!(closed["objects"][0]["kind"], "result");
+    assert_eq!(
+        closed["objects"][0]["record"],
+        history["results"]["items"][0]
+    );
     let promoted = &list_page(&server, &person, &comment_path, &[]).await["items"][0];
     assert_eq!(promoted["version"]["id"], draft_comment["version"]["id"]);
     assert_eq!(promoted["version"]["number"], 1);
@@ -409,13 +425,6 @@ async fn verify_task_web_api_flow() {
     let task = create(&server, &agent, SPACE, "Verify web API flow").await;
     let task_path = format!("{}/{}", tasks_path(), task_key(1));
     assert_verified_input_refusals(&server, &agent, &task_path).await;
-    replace(
-        &server,
-        &agent,
-        &task,
-        json!({"result": {"headline": "All checks"}}),
-    )
-    .await;
     let finished = finish_with_four_verified_items(&server, &agent, &task).await;
     assert_eq!(finished["result"]["verified_count"], "0 of 4 checked");
 
@@ -446,14 +455,66 @@ async fn verify_task_web_api_flow() {
         history["results"]["items"][0]["result"]["verified_count"],
         "3 of 4 checked"
     );
+    let checks = &history["results"]["items"][0]["result"]["verified"];
+    let current = read(&server, &person, &task_key(1)).await;
     assert_eq!(
-        read(&server, &person, &task_key(1)).await["result"]["verified"][0]["outcomes"]
+        current["result"]["verified"][0]["outcomes"]
             .as_array()
             .unwrap()
             .len(),
         4
     );
+    assert_outline_verification(&server, &person, &task_path, checks).await;
     server.stop().await;
+}
+
+async fn assert_outline_verification(
+    server: &Server,
+    person: &Value,
+    task_path: &str,
+    checks: &Value,
+) {
+    let outline = list_page(server, person, &format!("{task_path}/outline"), &[]).await;
+    let objects = outline["objects"].as_array().unwrap();
+    let verification = objects
+        .iter()
+        .find(|row| row["kind"] == "verification" && row["record"]["key"] == "V-1")
+        .unwrap();
+    assert_eq!(verification["result_version"], 1);
+    assert_eq!(verification["record"]["evidence"], checks[0]["evidence"]);
+    let closed = list_page(
+        server,
+        person,
+        &format!("{task_path}/outline"),
+        &[("chapter", "1")],
+    )
+    .await;
+    assert_eq!(closed["chapters"][0]["state"], "closed");
+    let closed_objects = closed["objects"].as_array().unwrap();
+    assert!(closed_objects.contains(verification));
+    assert!(
+        closed_objects
+            .iter()
+            .all(|row| row["kind"] != "verification_outcome")
+    );
+    assert_eq!(verification["record"]["state"], "claimed_pass");
+    assert_eq!(
+        verification["record"]["state_line"],
+        "Research agent says it passes"
+    );
+    assert_eq!(verification["record"]["outcomes"], json!([]));
+
+    for outcome in checks[0]["outcomes"].as_array().unwrap() {
+        let record = objects
+            .iter()
+            .find(|row| row["kind"] == "verification_outcome" && row["id"] == outcome["id"])
+            .unwrap();
+        assert_eq!(record["result_version"], 1);
+        assert_eq!(record["item_key"], "V-1");
+        assert_eq!(record["chapter"], 2);
+        assert_eq!(record["record"], *outcome);
+        assert_eq!(record["at"], outcome["at"]);
+    }
 }
 
 async fn assert_verified_input_refusals(server: &Server, agent: &Value, task_path: &str) {
@@ -502,12 +563,11 @@ async fn assert_verified_input_refusals(server: &Server, agent: &Value, task_pat
 }
 
 async fn finish_with_four_verified_items(server: &Server, agent: &Value, task: &Value) -> Value {
-    let finished = finish_done(
+    replace(
         server,
         agent,
         task,
         json!({
-            "state": "done",
             "result": {
                 "headline": "All checks",
                 "verified": [
@@ -520,6 +580,8 @@ async fn finish_with_four_verified_items(server: &Server, agent: &Value, task: &
         }),
     )
     .await;
+    append(server, agent, task, "Hand off the checks").await;
+    let finished = finish_done(server, agent, task, json!({"state": "done"})).await;
     assert_eq!(finished["result"]["headline"], "All checks");
     assert_eq!(finished["result"]["verified"][0]["key"], "V-1");
     assert_eq!(finished["result"]["verified"][0]["state"], "claimed_pass");
@@ -1327,7 +1389,66 @@ async fn assert_structured_provenance_and_deliverables(
     assert_eq!(second["result"]["decisions"][2]["checkpoint"], cp2_id);
     assert_eq!(second["result"]["open"][0]["checkpoint"], cp2_id);
     assert_eq!(second["result"]["open"][1]["checkpoint"], cp1_id);
+    assert_dated_link(server, person, agent, &task, &cp1["checkpoint"]["at"]).await;
     assert_structured_finish_and_deliverables(server, person, agent, &task).await;
+}
+
+async fn assert_dated_link(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    task: &Value,
+    at: &Value,
+) {
+    let path = format!("{}/{}", tasks_path(), task["key"].as_str().unwrap());
+    let timestamp_only = request(
+        server,
+        agent,
+        Method::POST,
+        &format!("{path}/link"),
+        json!({"address":"https://example.com/two", "status_at":at}),
+    )
+    .await;
+    assert_eq!(timestamp_only.status(), StatusCode::OK);
+    let saved = request(
+        server,
+        agent,
+        Method::POST,
+        &format!("{path}/link"),
+        json!({
+            "address":"https://example.com/one", "status":"Reviewed", "status_at":at
+        }),
+    )
+    .await;
+    assert_eq!(saved.status(), StatusCode::OK);
+    let link = saved.json::<Value>().await.unwrap();
+    let outline = list_page(server, person, &format!("{path}/outline"), &[]).await;
+    let objects = outline["objects"].as_array().unwrap();
+    assert_eq!(
+        objects
+            .iter()
+            .filter(|row| row["kind"] == "link_status")
+            .count(),
+        1
+    );
+    let status = objects
+        .iter()
+        .find(|row| row["kind"] == "link_status")
+        .unwrap();
+    assert_eq!(status["id"], link["id"]);
+    assert_eq!(status["record"]["link"]["status"], "Reviewed");
+    assert_eq!(status["at"], *at);
+    assert_eq!(status["chapter"], 1);
+    let linked = objects
+        .iter()
+        .find(|row| row["kind"] == "file" && row["id"] == link["id"])
+        .unwrap();
+    assert_eq!(linked["at"], link["created_at"]);
+    assert_eq!(
+        linked["record"]["link"]["address"],
+        "https://example.com/one"
+    );
+    assert!(linked["record"]["link"]["status"].is_null());
 }
 
 async fn assert_structured_finish_and_deliverables(
@@ -2244,6 +2365,24 @@ async fn assert_v2_review_and_stale_v1_verdict(
     );
 }
 
+async fn assert_outline_attempts(server: &Server, viewer: &Value, path: &str, verdict: &Value) {
+    let outline = list_page(server, viewer, &format!("{path}/outline"), &[]).await;
+    let objects = outline["objects"].as_array().unwrap();
+    let versions = objects
+        .iter()
+        .filter(|row| row["kind"] == "result")
+        .map(|row| &row["record"]["version"])
+        .collect::<Vec<_>>();
+    assert_eq!(versions, [&json!(1), &json!(2)]);
+    let standing = objects
+        .iter()
+        .find(|row| row["id"] == verdict["id"])
+        .unwrap();
+    assert_eq!(standing["kind"], "verdict");
+    assert_eq!(standing["record"], *verdict);
+    assert_eq!(standing["at"], verdict["at"]);
+}
+
 async fn assert_two_attempt_structured_sections(
     server: &Server,
     alice: &Value,
@@ -2282,6 +2421,7 @@ async fn assert_two_attempt_structured_sections(
 
     assert_eq!(v1["version"], 1);
     assert_eq!(v1["verdicts"].as_array().unwrap().len(), 1);
+    assert_outline_attempts(server, alice, task_path, &v1["verdicts"][0]).await;
     assert_eq!(v1["result"]["headline"], "Attempt 1 done");
     assert_eq!(v1["result"]["deliverables"].as_array().unwrap().len(), 1);
     assert_eq!(v1["result"]["deliverables"][0]["title"], "v1-report.txt");

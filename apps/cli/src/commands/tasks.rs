@@ -524,7 +524,7 @@ fn version_fields(version: &Value) -> (String, Fields) {
 
 fn checkpoints(space: &Space, task: &str, view: &str) -> Result<Listing> {
     Ok(Listing::builder()
-        .path(space.path(&[TASKS, task, view])?)
+        .path(space.path(&[TASKS, task, HISTORY])?)
         .command(format!(
             "task {view} {} --space {}",
             output::shell_word(task),
