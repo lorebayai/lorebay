@@ -5,8 +5,8 @@ use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_core::{
     ActorChannel, Caller, CreatedTask, DecisionInput, DeclineReason, DeclineTaskInput,
     DisplayNameChange, FileAt, KnowledgeChanges, KnowledgeTarget, KnowledgeWriteOutcome,
-    LinkAddress, LinkText, NewAgentFileLink, NewGoal, NewGoalCheck, NewKnowledgeEntry, NewSpace,
-    OpenNoteInput, OpenNoteKind, PersonDetails, PersonRequestContent, PersonRequestRejection,
+    LinkAddress, LinkText, NewAgentFileLink, NewKnowledgeEntry, NewSpace, OpenNoteInput,
+    OpenNoteKind, PersonDetails, PersonRequestContent, PersonRequestRejection,
     PersonRequestRevision, PersonRequestSource, RequestAnswer, SpaceRole, StorePart, TaskChanges,
     TaskDeclineReason, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskState,
     TaskTarget, TenantKind, VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput,
@@ -23,6 +23,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::agent_file_stores::support::body as store_body;
+use super::goals;
 use super::helpers::{
     Fixture, SPACE, append, complete, new_task, register, target, title, with_postgres, with_sqlite,
 };
@@ -579,25 +580,9 @@ async fn seed_task_and_file_refs(fixture: &Fixture) -> TaskFileRefs {
 }
 
 async fn seed_goal(fixture: &Fixture, caller: &Caller, space: &str) -> Uuid {
-    let input = NewGoal {
-        title: "FK goal".into(),
-        outcome: "FK check".into(),
-        constraints: None,
-        checks: vec![NewGoalCheck {
-            wording: Some("Check".into()),
-            evidence_needed: None,
-            kind: None,
-            target: None,
-            decider: None,
-        }],
-        due: "2099-12-31".into(),
-        cadence: None,
-        budget: None,
-        gates: Vec::new(),
-    };
     fixture
         .state
-        .run_write(async |write| set_goal(write, caller, space, input).await)
+        .run_write(async |write| set_goal(write, caller, space, goals::input()).await)
         .await
         .unwrap()
         .id

@@ -1691,7 +1691,7 @@ async fn task_list_narrows_to_a_goal_and_prints_it() {
         ])
         .await;
     assert_success(&set);
-    let _goal_work = server
+    server
         .json(
             Method::POST,
             &format!("{}/tasks", space_path(&space)),
@@ -1699,34 +1699,52 @@ async fn task_list_narrows_to_a_goal_and_prints_it() {
             agent["access_token"].as_str(),
         )
         .await;
-    let _unfiled = create_task(&server, &space, &agent, "Unfiled work").await;
+    create_task(&server, &space, &agent, "Unfiled work").await;
+    assert_goal_task_list_and_show(&server, &space).await;
+}
 
+async fn assert_goal_task_list_and_show(server: &Server, space: &str) {
     let g1 = server
-        .run(&["task", "list", "--space", &space, "--goal", "G-1"])
+        .run(&["task", "list", "--space", space, "--goal", "G-1"])
         .await;
     assert_success(&g1);
     let g1_text = String::from_utf8_lossy(&g1.stdout);
     assert!(g1_text.starts_with("Group\tKey\tTitle\tGoal\t"));
-    assert!(g1_text.contains("working\tT-1\tGoal work\tG-1\t"));
-    assert!(!g1_text.contains("Unfiled work"));
+    assert!(
+        g1_text.contains("working\tT-1\tGoal work\tG-1\t") && !g1_text.contains("Unfiled work")
+    );
+
+    let g1_json = server
+        .run(&["task", "list", "--space", space, "--goal", "G-1", "--json"])
+        .await;
+    assert_success(&g1_json);
+    let credentials = server.credentials();
+    let web_g1 = server
+        .json(
+            Method::GET,
+            &format!("{}/tasks?goal=G-1", space_path(space)),
+            json!(null),
+            credentials["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(json!(list_items(&g1_json)), web_g1["items"]);
 
     let unfiled_list = server
-        .run(&["task", "list", "--space", &space, "--goal", "unfiled"])
+        .run(&["task", "list", "--space", space, "--goal", "unfiled"])
         .await;
     assert_success(&unfiled_list);
     let unfiled_text = String::from_utf8_lossy(&unfiled_list.stdout);
-    assert!(unfiled_text.contains("working\tT-2\tUnfiled work\tUnfiled\t"));
-    assert!(!unfiled_text.contains("Goal work"));
+    assert!(
+        unfiled_text.contains("working\tT-2\tUnfiled work\tUnfiled\t")
+            && !unfiled_text.contains("Goal work")
+    );
 
-    let show_g1 = server
-        .run(&["task", "show", "T-1", "--space", &space])
-        .await;
-    assert_success(&show_g1);
-    assert!(String::from_utf8_lossy(&show_g1.stdout).contains("Goal: G-1 · Launch plan\n"));
-
-    let show_unfiled = server
-        .run(&["task", "show", "T-2", "--space", &space])
-        .await;
-    assert_success(&show_unfiled);
-    assert!(String::from_utf8_lossy(&show_unfiled.stdout).contains("Goal: Unfiled\n"));
+    for (key, expected) in [
+        ("T-1", "Goal: G-1 · Launch plan\n"),
+        ("T-2", "Goal: Unfiled\n"),
+    ] {
+        let shown = server.run(&["task", "show", key, "--space", space]).await;
+        assert_success(&shown);
+        assert!(String::from_utf8_lossy(&shown.stdout).contains(expected));
+    }
 }

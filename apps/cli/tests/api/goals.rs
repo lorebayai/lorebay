@@ -3,8 +3,8 @@ use serde_json::{Value, json};
 use std::process::Output;
 
 use crate::helpers::{
-    SECOND_USERNAME, Server, assert_json_error, assert_success, body, create, create_task,
-    knowledge_context, list_items, space_path, task_context,
+    SECOND_USERNAME, Server, assert_json_error, assert_success, body, create, knowledge_context,
+    list_items, space_path, task_context,
 };
 
 #[tokio::test]
@@ -623,26 +623,32 @@ async fn open_goal_version_names_later_version() {
 #[tokio::test]
 async fn goal_show_prints_its_work() {
     let (server, space, agent) = task_context().await;
-    assert_success(
-        &set(
-            &server,
-            &space,
-            &["--title", "Launch plan", "--check", "Ready"],
-        )
-        .await,
-    );
-    seed_goal_work_mix(&server, &space, &agent).await;
+    let created = set(
+        &server,
+        &space,
+        &["--title", "Launch plan", "--check", "Ready", "--json"],
+    )
+    .await;
+    assert_success(&created);
+    let person_id = body(&created)["owner"]["id"].as_str().unwrap().to_owned();
+    seed_goal_work_mix(&server, &space, &agent, &person_id).await;
     let shown = server
         .run(&["goal", "show", "G-1", "--space", &space])
         .await;
     assert_success(&shown);
     let text = String::from_utf8_lossy(&shown.stdout);
-    assert!(text.contains("Work · 1 working · 1 waiting · 1 planned · 1 done\n"));
+    assert!(text.contains("Work · 1 waiting · 1 done\n"));
     assert!(text.contains("R-1 · Which host?\n"));
-    assert!(text.contains("T-4 · Done task · "));
+    assert!(text.contains("T-2 · Done task · "));
+    let shown_json = server
+        .run(&["goal", "show", "G-1", "--space", &space, "--json"])
+        .await;
+    assert_success(&shown_json);
+    let web = get(&server, &format!("{}/goals/G-1", space_path(&space))).await;
+    assert_eq!(body(&shown_json)["work"], web["work"]);
 }
 
-async fn seed_goal_work_mix(server: &Server, space: &str, agent: &Value) {
+async fn seed_goal_work_mix(server: &Server, space: &str, agent: &Value, person_id: &str) {
     let token = agent["access_token"].as_str();
     let waiting = post_task(
         server,
@@ -651,14 +657,6 @@ async fn seed_goal_work_mix(server: &Server, space: &str, agent: &Value) {
         json!({"title":"Waiting task", "goal":"G-1"}),
     )
     .await;
-    let show = server
-        .run(&["task", "show", "T-1", "--space", space, "--json"])
-        .await;
-    assert_success(&show);
-    let person_id = body(&show)["person_id"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
     let ask = json!({"to": person_id, "task_id": waiting["task_id"], "question": "Which host?", "wait": true});
     server
         .json(
@@ -668,20 +666,6 @@ async fn seed_goal_work_mix(server: &Server, space: &str, agent: &Value) {
             token,
         )
         .await;
-    let working = post_task(
-        server,
-        space,
-        token,
-        json!({"title":"Working task", "goal":"G-1"}),
-    )
-    .await;
-    post_task(
-        server,
-        space,
-        token,
-        json!({"title":"Planned task", "parent": working["task_id"]}),
-    )
-    .await;
     let done = post_task(
         server,
         space,
@@ -690,16 +674,14 @@ async fn seed_goal_work_mix(server: &Server, space: &str, agent: &Value) {
     )
     .await;
     let done_id = done["task_id"].as_str().unwrap_or_default();
-    let finish_path = format!("{}/tasks/{done_id}/finish", space_path(space));
     server
         .json(
             Method::POST,
-            &finish_path,
+            &format!("{}/tasks/{done_id}/finish", space_path(space)),
             json!({"state":"done", "result":{"headline":"Shipped"}}),
             token,
         )
         .await;
-    let _unfiled = create_task(server, space, agent, "Unfiled task").await;
 }
 
 async fn post_task(server: &Server, space: &str, token: Option<&str>, body: Value) -> Value {

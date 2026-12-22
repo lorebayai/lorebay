@@ -95,7 +95,6 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .to_owned();
         let query = Entity::find()
             .filter(Column::Kind.eq("question"))
-            .filter(Column::Status.eq("pending"))
             .filter(Column::FromTaskId.in_subquery(task_ids))
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::Id);

@@ -307,7 +307,7 @@ async fn seed_content(
     let agent = resolve_agent(&harness.parts, token(&sign_in)?)
         .await?
         .context("named agent")?;
-    let title = "Release task".to_owned().try_into()?;
+    let title = lorebay_core::TaskTitle::try_from("Release task".to_owned())?;
     let task = library
         .run_write(async |write| create_task(write, &agent, "team", title).await)
         .await?;

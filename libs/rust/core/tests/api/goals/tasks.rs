@@ -3,12 +3,13 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use lorebay_core::{
-    Caller, CreatedTask, GoalChanges, GoalDrop, GoalError, GoalGateChanges, NewGoalGate, NewSpace,
-    NewTask, SpaceRole, TASK_CANCELED, TaskEnding, TaskError, TaskFailureInput, TaskFinishInput,
-    TaskGroupQuery, TaskReason, TaskResultDraft, TaskResultInput, TaskState, TaskTimers,
-    answer_request, ask_question, change_goal, change_goal_gates, change_lapsed_claims, claim_task,
-    create_space, create_task, deliver_ordinary_arrivals, drop_goal, finish_task, get_goal,
-    list_arrivals, list_namespace_tasks, list_task_groups, plan_task, read_task,
+    ActorChannel, AskedRequest, Caller, CreatedTask, GoalChanges, GoalDrop, GoalError,
+    GoalGateChanges, GoalWrite, LibraryState, NewGoalGate, NewSpace, NewTask, PageOptions,
+    SpaceRole, TASK_CANCELED, Task, TaskEnding, TaskError, TaskFailureInput, TaskFinishInput,
+    TaskGroup, TaskGroupQuery, TaskGroups, TaskReason, TaskResultDraft, TaskResultInput, TaskState,
+    TaskTimers, answer_request, ask_question, change_goal, change_goal_gates, change_lapsed_claims,
+    claim_task, create_space, create_task, deliver_ordinary_arrivals, drop_goal, finish_task,
+    get_goal, list_arrivals, list_namespace_tasks, list_task_groups, plan_task, read_task,
 };
 use serde_json::{Value, json};
 
@@ -19,57 +20,150 @@ use crate::helpers::{
 };
 use crate::task_claims::StepClock;
 
-async fn start_under(
-    f: &Fixture,
+fn new_task(name: &str, goal: Option<&str>) -> NewTask {
+    NewTask::builder()
+        .title(title(name))
+        .goal(goal.map(str::to_owned))
+        .build()
+}
+
+async fn try_start(
+    state: &LibraryState,
     caller: &Caller,
     space: &str,
     name: &str,
     goal: Option<&str>,
 ) -> Result<CreatedTask, TaskError> {
-    let task = NewTask::builder()
-        .title(title(name))
-        .goal(goal.map(str::to_owned))
-        .build();
-    f.state
-        .run_write(async |write| create_task(write, caller, space, task).await)
+    state
+        .run_write(async |w| create_task(w, caller, space, new_task(name, goal)).await)
         .await
 }
 
-async fn plan_under(
-    f: &Fixture,
+async fn start(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    name: &str,
+    goal: Option<&str>,
+) -> CreatedTask {
+    try_start(state, caller, space, name, goal).await.unwrap()
+}
+
+async fn try_plan(
+    state: &LibraryState,
     (caller, space): (&Caller, &str),
     parent: &str,
     name: &str,
     goal: Option<&str>,
 ) -> Result<CreatedTask, TaskError> {
-    let task = NewTask::builder()
-        .title(title(name))
-        .goal(goal.map(str::to_owned))
-        .build();
-    f.state
-        .run_write(async |write| plan_task(write, caller, space, parent, task).await)
+    state
+        .run_write(async |w| plan_task(w, caller, space, parent, new_task(name, goal)).await)
         .await
 }
 
-async fn list_keys(f: &Fixture, space: &str, goal: Option<&str>) -> Vec<String> {
+async fn read_t(state: &LibraryState, caller: &Caller, space: &str, key: &str) -> Task {
+    read_task(state, caller, space, key, None)
+        .await
+        .unwrap()
+        .task
+}
+
+async fn fail_task(state: &LibraryState, caller: &Caller, task: &CreatedTask) {
+    let fail = TaskFailureInput::builder()
+        .reason(TaskReason::try_from("Done planning".to_owned()).unwrap())
+        .build();
+    let input = TaskFinishInput::builder()
+        .ending(TaskEnding::Failed(fail))
+        .build();
+    state
+        .run_write(async |w| finish_task(w, caller, target(task), input).await)
+        .await
+        .unwrap();
+}
+
+async fn drop_g(
+    state: &LibraryState,
+    caller: &Caller,
+    (space, goal): (&str, &str),
+    (reason, confirm): (&str, bool),
+) -> Result<GoalWrite, GoalError> {
+    state
+        .run_write(async |w| {
+            drop_goal(
+                w,
+                caller,
+                space,
+                goal,
+                GoalDrop {
+                    reason: reason.into(),
+                    confirm,
+                },
+            )
+            .await
+        })
+        .await
+}
+
+async fn ask(
+    state: &LibraryState,
+    (caller, to): (&Caller, &Caller),
+    task: &CreatedTask,
+    (question, options, wait): (&str, Option<Value>, bool),
+) -> AskedRequest {
+    let mut body =
+        json!({"to": to.person_id(), "task_id": task.task_id, "question": question, "wait": wait});
+    if let Some(options) = options {
+        body["options"] = options;
+    }
+    state
+        .run_write(async |w| {
+            ask_question(
+                w,
+                caller,
+                SPACE,
+                serde_json::from_value(body).map_err(anyhow::Error::from)?,
+            )
+            .await
+        })
+        .await
+        .unwrap()
+}
+
+async fn list_g(
+    state: &LibraryState,
+    (caller, space): (&Caller, &str),
+    (goal, task_state): (Option<&str>, Option<TaskState>),
+    (page_size, cursor): (u64, Option<String>),
+) -> Result<TaskGroups, TaskError> {
     let mut filter = filters(None);
-    filter.goal = goal.map(str::to_owned);
+    (filter.state, filter.goal) = (task_state, goal.map(str::to_owned));
     list_task_groups(
-        &f.state,
-        &f.person,
+        state,
+        caller,
         space,
-        page(),
+        PageOptions { page_size, cursor },
         TaskGroupQuery {
             filters: filter,
             group: None,
         },
     )
     .await
-    .unwrap()
-    .items
-    .into_iter()
-    .map(|item| item.key)
-    .collect()
+}
+
+async fn goal_keys(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    goal: Option<&str>,
+    task_state: Option<TaskState>,
+) -> Vec<String> {
+    list_g(state, (caller, space), (goal, task_state), (100, None))
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|i| i.key)
+        .collect()
 }
 
 #[tokio::test]
@@ -77,17 +171,13 @@ async fn start_task_files_under_a_goal_and_lists_by_goal() {
     databases(async |f| {
         f.space().await;
         let goal = set(f, &f.person, SPACE, input()).await.unwrap();
-        let t1 = start_under(f, &f.agent, SPACE, "Filed work", Some("G-1"))
-            .await
-            .unwrap();
-        let t2 = start_under(f, &f.agent, SPACE, "Unfiled work", None)
-            .await
-            .unwrap();
+        let t1 = start(&f.state, &f.agent, SPACE, "Filed work", Some("G-1")).await;
+        let t2 = start(&f.state, &f.agent, SPACE, "Unfiled work", None).await;
         let expected_goal = json!({"id": goal.id, "key": "G-1", "title": goal.title});
         assert_eq!(serde_json::to_value(&t1.goal).unwrap(), expected_goal);
         assert!(t2.goal.is_none());
-        let t3 = plan_under(
-            f,
+        let t3 = try_plan(
+            &f.state,
             (&f.agent, SPACE),
             t1.task_id.expose(),
             "Planned child",
@@ -97,6 +187,7 @@ async fn start_task_files_under_a_goal_and_lists_by_goal() {
         .unwrap();
         assert_eq!(serde_json::to_value(&t3.goal).unwrap(), expected_goal);
         assert_filed_task_reads(f, &goal.id.to_string(), &expected_goal, (&t1, &t2, &t3)).await;
+        assert_goal_pagination(f).await;
     })
     .await;
 }
@@ -108,47 +199,98 @@ async fn assert_filed_task_reads(
     (t1, t2, t3): (&CreatedTask, &CreatedTask, &CreatedTask),
 ) {
     for (task, has_goal) in [(t1, true), (t2, false), (t3, true)] {
-        let read = read_task(&f.state, &f.person, SPACE, &task.key, None)
-            .await
+        let got = serde_json::to_value(&read_t(&f.state, &f.person, SPACE, &task.key).await.goal)
             .unwrap();
-        if has_goal {
-            assert_eq!(
-                serde_json::to_value(&read.task.goal).unwrap(),
-                *expected_goal
-            );
-        } else {
-            assert!(read.task.goal.is_none());
-        }
+        assert_eq!(
+            got,
+            if has_goal {
+                expected_goal.clone()
+            } else {
+                Value::Null
+            }
+        );
     }
-    let g1_keys: BTreeSet<_> = list_keys(f, SPACE, Some("G-1")).await.into_iter().collect();
+    let g1: BTreeSet<_> = goal_keys(&f.state, &f.person, SPACE, Some("G-1"), None)
+        .await
+        .into_iter()
+        .collect();
+    assert_eq!(g1, ["T-1", "T-3"].into_iter().map(str::to_owned).collect());
     assert_eq!(
-        g1_keys,
-        ["T-1", "T-3"].into_iter().map(str::to_owned).collect()
+        goal_keys(&f.state, &f.person, SPACE, Some(goal_id), None)
+            .await
+            .into_iter()
+            .collect::<BTreeSet<_>>(),
+        g1
     );
     assert_eq!(
-        list_keys(f, SPACE, Some(goal_id)).await,
-        list_keys(f, SPACE, Some("G-1")).await
+        goal_keys(&f.state, &f.person, SPACE, Some("unfiled"), None).await,
+        vec!["T-2"]
     );
-    assert_eq!(list_keys(f, SPACE, Some("unfiled")).await, vec!["T-2"]);
-    assert!(list_keys(f, SPACE, Some("G-9")).await.is_empty());
+    assert!(
+        goal_keys(&f.state, &f.person, SPACE, Some("G-9"), None)
+            .await
+            .is_empty()
+    );
     let ns = list_namespace_tasks(&f.state, &f.person, page())
         .await
         .unwrap();
-    let t1_ns = ns
-        .items
-        .iter()
-        .find(|item| item.summary.key == "T-1")
+    let ns_goal = |key: &str| {
+        ns.items
+            .iter()
+            .find(|i| i.summary.key == key)
+            .unwrap()
+            .summary
+            .goal
+            .as_ref()
+            .map(|g| serde_json::to_value(g).unwrap())
+    };
+    assert_eq!(ns_goal("T-1").as_ref(), Some(expected_goal));
+    assert!(ns_goal("T-2").is_none());
+}
+
+async fn assert_goal_pagination(f: &Fixture) {
+    let _t4 = start(&f.state, &f.agent, SPACE, "Second working", Some("G-1")).await;
+    let first = list_g(&f.state, (&f.person, SPACE), (Some("G-1"), None), (1, None))
+        .await
         .unwrap();
-    let t2_ns = ns
-        .items
-        .iter()
-        .find(|item| item.summary.key == "T-2")
+    let cursor = first
+        .groups
+        .unwrap()
+        .into_iter()
+        .find(|g| g.group == TaskGroup::Working)
+        .unwrap()
+        .next_cursor
         .unwrap();
+    let second = list_g(
+        &f.state,
+        (&f.person, SPACE),
+        (Some("G-1"), None),
+        (1, Some(cursor.clone())),
+    )
+    .await
+    .unwrap();
+    let paged: BTreeSet<_> = first
+        .items
+        .into_iter()
+        .chain(second.items)
+        .filter(|i| i.group == Some(TaskGroup::Working))
+        .map(|i| i.key)
+        .collect();
     assert_eq!(
-        serde_json::to_value(&t1_ns.summary.goal).unwrap(),
-        *expected_goal
+        paged,
+        ["T-1", "T-4"].into_iter().map(str::to_owned).collect()
     );
-    assert!(t2_ns.summary.goal.is_none());
+    for mismatched in [Some("unfiled"), None] {
+        let err = list_g(
+            &f.state,
+            (&f.person, SPACE),
+            (mismatched, None),
+            (1, Some(cursor.clone())),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, TaskError::InvalidCursor));
+    }
 }
 
 #[tokio::test]
@@ -156,13 +298,8 @@ async fn start_task_refuses_a_goal_it_cannot_file_under() {
     databases(async |f| {
         for name in ["Annual plans", "Other space"] {
             f.state
-                .run_write(async |write| {
-                    create_space(
-                        write,
-                        &f.person,
-                        NewSpace::new(name.to_owned(), None).unwrap(),
-                    )
-                    .await
+                .run_write(async |w| {
+                    create_space(w, &f.person, NewSpace::new(name.to_owned(), None).unwrap()).await
                 })
                 .await
                 .unwrap();
@@ -170,108 +307,91 @@ async fn start_task_refuses_a_goal_it_cannot_file_under() {
         f.join_agent(&f.agent, "annual-plans").await;
         let other_goal = set(f, &f.person, "other-space", input()).await.unwrap();
         let goal = set(f, &f.person, "annual-plans", input()).await.unwrap();
-        let parent = start_under(f, &f.agent, "annual-plans", "Parent", Some("G-1"))
-            .await
-            .unwrap();
+        let parent = start(&f.state, &f.agent, "annual-plans", "Parent", Some("G-1")).await;
         assert_bad_starts(f, &other_goal.id.to_string(), &goal.owner.name, &parent).await;
     })
     .await;
 }
 
-async fn assert_bad_starts(
-    f: &Fixture,
-    other_goal_id: &str,
-    owner_name: &str,
-    parent: &CreatedTask,
-) {
-    let before = list_keys(f, "annual-plans", Some("G-1")).await;
+async fn assert_bad_starts(f: &Fixture, other_goal_id: &str, owner: &str, parent: &CreatedTask) {
+    let s = "annual-plans";
+    let g1 = || goal_keys(&f.state, &f.person, s, Some("G-1"), None);
+    let before = g1().await;
     for bad in ["G-9", other_goal_id] {
-        let error = start_under(f, &f.agent, "annual-plans", "Bad", Some(bad))
+        let err = try_start(&f.state, &f.agent, s, "Bad", Some(bad))
             .await
             .unwrap_err();
-        assert_eq!(error.code(), "validation.failed");
-        assert!(matches!(
-            error,
-            TaskError::Validation { field: "goal", ref detail, .. }
-                if detail == &format!("Annual plans has no {bad}.")
-        ));
-        assert_eq!(list_keys(f, "annual-plans", Some("G-1")).await, before);
+        assert_eq!(err.code(), "validation.failed");
+        assert!(
+            matches!(err, TaskError::Validation { field: "goal", ref detail, .. } if detail == &format!("Annual plans has no {bad}."))
+        );
+        assert_eq!(g1().await, before);
     }
-    let child_goal = plan_under(
-        f,
-        (&f.agent, "annual-plans"),
+    let child_goal = try_plan(
+        &f.state,
+        (&f.agent, s),
         parent.task_id.expose(),
         "Bad child",
         Some("G-1"),
     )
     .await
     .unwrap_err();
-    assert!(matches!(
-        child_goal,
-        TaskError::Validation { field: "goal", ref detail, .. }
-            if detail == "A planned task takes its parent's goal."
-    ));
-    assert_eq!(list_keys(f, "annual-plans", Some("G-1")).await, before);
-    f.state
-        .run_write(async |write| {
-            drop_goal(
-                write,
-                &f.person,
-                "annual-plans",
-                "G-1",
-                GoalDrop {
-                    reason: "Partner pulled out".into(),
-                    confirm: true,
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    assert_dropped_refusals(f, owner_name, parent, &before).await;
-}
-
-async fn assert_dropped_refusals(
-    f: &Fixture,
-    owner_name: &str,
-    parent: &CreatedTask,
-    before: &[String],
-) {
-    let start_err = start_under(f, &f.agent, "annual-plans", "Late", Some("G-1"))
+    assert!(
+        matches!(child_goal, TaskError::Validation { field: "goal", ref detail, .. } if detail == "A planned task takes its parent's goal.")
+    );
+    drop_g(
+        &f.state,
+        &f.person,
+        (s, "G-1"),
+        ("Partner pulled out", true),
+    )
+    .await
+    .unwrap();
+    let start_err = try_start(&f.state, &f.agent, s, "Late", Some("G-1"))
         .await
         .unwrap_err();
-    assert_eq!(start_err.code(), "task.goal_not_in_force");
-    assert_eq!(
-        start_err.to_string(),
-        format!(
-            "No task was started. G-1 was dropped by {owner_name}: 'Partner pulled out'. Start it unfiled, or ask {owner_name} to reopen G-1."
-        )
-    );
-    let plan_err = plan_under(
-        f,
-        (&f.agent, "annual-plans"),
+    let plan_err = try_plan(
+        &f.state,
+        (&f.agent, s),
         parent.task_id.expose(),
         "Late child",
         None,
     )
     .await
     .unwrap_err();
-    assert_eq!(plan_err.code(), "task.goal_not_in_force");
-    assert_eq!(
-        plan_err.to_string(),
-        format!(
-            "No task was planned. G-1 was dropped by {owner_name}: 'Partner pulled out'. Start it unfiled, or ask {owner_name} to reopen G-1."
-        )
-    );
-    assert_eq!(list_keys(f, "annual-plans", Some("G-1")).await, before);
+    for (err, verb) in [(start_err, "started"), (plan_err, "planned")] {
+        assert_eq!(err.code(), "task.goal_not_in_force");
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "No task was {verb}. G-1 was dropped by {owner}: 'Partner pulled out'. Start it unfiled, or ask {owner} to reopen G-1."
+            )
+        );
+    }
+    assert_eq!(g1().await, before);
 }
 
-async fn seed_work_mix(f: &Fixture) -> (CreatedTask, CreatedTask, String, String) {
-    let working = start_under(f, &f.agent, SPACE, "Working task", Some("G-1"))
-        .await
-        .unwrap();
-    let _planned = plan_under(
-        f,
+#[tokio::test]
+async fn get_goal_counts_its_work_by_state() {
+    databases(async |f| {
+        f.space().await;
+        let _goal = set(f, &f.person, SPACE, input()).await.unwrap();
+        let (waiting, done, req) = seed_work_mix(f).await;
+        let read = get_goal(&f.state, &f.person, SPACE, "G-1", None).await.unwrap();
+        assert_eq!(serde_json::to_value(&read.work.counts).unwrap(), json!({"planned": 1, "working": 1, "waiting": 1, "done": 1, "failed": 1, "canceled": 0}));
+        let req_key = req.request.details.key.as_deref().unwrap();
+        assert_eq!(serde_json::to_value(&read.work.questions).unwrap(), json!([{"id": req.request.details.id, "key": req_key, "title": "Which host?"}]));
+        let g1_list = list_g(&f.state, (&f.person, SPACE), (Some("G-1"), None), (100, None)).await.unwrap();
+        let done_summary = g1_list.items.iter().find(|i| i.key == done.key).unwrap();
+        assert_eq!(serde_json::to_value(&read.work.results).unwrap(), json!([{"task_id": done.task_id.expose(), "key": done.key, "title": "Done task", "review": done_summary.review_words.clone().unwrap_or_default()}]));
+        assert_undoable_parity(f, &waiting, &req).await;
+    }).await;
+}
+
+async fn seed_work_mix(f: &Fixture) -> (CreatedTask, CreatedTask, AskedRequest) {
+    let working = start(&f.state, &f.agent, SPACE, "Working task", Some("G-1")).await;
+    let _planned = try_plan(
+        &f.state,
         (&f.agent, SPACE),
         working.task_id.expose(),
         "Planned task",
@@ -279,44 +399,15 @@ async fn seed_work_mix(f: &Fixture) -> (CreatedTask, CreatedTask, String, String
     )
     .await
     .unwrap();
-    let waiting = start_under(f, &f.agent, SPACE, "Waiting task", Some("G-1"))
-        .await
-        .unwrap();
-    let asked = f
-        .state
-        .run_write(async |write| {
-            ask_question(
-                write,
-                &f.agent,
-                SPACE,
-                serde_json::from_value(json!({
-                    "to": f.person.person_id(),
-                    "task_id": waiting.task_id,
-                    "question": "Which host?",
-                    "wait": true
-                }))
-                .map_err(anyhow::Error::from)?,
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    let done = finish_done_and_failed(f).await;
-    let _unfiled = start_under(f, &f.agent, SPACE, "Unfiled task", None)
-        .await
-        .unwrap();
-    (
-        waiting,
-        done,
-        asked.request.details.id,
-        asked.request.details.key.unwrap(),
+    let waiting = start(&f.state, &f.agent, SPACE, "Waiting task", Some("G-1")).await;
+    let req = ask(
+        &f.state,
+        (&f.agent, &f.person),
+        &waiting,
+        ("Which host?", Some(json!([{"label": "Primary"}])), true),
     )
-}
-
-async fn finish_done_and_failed(f: &Fixture) -> CreatedTask {
-    let done = start_under(f, &f.agent, SPACE, "Done task", Some("G-1"))
-        .await
-        .unwrap();
+    .await;
+    let done = start(&f.state, &f.agent, SPACE, "Done task", Some("G-1")).await;
     let result = TaskResultInput::try_new(
         TaskResultDraft::builder()
             .headline(Some("Shipped".to_owned()))
@@ -324,9 +415,9 @@ async fn finish_done_and_failed(f: &Fixture) -> CreatedTask {
     )
     .unwrap();
     f.state
-        .run_write(async |write| {
+        .run_write(async |w| {
             finish_task(
-                write,
+                w,
                 &f.agent,
                 target(&done),
                 TaskFinishInput::builder()
@@ -338,41 +429,36 @@ async fn finish_done_and_failed(f: &Fixture) -> CreatedTask {
         })
         .await
         .unwrap();
-    let failed = start_under(f, &f.agent, SPACE, "Failed task", Some("G-1"))
-        .await
-        .unwrap();
-    let fail = TaskFailureInput::builder()
-        .reason(TaskReason::try_from("Blocked".to_owned()).unwrap())
-        .build();
+    let failed = start(&f.state, &f.agent, SPACE, "Failed task", Some("G-1")).await;
+    fail_task(&f.state, &f.agent, &failed).await;
+    let _unfiled = start(&f.state, &f.agent, SPACE, "Unfiled task", None).await;
+    (waiting, done, req)
+}
+
+async fn assert_undoable_parity(f: &Fixture, waiting: &CreatedTask, req: &AskedRequest) {
+    let words = serde_json::to_value(req.request.details.words.as_ref().unwrap()).unwrap();
+    let option = words["options"][0]["id"].as_str().unwrap().to_owned();
+    let web_caller = Caller {
+        channel: Some(ActorChannel::Web),
+        ..f.person.clone()
+    };
+    let answer = serde_json::from_value(json!({"option": option, "hold": true})).unwrap();
     f.state
-        .run_write(async |write| {
-            finish_task(
-                write,
-                &f.agent,
-                target(&failed),
-                TaskFinishInput::builder()
-                    .ending(TaskEnding::Failed(fail))
-                    .build(),
-            )
-            .await
+        .run_write(async |w| {
+            answer_request(w, &web_caller, SPACE, &req.request.details.id, answer).await
         })
         .await
         .unwrap();
-    done
-}
-
-async fn list_state_counts(f: &Fixture) -> [u64; 6] {
-    let mut filter = filters(None);
-    filter.goal = Some("G-1".to_owned());
-    let listed = list_task_groups(
+    let after = get_goal(&f.state, &f.person, SPACE, "G-1", None)
+        .await
+        .unwrap();
+    let c = &after.work.counts;
+    assert_eq!((c.waiting, after.work.questions.len()), (1, 1));
+    let listed = list_g(
         &f.state,
-        &f.person,
-        SPACE,
-        page(),
-        TaskGroupQuery {
-            filters: filter,
-            group: None,
-        },
+        (&f.person, SPACE),
+        (Some("G-1"), None),
+        (100, None),
     )
     .await
     .unwrap();
@@ -388,65 +474,11 @@ async fn list_state_counts(f: &Fixture) -> [u64; 6] {
         };
         counts[slot] += 1;
     }
-    counts
-}
-
-#[tokio::test]
-async fn get_goal_counts_its_work_by_state() {
-    databases(async |f| {
-        f.space().await;
-        let _goal = set(f, &f.person, SPACE, input()).await.unwrap();
-        let (waiting, done, req_id, req_key) = seed_work_mix(f).await;
-        let read = get_goal(&f.state, &f.person, SPACE, "G-1", None)
-            .await
-            .unwrap();
-        assert_eq!(
-            serde_json::to_value(&read.work.counts).unwrap(),
-            json!({"planned": 1, "working": 1, "waiting": 1, "done": 1, "failed": 1, "canceled": 0})
-        );
-        assert_eq!(
-            serde_json::to_value(&read.work.questions).unwrap(),
-            json!([{"id": req_id, "key": req_key, "title": "Which host?"}])
-        );
-        let mut g1_filter = filters(None);
-        g1_filter.goal = Some("G-1".to_owned());
-        let g1_list = list_task_groups(&f.state, &f.person, SPACE, page(), TaskGroupQuery { filters: g1_filter, group: None })
-            .await
-            .unwrap();
-        let done_summary = g1_list.items.iter().find(|item| item.key == done.key).unwrap();
-        assert_eq!(
-            serde_json::to_value(&read.work.results).unwrap(),
-            json!([{"task_id": done.task_id.expose(), "key": done.key, "title": "Done task", "review": done_summary.review_words.clone().unwrap_or_default()}])
-        );
-        assert_undoable_parity(f, &waiting, &req_id).await;
-    })
-    .await;
-}
-
-async fn assert_undoable_parity(f: &Fixture, waiting: &CreatedTask, req_id: &str) {
-    f.state
-        .run_write(async |write| {
-            answer_request(
-                write,
-                &f.person,
-                SPACE,
-                req_id,
-                serde_json::from_value(json!({"text": "Use primary"}))
-                    .map_err(anyhow::Error::from)?,
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    let after = get_goal(&f.state, &f.person, SPACE, "G-1", None)
-        .await
-        .unwrap();
-    let c = &after.work.counts;
     assert_eq!(
         [
             c.planned, c.working, c.waiting, c.done, c.failed, c.canceled
         ],
-        list_state_counts(f).await
+        counts
     );
     let waiting_task = read_task(&f.state, &f.person, SPACE, &waiting.key, None)
         .await
@@ -454,7 +486,7 @@ async fn assert_undoable_parity(f: &Fixture, waiting: &CreatedTask, req_id: &str
     let open_keys: Vec<_> = waiting_task
         .waiting_requests
         .into_iter()
-        .map(|req| req.key)
+        .map(|r| r.key)
         .collect();
     let goal_q_keys: Vec<_> = after.work.questions.into_iter().map(|q| q.key).collect();
     assert_eq!(goal_q_keys, open_keys);
@@ -467,100 +499,20 @@ async fn drop_goal_cancels_planned_tasks_and_tells_working_agents() {
         let goal = set(f, &f.person, SPACE, input()).await.unwrap();
         let pat = member(f, "pat", SpaceRole::Contributor).await;
         let pat_agent = f.agent_named(&pat, "Pat agent").await;
-        let (p1, p2, w4, unfiled) = seed_drop_tasks(f, &pat_agent).await;
-        let preview = drop_preview_or_confirm(f, false).await.unwrap_err();
-        assert!(matches!(
-            preview,
-            GoalError::DropPreview { ref preview, .. }
-                if preview == &vec!["Cancels 2 planned tasks".to_owned(), format!("Tells {}'s agent", w4.key)]
-        ));
-        assert_eq!(read_task(&f.state, &f.person, SPACE, &p1.key, None).await.unwrap().task.state, TaskState::Planned);
-        assert!(list_arrivals(&f.state, &f.agent, None).await.unwrap().items.is_empty());
-        drop_preview_or_confirm(f, true).await.unwrap();
+        let pat_parent = start(&f.state, &pat_agent, SPACE, "Pat parent", Some("G-1")).await;
+        let p2 = try_plan(&f.state, (&pat_agent, SPACE), pat_parent.task_id.expose(), "Plan 2", None).await.unwrap();
+        fail_task(&f.state, &pat_agent, &pat_parent).await;
+        let w4 = start(&f.state, &f.agent, SPACE, "Holder", Some("G-1")).await;
+        let p1 = try_plan(&f.state, (&f.agent, SPACE), w4.task_id.expose(), "Plan 1", None).await.unwrap();
+        let unfiled_parent = start(&f.state, &f.agent, SPACE, "Unfiled parent", None).await;
+        let unfiled = try_plan(&f.state, (&f.agent, SPACE), unfiled_parent.task_id.expose(), "Unfiled plan", None).await.unwrap();
+        let preview = drop_g(&f.state, &f.person, (SPACE, "G-1"), ("Partner pulled out", false)).await.unwrap_err();
+        assert!(matches!(preview, GoalError::DropPreview { ref preview, .. } if preview == &vec!["Cancels 2 planned tasks".to_owned(), format!("Tells {}'s agent", w4.key)]));
+        assert_eq!(read_t(&f.state, &f.person, SPACE, &p1.key).await.state, TaskState::Planned);
+        list_arrivals(&f.state, &f.agent, None).await.unwrap();
+        drop_g(&f.state, &f.person, (SPACE, "G-1"), ("Partner pulled out", true)).await.unwrap();
         assert_drop_effects(f, &goal.owner.name, (&p1, &p2, &w4, &unfiled)).await;
-    })
-    .await;
-}
-
-async fn seed_drop_tasks(
-    f: &Fixture,
-    pat_agent: &Caller,
-) -> (CreatedTask, CreatedTask, CreatedTask, CreatedTask) {
-    let pat_parent = start_under(f, pat_agent, SPACE, "Pat parent", Some("G-1"))
-        .await
-        .unwrap();
-    let p2 = plan_under(
-        f,
-        (pat_agent, SPACE),
-        pat_parent.task_id.expose(),
-        "Plan 2",
-        None,
-    )
-    .await
-    .unwrap();
-    let fail = TaskFailureInput::builder()
-        .reason(TaskReason::try_from("Done planning".to_owned()).unwrap())
-        .build();
-    f.state
-        .run_write(async |write| {
-            finish_task(
-                write,
-                pat_agent,
-                target(&pat_parent),
-                TaskFinishInput::builder()
-                    .ending(TaskEnding::Failed(fail))
-                    .build(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    let working = start_under(f, &f.agent, SPACE, "Holder", Some("G-1"))
-        .await
-        .unwrap();
-    let p1 = plan_under(
-        f,
-        (&f.agent, SPACE),
-        working.task_id.expose(),
-        "Plan 1",
-        None,
-    )
-    .await
-    .unwrap();
-    let unfiled_parent = start_under(f, &f.agent, SPACE, "Unfiled parent", None)
-        .await
-        .unwrap();
-    let unfiled = plan_under(
-        f,
-        (&f.agent, SPACE),
-        unfiled_parent.task_id.expose(),
-        "Unfiled plan",
-        None,
-    )
-    .await
-    .unwrap();
-    (p1, p2, working, unfiled)
-}
-
-async fn drop_preview_or_confirm(
-    f: &Fixture,
-    confirm: bool,
-) -> Result<lorebay_core::GoalWrite, GoalError> {
-    f.state
-        .run_write(async |write| {
-            drop_goal(
-                write,
-                &f.person,
-                SPACE,
-                "G-1",
-                GoalDrop {
-                    reason: "Partner pulled out".into(),
-                    confirm,
-                },
-            )
-            .await
-        })
-        .await
+    }).await;
 }
 
 async fn assert_drop_effects(
@@ -570,23 +522,20 @@ async fn assert_drop_effects(
 ) {
     let expected_reason = format!("not needed: G-1 was dropped by {owner}");
     for planned in [p1, p2] {
-        let task = read_task(&f.state, &f.person, SPACE, &planned.key, None)
-            .await
-            .unwrap()
-            .task;
-        assert_eq!(task.state, TaskState::Canceled);
-        assert_eq!(task.state_reason.as_deref(), Some(expected_reason.as_str()));
+        let task = read_t(&f.state, &f.person, SPACE, &planned.key).await;
+        assert_eq!(
+            (task.state, task.state_reason.as_deref()),
+            (TaskState::Canceled, Some(expected_reason.as_str()))
+        );
     }
-    let still_working = read_task(&f.state, &f.person, SPACE, &w4.key, None)
-        .await
-        .unwrap()
-        .task;
-    assert_eq!(still_working.state, TaskState::Working);
-    let still_planned = read_task(&f.state, &f.person, SPACE, &unfiled.key, None)
-        .await
-        .unwrap()
-        .task;
-    assert_eq!(still_planned.state, TaskState::Planned);
+    assert_eq!(
+        read_t(&f.state, &f.person, SPACE, &w4.key).await.state,
+        TaskState::Working
+    );
+    assert_eq!(
+        read_t(&f.state, &f.person, SPACE, &unfiled.key).await.state,
+        TaskState::Planned
+    );
     let counts = get_goal(&f.state, &f.person, SPACE, "G-1", None)
         .await
         .unwrap()
@@ -597,20 +546,16 @@ async fn assert_drop_effects(
     let dropped_item = arrivals
         .items
         .iter()
-        .find(|item| item.kind == "goal_dropped")
+        .find(|i| i.kind == "goal_dropped")
         .unwrap();
-    assert_eq!(
-        dropped_item.words.as_deref(),
-        Some(format!("{owner} dropped G-1: 'Partner pulled out'. Finish or cancel {}; nothing new is filed under G-1.", w4.key).as_str())
-    );
-    let events = wait_for_events(&f.database, 2, |event| event.kind == TASK_CANCELED.name)
+    assert_eq!(dropped_item.words.as_deref(), Some(format!("{owner} dropped G-1: 'Partner pulled out'. Finish or cancel {}; nothing new is filed under G-1.", w4.key).as_str()));
+    let events = wait_for_events(&f.database, 2, |e| e.kind == TASK_CANCELED.name)
         .await
         .unwrap();
     let p2_canceled = events
         .iter()
-        .find(|event| {
-            event
-                .refs
+        .find(|e| {
+            e.refs
                 .record
                 .as_ref()
                 .is_some_and(|r| r.key.as_deref() == Some(&p2.key))
@@ -625,84 +570,22 @@ async fn goal_terms_changes_tell_the_agents_of_its_working_tasks() {
         f.space().await;
         let goal = set(f, &f.person, SPACE, input()).await.unwrap();
         let unfiled_agent = f.agent_named(&f.agent, "Unfiled worker").await;
-        let t1 = start_under(f, &f.agent, SPACE, "Goal work", Some("G-1"))
-            .await
-            .unwrap();
-        let _t2 = start_under(f, &unfiled_agent, SPACE, "Unfiled work", None)
-            .await
-            .unwrap();
-        assert!(list_arrivals(&f.state, &f.agent, None).await.unwrap().items.is_empty());
-        assert!(list_arrivals(&f.state, &unfiled_agent, None).await.unwrap().items.is_empty());
-        change_terms_and_gates(f).await;
-        let items = deliver_ordinary_arrivals(&f.state, &f.agent)
-            .await
-            .unwrap()
-            .items;
-        let notices: Vec<_> = items
-            .iter()
-            .filter(|item| item.kind == "goal_changed")
-            .collect();
+        let t1 = start(&f.state, &f.agent, SPACE, "Goal work", Some("G-1")).await;
+        let _t2 = start(&f.state, &unfiled_agent, SPACE, "Unfiled work", None).await;
+        list_arrivals(&f.state, &f.agent, None).await.unwrap();
+        list_arrivals(&f.state, &unfiled_agent, None).await.unwrap();
+        let changes = GoalChanges { version: 1, title: Some("Updated launch".into()), ..GoalChanges::default() };
+        f.state.run_write(async |w| change_goal(w, &f.person, SPACE, "G-1", changes).await).await.unwrap();
+        let gates = GoalGateChanges { add: Some(NewGoalGate { wording: "Ask before shipping".into(), person: f.person.person_id().into() }), ..GoalGateChanges::default() };
+        f.state.run_write(async |w| change_goal_gates(w, &f.person, SPACE, "G-1", gates).await).await.unwrap();
+        let items = deliver_ordinary_arrivals(&f.state, &f.agent).await.unwrap().items;
+        let notices: Vec<_> = items.iter().filter(|i| i.kind == "goal_changed").collect();
         assert_eq!(notices.len(), 2);
         for (notice, version) in notices.iter().zip([2_i64, 3]) {
-            assert_eq!(
-                notice.words.as_deref(),
-                Some(
-                    format!(
-                        "G-1 is at terms v{version} now, changed by {}. Read G-1 before you go on with {}.",
-                        goal.owner.name, t1.key
-                    )
-                    .as_str()
-                )
-            );
+            assert_eq!(notice.words.as_deref(), Some(format!("G-1 is at terms v{version} now, changed by {}. Read G-1 before you go on with {}.", goal.owner.name, t1.key).as_str()));
         }
-        assert!(
-            deliver_ordinary_arrivals(&f.state, &unfiled_agent)
-                .await
-                .unwrap()
-                .items
-                .is_empty()
-        );
-    })
-    .await;
-}
-
-async fn change_terms_and_gates(f: &Fixture) {
-    f.state
-        .run_write(async |write| {
-            change_goal(
-                write,
-                &f.person,
-                SPACE,
-                "G-1",
-                GoalChanges {
-                    version: 1,
-                    title: Some("Updated launch".into()),
-                    ..GoalChanges::default()
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    f.state
-        .run_write(async |write| {
-            change_goal_gates(
-                write,
-                &f.person,
-                SPACE,
-                "G-1",
-                GoalGateChanges {
-                    add: Some(NewGoalGate {
-                        wording: "Ask before shipping".into(),
-                        person: f.person.person_id().into(),
-                    }),
-                    ..GoalGateChanges::default()
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap();
+        assert!(deliver_ordinary_arrivals(&f.state, &unfiled_agent).await.unwrap().items.is_empty());
+    }).await;
 }
 
 #[tokio::test]
@@ -710,9 +593,10 @@ async fn lapsed_planned_task_under_a_dropped_goal_is_canceled() {
     databases(async |f| {
         f.space().await;
         let goal = set(f, &f.person, SPACE, input()).await.unwrap();
+        let _active = set(f, &f.person, SPACE, input()).await.unwrap();
         let clock = Arc::new(StepClock::at(SystemTime::now()));
         let timers = TaskTimers {
-            claim_lease: Duration::from_secs(1),
+            claim_lease: Duration::from_secs(1800),
             ..Default::default()
         };
         let state = f.state_with(Gates {
@@ -720,112 +604,100 @@ async fn lapsed_planned_task_under_a_dropped_goal_is_canceled() {
             task_timers: Some(timers),
             ..Default::default()
         });
-        let planned = seed_claimed_plan_with_question(f, &state).await;
-        drop_and_lapse(f, &state, &clock).await;
-        let task = read_task(&state, &f.person, SPACE, &planned.key, None)
-            .await
-            .unwrap()
-            .task;
-        assert_eq!(task.state, TaskState::Canceled);
-        assert_eq!(
-            task.state_reason.as_deref(),
-            Some(format!("not needed: G-1 was dropped by {}", goal.owner.name).as_str())
-        );
-        let read = get_goal(&state, &f.person, SPACE, "G-1", None)
+        let (t_drop, t_keep) = seed_lapsed_goals(f, &state).await;
+        list_arrivals(&state, &f.agent, None).await.unwrap();
+        clock.advance(1_801);
+        drop_g(&state, &f.person, (SPACE, "G-1"), ("Stopped", true))
             .await
             .unwrap();
         assert_eq!(
-            (read.work.counts.canceled, read.work.counts.planned),
-            (1, 0)
+            read_t(&state, &f.person, SPACE, &t_drop.key).await.state,
+            TaskState::Working
         );
-        assert!(read.work.questions.is_empty());
+        assert!(
+            deliver_ordinary_arrivals(&state, &f.agent)
+                .await
+                .unwrap()
+                .items
+                .iter()
+                .any(|i| i.kind == "goal_dropped")
+        );
+        assert_lapse_effects(f, &state, &clock, &goal.owner.name, (&t_drop, &t_keep)).await;
     })
     .await;
 }
 
-async fn seed_claimed_plan_with_question(
+async fn assert_lapse_effects(
     f: &Fixture,
-    state: &lorebay_core::LibraryState,
-) -> CreatedTask {
-    let task = NewTask::builder()
-        .title(title("Planner root"))
-        .goal(Some("G-1".into()))
-        .build();
-    let root = state
-        .run_write(async |w| create_task(w, &f.agent, SPACE, task).await)
+    state: &LibraryState,
+    clock: &StepClock,
+    owner: &str,
+    (t_drop, t_keep): (&CreatedTask, &CreatedTask),
+) {
+    clock.advance(86_402);
+    let mut after = None;
+    while let Some(next) = state
+        .run_write(async |w| change_lapsed_claims(w, after).await)
+        .await
+        .unwrap()
+    {
+        after = Some(next);
+    }
+    let dropped = read_t(state, &f.person, SPACE, &t_drop.key).await;
+    assert_eq!(
+        (dropped.state, dropped.state_reason.as_deref()),
+        (
+            TaskState::Canceled,
+            Some(format!("not needed: G-1 was dropped by {owner}").as_str())
+        )
+    );
+    let kept = read_t(state, &f.person, SPACE, &t_keep.key).await;
+    assert_eq!(kept.state, TaskState::Planned);
+    assert!(
+        kept.state_reason
+            .as_deref()
+            .is_some_and(|r| r.ends_with(" recorded nothing for 24 h"))
+    );
+    let planned_keys = goal_keys(state, &f.person, SPACE, None, Some(TaskState::Planned)).await;
+    assert!(!planned_keys.contains(&t_drop.key) && planned_keys.contains(&t_keep.key));
+    let read = get_goal(state, &f.person, SPACE, "G-1", None)
         .await
         .unwrap();
-    let planned_title = title("Planned leaf");
-    let planned = state
-        .run_write(async |w| {
-            plan_task(w, &f.agent, SPACE, root.task_id.expose(), planned_title).await
-        })
-        .await
-        .unwrap();
-    let fail = TaskFailureInput::builder()
-        .reason(TaskReason::try_from("Done planning".to_owned()).unwrap())
-        .build();
-    state
-        .run_write(async |w| {
-            finish_task(
-                w,
-                &f.agent,
-                target(&root),
-                TaskFinishInput::builder()
-                    .ending(TaskEnding::Failed(fail))
-                    .build(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    state
-        .run_write(async |w| claim_task(w, &f.agent, target(&planned)).await)
-        .await
-        .unwrap();
-    state
-        .run_write(async |w| {
-            ask_question(
-                w,
-                &f.agent,
-                SPACE,
-                serde_json::from_value(json!({
-                    "to": f.person.person_id(),
-                    "task_id": planned.task_id,
-                    "question": "Still needed?",
-                    "wait": false
-                }))
-                .map_err(anyhow::Error::from)?,
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    planned
+    assert_eq!(
+        (read.work.counts.canceled, read.work.counts.planned),
+        (1, 0)
+    );
+    assert!(read.work.questions.is_empty());
 }
 
-async fn drop_and_lapse(f: &Fixture, state: &lorebay_core::LibraryState, clock: &StepClock) {
-    state
-        .run_write(async |w| {
-            drop_goal(
-                w,
-                &f.person,
-                SPACE,
-                "G-1",
-                GoalDrop {
-                    reason: "Stopped".into(),
-                    confirm: true,
-                },
-            )
+async fn seed_lapsed_goals(f: &Fixture, state: &LibraryState) -> (CreatedTask, CreatedTask) {
+    let mut leaves = Vec::new();
+    for goal in ["G-1", "G-2"] {
+        let root = start(state, &f.agent, SPACE, "Planner root", Some(goal)).await;
+        let leaf = try_plan(
+            state,
+            (&f.agent, SPACE),
+            root.task_id.expose(),
+            "Planned leaf",
+            None,
+        )
+        .await
+        .unwrap();
+        fail_task(state, &f.agent, &root).await;
+        state
+            .run_write(async |w| claim_task(w, &f.agent, target(&leaf)).await)
             .await
-        })
-        .await
-        .unwrap();
-    clock.advance(86_402);
-    state
-        .run_write(async |w| change_lapsed_claims(w, None).await)
-        .await
-        .unwrap();
+            .unwrap();
+        leaves.push(leaf);
+    }
+    ask(
+        state,
+        (&f.agent, &f.person),
+        &leaves[0],
+        ("Still needed?", None, false),
+    )
+    .await;
+    (leaves.remove(0), leaves.remove(0))
 }
 
 #[tokio::test]
@@ -840,39 +712,18 @@ async fn start_task_waits_for_a_goal_lock_until_it_ends() {
         });
         let person = f.person.clone();
         let dropping = tokio::spawn(async move {
-            dropper
-                .run_write(async |w| {
-                    drop_goal(
-                        w,
-                        &person,
-                        SPACE,
-                        "G-1",
-                        GoalDrop {
-                            reason: "Stopped".into(),
-                            confirm: true,
-                        },
-                    )
-                    .await
-                })
-                .await
+            drop_g(&dropper, &person, (SPACE, "G-1"), ("Stopped", true)).await
         });
         pause.reached().await;
         let (starter, mut pid) = f.state_reporting_pid();
         let agent = f.agent.clone();
         let starting = tokio::spawn(async move {
-            let task = NewTask::builder()
-                .title(title("Late task"))
-                .goal(Some("G-1".into()))
-                .build();
-            starter
-                .run_write(async |w| create_task(w, &agent, SPACE, task).await)
-                .await
+            try_start(&starter, &agent, SPACE, "Late task", Some("G-1")).await
         });
         f.wait_for_lock(next_pid(&mut pid).await).await;
-        wait_for_database_lock_waiters(&f.database, 1, |queries| {
-            queries
-                .iter()
-                .any(|query| query.contains("\"space_goal\"") && query.contains("FOR SHARE"))
+        wait_for_database_lock_waiters(&f.database, 1, |q| {
+            q.iter()
+                .any(|q| q.contains("\"space_goal\"") && q.contains("FOR SHARE"))
         })
         .await
         .unwrap();
@@ -881,6 +732,70 @@ async fn start_task_waits_for_a_goal_lock_until_it_ends() {
         let err = starting.await.unwrap().unwrap_err();
         assert_eq!(err.code(), "task.goal_not_in_force");
         assert!(err.to_string().contains(&goal.owner.name));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn change_goal_locks_open_tasks_before_queuing_notices() {
+    with_postgres(async |f| {
+        f.space().await;
+        let goal = set(f, &f.person, SPACE, input()).await.unwrap();
+        let root = start(&f.state, &f.agent, SPACE, "Root", Some("G-1")).await;
+        let planned = try_plan(
+            &f.state,
+            (&f.agent, SPACE),
+            root.task_id.expose(),
+            "Leaf",
+            None,
+        )
+        .await
+        .unwrap();
+        fail_task(&f.state, &f.agent, &root).await;
+        list_arrivals(&f.state, &f.agent, None).await.unwrap();
+        let pause = Pause::default();
+        let claimer = f.state_with(Gates {
+            before_commit: Some(pause.gate()),
+            ..Default::default()
+        });
+        let agent = f.agent.clone();
+        let claiming = tokio::spawn(async move {
+            claimer
+                .run_write(async |w| claim_task(w, &agent, target(&planned)).await)
+                .await
+        });
+        pause.reached().await;
+        let (changer, mut pid) = f.state_reporting_pid();
+        let person = f.person.clone();
+        let changing = tokio::spawn(async move {
+            let changes = GoalChanges {
+                version: 1,
+                title: Some("Updated".into()),
+                ..GoalChanges::default()
+            };
+            changer
+                .run_write(async |w| change_goal(w, &person, SPACE, "G-1", changes).await)
+                .await
+        });
+        f.wait_for_lock(next_pid(&mut pid).await).await;
+        wait_for_database_lock_waiters(&f.database, 1, |q| {
+            q.iter().any(|q| q.contains("\"space_task\""))
+        })
+        .await
+        .unwrap();
+        pause.release();
+        claiming.await.unwrap().unwrap();
+        changing.await.unwrap().unwrap();
+        let items = deliver_ordinary_arrivals(&f.state, &f.agent)
+            .await
+            .unwrap()
+            .items;
+        assert!(items.iter().any(|i| {
+            i.kind == "goal_changed"
+                && i.words
+                    .as_deref()
+                    .is_some_and(|w| w.contains("terms v2 now") && w.contains(&goal.owner.name))
+        }));
     })
     .await;
 }

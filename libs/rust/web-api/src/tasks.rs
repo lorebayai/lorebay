@@ -75,6 +75,7 @@ pub(crate) struct CreateTaskRequest {
     )]
     #[schema(nullable = false)]
     parent: Option<String>,
+    /// A goal's key or ID in this space; omitted for Unfiled. Not with `parent`: a planned task takes its parent's goal.
     #[serde(
         default,
         deserialize_with = "present",
@@ -469,6 +470,7 @@ pub(crate) struct TaskPath {
 pub(crate) struct ListTasksQuery {
     person: Option<String>,
     agent: Option<String>,
+    /// A goal's key or ID, or `unfiled`.
     goal: Option<String>,
     state: Option<String>,
     /// Selects the calling agent's Working and Waiting tasks, or those of the calling person's agents.
@@ -785,9 +787,12 @@ pub(crate) struct CreatedTaskResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskGoalResponse {
+    /// The goal's ID.
     #[schema(value_type = String, format = "uuid")]
     id: Uuid,
+    /// The goal's space-local key.
     key: String,
+    /// The goal's current title.
     title: String,
 }
 
@@ -2392,7 +2397,7 @@ pub(crate) async fn read<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "task.claim_lapsed; task.goal_not_in_force; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.claim_lapsed; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired; task.passage_not_deliverable; task.passage_not_text; task.passage_version_mismatch; task.passage_out_of_range", body = ProblemDocument, content_type = "application/problem+json"),
@@ -2551,7 +2556,7 @@ pub(crate) async fn claim<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; task.agent_only; task.other_sponsor; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "task.claim_lapsed; task.goal_not_in_force; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.claim_lapsed; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -2729,7 +2734,7 @@ pub(crate) async fn outline<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "task.claim_lapsed; task.goal_not_in_force; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.claim_lapsed; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired; task.passage_not_deliverable; task.passage_not_text; task.passage_version_mismatch; task.passage_out_of_range", body = ProblemDocument, content_type = "application/problem+json"),

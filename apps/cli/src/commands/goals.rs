@@ -940,7 +940,7 @@ fn work_lines(work: &Value) -> Vec<String> {
     let counts = &work["counts"];
     let mut parts = Vec::new();
     for state in [
-        "working", "waiting", "planned", "done", "failed", "canceled",
+        "planned", "working", "waiting", "done", "failed", "canceled",
     ] {
         if let Some(count) = counts[state].as_u64().filter(|&n| n > 0) {
             parts.push(format!("{count} {state}"));

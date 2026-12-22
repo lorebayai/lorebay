@@ -644,7 +644,7 @@ async fn save_version(
     let open = TaskRepository::builder()
         .connection(write.transaction())
         .build()
-        .open_under_goal(updated.id)
+        .lock_open_under_goal(updated.id)
         .await?;
     super::words::queue_goal_task_notices(
         write,

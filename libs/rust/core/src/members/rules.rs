@@ -31,7 +31,7 @@ use crate::{
     Caller, CallerError, LibraryState, OperationHandle, PageOptions, PageSizeError, Preview,
     SpaceAccessError, SpaceEntry, SpaceReference, SpaceRole, SpaceRoleCap, SpaceVisibility,
     TargetSpace, TaskKeyword, TenantError, TenantKind, Write, WriteAsk, WriteOperation,
-    WriteSubject, agent_work_reason, end_agent_work, end_sponsored_agent_work,
+    WriteSubject, agent_work_reason, end_agent_work, end_locked_space_sponsored_agent_work,
     lock_tenant_for_write, open_space, person_name_search_key, require_live_tenant, resolve_space,
     retry_stale_plan,
 };
@@ -792,7 +792,7 @@ pub async fn change_space_member_role_in(
         .await?;
     }
     let effects = if roles.authorized() == SpaceRole::Viewer {
-        end_sponsored_agent_work(
+        end_locked_space_sponsored_agent_work(
             write,
             &caller.tenant_id,
             &changed_person.to_string(),
@@ -1017,7 +1017,7 @@ async fn apply_member_removal(
         (member_cause, removing_lead),
     )
     .await?;
-    let effects = end_sponsored_agent_work(
+    let effects = end_locked_space_sponsored_agent_work(
         write,
         &caller.tenant_id,
         &changed_person.to_string(),

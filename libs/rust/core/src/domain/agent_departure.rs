@@ -549,6 +549,24 @@ pub async fn end_sponsored_agent_work(
     .await
 }
 
+pub(crate) async fn end_locked_space_sponsored_agent_work(
+    write: &mut Write<'_>,
+    tenant: &str,
+    person: &str,
+    scope: (Uuid, AgentMembershipEffect),
+    cause: &str,
+) -> anyhow::Result<AgentDeparture> {
+    let locked = BTreeSet::from([scope.0]);
+    end_sponsored(
+        write,
+        tenant,
+        person,
+        (Some(scope.0), scope.1),
+        (cause, Some(&locked)),
+    )
+    .await
+}
+
 pub(crate) async fn end_org_sponsored_agent_work(
     write: &mut Write<'_>,
     tenant: &str,

@@ -258,7 +258,6 @@ async fn tasks_under_a_goal_answer_the_same_on_the_web_api_and_mcp() {
     let space_id = created["space"]["id"].as_str().unwrap();
     let expected_goal = json!({"id": goal_id, "key": "G-1", "title": "Launch plan"});
     let tasks_path = "/v1/namespaces/team/spaces/team/tasks";
-
     let web_resp = request(
         &server,
         &agent,
@@ -270,7 +269,6 @@ async fn tasks_under_a_goal_answer_the_same_on_the_web_api_and_mcp() {
     assert_eq!(web_resp.status(), StatusCode::CREATED);
     let web_created: Value = web_resp.json().await.unwrap();
     assert_eq!(web_created["goal"], expected_goal);
-
     let mcp_child = call(
         &server,
         &agent,
@@ -279,7 +277,6 @@ async fn tasks_under_a_goal_answer_the_same_on_the_web_api_and_mcp() {
     )
     .await;
     assert_eq!(mcp_child["goal"], expected_goal);
-
     let mcp_root = call(
         &server,
         &agent,
@@ -288,24 +285,54 @@ async fn tasks_under_a_goal_answer_the_same_on_the_web_api_and_mcp() {
     )
     .await;
     assert_eq!(mcp_root["goal"], expected_goal);
-    let web_read = list_page(
+    let mcp_unfiled = call(
         &server,
         &agent,
-        &format!("{tasks_path}/{}", mcp_root["key"].as_str().unwrap()),
+        "start_task",
+        json!({"space_id": space_id, "title": "Unfiled task"}),
+    )
+    .await;
+    assert!(mcp_unfiled["goal"].is_null());
+    assert_task_and_goal_read_parity(&server, &agent, &mcp_root, goal_id, &expected_goal).await;
+    assert_task_list_and_refusal_parity(
+        &server,
+        (&person, &agent),
+        (goal_id, space_id, web_created["task_id"].as_str().unwrap()),
+    )
+    .await;
+    server.stop().await;
+}
+
+async fn assert_task_and_goal_read_parity(
+    server: &Server,
+    agent: &Value,
+    mcp_root: &Value,
+    goal_id: &str,
+    expected_goal: &Value,
+) {
+    let web_read = list_page(
+        server,
+        agent,
+        &format!(
+            "/v1/namespaces/team/spaces/team/tasks/{}",
+            mcp_root["key"].as_str().unwrap()
+        ),
         &[],
     )
     .await;
     let mcp_read = call(
-        &server,
-        &agent,
+        server,
+        agent,
         "get_task",
         json!({"task_id": mcp_root["task_id"]}),
     )
     .await;
-    assert_eq!(web_read["goal"], expected_goal);
-    assert_eq!(mcp_read["goal"], expected_goal);
-    assert_task_list_and_refusal_parity(&server, &person, &agent, goal_id, space_id).await;
-    server.stop().await;
+    assert_eq!(web_read["goal"], *expected_goal);
+    assert_eq!(mcp_read["goal"], *expected_goal);
+    assert_eq!(
+        list_page(server, agent, &format!("{GOALS}/G-1"), &[]).await["work"],
+        call(server, agent, "get_goal", json!({"goal_id": goal_id})).await["work"]
+    );
 }
 
 fn task_goal_items(page: &Value) -> Vec<(Value, Value)> {
@@ -319,20 +346,10 @@ fn task_goal_items(page: &Value) -> Vec<(Value, Value)> {
 
 async fn assert_task_list_and_refusal_parity(
     server: &Server,
-    person: &Value,
-    agent: &Value,
-    goal_id: &str,
-    space_id: &str,
+    (person, agent): (&Value, &Value),
+    (goal_id, space_id, parent_id): (&str, &str, &str),
 ) {
     let tasks_path = "/v1/namespaces/team/spaces/team/tasks";
-    request(
-        server,
-        agent,
-        Method::POST,
-        tasks_path,
-        json!({"title": "Unfiled task"}),
-    )
-    .await;
     let web_g1 = list_page(server, agent, tasks_path, &[("goal", "G-1")]).await;
     let mcp_g1 = call(
         server,
@@ -353,16 +370,39 @@ async fn assert_task_list_and_refusal_parity(
     .await;
     assert_eq!(task_goal_items(&web_unfiled).len(), 1);
     assert_eq!(task_goal_items(&web_unfiled), task_goal_items(&mcp_unfiled));
-    assert_eq!(
-        call_error(
-            server,
-            agent,
+    for (tool, args) in [
+        (
             "start_task",
-            json!({"space_id": space_id, "title": "Bad goal", "goal_id": "G-1"})
-        )
-        .await["code"],
-        "validation.failed"
-    );
+            json!({"space_id": space_id, "title": "Bad goal", "goal_id": "G-1"}),
+        ),
+        (
+            "start_task",
+            json!({"space_id": space_id, "title": "Missing goal", "goal_id": Uuid::now_v7()}),
+        ),
+        (
+            "list_tasks",
+            json!({"space_id": space_id, "goal_id": "G-1"}),
+        ),
+    ] {
+        let err = call_error(server, agent, tool, args).await;
+        assert_eq!(err["code"], "validation.failed");
+        assert_eq!(err["errors"][0]["field"], "goal_id");
+    }
+    let child_goal = request(
+        server,
+        agent,
+        Method::POST,
+        tasks_path,
+        json!({"title": "Child with goal", "parent": parent_id, "goal": "G-1"}),
+    )
+    .await;
+    let problem = assert_problem(
+        child_goal,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(problem["errors"][0]["field"], "goal");
     assert_dropped_goal_task_refusal(server, person, agent, goal_id, space_id).await;
 }
 
