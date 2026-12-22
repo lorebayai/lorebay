@@ -1,6 +1,7 @@
 use crate::device_sign_in;
 use crate::helpers as api_helpers;
 use crate::idempotency;
+use std::fs;
 use std::time::Duration;
 
 use base64::Engine;
@@ -15,8 +16,8 @@ use crate::authorization::assert_permission_set;
 use crate::oauth_token::assert_oauth_error;
 use api_helpers::{
     ADMIN_PERMISSIONS, DEVICE_A, Server, Settings, TEST_PASSWORD, TEST_USERNAME, assert_problem,
-    create_password_session_ok, decode_claims, list, login, namespace_path, password_session,
-    two_people,
+    create_password_session_ok, decode_claims, list, login, namespace_path, password_hash,
+    password_session, two_people,
 };
 use device_sign_in::{codes, decide, exchange};
 
@@ -113,7 +114,16 @@ async fn assert_password_issuer_absent(server: &Server) {
 
 #[tokio::test]
 async fn log_in_fails_when_password_is_wrong() {
-    let server = Server::start().await;
+    let hash = password_hash(TEST_PASSWORD).await;
+    let server = Server::configured(|config| {
+        let users = json!([{ "username": TEST_USERNAME, "password_hash": hash }]);
+        fs::write(
+            config["users_file"].as_str().unwrap(),
+            serde_json::to_vec(&users).unwrap(),
+        )
+        .unwrap();
+    })
+    .await;
     let wrong = password_attempt(&server, TEST_USERNAME, "wrong password").await;
     let unknown = password_attempt(&server, "unknown", TEST_PASSWORD).await;
     assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);

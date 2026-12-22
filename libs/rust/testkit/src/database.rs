@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
 };
@@ -14,13 +15,15 @@ use serde_json::json;
 use tempfile::{TempDir, tempdir};
 use tokio::process::Command;
 use tokio::sync::{Mutex, OnceCell};
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 use uuid::Uuid;
 
 use crate::container::Lease;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const DAEMON_MIGRATION_TIMEOUT: Duration = Duration::from_secs(120);
+const TEMPLATE_DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
+const TEMPLATE_TERMINATE_TIMEOUT_MS: i64 = 5_000;
 const FIXTURE_HASH_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 /// A fresh database on the configured test server or the shared test container.
@@ -97,7 +100,11 @@ impl PostgresTemplate {
             _ => {
                 let template = create_postgres(None, server_url.clone(), None).await?;
                 let template = migrate_postgres(template, &migrate).await?;
-                let name = template.name;
+                let name = template.name.clone();
+                if let Err(error) = seal_template(&server_url, &name).await {
+                    let _ = template.remove().await;
+                    return Err(error);
+                }
                 // The container removes its template when the last scenario releases its lease.
                 *cached = Some((generation, name.clone()));
                 name
@@ -266,6 +273,58 @@ async fn migrate_postgres(
     Ok(database)
 }
 
+async fn seal_template(server_url: &str, name: &str) -> Result<()> {
+    let admin = connect_admin(server_url).await?;
+    let sealed = lock_and_drain(&admin, name).await;
+    let closed = admin.close().await;
+    sealed.with_context(|| format!("could not prepare template database {name}"))?;
+    closed?;
+    Ok(())
+}
+
+async fn lock_and_drain(admin: &DatabaseConnection, name: &str) -> Result<()> {
+    database_command(
+        admin,
+        format!("ALTER DATABASE {name} WITH ALLOW_CONNECTIONS false IS_TEMPLATE true"),
+    )
+    .await?;
+    let drained = drain_backends(admin, name).await;
+    if drained.is_err() {
+        // Postgres refuses to drop a database while IS_TEMPLATE is true.
+        let _ = database_command(
+            admin,
+            format!("ALTER DATABASE {name} WITH IS_TEMPLATE false"),
+        )
+        .await;
+    }
+    drained
+}
+
+async fn drain_backends(admin: &DatabaseConnection, name: &str) -> Result<()> {
+    let terminate = Query::select()
+        .column(Alias::new("pid"))
+        .expr(
+            Func::cust(Alias::new("pg_terminate_backend"))
+                .arg(Expr::col(Alias::new("pid")))
+                .arg(TEMPLATE_TERMINATE_TIMEOUT_MS),
+        )
+        .from(Alias::new("pg_stat_activity"))
+        .and_where(Expr::col(Alias::new("datname")).eq(name))
+        .and_where(Expr::col(Alias::new("pid")).ne(Func::cust(Alias::new("pg_backend_pid"))))
+        .to_owned();
+    let deadline = Instant::now() + TEMPLATE_DRAIN_TIMEOUT;
+    loop {
+        let rows = admin.query_all(&terminate).await?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "backends are still connected to template database {name}"
+        );
+    }
+}
+
 async fn connect_admin(server_url: &str) -> Result<DatabaseConnection> {
     let mut options = ConnectOptions::new(format!("{server_url}/postgres"));
     options
@@ -279,7 +338,7 @@ async fn connect_admin(server_url: &str) -> Result<DatabaseConnection> {
 
 #[expect(
     clippy::disallowed_methods,
-    reason = "SeaQuery has no CREATE/DROP DATABASE builder; names are generated UUID identifiers"
+    reason = "SeaQuery has no database DDL builder; names are generated UUID identifiers"
 )]
 async fn database_command(connection: &DatabaseConnection, sql: String) -> Result<()> {
     connection

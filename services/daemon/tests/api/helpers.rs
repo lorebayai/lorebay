@@ -13,7 +13,7 @@ pub use database::{
     promote_person_admin, sqlite_database, wait_for_postgres_locks,
 };
 pub use files::*;
-pub use fixtures::write_users;
+pub use fixtures::{password_hash, write_users};
 pub use mcp::*;
 pub use server::{
     Server, Settings, assert_problem, create_space, create_space_with_slug, done_result, list,

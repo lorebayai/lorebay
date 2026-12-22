@@ -8,16 +8,11 @@ use lorebay_testkit::fixture_password_hash;
 use serde_json::json;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
-use tokio::sync::OnceCell;
 use tokio::time::timeout;
 
 use super::STARTUP_TIMEOUT;
 
 pub async fn write_users(path: &Path, users: &[(&str, &str)]) {
-    static COMMAND_CHECKED: OnceCell<()> = OnceCell::const_new();
-    COMMAND_CHECKED
-        .get_or_init(|| async { drop(password_hash(super::TEST_PASSWORD).await) })
-        .await;
     let mut hashes = HashMap::new();
     let mut entries = Vec::new();
     for &(username, password) in users {
@@ -29,7 +24,7 @@ pub async fn write_users(path: &Path, users: &[(&str, &str)]) {
     fs::write(path, serde_json::to_vec(&entries).unwrap()).unwrap();
 }
 
-async fn password_hash(password: &str) -> String {
+pub async fn password_hash(password: &str) -> String {
     let mut child = Command::new(env!("CARGO_BIN_EXE_lorebayd"))
         .arg("hash-password")
         .env_clear()

@@ -159,6 +159,8 @@ async fn start() -> Result<Running> {
             "full_page_writes=off",
             "-c",
             "max_connections=500",
+            "-c",
+            "autovacuum=off",
         ])
         .with_mount(Mount::tmpfs_mount("/var/lib/postgresql"))
         .with_label(CONTAINER_LABEL, "postgres")

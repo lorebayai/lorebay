@@ -15,8 +15,10 @@ use crate::network::{CLOUD_EDITION, Proxy, SELF_HOSTED_EDITION};
 
 #[tokio::test]
 async fn status_prints_server_and_sign_in() {
-    let server = Server::signed_in().await;
+    let server = Server::start().await;
+    server.login().await;
     let saved = server.credentials();
+    assert_eq!(saved["device"], expected_device_name());
     let file = fs::read(server.home().join(CREDENTIALS_FILE)).unwrap();
     let started = Utc::now().trunc_subsecs(3);
     let text = server.run(&["status"]).await;
@@ -79,7 +81,8 @@ async fn status_gives_login_step_when_signed_out() {
 
 #[tokio::test]
 async fn status_login_step_signs_in_to_http_server() {
-    let server = Server::signed_in().await;
+    let server =
+        Server::signed_in_with(json!({"identity": {"device_poll_interval_seconds": 1}})).await;
     assert_success(&server.run(&["logout"]).await);
     let status = server.run(&["status"]).await;
     assert_success(&status);

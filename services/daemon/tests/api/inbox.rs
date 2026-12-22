@@ -131,7 +131,7 @@ async fn check_inbox_restart_and_erase(
     wait_for_unread(&server, bob, "team", 2).await?;
     let team_id = team_tenant_id(&server, alice).await?;
 
-    let server = Server::restart_with_users(server.stop().await, users).await;
+    let server = Server::restart_with_users(server.stop_gracefully().await, users).await;
     sleep(Duration::from_millis(250)).await;
     assert_eq!(unread_count(&server, bob, "team").await?, 2);
 
@@ -148,7 +148,7 @@ async fn check_inbox_restart_and_erase(
     sleep(Duration::from_millis(150)).await;
     assert_eq!(unread_count(&server, bob, "team").await?, 3);
 
-    let dir = server.stop().await;
+    let dir = server.stop_gracefully().await;
     erase_space(&dir, team_id, first_id).await?;
     let server = Server::restart_with_users(dir, users).await;
     wait_for_unread(&server, bob, "team", 2).await?;
@@ -1184,7 +1184,7 @@ async fn mailgun_delivers_updates_security_notice_digest_cadence_and_deleted_set
     .await?;
 
     set_zone(&server, &jwt, "Europe/Berlin").await?;
-    let dir = server.stop().await;
+    let dir = server.stop_gracefully().await;
     delete_digest_setting(&dir, bob_id).await?;
     let server =
         Server::restart_configured(dir, |c| email_cfg(c, &iss, &stub_url, Some("2s"))).await;

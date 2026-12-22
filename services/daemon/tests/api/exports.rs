@@ -691,7 +691,7 @@ async fn create_export_refuses_callers_who_may_not_export() {
 }
 
 async fn restart_with_broken_expiry(server: Server, id: &str) -> Server {
-    let directory = server.stop().await;
+    let directory = server.stop_gracefully().await;
     let database = directory.open_database().await;
     database
         .execute(
