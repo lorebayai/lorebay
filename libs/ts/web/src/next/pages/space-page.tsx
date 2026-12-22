@@ -2,9 +2,12 @@ import "server-only";
 
 import { host } from "@host";
 
-import { routePath, type RouteId } from "../../routes";
+import { routePath } from "../../routes";
 import { webAddress } from "../../server/address";
-import { redirectWithPageQuery } from "../../server/page-routes";
+import {
+  readPageRoutes,
+  redirectWithPageQuery,
+} from "../../server/page-routes";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import { readFrameProjection } from "../../server/frame";
 import { visibleModeEntries } from "../../server/frame-counts";
@@ -68,14 +71,14 @@ export function noteMovedSpace(
 }
 export function redirectToCurrentSpace(
   address: string,
-  route: RouteId,
+  route: string,
   params: Readonly<Record<string, string>> & { space: string },
   space: SpaceAddress,
 ) {
   if (space.slug === params.space) return;
   const target = webAddress(
     host.bases,
-    routePath(route, { ...params, space: space.slug }),
+    routePath(route, { ...params, space: space.slug }, readPageRoutes()),
   );
   noteMovedSpace(target, params.space, space);
   redirectWithPageQuery(host.bases.web, target.href, address);

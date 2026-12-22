@@ -1,3 +1,5 @@
+import type { Request } from "@playwright/test";
+
 import { expect, test } from "../fixtures";
 import * as flows from "../flows";
 import { newIdempotencyKey } from "../idempotency";
@@ -50,8 +52,45 @@ test("core/spaces/tasks: Cancel an abandoned task from its page", async ({
   test.setTimeout(target.facts.timers.claim_lease + 120_000);
   await expect.poll(claim, { timeout }).toBe(true);
   const old = `${org.slug}/${space.slug}`;
-  await view.openAt(old, `${org.slug}/${renamed}?notice=moved`);
+  const now = `${org.slug}/${renamed}`;
+  const moved = session.page.getByText("This space moved.", { exact: true });
+  await view.openAt(old, now);
+  await expect(moved).toBeVisible();
   await expectLinkNotice(session.page);
+  const requests: Request[] = [];
+  const record = (request: Request) => {
+    const url = new URL(request.url());
+    const type = request.resourceType();
+    if (
+      url.pathname.endsWith(`/tasks/${key}`) &&
+      (type === "document" || type === "fetch") &&
+      request.redirectedFrom() === null &&
+      request.headers()["next-router-prefetch"] === undefined
+    )
+      requests.push(request);
+  };
+  session.page.on("request", record);
+  try {
+    await view.openAt(`${old}/tasks/${key}`, `${now}/tasks/${key}`);
+    await expect(moved).toBeVisible();
+  } finally {
+    session.page.off("request", record);
+  }
+  expect(
+    requests.filter((request) => request.resourceType() === "document"),
+  ).toHaveLength(1);
+  expect(requests.length).toBeLessThanOrEqual(3);
+  await view.openAt(`${old}/tasks`, `${now}/tasks`);
+  await expect(moved).toBeVisible();
+  const panel = await view.openPanel(key, title);
+  await expect(moved).toHaveCount(0);
+  await view.closePanel(panel, `${now}/tasks`);
+  await expect(moved).toHaveCount(0);
+  await session.page.reload();
+  await expect(
+    session.page.getByRole("link", { name: new RegExp(title) }),
+  ).toBeVisible();
+  await expect(moved).toHaveCount(0);
   await view.open(org.slug, renamed, key);
   const dialog = await view.openCancel(title);
   await view.cancelReason(dialog).fill("The roadmap moved");

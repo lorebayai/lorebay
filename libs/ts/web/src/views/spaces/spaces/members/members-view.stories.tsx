@@ -36,6 +36,17 @@ export const LeadPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const SpaceMoved: Story = {
+  name: "Space moved",
+  args: { state: "lead", moved: true },
+};
+
+export const SpaceMovedPhone: Story = {
+  name: "Space moved on a phone",
+  args: { state: "lead", phone: true, moved: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const NotLead: Story = {
   name: "Not a lead",
   args: { state: "not-lead" },

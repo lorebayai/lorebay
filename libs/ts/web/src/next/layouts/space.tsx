@@ -9,6 +9,8 @@ import { isBareSpaceRoute, readSpaceAddress } from "../../server/space";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { guardedRead } from "../pages/read-guard";
 import LinkNoticePage from "../pages/link-notice";
+import { redirectToCurrentSpace } from "../pages/space-page";
+import { SpaceMoved } from "./space-moved";
 import { SpacePanel } from "./space-panel";
 
 export default async function SpaceLayout({
@@ -36,9 +38,9 @@ export default async function SpaceLayout({
         space,
         isBareSpaceRoute(match?.id, parsed.searchParams),
       );
-      return "joinable" in record;
+      return { record, match, space };
     }
-    return false;
+    return undefined;
   });
   if (result.kind === "failed") {
     return (
@@ -49,6 +51,24 @@ export default async function SpaceLayout({
       />
     );
   }
-  if (result.value) return <LinkNoticePage />;
-  return <SpacePanel panel={panel}>{children}</SpacePanel>;
+  const read = result.value;
+  // Outside every loading boundary, so Next answers an HTTP redirect and the document loads once.
+  if (read?.match && read.match.params.space === read.space)
+    redirectToCurrentSpace(
+      address,
+      read.match.id,
+      { ...read.match.params, space: read.space },
+      read.record,
+    );
+  const joinable = read !== undefined && "joinable" in read.record;
+  return (
+    <>
+      <SpaceMoved />
+      {joinable ? (
+        <LinkNoticePage />
+      ) : (
+        <SpacePanel panel={panel}>{children}</SpacePanel>
+      )}
+    </>
+  );
 }

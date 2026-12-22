@@ -32,6 +32,7 @@ import {
   withPageQuery,
 } from "../../routes/web-address";
 import { AgentPanel, agentPanelRecord } from "./agent-panel";
+import { DropMovedNotice } from "./space-moved";
 import type { AppFrameProps } from "../../shell/app-frame";
 import { PageRoutesContext } from "../../shell/page-routes";
 import { useLiveStream } from "../../live/live-stream";
@@ -838,6 +839,7 @@ export default function FrameRoute({
   return (
     <PageRoutesContext.Provider value={pages}>
       <AppNavigateScope.Provider value={navigate}>
+        <DropMovedNotice />
         {shell}
       </AppNavigateScope.Provider>
     </PageRoutesContext.Provider>
