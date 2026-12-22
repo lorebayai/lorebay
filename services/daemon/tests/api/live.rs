@@ -113,6 +113,53 @@ async fn list_space_viewers_preserves_order_omits_unknown_ids_and_limits_input()
 }
 
 #[tokio::test]
+async fn list_space_viewers_masks_bad_ids_when_space_is_inaccessible() -> Result<()> {
+    let server = two_people().await;
+    let owner = server.tokens().await;
+    let bob: Value = server
+        .create_session(
+            "127.0.0.1",
+            Some(DEVICE_A),
+            None,
+            password_session("bob", TEST_PASSWORD),
+        )
+        .await
+        .error_for_status()?
+        .json()
+        .await?;
+    create_space_with_slug(&server, &owner, "Private", "private-space").await;
+    let missing = namespace_space_path("missing-space");
+    let private = namespace_space_path("private-space");
+    for query in ["", "?ids=one&ids=two", "?ids=%FF"] {
+        let mut problems = Vec::new();
+        for space in [&missing, &private] {
+            problems.push(
+                assert_problem(
+                    browser_get(&server, &bob, &format!("{space}/viewers{query}")).await?,
+                    StatusCode::NOT_FOUND,
+                    "not_found.generic",
+                )
+                .await,
+            );
+        }
+        assert_eq!(problems[0], problems[1]);
+    }
+    let owner = create_password_session_ok(&server, DEVICE_A).await;
+    for (query, status, code) in [
+        (
+            "?ids=one&ids=two",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        ),
+        ("?ids=%FF", StatusCode::BAD_REQUEST, "validation.malformed"),
+    ] {
+        let response = browser_get(&server, &owner, &format!("{private}/viewers{query}")).await?;
+        assert_problem(response, status, code).await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn watch_changes_suppresses_presence_when_surface_is_off() -> Result<()> {
     let server = Server::configured(|config| config["release"]["presence"] = json!(false)).await;
     let tokens = create_password_session_ok(&server, DEVICE_A).await;

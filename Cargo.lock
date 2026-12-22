@@ -3198,6 +3198,7 @@ dependencies = [
  "lorebay-problem",
  "lorebay-testkit",
  "lorebay-types",
+ "percent-encoding",
  "sea-orm",
  "sea-orm-migration",
  "serde",
