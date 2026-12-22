@@ -1,10 +1,9 @@
 use std::fs::{self, File, OpenOptions};
 use std::process::Output;
-use std::time::Duration;
 
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
-use tokio::time::{sleep, timeout};
+use tokio::time::timeout;
 
 use crate::helpers::CREDENTIALS_FILE;
 use crate::helpers::{
@@ -78,12 +77,12 @@ async fn agent_list_fails_with_login_hint_when_not_logged_in() {
 
 #[tokio::test]
 async fn agent_list_refreshes_cli_sign_in_when_access_token_is_expired() {
-    let mut server =
-        Server::configured(json!({"identity": {"access_token_lifetime_seconds": 2}})).await;
+    let server = Server::start().await;
     server.login().await;
     let before = server.credentials();
-    server.set_access_lifetime(900).await;
-    sleep(Duration::from_secs(3)).await;
+    let mut expired = server.credentials();
+    expired["expires_at"] = json!(0);
+    server.save_credentials(&expired);
     let output = server.run(&["agent", "list", "--json"]).await;
     assert_success(&output);
     assert!(list_items(&output).is_empty());
@@ -114,12 +113,12 @@ async fn agent_list_refreshes_cli_sign_in_when_server_returns_unauthorized() {
 
 #[tokio::test]
 async fn agent_list_keeps_cli_sign_in_when_two_commands_refresh_at_once() {
-    let mut server =
-        Server::configured(json!({"identity": {"access_token_lifetime_seconds": 2}})).await;
+    let server = Server::start().await;
     server.login().await;
     let other = add_namespace(&server);
-    server.set_access_lifetime(900).await;
-    sleep(Duration::from_secs(3)).await;
+    let mut expired = server.credentials();
+    expired["expires_at"] = json!(0);
+    server.save_credentials(&expired);
     let first = server
         .cli(&["agent", "list", "--namespace", "team", "--json"])
         .spawn()
@@ -314,11 +313,11 @@ async fn agent_list_reports_invalid_credentials_without_printing_secrets() {
 
 #[tokio::test]
 async fn logout_refreshes_cli_sign_in_when_access_token_is_expired() {
-    let mut server =
-        Server::configured(json!({"identity": {"access_token_lifetime_seconds": 2}})).await;
+    let server = Server::start().await;
     server.login().await;
-    server.set_access_lifetime(900).await;
-    sleep(Duration::from_secs(3)).await;
+    let mut expired = server.credentials();
+    expired["expires_at"] = json!(0);
+    server.save_credentials(&expired);
     assert_success(&server.run(&["logout", "--json"]).await);
     assert_signed_out(&server);
 }

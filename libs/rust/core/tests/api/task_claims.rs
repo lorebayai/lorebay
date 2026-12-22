@@ -6,7 +6,7 @@ use lorebay_core::{
     Caller, CancelTaskInput, CreatedTask, NewSpace, PersonDetails, SpaceRole, TaskAccessError,
     TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskError, TaskFailure,
     TaskFailureInput, TaskFailureSource, TaskFinishInput, TaskFlag, TaskFlagKind, TaskReason,
-    TaskResultDraft, TaskResultInput, TaskState, TenantKind, Write, add_person, add_space_member,
+    TaskResultDraft, TaskResultInput, TaskState, TenantKind, add_person, add_space_member,
     cancel_task, change_task, claim_task, create_space_as_owner, delete_task, finish_task,
     plan_task, read_task_results, renew_task_claim,
 };
@@ -21,6 +21,10 @@ async fn claim_task_refuses_second_agent_after_planned_task_is_claimed() {
         .await;
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "a failed write fails the claim scenario"
+)]
 async fn assert_second_claim_refused(fixture: &Fixture) {
     fixture.space().await;
     let parent = fixture.task("Planning work").await;

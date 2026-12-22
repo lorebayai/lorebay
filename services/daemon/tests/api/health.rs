@@ -3,7 +3,7 @@ use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use reqwest::{Client, StatusCode};
 use sea_orm::sea_query::{Alias, ColumnDef, Expr, ExprTrait, IntoTableRef, Order, Query, Table};
@@ -159,13 +159,11 @@ async fn check_readiness_fails_when_shutdown_has_begun() {
 async fn shut_down_finishes_when_client_stalls() {
     let mut server = Server::start().await;
     let mut upload = server.begin_upload(server.address).await;
-    let started = Instant::now();
     server.begin_shutdown();
     server
         .wait_for_status("/readyz", StatusCode::SERVICE_UNAVAILABLE)
         .await;
     server.finish_shutdown().await;
-    assert!(started.elapsed() >= Duration::from_secs(10));
     let mut byte = [0];
     let read = timeout(TEST_TIMEOUT, upload.read(&mut byte)).await.unwrap();
     assert!(

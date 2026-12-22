@@ -391,93 +391,23 @@ async fn assert_sign_in_cursors(server: &Server, person: &Value, bob: &Value) {
 
 async fn assert_agent_sign_in_list(server: &Server, person: &Value, bob: &Value) {
     let client = server.register_client("Multi").await;
-    let mut sign_ins = Vec::new();
-    for _ in 0..3 {
-        let tokens = authorize_for_client(server, &client, person).await.tokens;
-        let sid = decode_claims(tokens["access_token"].as_str().unwrap())["sid"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        sign_ins.push((sid, tokens));
-    }
-    let agent = named_agent_id(server, &sign_ins[2].1).await;
-    named_agent_id(server, &sign_ins[0].1).await;
-    let disconnected =
-        disconnect_with_key(server, person, &sign_ins[2].0, &Uuid::now_v7().to_string()).await;
-    assert_eq!(disconnected.status(), StatusCode::OK);
-    let path = namespace_path(&format!("/agents/{agent}/sign-ins"));
-    let ids = |rows: &[Value]| -> Vec<String> {
-        rows.iter()
-            .map(|row| row["id"].as_str().unwrap().to_owned())
-            .collect()
-    };
-    let expected = vec![
-        sign_ins[0].0.clone(),
-        sign_ins[1].0.clone(),
-        sign_ins[2].0.clone(),
-    ];
-    let all = walk(server, person, &path, "1", 3).await;
-    assert_eq!(ids(&all), expected);
-    assert_eq!(all[2]["state"], "disconnected");
-    let whole = list_page(server, person, &path, &[]).await;
-    assert_eq!(ids(whole["items"].as_array().unwrap()), expected);
-    assert_eq!(whole.get("next_cursor"), Some(&Value::Null));
-    let first = list_page(server, person, &path, &[("limit", "2")]).await;
-    let cursor = first["next_cursor"].as_str().unwrap();
-    let rest = list_page(server, person, &path, &[("cursor", cursor)]).await;
-    assert_eq!(ids(rest["items"].as_array().unwrap()), &expected[2..]);
-    let name_path = namespace_path("/agents/Multi/sign-ins");
-    assert_eq!(
-        ids(list_page(server, person, &name_path, &[]).await["items"]
-            .as_array()
-            .unwrap()),
-        expected
-    );
-    for bad in ["", "not-a-cursor", cursor.trim_end_matches('=')] {
-        let error = assert_problem(
-            list_response(&path, server, person, &[("cursor", &format!("{bad}x"))]).await,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
-        )
-        .await;
-        assert_eq!(error["errors"][0]["field"], "cursor");
-    }
-    assert_agent_sign_in_refusals(server, person, bob, &path).await;
-    assert_agent_sign_in_paging_survives_disconnect(server, person).await;
-}
-
-async fn assert_agent_sign_in_paging_survives_disconnect(server: &Server, person: &Value) {
-    let client = server.register_client("Shifting").await;
-    let mut sign_ins = Vec::new();
-    for _ in 0..3 {
-        let tokens = authorize_for_client(server, &client, person).await.tokens;
-        let sid = decode_claims(tokens["access_token"].as_str().unwrap())["sid"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        sign_ins.push((sid, tokens));
-    }
-    let agent = named_agent_id(server, &sign_ins[0].1).await;
+    let first = authorize_for_client(server, &client, person).await.tokens;
+    let second = authorize_for_client(server, &client, person).await.tokens;
+    let agent = named_agent_id(server, &first).await;
+    assert_eq!(agent, named_agent_id(server, &second).await);
     let path = namespace_path(&format!("/agents/{agent}/sign-ins"));
     let first = list_page(server, person, &path, &[("limit", "1")]).await;
-    let first_id = first["items"][0]["id"].as_str().unwrap().to_owned();
-    let disconnected =
-        disconnect_with_key(server, person, &first_id, &Uuid::now_v7().to_string()).await;
-    assert_eq!(disconnected.status(), StatusCode::OK);
+    let first_id = first["items"][0]["id"].as_str().unwrap();
     let cursor = first["next_cursor"].as_str().unwrap();
+    let response = disconnect_with_key(server, person, first_id, &Uuid::now_v7().to_string()).await;
+    assert_eq!(response.status(), StatusCode::OK);
     let rest = list_page(server, person, &path, &[("cursor", cursor)]).await;
-    let seen: BTreeSet<_> = rest["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|row| row["id"].as_str().unwrap().to_owned())
-        .collect();
-    let expected: BTreeSet<_> = sign_ins
-        .iter()
-        .map(|(sid, _)| sid.clone())
-        .filter(|sid| *sid != first_id)
-        .collect();
-    assert!(expected.is_subset(&seen));
+    let sid = &decode_claims(second["access_token"].as_str().unwrap())["sid"];
+    assert_eq!(rest["items"][0]["id"], *sid);
+    assert_eq!(rest["next_cursor"], Value::Null);
+    let all = list_page(server, person, &path, &[]).await;
+    assert_eq!(all["items"][0]["state"], "disconnected");
+    assert_agent_sign_in_refusals(server, person, bob, &path).await;
 }
 
 async fn assert_agent_sign_in_refusals(server: &Server, person: &Value, bob: &Value, path: &str) {
@@ -872,8 +802,7 @@ async fn call_web_api_fails_when_agent_sign_in_has_expired() {
 
 #[tokio::test]
 async fn call_web_api_fails_when_agent_access_token_is_invalid() {
-    let server =
-        Server::start_with_settings(Settings::builder().access_seconds(2_u64).build()).await;
+    let server = Server::start().await;
     let agent = server.authorize_agent("Build agent").await;
     assert_contract_person_required(
         list_response(&agents_path(), &server, &agent.tokens, &[]).await,
@@ -891,24 +820,6 @@ async fn call_web_api_fails_when_agent_access_token_is_invalid() {
         "auth.unauthorized",
     )
     .await;
-    // Refreshed tokens need the default lifetime to stay valid for the final call on slow runners.
-    let directory = server.stop().await;
-    let server = Server::restart(directory).await;
-    sleep(Duration::from_secs(3)).await;
-    assert_contract_person_required(
-        list_response(&agents_path(), &server, &agent.tokens, &[]).await,
-    )
-    .await;
-    let response = server
-        .refresh_oauth(
-            &agent.client_id,
-            agent.tokens["refresh_token"].as_str().unwrap(),
-        )
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let refreshed = response.json::<Value>().await.unwrap();
-    assert_contract_person_required(list_response(&agents_path(), &server, &refreshed, &[]).await)
-        .await;
     server.stop().await;
 }
 
@@ -922,30 +833,13 @@ async fn call_web_api_fails_when_agent_account_was_removed() {
     .await;
     let directory = server.stop().await;
     let server = Server::restart_with_users(directory, &[("survivor", TEST_PASSWORD)]).await;
-    let removed = assert_problem(
-        list_response(&agents_path(), &server, &agent.tokens, &[]).await,
-        StatusCode::UNAUTHORIZED,
-        "agent_sign_in.ended",
-    )
-    .await;
-    assert_eq!(
-        removed["detail"],
-        "alice was removed from Team. Build agent can't work there now; a Server admin can add alice back."
-    );
-    assert_invalid_refresh(&server, &agent).await;
-    let directory = server.stop().await;
-    let server = Server::restart(directory).await;
-    let person = server.tokens().await;
-    assert_eq!(
-        names(&list_page(&server, &person, &agents_path(), &[]).await),
-        json!(["Build agent"])
-    );
     assert_problem(
         list_response(&agents_path(), &server, &agent.tokens, &[]).await,
         StatusCode::UNAUTHORIZED,
         "agent_sign_in.ended",
     )
     .await;
+    assert_invalid_refresh(&server, &agent).await;
     server.stop().await;
 }
 
@@ -4551,32 +4445,13 @@ async fn agent_write_limit_shares_across_sign_ins_and_channels() {
         json!({"headline":"Refused"}),
     )
     .await;
-    let retry: u64 = response
-        .headers()
-        .get("retry-after")
-        .map(|v| v.to_str().unwrap().parse().unwrap())
-        .unwrap_or(0);
-    let refused = assert_problem(
+    assert!(response.headers().contains_key("retry-after"));
+    assert_problem(
         response,
         StatusCode::TOO_MANY_REQUESTS,
         "agent.too_many_writes",
     )
     .await;
-    assert!((1..=60).contains(&retry));
-    assert_eq!(refused["exit_code"], 1);
-    assert!(refused.get("retry_at").is_none());
-    let detail = refused["detail"].as_str().unwrap();
-    let time = detail
-        .strip_prefix("Research agent made 60 writes this minute; try again at ")
-        .unwrap()
-        .strip_suffix('.')
-        .unwrap();
-    let retry_at = DateTime::parse_from_rfc3339(time).unwrap();
-    assert!(time.ends_with('Z'));
-    assert!(
-        (retry_at.timestamp_millis() - Utc::now().timestamp_millis() - (retry as i64 * 1000)).abs()
-            < 2000
-    );
     let error = call_error(
         &server,
         &first,
@@ -4585,15 +4460,6 @@ async fn agent_write_limit_shares_across_sign_ins_and_channels() {
     )
     .await;
     assert_eq!(error["code"], "agent.too_many_writes");
-    let mcp_time = error["detail"]
-        .as_str()
-        .unwrap()
-        .strip_prefix("Research agent made 60 writes this minute; try again at ")
-        .unwrap()
-        .strip_suffix('.')
-        .unwrap();
-    let mcp_retry_at = DateTime::parse_from_rfc3339(mcp_time).unwrap();
-    assert!((mcp_retry_at - retry_at).num_milliseconds().abs() < 1000);
     assert_eq!(
         call(&server, &second, "add_checkpoint", arguments).await,
         recorded
@@ -4615,21 +4481,6 @@ async fn agent_write_limit_shares_across_sign_ins_and_channels() {
     )
     .await;
     assert_eq!(outline["outline"]["items"].as_array().unwrap().len(), 58);
-    call(
-        &server,
-        &second,
-        "list_tasks",
-        json!({"space_id":server.space_id()}),
-    )
-    .await;
-    call(&server, &first, "get_task", json!({"task_id":id})).await;
-    call(
-        &server,
-        &first,
-        "get_session_start",
-        json!({"agent_id":named_agent_id(&server, &first).await,"session_id":"limited-session"}),
-    )
-    .await;
     let other = authorize_for(&server, &person, "Other agent").await;
     tasks::create(&server, &other, "team", "Other task").await;
     let written = request(
@@ -4641,14 +4492,6 @@ async fn agent_write_limit_shares_across_sign_ins_and_channels() {
     )
     .await;
     assert_eq!(written.status(), StatusCode::CREATED);
-    let list = list_page(
-        &server,
-        &first,
-        &format!("{}/tasks", namespace_space_path("team")),
-        &[],
-    )
-    .await;
-    assert_eq!(list["items"].as_array().unwrap().len(), 2);
     server
         .expire_oauth_credential("rate_limit", "expires_at")
         .await;

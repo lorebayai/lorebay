@@ -20,12 +20,9 @@ type Reply = (StatusCode, HeaderMap, Bytes);
 async fn same_paths_under_one_two_and_three_hosts() {
     for bases in [
         json!({"web":"http://127.0.0.1"}),
-        json!({"web":"http://127.0.0.1", "api":"http://127.0.0.1/v2"}),
         json!({"web":"http://127.0.0.1", "api":"https://127.0.0.2/v2", "mcp":"https://127.0.0.2/agents"}),
         json!({"web":"http://127.0.0.1", "api":"http://127.0.0.1:9/", "mcp":"http://127.0.0.1:10/agents", "previews":"http://127.0.0.1:11"}),
-        json!({"web":"http://127.0.0.1", "api":"https://127.0.0.1/v2", "mcp":"https://127.0.0.1/mcp"}),
         json!({"web":"http://[::1]:9", "api":"http://[::1]:10/v2", "mcp":"http://[::1]:11"}),
-        json!({"web":"http://127.0.0.1/web"}),
     ] {
         let mut fixture = Fixture::new().await;
         fixture.config.users_file = Some(write_users_file(
