@@ -1,0 +1,17 @@
+name: Setup Moon
+description: Install Moon and retry once if the download times out.
+runs:
+  using: composite
+  steps:
+    # The moon download sometimes times out (curl exit code 28); retry the setup once.
+    - name: Setup Moon
+      id: moon
+      continue-on-error: true
+      uses: moonrepo/setup-toolchain@v0.6.5
+      with:
+        moon-version: 2.6.5
+    - name: Retry Setup Moon
+      if: steps.moon.outcome == 'failure'
+      uses: moonrepo/setup-toolchain@v0.6.5
+      with:
+        moon-version: 2.6.5

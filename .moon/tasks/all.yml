@@ -1,0 +1,9 @@
+implicitInputs:
+  - "/.github/workflows/pull-request.yml"
+  - "/.github/actions/**/*"
+  - "/.moon/*"
+  - "/.moon/tasks/*"
+  - "/ci/**/*"
+  - "/moon.yml"
+  - "/**/moon.yml"
+  - "/.prototools"

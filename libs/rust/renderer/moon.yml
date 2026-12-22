@@ -30,19 +30,10 @@ tasks:
       cache: false
   integration:
     deps: ["~:image"]
+    inputs:
+      - "Dockerfile"
+      - "Dockerfile.dockerignore"
     env:
       LOREBAY_TEST_DATABASE: sqlite
-    options:
-      cache: false
-  integration-postgres:
-    command: "cargo test --test api --locked"
-    deps: ["~:image"]
-    env:
-      LOREBAY_TEST_DATABASE: postgres
-    inputs:
-      - "@group(rust)"
-      - "@group(rust-tests)"
-      - project: "^"
-        filter: ["src/**/*", "Cargo.toml"]
     options:
       cache: false

@@ -30,7 +30,8 @@ Imported by `.github/AGENTS.md`.
 - A reusable workflow called with `jobs.<job_id>.uses` is pinned by full
   commit SHA, with its version in a trailing comment, because the lockfile
   does not cover it.
-- Local actions in `.github/actions/` take no version.
+- Local actions in `.github/actions/` take no version. A tracked link that
+  leads outside the tracked files needs `export-ignore` in `.gitattributes`.
 - Dependabot updates actions and their lockfile entries in the same PR.
 
 ## Cargo cache
@@ -38,10 +39,11 @@ Imported by `.github/AGENTS.md`.
 - `cargo-cache.yml` warms the shared compiled dependency cache on `main`
   using `Swatinem/rust-cache` with third-party dependencies only. It sets
   `cancel-in-progress: false` so a push never cancels a run saving a new key.
-- Jobs that share the cache run `bash ci/rust-toolchain.sh`, declare the same
-  `CARGO*` profile variables, and use the same `shared-key` and
-  `cache-directories`. Bump `shared-key` when `Cargo.toml` changes
-  `[profile]` or `[workspace.dependencies]` features.
+- Jobs that share the cache use `$/.github/actions/setup-rust`, which runs
+  `bash ci/rust-toolchain.sh` with one `shared-key` and `cache-directories`,
+  and declare the same `CARGO*` profile variables. Bump `shared-key` when
+  `Cargo.toml` changes `[profile]` or `[workspace.dependencies]` features, or
+  when the seeded commands in `cargo-cache.yml` change.
 - `renderer-cache.yml` keeps the renderer image's BuildKit cache warm.
 
 ## Runs
@@ -62,3 +64,14 @@ Imported by `.github/AGENTS.md`.
 - A new check joins an existing suite, such as a moon task, so it covers
   future files and cases. A workflow step exists only for validation that
   runs on every change or in the nightly run.
+
+## Jobs
+
+- A job is named for its suite, short and lowercase (`unit`); a part is `suite
+  (part)`, such as `integration (daemon-agents)`.
+- `.moon/ci-jobs.toml` lists the parts, each crates or one product area's
+  folder. When a part is over 8.5 minutes, move one area into a folder and give
+  it a line.
+- A job with nothing to do ends before it installs a toolchain or restores a
+  cache.
+- Only `ci` gathers results; no job exists to plan for another.

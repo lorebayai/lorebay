@@ -1,0 +1,11 @@
+# One line per CI test part, shown as `integration (<part>)`.
+# `folder` is a top-level module of the crate's tests/api; the crate's line without one takes the rest.
+daemon-agents   = { crate = "services/daemon", folder = "agents" }    # agents, their files and MCP
+daemon-accounts = { crate = "services/daemon", folder = "accounts" }  # accounts and sign-in
+daemon-requests = { crate = "services/daemon", folder = "requests" }  # requests and catch-up
+daemon-spaces   = { crate = "services/daemon" }                       # spaces, members and all others
+cli             = { crate = "apps/cli" }
+server          = { crate = "libs/rust/server" }
+renderer        = { crate = "libs/rust/renderer" }
+core            = { crate = ["libs/rust/core", "libs/rust/live", "libs/rust/notifications"] }  # core and its change feeds
+libs            = { crate = "rest" }                                  # every crate no line names

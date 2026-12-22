@@ -42,28 +42,10 @@ jobs:
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
-      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        id: moon
-        continue-on-error: true
-        uses: moonrepo/setup-toolchain@v0.6.5
-        with:
-          moon-version: 2.6.5
-      - name: Retry Setup Moon
-        if: steps.moon.outcome == 'failure'
-        uses: moonrepo/setup-toolchain@v0.6.5
-        with:
-          moon-version: 2.6.5
-      - name: Install Rust Toolchain
-        run: bash ci/rust-toolchain.sh
-      - name: Restore Cargo Cache
-        uses: Swatinem/rust-cache@v2.9.3
-        with:
-          shared-key: ci-linux-tests-lib-v6
-          cache-directories: |
-            ~/.cache/lorebay/entity-tools-postgres
-            ~/.cache/lorebay/entity-tools-postgres-build
-          save-if: "false"
+        uses: $/.github/actions/setup-moon
+      - name: Setup Rust
+        uses: $/.github/actions/setup-rust
       # packages.microsoft.com intermittently answers 403, which fails apt-get update; nothing here installs from it.
       - name: Drop Microsoft Source
         shell: bash
@@ -100,18 +82,8 @@ jobs:
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
-      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        id: moon
-        continue-on-error: true
-        uses: moonrepo/setup-toolchain@v0.6.5
-        with:
-          moon-version: 2.6.5
-      - name: Retry Setup Moon
-        if: steps.moon.outcome == 'failure'
-        uses: moonrepo/setup-toolchain@v0.6.5
-        with:
-          moon-version: 2.6.5
+        uses: $/.github/actions/setup-moon
       # packages.microsoft.com intermittently answers 403, which fails apt-get update; nothing here installs from it.
       - name: Drop Microsoft Source
         shell: bash

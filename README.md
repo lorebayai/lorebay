@@ -48,24 +48,23 @@ To change Lorebay, set up the tools as
 Every pull request must pass these jobs, then pass them again in the merge queue:
 
 - `format` runs `:format` and `typecheck` runs `:typecheck`.
-- `unit` runs one Cargo command for all Rust unit tests when Moon finds an affected Rust test task. The CLI has integration coverage and no unit tests.
-- `build` runs web `:build` tasks and the action lockfile check.
-- `lint` passes when `lint-crates` and `lint-root` pass. On Rust changes,
-  `lint-crates` runs Clippy across the workspace with all targets and the
-  server's entity-generation feature. It also runs affected project linters,
-  including typed ESLint, and checks crate layers, request cards and entities.
-  `lint-root` checks formatting, Markdown links, ESLint outside projects with
-  their own lint config, and the lockfile ban on npm key-management SDKs.
-- `integration` runs the SQLite scenario suites in four shards. The `daemon` shard runs `services/daemon`, `cli` runs `apps/cli`, `server` runs `libs/rust/renderer` and `libs/rust/server`, and `rest` runs the remaining crates.
-  `integration-postgres` runs `server` and `rest` on Postgres 18 on both events and adds `daemon` in the merge queue.
-  The batched shards (`daemon`, `cli` and `rest`) use `root:integration-batch` or `root:integration-postgres-batch` to group affected projects into as few Cargo runs as their features allow.
-  The `server` shard runs its affected projects' own tasks. Each job requires all its scheduled shards to pass.
-- `deny`: `moon run services/daemon:deny apps/cli:deny` with `CI` empty; checks
-  dependency advisories, bans, licenses and sources for both executables, and
-  runs `bash ci/check-ring-ban.sh` to reject `ring` anywhere in the workspace
-  dependency graph across all targets and dependency kinds.
+- `unit` runs workspace Rust unit tests outside the CLI when a Rust test task is affected.
+- `build` runs web `:build` tasks (`language!=rust`) and the action lockfile check.
+- `lint` passes when `lint-crates`, `lint-root` and `entities` pass: `lint-crates`
+  runs workspace Clippy on Rust changes plus `crate-layers` and `request-card`;
+  `lint-root` runs `root:lint` (formatting, Markdown links, root ESLint, npm
+  key-management SDK ban) and affected non-Rust `:lint`, `:check` and `:plugin`
+  tasks; `entities` runs affected `root:entities-check-*` tasks on Postgres 18.
+- `integration` runs the SQLite parts in [`.moon/ci-jobs.toml`](.moon/ci-jobs.toml)
+  with `root:integration-batch` (`cli` also runs `cargo test --package lorebay-cli --bins --locked`).
+  `integration-postgres` runs `server`, `core` and `libs` on Postgres 18 with
+  `root:integration-postgres-batch` and adds the four daemon parts in the merge queue.
+- `deny` runs `moon run services/daemon:deny apps/cli:deny` with `CI` empty and
+  `bash ci/check-ring-ban.sh` to reject `ring` across the workspace graph.
+- `ci` runs `python3 -B ci/check-ci.py` to require every job to pass, reject
+  cancelled runs, and check `needs`, matrices and `.moon/ci-jobs.toml`.
 
-Run a job's checks locally with the command its step runs, such as `moon run root:integration-batch -- rest`
+Run a job's checks locally with the command its step runs, such as `moon run root:integration-batch -- libs`
 or `cargo test --workspace --exclude lorebay-cli --lib --bins --locked --features lorebay-server/entity-generation`.
 
 ## Repository layout

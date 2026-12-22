@@ -1,0 +1,3 @@
+# GitHub's `$/` action archive rejects links that leave tracked files, such as into `node_modules`.
+/.agents/skills/ui-sdk export-ignore
+/.claude/skills/ui-sdk export-ignore

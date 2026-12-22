@@ -13,7 +13,6 @@ Run these commands from the repository root.
 moon run libs/rust/renderer:format libs/rust/renderer:lint libs/rust/renderer:build
 moon run libs/rust/renderer:test
 moon run libs/rust/renderer:integration
-moon run libs/rust/renderer:integration-postgres
 docker build --file libs/rust/renderer/Dockerfile --tag lorebay-renderer:latest .
 cargo run --locked --package lorebay-renderer --features sidecar -- serve
 ```
@@ -48,7 +47,7 @@ formula, such as `=NOW()`.
 Every converter program but PDFium, a pinned release, comes from Debian trixie
 packages at each image build; html5ever is built into `lorebay-renderer`.
 
-The integration tasks need Docker and build the `lorebay-renderer:test` and
+The integration task needs Docker and builds the `lorebay-renderer:test` and
 `lorebay-renderer-probe:test` images.
 
 ## Configuration
