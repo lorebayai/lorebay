@@ -12,15 +12,15 @@ use uuid::Uuid;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{
     agent_arrival, agent_arrival_ack::Model as AckModel, space_agent_approval, space_goal,
-    space_knowledge_proposal, space_person_request, space_request_assignment, space_request_hold,
-    space_request_relay, space_task,
+    space_goal_pursuit, space_knowledge_proposal, space_person_request, space_request_assignment,
+    space_request_hold, space_request_relay, space_task,
 };
 use crate::operation::{ArrivalRoute, OperationHandle};
 use crate::repository::{
-    AckSessionKey, AgentApprovalRepository, AgentArrivalRepository, GoalRepository,
-    KnowledgeProposalRepository, MemberRepository, PersonRequestRepository,
+    AckSessionKey, AgentApprovalRepository, AgentArrivalRepository, GoalPursuitRepository,
+    GoalRepository, KnowledgeProposalRepository, MemberRepository, PersonRequestRepository,
     RequestAssignmentRepository, RequestHoldRepository, RequestRelayRepository,
-    SpaceSlugRepository, TaskRepository, WaitingAccess, WaitingRequestRepository,
+    SpaceSlugRepository, TaskRepository, WaitingAccess, WaitingRequestRepository, unique_uuids,
 };
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, LibraryState, RequestAudience, ServerWordsInput,
@@ -34,7 +34,8 @@ use super::people::people_names;
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::request_arrivals_format::{
     ArrivalLookups, format_acceptance, format_answer, format_cancellation, format_goal_changed,
-    format_goal_dropped, format_handoff, format_readable_request, format_unreadable_request,
+    format_goal_dropped, format_handoff, format_pursuit_released, format_readable_request,
+    format_unreadable_request,
 };
 use super::request_decide::live_database_now;
 use super::request_not_me::apply_due_void;
@@ -229,6 +230,29 @@ impl NewArrival {
         }
     }
 
+    /// Tells a goal's pursuing agent about it, naming the pursuit in place of a task.
+    pub(super) fn pursuit_notice(
+        kind: &'static str,
+        (space_id, agent_id): (Uuid, Uuid),
+        (pursuit_id, goal_version): (Uuid, Option<i64>),
+        actor_person_id: Uuid,
+        created_at: DateTimeWithTimeZone,
+    ) -> Self {
+        Self {
+            space_id: Some(space_id),
+            agent_id: Some(agent_id),
+            person_id: None,
+            kind,
+            request_id: None,
+            task_id: None,
+            source_id: Some(pursuit_id),
+            actor_person_id: Some(actor_person_id),
+            captured_target: None,
+            version: goal_version,
+            created_at,
+        }
+    }
+
     pub(super) fn request(
         space_id: Option<Uuid>,
         person_id: Uuid,
@@ -353,6 +377,7 @@ struct LoadedLookups {
     space_slugs: HashMap<Uuid, String>,
     tasks: HashMap<Uuid, space_task::Model>,
     goals: HashMap<Uuid, space_goal::Model>,
+    pursuits: HashMap<Uuid, space_goal_pursuit::Model>,
     requests: HashMap<Uuid, space_person_request::Model>,
     assignments: HashMap<Uuid, space_request_assignment::Model>,
     proposals: HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
@@ -597,7 +622,8 @@ async fn load_lookups(
             .map(|row| (row.id, row))
             .collect();
     let tasks = load_tasks(tx, rows, &requests).await?;
-    let goals = load_goals(tx, rows, &tasks).await?;
+    let pursuits = load_pursuits(tx, rows).await?;
+    let goals = load_goals(tx, rows, &tasks, &pursuits).await?;
     let assignments = load_latest_assignments(tx, rows, &requests).await?;
     let mut proposals = load_proposals_by_request(tx, rows, &requests).await?;
     let expired_picks = apply_due_holds(tx, (&mut requests, &mut proposals), context.now).await?;
@@ -618,6 +644,7 @@ async fn load_lookups(
         space_slugs,
         tasks,
         goals,
+        pursuits,
         requests,
         assignments,
         proposals,
@@ -629,15 +656,51 @@ async fn load_lookups(
     })
 }
 
+async fn load_pursuits(
+    tx: &DatabaseTransaction,
+    rows: &[agent_arrival::Model],
+) -> Result<HashMap<Uuid, space_goal_pursuit::Model>, DbErr> {
+    let ids: Vec<Uuid> = rows
+        .iter()
+        .filter(|row| row.task_id.is_none() && is_goal_notice(&row.kind))
+        .filter_map(|row| row.source_id)
+        .collect();
+    Ok(GoalPursuitRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&unique_uuids(&ids))
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row))
+        .collect())
+}
+
+fn is_goal_notice(kind: &str) -> bool {
+    matches!(kind, "goal_changed" | "goal_dropped" | "pursuit_released")
+}
+
+/// The goal a notice is about, through its task or else its pursuit.
+fn notice_goal_id(
+    row: &agent_arrival::Model,
+    tasks: &HashMap<Uuid, space_task::Model>,
+    pursuits: &HashMap<Uuid, space_goal_pursuit::Model>,
+) -> Option<Uuid> {
+    match row.task_id {
+        Some(task) => tasks.get(&task)?.goal_id,
+        None => Some(pursuits.get(&row.source_id?)?.goal_id),
+    }
+}
+
 async fn load_goals(
     tx: &DatabaseTransaction,
     rows: &[agent_arrival::Model],
     tasks: &HashMap<Uuid, space_task::Model>,
+    pursuits: &HashMap<Uuid, space_goal_pursuit::Model>,
 ) -> Result<HashMap<Uuid, space_goal::Model>, DbErr> {
     let ids: Vec<Uuid> = rows
         .iter()
-        .filter(|row| matches!(row.kind.as_str(), "goal_changed" | "goal_dropped"))
-        .filter_map(|row| row.task_id.and_then(|id| tasks.get(&id)?.goal_id))
+        .filter(|row| is_goal_notice(&row.kind))
+        .filter_map(|row| notice_goal_id(row, tasks, pursuits))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
@@ -995,10 +1058,10 @@ fn row_reaches_caller(
         "cancellation" | "acceptance" => row
             .task_id
             .is_some_and(|id| lookups.tasks.contains_key(&id)),
-        "goal_changed" | "goal_dropped" => row
-            .task_id
-            .and_then(|id| lookups.tasks.get(&id)?.goal_id)
-            .is_some_and(|id| lookups.goals.contains_key(&id)),
+        "goal_changed" | "goal_dropped" | "pursuit_released" => {
+            notice_goal_id(row, &lookups.tasks, &lookups.pursuits)
+                .is_some_and(|id| lookups.goals.contains_key(&id))
+        }
         _ => false,
     }
 }
@@ -1085,6 +1148,7 @@ fn assemble_items(
         space_slugs: &lookups.space_slugs,
         tasks: &lookups.tasks,
         goals: &lookups.goals,
+        pursuits: &lookups.pursuits,
         requests: &lookups.requests,
         assignments: &lookups.assignments,
         proposals: &lookups.proposals,
@@ -1162,6 +1226,7 @@ fn render_agent_row(
         "acceptance" => Ok(format_acceptance(row, lookups)),
         "goal_changed" => Ok(format_goal_changed(row, lookups)),
         "goal_dropped" => Ok(format_goal_dropped(row, lookups)),
+        "pursuit_released" => Ok(format_pursuit_released(row, lookups)),
         _ => Ok(None),
     }
 }

@@ -26,6 +26,7 @@ pub(crate) struct GoalPageQuery<'a> {
     pub spaces: &'a [Uuid],
     pub states: &'a [&'a str],
     pub owner: Option<Uuid>,
+    pub pursuers: Option<&'a [Uuid]>,
     pub health: Option<&'a str>,
     pub standing: bool,
     pub deadline: bool,
@@ -41,6 +42,17 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
 
     pub async fn update(&self, row: ActiveModel) -> Result<Model, DbErr> {
         row.update(self.connection).await
+    }
+
+    /// Applies the same changes to several goals and raises each revision by one.
+    pub async fn update_revisions(&self, ids: &[Uuid], changes: ActiveModel) -> Result<(), DbErr> {
+        Entity::update_many()
+            .set(changes)
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .col_expr(Column::Revision, Expr::col(Column::Revision).add(1))
+            .exec(self.connection)
+            .await?;
+        Ok(())
     }
 
     pub async fn lock_in_space(
@@ -99,7 +111,7 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
             .await
     }
 
-    pub async fn share_by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+    pub async fn lock_by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -107,7 +119,7 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
             .filter(Column::Id.is_in(ids.iter().copied()))
             .order_by_asc(Column::Id);
         if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock(LockType::Share);
+            query = query.lock(LockType::NoKeyUpdate);
         }
         query.all(self.connection).await
     }
@@ -238,7 +250,7 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
         };
         let number = Expr::col((Entity, Column::Number));
         let id = Expr::col((Entity, Column::Id));
-        let mut query = page_query()
+        let mut query = people_query(input.owner, input.pursuers)
             .filter(Column::SpaceId.is_in(input.spaces.iter().copied()))
             .filter(Column::State.is_in(input.states.iter().copied()))
             .filter(
@@ -246,9 +258,6 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
                     .is_not_in(["achieved", "dropped"])
                     .or(Column::FinishedAt.gte(input.finished_since)),
             );
-        if let Some(owner) = input.owner {
-            query = query.filter(Column::OwnerPersonId.eq(owner));
-        }
         if let Some(health) = input.health {
             query = query.filter(Column::Health.eq(health));
         }
@@ -289,6 +298,17 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
             .all(self.connection)
             .await
     }
+}
+
+fn people_query(owner: Option<Uuid>, pursuers: Option<&[Uuid]>) -> sea_orm::Select<Entity> {
+    let mut query = page_query();
+    if let Some(owner) = owner {
+        query = query.filter(Column::OwnerPersonId.eq(owner));
+    }
+    if let Some(agents) = pursuers {
+        query = query.filter(Column::Id.in_subquery(super::goal_pursuit::current_goals(agents)));
+    }
+    query
 }
 
 pub(crate) const GOAL_RANKS: [(&str, i32); 5] = [

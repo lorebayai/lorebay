@@ -1,3 +1,4 @@
+use lorebay_core::TASK_REASON_MAX_CHARACTERS;
 use rmcp::model::Tool;
 use serde_json::json;
 
@@ -27,5 +28,25 @@ pub(super) fn get_goal() -> (ToolName, Tool) {
         json!({"goal_id":{"type":"string"}, "v":{"type":"integer","minimum":1}}),
         &["goal_id"],
         true,
+    )
+}
+
+pub(super) fn pursue_goal() -> (ToolName, Tool) {
+    tool(
+        ToolName::PursueGoal,
+        "Start working on an active goal by goal_id; one agent pursues a goal at a time. Asking again while you pursue it changes nothing. While another agent pursues it the call is refused with goal.pursued, naming that agent and the person it works for. Returns outcome done and the goal with its pursuer.",
+        json!({"goal_id":{"type":"string"}}),
+        &["goal_id"],
+        false,
+    )
+}
+
+pub(super) fn release_goal() -> (ToolName, Tool) {
+    tool(
+        ToolName::ReleaseGoal,
+        "Stop working on a goal you pursue, by goal_id, with a one-line reason saying why. Refused with goal.not_pursuer when you don't pursue it. Returns outcome done and the goal with released.",
+        json!({"goal_id":{"type":"string"}, "reason":{"type":"string", "minLength":1, "maxLength":TASK_REASON_MAX_CHARACTERS}}),
+        &["goal_id", "reason"],
+        false,
     )
 }

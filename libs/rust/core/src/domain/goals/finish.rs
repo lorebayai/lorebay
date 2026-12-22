@@ -1,9 +1,12 @@
+use std::collections::BTreeMap;
+
 use sea_orm::{IntoActiveModel, Set};
 use serde_json::json;
 
 use super::change::{draft, goal_key, lock_owned_goal, next_version, require_state};
 use super::health;
 use super::input::invalid;
+use super::pursuit::{end_pursuits, pursuer_name, queue_pursuer_notice};
 use super::read::render;
 use super::words::{goal_dropped_reason, queue_goal_task_notices};
 use super::{GoalDrop, GoalError, GoalWrite};
@@ -14,7 +17,7 @@ use crate::domain::stored::require_stored_id;
 use crate::domain::task_input::{TASK_REASON_MAX_CHARACTERS, validate_one_line};
 use crate::domain::task_leases::task_event;
 use crate::domain::task_state::{TaskState, change_state};
-use crate::entity::{space_goal, space_task};
+use crate::entity::{space_goal, space_goal_pursuit, space_task};
 use crate::operation::object_refs;
 use crate::repository::{GoalRepository, TaskRepository};
 use crate::{Caller, TASK_CANCELED, TextSanitizer, Write, WriteOperation};
@@ -33,6 +36,7 @@ pub async fn drop_goal(
     TextSanitizer::new().clean(&mut input.reason, "reason");
     validate_one_line(&input.reason, TASK_REASON_MAX_CHARACTERS)
         .map_err(|_| invalid("reason", "Give a one-line reason."))?;
+    let pursuer = pursuer_name(write, caller, row.id).await?;
     if !input.confirm {
         let open = TaskRepository::builder()
             .connection(write.transaction())
@@ -41,7 +45,7 @@ pub async fn drop_goal(
             .await?;
         return Err(GoalError::DropPreview {
             goal: goal_key(&row),
-            preview: drop_preview_lines(&open),
+            preview: drop_preview_lines(&row, pursuer.as_ref(), &open),
         });
     }
     let open = TaskRepository::builder()
@@ -57,7 +61,14 @@ pub async fn drop_goal(
         vec![object_refs("goal", row.id, Some(row.space_id))],
         [].into(),
     );
-    cancel_and_notify_open_tasks(write, caller, &updated, open, now.timestamp_millis()).await?;
+    let reason = dropped_reason(write, caller, &row).await?;
+    if let Some((_, pursuit)) = &pursuer {
+        let groups = BTreeMap::from([(reason.as_str(), vec![pursuit])]);
+        end_pursuits(write, &caller.tenant_id, &groups, now).await?;
+        queue_pursuer_notice(write, caller, "goal_dropped", (pursuit, None), now)?;
+    }
+    let cancel = (open, reason);
+    cancel_and_notify_open_tasks(write, caller, &updated, cancel, now.timestamp_millis()).await?;
     render(
         (write.transaction(), write.state(), caller),
         updated,
@@ -67,7 +78,11 @@ pub async fn drop_goal(
     .await
 }
 
-fn drop_preview_lines(open: &[space_task::Model]) -> Vec<String> {
+fn drop_preview_lines(
+    goal: &space_goal::Model,
+    pursuer: Option<&(String, space_goal_pursuit::Model)>,
+    open: &[space_task::Model],
+) -> Vec<String> {
     let mut planned = 0_usize;
     let mut held = Vec::new();
     for task in open {
@@ -78,6 +93,9 @@ fn drop_preview_lines(open: &[space_task::Model]) -> Vec<String> {
         }
     }
     let mut preview = Vec::new();
+    if let Some((agent, _)) = pursuer {
+        preview.push(format!("Takes {agent} off {}", goal_key(goal)));
+    }
     if planned == 1 {
         preview.push("Cancels 1 planned task".into());
     } else if planned > 1 {
@@ -124,27 +142,34 @@ async fn update_dropped_goal(
         .await?)
 }
 
+/// Why a drop ends the goal's planned tasks and its pursuit.
+async fn dropped_reason(
+    write: &Write<'_>,
+    caller: &Caller,
+    goal: &space_goal::Model,
+) -> Result<String, GoalError> {
+    let names = people_names(
+        write.transaction(),
+        &caller.tenant_id,
+        &[caller.person_id().to_owned()],
+    )
+    .await?;
+    let dropper = names
+        .get(caller.person_id())
+        .map_or("Someone", String::as_str);
+    Ok(goal_dropped_reason(&goal_key(goal), dropper))
+}
+
 async fn cancel_and_notify_open_tasks(
     write: &mut Write<'_>,
     caller: &Caller,
     goal: &space_goal::Model,
-    open: Vec<space_task::Model>,
+    (open, reason): (Vec<space_task::Model>, String),
     now_ms: i64,
 ) -> Result<(), GoalError> {
     let (mut planned, held): (Vec<_>, Vec<_>) =
         open.into_iter().partition(|task| task.state == "planned");
     if !planned.is_empty() {
-        let names = people_names(
-            write.transaction(),
-            &caller.tenant_id,
-            &[caller.person_id().to_owned()],
-        )
-        .await?;
-        let dropper = names
-            .get(caller.person_id())
-            .cloned()
-            .unwrap_or_else(|| "Someone".into());
-        let reason = goal_dropped_reason(&goal_key(goal), &dropper);
         for task in &mut planned {
             change_state(
                 task,
@@ -226,7 +251,8 @@ pub async fn reopen_goal(
     let mut facts = row.clone();
     facts.state = "active".into();
     facts.active_since = now.fixed_offset();
-    let derived = health::for_goal(&facts, &draft.terms, now);
+    // A dropped goal holds no pursuit, and any earlier one ended before this new start.
+    let derived = health::for_goal(&facts, &draft.terms, None, now);
     let mut active = row.clone().into_active_model();
     active.state = Set("active".into());
     active.active_since = Set(now.fixed_offset());

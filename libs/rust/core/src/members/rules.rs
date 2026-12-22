@@ -72,6 +72,7 @@ pub struct AgentRemovalPreview {
     pub tasks_canceled: u64,
     pub planned_tasks_returned: u64,
     pub requests_withdrawn: u64,
+    pub goals_released: u64,
 }
 
 /// Open requests passing to one remaining person.

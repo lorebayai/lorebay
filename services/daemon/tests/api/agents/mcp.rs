@@ -601,6 +601,8 @@ const CORE_TOOLS: &[(&str, bool)] = &[
     ("list_knowledge", true),
     ("get_goal", true),
     ("list_goals", true),
+    ("pursue_goal", false),
+    ("release_goal", false),
     ("get_knowledge", true),
     ("propose_knowledge", false),
     ("list_requests", true),

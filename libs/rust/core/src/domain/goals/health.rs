@@ -7,27 +7,27 @@ use typed_builder::TypedBuilder;
 
 use super::{GoalError, GoalHealthValue};
 use crate::domain::stored::stored_time;
-use crate::entity::{space_goal, space_goal_terms};
+use crate::entity::{space_goal, space_goal_pursuit, space_goal_terms};
 use crate::operation::object_refs;
-use crate::{GOAL_HEALTH_CHANGED, Write};
+use crate::{GOAL_HEALTH_CHANGED, Write, WriteOperation};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(super) struct HealthFacts<'a> {
     pub state: &'a str,
     pub deadline: Option<NaiveDate>,
-    pub active_since: DateTime<Utc>,
-    pub pursued: bool,
+    /// Since when nobody has pursued the goal, or none while an agent does.
+    pub unpursued_since: Option<DateTime<Utc>>,
 }
 
-#[derive(Clone, Debug, TypedBuilder)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(super) struct Derived {
     pub rules: Vec<HealthRule>,
     pub due_at: Option<DateTime<Utc>>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum HealthRule {
     NoPursuer,
@@ -67,8 +67,8 @@ pub(super) fn derive(facts: HealthFacts<'_>, today: NaiveDate, now: DateTime<Utc
                 pending.push(midnight.and_utc());
             }
         }
-        if !facts.pursued {
-            let due = facts.active_since + Duration::hours(24);
+        if let Some(since) = facts.unpursued_since {
+            let due = since + Duration::hours(24);
             if now >= due {
                 rules.push(HealthRule::NoPursuer);
             } else {
@@ -85,8 +85,16 @@ pub(super) fn derive(facts: HealthFacts<'_>, today: NaiveDate, now: DateTime<Utc
 pub(super) fn for_goal(
     row: &space_goal::Model,
     terms: &space_goal_terms::Model,
+    latest: Option<&space_goal_pursuit::Model>,
     now: DateTime<Utc>,
 ) -> Derived {
+    let active_since = row.active_since.with_timezone(&Utc);
+    let unpursued_since = match latest {
+        None => Some(active_since),
+        Some(pursuit) => pursuit
+            .ended_at
+            .map(|ended| ended.with_timezone(&Utc).max(active_since)),
+    };
     derive(
         HealthFacts {
             state: &row.state,
@@ -94,8 +102,7 @@ pub(super) fn for_goal(
                 .deadline
                 .as_deref()
                 .and_then(|date| NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()),
-            active_since: row.active_since.with_timezone(&Utc),
-            pursued: false,
+            unpursued_since,
         },
         now.date_naive(),
         now,
@@ -137,21 +144,31 @@ pub(super) fn apply(
         let operation = write
             .current_operation()
             .context("Missing goal operation")?;
-        write.record_kind_metadata(
-            operation,
-            GOAL_HEALTH_CHANGED,
-            &before.tenant_id.to_string(),
-            (
-                vec![object_refs("goal", before.id, Some(before.space_id))],
-                [
-                    ("from".into(), json!(before.health)),
-                    ("to".into(), json!(health)),
-                ]
-                .into(),
-            ),
-        );
+        record_change(write, operation, before, &derived);
     }
     Ok(changed)
+}
+
+/// Records a goal's new health under an operation.
+pub(super) fn record_change(
+    write: &mut Write<'_>,
+    operation: WriteOperation,
+    before: &space_goal::Model,
+    derived: &Derived,
+) {
+    write.record_kind_metadata(
+        operation,
+        GOAL_HEALTH_CHANGED,
+        &before.tenant_id.to_string(),
+        (
+            vec![object_refs("goal", before.id, Some(before.space_id))],
+            [
+                ("from".into(), json!(before.health)),
+                ("to".into(), json!(derived.health())),
+            ]
+            .into(),
+        ),
+    );
 }
 
 pub(super) fn now(write: &Write<'_>) -> Result<DateTime<Utc>, GoalError> {

@@ -6,7 +6,7 @@ use sea_orm::prelude::DateTimeWithTimeZone;
 use uuid::Uuid;
 
 use crate::entity::{
-    agent_arrival, space_goal, space_knowledge_proposal, space_person_request,
+    agent_arrival, space_goal, space_goal_pursuit, space_knowledge_proposal, space_person_request,
     space_request_assignment, space_request_relay, space_task,
 };
 use crate::{RequestAudience, ServerWordsInput};
@@ -26,6 +26,7 @@ pub(super) struct ArrivalLookups<'a> {
     pub space_slugs: &'a HashMap<Uuid, String>,
     pub tasks: &'a HashMap<Uuid, space_task::Model>,
     pub goals: &'a HashMap<Uuid, space_goal::Model>,
+    pub pursuits: &'a HashMap<Uuid, space_goal_pursuit::Model>,
     pub requests: &'a HashMap<Uuid, space_person_request::Model>,
     pub assignments: &'a HashMap<Uuid, space_request_assignment::Model>,
     pub proposals: &'a HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
@@ -215,55 +216,120 @@ pub(super) fn format_goal_dropped(
     format_goal_notice(row, lookups, "goal_dropped")
 }
 
+pub(super) fn format_pursuit_released(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    let pursuit = lookups.pursuits.get(&row.source_id?)?;
+    let goal = lookups.goals.get(&pursuit.goal_id)?;
+    let goal_key = format_key(KeyKind::Goal, goal.number);
+    let address = goal_web_address(lookups, goal.space_id, &goal_key);
+    let words = if lookups.audience == RequestAudience::SharedChannel {
+        format!("An agent was taken off a goal · open in Lorebay: {address}")
+    } else {
+        let actor = person_name(lookups.names, row.actor_person_id);
+        let reason = pursuit.end_reason.as_deref()?;
+        format!("{actor} took you off {goal_key}: '{reason}'")
+    };
+    Some(goal_item(
+        row,
+        lookups,
+        ("pursuit_released", None),
+        (goal_key, address, words),
+    ))
+}
+
 fn format_goal_notice(
     row: &agent_arrival::Model,
     lookups: &ArrivalLookups<'_>,
     kind: &'static str,
 ) -> Option<ArrivalItem> {
-    let task = lookups.tasks.get(&row.task_id?)?;
-    let goal = lookups.goals.get(&task.goal_id?)?;
+    let task = match row.task_id {
+        Some(id) => Some(lookups.tasks.get(&id)?),
+        None => None,
+    };
+    let goal_id = match task {
+        Some(task) => task.goal_id?,
+        None => lookups.pursuits.get(&row.source_id?)?.goal_id,
+    };
+    let goal = lookups.goals.get(&goal_id)?;
     let goal_key = format_key(KeyKind::Goal, goal.number);
-    let task_key = format_key(KeyKind::Task, task.number);
+    let task_key = task.map(|task| format_key(KeyKind::Task, task.number));
     let address = goal_web_address(lookups, goal.space_id, &goal_key);
-    let shared = lookups.audience == RequestAudience::SharedChannel;
-    let actor = person_name(lookups.names, row.actor_person_id);
-    let words = if shared {
+    let words = if lookups.audience == RequestAudience::SharedChannel {
         let what = if kind == "goal_changed" {
             "A goal changed"
         } else {
             "A goal was dropped"
         };
         format!("{what} · open in Lorebay: {address}")
-    } else if kind == "goal_changed" {
-        let version = row.version.unwrap_or(goal.terms_version);
-        format!(
-            "{goal_key} is at terms v{version} now, changed by {actor}. Read {goal_key} before you go on with {task_key}."
-        )
-    } else if goal.state == "dropped"
-        && let Some(reason) = goal
-            .drop_reason
-            .as_deref()
-            .filter(|value| !value.is_empty())
-    {
-        format!(
-            "{actor} dropped {goal_key}: '{reason}'. Finish or cancel {task_key}; nothing new is filed under {goal_key}."
-        )
     } else {
-        format!(
-            "{actor} dropped {goal_key}; it is open again. Read {goal_key} before you go on with {task_key}."
-        )
+        let actor = person_name(lookups.names, row.actor_person_id);
+        if kind == "goal_changed" {
+            let version = row.version.unwrap_or(goal.terms_version);
+            changed_words(&goal_key, task_key.as_deref(), &actor, version)
+        } else {
+            dropped_words(goal, &goal_key, task_key.as_deref(), &actor)
+        }
     };
-    Some(
-        ArrivalItem::builder()
-            .id(row.id.to_string())
-            .kind(kind)
-            .task_id(Some(encode_task_id(task.random_id)))
-            .key((!shared).then_some(goal_key))
-            .address(Some(address))
-            .words(Some(words))
-            .at(ApiTime(row.created_at.with_timezone(&Utc)))
-            .build(),
+    let task_id = task.map(|task| encode_task_id(task.random_id));
+    Some(goal_item(
+        row,
+        lookups,
+        (kind, task_id),
+        (goal_key, address, words),
+    ))
+}
+
+fn changed_words(goal_key: &str, task_key: Option<&str>, actor: &str, version: i64) -> String {
+    let with_task = task_key.map_or_else(String::new, |key| format!(" with {key}"));
+    format!(
+        "{goal_key} is at terms v{version} now, changed by {actor}. Read {goal_key} before you go on{with_task}."
     )
+}
+
+fn dropped_words(
+    goal: &space_goal::Model,
+    goal_key: &str,
+    task_key: Option<&str>,
+    actor: &str,
+) -> String {
+    let reason = goal
+        .drop_reason
+        .as_deref()
+        .filter(|value| goal.state == "dropped" && !value.is_empty());
+    match (reason, task_key) {
+        (Some(reason), Some(task)) => format!(
+            "{actor} dropped {goal_key}: '{reason}'. Finish or cancel {task}; nothing new is filed under {goal_key}."
+        ),
+        (Some(reason), None) => format!(
+            "{actor} dropped {goal_key}: '{reason}'. Stop working on it; nothing new is filed under {goal_key}."
+        ),
+        (None, Some(task)) => format!(
+            "{actor} dropped {goal_key}; it is open again. Read {goal_key} before you go on with {task}."
+        ),
+        (None, None) => format!(
+            "{actor} dropped {goal_key}; it is open again. Pursue it again before you go on."
+        ),
+    }
+}
+
+fn goal_item(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+    (kind, task_id): (&'static str, Option<String>),
+    (goal_key, address, words): (String, String, String),
+) -> ArrivalItem {
+    let shared = lookups.audience == RequestAudience::SharedChannel;
+    ArrivalItem::builder()
+        .id(row.id.to_string())
+        .kind(kind)
+        .task_id(task_id)
+        .key((!shared).then_some(goal_key))
+        .address(Some(address))
+        .words(Some(words))
+        .at(ApiTime(row.created_at.with_timezone(&Utc)))
+        .build()
 }
 
 pub(super) fn format_readable_request(

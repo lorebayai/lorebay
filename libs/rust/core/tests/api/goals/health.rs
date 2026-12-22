@@ -10,12 +10,12 @@ use crate::helpers::Gates;
 use crate::space_hold::hold_for_review;
 use crate::task_claims::StepClock;
 
-fn clock() -> Arc<StepClock> {
+pub(super) fn clock() -> Arc<StepClock> {
     Arc::new(StepClock::at(SystemTime::from(
         DateTime::parse_from_rfc3339("2026-12-01T12:00:00Z").unwrap(),
     )))
 }
-async fn tick(state: &LibraryState) {
+pub(super) async fn tick(state: &LibraryState) {
     let mut after = None;
     loop {
         after = state

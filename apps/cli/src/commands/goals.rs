@@ -42,6 +42,10 @@ pub(super) async fn run(
         GoalCommand::Gate(options) => {
             change_gates(store, options, goal_matches(matches, "gate")?).await
         }
+        GoalCommand::Release { target, reason } => {
+            let (space, goal) = goal_named(store, &target).await?;
+            release(&space, &goal, &reason).await
+        }
         GoalCommand::Reopen(target) => {
             let (space, goal) = goal_named(store, &target).await?;
             let body = Http::new()?
@@ -467,6 +471,32 @@ async fn drop_goal(
         body,
         GoalLines::builder().lines(lines).build(),
     ))
+}
+
+async fn release(space: &Space, goal: &str, reason: &str) -> Result<Outcome> {
+    let path = space.path(&[GOALS, goal, "release"])?;
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::POST,
+            &path,
+            Some(&json!({"reason": reason})),
+        )
+        .await?;
+    let mut lines = vec![record_line(&body)];
+    lines.extend(pursuit_line(&body));
+    Ok(Outcome::new(
+        body,
+        GoalLines::builder().lines(lines).build(),
+    ))
+}
+
+/// Who pursues the goal, or else why the last agent stopped.
+fn pursuit_line(body: &Value) -> Option<String> {
+    body["pursuer"]["words"]
+        .as_str()
+        .or_else(|| body["released"]["words"].as_str())
+        .map(str::to_owned)
 }
 
 fn terms_outcome(body: Value, attribution: Option<&str>) -> Outcome {
@@ -918,6 +948,7 @@ fn goal_lines(body: &Value) -> Vec<String> {
     for fired in body["health"]["fired"].as_array().into_iter().flatten() {
         lines.push(health_line(fired));
     }
+    lines.extend(pursuit_line(body));
     if !body["passed_on"].is_null() {
         lines.push(display_value(&body["passed_on"]["words"]));
     }

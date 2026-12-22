@@ -589,10 +589,10 @@ async fn assert_sponsored_preview(
     assert_eq!(
         preview["preview"].as_array().context("removal preview")?[1..],
         [
-            json!({"kind":"agent","agent_id":agent_id,"agent_name":"Field agent","tasks_canceled":1,"planned_tasks_returned":1,"requests_withdrawn":1}),
-            json!({"kind":"agent","agent_id":idle_id,"agent_name":"Idle agent","tasks_canceled":0,"planned_tasks_returned":0,"requests_withdrawn":0}),
-            json!({"kind":"agent","agent_id":hidden_agent_id,"agent_name":"Private agent","tasks_canceled":0,"planned_tasks_returned":0,"requests_withdrawn":0}),
-            json!({"kind":"private_tasks","tasks_canceled":1,"planned_tasks_returned":0,"requests_withdrawn":0,"spaces":1}),
+            json!({"kind":"agent","agent_id":agent_id,"agent_name":"Field agent","tasks_canceled":1,"planned_tasks_returned":1,"requests_withdrawn":1,"goals_released":0}),
+            json!({"kind":"agent","agent_id":idle_id,"agent_name":"Idle agent","tasks_canceled":0,"planned_tasks_returned":0,"requests_withdrawn":0,"goals_released":0}),
+            json!({"kind":"agent","agent_id":hidden_agent_id,"agent_name":"Private agent","tasks_canceled":0,"planned_tasks_returned":0,"requests_withdrawn":0,"goals_released":0}),
+            json!({"kind":"private_tasks","tasks_canceled":1,"planned_tasks_returned":0,"requests_withdrawn":0,"goals_released":0,"spaces":1}),
         ]
     );
     Ok(())

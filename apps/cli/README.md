@@ -7,7 +7,6 @@ with Cargo at the server's release tag:
 ```bash
 cargo install --locked --git https://github.com/lorebayai/lorebay --tag v0.1.4 lorebay-cli
 ```
-
 From the repo root (installed `lorebay` replaces `cargo run -p lorebay-cli --`):
 ```bash
 moon run apps/cli:format apps/cli:lint apps/cli:build apps/cli:integration
@@ -21,6 +20,7 @@ cargo run -p lorebay-cli -- agent ok Alpha --space acme/team --no-wait
 cargo run -p lorebay-cli -- goal set --outcome "Launch the partner program" --check "10 partners live" --due 2026-12-05 --space acme/team
 cargo run -p lorebay-cli -- goal list --space acme/team
 cargo run -p lorebay-cli -- goal drop G-1 --reason "Partner pulled out" --space acme/team --yes
+cargo run -p lorebay-cli -- goal release G-1 --reason "Wrong goal" --space acme/team
 cargo run -p lorebay-cli -- space list --visibility open --json
 cargo run -p lorebay-cli -- space create Team --visibility private
 cargo run -p lorebay-cli -- space change acme/team --visibility open --joining-role viewer

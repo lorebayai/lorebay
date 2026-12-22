@@ -364,6 +364,7 @@ async fn merge_sponsored_agents(
                 tasks_canceled: 0,
                 planned_tasks_returned: 0,
                 requests_withdrawn: 0,
+                goals_released: 0,
             });
         entry.agent_name = agent.name;
     }

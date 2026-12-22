@@ -7,8 +7,10 @@ use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
 use super::input::invalid;
+use super::pursuit::{current_pursuers, latest_pursuit};
 use super::words::{self, enum_value};
 use super::*;
+use crate::domain::agent_names::agent_names;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use crate::domain::request_decide::live_database_now;
@@ -20,9 +22,9 @@ use crate::domain::stored::require_stored_id;
 use crate::domain::task_list;
 use crate::entity::{space_goal, space_goal_terms};
 use crate::repository::{
-    GoalCheckRepository, GoalPageQuery, GoalRepository, GoalTermCheckRepository,
-    GoalTermsRepository, MemberRepository, PersonRequestRepository, SpaceSlugRepository,
-    TaskRepository, TaskSnapshot, goal_rank,
+    GoalCheckRepository, GoalPageQuery, GoalPursuitRepository, GoalRepository,
+    GoalTermCheckRepository, GoalTermsRepository, MemberRepository, PersonRequestRepository,
+    SpaceSlugRepository, TaskRepository, TaskSnapshot, goal_rank,
 };
 use crate::{
     CallTarget, Caller, LibraryState, LinkKind, OperationAccess, OperationHandle, PageOptions,
@@ -134,14 +136,7 @@ pub async fn list_namespace_goals(
             } else {
                 check_active_person(handle, caller).await?;
             }
-            let candidates = GoalRepository::builder()
-                .connection(handle.transaction())
-                .build()
-                .namespace_spaces(
-                    require_stored_id(&caller.tenant_id)?,
-                    require_stored_id(caller.person_id())?,
-                )
-                .await?;
+            let candidates = own_goal_spaces(handle.transaction(), caller).await?;
             let mut spaces = Vec::new();
             // Host policy accepts one space target at a time; exclude denied spaces before paging.
             for id in candidates {
@@ -167,6 +162,30 @@ pub async fn list_namespace_goals(
             .await
         })
         .await
+}
+
+async fn own_goal_spaces(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+) -> Result<Vec<Uuid>, GoalError> {
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let person = require_stored_id(caller.person_id())?;
+    Ok(match caller.agent_id() {
+        Some(agent) => {
+            GoalPursuitRepository::builder()
+                .connection(tx)
+                .build()
+                .namespace_spaces(tenant, person, agent)
+                .await?
+        }
+        None => {
+            GoalRepository::builder()
+                .connection(tx)
+                .build()
+                .namespace_spaces(tenant, person)
+                .await?
+        }
+    })
 }
 
 async fn read_record(
@@ -291,7 +310,9 @@ pub(super) async fn render(
     )
     .await?;
     let title = terms.title.clone();
-    let health = render_health((tx, state), &row, &terms).await?;
+    let pursuit = latest_pursuit((tx, state), &caller.tenant_id, row.id).await?;
+    let pursuer = pursuit.as_ref().and_then(|latest| latest.pursuer(&row));
+    let health = render_health((tx, state), &row, &terms, pursuer.is_some()).await?;
     let checks = words::checks(&identities, &checks, &names)?;
     let terms = words::terms(&terms, checks, &names)?;
     Ok(Goal {
@@ -310,7 +331,8 @@ pub(super) async fn render(
         spend: words::spend(terms.budget.clone()),
         terms,
         health,
-        pursuer: None,
+        pursuer,
+        released: pursuit.as_ref().and_then(|latest| latest.released(&row)),
         next_update_due: None,
         waiting: Vec::new(),
         changes_waiting: None,
@@ -329,7 +351,8 @@ async fn no_agent(
     space: &AuthorizedSpace,
     goal: &Goal,
 ) -> Result<Option<GoalNoAgent>, GoalError> {
-    if space.role == SpaceRole::Viewer || goal.state != GoalState::Active {
+    if space.role == SpaceRole::Viewer || goal.state != GoalState::Active || goal.pursuer.is_some()
+    {
         return Ok(None);
     }
     let agents = MemberRepository::builder()
@@ -413,13 +436,8 @@ async fn list_in_spaces(
     let binding = cursor_binding(format!("goals:{target}:{query:?}"), 1, caller);
     let after = position(&binding, page.cursor.as_deref())?;
     let own = namespace || query.view.as_deref() == Some("mine");
-    let owner = owner_filter(tx, caller, query.owner.as_deref()).await?;
-    let empty_filter = query.view.as_deref() == Some("waiting")
-        || query.pursuer.is_some()
-        || (own && caller.is_agent())
-        || (own
-            && owner
-                .is_some_and(|id| id != Uuid::parse_str(caller.person_id()).unwrap_or_default()));
+    let filter = people_filter(tx, caller, spaces, (&query, own)).await?;
+    let empty_filter = query.view.as_deref() == Some("waiting") || filter.excludes_all;
     let empty = Vec::new();
     let states = states(&query);
     let mut rows = GoalRepository::builder()
@@ -428,11 +446,8 @@ async fn list_in_spaces(
         .page(GoalPageQuery {
             spaces: if empty_filter { &empty } else { spaces },
             states: &states,
-            owner: if own {
-                Some(require_stored_id(caller.person_id())?)
-            } else {
-                owner
-            },
+            owner: filter.owner,
+            pursuers: filter.pursuers.as_deref(),
             health: query.health.as_deref(),
             standing: query.view.as_deref() == Some("repeating"),
             deadline: query.order.as_deref() == Some("deadline"),
@@ -457,6 +472,60 @@ async fn list_in_spaces(
         next_cursor,
         can_set,
     })
+}
+
+/// An agent's own goals are those it pursues; a person's are those they own.
+async fn people_filter(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    spaces: &[Uuid],
+    (query, own): (&GoalQuery, bool),
+) -> Result<PeopleFilter, GoalError> {
+    let owner = owner_filter(tx, caller, query.owner.as_deref()).await?;
+    let pursuers = pursuer_filter(tx, spaces, query.pursuer.as_deref()).await?;
+    if !own {
+        return Ok(PeopleFilter {
+            owner,
+            pursuers,
+            excludes_all: false,
+        });
+    }
+    if let Some(agent) = caller.agent_id() {
+        let named = pursuers.is_none_or(|ids| ids.contains(&agent));
+        return Ok(PeopleFilter {
+            owner,
+            pursuers: Some(vec![agent]),
+            excludes_all: !named,
+        });
+    }
+    let person = require_stored_id(caller.person_id())?;
+    Ok(PeopleFilter {
+        owner: Some(person),
+        pursuers,
+        excludes_all: owner.is_some_and(|id| id != person),
+    })
+}
+
+/// The agents a `pursuer` query names: an agent's ID, or a name agents hold in the listed spaces.
+async fn pursuer_filter(
+    tx: &DatabaseTransaction,
+    spaces: &[Uuid],
+    pursuer: Option<&str>,
+) -> Result<Option<Vec<Uuid>>, GoalError> {
+    let Some(pursuer) = pursuer else {
+        return Ok(None);
+    };
+    if let Ok(id) = Uuid::parse_str(pursuer) {
+        return Ok(Some(vec![id]));
+    }
+    let agents = agent_names(tx, spaces).await?;
+    Ok(Some(
+        agents
+            .into_iter()
+            .filter(|(_, name)| name == pursuer)
+            .map(|(id, _)| id)
+            .collect(),
+    ))
 }
 
 async fn owner_filter(
@@ -532,11 +601,13 @@ async fn summaries(
         .map(|row| (row.space_id, row.slug))
         .collect();
     let terms: HashMap<_, _> = terms.into_iter().map(|row| (row.goal_id, row)).collect();
+    let mut pursuers = current_pursuers((tx, state), &caller.tenant_id, &rows).await?;
     rows.into_iter()
         .map(|row| {
             let terms = terms
                 .get(&row.id)
                 .ok_or_else(|| anyhow::anyhow!("Missing current goal terms"))?;
+            let pursuer = pursuers.remove(&row.id);
             Ok(GoalSummary {
                 id: row.id,
                 key: format_key(KeyKind::Goal, row.number),
@@ -553,7 +624,7 @@ async fn summaries(
                 health: words::health(
                     &row,
                     terms.deadline.as_deref(),
-                    state.read_time().date_naive(),
+                    (state.read_time().date_naive(), pursuer.is_some()),
                 )?,
                 checks_passed: format!(
                     "Checks 0 of {}",
@@ -563,7 +634,7 @@ async fn summaries(
                         .count()
                 ),
                 spend: words::spend(words::budget(terms, &names)?),
-                pursuer: None,
+                pursuer,
                 update_age: None,
                 confirmation: None,
                 finished: words::finished(&row, &names)?,
@@ -571,6 +642,12 @@ async fn summaries(
             })
         })
         .collect()
+}
+
+struct PeopleFilter {
+    owner: Option<Uuid>,
+    pursuers: Option<Vec<Uuid>>,
+    excludes_all: bool,
 }
 
 enum ListScope {
@@ -619,13 +696,11 @@ async fn render_health(
     (tx, state): (&DatabaseTransaction, &LibraryState),
     row: &space_goal::Model,
     terms: &space_goal_terms::Model,
+    pursued: bool,
 ) -> Result<GoalHealth, GoalError> {
+    let today = (state.read_time().date_naive(), pursued);
     if terms.version == row.terms_version {
-        return words::health(
-            row,
-            terms.deadline.as_deref(),
-            state.read_time().date_naive(),
-        );
+        return words::health(row, terms.deadline.as_deref(), today);
     }
     let current = GoalTermsRepository::builder()
         .connection(tx)
@@ -633,11 +708,7 @@ async fn render_health(
         .at_version(row.id, row.terms_version)
         .await?
         .ok_or(GoalError::NotFound)?;
-    words::health(
-        row,
-        current.deadline.as_deref(),
-        state.read_time().date_naive(),
-    )
+    words::health(row, current.deadline.as_deref(), today)
 }
 
 fn summary_space(

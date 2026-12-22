@@ -873,6 +873,22 @@ pub(super) enum SpaceGoal {
 }
 
 #[derive(DeriveIden, Clone, Copy)]
+pub(super) enum SpaceGoalPursuit {
+    AgentId,
+    CreatedAt,
+    EndReason,
+    EndedAt,
+    GoalId,
+    Id,
+    SpaceId,
+    SponsorPersonId,
+    StartedAt,
+    Table,
+    TenantId,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
 pub(super) enum SpaceGoalTerms {
     BudgetAmount,
     BudgetUnit,

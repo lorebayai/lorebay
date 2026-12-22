@@ -41,6 +41,14 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             "/namespaces/{namespace}/spaces/{space}/goals/{goal}/reopen",
             post(writes::reopen::<S>),
         )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/goals/{goal}/pursue",
+            post(writes::pursue::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/goals/{goal}/release",
+            post(writes::release::<S>),
+        )
         .route("/namespaces/{namespace}/goals", get(list_namespace::<S>))
         .route(
             "/namespaces/{namespace}/spaces/{space}/goals/{goal}",

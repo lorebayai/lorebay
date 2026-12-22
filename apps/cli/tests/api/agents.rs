@@ -91,6 +91,7 @@ async fn agent_disconnect_keeps_agent_and_connection_history() {
     let human = server.run(&["agent", "disconnect", &id, "--yes"]).await;
     assert_success(&human);
     let text = String::from_utf8_lossy(&human.stdout);
+    assert!(text.contains("Goals released: 0"));
     assert!(text.contains("Tasks canceled: 1"));
     assert!(text.contains(task["key"].as_str().unwrap()));
     assert!(text.contains("(space "));

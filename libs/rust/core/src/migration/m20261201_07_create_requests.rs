@@ -1221,6 +1221,7 @@ fn arrival_checks(table: &mut TableCreateStatement) {
                 "acceptance",
                 "goal_changed",
                 "goal_dropped",
+                "pursuit_released",
             ]),
         ))
         .check((

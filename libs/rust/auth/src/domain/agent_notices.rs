@@ -171,6 +171,7 @@ pub(super) async fn agent_disconnected(
         for (key, tasks) in [
             ("canceled_tasks", &effects.canceled_task_keys),
             ("returned_tasks", &effects.returned_task_keys),
+            ("released_goals", &effects.released_goal_keys),
         ] {
             if !tasks.is_empty() {
                 event.metadata.insert(

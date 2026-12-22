@@ -232,6 +232,8 @@ macro_rules! isolation_sweep {
             ChangeGoal => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}"),
             ChangeGoalGates => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/gates"),
             DropGoal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/drop"),
+            PursueGoal => $crate::IsolationWriteDriver::Tool("pursue_goal"),
+            ReleaseGoal => $crate::IsolationWriteDriver::Tool("release_goal"),
             ReopenGoal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/reopen"),
             ChangeGoalHealth => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             AddRenditions => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),

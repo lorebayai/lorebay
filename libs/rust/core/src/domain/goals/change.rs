@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use super::health;
 use super::input::{clean, deciding_person, invalid, validate_check, validate_terms};
+use super::pursuit::{latest_row, queue_pursuer_notice};
 use super::read::render;
 use super::write::{enum_text, quoted};
 use super::{
@@ -198,7 +199,12 @@ pub(super) async fn require_state(
         return Ok(());
     }
     let key = goal_key(row);
+    let pursue = write.current_operation() == Some(WriteOperation::PursueGoal);
     let detail = match row.state.as_str() {
+        "achieved" | "dropped" if pursue => {
+            format!("{key} is {}, so no agent can work on it.", row.state)
+        }
+        "declined" if pursue => format!("{key} was declined, so no agent can work on it."),
         "active" => format!("{key} is already active."),
         "achieved" | "dropped" => format!("{key} is {}. Reopen it to change it.", row.state),
         "declined" => format!(
@@ -628,13 +634,15 @@ async fn save_version(
     draft: Draft,
     operation: WriteOperation,
 ) -> Result<GoalWrite, GoalError> {
-    let derived = health::for_goal(&row, &draft.terms, health::now(write)?);
+    let now = health::now(write)?;
+    let latest = latest_row(write, row.id).await?;
+    let derived = health::for_goal(&row, &draft.terms, latest.as_ref(), now);
     let mut active = row.clone().into_active_model();
     active.title = Set(draft.terms.title);
     active.terms_version = Set(draft.terms.version);
     active.next_check_number = Set(draft.next_number);
     active.revision = Set(row.revision + 1);
-    active.updated_at = Set(health::now(write)?.fixed_offset());
+    active.updated_at = Set(now.fixed_offset());
     health::apply(write, &row, &mut active, derived)?;
     let updated = GoalRepository::builder()
         .connection(write.transaction())
@@ -653,6 +661,10 @@ async fn save_version(
         &open,
         Some(updated.terms_version),
     )?;
+    if let Some(pursuit) = latest.as_ref().filter(|pursuit| pursuit.ended_at.is_none()) {
+        let version = Some(updated.terms_version);
+        queue_pursuer_notice(write, caller, "goal_changed", (pursuit, version), now)?;
+    }
     write.record_metadata(
         operation,
         &caller.tenant_id,

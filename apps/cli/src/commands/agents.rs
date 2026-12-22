@@ -375,6 +375,7 @@ fn connection_lines(value: &Value) -> String {
 
 fn append_effects(description: &mut String, effects: &Value) {
     for (label, count, keys) in [
+        ("Goals released", "released_goals", "released_goal_keys"),
         ("Tasks canceled", "working_tasks", "canceled_task_keys"),
         (
             "Planned assignments returned",

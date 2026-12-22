@@ -1054,9 +1054,11 @@ pub(crate) struct AgentEffectsResponse {
     working_tasks: u64,
     planned_assignments: u64,
     requests: u64,
+    released_goals: u64,
     canceled_task_keys: Vec<AgentEffectKeyResponse>,
     returned_task_keys: Vec<AgentEffectKeyResponse>,
     withdrawn_request_keys: Vec<AgentEffectKeyResponse>,
+    released_goal_keys: Vec<AgentEffectKeyResponse>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -1098,6 +1100,7 @@ impl From<AgentDeparture> for AgentEffectsResponse {
             working_tasks: effects.working_tasks,
             planned_assignments: effects.planned_assignments,
             requests: effects.requests,
+            released_goals: effects.released_goals,
             canceled_task_keys: effects
                 .canceled_task_keys
                 .into_iter()
@@ -1110,6 +1113,11 @@ impl From<AgentDeparture> for AgentEffectsResponse {
                 .collect(),
             withdrawn_request_keys: effects
                 .withdrawn_request_keys
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+            released_goal_keys: effects
+                .released_goal_keys
                 .into_iter()
                 .map(Into::into)
                 .collect(),

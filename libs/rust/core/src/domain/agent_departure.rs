@@ -11,6 +11,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_members::AgentMembershipError;
+use super::goals::end_departed_pursuits;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::request_routing::{departing_requests, lock_held_void_entries};
@@ -19,15 +20,15 @@ use super::space_hold::HoldEpisodes;
 use super::stored::{require_stored_id, stored_id, stored_time};
 use super::task_leases::{flags, record_flag_change, task_claim, task_episodes};
 use crate::entity::{
-    member, space, space_agent_approval, space_goal, space_person, space_person_request,
-    space_request_hold, space_task,
+    member, space, space_agent_approval, space_goal, space_goal_pursuit, space_person,
+    space_person_request, space_request_hold, space_task,
 };
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::sync_request_attachments;
 use crate::repository::{
-    AgentApprovalRepository, DepartureSpaces, GoalRepository, KnowledgeProposalRepository,
-    KnowledgeRepository, MemberRepository, PersonRepository, PersonRequestRepository,
-    RequestHoldRepository, SpaceRepository, TaskRepository,
+    AgentApprovalRepository, DepartureSpaces, GoalPursuitRepository, GoalRepository,
+    KnowledgeProposalRepository, KnowledgeRepository, MemberRepository, PersonRepository,
+    PersonRequestRepository, RequestHoldRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
     AGENT_REMOVED, AgentIdentity, ArchivePreview, CallContext, CallOperation, CallTarget, Caller,
@@ -55,12 +56,15 @@ pub struct AgentDeparture {
     pub working_tasks: u64,
     pub planned_assignments: u64,
     pub requests: u64,
+    pub released_goals: u64,
     #[builder(default = Vec::new())]
     pub canceled_task_keys: Vec<AgentDepartureKey>,
     #[builder(default = Vec::new())]
     pub returned_task_keys: Vec<AgentDepartureKey>,
     #[builder(default = Vec::new())]
     pub withdrawn_request_keys: Vec<AgentDepartureKey>,
+    #[builder(default = Vec::new())]
+    pub released_goal_keys: Vec<AgentDepartureKey>,
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, TypedBuilder)]
@@ -89,6 +93,8 @@ impl AgentDeparture {
         self.canceled_task_keys.sort();
         self.returned_task_keys.sort();
         self.withdrawn_request_keys.sort();
+        self.released_goal_keys.sort();
+        self.released_goals = self.released_goal_keys.len() as u64;
         self.working_tasks = self.canceled_task_keys.len() as u64;
         self.planned_assignments = self.returned_task_keys.len() as u64;
         self.requests = self.withdrawn_request_keys.len() as u64;
@@ -146,6 +152,7 @@ pub async fn readable_agent_departure(
                 .iter()
                 .chain(&effects.returned_task_keys)
                 .chain(&effects.withdrawn_request_keys)
+                .chain(&effects.released_goal_keys)
                 .map(|item| require_stored_id(&item.space_id))
                 .collect::<Result<BTreeSet<_>, _>>()?;
             let roles = super::space_access::roles_in_spaces(
@@ -154,7 +161,7 @@ pub async fn readable_agent_departure(
                 &spaces.into_iter().collect::<Vec<_>>(),
             )
             .await?;
-            let (readable_tasks, readable_requests) = readable_work_spaces(
+            let (readable_tasks, readable_requests, readable_goals) = readable_work_spaces(
                 state,
                 handle.transaction(),
                 caller,
@@ -170,6 +177,9 @@ pub async fn readable_agent_departure(
             effects
                 .withdrawn_request_keys
                 .retain(|item| readable_requests.contains(&item.space_id));
+            effects
+                .released_goal_keys
+                .retain(|item| readable_goals.contains(&item.space_id));
             effects.work_transitions.clear();
             effects.removal_task_keys.clear();
             Ok(effects)
@@ -338,6 +348,8 @@ async fn apply_departure_with_reasons(
     let mut counts = rows.counts();
     counts.work_transitions = rows.transitions(&input.cause);
     end_tasks(write, tenant, &rows, input, space_reasons).await?;
+    let reasons = (input.reason.as_str(), space_reasons);
+    end_departed_pursuits(write, tenant, &rows.pursuits, reasons).await?;
     let requests = rows.requests.iter().map(|row| row.id).collect::<Vec<_>>();
     let actor = input
         .actor_id
@@ -1044,6 +1056,8 @@ struct DepartureRows {
     tasks: Vec<space_task::Model>,
     requests: Vec<space_person_request::Model>,
     host_joins: Vec<space_person_request::Model>,
+    pursuits: Vec<space_goal_pursuit::Model>,
+    pursued_goals: Vec<space_goal::Model>,
 }
 
 pub(super) struct SpaceDeparture {
@@ -1071,6 +1085,9 @@ impl SpaceDeparture {
             .await?;
         let (tasks, cascaded) =
             cascade_departure_tasks(transaction, tasks, &agents, |id, _| id == space).await?;
+        let scope = (DepartureSpaces::Selected(&[space]), agents.as_slice());
+        let pursuits = current_pursuits(transaction, scope, |_, _| true).await?;
+        let pursued_goals = goals_of(transaction, &pursuits).await?;
         let (requests, host_joins): (Vec<_>, Vec<_>) = PersonRequestRepository::builder()
             .connection(transaction)
             .build()
@@ -1092,6 +1109,8 @@ impl SpaceDeparture {
                 tasks,
                 requests,
                 host_joins,
+                pursuits,
+                pursued_goals,
             },
             holds,
         })
@@ -1110,7 +1129,7 @@ impl SpaceDeparture {
                     .collect::<Vec<_>>(),
             )
             .await?;
-        let goals = share_task_goals(tx, &self.rows.tasks).await?;
+        let goals = lock_departure_goals(tx, &self.rows.tasks, &self.rows.pursuits).await?;
         let goal_reasons = goal_cancel_reasons(tx, &self.rows.tasks, &goals).await?;
         for task in &self.rows.tasks {
             if task.planner_person_id.is_some()
@@ -1242,6 +1261,7 @@ impl DepartureRows {
             .map(|row| row.space_id)
             .chain(self.tasks.iter().map(|row| row.space_id))
             .chain(self.requests.iter().filter_map(|row| row.space_id))
+            .chain(self.pursuits.iter().map(|row| row.space_id))
             .collect()
     }
 
@@ -1391,6 +1411,11 @@ impl DepartureRows {
                         .map(|(space, number)| departure_key(space, KeyKind::Request, number))
                 })
                 .collect(),
+            released_goal_keys: self
+                .pursued_goals
+                .iter()
+                .map(|goal| departure_key(goal.space_id, KeyKind::Goal, goal.number))
+                .collect(),
             ..AgentDeparture::default()
         }
         .counted()
@@ -1410,7 +1435,7 @@ async fn locked_departure_rows(
         .lock_spaces(&locked.iter().copied().collect::<Vec<_>>())
         .await?;
     let after_members = departure_rows(transaction, tenant, input).await?;
-    share_task_goals(transaction, &after_members.tasks).await?;
+    lock_departure_goals(transaction, &after_members.tasks, &after_members.pursuits).await?;
     TaskRepository::builder()
         .connection(transaction)
         .build()
@@ -1595,12 +1620,16 @@ async fn departure_rows_in_spaces(
     let (requests, host_joins): (Vec<_>, Vec<_>) = all_requests
         .into_iter()
         .partition(|row| row.space_id.is_some());
+    let pursuits = current_pursuits(transaction, (spaces, agents), in_scope).await?;
+    let pursued_goals = goals_of(transaction, &pursuits).await?;
     Ok(DepartureRows {
         cascaded,
         members,
         tasks,
         requests,
         host_joins,
+        pursuits,
+        pursued_goals,
     })
 }
 
@@ -1651,21 +1680,47 @@ async fn departure_requests(
     Ok(requests)
 }
 
-async fn share_task_goals(
+async fn current_pursuits(
     transaction: &DatabaseTransaction,
-    tasks: &[space_task::Model],
+    (spaces, agents): (DepartureSpaces<'_>, &[Uuid]),
+    in_scope: impl Fn(Uuid, Uuid) -> bool,
+) -> Result<Vec<space_goal_pursuit::Model>, DbErr> {
+    let mut pursuits = GoalPursuitRepository::builder()
+        .connection(transaction)
+        .build()
+        .current_for_agents(spaces, agents)
+        .await?;
+    pursuits.retain(|row| in_scope(row.space_id, row.agent_id));
+    Ok(pursuits)
+}
+
+async fn goals_of(
+    transaction: &DatabaseTransaction,
+    pursuits: &[space_goal_pursuit::Model],
 ) -> Result<Vec<space_goal::Model>, DbErr> {
-    let mut goal_ids = tasks
-        .iter()
-        .filter(|task| task.planner_person_id.is_some())
-        .filter_map(|task| task.goal_id)
-        .collect::<Vec<_>>();
-    goal_ids.sort_unstable();
-    goal_ids.dedup();
     GoalRepository::builder()
         .connection(transaction)
         .build()
-        .share_by_ids(&goal_ids)
+        .by_ids(&pursuits.iter().map(|row| row.goal_id).collect::<Vec<_>>())
+        .await
+}
+
+/// Locks the goals of planned tasks and of pursuits in one pass, in ID order.
+async fn lock_departure_goals(
+    transaction: &DatabaseTransaction,
+    tasks: &[space_task::Model],
+    pursuits: &[space_goal_pursuit::Model],
+) -> Result<Vec<space_goal::Model>, DbErr> {
+    let goal_ids = tasks
+        .iter()
+        .filter(|task| task.planner_person_id.is_some())
+        .filter_map(|task| task.goal_id)
+        .chain(pursuits.iter().map(|row| row.goal_id))
+        .collect::<BTreeSet<_>>();
+    GoalRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_by_ids(&goal_ids.into_iter().collect::<Vec<_>>())
         .await
 }
 
@@ -1802,7 +1857,8 @@ async fn lock_sponsor_work(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
-    share_task_goals(transaction, &tasks).await?;
+    let pursuits = current_pursuits(transaction, (scope, agents), in_scope).await?;
+    lock_departure_goals(transaction, &tasks, &pursuits).await?;
     TaskRepository::builder()
         .connection(transaction)
         .build()
@@ -2293,13 +2349,18 @@ async fn readable_work_spaces(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     spaces: &[Uuid],
-) -> Result<(BTreeSet<String>, BTreeSet<String>), AgentMembershipError> {
+) -> Result<(BTreeSet<String>, BTreeSet<String>, BTreeSet<String>), AgentMembershipError> {
     let mut tasks = BTreeSet::new();
     let mut requests = BTreeSet::new();
+    let mut goals = BTreeSet::new();
     // The Host policy accepts one scoped operation per call.
     for space in spaces {
         let id = space.to_string();
-        for (operation, readable) in [("get_task", &mut tasks), ("get_request", &mut requests)] {
+        for (operation, readable) in [
+            ("get_task", &mut tasks),
+            ("get_request", &mut requests),
+            ("get_goal", &mut goals),
+        ] {
             let call = CallContext {
                 caller,
                 operation: CallOperation::Read(operation),
@@ -2313,7 +2374,7 @@ async fn readable_work_spaces(
             }
         }
     }
-    Ok((tasks, requests))
+    Ok((tasks, requests, goals))
 }
 
 pub(crate) async fn preview_sponsored_agent_departures(
@@ -2340,6 +2401,11 @@ pub(crate) async fn preview_sponsored_agent_departures(
     .map_err(anyhow::Error::from)?;
     let mut previews = agent_removal_previews(&members);
     let tasks = departure_task_agents(&rows, &agents);
+    for pursuit in &rows.pursuits {
+        if let Some(preview) = previews.get_mut(&pursuit.agent_id) {
+            preview.goals_released += 1;
+        }
+    }
     for task in &rows.tasks {
         if let Some(preview) = tasks.get(&task.id).and_then(|id| previews.get_mut(id)) {
             if rows.returns(task) {
@@ -2405,6 +2471,7 @@ pub(crate) async fn preview_org_sponsored_agent_departures(
             preview.planned_tasks_returned += u64::from(returned);
         }
     }
+    count_sponsored_releases(&rows, (&mut preview, &mut previews), &visible);
     let approvals = withdrawal_approvals(transaction, &rows).await?;
     preview.withdrawn = sponsored_withdrawals(
         state,
@@ -2425,6 +2492,24 @@ pub(crate) async fn preview_org_sponsored_agent_departures(
     Ok(preview)
 }
 
+fn count_sponsored_releases(
+    rows: &DepartureRows,
+    (preview, agents): (
+        &mut SponsoredDeparturePreview,
+        &mut BTreeMap<Uuid, crate::AgentRemovalPreview>,
+    ),
+    visible: &BTreeSet<Uuid>,
+) {
+    for pursuit in &rows.pursuits {
+        if !visible.contains(&pursuit.space_id) {
+            preview.private_spaces.insert(pursuit.space_id);
+            preview.private_work.goals_released += 1;
+        } else if let Some(agent) = agents.get_mut(&pursuit.agent_id) {
+            agent.goals_released += 1;
+        }
+    }
+}
+
 async fn sponsored_visible_spaces(
     transaction: &DatabaseTransaction,
     rows: &DepartureRows,
@@ -2435,6 +2520,7 @@ async fn sponsored_visible_spaces(
         .iter()
         .map(|row| row.space_id)
         .chain(rows.requests.iter().filter_map(|row| row.space_id))
+        .chain(rows.pursuits.iter().map(|row| row.space_id))
         .chain(
             rows.members
                 .iter()
@@ -2556,6 +2642,7 @@ fn agent_removal_previews(members: &[member::Model]) -> BTreeMap<Uuid, crate::Ag
                     tasks_canceled: 0,
                     planned_tasks_returned: 0,
                     requests_withdrawn: 0,
+                    goals_released: 0,
                 },
             ))
         })
