@@ -463,7 +463,7 @@ fn result_ids(id: Uuid) -> SelectStatement {
     )
 }
 
-fn ids<E: EntityTrait>(entity: E, column: E::Column, scope: Expr) -> SelectStatement {
+pub(super) fn ids<E: EntityTrait>(entity: E, column: E::Column, scope: Expr) -> SelectStatement {
     Query::select()
         .column(column)
         .from(entity)

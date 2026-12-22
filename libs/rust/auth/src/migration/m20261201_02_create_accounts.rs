@@ -23,6 +23,13 @@ impl MigrationTrait for Migration {
         manager.create_table(person_sign_in()).await?;
         manager
             .create_index(index(
+                "person_sign_in_tenant_id_idx",
+                PersonSignIn::Table,
+                [PersonSignIn::TenantId],
+            ))
+            .await?;
+        manager
+            .create_index(index(
                 "person_sign_in_last_used_at_idx",
                 PersonSignIn::Table,
                 [PersonSignIn::LastUsedAt],

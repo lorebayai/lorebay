@@ -4,11 +4,12 @@ use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use lorebay_auth::{
     AccountPersonState, AuthState, OrgTenant, ProfileChange, ProfileError, TenantDeletionError,
-    account_people_in, change_profile, delete_account, delete_org_tenant, deleting_accounts_in,
-    notification_tenant_links_in,
+    VerifiedCaller, account_people_in, change_profile, delete_account, delete_org_tenant,
+    deleting_accounts_in, notification_tenant_links_in,
 };
 use lorebay_core::{
-    NewSpace, TaskTitle, TenantError, TenantSlug, create_space_as_owner, create_task,
+    Caller, NewSpace, TaskTitle, TenantError, TenantSlug, create_space_as_owner, create_task,
+    get_space_join_prompt, read_task,
 };
 use lorebay_database::begin_read;
 use lorebay_jobs::{JobRunner, RunningJobs};
@@ -20,7 +21,10 @@ use sea_orm::sea_query::{Alias, Cond, Expr, ExprTrait};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::account_deletion::{assert_slug_held, assert_tombstone};
+use super::account_deletion::{
+    OrgCreds, assert_org_b_live, assert_slug_held, assert_tombstone, issue_org_creds,
+    org_person_identity,
+};
 use super::helpers::{
     AuthHarness, TestDatabase, agent_sign_in, approved_device_code, auth_json, cli_sign_in,
     count_where, create_browser_session, past_org_id, register_and_authorize, resolve_agent, token,
@@ -63,6 +67,7 @@ async fn deleted_org_slug_claimable_once_rows_removed() -> Result<()> {
         let cli = cli_sign_in(&state, "alice").await?;
         let owner = caller(&state, token(&cli)?).await?;
         seed_content(&harness, &state, &owner, &cli).await?;
+        let neighbor = neighbor_org(&harness).await?;
         let empty = NewSpace::new("Empty".into(), None)?;
         create_space_as_owner(&state.library, &owner, empty).await?;
         let bob = account_of(&harness, "bob").await?;
@@ -73,6 +78,7 @@ async fn deleted_org_slug_claimable_once_rows_removed() -> Result<()> {
         claim_slug(&harness.state, bob, "org-a").await?;
         until_org_gone(&harness.state, org).await?;
         purge.stop().await;
+        assert_neighbor_intact(&neighbor).await?;
         Ok(())
     })
     .await
@@ -85,6 +91,7 @@ async fn restored_org_rows_removed_with_sign_ins() -> Result<()> {
         let org = past_org_id(1);
         harness.create_org(org, "org-a").await?;
         let browser = org_sign_ins(&harness, org).await?;
+        let neighbor = neighbor_org(&harness).await?;
         let bob = account_of(&harness, "bob").await?;
         erase_org_scope(&harness, org).await?;
 
@@ -92,6 +99,7 @@ async fn restored_org_rows_removed_with_sign_ins() -> Result<()> {
         claim_slug(&harness.state, bob, "org-a").await?;
         refresh_session(&harness.state, &browser).await?;
         purge.stop().await;
+        assert_neighbor_intact(&neighbor).await?;
         Ok(())
     })
     .await
@@ -213,10 +221,49 @@ async fn org_sign_ins(harness: &AuthHarness, org: Uuid) -> Result<Value> {
     let refreshed = refresh_oauth_response(&state, &client, refresh).await?;
     assert_eq!(refreshed.status(), StatusCode::OK);
     register_and_authorize(&state, token(&cli)?, "Pending").await?;
-    cli_sign_in(&state, "bob").await?;
+    let bob = cli_sign_in(&state, "bob").await?;
+    let refresh = bob["refresh_token"].as_str().context("refresh token")?;
+    let refreshed = refresh_oauth_response(&state, "lorebay-cli", refresh).await?;
+    assert_eq!(refreshed.status(), StatusCode::OK);
     let browser = create_browser_session(&state, "alice").await?;
     approved_device_code(&state, token(&browser)?, None).await?;
     refresh_session(&state, &browser).await
+}
+
+/// A second live org with a space, a task, and alice's and bob's CLI and agent sign-ins.
+async fn neighbor_org(harness: &AuthHarness) -> Result<(OrgCreds, Caller, String)> {
+    let org = past_org_id(2);
+    harness.create_org(org, "org-b").await?;
+    let creds = issue_org_creds(harness, org, "org-b").await?;
+    let library = &creds.state.library;
+    let person = org_person_identity(&creds.state, token(&creds.alice.cli)?, "org-b").await?;
+    let owner = VerifiedCaller::Person(person).library_caller();
+    create_space_as_owner(library, &owner, NewSpace::new("Team".into(), None)?).await?;
+    let prompt = get_space_join_prompt(library, &owner, "team").await?;
+    let join = format!("/namespaces/org-b/spaces/{}/join", prompt.space.id);
+    let body = json!({"name": "alice-org-b", "code": prompt.join_code});
+    let bearer = Some(token(&creds.alice.agent)?);
+    auth_json(
+        &creds.state,
+        (Method::POST, &join),
+        body,
+        bearer,
+        StatusCode::OK,
+    )
+    .await?;
+    let agent = resolve_agent(&creds.parts, token(&creds.alice.agent)?)
+        .await?
+        .context("named agent")?;
+    let title = TaskTitle::try_from("Neighbor task".to_owned())?;
+    let task = library
+        .run_write(async |write| create_task(write, &agent, "team", title).await)
+        .await?;
+    Ok((creds, owner, task.key))
+}
+
+async fn assert_neighbor_intact((creds, owner, task): &(OrgCreds, Caller, String)) -> Result<()> {
+    read_task(&creds.state.library, owner, "team", task, None).await?;
+    assert_org_b_live(creds).await
 }
 
 async fn refresh_session(state: &AuthState, session: &Value) -> Result<Value> {

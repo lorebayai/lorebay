@@ -7,7 +7,7 @@ use sea_orm_migration::sea_orm::{DbBackend, Statement};
 use sea_orm_migration::sea_query::extension::postgres::Extension;
 
 use super::identifiers::*;
-use super::length;
+use super::{index, length};
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -18,6 +18,13 @@ impl MigrationTrait for Migration {
         create_pg_trgm(manager).await?;
         manager.create_table(tenant()).await?;
         manager.create_table(tenant_slug()).await?;
+        manager
+            .create_index(index(
+                "space_tenant_slug_tenant_id_idx",
+                SpaceTenantSlug::Table,
+                [SpaceTenantSlug::TenantId],
+            ))
+            .await?;
         manager.create_table(person()).await?;
         manager.create_table(agent_activity()).await?;
         manager

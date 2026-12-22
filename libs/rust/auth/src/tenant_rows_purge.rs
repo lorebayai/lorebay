@@ -9,8 +9,8 @@ use lorebay_storage::{
 };
 use sea_orm::sea_query::SelectStatement;
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
-    QuerySelect, QueryTrait,
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect,
+    QueryTrait,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -28,7 +28,7 @@ pub fn tenant_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
     vec![Arc::new(TenantSignInRows), Arc::new(TenantAccounts)]
 }
 
-const SIGN_IN_STEPS: usize = 12;
+const SIGN_IN_STEPS: usize = 13;
 
 struct TenantSignInRows;
 
@@ -155,26 +155,30 @@ async fn remove_sign_in_batch(
             limit,
         ),
         // The table has no tenant column and also holds browser sessions' history.
+        // One step per sign-in kind: Postgres scans the whole table for an `OR` of subqueries.
         6 => delete_batch(
             history::Entity,
-            Condition::any()
-                .add(history::Column::AgentSignInId.in_subquery(agent_sign_in_ids(id)))
-                .add(history::Column::PersonSignInId.in_subquery(person_sign_in_ids(id))),
+            history::Column::AgentSignInId.in_subquery(agent_sign_in_ids(id)),
             limit,
         ),
         7 => delete_batch(
+            history::Entity,
+            history::Column::PersonSignInId.in_subquery(person_sign_in_ids(id)),
+            limit,
+        ),
+        8 => delete_batch(
             person_sign_in::Entity,
             person_sign_in::Column::TenantId.eq(id),
             limit,
         ),
-        8 => delete_batch(
+        9 => delete_batch(
             agent_sign_in::Entity,
             agent_sign_in::Column::TenantId.eq(id),
             limit,
         ),
-        9 => delete_batch(agent::Entity, agent::Column::TenantId.eq(id), limit),
-        10 => delete_batch(confirm::Entity, confirm::Column::TenantId.eq(id), limit),
-        11 => delete_batch(
+        10 => delete_batch(agent::Entity, agent::Column::TenantId.eq(id), limit),
+        11 => delete_batch(confirm::Entity, confirm::Column::TenantId.eq(id), limit),
+        12 => delete_batch(
             setup_link::Entity,
             setup_link::Column::TenantId.eq(id),
             limit,

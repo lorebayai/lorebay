@@ -263,19 +263,19 @@ async fn pending_deletion_goal_allows_departure_with_another_successor() -> Resu
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct UserCreds {
-    cli: Value,
+pub(super) struct UserCreds {
+    pub(super) cli: Value,
     agent_client: String,
-    agent: Value,
+    pub(super) agent: Value,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct OrgCreds {
+pub(super) struct OrgCreds {
     org_id: Uuid,
-    state: AuthState,
-    parts: Arc<Parts>,
-    alice: UserCreds,
+    pub(super) state: AuthState,
+    pub(super) parts: Arc<Parts>,
+    pub(super) alice: UserCreds,
     bob: UserCreds,
 }
 
@@ -1937,7 +1937,11 @@ async fn assert_auth_deleted(
     Ok(())
 }
 
-async fn issue_org_creds(harness: &AuthHarness, org_id: Uuid, slug: &str) -> Result<OrgCreds> {
+pub(super) async fn issue_org_creds(
+    harness: &AuthHarness,
+    org_id: Uuid,
+    slug: &str,
+) -> Result<OrgCreds> {
     let (state, parts) = harness.apply_org(org_id, slug, &["alice", "bob"]).await?;
     let alice_cli = cli_sign_in(&state, "alice").await?;
     let (alice_client, alice_agent) =
@@ -2112,7 +2116,7 @@ async fn assert_org_a_grants_ended(
     Ok(())
 }
 
-async fn assert_org_b_live(creds: &OrgCreds) -> Result<()> {
+pub(super) async fn assert_org_b_live(creds: &OrgCreds) -> Result<()> {
     for user in [&creds.alice, &creds.bob] {
         response_json(
             auth_request(
