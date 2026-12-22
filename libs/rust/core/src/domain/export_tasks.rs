@@ -93,7 +93,7 @@ async fn project_tasks(
             .iter()
             .map(|(id, name)| (id.to_string(), name.clone())),
     );
-    let parents = parents_for(handle, &rows).await?;
+    let parents = parents_for((state, None), handle, &rows).await?;
     let goals = goals_for(handle, &rows).await?;
     let space_name = space_identity(tx, &space.to_string()).await?.name;
     let last_calls = load_holder_activity(tx, tenant, &rows).await?;

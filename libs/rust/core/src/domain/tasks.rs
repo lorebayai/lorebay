@@ -3,7 +3,7 @@ use super::space_hold::HoldEpisodes;
 use super::task_leases::{TaskTimers, task_claim, task_episodes};
 use std::time::SystemTime;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::slice::from_ref;
 
 use lorebay_http::ApiTime;
@@ -22,6 +22,7 @@ use super::agent_names::{agent_name, agent_names};
 use super::comments::lock_task_pins_and_comments;
 use super::id::{decode_task_id, encode_task_id, primary_key, random_task_id};
 use super::key::{KeyKind, format_key};
+use super::live::{can_read_live_task, readable_live_tasks};
 use super::pagination::{
     Page, PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset,
 };
@@ -461,7 +462,7 @@ impl
         });
         let failure = stored_failure(&task);
         let cancel_reason = stored_cancellation(&task, cancel_of)?;
-        let side_effects = task.side_effects;
+        let state_reason = visible_state_reason(task.state_reason, cancel_reason.as_ref());
         let attempt = if task.state == "done" {
             task.result_version
         } else {
@@ -497,7 +498,7 @@ impl
             .agent_name(None)
             .planner_agent_name(None)
             .state_changed_agent_name(None)
-            .state_reason(task.state_reason)
+            .state_reason(state_reason)
             .state_changed_by(task.state_changed_by.map(|id| id.to_string()))
             .state_changed_agent_id(task.state_changed_agent_id.map(|id| id.to_string()))
             .state_changed_at(wire_time(task.state_changed_at))
@@ -508,13 +509,25 @@ impl
             .result_version(task.result_version)
             .failure(failure)
             .cancel_reason(cancel_reason)
-            .side_effects(side_effects)
+            .side_effects(task.side_effects)
             .started_at(task.started_at.map(wire_time))
             .ended_at(task.ended_at.map(wire_time))
             .last_activity_at(wire_time(task.last_activity_at))
             .latest_checkpoint(latest_checkpoint)
             .checkpoint_count(checkpoint_count)
             .build())
+    }
+}
+
+fn visible_state_reason(
+    stored: Option<String>,
+    cancel_reason: Option<&TaskCancellation>,
+) -> Option<String> {
+    match cancel_reason {
+        Some(reason) if reason.code == TaskCancelCode::Duplicate && reason.of.is_none() => {
+            Some("duplicate".to_owned())
+        }
+        _ => stored,
     }
 }
 
@@ -1166,7 +1179,7 @@ pub async fn list_namespace_tasks(
             });
             let items = namespace_task_items(
                 handle,
-                caller,
+                (state, caller),
                 records,
                 (now, db_now, &state.settings().task_timers),
             )
@@ -1476,13 +1489,25 @@ async fn create_new_task(
         &caller.tenant_id,
         vec![object_refs("task", task.id, Some(space_id))],
     );
-    let mut created = CreatedTask::from((
-        task,
-        creation.parent().map(ParentTask::from),
-        goal.map(TaskGoal::from),
-    ));
+    let parent = visible_created_parent(write, caller, creation.parent()).await?;
+    let mut created = CreatedTask::from((task, parent, goal.map(TaskGoal::from)));
     created.removed = sanitizer.into_removals();
     Ok(created)
+}
+
+async fn visible_created_parent(
+    write: &Write<'_>,
+    caller: &Caller,
+    parent: Option<&task::Model>,
+) -> Result<Option<ParentTask>, TaskError> {
+    match parent {
+        Some(parent)
+            if can_read_live_task(write.state(), write.handle(), caller, parent).await? =>
+        {
+            Ok(Some(ParentTask::from(parent)))
+        }
+        _ => Ok(None),
+    }
 }
 
 fn clean_created_title(
@@ -1565,39 +1590,50 @@ pub(super) async fn names_for(
     Ok(names)
 }
 
-pub(super) async fn parents_for(
-    handle: OperationHandle<'_>,
+pub(super) async fn readable_tasks(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: Option<&Caller>,
     tasks: &[task::Model],
-) -> Result<HashMap<Uuid, ParentTask>, DbErr> {
-    let mut ids = tasks
+) -> anyhow::Result<HashMap<Uuid, ParentTask>> {
+    let allowed = readable_live_tasks(state, tx, caller, tasks).await?;
+    Ok(tasks
         .iter()
-        .flat_map(|task| [task.parent_id, task.cancel_of])
-        .flatten()
-        .collect::<Vec<_>>();
-    ids.sort_unstable();
-    ids.dedup();
-    Ok(TaskRepository::builder()
-        .connection(handle.transaction())
-        .build()
-        .by_ids(&ids)
-        .await?
-        .into_iter()
-        .map(|task| (task.id, ParentTask::from(&task)))
+        .filter(|task| allowed.contains(&task.id))
+        .map(|task| (task.id, ParentTask::from(task)))
         .collect())
 }
 
-fn related_task(
-    id: Option<Uuid>,
-    parents: &HashMap<Uuid, ParentTask>,
-    label: &str,
-) -> Result<Option<ParentTask>, DbErr> {
-    id.map(|id| {
-        parents
-            .get(&id)
-            .cloned()
-            .ok_or_else(|| DbErr::Type(format!("Missing {label} identity")))
-    })
-    .transpose()
+pub(super) async fn parents_for(
+    (state, caller): (&LibraryState, Option<&Caller>),
+    handle: OperationHandle<'_>,
+    tasks: &[task::Model],
+) -> anyhow::Result<HashMap<Uuid, ParentTask>> {
+    let mut missing: HashSet<Uuid> = tasks
+        .iter()
+        .flat_map(|task| [task.parent_id, task.cancel_of])
+        .flatten()
+        .collect();
+    if missing.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut rows = Vec::new();
+    for task in tasks {
+        if missing.remove(&task.id) {
+            rows.push(task.clone());
+        }
+    }
+    if !missing.is_empty() {
+        let ids: Vec<_> = missing.into_iter().collect();
+        rows.extend(
+            TaskRepository::builder()
+                .connection(handle.transaction())
+                .build()
+                .by_ids(&ids)
+                .await?,
+        );
+    }
+    readable_tasks(state, handle.transaction(), caller, &rows).await
 }
 
 pub(super) async fn goals_for(
@@ -1654,8 +1690,8 @@ pub(super) fn named_task(
                 .ok_or_else(|| DbErr::Type("Missing planner person name".into()))
         })
         .transpose()?;
-    let parent = related_task(task.parent_id, parents, "parent task")?;
-    let cancel_of = related_task(task.cancel_of, parents, "duplicate target")?;
+    let parent = task.parent_id.and_then(|id| parents.get(&id).cloned());
+    let cancel_of = task.cancel_of.and_then(|id| parents.get(&id).cloned());
     let goal = related_goal(task.goal_id, goals)?;
     let claim = task_claim(&task, now, episodes, timers.lapse)?;
     let task_flags = super::task_leases::flags(&task, now, episodes, claim);
@@ -1709,7 +1745,7 @@ pub(super) async fn full_task(
         .by_id(&task.id.to_string())
         .await?
         .ok_or(TaskError::NotFound)?;
-    let parents = parents_for(handle, from_ref(&task)).await?;
+    let parents = parents_for((state, Some(caller)), handle, from_ref(&task)).await?;
     let goals = goals_for(handle, from_ref(&task)).await?;
     let holding = PersonRequestRepository::builder()
         .connection(handle.transaction())
@@ -2370,7 +2406,7 @@ pub(super) async fn waiting_holding_for(
 
 pub(super) async fn namespace_task_items(
     handle: OperationHandle<'_>,
-    caller: &Caller,
+    (state, caller): (&LibraryState, &Caller),
     records: Vec<task::Model>,
     (now, db_now, timers): (i64, chrono::DateTime<chrono::Utc>, &TaskTimers),
 ) -> Result<Vec<NamespaceTaskSummary>, TaskError> {
@@ -2385,7 +2421,7 @@ pub(super) async fn namespace_task_items(
         .build()
         .identities(&caller.tenant_id, &ids)
         .await?;
-    let parents = parents_for(handle, &records).await?;
+    let parents = parents_for((state, Some(caller)), handle, &records).await?;
     let goals = goals_for(handle, &records).await?;
     let mut waiting_holding = waiting_holding_for(handle, &records, db_now).await?;
     let names = names_for(

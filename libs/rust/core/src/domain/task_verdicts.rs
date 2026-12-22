@@ -10,7 +10,6 @@ use uuid::Uuid;
 
 use super::id::{encode_task_id, primary_key};
 use super::key::{KeyKind, format_key};
-use super::live::readable_live_tasks;
 use super::people::people_names;
 use super::request_arrivals::NewArrival;
 use super::request_decide::{decided_channel_and_device, event_parts, format_channel};
@@ -20,7 +19,7 @@ use super::stored::{require_stored_id, stored_time, wire_time};
 use super::task_access::{TaskAccessError, TaskAction, check_task, resolve_task};
 use super::task_endings::{clean_task_text, resolve_duplicate_task};
 use super::task_review::TaskReviewState;
-use super::tasks::{ParentTask, TaskError, TaskTarget, readable_task};
+use super::tasks::{ParentTask, TaskError, TaskTarget, readable_task, readable_tasks};
 use crate::entity::{space_person_request, space_task, space_task_result, space_task_verdict};
 use crate::events::REQUEST_RESOLVED;
 use crate::operation::object_refs;
@@ -425,7 +424,7 @@ async fn apply_verdict(
     let (open_request, latest_verdict) =
         lock_request_and_verdict(write.transaction(), task.id, result_row.id).await?;
     let payload = prepare_verdict_payload(
-        write.transaction(),
+        (write, caller),
         task,
         target.path_space,
         &request,
@@ -552,7 +551,7 @@ async fn check_accept_party(
 }
 
 async fn prepare_verdict_payload(
-    transaction: &DatabaseTransaction,
+    (write, caller): (&Write<'_>, &Caller),
     task: &space_task::Model,
     path_space: Option<&str>,
     request: &VerdictRequest,
@@ -588,7 +587,7 @@ async fn prepare_verdict_payload(
         VerdictRequest::Decline(input) => {
             let decline_of_task_id = match (input.reason, input.of.as_deref()) {
                 (TaskDeclineReason::Duplicate, Some(reference)) => Some(
-                    resolve_duplicate_task(transaction, task, path_space, reference, "of")
+                    resolve_duplicate_task((write, caller), task, path_space, reference, "of")
                         .await?
                         .id,
                 ),
@@ -909,26 +908,16 @@ pub(super) async fn readable_duplicates(
     caller: Option<&Caller>,
     verdicts: &[space_task_verdict::Model],
 ) -> anyhow::Result<HashMap<Uuid, ParentTask>> {
-    let mut task_ids: Vec<_> = verdicts
+    let task_ids: Vec<_> = verdicts
         .iter()
         .filter_map(|row| row.decline_of_task_id)
         .collect();
-    task_ids.sort_unstable();
-    task_ids.dedup();
-    if task_ids.is_empty() {
-        return Ok(HashMap::new());
-    }
     let rows = TaskRepository::builder()
         .connection(transaction)
         .build()
         .by_ids(&task_ids)
         .await?;
-    let allowed = readable_live_tasks(state, transaction, caller, &rows).await?;
-    Ok(rows
-        .into_iter()
-        .filter(|task| allowed.contains(&task.id))
-        .map(|task| (task.id, ParentTask::from(&task)))
-        .collect())
+    readable_tasks(state, transaction, caller, &rows).await
 }
 
 pub(super) async fn build_task_verdicts(

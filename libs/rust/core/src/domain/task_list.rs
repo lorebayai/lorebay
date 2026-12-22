@@ -150,7 +150,7 @@ async fn run_list_task_groups(
         space: Some(identity),
         items: summaries(
             handle,
-            caller,
+            (state, caller),
             records,
             (now, db_now, &state.settings().task_timers),
         )
@@ -179,11 +179,11 @@ async fn group_records(
 
 pub(super) async fn summaries(
     handle: OperationHandle<'_>,
-    caller: &Caller,
+    (state, caller): (&LibraryState, &Caller),
     records: Vec<task::Model>,
     (now, db_now, timers): (i64, chrono::DateTime<chrono::Utc>, &TaskTimers),
 ) -> Result<Vec<TaskSummary>, TaskError> {
-    let parents = parents_for(handle, &records).await?;
+    let parents = parents_for((state, Some(caller)), handle, &records).await?;
     let goals = goals_for(handle, &records).await?;
     let (mut open_results, latest_results, last_accepted, latest_verdicts) =
         summary_review_context(handle, &records).await?;

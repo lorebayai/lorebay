@@ -9,6 +9,7 @@ use super::agent_departure::bounded_reason_name;
 use super::agent_names::{agent_name, agent_names};
 use super::id::decode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
+use super::live::can_read_live_task;
 use super::people::people_names;
 use super::stored::{require_stored_id, stored_time, wire_time};
 use super::task_access::{TaskAccessError, TaskAction, check_task};
@@ -415,7 +416,7 @@ pub(super) fn validate_cancel_input(
 }
 
 pub(super) async fn apply_cancel(
-    transaction: &DatabaseTransaction,
+    write: &Write<'_>,
     caller: &Caller,
     path_space: Option<&str>,
     row: &mut task::Model,
@@ -442,12 +443,12 @@ pub(super) async fn apply_cancel(
                 .transpose()?;
             let duplicate = match (code, of.as_deref()) {
                 (TaskCancelCode::Duplicate, Some(reference)) => {
-                    Some(resolve_cancel_of(transaction, row, path_space, reference).await?)
+                    Some(resolve_cancel_of((write, caller), row, path_space, reference).await?)
                 }
                 _ => None,
             };
             let phrase = cancel_phrase(
-                transaction,
+                write.transaction(),
                 caller,
                 row,
                 code,
@@ -514,22 +515,24 @@ fn clean_optional_note(
 }
 
 async fn resolve_cancel_of(
-    transaction: &DatabaseTransaction,
+    (write, caller): (&Write<'_>, &Caller),
     task: &task::Model,
     path_space: Option<&str>,
     reference: &str,
 ) -> Result<task::Model, TaskError> {
-    resolve_duplicate_task(transaction, task, path_space, reference, "reason.of").await
+    resolve_duplicate_task((write, caller), task, path_space, reference, "reason.of").await
 }
 
 pub(super) async fn resolve_duplicate_task(
-    transaction: &DatabaseTransaction,
+    (write, caller): (&Write<'_>, &Caller),
     task: &task::Model,
     path_space: Option<&str>,
     reference: &str,
     field: &'static str,
 ) -> Result<task::Model, TaskError> {
-    let repo = TaskRepository::builder().connection(transaction).build();
+    let repo = TaskRepository::builder()
+        .connection(write.transaction())
+        .build();
     let space = task.space_id.to_string();
     let found = match ItemRef::parse(KeyKind::Task, reference) {
         ItemRef::Key(number) if path_space.is_some() => repo.by_number(&space, number).await?,
@@ -543,9 +546,13 @@ pub(super) async fn resolve_duplicate_task(
             None => None,
         },
     };
-    found
-        .filter(|candidate| candidate.id != task.id)
-        .ok_or_else(|| invalid_duplicate_task(field))
+    let Some(candidate) = found.filter(|candidate| candidate.id != task.id) else {
+        return Err(invalid_duplicate_task(field));
+    };
+    if !can_read_live_task(write.state(), write.handle(), caller, &candidate).await? {
+        return Err(invalid_duplicate_task(field));
+    }
+    Ok(candidate)
 }
 
 fn invalid_duplicate_task(field: &'static str) -> TaskError {

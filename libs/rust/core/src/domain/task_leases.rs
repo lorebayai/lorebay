@@ -161,7 +161,7 @@ pub async fn cancel_task(
     let before_state = row.state.clone();
     let mut cleaner = crate::TextSanitizer::new();
     let reason = super::task_endings::apply_cancel(
-        write.transaction(),
+        write,
         caller,
         path_space,
         &mut row,
