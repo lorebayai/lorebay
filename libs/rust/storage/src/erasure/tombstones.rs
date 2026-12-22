@@ -465,7 +465,7 @@ pub async fn tombstone_window_start(
         .map(|cutoff| Ord::min(cutoff, mark.mark)))
 }
 
-/// Reads the inclusive tenant and unscoped window, counting it if there are more than `limit` rows.
+/// Reads the inclusive record, file and version window for a tenant, including unscoped rows.
 pub async fn read_tombstone_window(
     tx: &impl ConnectionTrait,
     tenant_id: Uuid,
@@ -475,7 +475,11 @@ pub async fn read_tombstone_window(
     use sea_orm::PaginatorTrait;
     use tombstones::{Column as T, Entity};
 
-    let mut query = Entity::find().filter(T::TenantId.eq(tenant_id).or(T::TenantId.is_null()));
+    let mut query = Entity::find()
+        .filter(T::TenantId.eq(tenant_id).or(T::TenantId.is_null()))
+        .filter(T::ScopeKind.is_in(
+            [ScopeKind::Record, ScopeKind::File, ScopeKind::Version].map(ScopeKind::as_str),
+        ));
     if let Some(from) = from {
         query = query.filter(T::CreatedAt.gte(from));
     }

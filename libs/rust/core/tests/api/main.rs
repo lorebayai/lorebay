@@ -1445,11 +1445,16 @@ async fn assert_outline_deletion_reset(
 }
 
 #[tokio::test]
-async fn event_log_resumes_from_committed_prefix_outline_resets_unusable_positions() {
+async fn read_task_outline_resets_unusable_revisions() {
     helpers::with_sqlite(async |fixture, _| {
         fixture.space().await;
         let task = fixture.task("Bounded outline").await;
         let base = saved_outline(fixture, &task, None).await.unwrap();
+        erase_unrelated_account(fixture).await;
+        let unchanged = saved_outline(fixture, &task, Some(base.revision.clone()))
+            .await
+            .unwrap();
+        assert!(unchanged.header.is_none() && unchanged.objects.is_empty());
         let mut events = append_unrelated_outline_events(fixture, 500).await;
         let delta = saved_outline(fixture, &task, Some(base.revision.clone()))
             .await
@@ -1469,6 +1474,37 @@ async fn event_log_resumes_from_committed_prefix_outline_resets_unusable_positio
         assert_outline_revision_expires(fixture, &task).await;
     })
     .await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario records an unscoped account erasure through Storage"
+)]
+async fn erase_unrelated_account(fixture: &helpers::Fixture) {
+    use lorebay_storage::{
+        Erasure, ErasureCause, ErasureParts, PurgeClass, Scope, ScopeKind, erase,
+    };
+    use uuid::Uuid;
+
+    let tx = fixture.database.begin().await.unwrap();
+    erase(
+        &tx,
+        &fixture.registry,
+        &[Erasure {
+            scope: Scope {
+                kind: ScopeKind::Account,
+                id: Uuid::now_v7(),
+            },
+            tenant_id: None,
+            space_id: None,
+            cause: ErasureCause::Erasure,
+            class: PurgeClass::Hour,
+        }],
+        &ErasureParts::new(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
 }
 
 #[expect(

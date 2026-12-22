@@ -14,8 +14,8 @@ use crate::helpers::{
     Server, assert_problem, create_space, list_page, list_response, login, namespace_space_path,
     request,
 };
-use crate::tasks::assert_outline_reset;
 use crate::tasks::helpers::{SPACE, create, setup, space_member};
+use crate::tasks::{assert_outline_reset, outline_files, wait_for_outline_changes};
 
 #[tokio::test]
 async fn space_files_keep_task_groups_and_filter_files_before_reading_details() {
@@ -44,17 +44,18 @@ async fn space_files_keep_task_groups_and_filter_files_before_reading_details() 
     )
     .await;
     assert_file_visibility(&server, &alice, (&first, &by_task), &created[1]).await;
+    let version = assert_version_changes(&server, (&alice, &agent), &first, &created[2]).await;
     assert_link_records(&server, (&alice, &agent), &first).await;
-    assert_version_detail(&server, (&alice, &agent), &first, &created[2]).await;
+    assert_version_erasure(&server, &alice, &first, &version).await;
     server.stop().await;
 }
 
-async fn assert_version_detail(
+async fn assert_version_changes(
     server: &Server,
     (alice, agent): (&Value, &Value),
     task: &Value,
     original: &Value,
-) {
+) -> String {
     let outline = format!(
         "{}/tasks/{}/outline",
         namespace_space_path(SPACE),
@@ -77,17 +78,29 @@ async fn assert_version_detail(
     assert_eq!(version["hash"], original["hash"]);
     assert_eq!(version["versions"], latest["versions"]);
     assert_eq!(version["versions"][0]["hash"], saved["hash"]);
-    let changed = list_page(
+    let changed = wait_for_outline_changes(
         server,
         alice,
         &outline,
-        &[("since", before["revision"].as_str().unwrap())],
+        before["revision"].as_str().unwrap(),
+        |page| {
+            outline_files([page])
+                .values()
+                .any(|row| row["record"]["id"] == original["id"] && row["record"]["version"] == 2)
+        },
     )
     .await;
-    assert_eq!(changed["objects"].as_array().unwrap().len(), 2);
     assert_invalid_version_queries(server, alice, &path).await;
     let fresh = list_page(server, alice, &outline, &[]).await;
-    let erased_id = version["versions"][0]["id"].as_str().unwrap();
+    assert_eq!(outline_files([&before, &changed]), outline_files([&fresh]));
+    version["versions"][0]["id"].as_str().unwrap().to_owned()
+}
+
+async fn assert_version_erasure(server: &Server, alice: &Value, task: &Value, erased_id: &str) {
+    let space = namespace_space_path(SPACE);
+    let key = task["key"].as_str().unwrap();
+    let outline = format!("{space}/tasks/{key}/outline");
+    let fresh = list_page(server, alice, &outline, &[]).await;
     erase_version(server, erased_id).await;
     assert_outline_reset(
         server,
@@ -98,6 +111,7 @@ async fn assert_version_detail(
     .await;
     let clean = list_page(server, alice, &outline, &[]).await;
     assert!(!clean.to_string().contains(erased_id));
+    let path = format!("{space}/files/{key}%2Fnotes.md");
     let erased = list_page(server, alice, &path, &[("v", "2")]).await;
     assert_eq!(
         erased,

@@ -1835,8 +1835,32 @@ fn assert_outline_field_options(schemas: &Value) {
     }
     let header = &schemas["OutlineHeader"];
     assert!(header.get("required").is_none());
-    for field in ["started_at", "ended_at", "latest_chapter", "draft"] {
-        assert!(header["properties"][field].is_object());
+    for (fields, nullable) in [
+        (
+            &["started_at", "ended_at", "latest_chapter", "draft"][..],
+            true,
+        ),
+        (
+            &[
+                "summary",
+                "waits",
+                "proposals",
+                "request_links",
+                "files",
+                "children",
+            ][..],
+            false,
+        ),
+    ] {
+        for field in fields {
+            let property = &header["properties"][field];
+            assert!(property.is_object(), "OutlineHeader.{field}");
+            assert_eq!(
+                outline_nullable(property),
+                nullable,
+                "OutlineHeader.{field}"
+            );
+        }
     }
 }
 

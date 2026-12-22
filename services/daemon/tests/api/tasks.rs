@@ -1,11 +1,12 @@
 use crate::helpers as api_helpers;
 use crate::idempotency;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
-use tokio::time::sleep;
+use tokio::task::yield_now;
+use tokio::time::{sleep, timeout};
 
 use api_helpers::join_agent_in_space;
 use api_helpers::named_agent_id;
@@ -670,6 +671,15 @@ async fn assert_outline_changes(
     since: &str,
     expected: &[Value],
 ) {
+    let last = &expected.last().unwrap()["id"];
+    wait_for_outline_changes(server, bob, path, since, |page| {
+        page["objects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == *last)
+    })
+    .await;
     let first = list_page(server, bob, path, &[("since", since), ("limit", "2")]).await;
     let cursor = first["next_cursor"].as_str().unwrap();
     assert!(first["header"].get("waits").is_none());
@@ -687,7 +697,14 @@ async fn assert_outline_changes(
         .collect::<Vec<_>>();
     assert_eq!(items, expected);
     let revision = tail["revision"].as_str().unwrap();
-    let later = list_page(server, bob, path, &[("since", revision)]).await;
+    let later = wait_for_outline_changes(server, bob, path, revision, |page| {
+        page["objects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["record"]["headline"] == "Checkpoint after the first page")
+    })
+    .await;
     assert_eq!(
         later["objects"][0]["record"]["headline"],
         "Checkpoint after the first page"
@@ -708,8 +725,26 @@ pub(crate) async fn assert_outline_reset(
     path: &str,
     query: &[(&str, &str)],
 ) {
+    check_outline_reset(list_response(path, server, reader, query).await).await;
+}
+
+pub(crate) async fn assert_outline_reset_after_write(
+    server: &Server,
+    reader: &Value,
+    path: &str,
+    since: &str,
+) {
+    let response = wait_for_outline(async || {
+        let response = list_response(path, server, reader, &[("since", since)]).await;
+        (response.status() != StatusCode::OK).then_some(response)
+    })
+    .await;
+    check_outline_reset(response).await;
+}
+
+async fn check_outline_reset(response: reqwest::Response) {
     let reset = assert_problem(
-        list_response(path, server, reader, query).await,
+        response,
         StatusCode::UNPROCESSABLE_ENTITY,
         "validation.failed",
     )
@@ -719,6 +754,45 @@ pub(crate) async fn assert_outline_reset(
         json!([{"field":"since", "code":"invalid", "detail":"Read the outline again."}])
     );
     assert!(reset.get("objects").is_none());
+}
+
+pub(crate) async fn wait_for_outline_changes(
+    server: &Server,
+    reader: &Value,
+    path: &str,
+    since: &str,
+    ready: impl Fn(&Value) -> bool,
+) -> Value {
+    wait_for_outline(async || {
+        let page = list_page(server, reader, path, &[("since", since)]).await;
+        ready(&page).then_some(page)
+    })
+    .await
+}
+
+async fn wait_for_outline<T>(read: impl AsyncFn() -> Option<T>) -> T {
+    // An earlier PostgreSQL transaction can hold back the committed prefix after the write returns.
+    timeout(Duration::from_secs(60), async {
+        loop {
+            if let Some(value) = read().await {
+                return value;
+            }
+            yield_now().await;
+        }
+    })
+    .await
+    .expect("outline changes did not reach the committed prefix")
+}
+
+pub(crate) fn outline_files<'a>(
+    pages: impl IntoIterator<Item = &'a Value>,
+) -> BTreeMap<&'a str, &'a Value> {
+    pages
+        .into_iter()
+        .flat_map(|page| page["objects"].as_array().unwrap())
+        .filter(|row| row["kind"] == "file")
+        .map(|row| (row["id"].as_str().unwrap(), row))
+        .collect()
 }
 
 async fn assert_initial_outline(
@@ -744,7 +818,19 @@ async fn assert_initial_outline(
     assert_eq!(planned["header"]["summary"]["state"], "planned");
     assert!(planned["header"]["latest_chapter"].is_null());
     assert_eq!(planned["chapters"], json!([]));
-    let saved = list_page(server, bob, outline_path, &[]).await;
+    let saved =
+        wait_for_outline_changes(
+            server,
+            bob,
+            outline_path,
+            before["revision"].as_str().unwrap(),
+            |page| {
+                page["objects"].as_array().unwrap().iter().any(|row| {
+                    row["kind"] == "child" && row["record"]["task_id"] == child["task_id"]
+                })
+            },
+        )
+        .await;
     let since = saved["revision"].as_str().unwrap();
     let unchanged = list_page(server, bob, outline_path, &[("since", since)]).await;
     assert!(unchanged.get("header").is_none());

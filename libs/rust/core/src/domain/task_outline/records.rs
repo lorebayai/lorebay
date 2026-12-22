@@ -13,10 +13,12 @@ use super::super::space_access::read_operation_allowed;
 use super::super::stored::require_stored_id;
 use super::super::task_list::summaries;
 use super::super::tasks::readable_task;
+use super::changes::{Changes, reset};
 use super::{
     Chapter, OutlineOrder, OutlineRead, PersonRequest, Position, TaskError,
     TaskOutlineContent as Content, TaskOutlineHeader, TaskSummary, can_read_live_task, wire_time,
 };
+use crate::entity::space_person_request;
 use crate::repository::{RESULT_BATCH, TaskRepository, TaskSnapshot};
 use crate::{
     Allowance, CallContext, CallOperation, CallTarget, CallerError, PersonRequestStatus,
@@ -31,6 +33,7 @@ struct ChapterRecords<'a> {
     chapters: &'a [Chapter],
     selected: Option<i64>,
     affected: Option<&'a BTreeSet<i64>>,
+    changes: Option<&'a Changes>,
     records: Records,
 }
 
@@ -50,6 +53,11 @@ impl ChapterRecords<'_> {
         self.selected.is_none() && self.affected.is_none()
     }
 
+    fn request_changed(&self, id: Uuid) -> bool {
+        self.changes
+            .is_some_and(|delta| delta.requests.contains(&id))
+    }
+
     fn push(&mut self, kind: OutlineOrder, at: i64, id: Uuid, content: Content) {
         let chapter = OutlineRead::chapter_at(self.chapters, at);
         if self.accepts(chapter) {
@@ -63,11 +71,13 @@ impl OutlineRead<'_> {
         &self,
         chapters: &[Chapter],
         affected: Option<&BTreeSet<i64>>,
+        changes: Option<&Changes>,
     ) -> Result<(Option<TaskOutlineHeader>, Records), TaskError> {
         let mut records = ChapterRecords {
             chapters,
             selected: self.chapter,
             affected,
+            changes,
             records: Records::new(),
         };
         let latest = chapters.last().map(|chapter| chapter.heading.number);
@@ -219,6 +229,13 @@ impl OutlineRead<'_> {
         &self,
         targets: impl IntoIterator<Item = Target>,
     ) -> Result<BTreeSet<Target>, TaskError> {
+        self.policy_allowed(self.unerased(targets).await?).await
+    }
+
+    async fn unerased(
+        &self,
+        targets: impl IntoIterator<Item = Target>,
+    ) -> Result<BTreeSet<Target>, TaskError> {
         let tx = self.handle.transaction();
         let mut targets: BTreeSet<_> = targets.into_iter().collect();
         let scopes = targets
@@ -236,7 +253,7 @@ impl OutlineRead<'_> {
             .map(|row| row.scope.id)
             .collect();
         targets.retain(|target| !erased.contains(&target.id()));
-        self.policy_allowed(targets).await
+        Ok(targets)
     }
 
     async fn policy_allowed(
@@ -274,17 +291,7 @@ impl OutlineRead<'_> {
         now: DateTime<Utc>,
         audience: RequestAudience,
     ) -> Result<(), TaskError> {
-        let mut rows = self.repo().requests().await?;
-        let in_chapter = |at| records.contains(wire_time(at));
-        rows.retain(|row| {
-            row.status == "pending"
-                || in_chapter(row.created_at)
-                || row.decided_at.is_some_and(in_chapter)
-        });
-        let visible = self
-            .visible(rows.iter().map(|row| Target::Request(row.id)))
-            .await?;
-        rows.retain(|row| visible.contains(&Target::Request(row.id)));
+        let (rows, visible) = self.outline_requests(records, audience).await?;
         let items = project_requests_at(
             (self.handle, self.state),
             &self.caller.tenant_id,
@@ -298,10 +305,9 @@ impl OutlineRead<'_> {
             .iter()
             .map(linked_targets)
             .collect::<Result<Vec<_>, _>>()?;
-        let allowed = if links.iter().any(|targets| !targets.is_empty())
-            && self.space_allows("get_knowledge").await?
-        {
-            self.visible(links.iter().flatten().copied()).await?
+        let live = self.unerased(links.iter().flatten().copied()).await?;
+        let allowed = if !live.is_empty() && self.space_allows("get_knowledge").await? {
+            self.policy_allowed(live.clone()).await?
         } else {
             BTreeSet::new()
         };
@@ -312,24 +318,58 @@ impl OutlineRead<'_> {
         let deciders =
             people_names(self.handle.transaction(), &self.caller.tenant_id, &ids).await?;
         for ((row, details), targets) in rows.into_iter().zip(items).zip(links) {
-            if targets.iter().all(|target| allowed.contains(target)) {
-                let resolution = details.resolution.as_ref();
-                let decided_by = row
-                    .decided_by
-                    .and_then(|id| deciders.get(&id.to_string()).cloned());
-                let request = PersonRequest {
-                    decided_by: resolution.map(|r| r.by.name.clone()).or(decided_by),
-                    decided_at: resolution
-                        .map(|r| r.resolved_at.0.timestamp_millis())
-                        .or(row.decided_at.map(wire_time)),
-                    from_task_id: Some(encode_task_id(self.task.random_id).into()),
-                    from_task_key: Some(format_key(KeyKind::Task, self.task.number)),
-                    details: Box::new(details),
-                };
-                add_request(records, header, row.id, request, audience);
+            if targets.iter().any(|target| !live.contains(target)) {
+                continue;
             }
+            if !visible.contains(&Target::Request(row.id))
+                || targets.iter().any(|target| !allowed.contains(target))
+            {
+                if records.request_changed(row.id) {
+                    return Err(reset());
+                }
+                continue;
+            }
+            let resolution = details.resolution.as_ref();
+            let decided_by = row
+                .decided_by
+                .and_then(|id| deciders.get(&id.to_string()).cloned());
+            let request = PersonRequest {
+                decided_by: resolution.map(|r| r.by.name.clone()).or(decided_by),
+                decided_at: resolution
+                    .map(|r| r.resolved_at.0.timestamp_millis())
+                    .or(row.decided_at.map(wire_time)),
+                from_task_id: Some(encode_task_id(self.task.random_id).into()),
+                from_task_key: Some(format_key(KeyKind::Task, self.task.number)),
+                details: Box::new(details),
+            };
+            add_request(records, header, row.id, request, audience);
         }
         Ok(())
+    }
+
+    async fn outline_requests(
+        &self,
+        records: &ChapterRecords<'_>,
+        audience: RequestAudience,
+    ) -> Result<(Vec<space_person_request::Model>, BTreeSet<Target>), TaskError> {
+        let mut rows = self.repo().requests().await?;
+        let in_chapter = |at| records.contains(wire_time(at));
+        rows.retain(|row| {
+            (audience != RequestAudience::SharedChannel || row.number.is_some())
+                && (row.status == "pending"
+                    || in_chapter(row.created_at)
+                    || row.decided_at.is_some_and(in_chapter))
+        });
+        let live = self
+            .unerased(rows.iter().map(|row| Target::Request(row.id)))
+            .await?;
+        let visible = self.policy_allowed(live.clone()).await?;
+        // A changed request can require a reset only if its linked records would be visible absent policy.
+        rows.retain(|row| {
+            let target = Target::Request(row.id);
+            visible.contains(&target) || (records.request_changed(row.id) && live.contains(&target))
+        });
+        Ok((rows, visible))
     }
 }
 

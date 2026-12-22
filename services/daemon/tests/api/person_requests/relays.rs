@@ -5,6 +5,7 @@ use crate::helpers::{
     call_error, create_space, list_page, login, namespace_path, namespace_space_path, request,
     two_people,
 };
+use crate::tasks::assert_outline_reset_after_write;
 use crate::tasks::helpers as tasks;
 use chrono::DateTime;
 use reqwest::{Method, StatusCode};
@@ -446,6 +447,21 @@ async fn get_request_gives_not_me_only_to_sam() {
 async fn not_me_request_reopens_request_waiting_on_sam() {
     let (server, sam, juno, pending) = setup_relay().await;
     let declined = relay(&server, &sam, &juno, &pending).await;
+    let outline = format!(
+        "{}/tasks/{}/outline",
+        namespace_space_path("team"),
+        pending["from_task_key"].as_str().unwrap()
+    );
+    let saved = list_page(&server, &sam, &outline, &[]).await;
+    let records_for_request = |page: &Value| {
+        page["objects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["id"] == pending["id"])
+            .count()
+    };
+    assert_eq!(records_for_request(&saved), 2);
     let reopened = body(
         take_back(&server, &sam, &declined, None).await,
         StatusCode::OK,
@@ -454,6 +470,11 @@ async fn not_me_request_reopens_request_waiting_on_sam() {
     assert_eq!(reopened["state"], "open");
     assert_eq!(reopened["waits_on"]["name"], "alice");
     assert_eq!(reopened["proposals"][0]["status"], "pending");
+    assert_outline_reset_after_write(&server, &sam, &outline, saved["revision"].as_str().unwrap())
+        .await;
+    let fresh = list_page(&server, &sam, &outline, &[]).await;
+    assert_eq!(records_for_request(&fresh), 0);
+    assert_eq!(fresh["header"]["proposals"][0]["id"], pending["id"]);
     assert_eq!(
         entry(&server, &sam, pending["target"]["key"].as_str().unwrap()).await["state"],
         "proposed"

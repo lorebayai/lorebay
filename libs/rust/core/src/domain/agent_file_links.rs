@@ -259,10 +259,11 @@ pub async fn link_agent_file(
     .await?;
     super::agent_file_stores::resolve_file_version(write.transaction(), &row, None).await?;
     let task_title = record_file_work(write, task, now).await?;
-    write.record(
+    write.record_metadata(
         WriteOperation::LinkFile,
         &caller.tenant_id,
         vec![agent_file_refs(&row)],
+        [("created".into(), Value::Bool(created))].into(),
     );
     build_link_outcome(
         write.transaction(),

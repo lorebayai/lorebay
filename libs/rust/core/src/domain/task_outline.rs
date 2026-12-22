@@ -34,6 +34,7 @@ pub struct TaskOutlineInput {
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
+#[non_exhaustive]
 #[builder(field_defaults(setter(into)))]
 pub struct TaskOutline {
     pub task_id: String,
@@ -41,6 +42,7 @@ pub struct TaskOutline {
     pub revision: String,
     pub header: Option<TaskOutlineHeader>,
     /// A change page includes only these replacements from its header.
+    #[builder(default = None)]
     pub header_fields: Option<Vec<TaskOutlineHeaderField>>,
     pub chapters: Vec<TaskOutlineChapter>,
     pub objects: Vec<TaskOutlineObject>,
@@ -283,7 +285,7 @@ impl OutlineRead<'_> {
         let scope = delta
             .filter(|delta| delta.only_summary())
             .map(|_| &changed_chapters);
-        let (header, mut records) = self.records(&chapters, scope).await?;
+        let (header, mut records) = self.records(&chapters, scope, delta).await?;
         let counts = counts(&records);
         if let Some(delta) = delta {
             records.retain(|key, content| delta.includes(key.3, content));

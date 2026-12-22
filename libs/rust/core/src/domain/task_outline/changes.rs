@@ -11,8 +11,8 @@ use super::{
     OutlineRead, Records, TaskError, TaskOutlineContent as Content, TaskOutlineHeaderField as Field,
 };
 use crate::events::{
-    EVENT_RETENTION, Event, FILE_VERSION_DELETED, Position, backfill_position, outline_event_id,
-    read_events,
+    EVENT_RETENTION, Event, FILE_LINKED, FILE_VERSION_DELETED, Position, REQUEST_DECISION_VOIDED,
+    backfill_position, outline_event_id, read_events,
 };
 use crate::repository::{PersonRequestRepository, TaskRepository};
 use crate::{Allowance, CallContext, CallOperation, CallTarget};
@@ -194,7 +194,16 @@ impl Changes {
     }
 
     fn task_event(&mut self, event: &Event, record: &str, id: Uuid) -> Result<(), TaskError> {
-        if event.kind == FILE_VERSION_DELETED.name || event.operation == "DeleteTask" {
+        if event.kind == FILE_VERSION_DELETED.name
+            || event.operation == "DeleteTask"
+            || event.kind == REQUEST_DECISION_VOIDED.name
+            || (event.kind == FILE_LINKED.name
+                && event
+                    .metadata
+                    .get("created")
+                    .and_then(serde_json::Value::as_bool)
+                    != Some(true))
+        {
             return Err(reset());
         }
         match record {
@@ -217,7 +226,7 @@ impl Changes {
                     .entry(id)
                     .and_modify(|previous| *previous = (*previous).min(version))
                     .or_insert(version);
-                self.fields.insert(Field::Summary);
+                self.fields.extend([Field::Summary, Field::Draft]);
             }
             "task" if event.kind.starts_with("task.") => {
                 self.fields.insert(Field::Summary);
@@ -240,32 +249,6 @@ impl Changes {
         }
         Ok(())
     }
-}
-
-async fn request_tasks(
-    read: &OutlineRead<'_>,
-    events: &[Event],
-) -> Result<HashMap<Uuid, Uuid>, TaskError> {
-    let ids = events.iter().filter_map(request_id).collect::<Vec<_>>();
-    Ok(PersonRequestRepository::builder()
-        .connection(read.handle.transaction())
-        .build()
-        .by_ids(&ids)
-        .await?
-        .into_iter()
-        .filter(|row| {
-            row.tenant_id == read.task.tenant_id && row.space_id == Some(read.task.space_id)
-        })
-        .filter_map(|row| Some((row.id, row.from_task_id?)))
-        .collect())
-}
-
-fn request_id(event: &Event) -> Option<Uuid> {
-    let record = event.refs.record.as_ref()?;
-    if record.kind == "request" {
-        return Some(record.id);
-    }
-    event.metadata.get("request")?.as_str()?.parse().ok()
 }
 
 #[derive(Deserialize, PartialEq, Serialize)]
@@ -340,4 +323,30 @@ pub(super) fn reset() -> TaskError {
         code: "invalid",
         detail: "Read the outline again.".into(),
     }
+}
+
+async fn request_tasks(
+    read: &OutlineRead<'_>,
+    events: &[Event],
+) -> Result<HashMap<Uuid, Uuid>, TaskError> {
+    let ids = events.iter().filter_map(request_id).collect::<Vec<_>>();
+    Ok(PersonRequestRepository::builder()
+        .connection(read.handle.transaction())
+        .build()
+        .by_ids(&ids)
+        .await?
+        .into_iter()
+        .filter(|row| {
+            row.tenant_id == read.task.tenant_id && row.space_id == Some(read.task.space_id)
+        })
+        .filter_map(|row| Some((row.id, row.from_task_id?)))
+        .collect())
+}
+
+fn request_id(event: &Event) -> Option<Uuid> {
+    let record = event.refs.record.as_ref()?;
+    if record.kind == "request" {
+        return Some(record.id);
+    }
+    event.metadata.get("request")?.as_str()?.parse().ok()
 }
