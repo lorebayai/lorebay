@@ -37,6 +37,94 @@ use super::super::helpers::{
 use super::writes::{member, person, proposal};
 
 #[tokio::test]
+async fn identical_questions_and_request_notifications_report_counts_and_closed() {
+    with_postgres(check_identical_questions_and_notifications).await;
+    with_sqlite(async |fixture, _| check_identical_questions_and_notifications(fixture).await)
+        .await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "dedup and notification reads must match the real question rows"
+)]
+async fn check_identical_questions_and_notifications(fixture: &Fixture) {
+    fixture.space().await;
+    let task = new_task(&fixture.state, &fixture.agent, "Choose route").await;
+    let mut ids = Vec::new();
+    for options in [
+        ["East", "West"],
+        ["East", "West"],
+        ["North", "South"],
+        ["East", "West"],
+    ] {
+        let options: Vec<_> = options.iter().map(|l| json!({"label": l})).collect();
+        let body = json!({
+            "to": fixture.person.person_id, "task_id": task.task_id,
+            "question": "Pick a route", "options": options
+        });
+        let input: AskQuestion = serde_json::from_value(body).unwrap();
+        let asked = fixture
+            .state
+            .run_write(async |w| ask_question(w, &fixture.agent, SPACE, input).await)
+            .await
+            .unwrap();
+        ids.push(asked.request.details.id);
+    }
+    answer(
+        fixture,
+        &fixture.person,
+        &ids[3],
+        json!({"text": "East works"}),
+    )
+    .await
+    .unwrap();
+    let parsed = [0, 1, 2, 3].map(|i| Uuid::parse_str(&ids[i]).unwrap());
+    assert_identical_question_reads(fixture, parsed).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "dedup and notification reads must match the real question rows"
+)]
+async fn assert_identical_question_reads(
+    fixture: &Fixture,
+    [first, second, different, answered]: [Uuid; 4],
+) {
+    use lorebay_core::{IdenticalQuestionAsk, RequestNotificationRead};
+    use std::collections::HashSet;
+    let tenant_id = Uuid::parse_str(&fixture.person.tenant_id).unwrap();
+    let person_id = Uuid::parse_str(fixture.person.person_id()).unwrap();
+    let asks = [second, different, answered].map(|request_id| IdenticalQuestionAsk {
+        request_id,
+        person_id,
+        tenant_id,
+        earlier: vec![first],
+    });
+    let matched = lorebay_core::identical_questions_in(&fixture.database, &asks)
+        .await
+        .unwrap();
+    assert_eq!(matched, HashSet::from([(second, person_id)]));
+    let read = lorebay_core::request_notifications_in(
+        &fixture.database,
+        "https://lorebay.example",
+        tenant_id,
+        person_id,
+        &[first, second, different, answered],
+    )
+    .await
+    .unwrap();
+    let count = |id| match read.get(&id) {
+        Some(RequestNotificationRead::Open(facts)) => Some(facts.identical_open),
+        _ => None,
+    };
+    assert_eq!(
+        (count(first), count(second), count(different)),
+        (Some(2), Some(2), Some(1))
+    );
+    assert_eq!(read.get(&answered), Some(&RequestNotificationRead::Closed));
+}
+
+#[tokio::test]
 async fn read_task_outline_dates_answers_before_held_pick_settlement() {
     with_postgres(check_outline_answer_dates).await;
     with_sqlite(async |fixture, _| check_outline_answer_dates(fixture).await).await;

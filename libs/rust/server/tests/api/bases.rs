@@ -140,29 +140,42 @@ async fn assert_topology(
     if let Some(previews) = previews {
         assert_preview_isolation(bases, previews, &token, &call).await;
     }
-    if bases[0].host_str() == Some("127.0.0.1")
-        && bases[0].port().is_none()
-        && bases[1].scheme() == "https"
-        && bases[1].host_str() == Some("127.0.0.1")
-        && bases[1].port().is_none()
-    {
-        let response = call(
-            "GET",
-            "/.well-known/oauth-authorization-server/v2",
-            "127.0.0.1",
-            None,
-            Value::Null,
-        )
-        .await;
-        assert_eq!(response.0, 404);
-        assert_eq!(
-            serde_json::from_slice::<Value>(&response.2).unwrap()["code"],
-            "not_found.generic"
-        );
-    }
     assert!(calls.try_recv().is_err());
     assert_web_fallback(&bases[0], &call, calls).await;
     serving.abort();
+}
+
+#[tokio::test]
+async fn split_scheme_host_does_not_match_https_api_route() {
+    let fixture = Fixture::new().await;
+    let (upstream_url, upstream, mut calls) = recording_upstream().await;
+    let bases = json!({
+        "web": "http://127.0.0.1",
+        "api": "https://127.0.0.1/v2",
+        "mcp": "https://127.0.0.1/mcp"
+    });
+    let router = Server::builder(origin_config(&fixture, &bases, &upstream_url))
+        .build()
+        .await
+        .unwrap();
+    let response = router
+        .oneshot(
+            Request::get("/.well-known/oauth-authorization-server/v2")
+                .header("host", "127.0.0.1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let body = to_bytes(response.into_body(), 65536).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["code"],
+        "not_found.generic"
+    );
+    assert!(calls.try_recv().is_err());
+    upstream.abort();
+    fixture.close().await;
 }
 
 async fn assert_api_and_mcp(

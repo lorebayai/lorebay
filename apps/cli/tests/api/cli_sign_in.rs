@@ -116,8 +116,10 @@ async fn agent_list_keeps_cli_sign_in_when_two_commands_refresh_at_once() {
     let server = Server::start().await;
     server.login().await;
     let other = add_namespace(&server);
-    let mut expired = server.credentials();
+    let before = server.credentials();
+    let mut expired = before.clone();
     expired["expires_at"] = json!(0);
+    expired["access_token"] = json!(corrupt_signature(before["access_token"].as_str().unwrap()));
     server.save_credentials(&expired);
     let first = server
         .cli(&["agent", "list", "--namespace", "team", "--json"])
@@ -135,6 +137,7 @@ async fn agent_list_keeps_cli_sign_in_when_two_commands_refresh_at_once() {
     assert_success(&first.unwrap());
     assert_success(&second.unwrap());
     assert_success(&server.run(&["agent", "list", "--namespace", "team"]).await);
+    assert!(server.credentials()["refresh_token"] != before["refresh_token"]);
     let saved: Value =
         serde_json::from_slice(&fs::read(server.home().join(CREDENTIALS_FILE)).unwrap()).unwrap();
     assert!(saved["sign_ins"].as_array().unwrap().contains(&other));
@@ -315,11 +318,24 @@ async fn agent_list_reports_invalid_credentials_without_printing_secrets() {
 async fn logout_refreshes_cli_sign_in_when_access_token_is_expired() {
     let server = Server::start().await;
     server.login().await;
-    let mut expired = server.credentials();
+    let before = server.credentials();
+    let mut expired = before.clone();
     expired["expires_at"] = json!(0);
+    expired["access_token"] = json!(corrupt_signature(before["access_token"].as_str().unwrap()));
     server.save_credentials(&expired);
     assert_success(&server.run(&["logout", "--json"]).await);
     assert_signed_out(&server);
+    assert_server_sign_in_ended(&server, &before).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "CLI credentials always carry a dot-separated JWT signature"
+)]
+fn corrupt_signature(token: &str) -> String {
+    let (claims, signature) = token.rsplit_once('.').unwrap();
+    let first = if signature.starts_with('A') { "B" } else { "A" };
+    format!("{claims}.{first}{}", &signature[1..])
 }
 
 #[tokio::test]

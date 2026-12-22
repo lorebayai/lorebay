@@ -9,7 +9,6 @@ use reqwest::{Method, Response, StatusCode};
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
-use tokio::task::yield_now;
 use tokio::time::{sleep, timeout};
 use url::Url;
 use uuid::Uuid;
@@ -307,18 +306,19 @@ async fn wait_for_deliveries(
     account: Uuid,
     ready: impl Fn(&[DeliveryIntent]) -> bool,
 ) -> Result<Vec<DeliveryIntent>> {
-    timeout(Duration::from_secs(15), async {
+    let database = server.open_database().await;
+    let result = timeout(Duration::from_secs(15), async {
         loop {
-            let database = server.open_database().await;
             let rows = list_deliveries(&database, account).await?;
-            database.close().await?;
             if ready(&rows) {
                 return Ok::<_, anyhow::Error>(rows);
             }
-            yield_now().await;
+            sleep(Duration::from_millis(25)).await;
         }
     })
-    .await?
+    .await;
+    database.close().await?;
+    result?
 }
 
 async fn wait_for_reminder(stub: &MailStub, to: &str) -> Result<RecordedMail> {

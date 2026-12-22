@@ -54,6 +54,114 @@ async fn assert_second_claim_refused(fixture: &Fixture) {
 }
 
 #[tokio::test]
+async fn claim_task_serializes_concurrent_claim_and_finish() {
+    with_postgres(async |fixture| {
+        fixture.space().await;
+        assert_concurrent_claims_and_finish(fixture).await;
+    })
+    .await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "barriers prove claim and finish serialize through the task row lock"
+)]
+async fn assert_concurrent_claims_and_finish(fixture: &Fixture) {
+    let parent = fixture.task("Planning race").await;
+    let planned = fixture
+        .state
+        .run_write(async |write| {
+            let title: lorebay_core::TaskTitle = "Queued race".to_owned().try_into().unwrap();
+            plan_task(write, &fixture.agent, SPACE, parent.task_id.expose(), title).await
+        })
+        .await
+        .unwrap();
+    let other = fixture.agent_named(&fixture.agent, "Other worker").await;
+
+    let pause = Pause::default();
+    let first_state = fixture.state_with(Gates {
+        before_commit: Some(pause.gate()),
+        ..Default::default()
+    });
+    let (pid_tx, mut pid) = mpsc::unbounded_channel();
+    let second_state = fixture.state_with(Gates {
+        report_pid: Some(pid_tx),
+        ..Default::default()
+    });
+    let (first_caller, first_task) = (fixture.agent.clone(), planned.clone());
+    let first = tokio::spawn(async move {
+        first_state
+            .run_write(async |w| claim_task(w, &first_caller, target(&first_task)).await)
+            .await
+    });
+    pause.reached().await;
+    let (second_caller, second_task) = (other.clone(), planned.clone());
+    let second = tokio::spawn(async move {
+        second_state
+            .run_write(async |w| claim_task(w, &second_caller, target(&second_task)).await)
+            .await
+    });
+    fixture.wait_for_lock(next_pid(&mut pid).await).await;
+    pause.release();
+    let claimed = first.await.unwrap().unwrap();
+    assert_eq!(second.await.unwrap().unwrap_err().code(), "task.held");
+    let stored = fixture.read(&planned).await;
+    assert_eq!(stored.task.holder, claimed.task.holder);
+    assert_eq!(stored.task.state, TaskState::Working);
+
+    assert_claim_after_finish_refused(fixture, &planned, &other).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "a commit barrier proves claim observes the committed finish state"
+)]
+async fn assert_claim_after_finish_refused(fixture: &Fixture, task: &CreatedTask, other: &Caller) {
+    let pause = Pause::default();
+    let finish_state = fixture.state_with(Gates {
+        before_commit: Some(pause.gate()),
+        ..Default::default()
+    });
+    let (pid_tx, mut pid) = mpsc::unbounded_channel();
+    let claim_state = fixture.state_with(Gates {
+        report_pid: Some(pid_tx),
+        ..Default::default()
+    });
+    let (holder, held) = (fixture.agent.clone(), task.clone());
+    let finishing = tokio::spawn(async move {
+        let input = TaskFinishInput::builder()
+            .ending(TaskEnding::Done)
+            .result(Some(
+                TaskResultInput::try_new(
+                    TaskResultDraft::builder()
+                        .headline(Some("Done".to_owned()))
+                        .build(),
+                )
+                .unwrap(),
+            ))
+            .build();
+        finish_state
+            .run_write(async |w| finish_task(w, &holder, target(&held), input).await)
+            .await
+    });
+    pause.reached().await;
+    let (rival, rival_task) = (other.clone(), task.clone());
+    let claiming = tokio::spawn(async move {
+        claim_state
+            .run_write(async |w| claim_task(w, &rival, target(&rival_task)).await)
+            .await
+    });
+    fixture.wait_for_lock(next_pid(&mut pid).await).await;
+    pause.release();
+    finishing.await.unwrap().unwrap();
+    assert_eq!(
+        claiming.await.unwrap().unwrap_err().code(),
+        "task.state_invalid"
+    );
+    assert_eq!(fixture.read(task).await.task.state, TaskState::Done);
+}
+
+#[tokio::test]
 async fn renewed_claim_survives_lapse_job_and_lapsed_task_refuses_renewal() {
     with_postgres(async |fixture| {
         fixture.space().await;

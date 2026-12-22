@@ -1,8 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
 use std::fs::{self, File};
+use std::future::pending;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::State;
@@ -10,6 +13,7 @@ use axum::http::{Method, Request, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use futures_util::stream;
 use lorebay_config::{SectionSources, SectionsError};
 use lorebay_http::RouteLimits;
 use lorebay_notifications::{EmailClass, default_notifier};
@@ -512,19 +516,82 @@ async fn callback_signature_is_checked_before_the_release_gate() {
 #[tokio::test]
 async fn callback_refuses_oversized_body_before_checking_signature() {
     let fixture = Fixture::new().await;
-    let (router, calls) = callback_router(&fixture).await;
-    let mut request = callback_request(Method::POST, None);
-    request
+    let limits = RouteLimits::builder().body_limit(9_usize).build();
+    let (router, calls, checks) = callback_router_with(&fixture, limits, false).await;
+    let mut declared = callback_request(Method::POST, None);
+    declared
         .headers_mut()
         .insert("content-length", "10".parse().unwrap());
-    let response = router.oneshot(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let chunked = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/ref/callbacks")
+        .header("content-type", "application/json")
+        .body(Body::from_stream(stream::iter([
+            Ok::<_, Infallible>(Bytes::from_static(b"12345")),
+            Ok(Bytes::from_static(b"67890")),
+        ])))
+        .unwrap();
+    for request in [declared, chunked] {
+        let response = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(
+            response_json(response).await["code"],
+            "validation.payload_too_large"
+        );
+    }
+    let mut wrong_type = callback_request(Method::POST, Some("signed:{\"ref\":1}"));
+    wrong_type
+        .headers_mut()
+        .insert("content-type", "text/plain".parse().unwrap());
+    let response = router.oneshot(wrong_type).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
     assert_eq!(
         response_json(response).await["code"],
-        "validation.payload_too_large"
+        "validation.unsupported_media_type"
     );
+    assert_eq!(checks.load(Ordering::SeqCst), 1);
     assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_callback_timeouts(&fixture).await;
     fixture.close().await;
+}
+
+async fn assert_callback_timeouts(fixture: &Fixture) {
+    let short = Duration::from_millis(25);
+    let long = Duration::from_millis(500);
+    for (body_idle, body_whole) in [(short, long), (long, short)] {
+        let limits = RouteLimits::builder()
+            .body_limit(9_usize)
+            .body_idle(body_idle)
+            .body_whole(body_whole)
+            .build();
+        let (router, calls, checks) = callback_router_with(fixture, limits, false).await;
+        let stalled = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/ref/callbacks")
+            .header("content-type", "application/json")
+            .body(Body::from_stream(stream::pending::<
+                Result<Bytes, Infallible>,
+            >()))
+            .unwrap();
+        let response = router.oneshot(stalled).await.unwrap();
+        assert_eq!(response.status(), StatusCode::REQUEST_TIMEOUT);
+        assert_eq!(response_json(response).await["code"], "request.timeout");
+        assert_eq!(checks.load(Ordering::SeqCst), 0);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+    let limits = RouteLimits::builder()
+        .body_limit(9_usize)
+        .timeout(long)
+        .build();
+    let (router, calls, checks) = callback_router_with(fixture, limits, true).await;
+    let response = router
+        .oneshot(callback_request(Method::POST, Some("signed:{\"ref\":1}")))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response_json(response).await["code"], "server.timeout");
+    assert_eq!(checks.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
 
 fn callback_request(method: Method, signature: Option<&str>) -> Request<Body> {
@@ -538,12 +605,25 @@ fn callback_request(method: Method, signature: Option<&str>) -> Request<Body> {
     request.body(Body::from(r#"{"ref":1}"#)).unwrap()
 }
 
+async fn callback_router(fixture: &Fixture) -> (Router, Arc<AtomicUsize>) {
+    let limits = RouteLimits::builder().body_limit(9_usize).build();
+    let (router, calls, _) = callback_router_with(fixture, limits, false).await;
+    (router, calls)
+}
+
 #[expect(
     clippy::result_large_err,
     reason = "the signature callback returns the shared Problem type"
 )]
-async fn callback_router(fixture: &Fixture) -> (Router, Arc<AtomicUsize>) {
-    let signature = SignatureCheck::new(|headers, body| {
+async fn callback_router_with(
+    fixture: &Fixture,
+    limits: RouteLimits,
+    hang: bool,
+) -> (Router, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+    let checks = Arc::new(AtomicUsize::new(0));
+    let checked = checks.clone();
+    let signature = SignatureCheck::new(move |headers, body| {
+        checked.fetch_add(1, Ordering::SeqCst);
         if headers.get("ref-signature").map(|value| value.as_bytes())
             == Some([b"signed:", body].concat().as_slice())
         {
@@ -564,6 +644,9 @@ async fn callback_router(fixture: &Fixture) -> (Router, Arc<AtomicUsize>) {
     let calls = Arc::new(AtomicUsize::new(0));
     let counter = calls.clone();
     let handler = post(move |body: Bytes| async move {
+        if hang {
+            pending::<()>().await;
+        }
         counter.fetch_add(1, Ordering::SeqCst);
         body
     });
@@ -572,7 +655,7 @@ async fn callback_router(fixture: &Fixture) -> (Router, Arc<AtomicUsize>) {
         .path("/v1/ref/callbacks")
         .surface(Some(Surface("ref_callbacks")))
         .signature(Some(signature))
-        .limits(RouteLimits::builder().body_limit(9_usize).build())
+        .limits(limits)
         .router(Router::new().route("/", handler))
         .build();
     let router = Server::builder(fixture.config.clone())
@@ -581,7 +664,7 @@ async fn callback_router(fixture: &Fixture) -> (Router, Arc<AtomicUsize>) {
         .build()
         .await
         .unwrap();
-    (router, calls)
+    (router, calls, checks)
 }
 
 async fn departed_agent_token(fixture: &mut Fixture) -> String {

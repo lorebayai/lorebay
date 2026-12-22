@@ -60,11 +60,6 @@ pub mod reference_host;
 
 pub type ListenerAddresses = (Option<SocketAddr>, SocketAddr, Option<SocketAddr>);
 
-#[path = "../../../core/tests/api/helpers/sqlite_busy.rs"]
-mod sqlite_busy;
-
-pub use sqlite_busy::*;
-
 pub const TEST_HASH_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 pub struct Fixture {
@@ -802,28 +797,6 @@ impl Visit for TransactionMode {
             self.write = true;
         }
     }
-}
-
-pub async fn wait_for_person_tenant_lock(database: &DatabaseConnection) -> Result<()> {
-    wait_for_database_lock_waiters(database, 1, |waiting| {
-        waiting[0].contains("space_tenant") && waiting[0].contains("FOR NO KEY UPDATE")
-    })
-    .await?;
-    Ok(())
-}
-
-#[expect(
-    clippy::disallowed_methods,
-    reason = "SeaQuery has no SQLite busy_timeout pragma builder"
-)]
-pub async fn set_sqlite_busy_timeout(
-    connection: &DatabaseConnection,
-    milliseconds: u32,
-) -> Result<()> {
-    connection
-        .execute_unprepared(&format!("PRAGMA busy_timeout = {milliseconds}"))
-        .await?;
-    Ok(())
 }
 
 pub fn public_listener() -> (Dispatch, oneshot::Receiver<ListenerAddresses>) {

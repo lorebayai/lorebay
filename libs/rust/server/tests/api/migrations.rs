@@ -5,7 +5,9 @@ use std::time::Duration;
 use chrono::Utc;
 use lorebay_auth::Config as IdentityConfig;
 use lorebay_database::{DatabaseOptions, HostMigrations, MIGRATION_LOCK, MigrateError, migrate};
-use lorebay_server::{MigrationRefusal, OrgConfig, OssMigrator, Server, ServerConfig, ServerError};
+use lorebay_server::{
+    MigrationRefusal, OSS_TABLES, OrgConfig, OssMigrator, Server, ServerConfig, ServerError,
+};
 use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
 use lorebay_types::Secret;
 use sea_orm::sea_query::ForeignKey as ForeignKeyBuilder;
@@ -490,6 +492,11 @@ async fn oss_migrations_accept_previous_release_person_writes() {
     migrate(&database, OssMigrator, HostMigrations::default())
         .await
         .unwrap();
+    let mut actual = tables(&database).await;
+    actual.remove("lorebay_migration");
+    actual.remove("sqlite_sequence");
+    let expected: BTreeSet<String> = OSS_TABLES.iter().copied().map(str::to_owned).collect();
+    assert_eq!(actual, expected);
     assert_preview_grant_space_index(&database).await;
     let tenant_id = Uuid::now_v7();
     let now = Utc::now().fixed_offset();

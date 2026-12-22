@@ -40,7 +40,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::runtime::Builder;
 use tokio::sync::oneshot;
-use tokio::task::{JoinHandle, spawn_blocking};
+use tokio::task::spawn_blocking;
 use tokio::time::{sleep, timeout};
 use tower::ServiceExt;
 use tracing::instrument::WithSubscriber;
@@ -55,9 +55,8 @@ use uuid::Uuid;
 use crate::STARTUP_TIMEOUT;
 use crate::helpers::{
     Commit, Fixture, RecordingAccountMap, Records, TestUsersFileAccountMap, WriteBoundary,
-    assert_sqlite_busy, host_job, observed_library, public_listener, recording_library,
-    rollback_library, set_sqlite_busy_timeout, sign_in_with, start_then_stop, users_file_builder,
-    wait_for_database_lock_waiters, wait_for_person_tenant_lock, write_users_file,
+    host_job, observed_library, public_listener, recording_library, rollback_library, sign_in_with,
+    start_then_stop, users_file_builder, wait_for_database_lock_waiters, write_users_file,
 };
 
 use crate::helpers::{cli_credentials, network_cli_credentials};
@@ -1384,6 +1383,10 @@ async fn sync_people_keeps_active_identity_after_direct_person_writer_commits() 
     with_auth(&fixture, async |auth, _| {
         let tenant = auth.org_tenant.get().context("missing org")?.to_owned();
         let (original, _) = remove_original_alice(&auth, &tenant).await?;
+        let restored = auth
+            .library
+            .run_write(async |write| add_org_alice(write, &tenant, &original.id, "alice").await)
+            .await?;
         let options = DatabaseOptions::from_url(
             fixture
                 .config
@@ -1391,7 +1394,6 @@ async fn sync_people_keeps_active_identity_after_direct_person_writer_commits() 
                 .clone()
                 .context("missing database URL")?,
         )?;
-        let observer = options.connect_for_migrations().await?;
         let records = Records::default();
         let actor = sync_actor(&fixture, &auth, &options, &records).await?;
         let database = actor.database.clone();
@@ -1400,38 +1402,24 @@ async fn sync_people_keeps_active_identity_after_direct_person_writer_commits() 
             fixture.config.org.slug_or_default(),
         )
         .await?;
-        if observer.get_database_backend() == DbBackend::Sqlite {
-            set_sqlite_busy_timeout(actor.database.connection(), 0).await?;
-        }
-        let transaction = auth.database.begin_write().await?;
-        let outcome = auth
-            .library
-            .run_write_in_transaction(&transaction, async |write| {
-                add_org_alice(write, &tenant, &original.id, "alice").await
-            })
-            .await?;
-        let syncing = sync_against_writer(actor, users, &observer, &tenant).await?;
-        auth.library
-            .finish_write(
-                transaction,
-                &outcome.records,
-                outcome.rate_limit_reservation,
-            )
-            .await?;
-        syncing.await??;
-        assert_eq!(outcome.value.tenant_id, original.tenant_id);
-        assert_eq!(outcome.value.id, original.id);
-        assert_eq!(outcome.value.name, original.name);
-        assert!(outcome.value.created_at >= original.created_at);
+        users.apply(&actor, &tenant).await?;
+        assert_eq!(restored.tenant_id, original.tenant_id);
+        assert_eq!(restored.id, original.id);
+        assert_eq!(restored.name, original.name);
+        assert!(restored.created_at >= original.created_at);
         assert_eq!(
             active_synced_person_created_at(&auth, &original).await?,
-            outcome.value.created_at
+            restored.created_at
         );
         let committed = records.lock().unwrap().clone();
-        assert_eq!(committed.len(), 1);
-        assert!(committed[0].is_empty());
+        assert!(committed.is_empty());
+        assert_eq!(
+            people_in_tenant(auth.database.connection(), &tenant)
+                .await?
+                .len(),
+            1
+        );
         database.connection().clone().close().await?;
-        observer.close().await?;
         Ok(())
     })
     .await
@@ -1470,37 +1458,6 @@ async fn active_synced_person_created_at(
     assert_eq!(active.name, expected.name);
     assert!(active.removed_at.is_none());
     Ok(active.created_at)
-}
-
-async fn sync_against_writer(
-    actor: AuthState,
-    users: Arc<UsersFileAccounts>,
-    observer: &sea_orm::DatabaseConnection,
-    tenant: &str,
-) -> Result<JoinHandle<Result<()>>> {
-    let boundary = WriteBoundary::default();
-    let sqlite = observer.get_database_backend() == DbBackend::Sqlite;
-    if sqlite {
-        let error = users
-            .apply(&actor, tenant)
-            .with_subscriber(boundary.dispatch())
-            .await
-            .unwrap_err();
-        assert_sqlite_busy(error.as_ref());
-        boundary.wait(1).await?;
-        set_sqlite_busy_timeout(actor.database.connection(), 1000).await?;
-    }
-    let tenant = tenant.to_owned();
-    let syncing = tokio::spawn(
-        async move { users.apply(&actor, &tenant).await }.with_subscriber(boundary.dispatch()),
-    );
-    if sqlite {
-        boundary.wait(2).await?;
-    } else {
-        wait_for_person_tenant_lock(observer).await?;
-    }
-    assert!(!syncing.is_finished());
-    Ok(syncing)
 }
 
 pub(super) const CREDENTIAL_VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";

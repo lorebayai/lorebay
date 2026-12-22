@@ -644,7 +644,27 @@ async fn read_task_returns_outline_page_when_requested() {
         .map(|row| row["record"].clone())
         .collect::<Vec<_>>();
     assert_eq!(records, checkpoints);
+    assert_outline_caller_binding(&server, &person, &viewer, &outline, since).await;
     server.stop().await;
+}
+
+async fn assert_outline_caller_binding(
+    server: &Server,
+    person: &Value,
+    viewer: &Value,
+    outline: &str,
+    since: &str,
+) {
+    assert_outline_reset(server, person, outline, &[("since", since)]).await;
+    let viewer_page = list_page(server, viewer, outline, &[("limit", "2")]).await;
+    let viewer_cursor = viewer_page["next_cursor"].as_str().unwrap();
+    let problem = assert_problem(
+        list_response(outline, server, person, &[("cursor", viewer_cursor)]).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(problem["errors"][0]["field"], "cursor");
 }
 
 pub(crate) async fn assert_outline_reset(
