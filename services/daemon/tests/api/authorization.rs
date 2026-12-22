@@ -212,7 +212,7 @@ async fn get_sign_in_request_fails_when_unused_client_was_removed() {
     let person = create_password_session_ok(&server, DEVICE_A).await;
     let cli = server.tokens().await;
     let code = server
-        .approve_code_for(&pending, cli["access_token"].as_str().unwrap(), None)
+        .approve_code_for(&pending, person["access_token"].as_str().unwrap(), None)
         .await;
     let listed = list(&server, &cli, &api("/namespaces/team/agents")).await;
     let id = listed
@@ -345,18 +345,8 @@ async fn get_sign_in_request_fails_when_code_challenge_is_missing() {
         input[field] = value;
         assert_rejected_by_both(&server, input, &tokens, field).await;
     }
-    let mut missing_resource = input.clone();
-    missing_resource.as_object_mut().unwrap().remove("resource");
-    assert_rejected_by_both_code(
-        &server,
-        missing_resource,
-        &tokens,
-        "resource",
-        "invalid_target",
-    )
-    .await;
     for resource in [
-        Value::Null,
+        json!(""),
         json!(server.api_base()),
         json!(format!("http://{}{}/", server.address, mcp_path())),
         json!(format!("{}/nobody", server.mcp_resource)),
@@ -747,11 +737,12 @@ async fn authorization_keeps_existing_names_and_allows_another_sponsors_identity
     let server = two_people().await;
     let prior = server.authorize_agent(AGENT_NAME).await;
     let person = server.tokens().await;
+    let session = create_password_session_ok(&server, DEVICE_A).await;
     let input = authorization_request(&prior.client_id, TOKEN_REDIRECT_URI, &server);
     let mut input = input;
     input["decision"] = json!("connect");
     input["posts"] = json!(false);
-    let code = decide(&server, "team", input, &person).await["code"].clone();
+    let code = decide(&server, "team", input, &session).await["code"].clone();
     let zero = successful_tokens(server.exchange_code(&prior.client_id, &code).await).await;
     let started = server
         .json(
@@ -1717,4 +1708,142 @@ async fn assert_429_too_many_connects(response: Response, expected_phrase: &str)
         format!("You've started {expected_phrase}. Try again at {retry_at_str}."),
         "{body}"
     );
+}
+
+#[tokio::test]
+async fn authorize_without_resource_lets_the_person_pick() {
+    let server = two_people().await;
+    let alice = create_password_session_ok(&server, DEVICE_A).await;
+    let client = server.register_client("Picker client").await;
+    let mut input = authorization_request(&client, TOKEN_REDIRECT_URI, &server);
+    input.as_object_mut().unwrap().remove("resource");
+    let read = read_request(&server, input.clone(), Some(&alice)).await;
+    assert_eq!(read.status(), StatusCode::OK);
+    let body: Value = read.json().await.unwrap();
+    assert!(body.get("tenant").is_none());
+    assert_eq!(body["person"]["name"], TEST_USERNAME);
+    let namespaces = body["namespaces"].as_array().unwrap();
+    assert_eq!(namespaces.len(), 2);
+    assert_eq!(namespaces[0]["slug"], TEST_USERNAME);
+    assert_eq!(namespaces[1]["slug"], "team");
+    let personal_id = namespaces[0]["id"].as_str().unwrap().to_owned();
+    let bob_connect = json!({"request": input, "decision": "connect", "posts": false});
+    assert_problem(
+        decision(&server, "bob", bob_connect, Some(&alice)).await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    let mut cancel = input.clone();
+    cancel["decision"] = json!("cancel");
+    let cancelled = decide(&server, TEST_USERNAME, cancel, &alice).await;
+    assert_eq!(cancelled["error"], "access_denied");
+    assert_eq!(cancelled["state"], STATE);
+    input["decision"] = json!("connect");
+    input["posts"] = json!(false);
+    let approved = decide(&server, TEST_USERNAME, input, &alice).await;
+    let tokens = successful_tokens(server.exchange_code(&client, &approved["code"]).await).await;
+    let claims = decode_claims(tokens["access_token"].as_str().unwrap());
+    assert_eq!(claims["tenant_id"], personal_id);
+    let space = server
+        .internal(
+            Method::POST,
+            &format!("/v1/namespaces/{TEST_USERNAME}/spaces"),
+            "127.0.0.1",
+        )
+        .bearer_auth(alice["access_token"].as_str().unwrap())
+        .json(&json!({"name": "Personal space"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(space.status(), StatusCode::CREATED);
+    let space: Value = space.json().await.unwrap();
+    let target = (TEST_USERNAME, space["id"].as_str().unwrap());
+    join_agent_in_namespace(&server, &alice, &tokens, target, "Picker agent").await;
+    assert_bound_personal(&server, &tokens, &personal_id).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn browser_only_operation_refuses_an_agent() {
+    let server = Server::start().await;
+    let cli = server.tokens().await;
+    let client = server.register_client("Unnamed agent").await;
+    let code = server.approve_code(&client).await;
+    let unnamed = successful_tokens(server.exchange_code(&client, &code).await).await;
+    let named = server.authorize_agent("Named agent").await.tokens;
+    let mut query = form_urlencoded::Serializer::new(String::new());
+    for (key, value) in authorization_request(&client, TOKEN_REDIRECT_URI, &server)
+        .as_object()
+        .unwrap()
+    {
+        query.append_pair(key, value.as_str().unwrap());
+    }
+    let auth_path = format!("/v1/me/sign-in-requests/authorize?{}", query.finish());
+    let routes = [
+        (Method::GET, auth_path.as_str(), &unnamed),
+        (Method::GET, auth_path.as_str(), &cli),
+        (Method::GET, "/v1/me/sign-in-requests/anything", &unnamed),
+        (Method::GET, "/v1/me/sign-in-requests/anything", &cli),
+        (Method::POST, "/v1/namespaces/team/sign-ins", &unnamed),
+        (Method::POST, "/v1/namespaces/team/sign-ins", &cli),
+        (Method::POST, "/v1/namespaces/team/mark-seen", &named),
+        (Method::POST, "/v1/namespaces/team/mark-seen", &cli),
+    ];
+    for (method, path, caller) in routes {
+        let mut req = server
+            .internal(method.clone(), path, "127.0.0.1")
+            .bearer_auth(caller["access_token"].as_str().unwrap());
+        if method == Method::POST {
+            req = req.header("content-type", "text/plain").body("not json");
+        }
+        assert_problem(
+            req.send().await.unwrap(),
+            StatusCode::FORBIDDEN,
+            "caller.browser_only",
+        )
+        .await;
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn agent_token_at_another_org_names_its_org() {
+    let server = two_people().await;
+    let agent = server.authorize_agent(AGENT_NAME).await.tokens;
+    let cli = server.tokens().await;
+    let plain = "It doesn't exist or you don't have access.";
+    for slug in [TEST_USERNAME, "nobody"] {
+        let detail =
+            format!("This tool is connected to Team only. Connect it to {slug} separately.");
+        for path in [
+            api(&format!("/namespaces/{slug}")),
+            api(&format!("/namespaces/{slug}/agents")),
+        ] {
+            let problem = assert_problem(
+                request(&server, &agent, Method::GET, &path, Value::Null).await,
+                StatusCode::NOT_FOUND,
+                "not_found.generic",
+            )
+            .await;
+            assert_eq!(problem["exit_code"], 4);
+            assert_eq!(problem["detail"], detail);
+        }
+    }
+    for (tokens, slug) in [(&agent, "Bad_Slug"), (&cli, "bob")] {
+        for path in [
+            api(&format!("/namespaces/{slug}")),
+            api(&format!("/namespaces/{slug}/agents")),
+        ] {
+            let problem = assert_problem(
+                request(&server, tokens, Method::GET, &path, Value::Null).await,
+                StatusCode::NOT_FOUND,
+                "not_found.generic",
+            )
+            .await;
+            assert_eq!(problem["exit_code"], 4);
+            assert_eq!(problem["detail"], plain);
+        }
+    }
+    server.stop().await;
 }

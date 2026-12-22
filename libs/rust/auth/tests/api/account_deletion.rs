@@ -547,6 +547,7 @@ async fn authorization_creates_connection_independent_of_agent_names_in_other_or
         )
         .await?;
         let client_id = reg["client_id"].as_str().context("missing client_id")?;
+        let session = create_browser_session(&creds_b.state, "alice").await?;
         let allowed = response_json(
             auth_request(
                 &creds_b.state,
@@ -560,7 +561,7 @@ async fn authorization_creates_connection_independent_of_agent_names_in_other_or
                     "code_challenge_method": "S256",
                     "resource": format!("{}/org-b", creds_b.state.bases.mcp.as_str().trim_end_matches('/'))
                 }, "decision": "connect", "posts": false}),
-                Some(token(&creds_b.alice.cli)?),
+                Some(token(&session)?),
             )
             .await?,
             StatusCode::CREATED,

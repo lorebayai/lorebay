@@ -148,7 +148,8 @@ async fn connect_t12_space_and_agents(
     )
     .await;
     let join_code = prompt["join_code"].as_str().unwrap();
-    let agent_a = oauth_agent_connection(addresses, alice, &prompt, "T12 asker tool").await;
+    let browser = browser_session(addresses.1, "alice").await;
+    let agent_a = oauth_agent_connection(addresses, &browser, &prompt, "T12 asker tool").await;
     let joined_a = join_space_agent(
         addresses.0,
         &agent_a,
@@ -156,7 +157,7 @@ async fn connect_t12_space_and_agents(
         ("T12 Asker", join_code, 200),
     )
     .await;
-    let agent_b = oauth_agent_connection(addresses, alice, &prompt, "T12 other tool").await;
+    let agent_b = oauth_agent_connection(addresses, &browser, &prompt, "T12 other tool").await;
     join_space_agent(
         addresses.0,
         &agent_b,

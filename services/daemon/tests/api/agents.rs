@@ -787,12 +787,13 @@ async fn list_agents_fails_when_caller_is_agent() {
     let input = json!({"client_id": agent.client_id, "redirect_uri": REDIRECT_URI,
         "response_type": "code", "code_challenge": PKCE_CHALLENGE,
         "code_challenge_method": "S256"});
-    assert_person_required(
+    assert_problem(
         read_request(&server, input.clone(), Some(&agent.tokens)).await,
-        None,
+        StatusCode::FORBIDDEN,
+        "caller.browser_only",
     )
     .await;
-    assert_person_required(
+    assert_problem(
         server
             .internal(Method::POST, "/v1/namespaces/team/sign-ins", "127.0.0.1")
             .bearer_auth(agent.tokens["access_token"].as_str().unwrap())
@@ -800,7 +801,8 @@ async fn list_agents_fails_when_caller_is_agent() {
             .send()
             .await
             .unwrap(),
-        None,
+        StatusCode::FORBIDDEN,
+        "caller.browser_only",
     )
     .await;
     assert_contract_person_required(server.log_out(agent.tokens["access_token"].as_str()).await)

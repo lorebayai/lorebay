@@ -198,14 +198,49 @@ pub(super) async fn register_client(auth: &AuthState, name: &str) -> Result<Stri
     Ok(body["client_id"].as_str().unwrap().to_owned())
 }
 
+async fn browser_for(auth: &AuthState, bearer: &str) -> Result<String> {
+    let namespaces = credential_body(
+        credential_request(
+            auth,
+            (Method::GET, "/namespaces", Value::Null, Some(bearer)),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let username = namespaces["items"][0]["slug"]
+        .as_str()
+        .context("missing personal namespace slug")?;
+    let session = credential_body(
+        credential_request_with_device(
+            auth,
+            (
+                Method::POST,
+                "/me/sessions",
+                json!({"method": "password", "login": username, "password": PASSWORD}),
+                None,
+            ),
+            Some(SESSION_DEVICE),
+        )
+        .await?,
+        StatusCode::CREATED,
+    )
+    .await?;
+    Ok(session["access_token"]
+        .as_str()
+        .context("missing browser token")?
+        .to_owned())
+}
+
 async fn read_auth_request(auth: &AuthState, input: &Value, bearer: &str) -> Result<bool> {
+    let browser = browser_for(auth, bearer).await?;
     let mut query = form_urlencoded::Serializer::new(String::new());
     for (key, value) in input["request"].as_object().context("missing request")? {
         query.append_pair(key, value.as_str().context("non-string parameter")?);
     }
     let path = format!("/me/sign-in-requests/authorize?{}", query.finish());
     let response =
-        credential_request(auth, (Method::GET, &path, Value::Null, Some(bearer))).await?;
+        credential_request(auth, (Method::GET, &path, Value::Null, Some(&browser))).await?;
     Ok(response.status() == StatusCode::OK)
 }
 
@@ -215,8 +250,9 @@ pub(super) async fn approve_code(auth: &AuthState, client: &str, bearer: &str) -
 }
 
 async fn approve_input(auth: &AuthState, input: Value, bearer: &str) -> Result<String> {
+    let browser = browser_for(auth, bearer).await?;
     anyhow::ensure!(
-        read_auth_request(auth, &input, bearer).await?,
+        read_auth_request(auth, &input, &browser).await?,
         "consent request read failed"
     );
     let body = credential_body(
@@ -234,7 +270,7 @@ async fn approve_input(auth: &AuthState, input: Value, bearer: &str) -> Result<S
                         .context("missing namespace")?
                 ),
                 input,
-                Some(bearer),
+                Some(&browser),
             ),
         )
         .await?,
@@ -1004,13 +1040,15 @@ async fn verify_alpha_reconnect_after_link_sweep(
     let link = team_get(auth, bearer, &format!("/namespaces/team/links/{short_tok}")).await?;
     assert_eq!(link["kind"], "consent_hand_off");
     let req_id = link["request"].as_str().context("request")?.to_owned();
-    let details = team_get(auth, bearer, &format!("/me/sign-in-requests/{req_id}")).await?;
+    let session = sign_in_session(auth).await?;
+    let browser = session["access_token"].as_str().context("alice browser")?;
+    let details = team_get(auth, browser, &format!("/me/sign-in-requests/{req_id}")).await?;
     assert_eq!(details["kind"], "second_sign_in");
     assert_eq!(details["agent"]["id"], seed.alpha_id.to_string());
     assert!(details.get("sign_in").is_none());
     let confirmed = team_post(
         auth,
-        bearer,
+        browser,
         "/namespaces/team/sign-ins",
         json!({
             "request": req_id,

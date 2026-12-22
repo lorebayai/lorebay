@@ -8,7 +8,9 @@ use tempfile::TempDir;
 use tokio::time::timeout;
 
 use crate::authorization::read_request;
-use crate::helpers::{Directory, REDIRECT_URI, Server, assert_problem};
+use crate::helpers::{
+    DEVICE_A, Directory, REDIRECT_URI, Server, assert_problem, create_password_session_ok,
+};
 
 const MESSAGES: [&str; 1] = ["expired credential cleanup finished"];
 
@@ -120,7 +122,7 @@ async fn split_roles_cleanup(serve: &mut Server, url: &str) {
 }
 
 async fn unused_client_request(serve: &Server) -> (Value, Value) {
-    let person = serve.tokens().await;
+    let person = create_password_session_ok(serve, DEVICE_A).await;
     let client = serve.register_client("Split roles").await;
     let input = json!({
         "client_id":client, "redirect_uri":REDIRECT_URI, "response_type":"code",
