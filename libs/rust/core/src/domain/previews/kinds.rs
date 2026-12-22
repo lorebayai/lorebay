@@ -78,6 +78,11 @@ impl PreviewFileKind {
 }
 
 impl Reason {
+    /// A failed job's stored reason.
+    pub fn parse(value: &str) -> Option<Self> {
+        (value == Self::Failed.code()).then_some(Self::Failed)
+    }
+
     pub fn code(&self) -> &'static str {
         match self {
             Self::Failed => "failed",

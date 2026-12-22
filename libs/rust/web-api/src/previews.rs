@@ -1,14 +1,18 @@
 use axum::extract::State;
 use axum::{Json, Router, routing::get};
-use lorebay_core::{FileAt, FilePreview, PreviewError, get_file_preview};
+use lorebay_core::{
+    CutUnit, FileAt, FilePreview, Mark, PreviewError, PreviewText, get_file_preview,
+    get_file_preview_text,
+};
 use lorebay_http::CALLER_BROWSER_ONLY;
-use lorebay_problem::ProblemDocument;
+use lorebay_problem::{Problem, ProblemDocument, ProblemMembers};
 use serde::Serialize;
+use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
 use crate::extract::ApiPath;
-use crate::problems::ApiProblem;
+use crate::problems::{ApiProblem, PREVIEWS_NOT_READY};
 use crate::{ApiCaller, WebApiState};
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -46,6 +50,73 @@ struct FactsResponse {
     entries: Option<u64>,
     frame_interval_ms: Option<u64>,
     plays_from_source: Option<bool>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(tag = "form", rename_all = "snake_case")]
+pub(crate) enum PreviewTextResponse {
+    Lines(TextLinesResponse),
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TextLinesResponse {
+    language: Option<String>,
+    lines: Vec<TextLineResponse>,
+    cut: Option<TextCutResponse>,
+    hidden_runs: usize,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct TextLineResponse {
+    number: u64,
+    spans: Vec<TextSpanResponse>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct TextSpanResponse {
+    text: String,
+    marks: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct TextCutResponse {
+    shown: u64,
+    total: u64,
+    unit: String,
+}
+
+impl From<PreviewText> for PreviewTextResponse {
+    fn from(value: PreviewText) -> Self {
+        let PreviewText::Lines(text) = value;
+        Self::Lines(TextLinesResponse {
+            language: text.language,
+            lines: text
+                .lines
+                .into_iter()
+                .map(|line| TextLineResponse {
+                    number: line.number,
+                    spans: line
+                        .spans
+                        .into_iter()
+                        .map(|span| TextSpanResponse {
+                            text: span.text,
+                            marks: span.marks.into_iter().map(mark_name).collect(),
+                        })
+                        .collect(),
+                })
+                .collect(),
+            cut: text.cut.map(|cut| TextCutResponse {
+                shown: cut.shown,
+                total: cut.total,
+                unit: unit_name(cut.unit).into(),
+            }),
+            hidden_runs: text.hidden_runs,
+        })
+    }
 }
 
 impl From<FilePreview> for PreviewResponse {
@@ -116,16 +187,88 @@ pub(crate) async fn read<S: WebApiState>(
     )
     .await
     .map(|preview| Json(preview.into()))
-    .map_err(|error| match error {
-        PreviewError::BrowserOnly(detail) => ApiProblem::new(CALLER_BROWSER_ONLY, detail),
-        PreviewError::File(error) => error.into(),
-    })
+    .map_err(refusal)
 }
 
-/// Mounts version preview state reads on the Internal listener.
-pub fn preview_routes<S: WebApiState>() -> Router<S> {
-    Router::new().route(
-        "/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview",
-        get(read::<S>),
+#[utoipa::path(
+    get, path = "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview/text", operation_id = "get_file_preview_text",
+    extensions(("x-internal" = json!(true))),
+    params(("namespace" = String, Path), ("space" = String, Path), ("file" = String, Path), ("version" = String, Path)),
+    responses(
+        (status = 200, body = PreviewTextResponse),
+        (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 402, description = "Caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.browser_only or caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "previews.not_ready", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout or storage.keys_unavailable", body = ProblemDocument, content_type = "application/problem+json"),
     )
+)]
+pub(crate) async fn text<S: WebApiState>(
+    State(state): State<S>,
+    ApiCaller(caller): ApiCaller,
+    ApiPath((namespace, space, file, version)): ApiPath<(String, String, String, String)>,
+) -> Result<Json<PreviewTextResponse>, ApiProblem> {
+    get_file_preview_text(
+        (state.library(), state.file_streams()),
+        &caller,
+        &namespace,
+        FileAt {
+            space: &space,
+            file: &file,
+        },
+        &version,
+    )
+    .await
+    .map(|text| Json(text.into()))
+    .map_err(refusal)
+}
+
+/// Mounts version preview state and text reads on the Internal listener.
+pub fn preview_routes<S: WebApiState>() -> Router<S> {
+    Router::new()
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview",
+            get(read::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview/text",
+            get(text::<S>),
+        )
+}
+
+fn refusal(error: PreviewError) -> ApiProblem {
+    match error {
+        PreviewError::BrowserOnly(detail) => ApiProblem::new(CALLER_BROWSER_ONLY, detail),
+        PreviewError::File(error) => error.into(),
+        PreviewError::NotReady { state, reason } => {
+            let members = Map::from_iter([("state".to_owned(), Value::from(state))]);
+            match ProblemMembers::try_from(members) {
+                Ok(members) => Problem::builder()
+                    .code(PREVIEWS_NOT_READY)
+                    .detail("This preview is still being prepared.")
+                    .members(members)
+                    .reason(reason.map(String::into_boxed_str))
+                    .build()
+                    .into(),
+                Err(error) => ApiProblem::internal(&error),
+            }
+        }
+    }
+}
+
+fn mark_name(mark: Mark) -> String {
+    match mark {
+        Mark::Hidden => "hidden".into(),
+    }
+}
+
+fn unit_name(unit: CutUnit) -> &'static str {
+    match unit {
+        CutUnit::Bytes => "bytes",
+        CutUnit::Lines => "lines",
+        CutUnit::Rows => "rows",
+    }
 }

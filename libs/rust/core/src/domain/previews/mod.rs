@@ -1,6 +1,7 @@
 pub use consumer::previews_consumer;
 pub use dispatch::PreviewDispatchJob;
 pub use kinds::PREVIEW_SIZE_LIMIT;
+pub use lorebay_renderer::{CutUnit, LinesText, Mark, PreviewText};
 pub(crate) use purge::queue_rendition_bytes;
 pub use purge::{render_job_location_owners, render_job_purge_functions};
 pub use read::*;

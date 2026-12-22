@@ -2796,7 +2796,7 @@ fn received(row: &version::Model) -> Result<u64, AgentFileError> {
     Ok(row.received.ok_or(StorageError::Corrupt)? as u64)
 }
 
-async fn collect_stream(
+pub(super) async fn collect_stream(
     stream: ByteStream<'static>,
     cap: usize,
 ) -> Result<Vec<u8>, AgentFileError> {
