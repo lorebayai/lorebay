@@ -28,7 +28,10 @@ pub use domain::{
     people_admin::{OrgPersonChange, change_org_person_checked_in, change_org_person_in},
     person_sign_in::Identity,
     profile::{ProfileChange, ProfileError, change_profile, person_time_zone},
-    tenant_deletion::{TenantDeletionError, delete_org_tenant},
+    tenant_deletion::{
+        DeletionCounts, OrgDeletion, TenantDeletionError, TenantDeletionPreview, delete_org_tenant,
+        delete_org_tenant_checked_in_write, delete_org_tenant_in_write, preview_delete_tenant,
+    },
     users::{UsersFileAccountMap, UsersFileAccounts},
 };
 

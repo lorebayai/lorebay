@@ -230,7 +230,11 @@ async fn fixture(
     Ok((harness, state, org, other))
 }
 
-async fn make_org(harness: &AuthHarness, username: &str, slug: &str) -> Result<CreatedOrg> {
+pub(super) async fn make_org(
+    harness: &AuthHarness,
+    username: &str,
+    slug: &str,
+) -> Result<CreatedOrg> {
     let personal = harness.personal_tenant(username).await?;
     Ok(create_org(
         &harness.state,

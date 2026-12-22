@@ -5,8 +5,8 @@ use anyhow::Result;
 use futures_util::future::BoxFuture;
 use lorebay_auth::{SignUpAsk, SignUpCapabilities, SignUpPolicy};
 use lorebay_core::{
-    AllowAll, Allowance, CallContext, CallOperation, Caller, CallerPolicy, Refusal, RefusalKind,
-    space_of_target,
+    AllowAll, Allowance, CallContext, CallOperation, Caller, CallerPolicy, OrgRole, Refusal,
+    RefusalKind, TenantKind, WriteOperation, space_of_target,
 };
 use sea_orm::DatabaseTransaction;
 
@@ -47,6 +47,18 @@ impl CallerPolicy for RefCallerPolicy {
         call: &'a CallContext<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
         Box::pin(async move {
+            if call.operation == CallOperation::Write(WriteOperation::DeleteTenant)
+                && call.caller.tenant_kind == TenantKind::Org
+                && call.caller.org_role != Some(OrgRole::Admin)
+            {
+                return Ok(Allowance::Refused(
+                    Refusal::builder()
+                        .kind(RefusalKind::Rule)
+                        .code("ref.admin_only")
+                        .sentence("Only an org admin can delete this org.")
+                        .build(),
+                ));
+            }
             if matches!(call.operation, CallOperation::Write(_))
                 && let Some(space) = space_of_target(transaction, call.caller, call.target).await?
                 && space.name.starts_with("Frozen ")

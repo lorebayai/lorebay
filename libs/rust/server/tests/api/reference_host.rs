@@ -1,6 +1,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result, ensure};
+use lorebay_database::{Database, DatabaseOptions};
 use lorebay_testkit::two_tenants;
 use lorebay_testkit::{
     AuthKind, NamespaceMode, OrgHandle, PersonHandle, RunningServer, TestConfig, TokenHandle,
@@ -11,6 +12,8 @@ use lorebay_testkit::{
 };
 use lorebay_testkit::{assert_isolation_problem as problem, read_isolation_json as read};
 use reqwest::{Method, Response, StatusCode};
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -20,6 +23,8 @@ use crate::helpers::reference_host::{
 };
 
 const EXPECTED_HOST_ROUTES: &[&str] = &[
+    "DELETE /v1/ref/namespaces/{namespace}",
+    "GET /v1/ref/namespaces/{namespace}/deletion-preview",
     "GET /v1/ref/namespaces/{namespace}/facts",
     "POST /v1/ref/orgs",
     "POST /v1/ref/orgs/{org}/people",
@@ -42,7 +47,7 @@ fn assert_host_cases_complete(ledger: &Ledger) -> Result<()> {
 )]
 async fn operation_needing_a_fresh_sign_in_refuses_an_old_one() -> Result<()> {
     let config = TestConfig::from_environment(NamespaceMode::PersonalOnly);
-    let (server, sign) = start_with_fresh_sign_in(config).await?;
+    let (server, sign, _) = start_with_fresh_sign_in(config).await?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let subject = Uuid::now_v7();
     let original_sid = Uuid::now_v7();
@@ -119,6 +124,59 @@ async fn operation_needing_a_fresh_sign_in_refuses_an_old_one() -> Result<()> {
     )
     .await?;
     assert_ne!(text(&second, "id")?, text(&first, "id")?);
+    server.finish().await
+}
+
+#[tokio::test]
+async fn delete_org_repeat_answers_first_outcome_and_spares_new_org_at_address() -> Result<()> {
+    let config = TestConfig::from_environment(NamespaceMode::PersonalOnly);
+    let (server, sign, database_url) = start_with_fresh_sign_in(config).await?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let token = sign((Uuid::now_v7(), Uuid::now_v7()), now)?;
+    let session = server
+        .request(Method::POST, "/v1/me/sessions", Some(&token))
+        .header("Lorebay-Device", DEVICE)
+        .json(&json!({"method":"hosted"}));
+    body(session.send().await?, StatusCode::CREATED).await?;
+
+    let slug = "deletable-org";
+    let path = format!("/v1/ref/namespaces/{slug}");
+    let create = || {
+        server
+            .request(Method::POST, "/v1/ref/orgs", Some(&token))
+            .json(&json!({"name":"Deletable org","slug":slug}))
+            .send()
+    };
+    let original = body(create().await?, StatusCode::CREATED).await?;
+    read(&server, &format!("{path}/deletion-preview"), &token).await?;
+
+    let key = Uuid::now_v7().to_string();
+    let delete = |confirm: &str| {
+        server
+            .request(Method::DELETE, &path, Some(&token))
+            .header("Idempotency-Key", &key)
+            .json(&json!({"confirm_slug":confirm}))
+            .send()
+    };
+    let first = body(delete(slug).await?, StatusCode::OK).await?;
+    assert_eq!(first["outcome"], "done");
+    assert_eq!(first["id"], original["tenant"]["id"]);
+    assert_eq!(body(delete(slug).await?, StatusCode::OK).await?, first);
+    let (status, reused) = (StatusCode::UNPROCESSABLE_ENTITY, "idempotency.key_reused");
+    problem(delete("other").await?, status, reused).await?;
+
+    let database = Database::connect(&DatabaseOptions::from_url(database_url.into())?).await?;
+    let tx = database.begin_write().await?;
+    let claim = Query::delete()
+        .from_table(Alias::new("space_tenant_slug"))
+        .and_where(Expr::col(Alias::new("slug")).eq(slug))
+        .to_owned();
+    assert_eq!(tx.execute(&claim).await?.rows_affected(), 1);
+    database.commit_write(tx).await?;
+    database.connection().clone().close().await?;
+    body(create().await?, StatusCode::CREATED).await?;
+    problem(delete(slug).await?, status, reused).await?;
+    read(&server, &format!("{path}/facts"), &token).await?;
     server.finish().await
 }
 

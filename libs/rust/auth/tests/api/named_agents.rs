@@ -2,7 +2,7 @@ use axum::extract::FromRequestParts;
 use axum::http::Request;
 use axum::response::Response;
 use futures_util::{FutureExt, future::BoxFuture, stream};
-use lorebay_auth::{AgentCaller, JoinSpaceInput, NamedAgentError, VerifiedCaller};
+use lorebay_auth::{AgentCaller, AuthState, JoinSpaceInput, NamedAgentError, VerifiedCaller};
 use lorebay_core::RemovalConfirmation;
 use lorebay_core::StorageOrigin;
 use lorebay_http::{ListenerKind, TargetNamespace};
@@ -867,7 +867,7 @@ async fn decide_as(
     .await
 }
 
-async fn connection(auth: &lorebay_auth::AuthState, bearer: &str, tool: &str) -> Result<Value> {
+pub(super) async fn connection(auth: &AuthState, bearer: &str, tool: &str) -> Result<Value> {
     let (client, code) = register_and_authorize(auth, bearer, tool).await?;
     response_json(
         exchange_code_response(auth, &client, &code).await?,
@@ -6506,7 +6506,7 @@ async fn disconnect_in_org(
     Ok(())
 }
 
-async fn join_agent_id(
+pub(super) async fn join_agent_id(
     auth: &lorebay_auth::AuthState,
     prompt: &SpaceJoinPrompt,
     agent_tok: &Value,
@@ -8260,7 +8260,7 @@ async fn direct_delivery_refuses_agent_after_session_rebind() -> Result<()> {
     .await
 }
 
-async fn link_second_sign_in(
+pub(super) async fn link_second_sign_in(
     auth: &lorebay_auth::AuthState,
     person: &Value,
     prompt: &SpaceJoinPrompt,
@@ -8364,7 +8364,7 @@ async fn cancel_agent_writes(
     Ok(())
 }
 
-async fn seed_entry(
+pub(super) async fn seed_entry(
     library: &lorebay_core::LibraryState,
     owner: &Caller,
     space: &str,

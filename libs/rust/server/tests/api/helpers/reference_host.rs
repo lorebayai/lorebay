@@ -41,12 +41,14 @@ pub async fn start_with_fresh_sign_in(
 ) -> Result<(
     RunningServer,
     impl Fn((Uuid, Uuid), u64) -> Result<TokenHandle>,
+    String,
 )> {
     let host = open_host(&config, "10m").await?;
     let issuer = host.issuer.url.clone();
     let key = host.key.clone();
     let sign = move |ids, auth_time| signed_browser(&key, &issuer, "alice", ids, auth_time);
-    Ok((server_handle(config, host), sign))
+    let database_url = host.process.database_url();
+    Ok((server_handle(config, host), sign, database_url))
 }
 
 pub async fn start_with_sign_up(

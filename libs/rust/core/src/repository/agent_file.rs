@@ -449,7 +449,7 @@ fn completed_files_query(space_id: Uuid) -> Select<Entity> {
         .filter(Column::CompletedAt.is_not_null())
 }
 
-fn visible_files_query() -> Select<Entity> {
+pub(crate) fn visible_files_query() -> Select<Entity> {
     let live_version = Query::select()
         .expr(Expr::val(1))
         .from(version::Entity)

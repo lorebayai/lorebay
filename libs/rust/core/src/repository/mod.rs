@@ -44,6 +44,7 @@ pub(crate) use agent_approval::AgentApprovalRepository;
 pub(crate) use agent_arrival::{AckSessionKey, AgentArrivalRepository};
 pub(crate) use agent_file::{
     AgentFileRepository, SpaceFileAfter, SpaceFileListRequest, TaskFileAfter, task_file_rank,
+    visible_files_query,
 };
 pub(crate) use agent_file_version::{AgentFileVersionRepository, live_versions};
 pub(crate) use checkpoint::CheckpointRepository;

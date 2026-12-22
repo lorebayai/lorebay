@@ -106,6 +106,11 @@ pub(super) async fn seed_org_goal(h: &AuthHarness) -> Result<(AuthState, Caller,
         NewSpace::new("Goals".into(), None)?,
     )
     .await?;
+    seed_goal(&state, &caller, &space.slug).await?;
+    Ok((state, caller, space.slug))
+}
+
+pub(super) async fn seed_goal(state: &AuthState, caller: &Caller, space: &str) -> Result<()> {
     let input = NewGoal {
         title: "Launch".into(),
         outcome: "People can use the release".into(),
@@ -124,9 +129,9 @@ pub(super) async fn seed_org_goal(h: &AuthHarness) -> Result<(AuthState, Caller,
     };
     state
         .library
-        .run_write(async |write| set_goal(write, &caller, &space.slug, input).await)
+        .run_write(async |write| set_goal(write, caller, space, input).await)
         .await?;
-    Ok((state, caller, space.slug))
+    Ok(())
 }
 
 async fn pending_deletion_goal(

@@ -40,6 +40,8 @@ A concurrent refusal attempts provider deletion; cleanup failure is logged and
 preserves the original error. The provider's sign-in links to that account by
 verified email.
 `GET <api base>/v1/ref/namespaces/{namespace}/facts` returns the tenant kind, the signed-in person's own account links, membership and address verification state.
+`GET <api base>/v1/ref/namespaces/{namespace}/deletion-preview` gives an org admin the counts and host rules for deletion.
+`DELETE <api base>/v1/ref/namespaces/{namespace}` takes `confirm_slug` and `Idempotency-Key` and requires a fresh admin sign-in. An identical retry returns the committed result even after the namespace address stops resolving.
 The Host documents its operations with `.openapi(routes::openapi())`.
 Internal `POST /v1/ref/vendor-keys` demonstrates a keyed write with a recent browser sign-in. Send `Idempotency-Key` and a `label` of 1–100 characters. A committed retry returns the same result ID.
 CLI device credentials can call these Public routes; agents receive

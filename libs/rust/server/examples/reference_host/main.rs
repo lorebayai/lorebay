@@ -16,6 +16,7 @@ use policy::{RefCallerPolicy, RefSignUp};
 use routes::{FakeHostedStore, ref_routes};
 
 mod kinds;
+mod org_deletion;
 mod policy;
 mod routes;
 mod words;

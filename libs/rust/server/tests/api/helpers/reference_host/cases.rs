@@ -2,7 +2,7 @@ use anyhow::{Result, ensure};
 use futures_util::future::LocalBoxFuture;
 use lorebay_testkit::TwoTenants;
 use lorebay_testkit::{
-    AuthKind, CaseDriver, HostCases, OrgHandle, PersonHandle, RouteCase, RunningServer,
+    AuthKind, CaseDriver, HostCases, OrgHandle, PersonHandle, RouteCase, RunningServer, TokenHandle,
 };
 use lorebay_testkit::{assert_isolation_problem as problem, read_isolation_json as read};
 use reqwest::{Method, StatusCode};
@@ -18,6 +18,16 @@ pub fn host_cases() -> HostCases {
                 .method("GET")
                 .path("/v1/ref/namespaces/{namespace}/facts")
                 .run(namespace_facts_case as CaseDriver)
+                .build(),
+            RouteCase::builder()
+                .method("GET")
+                .path("/v1/ref/namespaces/{namespace}/deletion-preview")
+                .run(deletion_preview_case as CaseDriver)
+                .build(),
+            RouteCase::builder()
+                .method("DELETE")
+                .path("/v1/ref/namespaces/{namespace}")
+                .run(delete_org_case as CaseDriver)
                 .build(),
             RouteCase::builder()
                 .method("POST")
@@ -36,6 +46,74 @@ pub fn host_cases() -> HostCases {
                 .build(),
         ])
         .build()
+}
+
+fn deletion_preview_case<'a>(
+    server: &'a RunningServer,
+    fixture: &'a TwoTenants,
+) -> LocalBoxFuture<'a, Result<()>> {
+    Box::pin(org_refusals(server, fixture, Method::GET))
+}
+
+fn delete_org_case<'a>(
+    server: &'a RunningServer,
+    fixture: &'a TwoTenants,
+) -> LocalBoxFuture<'a, Result<()>> {
+    Box::pin(async move {
+        let alice = &fixture.alice.browser;
+        let before = read(server, "/v1/namespaces", alice).await?;
+        org_refusals(server, fixture, Method::DELETE).await?;
+        assert_eq!(read(server, "/v1/namespaces", alice).await?, before);
+        Ok(())
+    })
+}
+
+async fn org_refusals(server: &RunningServer, fixture: &TwoTenants, method: Method) -> Result<()> {
+    let alice = &fixture.alice.browser;
+    let forbidden = StatusCode::FORBIDDEN;
+    let personal = &fixture.personal_a;
+    let agent = caller_token(server, &fixture.alice, personal, AuthKind::AgentSignIn).await?;
+    let deletes = method == Method::DELETE;
+    let suffix = if deletes { "" } else { "/deletion-preview" };
+    let request = |slug: &str, token: &TokenHandle| {
+        let path = format!("/v1/ref/namespaces/{slug}{suffix}");
+        let request = server.request(method.clone(), &path, Some(token));
+        if deletes {
+            request.json(&json!({"confirm_slug": slug}))
+        } else {
+            request
+        }
+    };
+    let send = async |slug: &str, token: &TokenHandle| {
+        let request = request(slug, token);
+        if deletes {
+            let key = Uuid::now_v7().to_string();
+            return request.header("Idempotency-Key", key).send().await;
+        }
+        request.send().await
+    };
+    if deletes {
+        let missing = request(&personal.slug, alice).send().await?;
+        let invalid = StatusCode::UNPROCESSABLE_ENTITY;
+        problem(missing, invalid, "validation.failed").await?;
+    }
+    let slug = &personal.slug;
+    let refusal = send(slug, alice).await?;
+    problem(refusal, StatusCode::CONFLICT, "tenant.personal_namespace").await?;
+    problem(send(slug, &agent).await?, forbidden, "caller.person_only").await?;
+    if let Some(org) = &fixture.org_a {
+        let slug = &org.slug;
+        let refusal = send(slug, &fixture.bob.browser).await?;
+        problem(refusal, forbidden, "ref.admin_only").await?;
+        let carol = &fixture.carol.browser;
+        let (token, status, code) = if deletes {
+            (alice, forbidden, "session.fresh_sign_in_required")
+        } else {
+            (carol, StatusCode::NOT_FOUND, "not_found.generic")
+        };
+        problem(send(slug, token).await?, status, code).await?;
+    }
+    Ok(())
 }
 
 fn namespace_facts_case<'a>(
