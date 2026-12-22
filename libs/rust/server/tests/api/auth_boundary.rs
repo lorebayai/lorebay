@@ -2569,8 +2569,10 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
         let auth = mounted.auth;
         let observer = credential_observer(&fixture).await?;
         let person = log_in(&auth).await?;
+        let session = sign_in_session(&auth).await?;
+        let browser = session["access_token"].as_str().context("missing session")?;
         let registered = credential_body(credential_request(&auth, (Method::POST, "/oauth/register", json!({"client_name":"Worker", "redirect_uris":[CREDENTIAL_REDIRECT], "token_endpoint_auth_method":"none"}), None)).await?, StatusCode::CREATED).await?;
-        let code = credential_code(&auth, &observer, registered["client_id"].as_str().unwrap(), &person).await?;
+        let code = credential_code(&auth, &observer, registered["client_id"].as_str().unwrap(), browser).await?;
         let tokens = credential_step(&auth, &observer, (Method::POST, "/oauth/token", code, None), StatusCode::OK).await?;
         let agent = credential_bearer(&tokens);
         let address = mounted.public;
@@ -2866,11 +2868,12 @@ async fn delete_account_refuses_mounted_callers_with_account_deleted() {
             StatusCode::CREATED,
         )
         .await?;
+        let session = sign_in_session(auth).await?;
         let code = credential_code(
             auth,
             &observer,
             registered["client_id"].as_str().unwrap(),
-            &person,
+            session["access_token"].as_str().context("missing session")?,
         )
         .await?;
         let tokens = credential_step(
@@ -2885,7 +2888,6 @@ async fn delete_account_refuses_mounted_callers_with_account_deleted() {
             .accounts
             .get("alice")
             .context("missing alice account")?;
-        let session = sign_in_session(auth).await?;
         delete_account(auth, alice_account).await?;
         assert_mounted_account_deleted_calls(mounted.public, &person, agent).await;
         let response = mounted_request(mounted.internal, ("POST", "/v1/me/sessions/refresh", None, "Content-Type: application/json\r\n", &json!({"refresh_token":session["refresh_token"]}).to_string())).await;
