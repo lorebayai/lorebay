@@ -996,11 +996,16 @@ fn namespace_problem(
             },
         );
     }
-    if public && *method == Method::POST && template.ends_with("/sign-ins") {
-        return Some((
-            StatusCode::METHOD_NOT_ALLOWED,
-            "validation.method_not_allowed",
-        ));
+    if *method == Method::POST && template.ends_with("/sign-ins") {
+        if public {
+            return Some((
+                StatusCode::METHOD_NOT_ALLOWED,
+                "validation.method_not_allowed",
+            ));
+        }
+        if kind != AuthKind::BrowserSession {
+            return Some((StatusCode::FORBIDDEN, "caller.browser_only"));
+        }
     }
     if public && (template.ends_with("/inbox/counts") || template.ends_with("/inbox/mark-read")) {
         return Some((StatusCode::NOT_FOUND, "not_found.generic"));

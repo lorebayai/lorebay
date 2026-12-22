@@ -22,7 +22,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::AuthState;
-use crate::caller::PersonAccount;
+use crate::caller::SignedInAccount;
 use crate::domain::access::{linked_person, person_in_tenant};
 use crate::domain::authorization::{
     self, AuthorizationDecision, AuthorizationError, AuthorizationInput, AuthorizationTarget,
@@ -110,7 +110,7 @@ impl AuthorizationRequest {
     responses(
         (status = 200, body = SignInRequestResponse),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = Object, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.browser_only", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic, including malformed or unresolvable authorization parameters", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = Object, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
@@ -120,7 +120,7 @@ impl AuthorizationRequest {
 )]
 pub(crate) async fn get_sign_in_request(
     State(state): State<AuthState>,
-    caller: PersonAccount,
+    caller: SignedInAccount,
     query: Result<Query<AuthorizationRequest>, QueryRejection>,
 ) -> Result<Response, AuthProblem> {
     let Query(request) = query.map_err(|_| not_found_problem())?;
@@ -153,7 +153,7 @@ pub(crate) async fn get_sign_in_request(
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "agent_sign_in.too_many; a refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.browser_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
@@ -167,14 +167,15 @@ pub(crate) async fn get_sign_in_request(
 )]
 pub(crate) async fn create_sign_in(
     State(state): State<AuthState>,
+    _: SignedInAccount,
     caller: VerifiedCaller,
     path: Result<Path<String>, PathRejection>,
-    key: Option<IdempotencyKey>,
     request: Request,
 ) -> Result<Response, AuthProblem> {
     let person = caller.person()?;
     let Path(namespace) = path.map_err(|_| not_found_problem())?;
     let tenant = read_namespace(&state.library, &caller.library_caller(), &namespace).await?;
+    let key = request.extensions().get::<IdempotencyKey>().copied();
     let request: SignInDecisionRequest = read_json(request, &state).await?;
     let keyed =
         sign_in_key(&state, person, &tenant.id, &request, key).map_err(AuthProblem::from)?;
@@ -449,9 +450,20 @@ impl From<SignInRequestDetails> for SignInRequestResponse {
     }
 }
 
-#[utoipa::path(get,path="/v1/me/sign-in-requests/{request}",operation_id="get_hand_off_request",params(("request"=String,Path)),responses((status=200,body=SignInRequestResponse)),extensions(("x-internal" = json!(true))))]
+#[utoipa::path(
+    get,
+    path = "/v1/me/sign-in-requests/{request}",
+    operation_id = "get_hand_off_request",
+    params(("request" = String, Path)),
+    responses(
+        (status = 200, body = SignInRequestResponse),
+        (status = 403, description = "caller.browser_only", body = ProblemDocument, content_type = "application/problem+json"),
+    ),
+    extensions(("x-internal" = json!(true))),
+)]
 pub(crate) async fn get_hand_off_request(
     State(state): State<AuthState>,
+    _: SignedInAccount,
     caller: VerifiedCaller,
     Path(request): Path<String>,
 ) -> Result<Response, AuthProblem> {
