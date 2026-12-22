@@ -227,8 +227,7 @@ impl MemberCalls {
         take(&mut *self.calls.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    async fn allow(&self, tx: &DatabaseTransaction, ask: &WriteAsk<'_>) -> Result<()> {
-        self.record("allow", ask.space_id.context("AddMember names its space")?);
+    pub(super) async fn move_team_slug(&self, tx: &DatabaseTransaction) -> Result<()> {
         if self
             .stale_attempts
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
@@ -245,6 +244,11 @@ impl MemberCalls {
             .await?;
         }
         Ok(())
+    }
+
+    async fn allow(&self, tx: &DatabaseTransaction, ask: &WriteAsk<'_>) -> Result<()> {
+        self.record("allow", ask.space_id.context("AddMember names its space")?);
+        self.move_team_slug(tx).await
     }
 }
 

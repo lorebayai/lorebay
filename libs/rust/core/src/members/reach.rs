@@ -25,6 +25,8 @@ pub struct ReachJoin {
 }
 
 /// Joins or raises a person with reach to Owner, subject to their Space-role cap.
+///
+/// On `SpaceAccessError::StalePlan`, roll back the whole transaction, including any host writes, and retry with [`crate::retry_stale_plan`].
 pub async fn join_space_as_owner_in(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -40,6 +42,7 @@ pub async fn join_space_as_owner_in(
         )
         .await??;
     let (person, space, existing) = lock_reach_join(write, caller, space).await?;
+    write.check_planned_space(space.id)?;
     let active = existing.as_ref().filter(|row| row.state == "active");
     if !person.reach {
         return Err(if active.is_some() {
