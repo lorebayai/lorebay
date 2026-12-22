@@ -3609,7 +3609,13 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         expired = {"flag": False}
         ss_resp = lambda _q, auth, _c: (401, {"code": "auth.unauthorized"}) if expired["flag"] or auth != f"Bearer {jwt}" else (200, {"agent": {"id": "agent-1", "name": "Harbor"}, "text": "ok"})
         mint_resp = lambda auth, _b, _c: (401, {"code": "auth.unauthorized"}) if expired["flag"] or auth != f"Bearer {jwt}" else (200, {"renewal_token": "lbr_secret-1", "sign_in_id": "sign-in-1", "generation": 1})
-        renew_resp = lambda auth, body, _h, _c: (200, {"task_id": body["task_id"], "state": "working", "claim": {"lapses_at": "2026-12-18T12:00:00Z", "lapsed": False}}) if auth == "Bearer lbr_secret-1" else (401, {"code": "auth.unauthorized"})
+        hook_returned, answered_after_return = threading.Event(), []
+
+        def renew_resp(auth, body, _h, _c):
+            # Held below the hook's 2.5 s request deadline, so a hook that waits for the renewal records False.
+            answered_after_return.append(hook_returned.wait(2.0))
+            return (200, {"task_id": body["task_id"], "state": "working", "claim": {"lapses_at": "2026-12-18T12:00:00Z", "lapsed": False}}) if auth == "Bearer lbr_secret-1" else (401, {"code": "auth.unauthorized"})
+
         with _fake_server_ctx(ss_resp, renewal_token_responder=mint_resp, claim_renewals_responder=renew_resp) as server, _hook_tmpdir() as tmp:
             root = Path(tmp)
             workdir = root / "w"
@@ -3626,12 +3632,12 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             backdated = time.time() - 301.0
             doc["sessions"]["sess-1"]["last_renewed_at"] = backdated
             sessions_path.write_text(json.dumps(doc), encoding="utf-8")
-            t0 = time.monotonic()
             res = _run_hook("post-tool-use", {"session_id": "sess-1", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}}, env)
+            hook_returned.set()
             self.assertEqual((res.returncode, res.stdout), (0, ""))
-            self.assertLess(time.monotonic() - t0, 0.5)
             self.assertTrue(_wait_until(lambda: _renewal_settled(sessions_path, "sess-1", backdated)))
             self.assertEqual(len(server.state["claim_renewals_requests"]), 1)
+            self.assertEqual(answered_after_return, [True])
             self.assertEqual(server.state["claim_renewals_requests"][0]["auth"], "Bearer lbr_secret-1")
             self.assertEqual(server.state["claim_renewals_requests"][0]["body"], {"task_id": "019b0200-0000-7000-8000-000000000001", "session_id": "sess-1", "agent_id": "agent-1"})
             self.assertEqual(cred_path.read_bytes(), cred_bytes)
