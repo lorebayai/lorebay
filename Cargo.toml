@@ -23,6 +23,7 @@ encoding_rs = "0.8.44"
 fluent-uri = "0.4.1"
 futures-util = "0.3.34"
 getrandom = "0.4.3"
+gif = { version = "0.14.2", default-features = false, features = ["std"] }
 html5ever = "0.40.1"
 http = "1.5.0"
 http-body = "1.1.0"

@@ -7,6 +7,7 @@ env:
 fileGroups:
   rust:
     - "src/**/*"
+    - "fonts/**/*"
     - "Cargo.toml"
     - "/Cargo.toml"
     - "/Cargo.lock"
@@ -30,10 +31,10 @@ tasks:
       - "@group(rust)"
       - "@group(rust-tests)"
       - project: "^"
-        filter: ["src/**/*", "Cargo.toml"]
+        filter: ["src/**/*", "Cargo.toml", "fonts/**/*"]
   build:
     command: "cargo build --locked"
     inputs:
       - "@group(rust)"
       - project: "^"
-        filter: ["src/**/*", "Cargo.toml"]
+        filter: ["src/**/*", "Cargo.toml", "fonts/**/*"]

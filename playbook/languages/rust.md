@@ -46,7 +46,8 @@
 - The shared `format`, `lint` and `build` tasks in `.moon/tasks/rust.yml`,
   `test` in `rust-test.yml` and `integration` in `rust-integration.yml` take
   the `src/**/*` and `Cargo.toml` of every `dependsOn` crate through the
-  input `{ project: "^", filter: ["src/**/*", "Cargo.toml"] }`. In a crate
+  input `{ project: "^", filter: ["src/**/*", "Cargo.toml"] }`; all but
+  `format` also take its `fonts/**/*`, which binaries embed. In a crate
   with dependencies, a task its `moon.yml` defines with `@group(rust)` adds
   the same input. Another crate's other files come in as a named project
   input, such as

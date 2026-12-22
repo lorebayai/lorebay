@@ -72,6 +72,7 @@ async fn get_file_preview_reads_ready_for_images_and_svgs() {
         let version = body["version_id"].as_str().unwrap();
         Uuid::parse_str(version).unwrap();
         let response = preview(&server, &browser, id, version).await;
+        assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()["cache-control"], "private, no-store");
         assert!(!response.headers().contains_key("etag"));
         assert_eq!(response.json::<Value>().await.unwrap(), body);

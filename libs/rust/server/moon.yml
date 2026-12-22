@@ -40,7 +40,7 @@ tasks:
       - "@group(rust)"
       - "@group(examples)"
       - project: "^"
-        filter: ["src/**/*", "Cargo.toml"]
+        filter: ["src/**/*", "Cargo.toml", "fonts/**/*"]
   lint:
     command: "cargo clippy --all-targets --locked --features entity-generation -- -D warnings"
     inputs:
@@ -78,7 +78,7 @@ tasks:
       - "@group(rust-tests)"
       - "@group(examples)"
       - project: "^"
-        filter: ["src/**/*", "Cargo.toml"]
+        filter: ["src/**/*", "Cargo.toml", "fonts/**/*"]
       - project: "lorebay-core"
         filter: ["tests/api/helpers/sqlite_busy.rs"]
     options:

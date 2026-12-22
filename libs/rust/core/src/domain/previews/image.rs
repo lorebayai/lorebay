@@ -2,9 +2,11 @@
 //! decides the format.
 
 use std::io::{Cursor, Write};
+use std::num::NonZeroU32;
 
 use anyhow::{Context, Result};
 use bytes::BufMut;
+use gif::{DecodeOptions, Repeat};
 use image::codecs::gif::GifDecoder;
 use image::codecs::png::PngDecoder;
 use image::codecs::webp::WebPDecoder;
@@ -114,7 +116,7 @@ fn animation(source: &[u8]) -> Result<Option<(Frames<'_>, LoopCount)>> {
         ImageFormat::Gif => {
             let mut decoder = GifDecoder::new(input)?;
             decoder.set_limits(limits())?;
-            Some(played(decoder))
+            Some((decoder.into_frames(), gif_plays(source)?))
         }
         ImageFormat::Png => {
             let decoder = PngDecoder::with_limits(input, limits())?;
@@ -135,6 +137,17 @@ fn animation(source: &[u8]) -> Result<Option<(Frames<'_>, LoopCount)>> {
 fn played<'a>(decoder: impl AnimationDecoder<'a>) -> (Frames<'a>, LoopCount) {
     let plays = decoder.loop_count();
     (decoder.into_frames(), plays)
+}
+
+/// Browsers play a GIF once without a loop extension, and `n + 1` times for a repeat of `n`.
+fn gif_plays(source: &[u8]) -> Result<LoopCount> {
+    // `image` reports a GIF without a loop extension as looping forever.
+    Ok(match DecodeOptions::new().read_info(source)?.repeat() {
+        Repeat::Finite(repeats) => {
+            LoopCount::Finite(NonZeroU32::MIN.saturating_add(repeats.into()))
+        }
+        Repeat::Infinite => LoopCount::Infinite,
+    })
 }
 
 fn limits() -> Limits {
