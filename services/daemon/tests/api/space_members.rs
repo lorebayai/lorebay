@@ -1481,7 +1481,12 @@ fn assert_grouped_roster(expected: &[Value], identities: Vec<Vec<(String, &str)>
         for (nested, (id, name)) in row["agents"].as_array().unwrap().iter().zip(agents) {
             assert_eq!(nested["agent"], json!({"id":id,"name":name}));
             assert_eq!(nested["kind"], "agent");
-            assert_eq!(nested["role"], "contributor");
+            let role = if username == "dave" {
+                "viewer"
+            } else {
+                "contributor"
+            };
+            assert_eq!(nested["role"], role);
             assert_eq!(nested["state"], "active");
             assert!(nested["joined_at"].is_string());
             assert!(nested.get("former").is_none());

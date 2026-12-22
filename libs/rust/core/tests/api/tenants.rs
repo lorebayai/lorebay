@@ -3069,7 +3069,7 @@ async fn check_archive_codes(fixture: &Fixture, original: &str) -> anyhow::Resul
                 write
                     .begin_agent_join(caller, &id, "Archive join", false)
                     .await?;
-                check_join_target(write, caller, code, Some(&id)).await
+                check_join_target(write, caller, code, "Runner", Some(&id)).await
             })
             .await
     };

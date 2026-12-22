@@ -10,7 +10,7 @@ pub use departure::{
     preview_person_departure,
 };
 pub use join::{join_space_at_in, join_space_in, resolve_person_join_space};
-pub(crate) use join::{may_join_open, person_join_target};
+pub(crate) use join::{may_join_open, person_join_target, save_joining_person};
 pub use reach::{ReachJoin, join_space_as_owner_in};
 pub(crate) use rules::authorize_add_member_repeat;
 pub use rules::{

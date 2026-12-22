@@ -168,6 +168,26 @@ pub async fn deliver_session(
     target: CallTarget<'_>,
     request: DeliveryRequest,
 ) -> Result<Option<SessionDelivery>, DeliveryError> {
+    deliver_session_with_policy(state, caller, target, request, false).await
+}
+
+/// Delivers session start after a committed join, omitting it if its caller policy refuses.
+pub async fn deliver_join_session(
+    state: &LibraryState,
+    caller: &Caller,
+    target: CallTarget<'_>,
+    request: DeliveryRequest,
+) -> Result<Option<SessionDelivery>, DeliveryError> {
+    deliver_session_with_policy(state, caller, target, request, true).await
+}
+
+async fn deliver_session_with_policy(
+    state: &LibraryState,
+    caller: &Caller,
+    target: CallTarget<'_>,
+    request: DeliveryRequest,
+    omit_refused_start: bool,
+) -> Result<Option<SessionDelivery>, DeliveryError> {
     validate_agent_session_key(request.session.as_deref())?;
     let Some(sign_in_id) = caller.agent_sign_in_id.as_deref() else {
         return Ok(None);
@@ -189,6 +209,7 @@ pub async fn deliver_session(
         &selected_caller,
         target,
         (&request, ids, &tagged_key),
+        omit_refused_start,
     )
     .await?;
     let Some(snapshot) = snapshot else {
@@ -221,6 +242,7 @@ struct WritePlan {
     space_id: Uuid,
     snapshot_admission: Uuid,
     inferred: bool,
+    omit_refused_start: bool,
 }
 
 enum SnapshotOutcome {
@@ -285,8 +307,9 @@ async fn allow_session_start_space(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     space_id: &str,
-) -> Result<(), DeliveryError> {
-    state
+    omit_refused_start: bool,
+) -> Result<bool, DeliveryError> {
+    let allowed = state
         .allow_caller_policy(
             transaction,
             &CallContext {
@@ -298,8 +321,11 @@ async fn allow_session_start_space(
                 new_agent: false,
             },
         )
-        .await?
-        .map_err(DeliveryError::Caller)
+        .await?;
+    match allowed {
+        Err(CallerError::Refused(_)) if omit_refused_start => Ok(false),
+        result => Ok(result.map(|()| true)?),
+    }
 }
 
 async fn read_delivery_snapshot(
@@ -307,6 +333,7 @@ async fn read_delivery_snapshot(
     caller: &Caller,
     target: CallTarget<'_>,
     (request, ids, tagged_key): (&DeliveryRequest, DeliveryIds, &str),
+    omit_refused_start: bool,
 ) -> Result<Option<SnapshotOutcome>, DeliveryError> {
     state
         .run_server_read(async |handle| {
@@ -333,7 +360,11 @@ async fn read_delivery_snapshot(
             )
             .await
             .map_err(map_space_access_error)?;
-            allow_session_start_space(state, tx, caller, &space_id_str).await?;
+            if !allow_session_start_space(state, tx, caller, &space_id_str, omit_refused_start)
+                .await?
+            {
+                return Ok(None);
+            }
             let Some(snapshot_admission) =
                 snapshot_missing_delivery(tx, (ids, tagged_key), space_uuid).await?
             else {
@@ -351,6 +382,7 @@ async fn read_delivery_snapshot(
                 space_id: space_uuid,
                 snapshot_admission,
                 inferred,
+                omit_refused_start,
             })))
         })
         .await
@@ -461,13 +493,13 @@ async fn run_delivery_write(
     let space_id_str = plan.space_id.to_string();
     state
         .run_write(async |write| {
-            write
-                .begin_operation(
-                    caller,
-                    WriteOperation::RecordSpaceContextDelivery,
-                    CallTarget::Space(&space_id_str),
-                )
-                .await??;
+            if !write
+                .begin_delivery_operation(caller, &space_id_str, plan.omit_refused_start)
+                .await??
+            {
+                write.finish_without_record();
+                return Ok(None);
+            }
             crate::lock_tenant_for_write(write.transaction(), &caller.tenant_id).await?;
             let mut verified_caller = caller.clone();
             let verified = state
@@ -534,7 +566,10 @@ async fn lock_and_revalidate(
     }
     let space_id_str = plan.space_id.to_string();
     let read_handle = OperationHandle::Read(tx);
-    allow_session_start_space(state, tx, caller, &space_id_str).await?;
+    if !allow_session_start_space(state, tx, caller, &space_id_str, plan.omit_refused_start).await?
+    {
+        return Ok(None);
+    }
     check_space_unlocked(
         OperationAccess::Read(read_handle),
         caller,

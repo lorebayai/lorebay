@@ -1277,6 +1277,7 @@ impl RequestProjection<'_> {
             })
             .collect();
         join.then(|| crate::AgentAdmission {
+            sponsor_added: None,
             status: None,
             agent_id: row
                 .requester_agent_id

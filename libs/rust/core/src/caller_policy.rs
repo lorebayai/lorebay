@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::domain::stored::stored_id;
 use crate::domain::tenant_space;
 use crate::entity::space;
+use crate::members::may_join_open;
 use crate::repository::{
     AgentFileRepository, KnowledgeProposalRepository, KnowledgeRepository, MemberRepository,
     PersonRequestRepository, SpaceRepository, TaskRepository, TenantRepository,
@@ -20,7 +21,7 @@ use crate::{
     WriteOperation, valid_link_token,
 };
 
-/// Allows or refuses each call before Core locks a row.
+/// Allows or refuses each call before Core locks a row. An agent's join first locks its sponsor's account, tenant and link.
 /// It answers from rows only: it locks and writes nothing and makes no outside call.
 /// Namespace All marks have an early policy check. Each `MarkSeen` space check runs under the caller, space and member locks.
 pub trait CallerPolicy: Send + Sync {
@@ -386,7 +387,8 @@ impl From<WriteOperation> for CallOperation {
     }
 }
 
-/// The space a target names or holds, with its name, when the caller is in it at any role; an agent is in its sponsor's spaces.
+/// The space a target names or holds, with its name, when the caller is in it at any role or an agent's join would add its sponsor to it.
+/// An agent is in its sponsor's spaces.
 /// `None` for no target, an unknown, malformed or foreign target, a key, or a deleted tenant; it locks and writes nothing.
 pub async fn space_of_target(
     transaction: &DatabaseTransaction,
@@ -402,25 +404,30 @@ pub async fn space_of_target(
         return Ok(None);
     }
     let space = target_space_row(transaction, caller, target).await?;
-    visible_target_space(transaction, caller, space.as_ref()).await
+    visible_target_space(transaction, caller, target, space.as_ref()).await
 }
 
 pub(crate) async fn visible_target_space(
     transaction: &DatabaseTransaction,
     caller: &Caller,
+    target: CallTarget<'_>,
     space: Option<&space::Model>,
 ) -> Result<Option<TargetSpace>> {
     let Some(space) = space else {
         return Ok(None);
     };
     let id = space.id.to_string();
-    // An agent acts through its sponsor's member row; capping its role never removes membership.
     let member = MemberRepository::builder()
         .connection(transaction)
         .build()
-        .by_space_and_account(&id, caller.person_id())
+        .any_by_space_and_account(&id, caller.person_id())
         .await?;
-    Ok(member.map(|_| TargetSpace {
+    let active = member.as_ref().is_some_and(|row| row.state == "active");
+    let visible = active
+        || (matches!(target, CallTarget::AgentJoin { .. })
+            && caller.tenant_kind == TenantKind::Org
+            && may_join_open(space, member.as_ref())?);
+    Ok(visible.then(|| TargetSpace {
         id,
         name: space.name.clone(),
     }))
