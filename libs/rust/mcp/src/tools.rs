@@ -519,6 +519,7 @@ fn task_response(read: TaskRead) -> Result<Value, ToolError> {
     let mut result = value(read.task)?;
     result["waiting_requests"] = value(read.waiting_requests)?;
     result["files"] = value(read.files)?;
+    result["space"] = value(read.space)?;
     if let Some(outline) = read.outline {
         result["outline"] = page_response(outline)?;
     }

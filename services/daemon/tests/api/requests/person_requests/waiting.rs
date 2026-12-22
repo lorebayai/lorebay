@@ -15,9 +15,10 @@ use serde_json::{Value, json};
 use url::Url;
 
 use crate::helpers::{
-    DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
-    create_password_session_ok, create_space, list, list_page, list_response, login,
-    namespace_path, namespace_space_path, password_session, request, two_people,
+    DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
+    create_password_session_ok, create_space, exchange_client_with, join_agent_in_space, list,
+    list_page, list_response, login, namespace_path, namespace_space_path, password_session,
+    request, two_people,
 };
 use crate::idempotency::replay;
 use crate::knowledge::helpers::create as create_knowledge;
@@ -81,6 +82,40 @@ async fn namespace_request_reads_disambiguate_only_readable_spaces_and_hide_own_
     );
     assert_request_decisions(&server, &alice, &bob, &request1).await;
     assert_rule_waiting_and_demotion(&server, &alice, &bob).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn namespace_request_key_resolves_within_agent_spaces() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    let mut ids = Vec::new();
+    for (space, name) in [("team", "Team"), ("private", "Private")] {
+        create_space(&server, &alice, name).await;
+        let path = format!("{}/knowledge/propose", namespace_space_path(space));
+        let proposals = json!({"proposals":[creation(space)]});
+        let response = request(&server, &alice, Method::POST, &path, proposals).await;
+        ids.push(body(response, StatusCode::CREATED).await["id"].clone());
+    }
+    create_space(&server, &alice, "Annex").await;
+    let client = server.register_client("Scout").await;
+    let agent = exchange_client_with(&server, &client, &alice, REDIRECT_URI, Some(false)).await;
+    let key = namespace_path("/requests/R-1");
+    join_agent_in_space(&server, &alice, &agent, "annex", "Scout").await;
+    let response = request(&server, &agent, Method::GET, &key, Value::Null).await;
+    assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+    join_agent_in_space(&server, &alice, &agent, "private", "Scout").await;
+    assert_eq!(list_page(&server, &agent, &key, &[]).await["id"], ids[1]);
+    join_agent_in_space(&server, &alice, &agent, "team", "Scout").await;
+    let response = request(&server, &agent, Method::GET, &key, Value::Null).await;
+    let problem = assert_problem(
+        response,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(problem["errors"][0]["field"], "request");
+    assert_eq!(problem["errors"][0]["code"], "ambiguous");
     server.stop().await;
 }
 

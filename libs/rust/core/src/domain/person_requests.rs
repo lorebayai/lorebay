@@ -114,10 +114,15 @@ pub async fn read_person_request_in_namespace(
     let request_id = state
         .run_server_read(async |handle| {
             super::space_access::check_active_person(handle, caller).await?;
+            let agent = if caller.is_agent() {
+                Some(require_stored_id(caller.agent()?)?)
+            } else {
+                None
+            };
             let rows = PersonRequestRepository::builder()
                 .connection(handle.transaction())
                 .build()
-                .namespace_key(&caller.tenant_id, caller.person_id(), number)
+                .namespace_key(&caller.tenant_id, caller.person_id(), agent, number)
                 .await?;
             match rows.as_slice() {
                 [row] => Ok(row.id.to_string()),

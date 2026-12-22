@@ -403,7 +403,7 @@ async fn call_get_agent_file_url_returns_address_that_serves_file() {
     }
     assert_eq!(
         read_task(&server, &reader, &task).await,
-        tasks::mcp_task(before.clone())
+        with_millis(before.clone())
     );
     assert_eq!(tasks::read(&server, &person, &task_key(1)).await, before);
     server.stop().await;

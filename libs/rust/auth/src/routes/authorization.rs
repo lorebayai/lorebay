@@ -202,12 +202,8 @@ pub(crate) async fn create_sign_in(
     let outcome =
         authorization::decide_authorization(&state, &caller, input, decision, keyed.as_ref())
             .await?;
-    let status = match outcome.decision {
-        AuthorizationDecision::Approve => StatusCode::CREATED,
-        AuthorizationDecision::Decline => StatusCode::OK,
-    };
     Ok((
-        status,
+        decision_status(outcome.decision),
         no_store_headers(),
         Json(
             SignInDecisionResponse::builder()
@@ -249,6 +245,13 @@ fn sign_in_key(
     )?))
 }
 
+fn decision_status(decision: AuthorizationDecision) -> StatusCode {
+    match decision {
+        AuthorizationDecision::Approve => StatusCode::CREATED,
+        AuthorizationDecision::Decline => StatusCode::OK,
+    }
+}
+
 fn invalid_parameter(field: &str) -> AuthProblem {
     field_problem(field, "invalid", "Invalid authorization parameter.").into()
 }
@@ -288,6 +291,7 @@ async fn decide_link_request(
         HandOffDecisionError::Named(error) => super::agents::named_problem(error),
     })?;
     Ok((
+        decision_status(decision),
         no_store_headers(),
         Json(serde_json::json!({"outcome":"done","sign_in":{"id":sign_in_id},"join":answer})),
     )
