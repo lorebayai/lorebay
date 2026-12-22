@@ -14,50 +14,89 @@ use crate::helpers::{
 };
 use crate::tasks::helpers::SPACE;
 
+// Close to the 1 MiB an inline upload takes, at 33 bytes a mask.
+const MASK_CHAIN_LENGTH: usize = 30_000;
+const LOGO_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60">
+<rect width="60" height="60" fill="#c00000"/>
+<text x="62" y="30" font-size="12">Logo &#x4E2D;&#x6587;</text>
+<image x="0" y="0" width="60" height="60" href="/srv/private/badge.png"/>
+</svg>"##;
+
 #[tokio::test]
-async fn get_file_preview_reads_preparing_for_plain_kinds() {
+async fn get_file_preview_reads_ready_for_images_and_svgs() {
     let server = Server::configured(|settings| settings["release"]["previews"] = json!(true)).await;
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
-    // Dispatch can record a plain, Markdown, code, JSON or CSV file's text between these reads.
-    for (name, kinds) in [
-        ("photo.png", vec!["still", "display"]),
-        ("anim.gif", vec!["still", "display"]),
-        ("logo.svg", vec!["still", "display"]),
-    ] {
-        let file = inline(&server, &agent, &task, name).await;
-        let response = preview(&server, &browser, file["id"].as_str().unwrap(), "1").await;
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(response.headers()["cache-control"], "private, no-store");
-        assert!(!response.headers().contains_key("etag"));
-        let body: Value = response.json().await.unwrap();
-        assert_eq!(body["state"], "preparing");
+    // turned.jpg is 80 × 40 with a quarter turn in its orientation tag; moving.gif repeats its first frame.
+    let cases: [(&str, &[u8], u32, u32); 4] = [
+        (
+            "turned.jpg",
+            include_bytes!("../fixtures/turned.jpg"),
+            40,
+            80,
+        ),
+        (
+            "moving.gif",
+            include_bytes!("../fixtures/moving.gif"),
+            60,
+            30,
+        ),
+        (
+            "moving.webp",
+            include_bytes!("../fixtures/moving.webp"),
+            60,
+            30,
+        ),
+        ("logo.svg", LOGO_SVG.as_bytes(), 120, 60),
+    ];
+    for (name, bytes, width, height) in cases {
+        let file = store_inline(&server, &agent, &task, name, bytes).await;
+        let id = file["id"].as_str().unwrap();
+        let body = ready_state(&server, &browser, id).await;
+        assert_eq!(body["state"], "ready", "{name}");
         assert!(body["reason"].is_null() && body["detail"].is_null());
         assert_eq!(
             body["renditions"],
-            json!(
-                kinds
-                    .into_iter()
-                    .map(|kind| json!({"kind":kind,"state":"preparing","reason":null,"parts":0}))
-                    .collect::<Vec<_>>()
-            )
+            json!([
+                {"kind":"still","state":"ready","reason":null,"parts":3},
+                {"kind":"display","state":"ready","reason":null,"parts":1},
+            ]),
+            "{name}"
         );
         assert_eq!(
             body["facts"],
-            json!({"width":null,"height":null,"pages":null,"slide_hashes":null,"duration_ms":null,"rows":null,"columns":null,"sheets":null,"entries":null,"frame_interval_ms":null,"plays_from_source":null})
+            json!({"width":width,"height":height,"pages":null,"slide_hashes":null,"duration_ms":null,"rows":null,"columns":null,"sheets":null,"entries":null,"frame_interval_ms":null,"plays_from_source":null}),
+            "{name}"
         );
         assert!(body["changed_slides"].is_null());
-        let id = body["version_id"].as_str().unwrap();
-        Uuid::parse_str(id).unwrap();
-        assert_eq!(
-            preview(&server, &browser, file["id"].as_str().unwrap(), id)
-                .await
-                .json::<Value>()
-                .await
-                .unwrap(),
-            body
-        );
+        let version = body["version_id"].as_str().unwrap();
+        Uuid::parse_str(version).unwrap();
+        let response = preview(&server, &browser, id, version).await;
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        assert!(!response.headers().contains_key("etag"));
+        assert_eq!(response.json::<Value>().await.unwrap(), body);
     }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn get_file_preview_reads_failed_when_image_cannot_be_drawn() {
+    let server = Server::configured(|settings| settings["release"]["previews"] = json!(true)).await;
+    let (_, agent, task) = prepare(&server).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let chain = mask_chain();
+    for (name, bytes) in [
+        ("broken.png", b"ok".as_slice()),
+        ("masks.svg", chain.as_bytes()),
+    ] {
+        let file = store_inline(&server, &agent, &task, name, bytes).await;
+        let body = ready_state(&server, &browser, file["id"].as_str().unwrap()).await;
+        assert_eq!(body["state"], "failed", "{name}");
+        assert_eq!(body["reason"], "failed", "{name}");
+    }
+    let file = inline(&server, &agent, &task, "photo.png").await;
+    let body = ready_state(&server, &browser, file["id"].as_str().unwrap()).await;
+    assert_eq!(body["state"], "ready");
     server.stop().await;
 }
 
@@ -411,6 +450,27 @@ async fn text_of(name: &str, text: &str) -> Value {
     body
 }
 
+/// An SVG whose masks each take the next as their own mask, deeper than a converter's stack.
+fn mask_chain() -> String {
+    let letters: Vec<char> = ('a'..='z').chain('A'..='Z').collect();
+    let id = |n: usize| {
+        [n / 2704, n / 52, n]
+            .map(|digit| letters[digit % 52])
+            .iter()
+            .collect()
+    };
+    let masks: String = (0..MASK_CHAIN_LENGTH)
+        .map(|n| {
+            let (this, next): (String, String) = (id(n), id(n + 1));
+            format!(r#"<mask id="{this}" mask="url(#{next})"/>"#)
+        })
+        .collect();
+    let first: String = id(0);
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9">{masks}<rect width="9" height="9" mask="url(#{first})"/></svg>"#
+    )
+}
+
 fn highlighted_rust() -> Value {
     json!({"form":"lines","language":"Rust","lines":[
         {"number":1,"spans":[
@@ -512,10 +572,12 @@ fn markdown_images() -> Value {
 }
 
 pub(crate) async fn inline(server: &Server, agent: &Value, task: &Value, name: &str) -> Value {
-    let bytes = if name == "empty.pdf" {
-        include_bytes!("../../../../libs/rust/core/tests/fixtures/empty.pdf").as_slice()
-    } else {
-        b"ok".as_slice()
+    let bytes = match name {
+        "empty.pdf" => {
+            include_bytes!("../../../../libs/rust/core/tests/fixtures/empty.pdf").as_slice()
+        }
+        "photo.png" => include_bytes!("../fixtures/photo.png").as_slice(),
+        _ => b"ok".as_slice(),
     };
     store_inline(server, agent, task, name, bytes).await
 }
@@ -570,6 +632,23 @@ pub(crate) async fn text_state(server: &Server, browser: &Value, file: &str, sta
                 .filter(|rendition| rendition["kind"] == "text")
                 .any(|rendition| rendition["state"] == state)
             {
+                return body;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+/// Waits until the version's own state is no longer `preparing`.
+pub(crate) async fn ready_state(server: &Server, browser: &Value, file: &str) -> Value {
+    let _event_log_visibility = observe_postgres_event_log().await;
+    timeout(TEST_TIMEOUT, async {
+        loop {
+            let response = preview(server, browser, file, "1").await;
+            let body: Value = response.json().await.unwrap();
+            if body["state"] != "preparing" {
                 return body;
             }
             sleep(Duration::from_millis(100)).await;

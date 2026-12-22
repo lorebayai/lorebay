@@ -42,7 +42,8 @@ pub(crate) fn still(source: &[u8]) -> Result<Converted, ConvertError> {
     }
     let image = load_from_memory(&read_capped(&screenshot, SCREENSHOT_LIMIT)?).map_err(failed)?;
     let mut pack = Pack::default();
-    let (width, height) = add_still(&mut pack, fit_width(image, STILL_WIDTH), encode_png)?;
+    let (width, height) =
+        add_still(&mut pack, fit_width(image, STILL_WIDTH), encode_png).map_err(failed)?;
     Ok(Converted::builder()
         .pack(write_pack(pack).map_err(failed)?)
         .facts(Facts::builder().width(width).height(height).build())

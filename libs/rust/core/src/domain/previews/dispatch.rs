@@ -16,6 +16,7 @@ use uuid::Uuid;
 use super::super::agent_file_stores::scope_chain;
 use super::super::request_decide::database_now;
 use super::csv_table;
+use super::image_process;
 use super::kinds::{PreviewFileKind, rendition_name};
 use super::plain_text;
 use super::renditions::{
@@ -160,7 +161,7 @@ impl Attempt {
     }
 
     async fn convert(&self) -> Result<(version::Model, Rendition), AttemptFailure> {
-        use PreviewFileKind::{Code, Json, Markdown, PlainText};
+        use PreviewFileKind::{Code, Image, Json, Markdown, PlainText, Svg};
         let (version, name) = self.source().await?;
         let rendition = match (
             PreviewFileKind::parse(&self.job.file_kind),
@@ -171,6 +172,14 @@ impl Attempt {
             }
             (Some(kind @ (Code | Json | Markdown | PlainText)), "text") => {
                 plain_text::convert(&self.streams, &version, (kind, name)).await?
+            }
+            (Some(kind @ (Image | Svg)), wanted @ ("display" | "still")) => {
+                let rendition = if wanted == "still" {
+                    RenditionKind::Still
+                } else {
+                    RenditionKind::Display
+                };
+                image_process::convert(&self.streams, &version, (kind, rendition)).await?
             }
             _ => return Err(AttemptFailure::Failed(anyhow!("no converter for this job"))),
         };
@@ -241,10 +250,17 @@ impl Attempt {
 }
 
 /// The `(file kind, rendition kind)` pairs this build converts; other jobs stay pending.
-fn converted_pairs() -> [(&'static str, &'static str); 5] {
-    use PreviewFileKind::{Code, Csv, Json, Markdown, PlainText};
-    [Code, Csv, Json, Markdown, PlainText]
-        .map(|kind| (kind.as_str(), rendition_name(RenditionKind::Text)))
+fn converted_pairs() -> Vec<(&'static str, &'static str)> {
+    use PreviewFileKind::{Code, Csv, Image, Json, Markdown, PlainText, Svg};
+    let texts = [Code, Csv, Json, Markdown, PlainText].map(|kind| (kind, RenditionKind::Text));
+    let pictures = [Image, Svg]
+        .into_iter()
+        .flat_map(|kind| [(kind, RenditionKind::Still), (kind, RenditionKind::Display)]);
+    texts
+        .into_iter()
+        .chain(pictures)
+        .map(|(kind, rendition)| (kind.as_str(), rendition_name(rendition)))
+        .collect()
 }
 
 async fn tick(context: &JobContext, attempts: &mut JoinSet<()>) -> Result<()> {

@@ -1,5 +1,6 @@
 pub use consumer::previews_consumer;
 pub use dispatch::PreviewDispatchJob;
+pub use image_process::run_image_child;
 pub use kinds::PREVIEW_SIZE_LIMIT;
 pub use lorebay_renderer::{
     Block, BlockKind, Cut, CutUnit, LinesText, Mark, MarkdownText, PreviewText, Span, TableSheet,
@@ -14,12 +15,15 @@ mod code;
 mod consumer;
 mod csv_table;
 mod dispatch;
+mod image;
+mod image_process;
 mod kinds;
 mod markdown;
 mod plain_text;
 mod purge;
 mod read;
 mod renditions;
+mod svg;
 mod versions;
 
 const TEXT_PART: &str = "text";

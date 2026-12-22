@@ -38,8 +38,15 @@ enum Command {
     Server(ServerCommand),
 }
 
+fn main() -> Result<()> {
+    if let Some(result) = lorebay_core::run_image_child() {
+        return result;
+    }
+    run_host()
+}
+
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn run_host() -> Result<()> {
     let args = Args::parse();
     if let Some(Command::HashPassword) = args.command {
         return print_password_hash();

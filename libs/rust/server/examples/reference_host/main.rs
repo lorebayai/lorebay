@@ -34,8 +34,15 @@ struct Args {
     dotenv: Option<PathBuf>,
 }
 
+fn main() -> Result<()> {
+    if let Some(result) = lorebay_core::run_image_child() {
+        return result;
+    }
+    run_host()
+}
+
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn run_host() -> Result<()> {
     let args = Args::parse();
     let environment: BTreeMap<_, _> = env::vars()
         .filter(|(key, _)| {

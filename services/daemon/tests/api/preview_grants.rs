@@ -19,7 +19,7 @@ use crate::helpers::{
     create_password_session_for, create_password_session_ok, create_space, decode_claims,
     join_agent_in_space, namespace_space_path, request,
 };
-use crate::previews::{inline, large_image, preview, text_state};
+use crate::previews::{inline, large_image, preview, ready_state, text_state};
 use crate::tasks::helpers::{SPACE, create};
 
 const DEVICE_B: &str = "Dw4NDAsKCQgHBgUEAwIBAAECAwQFBgcICQoLDA0ODxA";
@@ -113,6 +113,7 @@ async fn issue_preview_grants_grants_renditions_and_refuses_other_purposes() {
     {
         assert_issued_grant(item, &server.public_url, expected);
     }
+    assert_eq!(list[1]["grant"]["preview"]["state"], "ready");
     assert_eq!(list[2]["grant"]["preview"]["state"], "failed");
     assert_eq!(list[2]["grant"]["preview"]["reason"], "over_limit");
     for item in &list[3..7] {
@@ -587,8 +588,14 @@ async fn seed_t1_previews(
         let file = inline(server, agent, task, name).await;
         let id = file["id"].as_str().unwrap();
         // A grant answers the preview as it then stands, so dispatch must be done with it first.
-        if name == "notes.md" {
-            text_state(server, browser, id, "ready").await;
+        match name {
+            "notes.md" => {
+                text_state(server, browser, id, "ready").await;
+            }
+            "photo.png" => {
+                ready_state(server, browser, id).await;
+            }
+            _ => {}
         }
         previews.push(preview_json(server, browser, id).await);
     }

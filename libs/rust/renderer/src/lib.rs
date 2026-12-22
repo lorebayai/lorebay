@@ -11,6 +11,7 @@ pub use lines::{
 };
 pub use markdown::{Block, BlockKind, MarkdownText};
 pub use pack::*;
+pub use raster::{Encoded, add_still, encode};
 pub use renderer::*;
 pub use rendition::*;
 #[cfg(feature = "sidecar")]
@@ -59,7 +60,6 @@ mod places;
 mod probe;
 #[cfg(feature = "sidecar")]
 mod problems;
-#[cfg(feature = "sidecar")]
 mod raster;
 mod renderer;
 mod rendition;

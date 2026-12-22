@@ -2460,7 +2460,7 @@ struct ScanInput<'a> {
     bytes: ByteStream<'static>,
 }
 
-async fn version_bytes(
+pub(super) async fn version_bytes(
     streams: &FileStreams,
     row: &version::Model,
 ) -> Result<ByteStream<'static>, AgentFileError> {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-crates=(csv-core pulldown-cmark syntect two-face)
+crates=(csv-core image png pulldown-cmark resvg syntect two-face)
 for crate in "${crates[@]}"; do
   packages=$(cargo tree --package "$crate" --locked --target all -e normal,build --prefix none --format '{p}')
   if [ -z "$packages" ]; then

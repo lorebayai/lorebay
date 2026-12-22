@@ -22,7 +22,7 @@ lorebay-database.workspace = true
 lorebay-jobs.workspace = true
 lorebay-types.workspace = true
 opentelemetry.workspace = true
-rustix.workspace = true
+rustix = { workspace = true, features = ["fs"] }
 sea-orm = { workspace = true, features = ["sqlx-postgres", "sqlx-sqlite", "with-chrono", "with-json", "with-uuid"] }
 sea-orm-migration.workspace = true
 serde.workspace = true

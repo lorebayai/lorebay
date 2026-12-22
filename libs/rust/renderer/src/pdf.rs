@@ -15,7 +15,7 @@ pub(crate) fn still(source: &[u8]) -> Result<Converted, ConvertError> {
     let page = document.pages().first().map_err(failed)?;
     let image = draw(&page, STILL_WIDTH as f32 / page.width().value)?;
     let mut pack = Pack::default();
-    let (width, height) = add_still(&mut pack, image, encode_png)?;
+    let (width, height) = add_still(&mut pack, image, encode_png).map_err(failed)?;
     let facts = Facts::builder()
         .width(width)
         .height(height)
@@ -89,8 +89,8 @@ fn packed_pages(
         if let Some(hashes) = hashes.as_deref_mut() {
             hashes.push(difference_hash(&image));
         }
-        let view = encode(&image)?;
-        let strip = encode(&fit_long_side(&image, STRIP_LONG_SIDE))?;
+        let view = encode(&image).map_err(failed)?;
+        let strip = encode(&fit_long_side(&image, STRIP_LONG_SIDE)).map_err(failed)?;
         let number = index + 1;
         pack.part(number.to_string(), view.media_type, view.bytes);
         pack.part(format!("{number}/strip"), strip.media_type, strip.bytes);

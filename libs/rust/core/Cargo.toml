@@ -24,6 +24,7 @@ futures-util.workspace = true
 getrandom.workspace = true
 http.workspace = true
 icu_casemap.workspace = true
+image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
 jiff.workspace = true
 lopdf.workspace = true
 lorebay-database.workspace = true
@@ -33,15 +34,18 @@ lorebay-problem.workspace = true
 lorebay-renderer.workspace = true
 lorebay-storage.workspace = true
 lorebay-types.workspace = true
+png.workspace = true
 pulldown-cmark.workspace = true
 regex = { workspace = true }
+resvg = { workspace = true, features = ["fontdb", "raster-images", "text"] }
+rustix = { workspace = true, features = ["process"] }
 sea-orm = { workspace = true, features = ["with-chrono", "with-json", "with-uuid"] }
 sea-orm-migration = { workspace = true, features = ["with-chrono", "with-uuid"] }
 serde.workspace = true
 serde_json.workspace = true
 syntect.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "process", "rt", "sync", "time"] }
 tracing.workspace = true
 two-face.workspace = true
 typed-builder.workspace = true

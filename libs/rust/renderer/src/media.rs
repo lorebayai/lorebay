@@ -43,7 +43,8 @@ pub(crate) fn still(source: &[u8], job: &SandboxJob) -> Result<Converted, Conver
     }
     let image = load_from_memory(&read_capped(&poster, PNG_LIMIT)?).map_err(failed)?;
     let mut pack = Pack::default();
-    let (width, height) = add_still(&mut pack, fit_width(image, STILL_WIDTH), encode)?;
+    let (width, height) =
+        add_still(&mut pack, fit_width(image, STILL_WIDTH), encode).map_err(failed)?;
     let facts = Facts {
         width: Some(width),
         height: Some(height),
@@ -87,7 +88,7 @@ pub(crate) fn sprite(source: &[u8], job: &SandboxJob) -> Result<Converted, Conve
         &output,
     )?;
     let sheet = load_from_memory(&read_capped(&output, PNG_LIMIT)?).map_err(failed)?;
-    let encoded = encode(&sheet)?;
+    let encoded = encode(&sheet).map_err(failed)?;
     let facts = Facts {
         width: Some(frame_side(sheet.width(), layout.columns)?),
         height: Some(frame_side(sheet.height(), layout.rows)?),
