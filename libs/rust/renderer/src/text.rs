@@ -1,44 +1,13 @@
 use crate::HiddenRun;
 use crate::convert::{ConvertError, failed};
-use crate::cut::count;
-use crate::lines::{
-    LINES_FORM, Line, LinesText, marked_spans, merged_runs, runs_over, shown_lines,
-};
+use crate::lines::{Breaks, lines};
 use crate::odf::OdfText;
 
-/// A document's or deck's text as `lines` JSON: its first 5,000 lines within its first 1,000,000 bytes, or, when the
-/// first line passes that, the whole characters of its first 1,000,000 bytes with a `bytes` cut; spans split where
-/// Core's `runs` begin and end, each run counted once on each line it shows on.
+/// A document's or deck's text as `lines` JSON, with Core's `runs` marked; each LF separates two paragraphs.
 pub(crate) fn lines_text(odf: &OdfText, runs: &[HiddenRun]) -> Result<Vec<u8>, ConvertError> {
     let text = &odf.text;
-    let shown = shown_lines(&text.kept, text.lines, text.len);
-    let merged = merged_runs(runs);
-    let lines: Vec<Line> = shown
-        .lines
-        .iter()
-        .zip(1_u64..)
-        .map(|(line, number)| {
-            let start = count(line.start);
-            let end = start.saturating_add(count(line.text.len()));
-            Line {
-                number,
-                spans: marked_spans(line.text, start, runs_over(&merged, start, end)),
-            }
-        })
-        .collect();
-    let hidden_runs = lines
-        .iter()
-        .flat_map(|line| &line.spans)
-        .filter(|span| span.is_hidden())
-        .count();
-    let text = LinesText::builder()
-        .form(LINES_FORM)
-        .language(None)
-        .lines(lines)
-        .cut(shown.cut)
-        .hidden_runs(hidden_runs)
-        .build();
-    serde_json::to_vec(&text).map_err(failed)
+    let lines = lines(&text.kept, (text.lines, text.len), runs, Breaks::Separator);
+    serde_json::to_vec(&lines).map_err(failed)
 }
 
 #[cfg(test)]

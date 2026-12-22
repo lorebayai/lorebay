@@ -16,7 +16,7 @@ pub(crate) fn scriptless(source: &[u8]) -> Result<Converted, ConvertError> {
     let mut pack = Pack::default();
     pack.part(SCRIPTLESS_PART, HTML, scriptless_html(source)?);
     Ok(Converted::builder()
-        .pack(write_pack(pack)?)
+        .pack(write_pack(pack).map_err(failed)?)
         .facts(Facts::default())
         .build())
 }
@@ -44,7 +44,7 @@ pub(crate) fn still(source: &[u8]) -> Result<Converted, ConvertError> {
     let mut pack = Pack::default();
     let (width, height) = add_still(&mut pack, fit_width(image, STILL_WIDTH), encode_png)?;
     Ok(Converted::builder()
-        .pack(write_pack(pack)?)
+        .pack(write_pack(pack).map_err(failed)?)
         .facts(Facts::builder().width(width).height(height).build())
         .build())
 }

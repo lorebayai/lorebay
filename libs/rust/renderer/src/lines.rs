@@ -1,31 +1,86 @@
 use std::ops::Range;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 
 use crate::HiddenRun;
 use crate::cut::{Cut, CutUnit, count};
 
 // Even escaped and split into spans, 1,000,000 bytes of text stay within the text rendition's 8,000,000-byte bound.
-pub(crate) const MAX_BYTES: usize = 1_000_000;
+pub const LINES_MAX_BYTES: usize = 1_000_000;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+/// Where a text's lines end.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Breaks {
+    /// Each LF separates two lines, so a text ending in one ends in an empty line.
+    Separator,
+    /// Each LF ends a line, a CR before it belongs to the break, and a last line without one counts.
+    Terminator,
+}
+
+/// A text rendition's content, tagged by its `form`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "form", rename_all = "snake_case")]
+pub enum PreviewText {
+    Lines(LinesText),
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Mark {
+pub enum Mark {
     Hidden,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct Span {
-    pub(crate) text: String,
-    pub(crate) marks: Vec<Mark>,
+pub struct Span {
+    pub text: String,
+    pub marks: Vec<Mark>,
 }
 
 impl Span {
     pub(crate) fn is_hidden(&self) -> bool {
         self.marks.contains(&Mark::Hidden)
     }
+}
+
+/// The `lines` of a text of `total_lines` lines and `total_bytes` bytes that starts with `kept`: its first 5,000 lines
+/// within its first 1,000,000 bytes, or, when the first line passes that, the whole characters of its first 1,000,000
+/// bytes with a `bytes` cut; spans split where `runs` begin and end, each run counted once on each line it shows on.
+pub fn lines(
+    kept: &str,
+    (total_lines, total_bytes): (u64, u64),
+    runs: &[HiddenRun],
+    breaks: Breaks,
+) -> PreviewText {
+    let shown = shown_lines(kept, total_lines, total_bytes, breaks);
+    let merged = merged_runs(runs);
+    let lines: Vec<Line> = shown
+        .lines
+        .iter()
+        .zip(1_u64..)
+        .map(|(line, number)| {
+            let start = count(line.start);
+            let end = start.saturating_add(count(line.text.len()));
+            Line {
+                number,
+                spans: marked_spans(line.text, start, runs_over(&merged, start, end)),
+            }
+        })
+        .collect();
+    let hidden_runs = lines
+        .iter()
+        .flat_map(|line| &line.spans)
+        .filter(|span| span.is_hidden())
+        .count();
+    PreviewText::Lines(
+        LinesText::builder()
+            .language(None)
+            .lines(lines)
+            .cut(shown.cut)
+            .hidden_runs(hidden_runs)
+            .build(),
+    )
 }
 
 /// `text`, which starts at offset `start` of the whole text, as spans split where `runs` begin and end, in whole
@@ -64,7 +119,6 @@ pub(crate) fn runs_over(merged: &[HiddenRun], start: u64, end: u64) -> &[HiddenR
 }
 
 const LINE_BREAK: char = '\n';
-pub(crate) const LINES_FORM: &str = "lines";
 // Each line costs JSON of its own, so lines are capped as well as bytes.
 pub(crate) const MAX_LINES: usize = 5_000;
 
@@ -74,42 +128,42 @@ enum Edge {
     Open,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct Line {
-    pub(crate) number: u64,
-    pub(crate) spans: Vec<Span>,
+pub struct Line {
+    pub number: u64,
+    pub spans: Vec<Span>,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct LinesText {
-    pub(crate) form: &'static str,
-    /// The language whose syntax colors the text, which office text has none of.
-    pub(crate) language: Option<String>,
-    pub(crate) lines: Vec<Line>,
-    pub(crate) cut: Option<Cut>,
-    pub(crate) hidden_runs: usize,
+pub struct LinesText {
+    /// The language whose syntax colors the text, which office and plain text have none of.
+    pub language: Option<String>,
+    pub lines: Vec<Line>,
+    pub cut: Option<Cut>,
+    /// The hidden spans among the shown lines.
+    pub hidden_runs: usize,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct Shown<'a> {
-    pub(crate) lines: Vec<ShownLine<'a>>,
-    pub(crate) cut: Option<Cut>,
+struct Shown<'a> {
+    lines: Vec<ShownLine<'a>>,
+    cut: Option<Cut>,
 }
 
 /// A shown line's text, without its line break, and the offset of its first byte in the whole text.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct ShownLine<'a> {
-    pub(crate) start: usize,
-    pub(crate) text: &'a str,
+struct ShownLine<'a> {
+    start: usize,
+    text: &'a str,
 }
 
 /// The lines of `kept`, the start of a text of `total_bytes` bytes and `total_lines` lines, among its first 5,000 that
 /// end within its first 1,000,000 bytes; a first line past those is cut by bytes, before a character it would split.
-pub(crate) fn shown_lines(kept: &str, total_lines: u64, total_bytes: u64) -> Shown<'_> {
+fn shown_lines(kept: &str, total_lines: u64, total_bytes: u64, breaks: Breaks) -> Shown<'_> {
     let whole = count(kept.len()) >= total_bytes;
     if whole && kept.is_empty() {
         return Shown::builder().lines(Vec::new()).cut(None).build();
@@ -119,10 +173,14 @@ pub(crate) fn shown_lines(kept: &str, total_lines: u64, total_bytes: u64) -> Sho
     loop {
         let rest = kept.get(start..).unwrap_or_default();
         let next = rest.find(LINE_BREAK).map(|at| start + at);
-        let end = next.unwrap_or(kept.len());
+        let mut end = next.unwrap_or(kept.len());
+        let before = kept.get(start..end).unwrap_or_default();
+        if breaks == Breaks::Terminator && next.is_some() && before.ends_with('\r') {
+            end -= 1;
+        }
         // A line that runs to the end of a kept start may go on past it.
         let complete = next.is_some() || whole;
-        if lines.len() == MAX_LINES || end > MAX_BYTES || !complete {
+        if lines.len() == MAX_LINES || end > LINES_MAX_BYTES || !complete {
             if lines.is_empty() {
                 return byte_cut(kept, total_bytes);
             }
@@ -134,6 +192,9 @@ pub(crate) fn shown_lines(kept: &str, total_lines: u64, total_bytes: u64) -> Sho
             break;
         };
         start = next + LINE_BREAK.len_utf8();
+        if breaks == Breaks::Terminator && whole && start == kept.len() {
+            break;
+        }
     }
     let shown = count(lines.len());
     let cut = (shown < total_lines).then(|| {
@@ -148,7 +209,7 @@ pub(crate) fn shown_lines(kept: &str, total_lines: u64, total_bytes: u64) -> Sho
 
 /// `kept`'s first 1,000,000 bytes, back to a character boundary, as one line cut by bytes of the whole text.
 fn byte_cut(kept: &str, total_bytes: u64) -> Shown<'_> {
-    let end = kept.floor_char_boundary(MAX_BYTES);
+    let end = kept.floor_char_boundary(LINES_MAX_BYTES);
     let line = ShownLine {
         start: 0,
         text: kept.get(..end).unwrap_or_default(),
@@ -406,7 +467,7 @@ mod tests {
         for (why, (prefix, fill, times, suffix), total_lines, total_bytes, expected) in LINES_CASES
         {
             let kept = [prefix, &fill.repeat(times), suffix].concat();
-            let shown = shown_lines(&kept, total_lines, total_bytes);
+            let shown = shown_lines(&kept, total_lines, total_bytes, Breaks::Separator);
             let last = shown.lines.last().map(|line| (line.start, line.text.len()));
             assert_eq!((shown.lines.len(), last, shown.cut), expected, "{why}");
         }
@@ -422,6 +483,32 @@ mod tests {
                 .map(|span| (span.text.as_str(), span.is_hidden()))
                 .collect();
             assert_eq!(spans, expected, "{why}");
+        }
+    }
+
+    #[test]
+    fn lines_ends_each_line_at_its_terminator() {
+        // A CR before an LF leaves the line but keeps its offset, so a later run still lands.
+        let runs = [run(1, 2), run(4, 5)];
+        let PreviewText::Lines(text) = lines("a\r\nbc\n", (2, 6), &runs, Breaks::Terminator);
+        let shown: Vec<Vec<(&str, bool)>> = text
+            .lines
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| (span.text.as_str(), span.is_hidden()))
+                    .collect()
+            })
+            .collect();
+        assert_eq!(shown, [vec![("a", false)], vec![("b", false), ("c", true)]]);
+        assert_eq!(text.cut, None);
+        for ending in ["\n", "\r\n"] {
+            let kept = format!("{}{ending}b", "x".repeat(LINES_MAX_BYTES));
+            let total = (2, count(kept.len()));
+            let PreviewText::Lines(text) = lines(&kept, total, &[], Breaks::Terminator);
+            let expected = Some(cut(1, 2, CutUnit::Lines));
+            assert_eq!((text.lines.len(), text.cut), (1, expected), "{ending:?}");
         }
     }
 
