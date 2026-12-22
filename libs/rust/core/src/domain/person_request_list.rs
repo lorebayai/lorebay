@@ -20,7 +20,7 @@ use super::people::people_names;
 use super::request_decide::{decision_channel, decision_outcome, live_database_now, option_label};
 use super::space_access::{READ_ROLES, SpaceRole, check_space, readable_space_roles};
 use super::spaces::SpaceIdentity;
-use super::task_verdicts::verdict_from_row;
+use super::task_verdicts::{readable_duplicates, verdict_from_row};
 use super::tasks::ParentTask;
 use super::{
     ApprovalValue, DeclineReason, DuplicateEntryRef, IfNoAnswer, Page, PageOptions,
@@ -528,7 +528,7 @@ pub(super) async fn project_requests_at(
     let rows = rows.as_slice();
     let (children, assignments, approvals, versions, duplicates) =
         projection_history(handle, rows, &ids).await?;
-    let (verdicts, decline_tasks) = result_verdicts(handle, rows).await?;
+    let (verdicts, decline_tasks) = result_verdicts((handle, state), caller, rows).await?;
     let (relays, not_me) = projection_relays(handle, tenant, caller, rows).await?;
     let mut people = projection_people(rows, &children, &assignments, &approvals);
     people.extend(
@@ -1963,7 +1963,8 @@ type ResultVerdictContext = (
 );
 
 async fn result_verdicts(
-    handle: OperationHandle<'_>,
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    caller: Option<&Caller>,
     rows: &[space_person_request::Model],
 ) -> Result<ResultVerdictContext, PersonRequestError> {
     let verdict_ids: Vec<Uuid> = rows
@@ -1971,28 +1972,14 @@ async fn result_verdicts(
         .filter(|row| row.kind == "result" && row.status == "resolved")
         .filter_map(|row| row.decision_id)
         .collect();
-    let verdicts: HashMap<Uuid, space_task_verdict::Model> = TaskVerdictRepository::builder()
+    let verdict_rows = TaskVerdictRepository::builder()
         .connection(handle.transaction())
         .build()
         .by_ids(&verdict_ids)
-        .await?
-        .into_iter()
-        .map(|row| (row.id, row))
-        .collect();
-    let mut decline_ids: Vec<Uuid> = verdicts
-        .values()
-        .filter_map(|verdict| verdict.decline_of_task_id)
-        .collect();
-    decline_ids.sort_unstable();
-    decline_ids.dedup();
-    let decline_tasks: HashMap<Uuid, ParentTask> = TaskRepository::builder()
-        .connection(handle.transaction())
-        .build()
-        .by_ids(&decline_ids)
-        .await?
-        .into_iter()
-        .map(|task| (task.id, ParentTask::from(&task)))
-        .collect();
+        .await?;
+    let decline_tasks =
+        readable_duplicates(state, handle.transaction(), caller, &verdict_rows).await?;
+    let verdicts = verdict_rows.into_iter().map(|row| (row.id, row)).collect();
     Ok((verdicts, decline_tasks))
 }
 

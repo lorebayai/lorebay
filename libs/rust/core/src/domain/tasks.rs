@@ -844,7 +844,7 @@ pub(super) async fn task_write_response(
 ) -> Result<TaskWrite, TaskError> {
     Ok(TaskWrite {
         read: full_task(
-            &caller.tenant_id,
+            (write.state(), caller),
             write.handle(),
             task,
             None,
@@ -1108,14 +1108,7 @@ pub async fn read_task(
             CallTarget::Space(space),
             async |handle| {
                 let task = task_in_space(handle, caller, space, key).await?;
-                task_with(
-                    handle,
-                    caller,
-                    task,
-                    include,
-                    (state.now_millis()?, &state.settings().task_timers),
-                )
-                .await
+                task_with(handle, (state, caller), task, include).await
             },
         )
         .await
@@ -1135,14 +1128,7 @@ pub async fn read_task_by_id(
             CallTarget::Object(TargetKind::Task, task_id),
             async |handle| {
                 let task = readable_task(handle, caller, task_id).await?;
-                task_with(
-                    handle,
-                    caller,
-                    task,
-                    include,
-                    (state.now_millis()?, &state.settings().task_timers),
-                )
-                .await
+                task_with(handle, (state, caller), task, include).await
             },
         )
         .await
@@ -1493,12 +1479,13 @@ pub(super) fn named_task(
 }
 
 pub(super) async fn full_task(
-    tenant: &str,
+    (state, caller): (&LibraryState, &Caller),
     handle: OperationHandle<'_>,
     task: task::Model,
     checkpoints: Option<Page<Checkpoint>>,
     (now, db_now, timers): (i64, chrono::DateTime<chrono::Utc>, &TaskTimers),
 ) -> Result<TaskRead, TaskError> {
+    let tenant = &caller.tenant_id;
     let tx = handle.transaction();
     let snapshot = TaskSnapshot::for_tasks(tx, &[task.id], db_now, timers.claim_lease).await?;
     let task = TaskRepository::builder()
@@ -1540,7 +1527,7 @@ pub(super) async fn full_task(
         task.flags.push(flag);
     }
     populate_full_task_review(
-        (tenant, task_id),
+        ((state, caller), task_id),
         handle,
         &mut task,
         (open_result, &space.name, &names),
@@ -1552,7 +1539,7 @@ pub(super) async fn full_task(
 }
 
 async fn populate_full_task_review(
-    (tenant, task_id): (&str, Uuid),
+    ((state, caller), task_id): ((&LibraryState, &Caller), Uuid),
     handle: OperationHandle<'_>,
     task: &mut Task,
     (open_result, space_name, names): (
@@ -1574,7 +1561,7 @@ async fn populate_full_task_review(
     };
     if task.state == TaskState::Done {
         populate_done_task_review(
-            (tenant, task_id),
+            ((state, caller), task_id),
             handle,
             task,
             (&result_row, open_result, space_name, names),
@@ -1589,7 +1576,7 @@ async fn populate_full_task_review(
 }
 
 async fn populate_done_task_review(
-    (tenant, task_id): (&str, Uuid),
+    ((state, caller), task_id): ((&LibraryState, &Caller), Uuid),
     handle: OperationHandle<'_>,
     task: &mut Task,
     (result_row, open_result, space_name, names): (
@@ -1616,8 +1603,8 @@ async fn populate_done_task_review(
     };
     let latest_verdict = verdict_rows.last().cloned();
     task.verdicts = build_task_verdicts(
-        handle.transaction(),
-        tenant,
+        (state, Some(caller)),
+        (handle.transaction(), &caller.tenant_id),
         result_row.version,
         verdict_rows,
     )
@@ -2008,10 +1995,9 @@ pub(super) fn listing_filter<'a>(
 
 async fn task_with(
     handle: OperationHandle<'_>,
-    caller: &Caller,
+    (state, caller): (&LibraryState, &Caller),
     task: task::Model,
     include: Option<TaskInclude>,
-    (now, timers): (i64, &TaskTimers),
 ) -> Result<TaskRead, TaskError> {
     let transaction = handle.transaction();
     let (mut outline, mut preview, mut results) = (None, None, None);
@@ -2023,17 +2009,17 @@ async fn task_with(
             preview = Some(checkpoint_preview(transaction, &task, size).await?);
         }
         Some(TaskInclude::Results(options)) => {
-            results = Some(result_page(handle, caller, &task, options).await?);
+            results = Some(result_page(handle, (state, caller), &task, options).await?);
         }
         None => {}
     }
     let db_now = live_database_now(transaction).await?;
     let mut read = full_task(
-        &caller.tenant_id,
+        (state, caller),
         handle,
         task,
         outline,
-        (now, db_now, timers),
+        (state.now_millis()?, db_now, &state.settings().task_timers),
     )
     .await?;
     read.preview = preview;

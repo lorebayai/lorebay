@@ -1,21 +1,23 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::slice::from_ref;
 
 use anyhow::Result;
 use lorebay_storage::{ErasureCause, Scope as StorageScope, ScopeKind, covering_tombstones};
+use sea_orm::DatabaseTransaction;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::key::{KeyKind, parse_key};
 use super::space_access::{
     READ_ROLES, SpaceAccessError, check_active_person, check_caller_namespace, check_space,
-    read_operation_allowed, roles_in_spaces,
+    roles_in_spaces,
 };
 use crate::entity::space_task;
 use crate::operation::OperationAccess;
-use crate::repository::{SpaceRepository, TaskRepository};
+use crate::repository::{RESULT_BATCH, SpaceRepository, TaskRepository};
 use crate::{
-    CallContext, CallOperation, CallTarget, Caller, CallerError, LibraryState, OperationHandle,
-    Scope, TargetKind, TaskAccessError, TaskError, TenantError,
+    Allowance, CallContext, CallOperation, CallTarget, Caller, CallerError, LibraryState,
+    OperationHandle, Scope, TargetKind, TaskAccessError, TaskError, TenantError,
 };
 
 /// Space and optional live-view scopes resolved when opening a browser change stream.
@@ -191,34 +193,135 @@ pub async fn resolve_task_viewer(
         .await
 }
 
+/// Returns the IDs of tasks not covered by a non-removal tombstone and readable by `caller`.
+/// Callers must already have checked access to the tasks' spaces.
+pub(super) async fn readable_live_tasks(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: Option<&Caller>,
+    tasks: &[space_task::Model],
+) -> Result<HashSet<Uuid>> {
+    if tasks.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let live = non_erased_tasks(tx, tasks).await?;
+    if live.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let Some(caller) = caller else {
+        return Ok(live.into_iter().map(|task| task.id).collect());
+    };
+    allowed_live_tasks(state, tx, caller, &live).await
+}
+
+async fn non_erased_tasks<'a>(
+    tx: &DatabaseTransaction,
+    tasks: &'a [space_task::Model],
+) -> Result<Vec<&'a space_task::Model>> {
+    let scopes = tasks
+        .iter()
+        .flat_map(|task| {
+            [
+                StorageScope {
+                    kind: ScopeKind::Tenant,
+                    id: task.tenant_id,
+                },
+                StorageScope {
+                    kind: ScopeKind::Space,
+                    id: task.space_id,
+                },
+                StorageScope {
+                    kind: ScopeKind::Record,
+                    id: task.id,
+                },
+            ]
+        })
+        .collect::<Vec<_>>();
+    let blocked: HashSet<(ScopeKind, Uuid)> = covering_tombstones(tx, &scopes)
+        .await?
+        .into_iter()
+        .filter(|row| row.cause != ErasureCause::Removal)
+        .map(|row| (row.scope.kind, row.scope.id))
+        .collect();
+    let mut seen = HashSet::new();
+    Ok(tasks
+        .iter()
+        .filter(|task| {
+            !blocked.contains(&(ScopeKind::Tenant, task.tenant_id))
+                && !blocked.contains(&(ScopeKind::Space, task.space_id))
+                && !blocked.contains(&(ScopeKind::Record, task.id))
+                && seen.insert(task.id)
+        })
+        .collect())
+}
+
+async fn allowed_live_tasks(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    tasks: &[&space_task::Model],
+) -> Result<HashSet<Uuid>> {
+    let mut space_ids = tasks.iter().map(|task| task.space_id).collect::<Vec<_>>();
+    space_ids.sort_unstable();
+    space_ids.dedup();
+    let space_targets = space_ids
+        .into_iter()
+        .map(|id| (id, id.to_string()))
+        .collect::<Vec<_>>();
+    let task_targets = tasks
+        .iter()
+        .map(|task| (task.id, super::encode_task_id(task.random_id)))
+        .collect::<Vec<_>>();
+    let calls = space_targets
+        .iter()
+        .map(|(_, space)| CallTarget::Space(space.as_str()))
+        .chain(
+            task_targets
+                .iter()
+                .map(|(_, id)| CallTarget::Object(TargetKind::Task, id.as_str())),
+        )
+        .map(|target| CallContext {
+            caller,
+            operation: CallOperation::Read("get_task"),
+            target,
+            space: None,
+            person_add: None,
+            new_agent: false,
+        })
+        .collect::<Vec<_>>();
+    let mut decisions = Vec::with_capacity(calls.len());
+    for batch in calls.chunks(RESULT_BATCH) {
+        decisions.extend(state.allow_caller_policy_batch(tx, batch).await?);
+    }
+    let (space_decisions, task_decisions) = decisions.split_at(space_targets.len());
+    let allowed_spaces: HashSet<Uuid> = space_targets
+        .iter()
+        .zip(space_decisions)
+        .filter_map(|((id, _), decision)| matches!(decision, Allowance::Allowed).then_some(*id))
+        .collect();
+    let allowed_tasks: HashSet<Uuid> = task_targets
+        .iter()
+        .zip(task_decisions)
+        .filter_map(|((id, _), decision)| matches!(decision, Allowance::Allowed).then_some(*id))
+        .collect();
+    Ok(tasks
+        .iter()
+        .filter(|task| allowed_spaces.contains(&task.space_id) && allowed_tasks.contains(&task.id))
+        .map(|task| task.id)
+        .collect())
+}
+
 pub(super) async fn can_read_live_task(
     state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
     task: &space_task::Model,
 ) -> Result<bool, TaskError> {
-    let tx = handle.transaction();
-    let space = task.space_id.to_string();
-    let id = super::encode_task_id(task.random_id);
-    for target in [
-        CallTarget::Space(&space),
-        CallTarget::Object(TargetKind::Task, &id),
-    ] {
-        if !read_operation_allowed(tx, state, caller, target, "get_task").await? {
-            return Ok(false);
-        }
-    }
-    let scopes = [
-        (ScopeKind::Tenant, task.tenant_id),
-        (ScopeKind::Space, task.space_id),
-        (ScopeKind::Record, task.id),
-    ]
-    .map(|(kind, id)| StorageScope { kind, id });
-    Ok(covering_tombstones(tx, &scopes)
-        .await
-        .map_err(anyhow::Error::from)?
-        .iter()
-        .all(|row| row.cause == ErasureCause::Removal))
+    Ok(
+        readable_live_tasks(state, handle.transaction(), Some(caller), from_ref(task))
+            .await?
+            .contains(&task.id),
+    )
 }
 
 async fn active_live_caller(

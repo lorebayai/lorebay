@@ -11,13 +11,10 @@ use crate::domain::agent_names::agent_names;
 use crate::domain::space_files::{FileVisibility, file_summary};
 use crate::domain::stored::{require_stored_id, wire_time};
 use crate::domain::task_results::build_result_versions;
-use crate::domain::task_verdicts::format_verdict_words;
 use crate::domain::task_verified::derive_state;
 use crate::entity::{space_agent_file as file, space_agent_file_version as version};
-use crate::repository::{AgentFileRepository, RESULT_BATCH, ResultSectionTimes, TaskRepository};
-use crate::{
-    ResultDeliverable, SpaceFileSummary, TaskResult, TaskResultVersion, TaskVerdict, decode_task_id,
-};
+use crate::repository::{AgentFileRepository, ResultSectionTimes};
+use crate::{ResultDeliverable, SpaceFileSummary, TaskResult, TaskResultVersion, TaskVerdict};
 
 impl OutlineRead<'_> {
     pub(super) async fn work_records(
@@ -72,8 +69,7 @@ impl OutlineRead<'_> {
         };
         let result_ids = rows.iter().map(|row| row.id).collect::<Vec<_>>();
         let results =
-            build_result_versions(self.handle, &self.caller.tenant_id, self.task, rows).await?;
-        let duplicates = self.visible_duplicates(&results).await?;
+            build_result_versions(self.handle, (self.state, self.caller), self.task, rows).await?;
         for (result_id, mut version) in result_ids.into_iter().zip(results) {
             redact_evidence(&mut version.result, allowed);
             version.result = version.result.with_empty_sections();
@@ -83,7 +79,7 @@ impl OutlineRead<'_> {
             }
 
             for verdict in version.verdicts.drain(..) {
-                add_verdict(records, verdict, &duplicates)?;
+                add_verdict(records, verdict)?;
             }
             add_result_sections(records, &mut times, result_id, &mut version)?;
             records.push(
@@ -161,42 +157,6 @@ impl OutlineRead<'_> {
         }
         Ok(())
     }
-
-    async fn visible_duplicates(
-        &self,
-        results: &[TaskResultVersion],
-    ) -> Result<HashSet<Uuid>, TaskError> {
-        let ids = results
-            .iter()
-            .flat_map(|result| &result.verdicts)
-            .filter_map(|verdict| verdict.decline_of.as_ref())
-            .filter_map(|target| decode_task_id(target.task_id.expose()))
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>();
-        let mut targets = Vec::new();
-        let repo = TaskRepository::builder()
-            .connection(self.handle.transaction())
-            .build();
-        let space = self.task.space_id.to_string();
-        for batch in ids.chunks(RESULT_BATCH) {
-            targets.extend(
-                repo.by_random_ids(&space, batch)
-                    .await?
-                    .into_iter()
-                    .map(|task| Target::Task(task.id, task.random_id)),
-            );
-        }
-        Ok(self
-            .visible(targets)
-            .await?
-            .into_iter()
-            .filter_map(|target| match target {
-                Target::Task(_, public) => Some(public),
-                _ => None,
-            })
-            .collect())
-    }
 }
 
 fn add_link(
@@ -230,23 +190,7 @@ fn add_link(
     records.push(OutlineOrder::File, at, id, Content::File(Box::new(summary)));
 }
 
-fn add_verdict(
-    records: &mut ChapterRecords<'_>,
-    mut verdict: TaskVerdict,
-    duplicates: &HashSet<Uuid>,
-) -> Result<(), TaskError> {
-    if verdict.decline_of.as_ref().is_some_and(|target| {
-        !decode_task_id(target.task_id.expose()).is_some_and(|id| duplicates.contains(&id))
-    }) {
-        verdict.decline_of = None;
-        verdict.words = format_verdict_words(
-            verdict.verdict,
-            verdict.version,
-            &verdict.by.name,
-            verdict.own_party,
-            (verdict.decline_reason, None),
-        );
-    }
+fn add_verdict(records: &mut ChapterRecords<'_>, verdict: TaskVerdict) -> Result<(), TaskError> {
     records.push(
         OutlineOrder::Verdict,
         verdict.at,

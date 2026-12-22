@@ -57,7 +57,7 @@ pub async fn claim_task(
             != caller.holding_session();
     if unchanged {
         let result = full_task(
-            &caller.tenant_id,
+            (write.state(), caller),
             write.handle(),
             task,
             None,
@@ -74,7 +74,7 @@ pub async fn claim_task(
     if session_moved {
         write.queue_arrival_move(&task);
     }
-    save_hold(write, &caller.tenant_id, task, &original.state).await
+    save_hold(write, caller, task, &original.state).await
 }
 
 /// Renews the task's claim lease only when the calling session holds it, leaving other tasks and `quiet` untouched.
@@ -96,7 +96,7 @@ pub async fn renew_task_claim(
         super::task_leases::renew_lease_only(write, caller, &mut task).await?;
     }
     let result = full_task(
-        &caller.tenant_id,
+        (write.state(), caller),
         write.handle(),
         task,
         None,
@@ -132,7 +132,7 @@ async fn begin_claim(
 
 async fn save_hold(
     write: &mut Write<'_>,
-    tenant: &str,
+    caller: &Caller,
     task: space_task::Model,
     before: &str,
 ) -> Result<TaskRead, TaskError> {
@@ -149,7 +149,7 @@ async fn save_hold(
     ]
     .into();
     let result = full_task(
-        tenant,
+        (write.state(), caller),
         write.handle(),
         task,
         None,
@@ -160,7 +160,12 @@ async fn save_hold(
         ),
     )
     .await?;
-    write.record_metadata(WriteOperation::ClaimTask, tenant, vec![refs], metadata);
+    write.record_metadata(
+        WriteOperation::ClaimTask,
+        &caller.tenant_id,
+        vec![refs],
+        metadata,
+    );
     Ok(result)
 }
 

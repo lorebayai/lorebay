@@ -3,6 +3,7 @@ use std::iter::once;
 use std::slice::from_ref;
 
 use chrono::{DateTime, TimeDelta, Utc};
+use lorebay_core::decode_task_id;
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, Scope, ScopeKind, erase,
 };
@@ -161,6 +162,105 @@ async fn assert_namespace_request_in_zip(
     );
     entry(&mut zip, &json_path);
     entry(&mut zip, &markdown_path);
+}
+
+#[tokio::test]
+async fn export_drops_erased_duplicate_from_decline() {
+    let (server, owner, agent) = setup_exports().await;
+    space_member(&server, &owner, Method::POST, "admin").await;
+    let bob = login(&server, "bob").await;
+    let space = namespace_space_path(SPACE);
+    let t1 = create(&server, &agent, SPACE, "First task").await;
+    let t1_id = t1["task_id"].as_str().unwrap();
+    record(
+        &server,
+        &agent,
+        (Method::POST, &format!("{space}/tasks/{t1_id}/finish")),
+        json!({"state":"done","result":{"headline":"First done"}}),
+        StatusCode::OK,
+    )
+    .await;
+    let t2 = create(&server, &agent, SPACE, "Second task").await;
+    let t2_id = t2["task_id"].as_str().unwrap();
+    let t2_key = t2["key"].as_str().unwrap();
+    record(
+        &server,
+        &agent,
+        (Method::POST, &format!("{space}/tasks/{t2_id}/finish")),
+        json!({"state":"done","review":true,"result":{"headline":"Second done"}}),
+        StatusCode::OK,
+    )
+    .await;
+    record(
+        &server,
+        &bob,
+        (Method::POST, &format!("{space}/tasks/{t2_key}/decline")),
+        json!({"version":1,"reason":"duplicate","of":t1["key"]}),
+        StatusCode::OK,
+    )
+    .await;
+
+    let db = server.open_database().await;
+    erase_task_record(&db, t1_id).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let path = start_keyed_export(&server, &browser, json!({"space":SPACE})).await;
+    ready_export(&server, &owner, &path).await;
+    let (result, markdown) = exported_task(&server, &browser, &path).await;
+    for verdict in [
+        &result["task"]["verdicts"][0],
+        &result["results"][0]["verdicts"][0],
+    ] {
+        assert_eq!(verdict["words"], "declined: duplicate");
+        assert_eq!(verdict["decline_of"], Value::Null);
+    }
+    let name = result["task"]["verdicts"][0]["by"]["name"]
+        .as_str()
+        .unwrap();
+    assert!(markdown.contains(&format!("- {name}: declined: duplicate\n")));
+    assert!(!markdown.contains(t1["key"].as_str().unwrap()));
+    db.close().await.unwrap();
+    server.stop().await;
+}
+
+async fn erase_task_record(db: &(impl ConnectionTrait + TransactionTrait), task_id: &str) {
+    let random_id = decode_task_id(task_id).unwrap();
+    let row = db
+        .query_one(
+            Query::select()
+                .columns([
+                    Alias::new("id"),
+                    Alias::new("tenant_id"),
+                    Alias::new("space_id"),
+                ])
+                .from(Alias::new("space_task"))
+                .and_where(field("random_id").eq(random_id)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let id: Uuid = row.try_get("", "id").unwrap();
+    let tenant_id: Uuid = row.try_get("", "tenant_id").unwrap();
+    let space_id: Uuid = row.try_get("", "space_id").unwrap();
+    let tx = begin_export_fixture_write(db).await;
+    let registry = ErasureRegistry::new(lorebay_storage::purge_functions(), Vec::new()).unwrap();
+    erase(
+        &tx,
+        &registry,
+        &[Erasure {
+            scope: Scope {
+                kind: ScopeKind::Record,
+                id,
+            },
+            tenant_id: Some(tenant_id),
+            space_id: Some(space_id),
+            cause: ErasureCause::Erasure,
+            class: PurgeClass::Hour,
+        }],
+        &ErasureParts::new(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
 }
 
 async fn setup_exports() -> (Server, Value, Value) {
