@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use super::helpers::{body, requests_path};
 use crate::helpers::{
     DEVICE_A, Server, assert_problem, authorize_for, call, create_password_session_ok,
-    create_space, list_page, login, namespace_path, request, two_people,
+    create_space, list_page, login, namespace_path, namespace_space_path, request, two_people,
 };
 use crate::idempotency::{replay, send};
 use crate::tasks::helpers::{create as create_task, space_member};
@@ -287,6 +287,12 @@ async fn request_web_pick_is_held_undoable_and_beaten_by_immediate_answer() {
     let web = create_password_session_ok(&server, DEVICE_A).await;
     let agent = authorize_for(&server, &alice, "Asker").await;
     let to = person_id(&server, &alice, "alice").await;
+    let task = create_task(&server, &agent, "team", "Choose a route").await;
+    let outline = format!(
+        "{}/tasks/{}/outline",
+        namespace_space_path("team"),
+        task["key"].as_str().unwrap()
+    );
     let path = requests_path();
     let asked = body(
         request(
@@ -294,7 +300,7 @@ async fn request_web_pick_is_held_undoable_and_beaten_by_immediate_answer() {
             &agent,
             Method::POST,
             &format!("{path}/ask"),
-            json!({"to":to,"question":"Choose route", "options":[{"label":"East"}]}),
+            json!({"to":to,"task_id":task["task_id"],"question":"Choose route", "options":[{"label":"East"}]}),
         )
         .await,
         StatusCode::CREATED,
@@ -302,6 +308,8 @@ async fn request_web_pick_is_held_undoable_and_beaten_by_immediate_answer() {
     .await;
     let id = asked["id"].as_str().unwrap();
     let option = &asked["words"]["options"][0]["id"];
+    let before = list_page(&server, &alice, &outline, &[]).await;
+    let since = before["revision"].as_str().unwrap();
     let held = body(
         send(
             &server,
@@ -337,6 +345,8 @@ async fn request_web_pick_is_held_undoable_and_beaten_by_immediate_answer() {
     )
     .await;
     assert_eq!(undone["hold"]["state"], "taken_back");
+    let unchanged = list_page(&server, &alice, &outline, &[("since", since)]).await;
+    assert_eq!(unchanged["objects"], json!([]));
     body(
         send(
             &server,
@@ -370,6 +380,16 @@ async fn request_web_pick_is_held_undoable_and_beaten_by_immediate_answer() {
     assert_eq!(settled["hold"]["state"], "beaten");
     assert_eq!(settled["hold"]["beaten_by"]["by"]["id"], to);
     assert_eq!(settled["hold"]["beaten_by"]["channel"], "on the web");
+    let mut changed = list_page(&server, &alice, &outline, &[("since", since)]).await;
+    assert_eq!(changed["header"]["waits"], json!([]));
+    let mut fresh = list_page(&server, &alice, &outline, &[]).await;
+    for read in [&mut changed, &mut fresh] {
+        for object in read["objects"].as_array_mut().unwrap() {
+            let hold = object["record"]["hold"].as_object_mut().unwrap();
+            assert!(hold.remove("server_time").unwrap().is_string());
+        }
+    }
+    assert_eq!(changed["objects"], fresh["objects"]);
     server.stop().await;
 }
 

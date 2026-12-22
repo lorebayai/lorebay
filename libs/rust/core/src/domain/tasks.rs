@@ -888,6 +888,17 @@ pub async fn delete_task(
     let mut refs = object_refs("task", task.id, Some(task.space_id));
     refs.version = (task.result_version > 0).then_some(task.result_version);
     write.record(WriteOperation::DeleteTask, &caller.tenant_id, vec![refs]);
+    if let Some(parent) = task.parent_id {
+        write.record_kind_metadata(
+            WriteOperation::DeleteTask,
+            crate::TASK_CHANGED,
+            &caller.tenant_id,
+            (
+                vec![object_refs("task", parent, Some(task.space_id))],
+                Default::default(),
+            ),
+        );
+    }
     for file in deleted.files {
         write.record(
             WriteOperation::DeleteTask,

@@ -593,7 +593,7 @@ async fn read_task_returns_outline_page_when_requested() {
     let other = authorize_for(&server, &bob, "Bob agent").await;
     let task = create(&server, &agent, SPACE, "Paged Outline").await;
     let outline_path = format!("{}/{}/outline", tasks_path(), task_key(1));
-    assert_initial_outline(&server, &bob, &agent, &outline_path, &task).await;
+    let since = assert_initial_outline(&server, &bob, &agent, &outline_path, &task).await;
     let mut expected = Vec::new();
     for number in 0..5 {
         let content = format!("Checkpoint {number}");
@@ -606,23 +606,7 @@ async fn read_task_returns_outline_page_when_requested() {
     let read = list_page(&server, &other, &path, &[("include_outline", "true")]).await;
     let newest: Vec<_> = expected.iter().rev().collect();
     assert_eq!(read["outline"], json!({"items":newest,"omitted":0}));
-    for (tokens, includes) in [
-        (&bob, "`include_outline` or `include_results`"),
-        (&other, "`include_results`"),
-    ] {
-        assert_eq!(
-            walk(&server, tokens, &format!("{path}/history"), "2", 5).await,
-            expected
-        );
-        let refused = assert_problem(
-            list_response(&path, &server, tokens, &[("cursor", "invalid")]).await,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
-        )
-        .await;
-        let detail = format!("Send a cursor with {includes}.");
-        assert_eq!(refused["errors"][0]["detail"], detail);
-    }
+    assert_task_history_reads(&server, (&bob, &other), &path, &expected).await;
     assert!(
         expected
             .windows(2)
@@ -643,7 +627,98 @@ async fn read_task_returns_outline_page_when_requested() {
     assert_eq!(paged["person_id"], sponsor_id);
     assert_eq!(paged["checkpoint_count"], 5);
     assert_eq!(paged["outline"]["items"].as_array().unwrap().len(), 2);
+    assert_outline_changes(
+        &server,
+        (&bob, &person, &agent),
+        (&task, &outline_path),
+        &since,
+        &expected,
+    )
+    .await;
     server.stop().await;
+}
+
+async fn assert_task_history_reads(
+    server: &Server,
+    (bob, other): (&Value, &Value),
+    path: &str,
+    expected: &[Value],
+) {
+    for (tokens, includes) in [
+        (bob, "`include_outline` or `include_results`"),
+        (other, "`include_results`"),
+    ] {
+        assert_eq!(
+            walk(server, tokens, &format!("{path}/history"), "2", 5).await,
+            expected
+        );
+        let refused = assert_problem(
+            list_response(path, server, tokens, &[("cursor", "invalid")]).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        let detail = format!("Send a cursor with {includes}.");
+        assert_eq!(refused["errors"][0]["detail"], detail);
+    }
+}
+
+async fn assert_outline_changes(
+    server: &Server,
+    (bob, person, agent): (&Value, &Value, &Value),
+    (task, path): (&Value, &str),
+    since: &str,
+    expected: &[Value],
+) {
+    let first = list_page(server, bob, path, &[("since", since), ("limit", "2")]).await;
+    let cursor = first["next_cursor"].as_str().unwrap();
+    assert!(first["header"].get("waits").is_none());
+    assert!(first["header"].get("files").is_none());
+    assert_eq!(first["chapters"][0]["state"], "closed");
+    append(server, agent, task, "Checkpoint after the first page").await;
+    let tail = list_page(server, bob, path, &[("since", since), ("cursor", cursor)]).await;
+    assert_eq!(tail["revision"], first["revision"]);
+    let items = first["objects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(tail["objects"].as_array().unwrap())
+        .map(|row| row["record"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(items, expected);
+    let revision = tail["revision"].as_str().unwrap();
+    let later = list_page(server, bob, path, &[("since", revision)]).await;
+    assert_eq!(
+        later["objects"][0]["record"]["headline"],
+        "Checkpoint after the first page"
+    );
+    for (reader, query) in [
+        (person, vec![("since", since)]),
+        (bob, vec![("since", "")]),
+        (bob, vec![("since", since), ("since", since)]),
+        (bob, vec![("since", since), ("chapter", "1")]),
+    ] {
+        assert_outline_reset(server, reader, path, &query).await;
+    }
+}
+
+pub(crate) async fn assert_outline_reset(
+    server: &Server,
+    reader: &Value,
+    path: &str,
+    query: &[(&str, &str)],
+) {
+    let reset = assert_problem(
+        list_response(path, server, reader, query).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(
+        reset["errors"],
+        json!([{"field":"since", "code":"invalid", "detail":"Read the outline again."}])
+    );
+    assert!(reset.get("objects").is_none());
 }
 
 async fn assert_initial_outline(
@@ -652,7 +727,7 @@ async fn assert_initial_outline(
     agent: &Value,
     outline_path: &str,
     task: &Value,
-) {
+) -> String {
     let before = list_page(server, bob, outline_path, &[]).await;
     assert_eq!(before["kind"], "task");
     assert_eq!(before["task_id"], task["task_id"]);
@@ -669,6 +744,14 @@ async fn assert_initial_outline(
     assert_eq!(planned["header"]["summary"]["state"], "planned");
     assert!(planned["header"]["latest_chapter"].is_null());
     assert_eq!(planned["chapters"], json!([]));
+    let saved = list_page(server, bob, outline_path, &[]).await;
+    let since = saved["revision"].as_str().unwrap();
+    let unchanged = list_page(server, bob, outline_path, &[("since", since)]).await;
+    assert!(unchanged.get("header").is_none());
+    assert_eq!(unchanged["chapters"], json!([]));
+    assert_eq!(unchanged["objects"], json!([]));
+    assert!(unchanged["next_cursor"].is_null());
+    since.to_owned()
 }
 
 async fn assert_typed_outline(server: &Server, tokens: &Value, path: &str, checkpoints: &[Value]) {
@@ -739,6 +822,7 @@ async fn read_task_fails_when_task_is_in_another_space() {
             "",
             "/outline",
             "/outline?chapter=0&order=bad&cursor=invalid",
+            "/outline?since=&since=invalid",
             "/history",
             "/history?limit=0&limit=1&cursor=invalid",
         ] {

@@ -12,6 +12,7 @@ export async function browserRead<Schema extends z.ZodObject>(
   schema: Schema,
   read: (query: z.output<Schema>) => Promise<unknown>,
   surface: Surface | readonly Surface[] = "space_pages",
+  validationFields?: readonly string[],
 ): Promise<Response> {
   try {
     if (!(await getViewer())) return emptyResponse(401);
@@ -30,6 +31,6 @@ export async function browserRead<Schema extends z.ZodObject>(
     if (!available) return emptyResponse(404);
     return Response.json(await read(query.data), { headers: privateHeaders });
   } catch (error) {
-    return readFailure(error);
+    return readFailure(error, validationFields);
   }
 }

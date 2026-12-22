@@ -29,6 +29,8 @@ async fn change_task_keeps_draft_results_until_finish() {
     let comment_path = format!("{path}/comments");
     append(&server, &agent, &task, "Checked the reconciliation inputs").await;
     assert_checkpoint_has_no_thread(&server, &person, &comment_path).await;
+    let outline = format!("{path}/outline");
+    let before_drafts = list_page(&server, &person, &outline, &[]).await;
     let first = replace(
         &server,
         &agent,
@@ -70,8 +72,16 @@ async fn change_task_keeps_draft_results_until_finish() {
         list_page(&server, &person, &path, &[("include_results", "true")]).await["results"]["items"],
         json!([])
     );
-    let outline = format!("{path}/outline");
     let working = list_page(&server, &person, &outline, &[]).await;
+    let delta = list_page(
+        &server,
+        &person,
+        &outline,
+        &[("since", before_drafts["revision"].as_str().unwrap())],
+    )
+    .await;
+    assert_eq!(delta["header"]["draft"], working["header"]["draft"]);
+    assert!(delta["header"].get("files").is_none());
     assert_eq!(working["header"]["draft"], third["result"]);
     assert_eq!(working["objects"], json!([]));
     assert_result_version_malformed(&server, &agent, &task).await;
@@ -103,6 +113,19 @@ async fn change_task_keeps_draft_results_until_finish() {
     assert_eq!(history["task_id"], task["task_id"]);
     assert_result_history(&history, &finished);
     let closed = list_page(&server, &person, &outline, &[]).await;
+    let delta = list_page(
+        &server,
+        &person,
+        &outline,
+        &[("since", working["revision"].as_str().unwrap())],
+    )
+    .await;
+    assert_eq!(delta["header"].get("draft"), Some(&Value::Null));
+    assert_eq!(
+        delta["chapters"].as_array().unwrap().last(),
+        closed["chapters"].as_array().unwrap().last()
+    );
+    assert_eq!(delta["objects"], closed["objects"]);
     assert!(closed["header"]["draft"].is_null());
     assert_eq!(closed["chapters"][1]["state"], "closed");
     assert_eq!(

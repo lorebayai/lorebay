@@ -11,8 +11,9 @@ use lorebay_jobs::{Job, JobContext, ProcessRole, RetentionJob, RunMode};
 use lorebay_storage::{
     BlobStore, Config, Erasure, ErasureCause, ErasureParts, ErasureRegistry, Location,
     LocationOwner, ObjectKind, OrphanScan, PurgeClass, PurgeJob, Root, Scope, ScopeKeys, ScopeKind,
-    StorageError, advance_tombstone_cutoff, covering_tombstones, erase, lock_scope_for_publish,
-    next_tombstone_before, open, purge_functions, retention_rules, seal, take_bytes, write,
+    StorageError, TombstoneWindow, advance_tombstone_cutoff, covering_tombstones, erase,
+    lock_scope_for_publish, next_tombstone_before, open, purge_functions, read_tombstone_window,
+    retention_rules, seal, take_bytes, write,
 };
 use lorebay_testkit::object_store::object_store;
 use lorebay_types::{Clock, SystemClock};
@@ -74,6 +75,17 @@ async fn erasure_stamps_at_or_after_issued_cutoff_when_database_clock_moves_back
         .unwrap();
     assert_eq!(tombstone.id, record.tombstone_ids[0]);
     assert_eq!(tombstone.created_at, issued);
+    let tenant = Uuid::now_v7();
+    assert!(
+        matches!(read_tombstone_window(db, tenant, Some(issued), 500).await.unwrap(),
+        TombstoneWindow::Ids(ids) if ids == [tombstone.id])
+    );
+    assert!(matches!(
+        read_tombstone_window(db, tenant, Some(issued), 0)
+            .await
+            .unwrap(),
+        TombstoneWindow::Count(1)
+    ));
     fixture.db.close().await;
 }
 

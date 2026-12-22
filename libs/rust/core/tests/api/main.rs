@@ -1305,12 +1305,48 @@ async fn task_report_records(fixture: &helpers::Fixture) {
         after_result
     );
     let child = attach_uploaded_file_and_child(fixture, &task).await;
+    let disposable = plan_outline_child(fixture, &task).await;
     assert_planned_title_refused(&state, fixture, &child).await;
     assert_done_finish_and_post_end(&state, fixture, &task, &draft_headline, &records).await;
     assert_partial_results_on_failed_and_canceled(&state, fixture).await;
+    assert_outline_deletion_resets(fixture, &task, &disposable).await;
+    assert_outline_detaches_child(fixture, &task, &child).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario prepares the child for deletion without changing the surviving child"
+)]
+async fn plan_outline_child(fixture: &helpers::Fixture, task: &CreatedTask) -> CreatedTask {
     fixture
         .state
-        .run_write(async |write| delete_task(write, &fixture.person, target(&task)).await)
+        .run_write(async |write| {
+            plan_task(
+                write,
+                &fixture.agent,
+                SPACE,
+                task.task_id.expose(),
+                helpers::title("Temporary child"),
+            )
+            .await
+        })
+        .await
+        .unwrap()
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario verifies the former child stays readable after the parent is deleted"
+)]
+async fn assert_outline_detaches_child(
+    fixture: &helpers::Fixture,
+    task: &CreatedTask,
+    child: &CreatedTask,
+) {
+    let before_parent_deletion = saved_outline(fixture, child, None).await.unwrap();
+    fixture
+        .state_with(Gates::default())
+        .run_write(async |write| delete_task(write, &fixture.person, target(task)).await)
         .await
         .unwrap();
     let deleted = read_task(&fixture.state, &fixture.person, SPACE, &task.key, None)
@@ -1321,6 +1357,226 @@ async fn task_report_records(fixture: &helpers::Fixture) {
         .await
         .unwrap();
     assert!(surviving_child.task.parent.is_none());
+    assert_outline_deletion_reset(fixture, child, before_parent_deletion.revision).await;
+    assert!(
+        saved_outline(fixture, child, None)
+            .await
+            .unwrap()
+            .header
+            .unwrap()
+            .summary
+            .parent
+            .is_none()
+    );
+}
+
+async fn saved_outline(
+    fixture: &helpers::Fixture,
+    task: &CreatedTask,
+    since: Option<String>,
+) -> Result<lorebay_core::TaskOutline, TaskError> {
+    read_task_outline(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        &task.key,
+        TaskOutlineInput::builder()
+            .since(since.map(lorebay_core::PageArgument::Text))
+            .build(),
+    )
+    .await
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario reads outlines before and after each ordinary deletion"
+)]
+async fn assert_outline_deletion_resets(
+    fixture: &helpers::Fixture,
+    task: &CreatedTask,
+    child: &CreatedTask,
+) {
+    let writer = fixture.state_with(Gates::default());
+    let before = saved_outline(fixture, task, None).await.unwrap();
+    let file = &before.header.as_ref().unwrap().files[0].file;
+    remove_agent_file(&writer, &fixture.person, target(task), &file.key)
+        .await
+        .unwrap();
+    assert_outline_deletion_reset(fixture, task, before.revision).await;
+    let fresh = saved_outline(fixture, task, None).await.unwrap();
+    assert!(
+        fresh
+            .header
+            .as_ref()
+            .unwrap()
+            .files
+            .iter()
+            .all(|row| row.file.id != file.id)
+    );
+    writer
+        .run_write(async |write| delete_task(write, &fixture.person, target(child)).await)
+        .await
+        .unwrap();
+    assert_outline_deletion_reset(fixture, task, fresh.revision).await;
+    let fresh = saved_outline(fixture, task, None).await.unwrap();
+    assert!(
+        fresh
+            .objects
+            .iter()
+            .all(|row| &row.id != child.task_id.expose())
+    );
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario expects one generic reset to the saved revision"
+)]
+async fn assert_outline_deletion_reset(
+    fixture: &helpers::Fixture,
+    task: &CreatedTask,
+    revision: String,
+) {
+    let error = saved_outline(fixture, task, Some(revision))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, TaskError::Validation { field: "since", detail, .. } if detail == "Read the outline again.")
+    );
+}
+
+#[tokio::test]
+async fn event_log_resumes_from_committed_prefix_outline_resets_unusable_positions() {
+    helpers::with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let task = fixture.task("Bounded outline").await;
+        let base = saved_outline(fixture, &task, None).await.unwrap();
+        let mut events = append_unrelated_outline_events(fixture, 500).await;
+        let delta = saved_outline(fixture, &task, Some(base.revision.clone()))
+            .await
+            .unwrap();
+        assert!(delta.header.is_none() && delta.chapters.is_empty() && delta.objects.is_empty());
+        let suffix = append_unrelated_outline_events(fixture, 1)
+            .await
+            .pop()
+            .unwrap();
+        assert_outline_deletion_reset(fixture, &task, base.revision).await;
+        let newest = saved_outline(fixture, &task, None).await.unwrap();
+        prune_outline_event(fixture, suffix).await;
+        assert_outline_deletion_reset(fixture, &task, newest.revision).await;
+        append_unrelated_outline_events(fixture, 1).await;
+        prune_outline_event(fixture, events.pop().unwrap()).await;
+        assert_outline_deletion_reset(fixture, &task, delta.revision).await;
+        assert_outline_revision_expires(fixture, &task).await;
+    })
+    .await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "fixture appends unrelated committed events to reach the exact budget"
+)]
+async fn append_unrelated_outline_events(
+    fixture: &helpers::Fixture,
+    count: usize,
+) -> Vec<uuid::Uuid> {
+    let tenant = uuid::Uuid::now_v7();
+    let events = (0..count)
+        .map(|_| {
+            lorebay_core::Event::builder()
+                .id(uuid::Uuid::now_v7())
+                .kind("test.changed")
+                .schema_version(1_i16)
+                .operation("TestChange")
+                .occurred_at(Utc::now())
+                .tenant_id(Some(tenant))
+                .build()
+        })
+        .collect::<Vec<_>>();
+    let tx = fixture.database.begin().await.unwrap();
+    fixture.state.events().append(&tx, &events).await.unwrap();
+    tx.commit().await.unwrap();
+    events.into_iter().map(|event| event.id).collect()
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "fixture removes the exact retained row to model pruning or restoration"
+)]
+async fn prune_outline_event(fixture: &helpers::Fixture, event: uuid::Uuid) {
+    use sea_orm::sea_query::ExprTrait;
+    fixture
+        .database
+        .execute(
+            Query::delete()
+                .from_table(Alias::new("event"))
+                .and_where(Expr::col(Alias::new("id")).eq(event)),
+        )
+        .await
+        .unwrap();
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "fixture resumes the same revision under a changed clock and policy"
+)]
+async fn assert_outline_revision_expires(fixture: &helpers::Fixture, task: &CreatedTask) {
+    use agent_file_stores::support::FixedClock;
+    let key = lorebay_types::HashKey::random().unwrap();
+    let start = SystemTime::now();
+    let state = |now| {
+        fixture.state_with(Gates {
+            clock: Some(Arc::new(FixedClock(now))),
+            hash_key: Some(key.clone()),
+            ..Gates::default()
+        })
+    };
+    let issued = read_task_outline(
+        &state(start),
+        &fixture.person,
+        SPACE,
+        &task.key,
+        TaskOutlineInput::builder().build(),
+    )
+    .await
+    .unwrap();
+    let restricted = fixture.state_with(Gates {
+        clock: Some(Arc::new(FixedClock(start))),
+        hash_key: Some(key.clone()),
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation: "get_file",
+            space_id: None,
+        })),
+        ..Gates::default()
+    });
+    let since = TaskOutlineInput::builder()
+        .since(lorebay_core::PageArgument::Text(issued.revision))
+        .build();
+    let refused = read_task_outline(
+        &restricted,
+        &fixture.person,
+        SPACE,
+        &task.key,
+        since.clone(),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(
+        refused,
+        TaskError::Validation { field: "since", .. }
+    ));
+    let error = read_task_outline(
+        &state(start + lorebay_core::EVENT_RETENTION),
+        &fixture.person,
+        SPACE,
+        &task.key,
+        since,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        TaskError::Validation { field: "since", .. }
+    ));
 }
 
 #[expect(

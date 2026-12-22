@@ -1766,7 +1766,7 @@ fn assert_outline_schema(document: &Value) {
     if let Some(route) = document["paths"].get(outline) {
         let read = &route["get"];
         let params = read["parameters"].as_array().unwrap();
-        for field in ["chapter", "order", "limit", "cursor"] {
+        for field in ["chapter", "order", "limit", "cursor", "since"] {
             assert!(
                 params
                     .iter()
@@ -1805,11 +1805,6 @@ fn assert_outline_schema(document: &Value) {
 fn assert_outline_field_options(schemas: &Value) {
     for (name, nullable, optional) in [
         ("TaskOutlineResponse", &["next_cursor"][..], &["header"][..]),
-        (
-            "OutlineHeader",
-            &["started_at", "ended_at", "latest_chapter", "draft"],
-            &[],
-        ),
         ("OutlineChapter", &["closed_at"], &[]),
         ("OutlineObject", &[], &["result_version", "item_key"]),
     ] {
@@ -1837,6 +1832,11 @@ fn assert_outline_field_options(schemas: &Value) {
                 );
             }
         }
+    }
+    let header = &schemas["OutlineHeader"];
+    assert!(header.get("required").is_none());
+    for field in ["started_at", "ended_at", "latest_chapter", "draft"] {
+        assert!(header["properties"][field].is_object());
     }
 }
 

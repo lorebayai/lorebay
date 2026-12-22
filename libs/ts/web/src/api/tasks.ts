@@ -68,7 +68,7 @@ const taskWaitingRequest = z.object({
   asked_at: z.string(),
 });
 
-const taskVerdict = z.object({
+export const taskVerdict = z.object({
   id: z.string(),
   sequence: z.number().int(),
   version: z.number().int().positive(),
@@ -117,7 +117,7 @@ const taskSummaryFields = {
     .nullable(),
 };
 
-const taskSummary = z.object(taskSummaryFields);
+export const taskSummary = z.object(taskSummaryFields);
 
 export type TaskSummary = z.output<typeof taskSummary>;
 
@@ -149,7 +149,7 @@ export const listTasks = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
-const taskCheckpoint = z.object({
+export const taskCheckpoint = z.object({
   id: z.string(),
   at: z.string(),
   agent: z.object({ id: z.string(), name: z.string() }),
@@ -203,7 +203,7 @@ const resultDeliverableTombstone = z.object({
   role: z.enum(["requested", "supporting", "link"]),
 });
 
-const resultDecision = z.object({
+export const resultDecision = z.object({
   choice: z.string(),
   reason: z.string().nullable(),
   alternatives_ruled_out: z.string().nullable(),
@@ -211,7 +211,7 @@ const resultDecision = z.object({
   checkpoint: z.string().nullable(),
 });
 
-const verifiedOutcome = z.object({
+export const verifiedOutcome = z.object({
   id: z.string(),
   pass: z.boolean(),
   by: z.object({
@@ -225,7 +225,7 @@ const verifiedOutcome = z.object({
   independent: z.boolean(),
 });
 
-const resultVerifiedItem = z.object({
+export const resultVerifiedItem = z.object({
   key: z.string(),
   what: z.string(),
   outcome: z.enum(["pass", "fail", "not_run"]),
@@ -243,7 +243,7 @@ const notePassage = z.object({
   quote: z.string(),
 });
 
-const resultOpenNote = z.object({
+export const resultOpenNote = z.object({
   kind: z.enum(["note", "watch_for"]),
   text: z.string(),
   if_happens: z.string().nullable(),
@@ -266,7 +266,7 @@ const resultSection = z.enum([
   "confidence",
 ]);
 
-const taskResult = z.object({
+export const taskResult = z.object({
   headline: z.string().nullable(),
   deliverables: z.array(
     z.union([resultDeliverableFile, resultDeliverableTombstone]),
@@ -288,7 +288,7 @@ const taskFailure = z.object({
   next: z.string().nullable(),
 });
 
-const taskResultVersion = z.object({
+export const taskResultVersion = z.object({
   version: z.number().int(),
   result: taskResult,
   person: z.string(),

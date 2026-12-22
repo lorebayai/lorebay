@@ -133,8 +133,7 @@ impl OutlineRead<'_> {
                 let Some(at) = version.completed_at.map(wire_time) else {
                     continue;
                 };
-                let on_shelf =
-                    self.chapter.is_none() && file.latest_version == version.version_number;
+                let on_shelf = records.shelves() && file.latest_version == version.version_number;
                 if (!on_shelf && !records.contains(at))
                     || FileVisibility::tombstone_at(&file, Some(version), &covered).is_some()
                 {
@@ -207,7 +206,7 @@ fn add_link(
     at: i64,
     mut summary: SpaceFileSummary,
 ) {
-    if records.selected.is_none() {
+    if records.shelves() {
         header.files.push(summary.clone());
     }
     let status_at = summary

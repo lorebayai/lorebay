@@ -30,18 +30,29 @@ pub(super) type Records = BTreeMap<Position, Content>;
 struct ChapterRecords<'a> {
     chapters: &'a [Chapter],
     selected: Option<i64>,
+    affected: Option<&'a BTreeSet<i64>>,
     records: Records,
 }
 
 impl ChapterRecords<'_> {
     fn contains(&self, at: i64) -> bool {
-        self.selected
-            .is_none_or(|selected| selected == OutlineRead::chapter_at(self.chapters, at))
+        self.accepts(OutlineRead::chapter_at(self.chapters, at))
+    }
+
+    fn accepts(&self, chapter: i64) -> bool {
+        self.selected.is_none_or(|selected| selected == chapter)
+            && self
+                .affected
+                .is_none_or(|affected| affected.contains(&chapter))
+    }
+
+    fn shelves(&self) -> bool {
+        self.selected.is_none() && self.affected.is_none()
     }
 
     fn push(&mut self, kind: OutlineOrder, at: i64, id: Uuid, content: Content) {
         let chapter = OutlineRead::chapter_at(self.chapters, at);
-        if self.selected.is_none_or(|selected| selected == chapter) {
+        if self.accepts(chapter) {
             self.records.insert((chapter, kind as u8, at, id), content);
         }
     }
@@ -51,16 +62,20 @@ impl OutlineRead<'_> {
     pub(super) async fn records(
         &self,
         chapters: &[Chapter],
+        affected: Option<&BTreeSet<i64>>,
     ) -> Result<(Option<TaskOutlineHeader>, Records), TaskError> {
         let mut records = ChapterRecords {
             chapters,
             selected: self.chapter,
+            affected,
             records: Records::new(),
         };
         let latest = chapters.last().map(|chapter| chapter.heading.number);
         let db_now = super::super::live_database_now(self.handle.transaction()).await?;
         let mut audience = None;
-        if latest.is_some() && self.space_allows("get_request").await? {
+        let needs_records =
+            latest.is_some() && affected.is_none_or(|chapters| !chapters.is_empty());
+        if needs_records && self.space_allows("get_request").await? {
             let result = self
                 .state
                 .request_audience(self.handle.transaction(), self.caller)
@@ -88,7 +103,7 @@ impl OutlineRead<'_> {
             self.request_records(&mut records, &mut header, db_now, audience)
                 .await?;
         }
-        if latest.is_some() {
+        if needs_records {
             self.work_records(&mut records, &mut header).await?;
         }
         Ok((self.chapter.is_none().then_some(header), records.records))
@@ -371,7 +386,7 @@ fn add_request(
     let at = request.details.created_at;
     let pending = request.details.status == PersonRequestStatus::Pending;
     let pending_proposal = pending && request.details.kind == "proposal";
-    let shelf = pending && records.selected.is_none();
+    let shelf = pending && records.shelves();
     if audience == RequestAudience::SharedChannel {
         if let Some(key) = request.details.key {
             if shelf {

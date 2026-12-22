@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use sea_orm::DatabaseTransaction;
 use typed_builder::TypedBuilder;
@@ -18,6 +18,7 @@ use crate::{
     TaskResult, TaskResultVersion, TaskVerdict, VerifiedItem, VerifiedOutcome,
 };
 
+mod changes;
 mod cursor;
 mod records;
 
@@ -25,6 +26,7 @@ mod records;
 #[non_exhaustive]
 #[builder(field_defaults(default = None, setter(into)))]
 pub struct TaskOutlineInput {
+    pub since: Option<PageArgument>,
     pub chapter: Option<PageArgument>,
     pub order: Option<PageArgument>,
     pub limit: Option<PageArgument>,
@@ -38,10 +40,22 @@ pub struct TaskOutline {
     pub key: String,
     pub revision: String,
     pub header: Option<TaskOutlineHeader>,
+    /// A change page includes only these replacements from its header.
+    pub header_fields: Option<Vec<TaskOutlineHeaderField>>,
     pub chapters: Vec<TaskOutlineChapter>,
     pub objects: Vec<TaskOutlineObject>,
-    /// To see concurrent inserts before the cursor, start a fresh outline read.
+    /// A walk can miss concurrent inserts before the cursor until the next `since` read.
     pub next_cursor: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum TaskOutlineHeaderField {
+    Children,
+    Draft,
+    Files,
+    Requests,
+    Summary,
+    Timing,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -104,7 +118,7 @@ pub enum TaskOutlineContent {
     VerificationOutcome(i64, String, Box<VerifiedOutcome>),
 }
 
-/// Reads a task's current outline, with optional chapter selection and cursor paging.
+/// Reads the current outline, one chapter, or changes since a saved revision.
 pub async fn read_task_outline(
     state: &LibraryState,
     caller: &Caller,
@@ -192,7 +206,9 @@ impl OutlineRead<'_> {
 
     async fn chapters(&self) -> Result<Vec<Chapter>, TaskError> {
         let Some(started) = self.task.started_at else {
-            return Ok(Vec::new());
+            return self
+                .chapter
+                .map_or(Ok(Vec::new()), |_| Err(cursor::invalid("chapter")));
         };
         let mut rows = vec![(self.task.id, STARTING_CHAPTER, STARTING.into(), started)];
         rows.extend(self.repo().headings().await?);
@@ -223,41 +239,66 @@ impl OutlineRead<'_> {
                 },
             });
         }
-        Ok(chapters)
-    }
-}
-
-impl OutlineRead<'_> {
-    async fn page(&self, query: cursor::Query<'_>) -> Result<TaskOutline, TaskError> {
-        let chapters = self.chapters().await?;
         if self
             .chapter
             .is_some_and(|number| !chapters.iter().any(|c| c.heading.number == number))
         {
             return Err(cursor::invalid("chapter"));
         }
-        let cursor = cursor::Walk::new(self, &query).await?;
-        let (header, records) = self.records(&chapters).await?;
-        let mut counts = HashMap::new();
-        for key in records.keys() {
-            *counts.entry(key.0).or_default() += 1;
+        Ok(chapters)
+    }
+}
+
+impl OutlineRead<'_> {
+    fn empty_page(&self, revision: String) -> TaskOutline {
+        TaskOutline {
+            task_id: encode_task_id(self.task.random_id),
+            key: format_key(KeyKind::Task, self.task.number),
+            revision,
+            header: None,
+            header_fields: None,
+            chapters: Vec::new(),
+            objects: Vec::new(),
+            next_cursor: None,
         }
-        let mut headings = chapters
-            .into_iter()
-            .filter(|c| self.chapter.is_none_or(|number| c.heading.number == number))
-            .map(|c| {
-                let mut heading = c.heading;
-                heading.count = counts.remove(&heading.number).unwrap_or_default();
-                let key = (
-                    heading.number,
-                    OutlineOrder::Heading as u8,
-                    heading.at,
-                    c.id,
-                );
-                (key, heading)
-            })
-            .collect::<BTreeMap<_, _>>();
-        let checkpoint = self
+    }
+
+    async fn page(&self, query: cursor::Query<'_>) -> Result<TaskOutline, TaskError> {
+        let cursor = cursor::Walk::new(self, &query).await?;
+        let delta = cursor.changes.as_ref();
+        if delta.is_some_and(|delta| *delta == changes::Changes::default()) {
+            return Ok(self.empty_page(cursor.revision));
+        }
+        let chapters = self.chapters().await?;
+        let checkpoints = delta.map(|delta| checkpoint_positions(&chapters, &delta.checkpoints));
+        let mut changed_chapters = BTreeSet::new();
+        for key in checkpoints.iter().flatten() {
+            changed_chapters.extend([key.0 - 1, key.0]);
+        }
+        if delta.is_some_and(|delta| delta.fields.contains(&TaskOutlineHeaderField::Timing))
+            && let Some(chapter) = chapters.last()
+        {
+            changed_chapters.insert(chapter.heading.number);
+        }
+        let scope = delta
+            .filter(|delta| delta.only_summary())
+            .map(|_| &changed_chapters);
+        let (header, mut records) = self.records(&chapters, scope).await?;
+        let counts = counts(&records);
+        if let Some(delta) = delta {
+            records.retain(|key, content| delta.includes(key.3, content));
+            delta.check_visibility(&records)?;
+            changed_chapters.extend(records.keys().map(|key| key.0));
+        }
+        let mut headings = headings(
+            chapters.into_iter().filter(|chapter| {
+                self.chapter
+                    .is_none_or(|number| chapter.heading.number == number)
+                    && (delta.is_none() || changed_chapters.contains(&chapter.heading.number))
+            }),
+            counts,
+        );
+        let selected_checkpoint = self
             .chapter
             .filter(|number| *number > STARTING_CHAPTER)
             .and_then(|_| headings.keys().next())
@@ -266,18 +307,18 @@ impl OutlineRead<'_> {
             .keys()
             .chain(records.keys())
             .copied()
-            .chain(checkpoint);
+            .chain(selected_checkpoint)
+            .chain(checkpoints.into_iter().flatten());
         let (keys, next_cursor) = cursor.page(&query, keys)?;
         let selected = keys.iter().filter_map(|key| headings.remove(key)).collect();
         let objects = self.objects(keys, records).await?;
         Ok(TaskOutline {
-            task_id: encode_task_id(self.task.random_id),
-            key: format_key(KeyKind::Task, self.task.number),
-            revision: cursor.revision,
             header,
+            header_fields: delta.map(changes::Changes::header_fields),
             chapters: selected,
             objects,
             next_cursor,
+            ..self.empty_page(cursor.revision)
         })
     }
 
@@ -286,21 +327,23 @@ impl OutlineRead<'_> {
         keys: Vec<Position>,
         mut records: Records,
     ) -> Result<Vec<TaskOutlineObject>, TaskError> {
-        if let Some(key) = keys
+        let checkpoints = keys
             .iter()
-            .find(|key| key.1 == OutlineOrder::Checkpoint as u8)
-        {
+            .filter(|key| key.1 == OutlineOrder::Checkpoint as u8)
+            .map(|key| (key.3, *key))
+            .collect::<HashMap<_, _>>();
+        if !checkpoints.is_empty() {
             let names = agent_names(self.handle.transaction(), &[self.task.space_id]).await?;
-            let row = self
+            for row in self
                 .repo()
-                .checkpoints(vec![key.3])
+                .checkpoints(checkpoints.keys().copied().collect())
                 .await?
-                .pop()
-                .ok_or_else(|| anyhow::anyhow!("Missing outline checkpoint"))?;
-            records.insert(
-                *key,
-                TaskOutlineContent::Checkpoint(Box::new(named_checkpoint(&names, row)?)),
-            );
+            {
+                records.insert(
+                    checkpoints[&row.id],
+                    TaskOutlineContent::Checkpoint(Box::new(named_checkpoint(&names, row)?)),
+                );
+            }
         }
         Ok(keys
             .into_iter()
@@ -319,4 +362,48 @@ impl OutlineRead<'_> {
             })
             .collect())
     }
+}
+
+fn checkpoint_positions(chapters: &[Chapter], checkpoints: &BTreeSet<Uuid>) -> Vec<Position> {
+    chapters
+        .iter()
+        .filter(|chapter| checkpoints.contains(&chapter.id))
+        .map(|chapter| {
+            (
+                chapter.heading.number,
+                OutlineOrder::Checkpoint as u8,
+                chapter.heading.at,
+                chapter.id,
+            )
+        })
+        .collect()
+}
+
+fn counts(records: &Records) -> HashMap<i64, usize> {
+    let mut counts = HashMap::new();
+    for key in records.keys() {
+        *counts.entry(key.0).or_default() += 1;
+    }
+    counts
+}
+
+fn headings(
+    chapters: impl Iterator<Item = Chapter>,
+    mut counts: HashMap<i64, usize>,
+) -> BTreeMap<Position, TaskOutlineChapter> {
+    chapters
+        .map(|chapter| {
+            let mut heading = chapter.heading;
+            heading.count = counts.remove(&heading.number).unwrap_or_default();
+            (
+                (
+                    heading.number,
+                    OutlineOrder::Heading as u8,
+                    heading.at,
+                    chapter.id,
+                ),
+                heading,
+            )
+        })
+        .collect()
 }
