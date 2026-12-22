@@ -70,7 +70,7 @@ pub(crate) struct SessionEndDetail {
 
 impl AccountInbound {
     /// Ends matching sessions started strictly before `cutoff`, keeping `except`.
-    /// Cutoffs use microsecond precision. Identical outcomes replay for 30 days.
+    /// Cutoffs use millisecond precision. Identical outcomes replay for 30 days.
     pub async fn delete_account_sessions(
         &self,
         account: Uuid,
@@ -149,7 +149,7 @@ impl AccountInbound {
         let cutoff = input
             .cutoff
             .context("inbound session end requires a cutoff")?
-            .trunc_subsecs(6);
+            .trunc_subsecs(3);
         input.cutoff = Some(cutoff);
         let account_id = input.account_id;
         let account = self

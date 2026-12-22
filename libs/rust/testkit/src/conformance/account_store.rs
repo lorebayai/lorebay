@@ -22,7 +22,6 @@
 /// - async `provider_request(&str, Value) -> Result<Value>`,
 ///   `issue(&Value) -> Result<Secret<String>>`,
 ///   `credentials(&str) -> Result<(Secret<String>, Secret<String>)>` (CLI and agent tokens).
-/// - async `wait_for_events(usize, impl Fn(&Event) -> bool) -> Result<Vec<Event>>`.
 ///
 /// The driver provides environment primitives; the macro owns assertions and subscenarios.
 #[macro_export]
@@ -594,7 +593,7 @@ macro_rules! __account_hosted_scenarios {
                 let before = driver.credential_sessions().await?;
                 let account = before.browser.account;
                 driver.set_seconds(driver.now().timestamp() + 1)?;
-                let cutoff = driver.now();
+                let cutoff = driver.now() + TimeDelta::microseconds(1);
                 let at = driver.sign_in("alice").await?;
                 let (at_cli, _) = driver.credentials("alice").await?;
                 driver.set_seconds(cutoff.timestamp() + 1)?;
@@ -612,7 +611,7 @@ macro_rules! __account_hosted_scenarios {
                     assert!(driver.verify(bearer).await?.is_some());
                 }
 
-                let ended = recover(cutoff + TimeDelta::microseconds(1)).await?;
+                let ended = recover(cutoff + TimeDelta::milliseconds(1)).await?;
                 assert_eq!(json!(ended.sessions), json!([at.summary["id"]]));
                 assert_eq!((ended.browsers, ended.cli_sign_ins, ended.tokens), (1, 1, 0));
                 driver.assert_cli_ended(&at_cli, CliSignInEndReason::Recovered).await?;
@@ -1474,9 +1473,10 @@ macro_rules! __identity_account_support {
             SignUpMode, create_setup_link, default_sign_up_policy,
         };
         use ::lorebay_core::{
-            CallerError, CliSignInEndReason, Position, RecordRef, Refs, Tenant, WriteOperation,
-            WriteScope,
+            CallerError, CliSignInEndReason, Event, Position, RecordRef, Refs, Tenant,
+            WriteOperation, WriteScope, read_events,
         };
+        use ::tokio::time::{interval, timeout};
     };
     (types) => {
         #[derive(Clone, Debug, TypedBuilder)]
@@ -1491,6 +1491,34 @@ macro_rules! __identity_account_support {
     () => {
         $crate::__identity_account_common!();
         impl Scenario<'_> {
+            pub async fn wait_for_events(
+                &self,
+                minimum: usize,
+                matches: impl Fn(&Event) -> bool,
+            ) -> Result<Vec<Event>> {
+                const WAIT_TIMEOUT: Duration = Duration::from_secs(10);
+                const POLL_INTERVAL: Duration = Duration::from_millis(20);
+                const READ_LIMIT: u64 = 1000;
+
+                let db = self.state().database.connection();
+                let mut poll = interval(POLL_INTERVAL);
+                timeout(WAIT_TIMEOUT, async {
+                    loop {
+                        poll.tick().await;
+                        let events = read_events(db, Position::START, READ_LIMIT)
+                            .await?
+                            .into_iter()
+                            .filter(&matches)
+                            .collect::<Vec<_>>();
+                        if events.len() >= minimum {
+                            return Ok(events);
+                        }
+                    }
+                })
+                .await
+                .context("scenario timed out waiting for committed events")?
+            }
+
             pub async fn people_view(&self, tenant: Uuid) -> Result<Value> {
                 let people = self.people_in(&tenant.to_string()).await?;
                 Ok(Value::Array(
