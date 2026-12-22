@@ -85,7 +85,15 @@ const declineSchema = z.strictObject({
 
 export type KnowledgeConflict = {
   version: number;
-  conflict: { body: string; who: string; date: string };
+  conflict: {
+    path: string;
+    name: string;
+    summary: string;
+    body: string;
+    rule: boolean;
+    who: string;
+    date: string;
+  };
 };
 export type KnowledgeActionAnswer =
   | {
@@ -182,7 +190,11 @@ async function readConflict(
   return {
     version: latest.version ?? fallbackVersion,
     conflict: {
+      path: latest.path,
+      name: latest.name,
+      summary: latest.summary ?? "",
       body: latest.content ?? "",
+      rule: latest.rule,
       who: latest.applied_by ?? "A teammate",
       date: latest.applied_at ? noticeDate(latest.applied_at, timeZone) : "",
     },
@@ -264,27 +276,35 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
         ...(content !== undefined ? { content } : {}),
       };
       if (contributor) {
-        return summarizeWrite(
-          await call(
-            proposeKnowledge,
-            {
-              namespace,
-              space,
-              proposals: [
-                {
-                  action: "change",
-                  ...(targetKey
-                    ? { target_key: targetKey }
-                    : { target_path: targetPath ?? entry }),
-                  version,
-                  path: to,
-                  ...edits,
-                },
-              ],
-            },
-            { idempotencyKey },
-          ),
-        );
+        try {
+          return summarizeWrite(
+            await call(
+              proposeKnowledge,
+              {
+                namespace,
+                space,
+                proposals: [
+                  {
+                    action: "change",
+                    ...(targetKey
+                      ? { target_key: targetKey }
+                      : { target_path: targetPath ?? entry }),
+                    version,
+                    path: to,
+                    ...edits,
+                  },
+                ],
+              },
+              { idempotencyKey },
+            ),
+          );
+        } catch (error) {
+          if (!isVersionConflict(error)) throw error;
+          return {
+            kind: "conflict",
+            ...(await readConflict(namespace, space, entry, version)),
+          };
+        }
       }
 
       let moved: KnowledgeWriteResult;

@@ -55,7 +55,12 @@ import {
   type ReactNode,
 } from "react";
 import type { Entry, KnowledgeFolderOption } from "../library/model";
-import { hasDraftChanges, ruleImpact, type Draft } from "./entry-draft";
+import {
+  hasDraftChanges,
+  ruleImpact,
+  type Draft,
+  type EntryParts,
+} from "./entry-draft";
 import { EntryEditor } from "./entry-editor";
 import css from "./entry-workflow.module.css";
 
@@ -456,8 +461,8 @@ export type EntryEditorPageProps = SceneNavigation & {
   impact: ReturnType<typeof ruleImpact>;
   today: string;
   removedSecrets?: number;
-  conflict?: { body: string; who: string; date: string };
-  onResolveConflict?: () => void;
+  conflict?: { latest: EntryParts; who: string; date: string };
+  onResolveConflict?: (keep: boolean) => void;
   onUpdate: (draft: Draft) => void;
   folderOf: (id: string) => string;
   entryHref: (id: string) => string | undefined;
