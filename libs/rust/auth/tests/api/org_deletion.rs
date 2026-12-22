@@ -324,7 +324,7 @@ async fn delete_with_row(state: &AuthState, caller: &Caller) -> Result<(), Tenan
         .values_panic([id.into()])
         .to_owned();
     let tx = state.database.begin_write().await?;
-    let outcome = state
+    let outcome = match state
         .library
         .run_write_in_transaction(&tx, async |write| {
             let record =
@@ -332,7 +332,14 @@ async fn delete_with_row(state: &AuthState, caller: &Caller) -> Result<(), Tenan
             write.transaction().execute(&row).await?;
             Ok::<_, TenantDeletionError>(record)
         })
-        .await?;
+        .await
+    {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            tx.rollback().await?;
+            return Err(error);
+        }
+    };
     state
         .library
         .finish_write(tx, &outcome.records, outcome.rate_limit_reservation)

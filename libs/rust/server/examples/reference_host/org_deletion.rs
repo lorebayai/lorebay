@@ -318,6 +318,6 @@ fn deletion_problem(error: TenantDeletionError) -> AuthProblem {
             problem(409, error.code(), error.to_string())
         }
         TenantDeletionError::Tenant(error) => error.into(),
-        TenantDeletionError::Unavailable(_) => server_internal().into(),
+        TenantDeletionError::Unavailable(error) => error.into(),
     }
 }

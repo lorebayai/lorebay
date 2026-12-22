@@ -69,49 +69,43 @@ fn delete_org_case<'a>(
 }
 
 async fn org_refusals(server: &RunningServer, fixture: &TwoTenants, method: Method) -> Result<()> {
-    let alice = &fixture.alice.browser;
+    let (alice, bob) = (&fixture.alice.browser, &fixture.bob.browser);
     let forbidden = StatusCode::FORBIDDEN;
+    let (not_found, absent) = (StatusCode::NOT_FOUND, "not_found.generic");
     let personal = &fixture.personal_a;
     let agent = caller_token(server, &fixture.alice, personal, AuthKind::AgentSignIn).await?;
     let deletes = method == Method::DELETE;
     let suffix = if deletes { "" } else { "/deletion-preview" };
-    let request = |slug: &str, token: &TokenHandle| {
+    let request = |slug: &str, token: &TokenHandle, key: Option<Uuid>| {
         let path = format!("/v1/ref/namespaces/{slug}{suffix}");
-        let request = server.request(method.clone(), &path, Some(token));
+        let mut request = server.request(method.clone(), &path, Some(token));
         if deletes {
-            request.json(&json!({"confirm_slug": slug}))
-        } else {
-            request
+            request = request.json(&json!({"confirm_slug": slug}));
         }
-    };
-    let send = async |slug: &str, token: &TokenHandle| {
-        let request = request(slug, token);
-        if deletes {
-            let key = Uuid::now_v7().to_string();
-            return request.header("Idempotency-Key", key).send().await;
+        if let Some(key) = key {
+            request = request.header("Idempotency-Key", key.to_string());
         }
-        request.send().await
+        request.send()
     };
+    let send = |slug, token| request(slug, token, deletes.then(Uuid::now_v7));
+    let slug = &personal.slug;
     if deletes {
-        let missing = request(&personal.slug, alice).send().await?;
+        let missing = request(slug, alice, None).await?;
         let invalid = StatusCode::UNPROCESSABLE_ENTITY;
         problem(missing, invalid, "validation.failed").await?;
     }
-    let slug = &personal.slug;
     let refusal = send(slug, alice).await?;
     problem(refusal, StatusCode::CONFLICT, "tenant.personal_namespace").await?;
     problem(send(slug, &agent).await?, forbidden, "caller.person_only").await?;
+    problem(send(slug, bob).await?, not_found, absent).await?;
     if let Some(org) = &fixture.org_a {
         let slug = &org.slug;
-        let refusal = send(slug, &fixture.bob.browser).await?;
-        problem(refusal, forbidden, "ref.admin_only").await?;
-        let carol = &fixture.carol.browser;
-        let (token, status, code) = if deletes {
-            (alice, forbidden, "session.fresh_sign_in_required")
-        } else {
-            (carol, StatusCode::NOT_FOUND, "not_found.generic")
-        };
-        problem(send(slug, token).await?, status, code).await?;
+        problem(send(slug, bob).await?, forbidden, "ref.admin_only").await?;
+        problem(send(slug, &fixture.carol.browser).await?, not_found, absent).await?;
+        if deletes {
+            let refusal = send(slug, alice).await?;
+            problem(refusal, forbidden, "session.fresh_sign_in_required").await?;
+        }
     }
     Ok(())
 }
