@@ -10,8 +10,8 @@ use tokio::net::TcpListener;
 use tokio::time::timeout;
 
 use crate::helpers::{
-    AGENT_FILE_BYTES, SECOND_USERNAME, Server, assert_success, assert_usage, body, create,
-    file_key, output_args, space_path, task_with_agent_files,
+    AGENT_FILE_BYTES, SECOND_USERNAME, Server, assert_json_error, assert_success, assert_usage,
+    body, create, file_key, list_items, output_args, space_path, task_with_agent_files,
 };
 use crate::network::Proxy;
 
@@ -526,4 +526,135 @@ async fn assert_link_show(server: &Server, space: &str, titled: &Value) {
     }
     assert!(!text.contains("Size:"));
     assert!(!text.contains("Not scanned for secrets"));
+}
+
+#[tokio::test]
+async fn file_list_prints_files_of_each_task() {
+    let (server, space) = two_tasks_with_files().await;
+    let files = listed_files(&server, &space).await;
+    let tasks: Vec<_> = files
+        .iter()
+        .map(|file| file["task"]["key"].clone())
+        .collect();
+    assert_eq!(tasks, ["T-2", "T-2", "T-1", "T-1"]);
+    let text = server.run(&["file", "list", "--space", &space]).await;
+    assert_success(&text);
+    assert_eq!(String::from_utf8_lossy(&text.stdout), file_table(&files));
+    let json = server
+        .run(&["file", "list", "--space", &space, "--json"])
+        .await;
+    assert_success(&json);
+    assert_eq!(list_items(&json), files);
+    let narrowed = server
+        .run(&["file", "list", "--space", &space, "--task", "T-1", "--json"])
+        .await;
+    assert_success(&narrowed);
+    assert_eq!(list_items(&narrowed), files[2..]);
+    server.login_as(SECOND_USERNAME).await;
+    let refused = server
+        .run_as(
+            SECOND_USERNAME,
+            &["file", "list", "--space", &space, "--json"],
+        )
+        .await;
+    assert_json_error(&refused, 4, "not_found.generic");
+}
+
+#[tokio::test]
+async fn file_show_prints_file_by_key_and_reference() {
+    let (server, space) = two_tasks_with_files().await;
+    let record = server
+        .json(
+            Method::GET,
+            &format!("{}/files/F-1", space_path(&space)),
+            Value::Null,
+            server.credentials()["access_token"].as_str(),
+        )
+        .await;
+    let json = server
+        .run(&["file", "show", "F-1", "--space", &space, "--json"])
+        .await;
+    assert_success(&json);
+    assert_eq!(body(&json), record);
+    let reference = format!("team/{space}#F-1");
+    let shown = server.run(&["file", "show", &reference]).await;
+    assert_success(&shown);
+    let opened = server.run(&["open", &reference]).await;
+    assert_success(&opened);
+    assert_eq!(shown.stdout, opened.stdout);
+    let named = server
+        .run(&[
+            "file",
+            "show",
+            "T-1/report.txt",
+            "--space",
+            &space,
+            "--json",
+        ])
+        .await;
+    assert_success(&named);
+    assert_eq!(body(&named), record);
+    server.login_as(SECOND_USERNAME).await;
+    let refused = server
+        .run_as(SECOND_USERNAME, &["file", "show", &reference, "--json"])
+        .await;
+    assert_json_error(&refused, 4, "not_found.generic");
+}
+
+async fn two_tasks_with_files() -> (Server, String) {
+    let server = Server::start().await;
+    server.login().await;
+    let space = create(&server, "Team").await;
+    let agent = server.agent("File agent").await;
+    for title in ["First", "Second"] {
+        task_with_agent_files(&server, &space, &agent, title, "Report ready").await;
+    }
+    (server, space)
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenarios require the server's grouped files."
+)]
+async fn listed_files(server: &Server, space: &str) -> Vec<Value> {
+    let page = server
+        .json(
+            Method::GET,
+            &format!("{}/files", space_path(space)),
+            Value::Null,
+            server.credentials()["access_token"].as_str(),
+        )
+        .await;
+    page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|group| {
+            group["files"].as_array().unwrap().iter().map(|file| {
+                let mut file = file.clone();
+                file["task"] = group["task"].clone();
+                file
+            })
+        })
+        .collect()
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenarios require each file's row fields."
+)]
+fn file_table(files: &[Value]) -> String {
+    let mut table = "Key\tName\tKind\tTask\tVersion\tState\n".to_owned();
+    for file in files {
+        table.push_str(&format!(
+            "{}\t{}\t{}\t{}\t{}\t{}\n",
+            file["key"].as_str().unwrap(),
+            file["name"].as_str().unwrap(),
+            file["kind"].as_str().unwrap(),
+            file["task"]["key"].as_str().unwrap(),
+            file["version"],
+            file["state"].as_str().unwrap(),
+        ));
+    }
+    table
 }

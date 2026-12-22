@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use chrono::DateTime;
 use clap::ValueEnum;
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -10,11 +11,11 @@ use uuid::Uuid;
 
 use crate::addressing::{Space, is_knowledge_key, resolve_sign_in};
 use crate::args::{
-    ContentOptions, DeclineReason, KnowledgeChanges, Page, PersonRequestCommand,
+    ContentOptions, DeclineReason, KnowledgeChanges, OutputMode, Page, PersonRequestCommand,
     PersonRequestStatus,
 };
 use crate::constants::{
-    AGENT_NOT_WAITING, CLI_CANCELLED, CODE, OUTCOME_WAITING, REQUEST_ALREADY_DECIDED,
+    AGENT_NOT_WAITING, CLI_CANCELLED, CODE, NAMESPACES, OUTCOME_WAITING, REQUEST_ALREADY_DECIDED,
     REQUEST_ALREADY_STALE, REQUEST_ALREADY_WITHDRAWN, REQUEST_GROUP,
 };
 use crate::credentials::{Session, Store, WriteTarget, WriteTargetKind};
@@ -26,9 +27,16 @@ use crate::writes::WriteKey;
 
 use super::knowledge::entry_named;
 use super::records::{self, RecordKind};
-use super::{Listing, api_path, content, display_field, display_value, list_page};
+use super::{
+    Listing, api_path, content, display_field, display_value, list_page, namespaces, page_outcome,
+    read_page,
+};
 
-pub(super) async fn run(command: PersonRequestCommand, store: &Store) -> Result<Outcome> {
+pub(super) async fn run(
+    command: PersonRequestCommand,
+    store: &Store,
+    mode: OutputMode,
+) -> Result<Outcome> {
     match command {
         PersonRequestCommand::Answer {
             space,
@@ -59,11 +67,12 @@ pub(super) async fn run(command: PersonRequestCommand, store: &Store) -> Result<
             decide_request(store, (named.space, named.item), "decline", input, None).await
         }
         PersonRequestCommand::List {
-            space,
+            space: Some(space),
             status,
             keyword,
             page,
         } => list(store, &space, page, (status, keyword)).await,
+        PersonRequestCommand::List { page, .. } => waiting_on_you(store, page, mode).await,
         PersonRequestCommand::Show {
             space,
             person_request,
@@ -175,6 +184,7 @@ pub(super) fn outdated_guidance(failure: Failure) -> Failure {
 }
 
 const PERSON_REQUESTS: &str = "requests";
+const WAITING_VERBS: [&str; 4] = ["answer", "approve", "review", "decide"];
 
 async fn show_request(
     store: &Store,
@@ -324,6 +334,85 @@ async fn list(
             .build(),
     )
     .await
+}
+
+async fn waiting_on_you(store: &Store, page: Page, mode: OutputMode) -> Result<Outcome> {
+    let session = resolve_sign_in(store, REQUEST_GROUP)?;
+    let namespace = &session.sign_in.namespace;
+    let listing = Listing::builder()
+        .path(api_path(&[NAMESPACES, namespace, PERSON_REQUESTS])?)
+        .command(format!(
+            "request list --namespace {}",
+            output::shell_word(namespace)
+        ))
+        .columns(vec!["Key", "Space", "To do", "Blocking", "Asked by"])
+        .fields(vec!["key", "space", "verb", "blocking", "asker"])
+        .display_field(waiting_field as fn(&Value, &str) -> String)
+        .build();
+    let body = read_page(&session, &page, &listing).await?;
+    let head = &body["head"];
+    let mut outcome = page_outcome(&listing, &body)?;
+    if matches!(mode, OutputMode::Json) {
+        if let Value::Array(items) = &mut outcome.body {
+            items.push(json!({"head": head}));
+        }
+        return Ok(outcome);
+    }
+    let namespace = namespaces::read(&session).await?;
+    let name = namespace["name"].as_str().ok_or_else(invalid_response)?;
+    let total = head["total"].as_u64().ok_or_else(invalid_response)?;
+    if total == 0 {
+        let sentence = format!("Nothing is waiting on you in {name}.");
+        return Ok(Outcome::sentence(outcome.body, sentence));
+    }
+    let oldest = wait_age(&body["server_time"], &head["oldest_asked_at"])?;
+    let blocking = format!("{} blocking · oldest {oldest}", head["blocking"]);
+    Ok(outcome
+        .with_human_header(blocking)
+        .with_human_header(verb_counts(head, total, name)))
+}
+
+fn verb_counts(head: &Value, total: u64, name: &str) -> String {
+    let counts: Vec<_> = WAITING_VERBS
+        .into_iter()
+        .filter_map(|verb| {
+            let count = head["by_verb"][verb].as_u64().filter(|count| *count > 0)?;
+            Some(format!("{count} to {verb}"))
+        })
+        .collect();
+    let waits = if total == 1 {
+        "request waits"
+    } else {
+        "requests wait"
+    };
+    format!("{total} {waits} on you in {name}: {}", counts.join(" · "))
+}
+
+fn wait_age(now: &Value, asked_at: &Value) -> Result<String> {
+    let time = |value: &Value| {
+        value
+            .as_str()
+            .and_then(|text| DateTime::parse_from_rfc3339(text).ok())
+            .ok_or_else(invalid_response)
+    };
+    let age = time(now)? - time(asked_at)?;
+    Ok(if age.num_days() > 0 {
+        format!("{} d", age.num_days())
+    } else if age.num_hours() > 0 {
+        format!("{} h", age.num_hours())
+    } else {
+        format!("{} min", age.num_minutes().max(1))
+    })
+}
+
+fn waiting_field(request: &Value, field: &str) -> String {
+    match field {
+        "asker" => display_value(&request["asker"]["name"]),
+        "blocking" if request["blocking"] == true => "yes".to_owned(),
+        "blocking" => "no".to_owned(),
+        "space" => display_value(&request["space"]["slug"]),
+        _ => display_field(request, field),
+    }
 }
 
 fn person_request_field(request: &Value, field: &str) -> String {

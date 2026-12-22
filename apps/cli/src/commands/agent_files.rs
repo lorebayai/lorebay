@@ -9,38 +9,59 @@ use tempfile::NamedTempFile;
 use url::form_urlencoded;
 
 use crate::addressing::Space;
-use crate::args::AgentFileCommand;
+use crate::args::{AgentFileCommand, Page};
 use crate::constants::{AMBIGUOUS_RECORD, CLI_CONNECTION, CLI_USAGE, FILE_GROUP};
 use crate::credentials::Store;
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response};
-use crate::output::{Field, Fields, Outcome};
+use crate::output::{self, Field, Fields, Outcome};
 
 use super::records::{self, RecordKind};
-use super::{display_field, display_value};
+use super::{Listing, display_field, display_value, page_outcome, read_page};
 
 pub(super) async fn run(command: AgentFileCommand, store: &Store) -> Result<Outcome> {
-    let AgentFileCommand::Download {
-        space,
-        file,
-        version,
-        to,
-        replace,
-    } = command;
-    let named = records::named(store, space.as_deref(), &file, RecordKind::File).await?;
-    let (space, file) = match (named.space.as_deref(), named.item.split_once('/')) {
+    match command {
+        AgentFileCommand::Download {
+            space,
+            file,
+            version,
+            to,
+            replace,
+        } => {
+            let (space, file) = locate(store, space.as_deref(), &file).await?;
+            download(&space, &file, version, (&to, replace)).await
+        }
+        AgentFileCommand::List { space, task, page } => list(store, &space, task, page).await,
+        AgentFileCommand::Show { space, file } => {
+            let (space, file) = locate(store, space.as_deref(), &file).await?;
+            read(&space, &file).await
+        }
+    }
+}
+
+async fn locate(store: &Store, supplied: Option<&str>, file: &str) -> Result<(Space, String)> {
+    let named = records::named(store, supplied, file, RecordKind::File).await?;
+    Ok(match (named.space.as_deref(), named.item.split_once('/')) {
         (Some(space), Some((task, _))) if records::canonical_key(task, 'T').is_some() => {
             (Space::resolve(store, space, FILE_GROUP)?, named.item)
         }
         _ => Space::item(store, named.space.as_deref(), &named.item, FILE_GROUP)?,
-    };
+    })
+}
+
+async fn download(
+    space: &Space,
+    file: &str,
+    version: Option<i64>,
+    (to, replace): (&Path, bool),
+) -> Result<Outcome> {
     if !to.is_dir() {
         return Err(Failure::local(
             CLI_USAGE,
             "--to must name an existing directory.",
         ));
     }
-    let mut path = space.path(&[FILES, &file, "content"])?;
+    let mut path = space.path(&[FILES, file, "content"])?;
     if let Some(number) = version {
         path.push_str(&format!("?v={number}"));
     }
@@ -51,8 +72,47 @@ pub(super) async fn run(command: AgentFileCommand, store: &Store) -> Result<Outc
         .and_then(|header| header.to_str().ok())
         .and_then(download_name)
         .ok_or_else(invalid_download)?;
-    save(response, &to, &filename, replace).await?;
+    save(response, to, &filename, replace).await?;
     Ok(Outcome::completion("File downloaded."))
+}
+
+async fn list(store: &Store, input: &str, task: Option<String>, page: Page) -> Result<Outcome> {
+    let space = Space::resolve(store, input, FILE_GROUP)?;
+    let mut command = format!("file list --space {}", space.argument());
+    let mut query = Vec::new();
+    if let Some(task) = task {
+        command.push_str(&format!(" --task {}", output::shell_word(&task)));
+        query.push(("task", task));
+    }
+    let listing = Listing::builder()
+        .path(space.path(&[FILES])?)
+        .command(command)
+        .columns(vec!["Key", "Name", "Kind", "Task", "Version", "State"])
+        .fields(vec!["key", "name", "kind", "task", "version", "state"])
+        .display_field(listed_field as fn(&Value, &str) -> String)
+        .query(query)
+        .build();
+    let mut body = read_page(&space.session, &page, &listing).await?;
+    // The server pages tasks, each with its files; a list line is one file.
+    let groups = body["items"].as_array().ok_or_else(invalid_response)?;
+    let files: Vec<_> = groups.iter().flat_map(files_with_task).collect();
+    body["items"] = Value::Array(files);
+    page_outcome(&listing, &body)
+}
+
+fn files_with_task(group: &Value) -> impl Iterator<Item = Value> {
+    group["files"].as_array().into_iter().flatten().map(|file| {
+        let mut file = file.clone();
+        file["task"] = group["task"].clone();
+        file
+    })
+}
+
+fn listed_field(item: &Value, field: &str) -> String {
+    if field == "task" {
+        return display_value(&item["task"]["key"]);
+    }
+    display_field(item, field)
 }
 
 pub(super) async fn read(space: &Space, file: &str) -> Result<Outcome> {

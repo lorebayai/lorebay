@@ -52,6 +52,7 @@ pub(crate) const VALIDATION_FAILED: &str = "validation.failed";
 pub(crate) const WAITING_EXIT: u8 = 5;
 pub(crate) const WEB_API_SURFACE: &str = "web_api";
 pub(crate) const MEMBER_GROUP: &str = "member";
+pub(crate) const NAMESPACE_GROUP: &str = "namespace";
 pub(crate) const NAMESPACES: &str = "namespaces";
 pub(crate) const NOTICE: &str = "notice";
 pub(crate) const SPACE_GROUP: &str = "space";
@@ -86,7 +87,7 @@ pub(crate) const REQUEST_ALREADY_STALE: &str = "request.already_stale";
 pub(crate) const REQUEST_ALREADY_WITHDRAWN: &str = "request.already_withdrawn";
 pub(crate) const REQUEST_ID: &str = "request_id";
 
-const WEB_API_GROUPS: [&str; 15] = [
+const WEB_API_GROUPS: [&str; 16] = [
     AGENT_GROUP,
     AUDIT_GROUP,
     CONTEXT_GROUP,
@@ -102,4 +103,5 @@ const WEB_API_GROUPS: [&str; 15] = [
     OPEN_COMMAND,
     EXPORT_COMMAND,
     PROFILE_GROUP,
+    NAMESPACE_GROUP,
 ];

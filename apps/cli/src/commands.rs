@@ -17,6 +17,7 @@ mod goals;
 mod knowledge;
 mod knowledge_proposals;
 mod knowledge_rules;
+mod namespaces;
 mod open;
 mod pages;
 mod person_requests;
@@ -64,8 +65,9 @@ pub(crate) async fn run(
             Ok(Outcome::completion("Signed in."))
         }
         Command::Member { command } => space_members::run(command, &store, mode).await,
+        Command::Namespace { command } => namespaces::run(command, &store).await,
         Command::Open { link, space } => open::run(&store, &link, space.as_deref()).await,
-        Command::PersonRequest { command } => person_requests::run(command, &store).await,
+        Command::PersonRequest { command } => person_requests::run(command, &store, mode).await,
         Command::Pin { command } => pins::run(command, &store, mode).await,
         Command::Profile { command } => profile::run(command, &store).await,
         Command::Space { command } => spaces::run(command, &store, mode).await,
