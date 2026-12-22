@@ -9,9 +9,9 @@ use tokio::time::timeout;
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    SECOND_USERNAME, Server, assert_ok_destination_outside_bases, assert_removal, assert_removed,
-    assert_space_member, assert_success, assert_task_error, assert_usage, body, create, list_items,
-    output_args, team,
+    SECOND_USERNAME, Server, assert_json_error, assert_ok_destination_outside_bases,
+    assert_removal, assert_removed, assert_space_member, assert_success, assert_task_error,
+    assert_usage, body, create, list_items, output_args, team,
 };
 
 #[tokio::test]
@@ -1198,4 +1198,96 @@ async fn space_delete_returns_deleted_when_typed_name_matches() {
     );
     let repeated = server.run(&["space", "delete", &space, "--json"]).await;
     assert_task_error(&repeated, "json", "not_found.generic");
+}
+
+#[tokio::test]
+async fn person_change_sets_name_role_and_both() {
+    let server = team().await;
+    let listed = server.run(&["person", "list", "--json"]).await;
+    assert_success(&listed);
+    let id = list_items(&listed)
+        .into_iter()
+        .find(|person| person["username"] == SECOND_USERNAME)
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let named = server
+        .run(&["person", "change", &id, "--name", "Sam Ortiz"])
+        .await;
+    assert_success(&named);
+    assert_eq!(
+        String::from_utf8_lossy(&named.stdout),
+        format!("Name: Sam Ortiz\nUsername: {SECOND_USERNAME}\nRole: member\nID: {id}\n")
+    );
+    let promoted = server
+        .run(&["person", "change", &id, "--role", "admin", "--json"])
+        .await;
+    assert_success(&promoted);
+    assert_eq!(
+        body(&promoted),
+        json!({
+            "outcome": "done",
+            "person": {
+                "id": id,
+                "username": SECOND_USERNAME,
+                "name": "Sam Ortiz",
+                "role": "admin",
+                "removed_at": null,
+                "left": null,
+            }
+        })
+    );
+    let both = server
+        .run(&[
+            "person",
+            "change",
+            &id,
+            "--name",
+            "Sam Updated",
+            "--role",
+            "member",
+        ])
+        .await;
+    assert_success(&both);
+    assert_eq!(
+        String::from_utf8_lossy(&both.stdout),
+        format!("Name: Sam Updated\nUsername: {SECOND_USERNAME}\nRole: member\nID: {id}\n")
+    );
+}
+
+#[tokio::test]
+async fn person_change_refuses_member() {
+    let server = team().await;
+    let listed = server.run(&["person", "list", "--json"]).await;
+    assert_success(&listed);
+    let people = list_items(&listed);
+    let target = people
+        .iter()
+        .find(|person| person["username"] == SECOND_USERNAME)
+        .unwrap();
+    let id = target["id"].as_str().unwrap();
+    let human = server
+        .run_as(
+            SECOND_USERNAME,
+            &["person", "change", id, "--name", "Blocked"],
+        )
+        .await;
+    assert_eq!(human.status.code(), Some(1));
+    assert!(human.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8_lossy(&human.stderr),
+        "Only Team's admins change its people.\n"
+    );
+    let json = server
+        .run_as(
+            SECOND_USERNAME,
+            &["person", "change", id, "--role", "admin", "--json"],
+        )
+        .await;
+    let error = assert_json_error(&json, 1, "access.role_not_allowed");
+    assert_eq!(error["detail"], "Only Team's admins change its people.");
+    let after = server.run(&["person", "list", "--json"]).await;
+    assert_success(&after);
+    assert_eq!(list_items(&after), people);
 }

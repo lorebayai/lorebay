@@ -14,6 +14,7 @@ moon run apps/cli:format apps/cli:lint apps/cli:build apps/cli:integration
 cargo run -p lorebay-cli -- login --server https://lorebay.example.com/api --no-browser
 cargo run -p lorebay-cli -- status
 cargo run -p lorebay-cli -- profile show --json
+cargo run -p lorebay-cli -- profile change --name 'Sam Ortiz' --time-zone America/New_York
 cargo run -p lorebay-cli -- namespace list
 cargo run -p lorebay-cli -- agent list --json
 cargo run -p lorebay-cli -- agent ok Alpha --space acme/team --no-wait
@@ -28,6 +29,7 @@ cargo run -p lorebay-cli -- space join acme/team
 cargo run -p lorebay-cli -- space join-as-owner acme/payroll --yes
 cargo run -p lorebay-cli -- export --space acme/team --to ./team.zip
 cargo run -p lorebay-cli -- person list
+cargo run -p lorebay-cli -- person change <person-id> --role admin
 cargo run -p lorebay-cli -- member list --space acme/team
 cargo run -p lorebay-cli -- member add alice --space acme/team
 cargo run -p lorebay-cli -- member change alice --role contributor --space acme/team
@@ -72,13 +74,11 @@ cargo run -p lorebay-cli -- logout
 Sign in per server and namespace (`--namespace`) with a device code. Commands that need fresh sign-in open the browser and keep the sign-in and request key.
 `--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available. Multiple task continuations go to stderr.
 `member list` nests agents in its Agents column and JSON. `--space` takes a slug or `<namespace>/<space>`.
-`request approve`/`decline` decide Approvals or single Knowledge proposals;
-`approve` also opens browser for join Approvals (`--no-wait` exits 5).
-`request answer` binds versions, prints receipts; revise with `--proposal-id`.
-Task, Knowledge, request, goal, file and pin targets take text references such
-as `acme/team#T-1` or addresses. Short links require server support. Keys and
-IDs need `--space` unless answering, approving or withdrawing by request ID.
-`open` reads targets (requests first), refusing other servers; `remove` prompts.
+`request approve`/`decline` decide Approvals or Knowledge proposals (`approve`
+opens browser for joins; `--no-wait` exits 5). `answer` uses `--proposal-id`.
+Task/Knowledge/request/goal/file/pin targets take refs (`acme/team#T-1`) or
+URLs (short links need server support). Keys/IDs need `--space` unless acting
+by request ID. `open` checks requests first on this server; `remove` prompts.
 Agent IDs survive renames/connections; `agent show` keeps history. `agent ok`
 `[--space] [--no-wait]` opens browser for a lead OK. Removal prompts unless
 `--yes`; last usable link is protected; `disconnect`/`--sponsor` need manage.

@@ -527,6 +527,7 @@ pub(super) const LOSE_PIN_WRITE: u8 = 60;
 pub(super) const HOLD_PIN_LOOKUP: u8 = 61;
 pub(super) const SELF_HOSTED_EDITION: u8 = 62;
 pub(super) const CLOUD_EDITION: u8 = 63;
+pub(super) const LOSE_PROFILE_WRITE: u8 = 64;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
@@ -627,7 +628,7 @@ impl Proxy {
         clippy::unwrap_used,
         reason = "The scenario requires its CLI process to start."
     )]
-    async fn device_login(&self) -> DeviceSigningIn {
+    pub(super) async fn device_login(&self) -> DeviceSigningIn {
         let child = self
             .server
             .cli(&[
@@ -658,8 +659,14 @@ impl Proxy {
     }
 
     pub(super) async fn login(&self) {
+        self.login_in("team").await;
+    }
+
+    pub(super) async fn login_in(&self, namespace: &str) {
         let login = self.device_login().await;
-        self.server.decide_device(&login, "confirm").await;
+        self.server
+            .decide_device_in(&login.code, "confirm", &self.server.username, namespace)
+            .await;
         assert_success(&login.finish().await);
         self.requests.lock().await.clear();
     }
@@ -782,6 +789,9 @@ fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
             && ((headers.contains("/members/") && take_fault(&state.fault, LOSE_MEMBER_REMOVE))
                 || (headers.contains("/personal-context")
                     && take_fault(&state.fault, LOSE_CONTEXT_DELETE))))
+        || (headers.starts_with("PATCH ")
+            && headers.contains("/me/profile")
+            && take_fault(&state.fault, LOSE_PROFILE_WRITE))
         || (headers.starts_with("POST ")
             && [
                 ("/knowledge/", LOSE_KNOWLEDGE_WRITE),
@@ -1519,12 +1529,15 @@ async fn assert_missing_surfaces(proxy: &Proxy, space: &str, full: &str) {
         vec![
             "member", "change", "..", "--space", space, "--role", "viewer",
         ],
+        vec!["person", "change", "..", "--name", "Unchanged"],
     ] {
         assert_usage(&proxy.server.run(&output_args("json", &args)).await);
     }
     for args in [
         vec!["space", "list"],
         vec!["person", "list"],
+        vec!["person", "change", "person-id", "--name", "Unchanged"],
+        vec!["profile", "change", "--name", "Unchanged"],
         vec!["member", "list", "--space", space],
         vec!["task", "show", full],
         vec!["namespace", "list"],
@@ -1570,7 +1583,8 @@ async fn assert_missing_surface_help(proxy: &Proxy) {
         "Manage your spaces",
         "Manage a space's members",
         "Read and manage a space's tasks",
-        "Find people to add to a space",
+        "List an org's people and change a name or role",
+        "Read and change your profile",
     ] {
         assert!(!text.contains(description), "{text}");
     }

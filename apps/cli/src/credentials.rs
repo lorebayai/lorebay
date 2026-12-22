@@ -30,6 +30,9 @@ pub(crate) struct Bases {
 pub(crate) struct CliSignIn {
     pub id: Uuid,
     pub namespace: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub personal_account: Option<Uuid>,
     pub surfaces: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[builder(default = None)]
@@ -106,6 +109,12 @@ pub(crate) struct PendingWrite {
     )]
     #[builder(default = None)]
     pub write_target: Option<WriteTarget>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum FollowPhase {
+    Finish,
+    Prepare,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -327,6 +336,48 @@ impl Store {
         self.persist(&saved)
     }
 
+    pub(crate) async fn follow_username(
+        &self,
+        sign_in: &CliSignIn,
+        account: Uuid,
+        username: &str,
+        phase: FollowPhase,
+    ) -> Result<Option<CliSignIn>> {
+        let _lock = self.lock().await?;
+        let mut saved = self.read()?;
+        let is_tagged = |entry: &CliSignIn| {
+            entry.bases.api == sign_in.bases.api && entry.personal_account == Some(account)
+        };
+        let is_untagged = |entry: &CliSignIn| {
+            entry.bases.api == sign_in.bases.api
+                && entry.personal_account.is_none()
+                && entry.namespace == username
+        };
+        let Some(kept_id) = pick_sign_in(&saved.sign_ins, sign_in.id, is_tagged).or_else(|| {
+            (phase == FollowPhase::Prepare)
+                .then(|| pick_sign_in(&saved.sign_ins, sign_in.id, is_untagged))
+                .flatten()
+        }) else {
+            return Ok(None);
+        };
+        saved.sign_ins.retain(|entry| {
+            entry.id == kept_id
+                || !(entry.bases.api == sign_in.bases.api
+                    && (entry.personal_account == Some(account) || entry.namespace == username))
+        });
+        let mut kept = None;
+        if let Some(entry) = saved.sign_ins.iter_mut().find(|entry| entry.id == kept_id) {
+            entry.personal_account = Some(account);
+            entry.namespace = username.to_owned();
+            kept = Some(entry.clone());
+        }
+        let replacement = (!saved.sign_ins.iter().any(|entry| entry.id == sign_in.id))
+            .then_some(kept)
+            .flatten();
+        self.persist(&saved)?;
+        Ok(replacement)
+    }
+
     pub fn remove_sign_in(&self, sign_in: &CliSignIn) -> Result<()> {
         let mut saved = self.read()?;
         saved.sign_ins.retain(|entry| entry.id != sign_in.id);
@@ -392,4 +443,16 @@ const LOCK_POLL: Duration = Duration::from_millis(25);
 
 fn is_default_target_kind(kind: &WriteTargetKind) -> bool {
     matches!(kind, WriteTargetKind::Default)
+}
+
+fn pick_sign_in(
+    sign_ins: &[CliSignIn],
+    sign_in_id: Uuid,
+    matches: impl Fn(&CliSignIn) -> bool,
+) -> Option<Uuid> {
+    sign_ins
+        .iter()
+        .find(|entry| entry.id == sign_in_id && matches(entry))
+        .or_else(|| sign_ins.iter().rev().find(|entry| matches(entry)))
+        .map(|entry| entry.id)
 }

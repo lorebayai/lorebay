@@ -417,7 +417,7 @@ pub(crate) enum Command {
         #[arg(long, help = "Space of a #key reference, as a slug or namespace/space")]
         space: Option<String>,
     },
-    /// Find people to add to a space.
+    /// List an org's people and change a name or role.
     Person {
         #[command(subcommand)]
         command: PersonCommand,
@@ -433,7 +433,7 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: PinCommand,
     },
-    /// Read your profile.
+    /// Read and change your profile.
     Profile {
         #[command(subcommand)]
         command: ProfileCommand,
@@ -977,6 +977,21 @@ pub(crate) enum PersonRequestStatus {
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
+pub(crate) enum OrgRole {
+    Admin,
+    Member,
+}
+
+impl OrgRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Admin => "admin",
+            Self::Member => "member",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
 pub(crate) enum Role {
     Admin,
     Contributor,
@@ -1133,12 +1148,32 @@ pub(crate) enum NamespaceCommand {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum PersonCommand {
+    /// Change a person's name or org role.
+    #[command(group(ArgGroup::new("person_changes").required(true).multiple(true).args(["name", "role"])))]
+    Change {
+        #[arg(help = "Person ID")]
+        person: String,
+        #[arg(long, help = "New name")]
+        name: Option<String>,
+        #[arg(long, value_enum, help = "New org role")]
+        role: Option<OrgRole>,
+    },
     /// List one page of usernames.
     List(Page),
 }
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum ProfileCommand {
+    /// Change your name, username or time zone.
+    #[command(group(ArgGroup::new("profile_changes").required(true).multiple(true).args(["name", "username", "time_zone"])))]
+    Change {
+        #[arg(long, help = "New name")]
+        name: Option<String>,
+        #[arg(long, help = "New username")]
+        username: Option<String>,
+        #[arg(long, value_name = "ZONE", help = "New IANA time zone")]
+        time_zone: Option<String>,
+    },
     /// Show your name, username, email and time zone.
     Show,
 }
