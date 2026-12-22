@@ -154,8 +154,9 @@ pub(super) fn print_preview(preview: &Value, mode: OutputMode, yes: bool) -> Res
             line.to_owned()
         } else if item["kind"] == "agent" {
             format!(
-                "Agent {} leaves: {} tasks canceled, {} planned tasks returned, {} requests withdrawn.",
+                "Agent {} leaves: {} goals released, {} tasks canceled, {} planned tasks returned, {} requests withdrawn.",
                 item["agent_name"].as_str().unwrap_or_default(),
+                item["goals_released"],
                 item["tasks_canceled"],
                 item["planned_tasks_returned"],
                 item["requests_withdrawn"]

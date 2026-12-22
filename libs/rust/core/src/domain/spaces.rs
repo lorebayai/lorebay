@@ -1658,19 +1658,21 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, EditComment,
         EndAbandonedStores, FinishTask, JoinSpace, JoinSpaceAsOwner, LinkFile, MarkInboxRead,
         MarkSeen, MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest, OkAgent,
-        PassPersonRequest, ProposePersonalContext, RecordRequestPickup, RecordSpaceContextDelivery,
-        RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, RemoveAgent, RemoveComment,
-        RemoveMember, RemovePerson, RemovePin, RestoreSpace, ReturnTask, ReviewTask,
-        RevisePersonRequest, RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
-        SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask,
-        WithdrawPersonRequest, WithdrawRequest,
+        PassPersonRequest, ProposePersonalContext, PursueGoal, RecordRequestPickup,
+        RecordSpaceContextDelivery, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest,
+        ReleaseGoal, RemoveAgent, RemoveComment, RemoveMember, RemovePerson, RemovePin,
+        RestoreSpace, ReturnTask, ReviewTask, RevisePersonRequest, RevokeExports,
+        RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal, SetPersonalContext,
+        StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest, WithdrawRequest,
     };
     match operation {
         WriteOperation::ChangeGoal
         | WriteOperation::ChangeGoalGates
         | WriteOperation::DropGoal
         | WriteOperation::ReopenGoal => Ok(RepeatAccess::GoalOwner),
-        WriteOperation::ChangeGoalHealth => Ok(RepeatAccess::Roles(WRITE_ROLES)),
+        WriteOperation::ChangeGoalHealth | PursueGoal | ReleaseGoal => {
+            Ok(RepeatAccess::Roles(WRITE_ROLES))
+        }
         AddPin | MovePin | RemovePin => {
             caller.person()?;
             Ok(RepeatAccess::Pin)

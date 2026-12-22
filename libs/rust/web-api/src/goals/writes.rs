@@ -1,8 +1,9 @@
 use axum::Json;
 use axum::extract::State;
 use lorebay_core::{
-    CallTarget, Caller, Goal, GoalChanges, GoalCheckChange, GoalCheckKind, GoalDrop,
-    GoalGateChanges, GoalGateEdit, TargetKind, WriteCall, WriteOperation, Written, write_once,
+    CallTarget, Caller, Goal, GoalChanges, GoalCheckChange, GoalCheckKind, GoalDrop, GoalError,
+    GoalGateChanges, GoalGateEdit, PursuitTarget, TargetKind, Write, WriteCall, WriteOperation,
+    Written, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
 use lorebay_problem::ProblemDocument;
@@ -24,6 +25,8 @@ const GOAL_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals/{goal}";
 const GATES_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals/{goal}/gates";
 const DROP_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals/{goal}/drop";
 const REOPEN_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals/{goal}/reopen";
+const PURSUE_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals/{goal}/pursue";
+const RELEASE_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals/{goal}/release";
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -116,6 +119,14 @@ pub(crate) struct DropRequest {
     confirm: bool,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ReleaseRequest {
+    /// Why the agent stops: a nonempty, one-line reason of at most 2,000 characters.
+    reason: String,
+}
+
 impl From<ChangeRequest> for GoalChanges {
     fn from(value: ChangeRequest) -> Self {
         Self {
@@ -163,6 +174,8 @@ enum GoalAction {
     Change(GoalChanges),
     Drop(GoalDrop),
     Gates(GoalGateChanges),
+    Pursue,
+    Release(ReleaseRequest),
     Reopen,
 }
 
@@ -172,6 +185,8 @@ impl GoalAction {
             Self::Change(_) => WriteOperation::ChangeGoal,
             Self::Drop(_) => WriteOperation::DropGoal,
             Self::Gates(_) => WriteOperation::ChangeGoalGates,
+            Self::Pursue => WriteOperation::PursueGoal,
+            Self::Release(_) => WriteOperation::ReleaseGoal,
             Self::Reopen => WriteOperation::ReopenGoal,
         }
     }
@@ -180,6 +195,8 @@ impl GoalAction {
             Self::Change(_) => ("PATCH", GOAL_ROUTE),
             Self::Drop(_) => ("POST", DROP_ROUTE),
             Self::Gates(_) => ("PATCH", GATES_ROUTE),
+            Self::Pursue => ("POST", PURSUE_ROUTE),
+            Self::Release(_) => ("POST", RELEASE_ROUTE),
             Self::Reopen => ("POST", REOPEN_ROUTE),
         }
     }
@@ -310,6 +327,60 @@ pub(crate) async fn reopen<S: WebApiState>(
     write_goal(&state, caller, path, key, GoalAction::Reopen).await
 }
 
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/pursue", operation_id = "pursue_goal",
+    params(("namespace" = String, Path, description = "Namespace slug"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
+    responses(
+        (status = 200, body = WriteResult<Goal>),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "goal.pursued; goal.state_invalid; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
+    )
+)]
+pub(crate) async fn pursue<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<GoalPath>,
+    key: Option<IdempotencyKey>,
+) -> Result<Json<WriteResult<Goal>>, ApiProblem> {
+    write_goal(&state, caller, path, key, GoalAction::Pursue).await
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/release", operation_id = "release_goal", request_body = ReleaseRequest,
+    params(("namespace" = String, Path, description = "Namespace slug"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
+    responses(
+        (status = 200, body = WriteResult<Goal>),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "goal.not_pursuer; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
+    )
+)]
+pub(crate) async fn release<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<GoalPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(request): ApiJson<ReleaseRequest, GOAL_BODY_LIMIT>,
+) -> Result<Json<WriteResult<Goal>>, ApiProblem> {
+    write_goal(&state, caller, path, key, GoalAction::Release(request)).await
+}
+
 async fn goal_write_target<S: WebApiState>(
     state: &S,
     caller: &Caller,
@@ -342,7 +413,7 @@ async fn write_goal<S: WebApiState>(
 ) -> Result<Json<WriteResult<Goal>>, ApiProblem> {
     let (space, goal, ids) = goal_write_target(state, &caller, &path, key).await?;
     let (method, route) = action.route();
-    let body: Option<Value> = if matches!(action, GoalAction::Reopen) {
+    let body: Option<Value> = if matches!(action, GoalAction::Pursue | GoalAction::Reopen) {
         None
     } else {
         Some(serde_json::to_value(&action).map_err(anyhow::Error::from)?)
@@ -363,18 +434,7 @@ async fn write_goal<S: WebApiState>(
         lorebay_core::authorize_repeat(state.library(), &caller, call.operation, target).await?;
     }
     let result = write_once(state.library(), call, async |write| {
-        let result = match action {
-            GoalAction::Change(input) => {
-                lorebay_core::change_goal(write, &caller, &space, &goal, input).await?
-            }
-            GoalAction::Drop(input) => {
-                lorebay_core::drop_goal(write, &caller, &space, &goal, input).await?
-            }
-            GoalAction::Gates(input) => {
-                lorebay_core::change_goal_gates(write, &caller, &space, &goal, input).await?
-            }
-            GoalAction::Reopen => lorebay_core::reopen_goal(write, &caller, &space, &goal).await?,
-        };
+        let result = apply_action(write, &caller, (&space, &goal), action).await?;
         let outcome = RecordedOutcome::builder()
             .status(200_u16)
             .result_ids(vec![result.id])
@@ -395,4 +455,30 @@ async fn write_goal<S: WebApiState>(
         }
     };
     Ok(Json(WriteResult::done(goal)))
+}
+
+async fn apply_action(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (space, goal): (&str, &str),
+    action: GoalAction,
+) -> Result<Goal, GoalError> {
+    let pursuit = PursuitTarget {
+        path_space: Some(space),
+        goal_id: goal,
+    };
+    match action {
+        GoalAction::Change(input) => {
+            lorebay_core::change_goal(write, caller, space, goal, input).await
+        }
+        GoalAction::Drop(input) => lorebay_core::drop_goal(write, caller, space, goal, input).await,
+        GoalAction::Gates(input) => {
+            lorebay_core::change_goal_gates(write, caller, space, goal, input).await
+        }
+        GoalAction::Pursue => lorebay_core::pursue_goal(write, caller, pursuit).await,
+        GoalAction::Release(input) => {
+            lorebay_core::release_goal(write, caller, pursuit, &input.reason).await
+        }
+        GoalAction::Reopen => lorebay_core::reopen_goal(write, caller, space, goal).await,
+    }
 }

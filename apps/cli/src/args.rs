@@ -181,6 +181,13 @@ pub(crate) enum GoalCommand {
         #[command(flatten)]
         page: Page,
     },
+    /// Take the pursuing agent off a goal.
+    Release {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long, help = "Why the agent stops")]
+        reason: String,
+    },
     /// Reopen a dropped or achieved goal.
     Reopen(GoalReference),
     /// Set a goal with its checks and deadline.

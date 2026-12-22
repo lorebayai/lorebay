@@ -598,6 +598,33 @@ async fn goal_writes_refuse_a_person_who_is_not_the_owner() {
 }
 
 #[tokio::test]
+async fn goal_release_takes_an_agent_off_from_the_terminal() {
+    let (server, space, agent) = task_context().await;
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    let path = format!("{}/goals/G-1", space_path(&space));
+    let token = agent["access_token"].as_str();
+    server
+        .json(Method::POST, &format!("{path}/pursue"), json!(null), token)
+        .await;
+    let pursued = get(&server, &path).await;
+    let pursuer = pursued["pursuer"]["words"].as_str().unwrap();
+    let shown = goal_command(&server, &space, "show", &[]).await;
+    assert_success(&shown);
+    assert!(String::from_utf8_lossy(&shown.stdout).contains(pursuer));
+    let released = goal_command(&server, &space, "release", &["--reason", "Wrong goal"]).await;
+    assert_success(&released);
+    let goal = get(&server, &path).await;
+    let words = goal["released"]["words"].as_str().unwrap();
+    assert!(words.ends_with("'Wrong goal'"), "{words}");
+    for output in [released, goal_command(&server, &space, "show", &[]).await] {
+        assert!(String::from_utf8_lossy(&output.stdout).contains(words));
+    }
+    let flags = ["--reason", "Wrong goal", "--json"];
+    let again = goal_command(&server, &space, "release", &flags).await;
+    assert_json_error(&again, 1, "goal.not_pursuer");
+}
+
+#[tokio::test]
 async fn open_goal_version_names_later_version() {
     let (server, space) = knowledge_context().await;
     assert_success(&set(&server, &space, &["--check", "Ready"]).await);

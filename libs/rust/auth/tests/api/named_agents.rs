@@ -3579,7 +3579,7 @@ async fn assert_sponsored_join_withdrawal(
     let entries = preview["preview"].as_array().context("removal preview")?;
     assert!(entries.contains(&json!({
         "kind":"agent","agent_id":agent,"agent_name":"Soon departing","tasks_canceled":0,
-        "planned_tasks_returned":0,"requests_withdrawn":2
+        "planned_tasks_returned":0,"requests_withdrawn":2,"goals_released":0
     })));
     auth_json(
         auth,
@@ -3671,7 +3671,7 @@ async fn assert_host_withdrawal_preview(
     assert!(items.contains(
         &json!({"kind":"withdrawn_requests","space_id":null,"space_name":null,"count":1})
     ));
-    assert!(items.contains(&json!({"kind":"private_tasks","tasks_canceled":0,"planned_tasks_returned":0,"requests_withdrawn":1,"spaces":1})));
+    assert!(items.contains(&json!({"kind":"private_tasks","tasks_canceled":0,"planned_tasks_returned":0,"requests_withdrawn":1,"goals_released":0,"spaces":1})));
     assert!(items.iter().all(|item| item["kind"] != "requests"));
     Ok(())
 }

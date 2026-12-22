@@ -3,6 +3,7 @@ use std::collections::HashSet;
 mod changes;
 mod departure;
 mod health;
+mod pursuit;
 mod tasks;
 
 use lorebay_core::{
@@ -165,6 +166,7 @@ fn assert_record(value: &Value) {
     assert_eq!(value["checks"][2]["decider"], value["owner"]);
     for field in [
         "pursuer",
+        "released",
         "next_update_due",
         "changes_waiting",
         "confirmation",

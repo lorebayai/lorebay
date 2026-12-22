@@ -467,6 +467,7 @@ fn render_space_role_cap_preview(preview: &SpaceRoleCapPreview) -> Vec<PreviewIt
                     json!(agent.planned_tasks_returned),
                 ),
                 ("requests_withdrawn".into(), json!(agent.requests_withdrawn)),
+                ("goals_released".into(), json!(agent.goals_released)),
             ]))
         }));
         items.extend(space.requests.iter().map(|group| PreviewItem::Record(BTreeMap::from([
@@ -564,20 +565,6 @@ impl crate::GoalError {
                 problem.preview = Some(preview.iter().cloned().map(PreviewItem::Line).collect());
                 problem
             }
-            Self::StateInvalid(_) => refusal(
-                "goal.state_invalid",
-                409,
-                "Goal state invalid",
-                1,
-                self.to_string(),
-            ),
-            Self::VersionChanged { .. } => refusal(
-                "goal.version_changed",
-                409,
-                "Goal version changed",
-                1,
-                self.to_string(),
-            ),
             Self::Validation { field, detail } => lorebay_http::validation_failed(vec![
                 InvalidField::builder()
                     .field(field.clone())
@@ -585,20 +572,22 @@ impl crate::GoalError {
                     .detail(detail.clone())
                     .build(),
             ]),
-            Self::UnitMismatch { .. } => refusal(
-                "goal.unit_mismatch",
-                409,
-                "Unit mismatch",
-                1,
-                self.to_string(),
-            ),
-            Self::DeciderNotAllowed(_) => refusal(
-                "goal.decider_not_allowed",
-                409,
-                "Decider not allowed",
-                1,
-                self.to_string(),
-            ),
+            _ => {
+                let (code, status, title) = self.conflict()?;
+                refusal(code, status, title, 1, self.to_string())
+            }
+        })
+    }
+
+    fn conflict(&self) -> Option<(&'static str, u16, &'static str)> {
+        Some(match self {
+            Self::DeciderNotAllowed(_) => ("goal.decider_not_allowed", 409, "Decider not allowed"),
+            Self::NotPursuer(_) => ("goal.not_pursuer", 409, "Not the pursuer"),
+            Self::Pursued(_) => ("goal.pursued", 409, "Goal pursued"),
+            Self::RoleNotAllowed(_) => ("access.role_not_allowed", 403, "Role not allowed"),
+            Self::StateInvalid(_) => ("goal.state_invalid", 409, "Goal state invalid"),
+            Self::UnitMismatch { .. } => ("goal.unit_mismatch", 409, "Unit mismatch"),
+            Self::VersionChanged { .. } => ("goal.version_changed", 409, "Goal version changed"),
             _ => return None,
         })
     }

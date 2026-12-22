@@ -1154,7 +1154,7 @@ fn assert_human_removal_preview(stderr: &str, with_agent: bool) {
     if with_agent {
         assert!(
             stderr.contains(
-                "Agent Removal human leaves: 1 tasks canceled, 0 planned tasks returned, 0 requests withdrawn."
+                "Agent Removal human leaves: 0 goals released, 1 tasks canceled, 0 planned tasks returned, 0 requests withdrawn."
             ),
             "{stderr}"
         );

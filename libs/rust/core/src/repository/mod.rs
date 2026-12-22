@@ -58,7 +58,7 @@ pub(crate) use knowledge_version::{KnowledgeVersionRepository, KnowledgeVersionR
 pub use member::SpaceMemberCounts;
 pub(crate) use member::{
     GroupedPersonRecord, GroupedRosterAfter, GroupedRosterQuery, MemberRemovalActor,
-    MemberRepository, reader_active_spaces,
+    MemberRepository, agent_active_spaces, reader_active_spaces,
 };
 pub(crate) use person::{PeopleAfter, PeopleQuery, PersonListRow, PersonRepository};
 pub(crate) use person_request::{
@@ -270,7 +270,9 @@ mod goal;
 pub(crate) use goal::{GoalPageQuery, GoalRepository, goal_rank};
 
 mod goal_check;
+mod goal_pursuit;
 pub(crate) use goal_check::GoalCheckRepository;
+pub(crate) use goal_pursuit::GoalPursuitRepository;
 
 mod goal_terms;
 pub(crate) use goal_terms::GoalTermsRepository;

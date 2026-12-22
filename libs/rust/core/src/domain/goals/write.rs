@@ -144,8 +144,7 @@ async fn insert_goal(
                 super::health::HealthFacts {
                     state: "active",
                     deadline: chrono::NaiveDate::parse_from_str(&input.due, "%Y-%m-%d").ok(),
-                    active_since: now.with_timezone(&Utc),
-                    pursued: false,
+                    unpursued_since: Some(now.with_timezone(&Utc)),
                 },
                 now.with_timezone(&Utc).date_naive(),
                 now.with_timezone(&Utc),

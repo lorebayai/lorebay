@@ -9,6 +9,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::health;
+use super::pursuit::latest_row;
 use crate::domain::space_state::open_job_space;
 use crate::domain::tenants::lock_live_job_tenant;
 use crate::entity::space_goal;
@@ -105,7 +106,8 @@ async fn refresh_health(
         .at_version(row.id, row.terms_version)
         .await?
         .context("Missing goal terms")?;
-    let derived = health::for_goal(&row, &terms, now);
+    let latest = latest_row(write, row.id).await?;
+    let derived = health::for_goal(&row, &terms, latest.as_ref(), now);
     let visible = row.health != derived.health() || row.health_rules != derived.rules_json();
     if !visible && row.health_due_at == derived.due_at.map(|at| at.fixed_offset()) {
         write.finish_without_record();

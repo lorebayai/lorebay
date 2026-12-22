@@ -27,6 +27,14 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/reopen",
     ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/pursue",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/release",
+    ),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
     (
@@ -732,6 +740,8 @@ fn namespace_payload(
         request.json(&json!({"add":{"wording":"Ask first","person":target.owner.username}}))
     } else if *method == Method::POST && template.ends_with("/goals/{goal}/drop") {
         request.json(&json!({"reason":"Not needed","confirm":true}))
+    } else if *method == Method::POST && template.ends_with("/goals/{goal}/release") {
+        request.json(&json!({"reason":"foreign release"}))
     } else if *method == Method::POST && template.ends_with("/goals") {
         request.json(&goal_body())
     } else if *method == Method::POST && template.ends_with("/pins") {

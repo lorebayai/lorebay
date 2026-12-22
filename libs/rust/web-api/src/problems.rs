@@ -790,6 +790,10 @@ fn render_member_removal_preview(preview: lorebay_core::MemberRemovalPreview) ->
                     "requests_withdrawn".into(),
                     serde_json::json!(agent.requests_withdrawn),
                 ),
+                (
+                    "goals_released".into(),
+                    serde_json::json!(agent.goals_released),
+                ),
             ]
             .into(),
         )

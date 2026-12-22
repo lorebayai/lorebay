@@ -5,15 +5,15 @@ use anyhow::{Context, Result};
 use lorebay_core::{
     AgentDeparture, AgentIdentity, AskQuestion, CallTarget, Caller, CancelTaskInput, CreatedTask,
     LibraryState, NewKnowledgeEntry, NewSpace, PersonDetails, PersonRequestContent,
-    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, SpaceChanges, SpaceRole,
-    TargetKind, TaskCancelCode, TaskCancelReason, TaskEnding, TaskFinishInput, TaskResultDraft,
-    TaskResultInput, TaskState, TenantKind, WriteOperation, add_person, add_space_member,
-    ask_question, authorize_repeat, cancel_task, change_person, change_space,
+    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, PursuitTarget, SpaceChanges,
+    SpaceRole, TargetKind, TaskCancelCode, TaskCancelReason, TaskEnding, TaskFinishInput,
+    TaskResultDraft, TaskResultInput, TaskState, TenantKind, WriteOperation, add_person,
+    add_space_member, ask_question, authorize_repeat, cancel_task, change_person, change_space,
     change_space_member_role, claim_task, create_knowledge_entry, create_space_as_owner,
-    create_task, decide_agent_join, finish_task, list_space_members, plan_task,
+    create_task, decide_agent_join, finish_task, list_space_members, plan_task, pursue_goal,
     read_agent_admissions, read_person_request, read_person_request_after_withdrawal,
     read_person_request_by_id, read_person_request_in_namespace, read_space, remove_agent,
-    remove_space_member, submit_person_request, withdraw_person_request,
+    remove_space_member, set_goal, submit_person_request, withdraw_person_request,
 };
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, LockType, Order, Query};
 use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};
@@ -24,6 +24,7 @@ use tokio::time::timeout;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::goals::input;
 use crate::helpers::{
     Fixture, Gates, Pause, Records, RefuseRead, SPACE, TIMEOUT, admit_agent, next_pid, org_member,
     page, target, title, wait_for_events,
@@ -90,6 +91,7 @@ async fn removal_work(fixture: &Fixture) -> Result<RemovalWork> {
     .await?;
     fixture.join_agent(&fixture.agent, &other.slug).await;
     let other_work = new_work(fixture, &fixture.agent, &other.slug, "Other space work").await?;
+    pursued_goal(fixture).await?;
     let before = [
         serde_json::to_value(fixture.read(&working).await.task)?,
         serde_json::to_value(fixture.read(&unrelated).await.task)?,
@@ -110,6 +112,22 @@ async fn removal_work(fixture: &Fixture) -> Result<RemovalWork> {
         .other_work(other_work)
         .before(before)
         .build())
+}
+
+async fn pursued_goal(fixture: &Fixture) -> Result<()> {
+    let at = PursuitTarget {
+        path_space: Some(SPACE),
+        goal_id: "G-1",
+    };
+    fixture
+        .state
+        .run_write(async |write| set_goal(write, &fixture.person, SPACE, input()).await)
+        .await?;
+    fixture
+        .state
+        .run_write(async |write| pursue_goal(write, &fixture.agent, at).await)
+        .await?;
+    Ok(())
 }
 
 async fn removal_requests(fixture: &Fixture, waiting: &CreatedTask) -> Result<[String; 2]> {
@@ -307,7 +325,7 @@ async fn assert_control_isolation_and_repeat(fixture: &Fixture, work: &RemovalWo
     .await?;
     assert_eq!(
         serde_json::to_value(again.effects)?,
-        serde_json::json!({"spaces":0,"working_tasks":0,"planned_assignments":0,"requests":0,"canceled_task_keys":[],"returned_task_keys":[],"withdrawn_request_keys":[]})
+        serde_json::json!({"spaces":0,"working_tasks":0,"planned_assignments":0,"requests":0,"released_goals":0,"canceled_task_keys":[],"returned_task_keys":[],"withdrawn_request_keys":[],"released_goal_keys":[]})
     );
     Ok(())
 }
@@ -1679,7 +1697,7 @@ async fn mixed_departure_plan(
 }
 
 async fn assert_departure_read_policies(fixture: &Fixture, effects: &AgentDeparture) -> Result<()> {
-    for operation in ["get_task", "get_request"] {
+    for operation in ["get_task", "get_request", "get_goal"] {
         let state = fixture.state_with(Gates {
             caller_policy: Some(Arc::new(RefuseRead {
                 operation,
@@ -1703,6 +1721,11 @@ async fn assert_departure_read_policies(fixture: &Fixture, effects: &AgentDepart
         assert_eq!(
             projected.withdrawn_request_keys.is_empty(),
             operation == "get_request"
+        );
+        assert_eq!(projected.released_goals, effects.released_goals);
+        assert_eq!(
+            projected.released_goal_keys.is_empty(),
+            operation == "get_goal"
         );
     }
 

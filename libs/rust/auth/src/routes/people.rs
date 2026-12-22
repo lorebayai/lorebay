@@ -320,6 +320,7 @@ fn agent_preview(agent: lorebay_core::AgentRemovalPreview) -> PreviewItem {
                 json!(agent.planned_tasks_returned),
             ),
             ("requests_withdrawn", json!(agent.requests_withdrawn)),
+            ("goals_released", json!(agent.goals_released)),
         ],
     )
 }
@@ -331,6 +332,7 @@ fn private_work_preview(work: lorebay_core::PrivateAgentWorkPreview) -> PreviewI
             ("tasks_canceled", json!(work.tasks_canceled)),
             ("planned_tasks_returned", json!(work.planned_tasks_returned)),
             ("requests_withdrawn", json!(work.requests_withdrawn)),
+            ("goals_released", json!(work.goals_released)),
             ("spaces", json!(work.spaces)),
         ],
     )

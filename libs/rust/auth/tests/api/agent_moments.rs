@@ -5,10 +5,11 @@ use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
 use lorebay_auth::AuthState;
 use lorebay_core::{
-    Caller, FactsReader, NewKnowledgeEntry, NewSpace, PersonRequestContent, PersonRequestSource,
-    Position, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTarget, TaskTitle,
-    claim_task, create_space_as_owner, create_task, finish_task, get_space_join_prompt,
-    moment_facts, plan_task, read_events, submit_person_request,
+    Caller, FactsReader, NewGoal, NewGoalCheck, NewKnowledgeEntry, NewSpace, PersonRequestContent,
+    PersonRequestSource, Position, PursuitTarget, TaskEnding, TaskFinishInput, TaskResultDraft,
+    TaskResultInput, TaskTarget, TaskTitle, claim_task, create_space_as_owner, create_task,
+    finish_task, get_space_join_prompt, moment_facts, plan_task, pursue_goal, read_events,
+    set_goal, submit_person_request,
 };
 use lorebay_http::ApiTime;
 use lorebay_types::Secret;
@@ -239,6 +240,7 @@ async fn disconnect_agent_records_effects_and_names_when_sponsor_disconnects() -
         let (auth, person, _, _, agent) = joined_agent(&harness).await?;
         let owner = token_caller(&auth, token(&person)?, "org-a").await?;
         let (working, planned) = own_agent_work(&auth, &agent).await?;
+        pursued_goal(&auth, &owner, &agent).await?;
         let path = format!("/namespaces/org-a/agents/{}/disconnect", agent.agent()?);
         for _ in 0..2 {
             auth_json(
@@ -265,6 +267,7 @@ async fn disconnect_agent_records_effects_and_names_when_sponsor_disconnects() -
         assert_eq!(event.metadata["canceled_tasks"], json!([working]));
         assert_eq!(event.metadata["returned_tasks"], json!([planned]));
         assert_eq!(event.metadata["withdrawn_requests"], 1);
+        assert_eq!(event.metadata["released_goals"], json!(["G-1"]));
         let reader = FactsReader::Recipient {
             account_id: Uuid::parse_str(owner.account_id.as_deref().context("account")?)?,
             person_ids: event.recipients.clone(),
@@ -299,7 +302,12 @@ async fn disconnect_agent_omits_effect_keys_when_no_work_exists() -> Result<()> 
         })
         .await?;
         assert_eq!(events.len(), 1);
-        for key in ["canceled_tasks", "returned_tasks", "withdrawn_requests"] {
+        for key in [
+            "canceled_tasks",
+            "returned_tasks",
+            "withdrawn_requests",
+            "released_goals",
+        ] {
             assert!(!events[0].metadata.contains_key(key), "{key}");
         }
         Ok(())
@@ -311,8 +319,10 @@ async fn disconnect_agent_omits_effect_keys_when_no_work_exists() -> Result<()> 
 async fn disconnect_agent_omits_effect_keys_when_other_person_ends_active_work() -> Result<()> {
     with_database(async |db| {
         let harness = AuthHarness::new(db).await?;
-        let (auth, _, _, _, agent) = joined_agent(&harness).await?;
+        let (auth, person, _, _, agent) = joined_agent(&harness).await?;
         own_agent_work(&auth, &agent).await?;
+        let owner = token_caller(&auth, token(&person)?, "org-a").await?;
+        pursued_goal(&auth, &owner, &agent).await?;
         let (auth, _) = harness
             .apply_org(
                 Uuid::parse_str(&agent.tenant_id)?,
@@ -344,7 +354,12 @@ async fn disconnect_agent_omits_effect_keys_when_other_person_ends_active_work()
         );
         assert_eq!(event.recipients, [Uuid::parse_str(agent.person_id())?]);
         assert_ne!(event.recipients, [Uuid::parse_str(actor.person_id())?]);
-        for key in ["canceled_tasks", "returned_tasks", "withdrawn_requests"] {
+        for key in [
+            "canceled_tasks",
+            "returned_tasks",
+            "withdrawn_requests",
+            "released_goals",
+        ] {
             assert!(!event.metadata.contains_key(key), "{key}");
         }
         Ok(())
@@ -380,6 +395,36 @@ async fn joined_agent(harness: &AuthHarness) -> Result<(AuthState, Value, Value,
         .await?
         .context("joined agent")?;
     Ok((auth, person, tool, client, agent))
+}
+
+async fn pursued_goal(auth: &AuthState, owner: &Caller, agent: &Caller) -> Result<()> {
+    let goal = NewGoal {
+        title: "Launch plan".into(),
+        outcome: "The team can use the release".into(),
+        constraints: None,
+        checks: vec![NewGoalCheck {
+            wording: Some("The release is usable".into()),
+            evidence_needed: None,
+            kind: None,
+            target: None,
+            decider: None,
+        }],
+        due: "2099-12-31".into(),
+        cadence: None,
+        budget: None,
+        gates: Vec::new(),
+    };
+    let target = PursuitTarget {
+        path_space: Some("team"),
+        goal_id: "G-1",
+    };
+    auth.library
+        .run_write(async |write| set_goal(write, owner, "team", goal).await)
+        .await?;
+    auth.library
+        .run_write(async |write| pursue_goal(write, agent, target).await)
+        .await?;
+    Ok(())
 }
 
 async fn own_agent_work(auth: &AuthState, agent: &Caller) -> Result<(String, String)> {

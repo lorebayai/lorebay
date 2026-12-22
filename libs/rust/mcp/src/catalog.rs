@@ -56,6 +56,8 @@ pub(crate) enum ToolName {
     NotMeRequest,
     ProposeKnowledge,
     ProposePersonalContext,
+    PursueGoal,
+    ReleaseGoal,
     ReturnTask,
     ReviewTask,
     RevisePersonRequest,
@@ -107,6 +109,8 @@ impl ToolName {
             Self::ListTasks => "list_tasks",
             Self::ProposeKnowledge => "propose_knowledge",
             Self::ProposePersonalContext => "propose_personal_context",
+            Self::PursueGoal => "pursue_goal",
+            Self::ReleaseGoal => "release_goal",
             Self::ReturnTask => "return_task",
             Self::ReviewTask => "review_task",
             Self::RevisePersonRequest => "revise_request",
@@ -149,7 +153,9 @@ pub(crate) fn tool_target(
     };
     let arg = |key: &str| tool_argument(arguments, key);
     match name {
-        ToolName::GetGoal => arg("goal_id").map(|id| OwnedCallTarget::Object(TargetKind::Goal, id)),
+        ToolName::GetGoal | ToolName::PursueGoal | ToolName::ReleaseGoal => {
+            arg("goal_id").map(|id| OwnedCallTarget::Object(TargetKind::Goal, id))
+        }
         ToolName::ListGoals => {
             Some(arg("space_id").map_or(OwnedCallTarget::None, OwnedCallTarget::Space))
         }
@@ -255,6 +261,8 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         knowledge::list_knowledge(),
         goals::get_goal(),
         goals::list_goals(),
+        goals::pursue_goal(),
+        goals::release_goal(),
         knowledge::get_knowledge(),
         knowledge::propose_knowledge(),
         knowledge::list_person_requests(),
@@ -293,7 +301,7 @@ fn list_spaces() -> (ToolName, Tool) {
 fn list_arrivals() -> (ToolName, Tool) {
     tool(
         ToolName::ListArrivals,
-        "List what arrived for this session since its last call: handoffs, answers, acceptances, cancellations, goal changes and drops, and waiting requests, oldest first. Pass the last arrival id received as seen to acknowledge up to that item; items after seen are replayed if a response was lost.",
+        "List what arrived for this session since its last call: handoffs, answers, acceptances, cancellations, goal changes, drops and releases, and waiting requests, oldest first. Pass the last arrival id received as seen to acknowledge up to that item; items after seen are replayed if a response was lost.",
         json!({"seen":{"type":"string", "format":"uuid", "description":"Last arrival id received by this session."}}),
         &[],
         true,

@@ -66,6 +66,42 @@ async fn goals_answer_the_same_through_web_api_and_mcp() {
 }
 
 #[tokio::test]
+async fn goal_pursuit_answers_the_same_through_web_api_and_mcp() {
+    let (server, person, agent) = setup().await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    let goal_id = goal["id"].as_str().unwrap();
+    let arguments = json!({"goal_id":goal_id, "idempotency_key":Uuid::now_v7()});
+    let pursued = call(&server, &agent, "pursue_goal", arguments.clone()).await;
+    assert_eq!(pursued["outcome"], "done", "{pursued}");
+    assert_eq!(pursued["pursuer"]["agent"]["name"], "Research agent");
+    let again = call(&server, &agent, "pursue_goal", arguments).await;
+    assert_eq!(again["pursuer"], pursued["pursuer"]);
+    let path = format!("{GOALS}/G-1");
+    let read = list_page(&server, &agent, &path, &[]).await;
+    assert_eq!(read["pursuer"], pursued["pursuer"]);
+    let mcp = call(&server, &agent, "get_goal", json!({"goal_id":goal_id})).await;
+    assert_eq!(read, mcp);
+    let key = Uuid::now_v7().to_string();
+    let release = format!("{path}/release");
+    for _ in 0..2 {
+        let body = json!({"reason":"Waiting on the partner"});
+        let response = send(&server, &agent, (Method::POST, &release, &key), body).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let released: Value = response.json().await.unwrap();
+        assert_eq!(released["pursuer"], Value::Null);
+    }
+    let read = list_page(&server, &person, &path, &[]).await;
+    assert_eq!(read["released"]["reason"], "Waiting on the partner");
+    let mcp = call(&server, &agent, "get_goal", json!({"goal_id":goal_id})).await;
+    assert_eq!(read["released"], mcp["released"]);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn keyed_set_goal_hides_a_private_space_from_an_outsider_agent() {
     let (server, person, agent) = setup().await;
     create_space(&server, &person, "Private goals").await;

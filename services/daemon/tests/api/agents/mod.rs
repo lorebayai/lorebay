@@ -1008,7 +1008,7 @@ async fn assert_reauthorized_agent(
     let replayed = replayed.json::<Value>().await.unwrap();
     assert_eq!(
         replayed["effects"],
-        json!({"spaces":0,"working_tasks":0,"planned_assignments":0,"requests":0,"canceled_task_keys":[],"returned_task_keys":[],"withdrawn_request_keys":[]})
+        json!({"spaces":0,"working_tasks":0,"planned_assignments":0,"requests":0,"released_goals":0,"canceled_task_keys":[],"returned_task_keys":[],"withdrawn_request_keys":[],"released_goal_keys":[]})
     );
     let read = request(
         server,
@@ -4824,7 +4824,7 @@ async fn assert_keyed_agent_writes(server: &Server, person: &Value) {
     assert_eq!(response["outcome"], "done");
     assert_eq!(
         response["effects"],
-        json!({"spaces":0,"working_tasks":0,"planned_assignments":0,"requests":0,"canceled_task_keys":[],"returned_task_keys":[],"withdrawn_request_keys":[]})
+        json!({"spaces":0,"working_tasks":0,"planned_assignments":0,"requests":0,"released_goals":0,"canceled_task_keys":[],"returned_task_keys":[],"withdrawn_request_keys":[],"released_goal_keys":[]})
     );
     assert_eq!(
         server

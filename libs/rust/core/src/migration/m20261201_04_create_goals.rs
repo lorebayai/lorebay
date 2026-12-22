@@ -15,6 +15,8 @@ impl MigrationTrait for Migration {
         manager.create_table(terms()).await?;
         manager.create_table(check()).await?;
         manager.create_table(term_check()).await?;
+        manager.create_table(pursuit()).await?;
+        create_pursuit_indexes(manager).await?;
         manager
             .create_index(index(
                 "space_goal_tenant_id_owner_person_id_idx",
@@ -305,6 +307,76 @@ fn term_check_constraints(table: &mut TableCreateStatement) {
             (SpaceGoalCheck::TenantId, SpaceGoalCheck::Id),
         ));
     term_check_checks(table);
+}
+
+fn pursuit() -> TableCreateStatement {
+    use SpaceGoalPursuit::*;
+    let mut table = TableBuilder::create()
+        .table(Table)
+        .col(uuid(Id).primary_key())
+        .col(uuid(TenantId))
+        .col(uuid(SpaceId))
+        .col(uuid(GoalId))
+        .col(uuid(AgentId))
+        .col(uuid(SponsorPersonId))
+        .col(timestamp_with_time_zone(StartedAt))
+        .col(timestamp_with_time_zone_null(EndedAt))
+        .col(text_null(EndReason))
+        .col(timestamp_with_time_zone(CreatedAt))
+        .col(timestamp_with_time_zone(UpdatedAt))
+        .to_owned();
+    pursuit_constraints(&mut table);
+    table
+}
+
+fn pursuit_constraints(table: &mut TableCreateStatement) {
+    use SpaceGoalPursuit::*;
+    table
+        .foreign_key(&mut composite_fk(
+            "space_goal_pursuit_tenant_id_space_id_goal_id_fkey",
+            SpaceGoalPursuit::Table,
+            (TenantId, SpaceId, GoalId),
+            SpaceGoal::Table,
+            (SpaceGoal::TenantId, SpaceGoal::SpaceId, SpaceGoal::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_goal_pursuit_tenant_id_sponsor_person_id_fkey",
+            SpaceGoalPursuit::Table,
+            (TenantId, SponsorPersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .check((
+            "space_goal_pursuit_ended_at_end_reason_check",
+            Expr::col(EndedAt)
+                .is_null()
+                .eq(Expr::col(EndReason).is_null()),
+        ))
+        .check((
+            "space_goal_pursuit_end_reason_check",
+            length(EndReason).between(1, 2_000),
+        ));
+}
+
+async fn create_pursuit_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    use SpaceGoalPursuit::*;
+    let mut current = index("space_goal_pursuit_goal_id_key", Table, [GoalId]);
+    current.unique().cond_where(Expr::col(EndedAt).is_null());
+    manager.create_index(current).await?;
+    manager
+        .create_index(index(
+            "space_goal_pursuit_goal_id_started_at_idx",
+            Table,
+            [GoalId, StartedAt],
+        ))
+        .await?;
+    manager
+        .create_index(index(
+            "space_goal_pursuit_space_id_agent_id_idx",
+            Table,
+            [SpaceId, AgentId],
+        ))
+        .await
 }
 
 fn goal_checks(table: &mut TableCreateStatement) {

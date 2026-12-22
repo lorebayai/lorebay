@@ -39,6 +39,8 @@ pub(super) async fn call(
     let result = match name {
         ToolName::GetGoal => goals::read(state, caller, &arguments).await,
         ToolName::ListGoals => goals::list(state, caller, &arguments).await,
+        ToolName::PursueGoal => goals::pursue(state, caller, &arguments).await,
+        ToolName::ReleaseGoal => goals::release(state, caller, &arguments).await,
         ToolName::ListSpaces => spaces(state, caller, &arguments).await,
         ToolName::GetSpace => space(state, caller, &arguments).await,
         ToolName::ListMembers => members(state, caller, &arguments).await,

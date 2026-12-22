@@ -49,6 +49,16 @@ pub const GOAL_HEALTH_CHANGED: EventKind = EventKind {
     name: "goal.health_changed",
     version: 1,
 };
+/// Records goal.pursuit_started.
+pub const GOAL_PURSUIT_STARTED: EventKind = EventKind {
+    name: "goal.pursuit_started",
+    version: 1,
+};
+/// Records goal.pursuit_released.
+pub const GOAL_PURSUIT_RELEASED: EventKind = EventKind {
+    name: "goal.pursuit_released",
+    version: 1,
+};
 /// A person set a finite goal.
 pub const GOAL_SET: EventKind = EventKind {
     name: "goal.set",
@@ -411,6 +421,8 @@ const CORE_KINDS: &[EventKind] = &[
     GOAL_DROPPED,
     GOAL_REOPENED,
     GOAL_HEALTH_CHANGED,
+    GOAL_PURSUIT_STARTED,
+    GOAL_PURSUIT_RELEASED,
     GOAL_SET,
     GOAL_OWNER_CHANGED,
     KNOWLEDGE_DISMISSED,
@@ -516,6 +528,8 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ChangeGoalGates => "ChangeGoalGates",
         WriteOperation::ChangeGoalHealth => "ChangeGoalHealth",
         WriteOperation::DropGoal => "DropGoal",
+        WriteOperation::PursueGoal => "PursueGoal",
+        WriteOperation::ReleaseGoal => "ReleaseGoal",
         WriteOperation::ReopenGoal => "ReopenGoal",
         WriteOperation::SetGoal => "SetGoal",
         WriteOperation::MovePin => "MovePin",
@@ -634,6 +648,8 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::AddPin => Some(PIN_ADDED),
         WriteOperation::ChangeGoal | WriteOperation::ChangeGoalGates => Some(GOAL_TERMS_CHANGED),
         WriteOperation::DropGoal => Some(GOAL_DROPPED),
+        WriteOperation::PursueGoal => Some(GOAL_PURSUIT_STARTED),
+        WriteOperation::ReleaseGoal => Some(GOAL_PURSUIT_RELEASED),
         WriteOperation::ReopenGoal => Some(GOAL_REOPENED),
         WriteOperation::ChangeGoalHealth => Some(GOAL_HEALTH_CHANGED),
         WriteOperation::SetGoal => Some(GOAL_SET),
@@ -809,6 +825,8 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ChangeGoalGates
         | WriteOperation::ChangeGoalHealth
         | WriteOperation::DropGoal
+        | WriteOperation::PursueGoal
+        | WriteOperation::ReleaseGoal
         | WriteOperation::ReopenGoal
         | WriteOperation::SetGoal
         | WriteOperation::MovePin

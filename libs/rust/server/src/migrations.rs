@@ -90,6 +90,7 @@ pub const OSS_TABLES: &[&str] = &[
     "space_goal_terms",
     "space_goal_check",
     "space_goal_term_check",
+    "space_goal_pursuit",
     "space_knowledge",
     "space_knowledge_proposal",
     "space_knowledge_version",

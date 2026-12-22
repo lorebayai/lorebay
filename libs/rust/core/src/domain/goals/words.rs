@@ -90,7 +90,7 @@ pub(super) fn enum_value<T: DeserializeOwned>(value: &str) -> Result<T, GoalErro
 pub(super) fn health(
     row: &goal::Model,
     deadline: Option<&str>,
-    today: chrono::NaiveDate,
+    (today, pursued): (chrono::NaiveDate, bool),
 ) -> Result<GoalHealth, GoalError> {
     let rules: Vec<super::health::HealthRule> = row
         .health_rules
@@ -109,7 +109,13 @@ pub(super) fn health(
         )
     } else {
         rules.first().map_or_else(
-            || "New · no agent yet".into(),
+            || {
+                if pursued {
+                    "New".into()
+                } else {
+                    "New · no agent yet".into()
+                }
+            },
             |rule| rule.reason(deadline, today, &key),
         )
     };

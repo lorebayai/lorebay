@@ -1962,7 +1962,8 @@ async fn remove_space_member_previews_effects_and_requires_confirmation() {
         assert_eq!(agent["tasks_canceled"], canceled);
         assert_eq!(agent["planned_tasks_returned"], planned);
         assert_eq!(agent["requests_withdrawn"], requests);
-        assert_eq!(agent.as_object().unwrap().len(), 6);
+        assert_eq!(agent["goals_released"], 0);
+        assert_eq!(agent.as_object().unwrap().len(), 7);
     }
     assert_eq!(preview[4]["kind"], "requests");
     assert_eq!(preview[4]["count"], 1);

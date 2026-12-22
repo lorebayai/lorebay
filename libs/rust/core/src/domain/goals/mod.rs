@@ -13,6 +13,8 @@ pub use change::{change_goal, change_goal_gates};
 pub(crate) use departure::{goal_successor, pass_ineligible_goals};
 pub use finish::{drop_goal, reopen_goal};
 pub use health_job::{CHANGE_GOAL_HEALTH_LEASE, ChangeGoalHealthJob, change_goal_health};
+pub(super) use pursuit::end_departed_pursuits;
+pub use pursuit::{PursuitTarget, pursue_goal, release_goal};
 pub use read::{get_goal, get_goal_by_id, list_goals, list_namespace_goals};
 pub(super) use words::goal_dropped_reason;
 pub use write::set_goal;
@@ -23,6 +25,7 @@ mod finish;
 mod health;
 mod health_job;
 mod input;
+mod pursuit;
 mod read;
 mod words;
 mod write;
@@ -316,6 +319,18 @@ pub struct GoalPursuer {
     pub goal_mode: Option<GoalMode>,
 }
 
+/// The end of the last pursuit of an active goal.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalReleased {
+    /// The human-readable statement accompanying this record.
+    pub words: String,
+    /// Why the agent stopped, on one line.
+    pub reason: String,
+    /// When the described action occurred, in RFC 3339 UTC.
+    pub at: ApiTime,
+}
+
 /// An agent with its vendor.
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -531,7 +546,10 @@ pub struct Goal {
     /// The agent holding the pursuit, or null while nobody pursues the goal.
     #[schema(required = true)]
     pub pursuer: Option<GoalPursuer>,
-    /// The next update deadline, or null while nobody pursues the goal.
+    /// Why the last agent stopped, while the goal is active and nobody pursues it, or null.
+    #[schema(required = true)]
+    pub released: Option<GoalReleased>,
+    /// The next update deadline, or null while none is set.
     #[schema(required = true)]
     pub next_update_due: Option<ApiTime>,
     /// Reported spending against the goal's budget.
@@ -953,6 +971,12 @@ pub enum GoalError {
     Internal(#[from] anyhow::Error),
     #[error("Record not found.")]
     NotFound,
+    #[error("{0}")]
+    NotPursuer(String),
+    #[error("{0}")]
+    Pursued(String),
+    #[error("{0}")]
+    RoleNotAllowed(String),
     #[error("{0}")]
     StateInvalid(String),
     #[error(transparent)]

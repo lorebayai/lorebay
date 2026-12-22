@@ -6,13 +6,13 @@ use futures_util::future::BoxFuture;
 use lorebay_core::{
     AgentIdentity, AgentListFactsRequest, AgentStorage, Caller, ChangeConsumer, Entitlements,
     Event, EventLog, EventWake, GoalChanges, GoalDrop, LibraryState, LinkAddress, NewAgentFileLink,
-    NewKnowledgeEntry, NewSpace, NewTask, PersonStorage, SPACE_DELETED, Space, SpaceAccessError,
-    SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError, StorageTotals, TaskAccessError,
-    TaskError, TaskTarget, archive_space, change_goal, change_space, claim_task,
+    NewKnowledgeEntry, NewSpace, NewTask, PersonStorage, PursuitTarget, SPACE_DELETED, Space,
+    SpaceAccessError, SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError, StorageTotals,
+    TaskAccessError, TaskError, TaskTarget, archive_space, change_goal, change_space, claim_task,
     create_knowledge_entry, create_space_as_owner, create_task, decide_agent_join, delete_space,
     drop_goal, get_personal_context, link_agent_file, list_namespace_tasks, load_agent_list_facts,
-    read_agent_admissions, read_space, read_space_link, read_task, remove_agent, restore_space,
-    set_goal, space_storage_in,
+    pursue_goal, read_agent_admissions, read_space, read_space_link, read_task, remove_agent,
+    restore_space, set_goal, space_storage_in,
 };
 use lorebay_core::{
     FILE_BYTES_FREED, applied_position, change_index_consumer, file_purge_functions, log_jobs,
@@ -363,6 +363,14 @@ async fn seed_goal_task_and_arrivals(f: &Fixture) {
         .run_write(async |write| create_task(write, &f.agent, SPACE, goal_task).await)
         .await
         .unwrap();
+    let at = PursuitTarget {
+        path_space: Some(SPACE),
+        goal_id: "G-1",
+    };
+    f.state
+        .run_write(async |write| pursue_goal(write, &f.agent, at).await)
+        .await
+        .unwrap();
     let changes = GoalChanges {
         version: 1,
         title: Some("Updated launch".into()),
@@ -549,6 +557,12 @@ async fn assert_retained_short_link(f: &Fixture, space: &Space) {
         ("space", "id", Expr::val(uid(&space.id)), false),
         ("space_task", "space_id", Expr::val(uid(&space.id)), false),
         ("space_goal", "space_id", Expr::val(uid(&space.id)), false),
+        (
+            "space_goal_pursuit",
+            "space_id",
+            Expr::val(uid(&space.id)),
+            false,
+        ),
         (
             "agent_arrival",
             "space_id",

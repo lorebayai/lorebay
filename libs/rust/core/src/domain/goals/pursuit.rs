@@ -1,0 +1,581 @@
+use std::collections::{BTreeMap, HashMap};
+use std::slice;
+
+use chrono::{DateTime, Utc};
+use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
+use serde_json::json;
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::change::{goal_key, require_state};
+use super::health;
+use super::input::invalid;
+use super::read::render;
+use super::words::api_time;
+use super::{GoalAgent, GoalError, GoalPursuer, GoalReleased, GoalWrite};
+use crate::domain::agent_members::AgentMembershipError;
+use crate::domain::agent_names::{agent_name, agent_names};
+use crate::domain::id::primary_key;
+use crate::domain::notification_reads::format_month_day;
+use crate::domain::people::people_names;
+use crate::domain::request_arrivals::NewArrival;
+use crate::domain::space_access::{
+    AuthorizedSpace, READ_ROLES, WRITE_ROLES, check_space_membership,
+};
+use crate::domain::stored::{require_stored_id, stored_time};
+use crate::domain::task_input::{TASK_REASON_MAX_CHARACTERS, validate_one_line};
+use crate::entity::{space_goal, space_goal_pursuit};
+use crate::operation::object_refs;
+use crate::repository::{GoalPursuitRepository, GoalRepository, GoalTermsRepository};
+use crate::{
+    CallTarget, Caller, GOAL_PURSUIT_RELEASED, LibraryState, PersonRef, SpaceAccessError,
+    SpaceEntry, TargetKind, TextSanitizer, Write, WriteOperation, open_space,
+};
+
+/// Names a goal by its ID, or by its key in a space.
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PursuitTarget<'a> {
+    pub path_space: Option<&'a str>,
+    /// The goal's ID, or its key when `path_space` names its space.
+    pub goal_id: &'a str,
+}
+
+impl<'a> From<PursuitTarget<'a>> for CallTarget<'a> {
+    fn from(target: PursuitTarget<'a>) -> Self {
+        target.path_space.map_or(
+            CallTarget::Object(TargetKind::Goal, target.goal_id),
+            CallTarget::Space,
+        )
+    }
+}
+
+/// A goal's latest pursuit with the names its words need.
+pub(super) struct Pursuit {
+    row: space_goal_pursuit::Model,
+    agent: String,
+    vendor: String,
+    sponsor: String,
+}
+
+impl Pursuit {
+    /// The agent's name with its vendor, such as `Quill (Codex)`.
+    fn label(&self) -> String {
+        if self.vendor.is_empty() {
+            self.agent.clone()
+        } else {
+            format!("{} ({})", self.agent, self.vendor)
+        }
+    }
+
+    pub(super) fn pursuer(&self, goal: &space_goal::Model) -> Option<GoalPursuer> {
+        self.row.ended_at.is_none().then(|| GoalPursuer {
+            agent: GoalAgent {
+                id: self.row.agent_id,
+                name: self.agent.clone(),
+                vendor: self.vendor.clone(),
+            },
+            sponsor: PersonRef {
+                id: self.row.sponsor_person_id,
+                name: self.sponsor.clone(),
+            },
+            since: api_time(self.row.started_at),
+            words: format!(
+                "{} for {} · working on {} since {}",
+                self.label(),
+                self.sponsor,
+                goal_key(goal),
+                format_month_day(self.row.started_at)
+            ),
+            goal_mode: None,
+        })
+    }
+
+    /// Why the agent stopped, when that happened since the goal last became active.
+    pub(super) fn released(&self, goal: &space_goal::Model) -> Option<GoalReleased> {
+        let (at, reason) = self.row.ended_at.zip(self.row.end_reason.as_ref())?;
+        (goal.state == "active" && at >= goal.active_since).then(|| GoalReleased {
+            words: format!(
+                "{} stopped working on {}: '{reason}'",
+                self.agent,
+                goal_key(goal)
+            ),
+            reason: reason.clone(),
+            at: api_time(at),
+        })
+    }
+}
+
+/// The pursuer of each goal an agent works on now.
+pub(super) async fn current_pursuers(
+    at: (&DatabaseTransaction, &LibraryState),
+    tenant: &str,
+    goals: &[space_goal::Model],
+) -> Result<HashMap<Uuid, GoalPursuer>, GoalError> {
+    let ids: Vec<_> = goals.iter().map(|goal| goal.id).collect();
+    let pursuits = latest_pursuits(at, tenant, &ids).await?;
+    Ok(goals
+        .iter()
+        .filter_map(|goal| Some((goal.id, pursuits.get(&goal.id)?.pursuer(goal)?)))
+        .collect())
+}
+
+/// The latest pursuit of each goal that has one.
+async fn latest_pursuits(
+    (tx, state): (&DatabaseTransaction, &LibraryState),
+    tenant: &str,
+    goals: &[Uuid],
+) -> Result<HashMap<Uuid, Pursuit>, GoalError> {
+    let rows = GoalPursuitRepository::builder()
+        .connection(tx)
+        .build()
+        .latest_for(goals)
+        .await?;
+    if rows.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let spaces: Vec<_> = rows.iter().map(|row| row.space_id).collect();
+    let agents = agent_names(tx, &spaces).await?;
+    let ids: Vec<_> = rows.iter().map(|row| row.agent_id).collect();
+    let marks = state
+        .agent_vendor_marks(tx, require_stored_id(tenant)?, &ids, state.read_time())
+        .await?;
+    let sponsors: Vec<_> = rows
+        .iter()
+        .map(|row| row.sponsor_person_id.to_string())
+        .collect();
+    let sponsors = people_names(tx, tenant, &sponsors).await?;
+    rows.into_iter()
+        .map(|row| {
+            let pursuit = Pursuit {
+                agent: agent_name(&agents, row.agent_id)?,
+                vendor: marks
+                    .get(&row.agent_id)
+                    .map(|mark| mark.vendor_name.clone())
+                    .unwrap_or_default(),
+                sponsor: sponsors
+                    .get(&row.sponsor_person_id.to_string())
+                    .cloned()
+                    .ok_or_else(|| anyhow::anyhow!("Missing pursuit sponsor"))?,
+                row,
+            };
+            Ok((pursuit.row.goal_id, pursuit))
+        })
+        .collect()
+}
+
+pub(super) async fn latest_pursuit(
+    (tx, state): (&DatabaseTransaction, &LibraryState),
+    tenant: &str,
+    goal: Uuid,
+) -> Result<Option<Pursuit>, GoalError> {
+    Ok(latest_pursuits((tx, state), tenant, &[goal])
+        .await?
+        .remove(&goal))
+}
+
+/// Records the calling agent as the one agent working on an active goal.
+pub async fn pursue_goal(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: PursuitTarget<'_>,
+) -> Result<GoalWrite, GoalError> {
+    let (space, row) = enter(write, caller, target, WriteOperation::PursueGoal).await?;
+    require_state(write, &row).await?;
+    let agent = require_stored_id(caller.agent()?)?;
+    let latest = latest_row(write, row.id).await?;
+    if let Some(current) = latest.as_ref().filter(|latest| latest.ended_at.is_none()) {
+        if current.agent_id != agent {
+            return Err(already_pursued(write, caller, &row).await?);
+        }
+        write.finish_without_record();
+        return render(
+            (write.transaction(), write.state(), caller),
+            row,
+            &space,
+            None,
+        )
+        .await;
+    }
+    let now = health::now(write)?;
+    let started = insert_pursuit(write, caller, &row, (agent, now)).await?;
+    let updated = update_goal(write, &row, &started, now).await?;
+    let mut metadata = BTreeMap::from([("agent_id".into(), json!(agent))]);
+    if let Some(previous) = latest.filter(|latest| latest.agent_id != agent) {
+        metadata.insert("took_over_from".into(), json!(previous.agent_id));
+    }
+    write.record_metadata(
+        WriteOperation::PursueGoal,
+        &caller.tenant_id,
+        vec![object_refs("goal", row.id, Some(row.space_id))],
+        metadata,
+    );
+    render(
+        (write.transaction(), write.state(), caller),
+        updated,
+        &space,
+        None,
+    )
+    .await
+}
+
+/// Ends a goal's pursuit, for its pursuing agent, the goal's owner or the agent's sponsor.
+pub async fn release_goal(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: PursuitTarget<'_>,
+    reason: &str,
+) -> Result<GoalWrite, GoalError> {
+    let (space, row) = enter(write, caller, target, WriteOperation::ReleaseGoal).await?;
+    let current = require_release(write, caller, &row).await?;
+    let mut reason = reason.to_owned();
+    TextSanitizer::new().clean(&mut reason, "reason");
+    validate_one_line(&reason, TASK_REASON_MAX_CHARACTERS)
+        .map_err(|_| invalid("reason", "Give a one-line reason."))?;
+    let now = health::now(write)?;
+    let groups = BTreeMap::from([(reason.as_str(), vec![&current])]);
+    end_pursuits(write, &caller.tenant_id, &groups, now).await?;
+    let ended = space_goal_pursuit::Model {
+        ended_at: Some(now.fixed_offset()),
+        ..current.clone()
+    };
+    let updated = update_goal(write, &row, &ended, now).await?;
+    if !caller.is_agent() {
+        queue_pursuer_notice(write, caller, "pursuit_released", (&current, None), now)?;
+    }
+    render(
+        (write.transaction(), write.state(), caller),
+        updated,
+        &space,
+        None,
+    )
+    .await
+}
+
+/// Locks an agent's membership and the goal, then refuses callers who can't write here.
+async fn enter(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: PursuitTarget<'_>,
+    operation: WriteOperation,
+) -> Result<(AuthorizedSpace, space_goal::Model), GoalError> {
+    write
+        .begin_operation(caller, operation, target.into())
+        .await??;
+    let space = match target.path_space {
+        Some(space) => space.to_owned(),
+        None => GoalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .by_id(target.goal_id)
+            .await?
+            .ok_or(GoalError::NotFound)?
+            .space_id
+            .to_string(),
+    };
+    let mut authorized =
+        check_space_membership(write.access(), caller, &space, READ_ROLES, true).await?;
+    let row = GoalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .lock_in_space(authorized.space.id, target.goal_id)
+        .await?
+        .ok_or(GoalError::NotFound)?;
+    if operation == WriteOperation::PursueGoal && !caller.is_agent() {
+        return Err(GoalError::RoleNotAllowed(format!(
+            "Only agents pursue goals. Ask your agent to work on {}.",
+            goal_key(&row)
+        )));
+    }
+    if !WRITE_ROLES.contains(&authorized.role) {
+        return Err(SpaceAccessError::PermissionRequired.into());
+    }
+    authorized.space = open_space(
+        write,
+        authorized.space.id,
+        SpaceEntry::Target(authorized.role),
+    )
+    .await?;
+    Ok((authorized, row))
+}
+
+pub(super) async fn latest_row(
+    write: &Write<'_>,
+    goal: Uuid,
+) -> Result<Option<space_goal_pursuit::Model>, DbErr> {
+    Ok(GoalPursuitRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .latest_for(&[goal])
+        .await?
+        .pop())
+}
+
+async fn already_pursued(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_goal::Model,
+) -> Result<GoalError, GoalError> {
+    let at = (write.transaction(), write.state());
+    let pursuit = latest_pursuit(at, &caller.tenant_id, row.id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("Missing goal pursuit"))?;
+    Ok(GoalError::Pursued(format!(
+        "{} has been working on {} for {} since {}. Ask {}.",
+        pursuit.label(),
+        goal_key(row),
+        pursuit.sponsor,
+        format_month_day(pursuit.row.started_at),
+        pursuit.sponsor,
+    )))
+}
+
+/// The current pursuit, if the caller may end it.
+async fn require_release(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_goal::Model,
+) -> Result<space_goal_pursuit::Model, GoalError> {
+    let key = goal_key(row);
+    let at = (write.transaction(), write.state());
+    let pursuit = latest_pursuit(at, &caller.tenant_id, row.id)
+        .await?
+        .filter(|pursuit| pursuit.row.ended_at.is_none())
+        .ok_or_else(|| GoalError::NotPursuer(format!("No agent is working on {key}.")))?;
+    if caller.is_agent() {
+        if caller.agent_id() == Some(pursuit.row.agent_id) {
+            return Ok(pursuit.row);
+        }
+        return Err(GoalError::NotPursuer(format!(
+            "{} is working on {key}; no other agent can release it.",
+            pursuit.agent
+        )));
+    }
+    let person = require_stored_id(caller.person_id())?;
+    if person == row.owner_person_id || person == pursuit.row.sponsor_person_id {
+        return Ok(pursuit.row);
+    }
+    let owner = row.owner_person_id.to_string();
+    let owner = people_names(
+        write.transaction(),
+        &caller.tenant_id,
+        slice::from_ref(&owner),
+    )
+    .await?
+    .remove(&owner)
+    .ok_or_else(|| anyhow::anyhow!("Missing goal owner"))?;
+    let people = if row.owner_person_id == pursuit.row.sponsor_person_id {
+        owner
+    } else {
+        format!("{} or {owner}", pursuit.sponsor)
+    };
+    Err(GoalError::RoleNotAllowed(format!(
+        "Only {people} can take {} off {key}.",
+        pursuit.agent
+    )))
+}
+
+async fn insert_pursuit(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_goal::Model,
+    (agent, now): (Uuid, DateTime<Utc>),
+) -> Result<space_goal_pursuit::Model, GoalError> {
+    let at = now.fixed_offset();
+    Ok(GoalPursuitRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .insert(space_goal_pursuit::ActiveModel {
+            id: Set(primary_key()),
+            tenant_id: Set(row.tenant_id),
+            space_id: Set(row.space_id),
+            goal_id: Set(row.id),
+            agent_id: Set(agent),
+            sponsor_person_id: Set(require_stored_id(caller.person_id())?),
+            started_at: Set(at),
+            ended_at: Set(None),
+            end_reason: Set(None),
+            created_at: Set(at),
+            updated_at: Set(at),
+        })
+        .await?)
+}
+
+/// Writes the goal's health and revision after its pursuit changed.
+async fn update_goal(
+    write: &mut Write<'_>,
+    row: &space_goal::Model,
+    latest: &space_goal_pursuit::Model,
+    now: DateTime<Utc>,
+) -> Result<space_goal::Model, GoalError> {
+    let terms = GoalTermsRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .at_version(row.id, row.terms_version)
+        .await?
+        .ok_or(GoalError::NotFound)?;
+    let derived = health::for_goal(row, &terms, Some(latest), now);
+    let mut active = row.clone().into_active_model();
+    active.revision = Set(row.revision + 1);
+    active.updated_at = Set(now.fixed_offset());
+    health::apply(write, row, &mut active, derived)?;
+    Ok(GoalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(active)
+        .await?)
+}
+
+/// Queues what the pursuing agent reads at its next call.
+pub(super) fn queue_pursuer_notice(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    kind: &'static str,
+    (pursuit, version): (&space_goal_pursuit::Model, Option<i64>),
+    at: DateTime<Utc>,
+) -> Result<(), GoalError> {
+    let arrival = NewArrival::pursuit_notice(
+        kind,
+        (pursuit.space_id, pursuit.agent_id),
+        (pursuit.id, version),
+        require_stored_id(caller.person_id())?,
+        at.fixed_offset(),
+    );
+    write.queue_arrival(require_stored_id(&caller.tenant_id)?, arrival);
+    Ok(())
+}
+
+/// Ends pursuits, each group with its reason, and records one release per goal.
+pub(super) async fn end_pursuits(
+    write: &mut Write<'_>,
+    tenant: &str,
+    groups: &BTreeMap<&str, Vec<&space_goal_pursuit::Model>>,
+    now: DateTime<Utc>,
+) -> Result<(), DbErr> {
+    let ids = groups
+        .iter()
+        .map(|(&reason, rows)| (reason, rows.iter().map(|row| row.id).collect()))
+        .collect();
+    GoalPursuitRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .end(&ids, now.fixed_offset())
+        .await?;
+    let operation = release_operation(write);
+    for row in groups.values().flatten() {
+        write.record_kind_metadata(
+            operation,
+            GOAL_PURSUIT_RELEASED,
+            tenant,
+            (
+                vec![object_refs("goal", row.goal_id, Some(row.space_id))],
+                [("agent_id".into(), json!(row.agent_id))].into(),
+            ),
+        );
+    }
+    Ok(())
+}
+
+// A Host's job ends memberships under no operation of its own.
+fn release_operation(write: &Write<'_>) -> WriteOperation {
+    write
+        .current_operation()
+        .unwrap_or(WriteOperation::RemoveMember)
+}
+
+/// Ends the pursuits of agents that lost access and refreshes their goals, which the caller locked.
+pub(in crate::domain) async fn end_departed_pursuits(
+    write: &mut Write<'_>,
+    tenant: &str,
+    pursuits: &[space_goal_pursuit::Model],
+    (reason, space_reasons): (&str, &BTreeMap<Uuid, String>),
+) -> Result<(), AgentMembershipError> {
+    if pursuits.is_empty() {
+        return Ok(());
+    }
+    let mut groups = BTreeMap::<&str, Vec<_>>::new();
+    for pursuit in pursuits {
+        let reason = space_reasons
+            .get(&pursuit.space_id)
+            .map_or(reason, String::as_str);
+        groups.entry(reason).or_default().push(pursuit);
+    }
+    let now = stored_time(write.now_millis()?)?.to_utc();
+    end_pursuits(write, tenant, &groups, now).await?;
+    let ended: HashMap<_, _> = pursuits
+        .iter()
+        .map(|row| {
+            let ended = space_goal_pursuit::Model {
+                ended_at: Some(now.fixed_offset()),
+                ..row.clone()
+            };
+            (row.goal_id, ended)
+        })
+        .collect();
+    refresh_released_goals(write, &ended, now).await?;
+    Ok(())
+}
+
+// Goals that derive the same health share one update, however many agents left.
+async fn refresh_released_goals(
+    write: &mut Write<'_>,
+    ended: &HashMap<Uuid, space_goal_pursuit::Model>,
+    now: DateTime<Utc>,
+) -> Result<(), DbErr> {
+    let ids: Vec<_> = ended.keys().copied().collect();
+    let goals = GoalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_ids(&ids)
+        .await?;
+    let pairs: Vec<_> = goals
+        .iter()
+        .map(|goal| (goal.id, goal.terms_version))
+        .collect();
+    let terms: HashMap<_, _> = GoalTermsRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .current_for(&pairs)
+        .await?
+        .into_iter()
+        .map(|terms| (terms.goal_id, terms))
+        .collect();
+    let operation = release_operation(write);
+    let mut updates: HashMap<health::Derived, Vec<Uuid>> = HashMap::new();
+    for goal in &goals {
+        let terms = terms
+            .get(&goal.id)
+            .ok_or_else(|| DbErr::RecordNotFound("Missing current goal terms".into()))?;
+        let derived = health::for_goal(goal, terms, ended.get(&goal.id), now);
+        if goal.health != derived.health() {
+            health::record_change(write, operation, goal, &derived);
+        }
+        updates.entry(derived).or_default().push(goal.id);
+    }
+    for (derived, ids) in updates {
+        let mut changes = space_goal::ActiveModel {
+            updated_at: Set(now.fixed_offset()),
+            ..Default::default()
+        };
+        derived.set(&mut changes);
+        GoalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .update_revisions(&ids, changes)
+            .await?;
+    }
+    Ok(())
+}
+
+/// The agent's name and pursued goal, for a drop's preview.
+pub(super) async fn pursuer_name(
+    write: &Write<'_>,
+    caller: &Caller,
+    goal: Uuid,
+) -> Result<Option<(String, space_goal_pursuit::Model)>, GoalError> {
+    let at = (write.transaction(), write.state());
+    Ok(latest_pursuit(at, &caller.tenant_id, goal)
+        .await?
+        .filter(|pursuit| pursuit.row.ended_at.is_none())
+        .map(|pursuit| (pursuit.agent, pursuit.row)))
+}

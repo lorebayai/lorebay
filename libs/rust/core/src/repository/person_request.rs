@@ -104,6 +104,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .column(space_task::Column::Id)
             .from(space_task::Entity)
             .and_where(space_task::Column::GoalId.eq(goal_id))
+            .and_where(space_task::Column::State.is_in(["planned", "working", "waiting"]))
             .to_owned();
         let query = Entity::find()
             .filter(Column::Kind.eq("question"))

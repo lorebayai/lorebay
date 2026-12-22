@@ -1,9 +1,11 @@
 use lorebay_core::{
-    Caller, GoalQuery, LibraryState, get_goal_by_id, list_goals, list_namespace_goals,
+    CallTarget, Caller, Goal, GoalError, GoalQuery, LibraryState, PursuitTarget, TargetKind, Write,
+    WriteOperation, get_goal_by_id, list_goals, list_namespace_goals, pursue_goal, release_goal,
 };
+use lorebay_http::WriteResult;
 use serde_json::Value;
 
-use super::{Arguments, ToolError, value};
+use super::{Arguments, ToolError, Written, recorded, value, write_once};
 
 pub(super) async fn list(
     state: &LibraryState,
@@ -31,4 +33,55 @@ pub(super) async fn read(
     args: &Arguments,
 ) -> Result<Value, ToolError> {
     value(get_goal_by_id(state, caller, &args.id("goal_id")?, args.optional_i64("v")).await?)
+}
+
+pub(super) async fn pursue(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let operation = WriteOperation::PursueGoal;
+    write_goal(state, caller, (args, operation), async |write, target| {
+        pursue_goal(write, caller, target).await
+    })
+    .await
+}
+
+pub(super) async fn release(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let reason = args.string("reason")?;
+    let operation = WriteOperation::ReleaseGoal;
+    write_goal(state, caller, (args, operation), async |write, target| {
+        release_goal(write, caller, target, &reason).await
+    })
+    .await
+}
+
+async fn write_goal(
+    state: &LibraryState,
+    caller: &Caller,
+    (args, operation): (&Arguments, WriteOperation),
+    write: impl AsyncFnOnce(&mut Write<'_>, PursuitTarget<'_>) -> Result<Goal, GoalError>,
+) -> Result<Value, ToolError> {
+    let goal_id = args.id("goal_id")?;
+    let target = CallTarget::Object(TargetKind::Goal, &goal_id);
+    let call = args.write_call(caller, operation, target);
+    let written = write_once(state, call, async |context| {
+        let target = PursuitTarget {
+            path_space: None,
+            goal_id: &goal_id,
+        };
+        let goal = write(context, target).await?;
+        let outcome = recorded(goal.id);
+        Ok::<_, ToolError>((goal, outcome))
+    })
+    .await?;
+    let goal = match written {
+        Written::First(goal) => goal,
+        Written::Repeated(_) => get_goal_by_id(state, caller, &goal_id, None).await?.goal,
+    };
+    value(WriteResult::done(goal))
 }

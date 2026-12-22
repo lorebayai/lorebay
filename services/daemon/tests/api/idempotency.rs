@@ -82,7 +82,7 @@ pub(crate) async fn replay(
     if (path.ends_with("/disconnect") || (method == Method::DELETE && path.contains("/agents/")))
         && expected["outcome"] == "done"
     {
-        expected["effects"] = json!({"spaces":0,"working_tasks":0,"planned_assignments":0,"requests":0,"canceled_task_keys":[],"returned_task_keys":[],"withdrawn_request_keys":[]});
+        expected["effects"] = json!({"spaces":0,"working_tasks":0,"planned_assignments":0,"requests":0,"released_goals":0,"canceled_task_keys":[],"returned_task_keys":[],"withdrawn_request_keys":[],"released_goal_keys":[]});
     }
     assert_eq!(repeated, expected, "{path}");
     if let Some(changed) = changed {
