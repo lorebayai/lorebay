@@ -61,7 +61,7 @@ pub async fn read_task_results(
             CallTarget::Space(space),
             async |handle| {
                 let task = task_in_space(handle, caller, space, key).await?;
-                result_page(handle, caller, &task, options).await
+                result_page(handle, (state, caller), &task, options).await
             },
         )
         .await
@@ -236,7 +236,7 @@ pub(super) async fn delete_results_for_task(
 
 pub(super) async fn result_page(
     handle: OperationHandle<'_>,
-    caller: &Caller,
+    (state, caller): (&LibraryState, &Caller),
     task: &space_task::Model,
     options: PageOptions,
 ) -> Result<Page<TaskResultVersion>, TaskError> {
@@ -268,7 +268,7 @@ pub(super) async fn result_page(
         .last()
         .filter(|_| has_more)
         .map(|row| encode_keyset(&binding, SortKey::Integer(row.version), row.id));
-    let items = build_result_versions(handle, &caller.tenant_id, task, rows).await?;
+    let items = build_result_versions(handle, (state, caller), task, rows).await?;
     Ok(Page { items, next_cursor })
 }
 
@@ -453,10 +453,11 @@ fn confidence_columns(confidence: &Option<ResultConfidence>) -> (Option<String>,
 
 pub(super) async fn build_result_versions(
     handle: OperationHandle<'_>,
-    tenant: &str,
+    (state, caller): (&LibraryState, &Caller),
     task: &space_task::Model,
     rows: Vec<space_task_result::Model>,
 ) -> Result<Vec<TaskResultVersion>, TaskError> {
+    let tenant = &caller.tenant_id;
     let mut ids: Vec<_> = rows
         .iter()
         .flat_map(|row| [Some(row.person_id), task.planner_person_id])
@@ -470,7 +471,7 @@ pub(super) async fn build_result_versions(
     let mut hydrated =
         hydrate_task_results(handle.transaction(), tenant, task, &rows, Some(&agents)).await?;
     let (mut verdicts, open_result, last_accepted) =
-        load_result_reviews(handle.transaction(), tenant, task, &rows).await?;
+        load_result_reviews(handle.transaction(), (state, caller), task, &rows).await?;
     let context = ResultVersionContext {
         names: &names,
         agents: &agents,
@@ -544,7 +545,7 @@ type ResultReviewExtras = (
 
 async fn load_result_reviews(
     transaction: &DatabaseTransaction,
-    tenant: &str,
+    (state, caller): (&LibraryState, &Caller),
     task: &space_task::Model,
     rows: &[space_task_result::Model],
 ) -> Result<ResultReviewExtras, TaskError> {
@@ -556,8 +557,13 @@ async fn load_result_reviews(
         .build()
         .for_results(&result_ids)
         .await?;
-    let verdicts =
-        build_verdicts_by_result(transaction, tenant, &result_versions, verdict_rows).await?;
+    let verdicts = build_verdicts_by_result(
+        (state, Some(caller)),
+        (transaction, &caller.tenant_id),
+        &result_versions,
+        verdict_rows,
+    )
+    .await?;
     let has_unreviewed = rows.iter().any(|row| row.review_state == "unreviewed");
     let open_result = if task.state == "done" && has_unreviewed {
         PersonRequestRepository::builder()

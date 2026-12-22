@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use super::id::{encode_task_id, primary_key};
 use super::key::{KeyKind, format_key};
+use super::live::readable_live_tasks;
 use super::people::people_names;
 use super::request_arrivals::NewArrival;
 use super::request_decide::{decided_channel_and_device, event_parts, format_channel};
@@ -315,7 +316,7 @@ pub async fn read_task_verdict(
                     .map_or(0, |row| row.sequence);
                 build_verdict_outcome(
                     handle.transaction(),
-                    &caller.tenant_id,
+                    (state, caller),
                     (&task, &result_row),
                     (verdict_row, current_revision),
                 )
@@ -444,7 +445,7 @@ async fn apply_verdict(
         write.finish_without_record();
         return build_verdict_outcome(
             write.transaction(),
-            &caller.tenant_id,
+            (write.state(), caller),
             (task, &result_row),
             (standing.clone(), current_revision),
         )
@@ -765,7 +766,7 @@ async fn persist_verdict(
     updated_result.review_changed_at = Some(now_db);
     build_verdict_outcome(
         write.transaction(),
-        &caller.tenant_id,
+        (write.state(), caller),
         (task, &updated_result),
         (inserted, sequence),
     )
@@ -874,12 +875,17 @@ fn record_verdict_event(
 
 async fn build_verdict_outcome(
     transaction: &DatabaseTransaction,
-    tenant: &str,
+    (state, caller): (&LibraryState, &Caller),
     (task, result_row): (&space_task::Model, &space_task_result::Model),
     (verdict_row, review_revision): (space_task_verdict::Model, i64),
 ) -> Result<TaskVerdictOutcome, TaskError> {
-    let mut built =
-        build_task_verdicts(transaction, tenant, result_row.version, vec![verdict_row]).await?;
+    let mut built = build_task_verdicts(
+        (state, Some(caller)),
+        (transaction, &caller.tenant_id),
+        result_row.version,
+        vec![verdict_row],
+    )
+    .await?;
     let verdict = built
         .pop()
         .ok_or_else(|| anyhow::anyhow!("Missing built verdict"))?;
@@ -897,9 +903,37 @@ async fn build_verdict_outcome(
         .build())
 }
 
-pub(super) async fn build_task_verdicts(
+pub(super) async fn readable_duplicates(
+    state: &LibraryState,
     transaction: &DatabaseTransaction,
-    tenant: &str,
+    caller: Option<&Caller>,
+    verdicts: &[space_task_verdict::Model],
+) -> anyhow::Result<HashMap<Uuid, ParentTask>> {
+    let mut task_ids: Vec<_> = verdicts
+        .iter()
+        .filter_map(|row| row.decline_of_task_id)
+        .collect();
+    task_ids.sort_unstable();
+    task_ids.dedup();
+    if task_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = TaskRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(&task_ids)
+        .await?;
+    let allowed = readable_live_tasks(state, transaction, caller, &rows).await?;
+    Ok(rows
+        .into_iter()
+        .filter(|task| allowed.contains(&task.id))
+        .map(|task| (task.id, ParentTask::from(&task)))
+        .collect())
+}
+
+pub(super) async fn build_task_verdicts(
+    (state, caller): (&LibraryState, Option<&Caller>),
+    (transaction, tenant): (&DatabaseTransaction, &str),
     version: i64,
     rows: Vec<space_task_verdict::Model>,
 ) -> Result<Vec<TaskVerdict>, TaskError> {
@@ -910,7 +944,13 @@ pub(super) async fn build_task_verdicts(
     for row in &rows {
         result_versions.insert(row.task_result_id, version);
     }
-    let mut grouped = build_verdicts_by_result(transaction, tenant, &result_versions, rows).await?;
+    let mut grouped = build_verdicts_by_result(
+        (state, caller),
+        (transaction, tenant),
+        &result_versions,
+        rows,
+    )
+    .await?;
     let mut all = Vec::new();
     for (_, list) in grouped.drain() {
         all.extend(list);
@@ -920,8 +960,8 @@ pub(super) async fn build_task_verdicts(
 }
 
 pub(super) async fn build_verdicts_by_result(
-    transaction: &DatabaseTransaction,
-    tenant: &str,
+    (state, caller): (&LibraryState, Option<&Caller>),
+    (transaction, tenant): (&DatabaseTransaction, &str),
     result_versions: &HashMap<Uuid, i64>,
     rows: Vec<space_task_verdict::Model>,
 ) -> Result<HashMap<Uuid, Vec<TaskVerdict>>, TaskError> {
@@ -932,20 +972,7 @@ pub(super) async fn build_verdicts_by_result(
     person_ids.sort_unstable();
     person_ids.dedup();
     let names = people_names(transaction, tenant, &person_ids).await?;
-    let mut task_ids: Vec<_> = rows
-        .iter()
-        .filter_map(|row| row.decline_of_task_id)
-        .collect();
-    task_ids.sort_unstable();
-    task_ids.dedup();
-    let tasks: HashMap<Uuid, ParentTask> = TaskRepository::builder()
-        .connection(transaction)
-        .build()
-        .by_ids(&task_ids)
-        .await?
-        .into_iter()
-        .map(|task| (task.id, ParentTask::from(&task)))
-        .collect();
+    let tasks = readable_duplicates(state, transaction, caller, &rows).await?;
     let mut by_result: HashMap<Uuid, Vec<TaskVerdict>> = HashMap::new();
     for row in rows {
         let version = *result_versions

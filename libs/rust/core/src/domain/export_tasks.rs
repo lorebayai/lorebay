@@ -85,7 +85,7 @@ async fn project_tasks(
     let tx = handle.transaction();
     let now = state.now_millis()?;
     let agents = agent_names(tx, &[space]).await?;
-    let mut results = TaskResults::load(tx, (tenant, space), &rows, &agents).await?;
+    let mut results = TaskResults::load(tx, state, (tenant, space), &rows, &agents).await?;
     let people = load_people(tx, tenant, &rows, &results).await?;
     let mut names = people.clone();
     names.extend(
@@ -220,6 +220,7 @@ async fn open_review_requests(
 impl TaskResults {
     async fn load(
         tx: &DatabaseTransaction,
+        state: &LibraryState,
         (tenant, space): (Uuid, Uuid),
         tasks: &[task::Model],
         agents: &HashMap<Uuid, String>,
@@ -261,7 +262,8 @@ impl TaskResults {
             .map(|row| (row.task_result_id, row.clone()))
             .collect();
         let verdicts =
-            build_verdicts_by_result(tx, &tenant, &result_versions, verdict_rows).await?;
+            build_verdicts_by_result((state, None), (tx, &tenant), &result_versions, verdict_rows)
+                .await?;
         let mut grouped = HashMap::<_, Vec<_>>::new();
         for row in rows {
             grouped.entry(row.task_id).or_default().push(row);
