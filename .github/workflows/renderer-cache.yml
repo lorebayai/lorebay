@@ -28,3 +28,11 @@ jobs:
           build-args: PROFILE=dev
           cache-from: type=gha,scope=renderer
           cache-to: type=gha,scope=renderer,mode=max
+      - name: Cache Renderer Runtime
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: libs/rust/renderer/Dockerfile
+          target: runtime-base
+          no-cache-filters: runtime-base
+          cache-to: type=gha,scope=renderer-runtime,mode=max

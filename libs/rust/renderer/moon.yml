@@ -17,7 +17,7 @@ tasks:
   image:
     toolchains: ["system"]
     # The first container from a new image unpacks its layers; the warm-up keeps that wait out of the timed scenarios.
-    script: "docker buildx build --load --cache-from type=gha,scope=renderer --build-arg PROFILE=dev --tag lorebay-renderer:test --file Dockerfile ../../.. && docker buildx build --load --tag lorebay-renderer-probe:test tests/probe && docker run --rm --network none --entrypoint /bin/true lorebay-renderer:test"
+    script: "docker buildx build --load --cache-from type=gha,scope=renderer --cache-from type=gha,scope=renderer-runtime --build-arg PROFILE=dev --tag lorebay-renderer:test --file Dockerfile ../../.. && docker buildx build --load --tag lorebay-renderer-probe:test tests/probe && docker run --rm --network none --entrypoint /bin/true lorebay-renderer:test"
     inputs:
       - "@group(rust)"
       - project: "^"
@@ -32,17 +32,5 @@ tasks:
     deps: ["~:image"]
     env:
       LOREBAY_TEST_DATABASE: sqlite
-    options:
-      cache: false
-  integration-postgres:
-    command: "cargo test --test api --locked"
-    deps: ["~:image"]
-    env:
-      LOREBAY_TEST_DATABASE: postgres
-    inputs:
-      - "@group(rust)"
-      - "@group(rust-tests)"
-      - project: "^"
-        filter: ["src/**/*", "Cargo.toml"]
     options:
       cache: false

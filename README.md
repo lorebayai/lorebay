@@ -48,25 +48,25 @@ To change Lorebay, set up the tools as
 Every pull request must pass these jobs, then pass them again in the merge queue:
 
 - `format` runs `:format` and `typecheck` runs `:typecheck`.
-- `unit` runs one Cargo command for all Rust unit tests when Moon finds an affected Rust test task. The CLI has integration coverage and no unit tests.
+- `unit` builds and archives the affected Rust integration executables and
+  helpers for one day, and runs the seven crates' Rust unit suites.
 - `build` runs web `:build` tasks and the action lockfile check.
-- `lint` passes when `lint-crates` and `lint-root` pass. On Rust changes,
+- `lint` requires `lint-crates`, `lint-root`, and the affected entity checks. On Rust changes,
   `lint-crates` runs Clippy across the workspace with all targets and the
   server's entity-generation feature. It also runs affected project linters,
-  including typed ESLint, and checks crate layers, request cards and entities.
+  including typed ESLint, and checks crate layers and request cards.
   `lint-root` checks formatting, Markdown links, ESLint outside projects with
   their own lint config, and the lockfile ban on npm key-management SDKs.
-- `integration` runs the SQLite scenario suites in three shards. The `daemon` shard runs `services/daemon` and `apps/cli`, `server` runs `libs/rust/renderer` and `libs/rust/server`, and `rest` runs the remaining crates.
-  `integration-postgres` runs `server` and `rest` on Postgres 18 on both events and adds `daemon` in the merge queue.
-  The `daemon` and `rest` shards use `root:integration-batch` or `root:integration-postgres-batch` to group affected projects into as few Cargo runs as their features allow.
-  The `server` shard runs its affected projects' own tasks. Each job requires all its scheduled shards to pass.
+- `integration` runs the affected SQLite libraries, daemon and CLI from the
+  archive. The renderer runs once with its separately prepared Docker images.
+  `integration-postgres` runs the affected database-backed libraries on both
+  events and adds the daemon in the merge queue. Each shard uses one Postgres 18 service.
 - `deny`: `moon run services/daemon:deny apps/cli:deny` with `CI` empty; checks
   dependency advisories, bans, licenses and sources for both executables, and
   runs `bash ci/check-ring-ban.sh` to reject `ring` anywhere in the workspace
   dependency graph across all targets and dependency kinds.
 
-Run a job's checks locally with the command its step runs, such as `moon run root:integration-batch -- rest`
-or `cargo test --workspace --exclude lorebay-cli --lib --bins --locked --features lorebay-server/entity-generation`.
+Run a Rust suite locally with `moon run root:integration-batch -- rest` or `moon run lorebay-server:integration-postgres`.
 
 ## Repository layout
 

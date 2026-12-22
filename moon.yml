@@ -11,10 +11,13 @@ fileGroups:
     - "ci/generate-entities.sh"
     - "libs/rust/server/scripts/entity-generation.sh"
     - "libs/rust/*/src/migration/**/*"
-    - "libs/rust/server/src/**/*"
-    - "libs/rust/database/src/**/*"
-    - "**/Cargo.toml"
-    - "Cargo.lock"
+    - "libs/rust/server/src/bin/prepare-entity-database.rs"
+    - "libs/rust/server/src/migrations.rs"
+    - "libs/rust/database/src/migrate.rs"
+    - "libs/rust/server/Cargo.toml"
+    - "libs/rust/database/Cargo.toml"
+    - "rust-toolchain.toml"
+    - "rustfmt.toml"
 
 tasks:
   lint:

@@ -50,8 +50,8 @@ RUN cargo build --locked --profile "$PROFILE" --package lorebay-renderer --featu
     && if [ "$PROFILE" = dev ]; then out=debug; else out="$PROFILE"; fi \
     && cp "target/${out}/lorebay-renderer" /lorebay-renderer
 
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
-# The digest pins the suite; each build takes its current security fixes, since these converters parse hostile files.
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS runtime-base
+# The converters parse hostile files; the runtime cache refresh takes the suite's current security fixes.
 RUN apt-get -o Acquire::Retries=3 update \
     && apt-get -o Acquire::Retries=3 install --yes --no-install-recommends \
         ca-certificates chromium-headless-shell ffmpeg fontconfig fonts-crosextra-caladea \
@@ -65,6 +65,7 @@ RUN mkdir --mode=1777 /scratch \
     && rm -rf /tmp /var/tmp \
     && ln -s /scratch /tmp \
     && ln -s /scratch /var/tmp
+FROM runtime-base
 COPY --from=build /lorebay-renderer /usr/local/bin/lorebay-renderer
 COPY --from=build /pdfium/lib/libpdfium.so /usr/local/lib/libpdfium.so
 USER 65532:65532

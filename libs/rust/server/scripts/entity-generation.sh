@@ -36,15 +36,15 @@ start_entity_postgres() {
 
 generate_entities() {
   local cli="$1" output="$2" destination="$3" tables="$4"
-  mkdir "$output"
+  mkdir "$output" || return
   "$cli" generate entity --compact-format --with-prelude none \
-    --tables "$tables" --output-dir "$output"
-  rustfmt --edition 2024 "$output/mod.rs"
+    --tables "$tables" --output-dir "$output" || return
+  rustfmt --edition 2024 "$output/mod.rs" || return
   if [[ "$generation_mode" == "--check" ]]; then
     diff -ru "$destination" "$output"
   else
-    mkdir -p "$destination"
-    find "$destination" -maxdepth 1 -name '*.rs' -type f -delete
+    mkdir -p "$destination" || return
+    find "$destination" -maxdepth 1 -name '*.rs' -type f -delete || return
     cp "$output/"*.rs "$destination/"
   fi
 }
@@ -63,8 +63,10 @@ cleanup_entity_generation() {
 }
 
 entity_generation() (
-  local preparer="$1" destination="$2" tables="$3" generation_mode="$4"
+  local preparer="$1" generation_mode="$2"
+  shift 2
   local postgres_container="" prepared="" schema_dir cli
+  local crate tables status=0
   schema_dir="$(mktemp -d "${TMPDIR:-/tmp}/entity-generation.XXXXXX")"
   trap 'cleanup_entity_generation $?' EXIT
   trap 'exit 130' INT
@@ -77,7 +79,12 @@ entity_generation() (
   flock 8
   "$preparer" "$DATABASE_URL" --require-empty
   prepared="$preparer"
-  tables="$("$prepared" "$DATABASE_URL" --tables "$tables")"
-  [[ -n "$tables" ]] || return 0
-  generate_entities "$cli" "$schema_dir/entities" "$destination" "$tables"
+  for crate in "$@"; do
+    tables="$(paste -sd, "libs/rust/$crate/entity-tables.txt")"
+    tables="$("$prepared" "$DATABASE_URL" --tables "$tables")"
+    if [[ -n "$tables" ]]; then
+      generate_entities "$cli" "$schema_dir/$crate" "libs/rust/$crate/src/entity" "$tables" || status=1
+    fi
+  done
+  return "$status"
 )

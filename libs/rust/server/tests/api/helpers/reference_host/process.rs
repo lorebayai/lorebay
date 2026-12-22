@@ -221,6 +221,16 @@ fn child_command(executable: &Path, config: &Path) -> Command {
 }
 
 fn ensure_example_built() -> Result<PathBuf> {
+    if let Some(executable) = env::var_os("LOREBAY_TEST_REFERENCE_HOST") {
+        let path = PathBuf::from(executable);
+        ensure!(
+            path.is_file(),
+            "reference host missing at {}",
+            path.display()
+        );
+        return Ok(path);
+    }
+
     static BUILD: OnceLock<Result<PathBuf, String>> = OnceLock::new();
     BUILD
         .get_or_init(|| {

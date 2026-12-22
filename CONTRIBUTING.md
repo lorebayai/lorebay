@@ -80,7 +80,9 @@ moon ci
 `services/daemon:integration` and `services/daemon:integration-postgres`.
 It regenerates the entities of every crate with an `entity-tables.txt` on
 Postgres, through `root:entities-check-<crate>`, and compares them with the
-committed files. The checks in one Moon run share the database preparer build.
+committed files. The pull request workflow builds the database preparer and
+checks affected entities in parallel with Clippy, using one Postgres migration. A change to the locked SeaORM,
+SeaORM Migration, or SeaQuery version checks every entity inventory.
 Both backends use these entity files. Run
 `moon run root:generate-entities-<crate>`, such as
 `moon run root:generate-entities-core`, or

@@ -14,6 +14,27 @@ if [[ $# -eq 1 && "$1" == "--build-only" ]]; then
   exit
 fi
 
+generation_dependencies() {
+  awk '/^name = "sea-(orm|orm-migration|query)"$/ { print; getline; print }'
+}
+
+if [[ "${1:-}" == "--plan" && $# -eq 1 ]]; then
+  base_dependencies="$(git show "${ENTITY_BASE:?Expected the workflow base revision}:Cargo.lock" | generation_dependencies)"
+  if [[ "$base_dependencies" == "$(generation_dependencies < Cargo.lock)" ]]; then
+    tasks="$(moon query tasks 'project=root' --affected </dev/null)"
+  else
+    tasks="$(moon query tasks 'project=root' </dev/null)"
+  fi
+  jq -r '"crates=" + ([.tasks.root // {} | keys[] | select(startswith("entities-check-")) | sub("^entities-check-"; "")] | join(" "))' <<<"$tasks"
+  exit
+fi
+
+if [[ "${1:-}" == "--check-selected" && $# -eq 1 ]]; then
+  read -r -a selected <<<"${ENTITY_CRATES:?Expected the planned entity crates}"
+  entity_generation "$repo_root/target/debug/prepare-entity-database" --check "${selected[@]}"
+  exit
+fi
+
 build_preparer=true
 if [[ "${1:-}" == "--skip-build" ]]; then
   build_preparer=false
@@ -31,9 +52,8 @@ if [[ ! "$crate" =~ ^[a-z][a-z0-9-]*$ ||
   printf 'Expected a crate with an entity-tables.txt inventory.\n' >&2
   exit 1
 fi
-tables="$(paste -sd, "libs/rust/$crate/entity-tables.txt")"
+
 if [[ "$build_preparer" == true ]]; then
   build_database_preparer
 fi
-entity_generation "$repo_root/target/debug/prepare-entity-database" \
-  "libs/rust/$crate/src/entity" "$tables" "$generation_mode"
+entity_generation "$repo_root/target/debug/prepare-entity-database" "$generation_mode" "$crate"
