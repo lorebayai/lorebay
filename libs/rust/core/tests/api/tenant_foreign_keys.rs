@@ -5,8 +5,8 @@ use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_core::{
     ActorChannel, Caller, CreatedTask, DecisionInput, DeclineReason, DeclineTaskInput,
     DisplayNameChange, FileAt, KnowledgeChanges, KnowledgeTarget, KnowledgeWriteOutcome,
-    LinkAddress, LinkText, NewAgentFileLink, NewKnowledgeEntry, NewSpace, OpenNoteInput,
-    OpenNoteKind, PersonDetails, PersonRequestContent, PersonRequestRejection,
+    LinkAddress, LinkText, NewAgentFileLink, NewGoal, NewGoalCheck, NewKnowledgeEntry, NewSpace,
+    OpenNoteInput, OpenNoteKind, PersonDetails, PersonRequestContent, PersonRequestRejection,
     PersonRequestRevision, PersonRequestSource, RequestAnswer, SpaceRole, StorePart, TaskChanges,
     TaskDeclineReason, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskState,
     TaskTarget, TenantKind, VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput,
@@ -15,7 +15,7 @@ use lorebay_core::{
     create_space_as_owner, decide_agent_join, decline_task, decode_task_id, delete_task,
     finish_task, link_agent_file, plan_task, put_agent_file_part, read_agent_admissions,
     read_person_request_by_proposal_id, read_space, read_task, reject_person_request,
-    revise_person_request, submit_person_request, verify_task,
+    revise_person_request, set_goal, submit_person_request, verify_task,
 };
 use sea_orm::sea_query::{Expr, ExprTrait, Query, SimpleExpr};
 use sea_orm::{ConnectionTrait, DbErr, DeriveIden, SqlErr, StatementBuilder};
@@ -117,6 +117,7 @@ enum SpaceTask {
     CheckpointCount,
     CreatedAt,
     EndedAt,
+    GoalId,
     Holder,
     Id,
     LastActivityAt,
@@ -476,6 +477,9 @@ struct TaskFileRefs {
     file_a: Uuid,
     file_b: Uuid,
     file_cascade: Uuid,
+    goal_a: Uuid,
+    goal_a2: Uuid,
+    goal_b: Uuid,
     item_a: Uuid,
     item_b: Uuid,
     link_a: Uuid,
@@ -547,6 +551,9 @@ async fn seed_task_and_file_refs(fixture: &Fixture) -> TaskFileRefs {
     let file_cascade = seed_cascade_task(fixture).await;
     let cascade_cp = fixture.task("Cascade CP A").await;
     append(&fixture.state, &fixture.agent, &cascade_cp, "Cascade CP").await;
+    let goal_a = seed_goal(fixture, &fixture.person, SPACE).await;
+    let goal_a2 = seed_goal(fixture, &fixture.person, "second").await;
+    let goal_b = seed_goal(fixture, &other, SPACE).await;
     TaskFileRefs {
         agent_a: fixture.agent.agent.as_ref().unwrap().id.parse().unwrap(),
         cp_a,
@@ -554,6 +561,9 @@ async fn seed_task_and_file_refs(fixture: &Fixture) -> TaskFileRefs {
         file_a: file_a.parse().unwrap(),
         file_b: file_b.parse().unwrap(),
         file_cascade,
+        goal_a,
+        goal_a2,
+        goal_b,
         item_a,
         item_b,
         link_a: link_a.unwrap(),
@@ -566,6 +576,31 @@ async fn seed_task_and_file_refs(fixture: &Fixture) -> TaskFileRefs {
         tenant_a: fixture.person.tenant_id.parse().unwrap(),
         tenant_b: other.tenant_id.parse().unwrap(),
     }
+}
+
+async fn seed_goal(fixture: &Fixture, caller: &Caller, space: &str) -> Uuid {
+    let input = NewGoal {
+        title: "FK goal".into(),
+        outcome: "FK check".into(),
+        constraints: None,
+        checks: vec![NewGoalCheck {
+            wording: Some("Check".into()),
+            evidence_needed: None,
+            kind: None,
+            target: None,
+            decider: None,
+        }],
+        due: "2099-12-31".into(),
+        cadence: None,
+        budget: None,
+        gates: Vec::new(),
+    };
+    fixture
+        .state
+        .run_write(async |write| set_goal(write, caller, space, input).await)
+        .await
+        .unwrap()
+        .id
 }
 
 async fn seed_cascade_task(fixture: &Fixture) -> Uuid {
@@ -808,6 +843,18 @@ async fn verify_task_updates(fixture: &Fixture, refs: &TaskFileRefs) {
             SimpleExpr::Value(refs.person_b.into()),
             1_i64,
         ),
+        (
+            "space_task cross-tenant goal_id update",
+            SpaceTask::GoalId,
+            SimpleExpr::Value(refs.goal_b.into()),
+            1_i64,
+        ),
+        (
+            "space_task same-tenant cross-space goal_id update",
+            SpaceTask::GoalId,
+            SimpleExpr::Value(refs.goal_a2.into()),
+            1_i64,
+        ),
     ] {
         exec_fk_error(
             fixture,
@@ -1038,63 +1085,76 @@ type TaskInsertCase = (
     (
         Option<Uuid>,
         Option<Uuid>,
+        Option<Uuid>,
         Option<SimpleExpr>,
         Option<SimpleExpr>,
     ),
     i64,
 );
 
-fn task_insert_cases(refs: &TaskFileRefs) -> [TaskInsertCase; 8] {
+fn task_insert_cases(refs: &TaskFileRefs) -> [TaskInsertCase; 10] {
     let task_b = task_id_expr(refs.space_b, 1);
     let task_a2 = task_id_expr(refs.space_a2, 1);
     [
         (
             "space_task cross-tenant space_id insert",
             (refs.tenant_a, refs.space_b, refs.person_a),
-            (None, None, None, None),
+            (None, None, None, None, None),
             101,
         ),
         (
             "space_task cross-tenant person_id insert",
             (refs.tenant_a, refs.space_a, refs.person_b),
-            (None, None, None, None),
+            (None, None, None, None, None),
             102,
         ),
         (
             "space_task cross-tenant planner_person_id insert",
             (refs.tenant_a, refs.space_a, refs.person_a),
-            (Some(refs.person_b), None, None, None),
+            (None, Some(refs.person_b), None, None, None),
             103,
         ),
         (
             "space_task cross-tenant state_changed_by insert",
             (refs.tenant_a, refs.space_a, refs.person_a),
-            (None, Some(refs.person_b), None, None),
+            (None, None, Some(refs.person_b), None, None),
             104,
         ),
         (
             "space_task cross-tenant parent_id insert",
             (refs.tenant_a, refs.space_a, refs.person_a),
-            (None, None, Some(task_b.clone()), None),
+            (None, None, None, Some(task_b.clone()), None),
             105,
         ),
         (
             "space_task same-tenant cross-space parent_id insert",
             (refs.tenant_a, refs.space_a, refs.person_a),
-            (None, None, Some(task_a2.clone()), None),
+            (None, None, None, Some(task_a2.clone()), None),
             106,
         ),
         (
             "space_task cross-tenant cancel_of insert",
             (refs.tenant_a, refs.space_a, refs.person_a),
-            (None, None, None, Some(task_b)),
+            (None, None, None, None, Some(task_b)),
             107,
         ),
         (
             "space_task same-tenant cross-space cancel_of insert",
             (refs.tenant_a, refs.space_a, refs.person_a),
-            (None, None, None, Some(task_a2)),
+            (None, None, None, None, Some(task_a2)),
             109,
+        ),
+        (
+            "space_task cross-tenant goal_id insert",
+            (refs.tenant_a, refs.space_a, refs.person_a),
+            (Some(refs.goal_b), None, None, None, None),
+            110,
+        ),
+        (
+            "space_task same-tenant cross-space goal_id insert",
+            (refs.tenant_a, refs.space_a, refs.person_a),
+            (Some(refs.goal_a2), None, None, None, None),
+            111,
         ),
     ]
 }
@@ -1105,7 +1165,7 @@ async fn verify_task_inserts(fixture: &Fixture, refs: &TaskFileRefs) {
         fixture,
         refs,
         (refs.tenant_a, refs.space_a, refs.person_a),
-        (None, None, Some(task_a.clone()), None),
+        (Some(refs.goal_a), None, None, Some(task_a.clone()), None),
         100,
     )
     .await
@@ -1114,7 +1174,7 @@ async fn verify_task_inserts(fixture: &Fixture, refs: &TaskFileRefs) {
         fixture,
         refs,
         (refs.tenant_a, refs.space_a, refs.person_a),
-        (None, None, None, Some(task_a)),
+        (None, None, None, None, Some(task_a)),
         108,
     )
     .await
@@ -1522,7 +1582,8 @@ async fn insert_task_row(
     fixture: &Fixture,
     refs: &TaskFileRefs,
     (tenant_id, space_id, person_id): (Uuid, Uuid, Uuid),
-    (planner_person_id, state_changed_by, parent_id, cancel_of): (
+    (goal_id, planner_person_id, state_changed_by, parent_id, cancel_of): (
+        Option<Uuid>,
         Option<Uuid>,
         Option<Uuid>,
         Option<SimpleExpr>,
@@ -1530,7 +1591,7 @@ async fn insert_task_row(
     ),
     number: i64,
 ) -> Result<sea_orm::ExecResult, DbErr> {
-    const COLUMNS: [SpaceTask; 27] = [
+    const COLUMNS: [SpaceTask; 28] = [
         SpaceTask::Id,
         SpaceTask::TenantId,
         SpaceTask::SpaceId,
@@ -1541,6 +1602,7 @@ async fn insert_task_row(
         SpaceTask::Holder,
         SpaceTask::LastHolderWriteAt,
         SpaceTask::Quiet,
+        SpaceTask::GoalId,
         SpaceTask::ParentId,
         SpaceTask::PlannerPersonId,
         SpaceTask::StateChangedBy,
@@ -1562,7 +1624,13 @@ async fn insert_task_row(
     let values = task_row_values(
         refs,
         (tenant_id, space_id, person_id),
-        (planner_person_id, state_changed_by, parent_id, cancel_of),
+        (
+            goal_id,
+            planner_person_id,
+            state_changed_by,
+            parent_id,
+            cancel_of,
+        ),
         number,
     );
     fixture
@@ -1579,14 +1647,15 @@ async fn insert_task_row(
 fn task_row_values(
     refs: &TaskFileRefs,
     (tenant_id, space_id, person_id): (Uuid, Uuid, Uuid),
-    (planner_person_id, state_changed_by, parent_id, cancel_of): (
+    (goal_id, planner_person_id, state_changed_by, parent_id, cancel_of): (
+        Option<Uuid>,
         Option<Uuid>,
         Option<Uuid>,
         Option<SimpleExpr>,
         Option<SimpleExpr>,
     ),
     number: i64,
-) -> [SimpleExpr; 27] {
+) -> [SimpleExpr; 28] {
     let is_cancel = cancel_of.is_some();
     [
         Uuid::now_v7().into(),
@@ -1599,6 +1668,7 @@ fn task_row_values(
         (!is_cancel).then_some(refs.agent_a).into(),
         refs.now.into(),
         false.into(),
+        goal_id.into(),
         parent_id.unwrap_or_else(|| Option::<Uuid>::None.into()),
         planner_person_id.into(),
         state_changed_by.into(),

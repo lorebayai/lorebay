@@ -462,6 +462,7 @@ pub(super) enum SpaceTask {
     FailureNeeds,
     FailureNext,
     FailureTried,
+    GoalId,
     Holder,
     HoldingSessionKey,
     HoldingSignInId,

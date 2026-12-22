@@ -8,10 +8,10 @@ pub struct Model {
     #[sea_orm(
         primary_key,
         auto_increment = false,
-        unique_key = "space_goal_tenant_id_id_key"
+        unique_key = "space_goal_tenant_id_space_id_id_key"
     )]
     pub id: Uuid,
-    #[sea_orm(unique_key = "space_goal_tenant_id_id_key")]
+    #[sea_orm(unique_key = "space_goal_tenant_id_space_id_id_key")]
     pub tenant_id: Uuid,
     #[sea_orm(unique_key = "space_goal_space_id_number_key")]
     pub space_id: Uuid,
@@ -87,6 +87,8 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     SpacePerson1,
+    #[sea_orm(has_many = "super::space_task::Entity")]
+    SpaceTask,
 }
 
 impl Related<super::space::Entity> for Entity {
@@ -110,6 +112,12 @@ impl Related<super::space_goal_term_check::Entity> for Entity {
 impl Related<super::space_goal_terms::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceGoalTerms.def()
+    }
+}
+
+impl Related<super::space_task::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceTask.def()
     }
 }
 

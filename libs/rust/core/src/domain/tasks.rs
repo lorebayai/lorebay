@@ -1234,6 +1234,7 @@ impl<'a> TaskCreation<'a> {
             lapsed_holder: Set(None),
             quiet: Set(false),
             last_holder_write_at: Set(stored_time(now)?),
+            goal_id: Set(None),
             parent_id: Set(self.parent().map(|parent| parent.id)),
             planner_person_id: Set(planned.then_some(require_stored_id(&caller.person_id)?)),
             planner_agent_id: Set(planned.then(|| caller.agent_id()).flatten()),
