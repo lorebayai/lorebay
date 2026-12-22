@@ -22,6 +22,15 @@ pub(crate) struct AccountPersonRepository<'a, C> {
 
 #[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct AccountPersonRow {
+    pub tenant_id: Uuid,
+    pub person_id: Uuid,
+    pub role: Option<String>,
+    pub removed_at: Option<DateTimeWithTimeZone>,
+}
+
+#[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct OrgMemberRow {
     pub person_id: Uuid,
     pub role: Option<String>,
@@ -53,6 +62,19 @@ pub(crate) struct TenantLinkRow {
 }
 
 impl<C: ConnectionTrait> AccountPersonRepository<'_, C> {
+    pub async fn account_people(&self, account_id: Uuid) -> Result<Vec<AccountPersonRow>, DbErr> {
+        let query = people_select()
+            .column((Entity, Column::TenantId))
+            .column((SpacePerson::Table, SpacePerson::RemovedAt))
+            .and_where(Expr::col((Entity, Column::AccountId)).eq(account_id))
+            .order_by((Entity, Column::TenantId), Order::Asc)
+            .order_by((Entity, Column::PersonId), Order::Asc)
+            .to_owned();
+        AccountPersonRow::find_by_statement(self.connection.get_database_backend().build(&query))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn active_roles(
         &self,
         tenant: Uuid,
@@ -292,6 +314,14 @@ enum SpacePerson {
 }
 
 fn active_people_select(tenant: Uuid) -> SelectStatement {
+    people_select()
+        .and_where(Expr::col((Entity, Column::TenantId)).eq(tenant))
+        .and_where(Expr::col((SpacePerson::Table, SpacePerson::RemovedAt)).is_null())
+        .order_by((Entity, Column::PersonId), Order::Asc)
+        .to_owned()
+}
+
+fn people_select() -> SelectStatement {
     Query::select()
         .columns([(Entity, Column::PersonId), (Entity, Column::Role)])
         .from(Entity)
@@ -307,8 +337,5 @@ fn active_people_select(tenant: Uuid) -> SelectStatement {
                         .equals((Entity, Column::TenantId)),
                 ),
         )
-        .and_where(Expr::col((Entity, Column::TenantId)).eq(tenant))
-        .and_where(Expr::col((SpacePerson::Table, SpacePerson::RemovedAt)).is_null())
-        .order_by((Entity, Column::PersonId), Order::Asc)
         .to_owned()
 }

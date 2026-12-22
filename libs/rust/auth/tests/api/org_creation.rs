@@ -8,7 +8,7 @@ use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_auth::{AuthState, NewOrg, create_org, create_org_in_write};
 use lorebay_core::{
-    AllowAll, Allowance, CREATOR_ACCOUNT_ID, Caller, ChangeConsumer, Entitlements,
+    ActorChannel, AllowAll, Allowance, CREATOR_ACCOUNT_ID, Caller, ChangeConsumer, Entitlements,
     EntitlementsCapabilities, Event, FreedBytes, Limit, LimitSubject, NewSpace, PersonAddOffer,
     Position, Preview, StoreAsk, TENANT_CREATED, TENANT_KIND, TenantDetails, TenantKind, WriteAsk,
     WriteOperation, WriteSubject, person_by_id, person_matches_identity, read_space,
@@ -327,6 +327,7 @@ async fn create_org_names_creating_account_and_kind_in_write_ask_and_event() -> 
         }
         let observed = host.events.lock().unwrap();
         let event = tenant_created(&observed)?;
+        assert_eq!(event.actor.as_ref().unwrap().channel, ActorChannel::Cli);
         assert_eq!(events.iter().find(|e| e.id == event.id), Some(event));
         Ok(())
     })
@@ -364,6 +365,7 @@ async fn setup(
 fn org(creator: Uuid) -> Result<NewOrg> {
     Ok(NewOrg {
         creator,
+        channel: ActorChannel::Cli,
         details: TenantDetails::new("New org".into(), "new-org".to_owned().try_into()?)?,
         first_space: Some(NewSpace::new("Team".into(), Some("team".into()))?),
     })

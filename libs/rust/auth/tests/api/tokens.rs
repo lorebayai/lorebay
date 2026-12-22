@@ -25,9 +25,9 @@ use lorebay_auth::{
     invite_org_person, remove_expired_credentials, token_verifier,
 };
 use lorebay_core::{
-    AllowAll, Allowance, CallContext, CallOperation, Caller, CallerError, CallerPolicy,
-    CliSignInEndReason, LibraryState, NewKnowledgeEntry, NewSpace, PageOptions, Person,
-    PersonRequestContent, PersonRequestSource, PersonalContextAccess, Refusal, RefusalKind,
+    ActorChannel, AllowAll, Allowance, CallContext, CallOperation, Caller, CallerError,
+    CallerPolicy, CliSignInEndReason, LibraryState, NewKnowledgeEntry, NewSpace, PageOptions,
+    Person, PersonRequestContent, PersonRequestSource, PersonalContextAccess, Refusal, RefusalKind,
     SpaceJoinPrompt, SpaceRole, TaskFilters, TaskGroupQuery, Tenant, TenantDetails, TenantKind,
     TenantSlug, WriteOperation, add_space_member, create_space_as_owner, create_task,
     get_space_join_prompt, list_task_groups, person_by_id, submit_person_request,
@@ -2864,6 +2864,7 @@ async fn list_namespaces_orders_pages_and_counts_own_active_links() -> Result<()
                     TenantSlug::try_from("org-a".to_owned())?,
                 )?)
                 .creator(alice_account)
+                .channel(ActorChannel::WebApi)
                 .build(),
         )
         .await?;
@@ -2957,6 +2958,7 @@ async fn invite_org_person_preserves_existing_accounts_across_sign_up_modes() ->
                         TenantSlug::try_from(format!("invitation-{index}"))?,
                     )?)
                     .creator(account_id_of(&harness, "alice").await?)
+                    .channel(ActorChannel::WebApi)
                     .build(),
             )
             .await?;
@@ -3190,6 +3192,7 @@ async fn invitation_actor_fixture(
                 TenantSlug::try_from("invite-org".to_owned())?,
             )?)
             .creator(account_id_of(harness, "alice").await?)
+            .channel(ActorChannel::WebApi)
             .build(),
     )
     .await?;

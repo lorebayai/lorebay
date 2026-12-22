@@ -20,6 +20,7 @@ use crate::helpers::reference_host::{
 };
 
 const EXPECTED_HOST_ROUTES: &[&str] = &[
+    "GET /v1/ref/namespaces/{namespace}/facts",
     "POST /v1/ref/orgs",
     "POST /v1/ref/orgs/{org}/people",
     "POST /v1/ref/vendor-keys",

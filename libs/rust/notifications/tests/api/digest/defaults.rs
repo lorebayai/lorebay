@@ -9,7 +9,7 @@ use lorebay_auth::{
     AccountInbound, AuthState, NewOrg, OutsideAccount, ProfileChange, change_profile, create_org,
     delete_account,
 };
-use lorebay_core::{ChangeConsumer, Event, TenantDetails};
+use lorebay_core::{ActorChannel, ChangeConsumer, Event, TenantDetails};
 use lorebay_database::Database;
 use lorebay_notifications::{
     DEFAULT_DIGEST_TIMER, DigestFrequency, DigestSetting, QuietDays, backfill_digest_settings,
@@ -97,6 +97,7 @@ async fn verify_live_and_rollback(
         with_c,
         NewOrg::builder()
             .creator(org_creator)
+            .channel(ActorChannel::WebApi)
             .details(details)
             .build(),
     )

@@ -39,6 +39,7 @@ and membership commit together after provider provisioning outside transactions.
 A concurrent refusal attempts provider deletion; cleanup failure is logged and
 preserves the original error. The provider's sign-in links to that account by
 verified email.
+`GET <api base>/v1/ref/namespaces/{namespace}/facts` returns the tenant kind, the signed-in person's own account links, membership and address verification state.
 The Host documents its operations with `.openapi(routes::openapi())`.
 Internal `POST /v1/ref/vendor-keys` demonstrates a keyed write with a recent browser sign-in. Send `Idempotency-Key` and a `label` of 1–100 characters. A committed retry returns the same result ID.
 CLI device credentials can call these Public routes; agents receive

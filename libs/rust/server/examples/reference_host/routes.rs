@@ -2,16 +2,19 @@ use std::sync::Arc;
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use lorebay_auth::{
-    AddOrgPersonError, AuthProblem, AuthState, CreateOrgError, CreatedOrg, FreshCaller, FreshClaim,
-    FreshWrite, InviteOrgPersonError, NewAccount, NewOrg, OrgPersonInvitation, OrgRole,
-    VerifiedCaller, create_org_in_write, invite_org_person,
+    AccountPerson, AccountPersonState, AddOrgPersonError, AuthProblem, AuthState, CreateOrgError,
+    CreatedOrg, FreshCaller, FreshClaim, FreshWrite, InviteOrgPersonError, NewAccount, NewOrg,
+    OrgPersonInvitation, OrgRole, VerifiedCaller, account_address_in, account_people_in,
+    create_org_in_write, invite_org_person, person_identities_in, tenant_kind_in,
 };
 use lorebay_core::{
-    FreshAction, PersonDetails, PersonError, TenantDetails, TenantError, TenantSlug,
+    ActorChannel, CallerError, FreshAction, PersonDetails, PersonError, TenantDetails, TenantError,
+    TenantKind, TenantSlug, resolve_tenant_slug,
 };
+use lorebay_database::begin_read;
 use lorebay_http::{
     IdempotencyKey, NOT_FOUND_GENERIC, RecordedOutcome, RouteCall, VALIDATION_FAILED, WriteOutcome,
     idempotency_layer, server_internal, validation_failed,
@@ -40,6 +43,7 @@ pub fn ref_routes(store: Arc<FakeHostedStore>) -> HostRoute {
             Router::new()
                 .route("/orgs", post(create))
                 .route("/orgs/{org}/people", post(add))
+                .route("/namespaces/{namespace}/facts", get(facts))
                 .route("/vendor-keys", post(vendor_key).layer(idempotency_layer()))
                 .layer(Extension(store)),
         )
@@ -106,8 +110,43 @@ struct InvitedPerson {
     role: &'static str,
 }
 
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct NamespaceFacts {
+    kind: &'static str,
+    people: Vec<PersonFact>,
+    member: bool,
+    address_verified: Option<bool>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct PersonFact {
+    #[schema(value_type = String)]
+    tenant_id: Uuid,
+    #[schema(value_type = String)]
+    person_id: Uuid,
+    role: Option<&'static str>,
+    state: &'static str,
+}
+
+impl From<AccountPerson> for PersonFact {
+    fn from(link: AccountPerson) -> Self {
+        Self {
+            tenant_id: link.tenant_id,
+            person_id: link.person_id,
+            role: link.role.map(OrgRole::as_str),
+            state: match link.state {
+                AccountPersonState::Active => "active",
+                AccountPersonState::Removed => "removed",
+                AccountPersonState::TenantDeleting => "tenant_deleting",
+            },
+        }
+    }
+}
+
 #[derive(OpenApi)]
-#[openapi(paths(create, add, vendor_key))]
+#[openapi(paths(create, add, facts, vendor_key))]
 struct HostDocument;
 
 #[utoipa::path(post, path = "/v1/ref/orgs", operation_id = "create_org", request_body = OrgBody, responses(
@@ -133,7 +172,16 @@ async fn create(
     let creator = Uuid::parse_str(caller.account_id()).map_err(|_| server_internal())?;
     let created = create_in_host_write(
         &auth,
-        NewOrg::builder().details(details).creator(creator).build(),
+        NewOrg::builder()
+            .details(details)
+            .creator(creator)
+            .channel(
+                caller
+                    .library_caller()
+                    .channel
+                    .unwrap_or(ActorChannel::WebApi),
+            )
+            .build(),
     )
     .await
     .map_err(create_problem)?;
@@ -252,6 +300,52 @@ async fn add(
             },
         }),
     ))
+}
+
+#[utoipa::path(get, path = "/v1/ref/namespaces/{namespace}/facts", operation_id = "namespace_facts",
+    params(("namespace" = String, Path)), responses(
+    (status = 200, description = "The tenant kind and the signed-in person's own account facts", body = NamespaceFacts),
+    (status = 401, description = "auth.unauthorized or an ended caller", body = ProblemDocument, content_type = "application/problem+json"),
+    (status = 403, description = "caller.person_only", body = ProblemDocument, content_type = "application/problem+json"),
+    (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+    (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json")
+))]
+async fn facts(
+    State(auth): State<AuthState>,
+    caller: VerifiedCaller,
+    Path(namespace): Path<String>,
+) -> Result<Json<NamespaceFacts>, AuthProblem> {
+    let person = caller.person().map_err(AuthProblem::from)?;
+    let tx = begin_read(auth.database.connection())
+        .await
+        .map_err(TenantError::from)?;
+    let tenant = resolve_tenant_slug(&tx, &namespace).await?;
+    if tenant.id != person.tenant_id {
+        return Err(TenantError::NotFound.into());
+    }
+    let account_id = Uuid::parse_str(&person.account_id).map_err(|_| server_internal())?;
+    let tenant_id = Uuid::parse_str(&tenant.id).map_err(|_| server_internal())?;
+    let person_id = Uuid::parse_str(&person.person_id).map_err(|_| server_internal())?;
+    let kind = match tenant_kind_in(&tx, &tenant.id).await? {
+        TenantKind::Org => "org",
+        TenantKind::Personal => "personal",
+    };
+    let people = account_people_in(&tx, account_id).await?;
+    let member = !person_identities_in(&tx, tenant_id, &[person_id])
+        .await
+        .map_err(TenantError::from)?
+        .is_empty();
+    let address_verified = account_address_in(&tx, account_id)
+        .await
+        .map_err(TenantError::from)?
+        .map(|address| address.verified);
+    tx.commit().await.map_err(TenantError::from)?;
+    Ok(Json(NamespaceFacts {
+        kind,
+        people: people.into_iter().map(PersonFact::from).collect(),
+        member,
+        address_verified,
+    }))
 }
 
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
@@ -377,9 +471,8 @@ fn create_problem(error: CreateOrgError) -> AuthProblem {
         }
         CreateOrgError::Tenant(error) => error.into(),
         CreateOrgError::Person(error) => person_problem(error),
-        CreateOrgError::AccountDeleted | CreateOrgError::NotFound => {
-            with_code(NOT_FOUND_GENERIC, error.to_string())
-        }
+        CreateOrgError::AccountDeleted => CallerError::AccountDeleted.into(),
+        CreateOrgError::NotFound => with_code(NOT_FOUND_GENERIC, error.to_string()),
         _ => server_internal().into(),
     }
 }
