@@ -367,17 +367,17 @@ async fn assert_sign_in_cursors(server: &Server, person: &Value, bob: &Value) {
     let rest_items = rest["items"].as_array().unwrap();
     assert_eq!(rest_items.len(), 2);
     assert_eq!(rest.get("next_cursor"), Some(&Value::Null));
-    let ids: Vec<Uuid> = first_items
+    let tools: Vec<&str> = first_items
         .iter()
         .chain(rest_items.iter())
         .map(|item| {
             let raw = item["id"].as_str().unwrap();
-            let id = Uuid::parse_str(raw).unwrap();
-            assert_eq!(raw, id.to_string());
-            id
+            assert_eq!(raw, Uuid::parse_str(raw).unwrap().to_string());
+            item["tool"]["name"].as_str().unwrap()
         })
         .collect();
-    assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
+    // Signed in from Agent-2 down to Agent-0, and the caller disconnected Agent-1.
+    assert_eq!(tools, ["Agent-0", "Agent-2", "Agent-1"]);
     for (caller, bad_cursor) in [(bob, cursor), (person, "YWdlbnRzLXYx")] {
         let error = assert_problem(
             list_response(&sign_ins_path, server, caller, &[("cursor", bad_cursor)]).await,

@@ -1,6 +1,8 @@
 use axum::extract::FromRequestParts;
 use axum::http::Request;
 use axum::response::Response;
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use futures_util::{FutureExt, future::BoxFuture, stream};
 use lorebay_auth::{
     AgentCaller, AuthState, JoinSpaceInput, NamedAgentError, OrgPersonChange, VerifiedCaller,
@@ -4438,19 +4440,19 @@ async fn assert_equality_reads_and_tokens(
     assert_eq!(
         ids,
         vec![
-            seed.sid0.clone(),
-            seed.sid1.clone(),
-            seed.sid2.clone(),
-            seed.sid3.clone(),
             seed.sid4.clone(),
             seed.sid5.clone(),
+            seed.sid3.clone(),
+            seed.sid2.clone(),
+            seed.sid1.clone(),
+            seed.sid0.clone(),
         ]
     );
     assert_embedded_agent_sign_ins(
         auth,
         token(person)?,
         &seed.alpha,
-        &[seed.sid1.as_str(), seed.sid4.as_str()],
+        &[seed.sid4.as_str(), seed.sid1.as_str()],
     )
     .await?;
     assert_embedded_agent_sign_ins(auth, token(person)?, &seed.beta, &[seed.sid3.as_str()]).await
@@ -4467,7 +4469,7 @@ async fn verify_past_window_cutoff(
     let ids = paginate_sign_ins_limit_two(auth, token(person)?).await?;
     assert_eq!(
         ids,
-        vec![seed.sid2.clone(), seed.sid4.clone(), seed.sid5.clone()]
+        vec![seed.sid4.clone(), seed.sid5.clone(), seed.sid2.clone()]
     );
     assert_expired_sign_ins_hidden_and_unauthorized(auth, person, seed).await?;
     assert_boundary_s5_and_agents(auth, person, seed, beta_visibility).await
@@ -4725,13 +4727,177 @@ async fn paginate_sign_ins_limit_two(
             break;
         }
     }
-    let mut sorted = collected.clone();
-    sorted.sort();
-    assert_eq!(
-        collected, sorted,
-        "sign-ins must paginate in ascending ID order"
-    );
     Ok(collected)
+}
+
+#[tokio::test]
+async fn list_sign_ins_orders_like_list_agent_sign_ins() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, _) = agent_org(db, &["alice"]).await?;
+        let seed = seed_sign_in_order(&auth, &harness.clock).await?;
+        let bearer = token(&seed.person)?;
+        let whole = sign_in_items(&auth, bearer, "/namespaces/org-a/sign-ins").await?;
+        assert_eq!(sign_in_ids(&whole), seed.all);
+        assert_eq!(
+            whole
+                .iter()
+                .map(|row| (row["state"].as_str(), Value::is_null(&row["last_used_at"])))
+                .collect::<Vec<_>>(),
+            [
+                (Some("live"), false),
+                (Some("live"), true),
+                (Some("live"), false),
+                (Some("live"), true),
+                (Some("unused"), false),
+                (Some("disconnected"), false),
+                (Some("disconnected"), false),
+                (Some("disconnected"), false),
+            ]
+        );
+        assert_eq!(paginate_sign_ins_limit_two(&auth, bearer).await?, seed.all);
+        let path = format!("/namespaces/org-a/agents/{}/sign-ins", seed.agent);
+        let agents_own = sign_in_items(&auth, bearer, &path).await?;
+        assert_eq!(sign_in_ids(&agents_own), seed.linked);
+        let linked: Vec<&str> = seed.linked.iter().map(String::as_str).collect();
+        assert_embedded_agent_sign_ins(&auth, bearer, &seed.agent, &linked).await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn list_sign_ins_refuses_cursor_from_id_order() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let bearer = token(&alice)?;
+        connection(&auth, bearer, "Workbench").await?;
+        connection(&auth, bearer, "Notebook").await?;
+        let path = "/namespaces/org-a/sign-ins?limit=1";
+        let first = auth_json(
+            &auth,
+            (Method::GET, path),
+            Value::Null,
+            Some(bearer),
+            StatusCode::OK,
+        )
+        .await?;
+        let cursor = first["next_cursor"].as_str().context("next cursor")?;
+        // An ID-ordered cursor has the same binding and row ID, and the sort key `i0`.
+        let decoded = String::from_utf8(URL_SAFE_NO_PAD.decode(cursor)?)?;
+        let (bound_row, _) = decoded.rsplit_once('\n').context("cursor sort key")?;
+        let outdated = URL_SAFE_NO_PAD.encode(format!("{bound_row}\ni0"));
+        let refused = auth_json(
+            &auth,
+            (Method::GET, &format!("{path}&cursor={outdated}")),
+            Value::Null,
+            Some(bearer),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await?;
+        assert_eq!(refused["code"], "validation.failed");
+        assert_eq!(refused["errors"][0]["field"], "cursor");
+        Ok(())
+    })
+    .await
+}
+
+struct SignInOrderSeed {
+    person: Value,
+    agent: String,
+    all: Vec<String>,
+    linked: Vec<String>,
+}
+
+/// Leaves Alpha one expired and one unused sign-in, then adds the rest 92 days on.
+async fn seed_sign_in_order(
+    auth: &AuthState,
+    clock: &super::helpers::SettableClock,
+) -> Result<SignInOrderSeed> {
+    let day = Duration::from_secs(86_400);
+    let start_at = aligned_now()?;
+    clock.set(start_at);
+    let person = cli_sign_in(auth, "alice").await?;
+    let prompt = team_prompt(auth, &person).await?;
+    let first = connection(auth, token(&person)?, "Workbench").await?;
+    let agent = join_agent_id(auth, &prompt, &first, "Alpha").await?;
+    let expired = token_sid(&first)?.to_string();
+
+    clock.set(start_at + day * 46);
+    let person = cli_sign_in(auth, "alice").await?;
+    let (unused, _) = linked_sign_in(auth, &person, (&prompt, &agent)).await?;
+
+    let now = start_at + day * 92;
+    clock.set(now);
+    let person = cli_sign_in(auth, "alice").await?;
+    let at = |seconds| clock.set(now + Duration::from_secs(seconds));
+    at(10);
+    let (used_twice, tool) = linked_sign_in(auth, &person, (&prompt, &agent)).await?;
+    at(20);
+    let never_older = connection(auth, token(&person)?, "Never older").await?;
+    at(30);
+    let (used_once, _) = linked_sign_in(auth, &person, (&prompt, &agent)).await?;
+    at(40);
+    let never_newer = connection(auth, token(&person)?, "Never newer").await?;
+    at(50);
+    start(auth, token(&tool)?, "").await?;
+    at(60);
+    let mut tied = Vec::new();
+    for _ in 0..2 {
+        let (sid, _) = linked_sign_in(auth, &person, (&prompt, &agent)).await?;
+        disconnect_sign_in_ok(auth, token(&person)?, &sid).await?;
+        tied.push(sid);
+    }
+    tied.sort_by(|a, b| b.cmp(a));
+    let never_newer = token_sid(&never_newer)?.to_string();
+    let never_older = token_sid(&never_older)?.to_string();
+    let linked = [
+        vec![used_twice.clone(), used_once.clone(), unused.clone()],
+        tied.clone(),
+        vec![expired.clone()],
+    ]
+    .concat();
+    let all = [
+        vec![used_twice, never_newer, used_once, never_older, unused],
+        tied,
+        vec![expired],
+    ]
+    .concat();
+    Ok(SignInOrderSeed {
+        person,
+        agent,
+        all,
+        linked,
+    })
+}
+
+async fn linked_sign_in(
+    auth: &AuthState,
+    person: &Value,
+    (prompt, agent_id): (&SpaceJoinPrompt, &str),
+) -> Result<(String, Value)> {
+    // An agent takes further sign-ins only from its first tool's vendor.
+    let tokens = connection(auth, token(person)?, "Workbench").await?;
+    handoff_connect_existing_agent(auth, (prompt, &tokens), agent_id).await?;
+    Ok((token_sid(&tokens)?.to_string(), tokens))
+}
+
+async fn sign_in_items(auth: &AuthState, bearer: &str, path: &str) -> Result<Vec<Value>> {
+    let page = auth_json(
+        auth,
+        (Method::GET, path),
+        Value::Null,
+        Some(bearer),
+        StatusCode::OK,
+    )
+    .await?;
+    Ok(page["items"].as_array().context("sign-in items")?.clone())
+}
+
+fn sign_in_ids(items: &[Value]) -> Vec<String> {
+    items
+        .iter()
+        .filter_map(|row| row["id"].as_str().map(ToOwned::to_owned))
+        .collect()
 }
 
 #[tokio::test]
