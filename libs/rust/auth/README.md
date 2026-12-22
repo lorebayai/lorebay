@@ -17,11 +17,9 @@ Confirm codes work once for that account within 24h while the setup link lives. 
 `create_account_route()` serves Internal `POST /me/account`, which creates a database account and session from a live setup link. `BotCheckConfig` selects Turnstile or hCaptcha. `bot_check_route()` verifies tokens for hosted flows.
 Hosted sign-in reuses a live session or records an outside bearer. First use needs timed `amr` or `auth_time` within 24h past or 60s ahead.
 Session verification exposes the immutable `Verified.qualifying_sign_in` recorded at password sign-in or mapped from the issuer's first-use claims. Session list/end method routers mount on both listeners.
-`consent_request_routes()` exports Internal-only consent reads for browser
-sessions. Hosts mount `link_routes()` on both Web API listeners under
-`short_links`.
-`consent_decision_route()` supplies the browser-only consent POST at
-`/namespaces/{namespace}/sign-ins`, separately gated from connection reads.
+`consent_request_routes()` is Internal browser-only; `link_routes()` mounts
+on both Web API listeners under `short_links`. `consent_decision_route()`
+is browser-only at `/namespaces/{namespace}/sign-ins`, separately gated.
 `cli_sign_in_routes()` serves Internal `GET`/`POST` device approval at
 `/me/device-requests/{user_code}`. `cli_step_routes()` serves `/me/cli-steps` for CLI bearers under `cli_sign_in`. Step decisions use the web's freshness rule, and polling records the confirmation once without issuing credentials. `oauth_routes()` serves
 root OAuth/metadata. Converted auth routes and `VerifiedCaller` answer contract
