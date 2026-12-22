@@ -1,6 +1,7 @@
 use crate::comments::{add as add_comment, server_with_comments};
 use crate::helpers::done_result;
 use crate::idempotency;
+use chrono::{TimeDelta, Utc};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
@@ -13,6 +14,10 @@ use crate::space_members;
 
 use super::helpers::{
     SPACE, append, assert_task_space, create, read, setup, space_member, tasks_path,
+};
+use super::{
+    assert_outline_reset_after_write, outline_files, outline_has_object, outline_objects,
+    read_settled_outline, wait_for_outline_changes,
 };
 
 #[tokio::test]
@@ -29,6 +34,8 @@ async fn change_task_keeps_draft_results_until_finish() {
     let comment_path = format!("{path}/comments");
     append(&server, &agent, &task, "Checked the reconciliation inputs").await;
     assert_checkpoint_has_no_thread(&server, &person, &comment_path).await;
+    let outline = format!("{path}/outline");
+    let before_drafts = read_settled_outline(&server, &person, &outline).await;
     let first = replace(
         &server,
         &agent,
@@ -70,8 +77,19 @@ async fn change_task_keeps_draft_results_until_finish() {
         list_page(&server, &person, &path, &[("include_results", "true")]).await["results"]["items"],
         json!([])
     );
-    let outline = format!("{path}/outline");
+    // An earlier draft event can project the latest draft before the last write reaches the prefix.
+    let checkpoint = append(&server, &agent, &task, "Ready for review").await;
     let working = list_page(&server, &person, &outline, &[]).await;
+    let delta = wait_for_outline_changes(
+        &server,
+        &person,
+        (&outline, before_drafts["revision"].as_str().unwrap()),
+        "the checkpoint after draft replacement",
+        |page| outline_has_object(page, &checkpoint["checkpoint"]["id"]),
+    )
+    .await;
+    assert_eq!(delta["header"]["draft"], working["header"]["draft"]);
+    assert!(delta["header"].get("files").is_none());
     assert_eq!(working["header"]["draft"], third["result"]);
     assert_eq!(working["objects"], json!([]));
     assert_result_version_malformed(&server, &agent, &task).await;
@@ -103,12 +121,28 @@ async fn change_task_keeps_draft_results_until_finish() {
     assert_eq!(history["task_id"], task["task_id"]);
     assert_result_history(&history, &finished);
     let closed = list_page(&server, &person, &outline, &[]).await;
-    assert!(closed["header"]["draft"].is_null());
-    assert_eq!(closed["chapters"][1]["state"], "closed");
+    let delta = wait_for_outline_changes(
+        &server,
+        &person,
+        (&outline, delta["revision"].as_str().unwrap()),
+        "the published result",
+        |page| {
+            outline_objects(page)
+                .iter()
+                .any(|row| row["kind"] == "result")
+        },
+    )
+    .await;
+    assert_eq!(delta["header"].get("draft"), Some(&Value::Null));
     assert_eq!(
-        closed["chapters"][1]["closed_at"],
-        closed["header"]["ended_at"]
+        delta["chapters"].as_array().unwrap().last(),
+        closed["chapters"].as_array().unwrap().last()
     );
+    assert_eq!(delta["objects"], closed["objects"]);
+    assert!(closed["header"]["draft"].is_null());
+    let chapter = closed["chapters"].as_array().unwrap().last().unwrap();
+    assert_eq!(chapter["state"], "closed");
+    assert_eq!(chapter["closed_at"], closed["header"]["ended_at"]);
     assert_eq!(closed["objects"][0]["kind"], "result");
     assert_eq!(
         closed["objects"][0]["record"],
@@ -1293,8 +1327,19 @@ async fn post_verify(
     response.json::<Value>().await.unwrap()
 }
 
-async fn link_deliverable(server: &Server, agent: &Value, task: &Value, address: &str) {
+async fn link_deliverable(
+    server: &Server,
+    agent: &Value,
+    task: &Value,
+    address: &str,
+    reviewed_at: Option<&Value>,
+) {
     let space_path = namespace_space_path(SPACE);
+    let mut input = json!({"address": address, "summary": "Deliverable link"});
+    if let Some(at) = reviewed_at {
+        input["status"] = json!("Reviewed");
+        input["status_at"] = at.clone();
+    }
     let response = request(
         server,
         agent,
@@ -1303,7 +1348,7 @@ async fn link_deliverable(server: &Server, agent: &Value, task: &Value, address:
             "{space_path}/tasks/{}/link",
             task["task_id"].as_str().unwrap()
         ),
-        json!({"address": address, "summary": "Deliverable link"}),
+        input,
     )
     .await;
     assert_eq!(response.status(), StatusCode::CREATED);
@@ -1332,6 +1377,8 @@ async fn upload_deliverable(server: &Server, agent: &Value, task: &Value, role: 
     assert_eq!(response.status(), StatusCode::CREATED);
 }
 
+const REVIEWED_LINK: &str = "https://example.com/one";
+
 async fn assert_structured_provenance_and_deliverables(
     server: &Server,
     person: &Value,
@@ -1340,7 +1387,8 @@ async fn assert_structured_provenance_and_deliverables(
     let task = create(server, agent, SPACE, "Structured provenance").await;
     let cp1 = append(server, agent, &task, "First checkpoint").await;
     let cp1_id = cp1["checkpoint"]["id"].as_str().unwrap().to_owned();
-    link_deliverable(server, agent, &task, "https://example.com/one").await;
+    let cp1_at = &cp1["checkpoint"]["at"];
+    link_deliverable(server, agent, &task, REVIEWED_LINK, Some(cp1_at)).await;
     upload_deliverable(server, agent, &task, "supporting", "support.txt").await;
     upload_deliverable(server, agent, &task, "requested", "report.txt").await;
     let first = replace(
@@ -1361,9 +1409,8 @@ async fn assert_structured_provenance_and_deliverables(
     assert_eq!(first["result"]["decisions"][1]["checkpoint"], cp1_id);
     assert_eq!(first["result"]["open"][0]["checkpoint"], cp1_id);
 
-    let cp2 = append(server, agent, &task, "Second checkpoint").await;
+    let cp2 = append_checkpoint_and_link(server, person, agent, &task).await;
     let cp2_id = cp2["checkpoint"]["id"].as_str().unwrap().to_owned();
-    link_deliverable(server, agent, &task, "https://example.com/two").await;
     let second = replace(
         server,
         agent,
@@ -1389,8 +1436,75 @@ async fn assert_structured_provenance_and_deliverables(
     assert_eq!(second["result"]["decisions"][2]["checkpoint"], cp2_id);
     assert_eq!(second["result"]["open"][0]["checkpoint"], cp2_id);
     assert_eq!(second["result"]["open"][1]["checkpoint"], cp1_id);
-    assert_dated_link(server, person, agent, &task, &cp1["checkpoint"]["at"]).await;
+    assert_dated_link(server, person, agent, &task, cp1_at).await;
     assert_structured_finish_and_deliverables(server, person, agent, &task).await;
+}
+
+async fn append_checkpoint_and_link(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    task: &Value,
+) -> Value {
+    let path = format!("{}/{}/outline", tasks_path(), task["key"].as_str().unwrap());
+    let before = read_settled_outline(server, person, &path).await;
+    let future = json!((Utc::now() + TimeDelta::hours(1)).to_rfc3339());
+    link_deliverable(
+        server,
+        agent,
+        task,
+        "https://example.com/two",
+        Some(&future),
+    )
+    .await;
+    let delta = wait_for_outline_changes(
+        server,
+        person,
+        (&path, before["revision"].as_str().unwrap()),
+        "the new deliverable link",
+        |page| {
+            outline_files([page])
+                .values()
+                .any(|row| row["record"]["link"]["address"] == "https://example.com/two")
+        },
+    )
+    .await;
+    let fresh = read_settled_outline(server, person, &path).await;
+    assert_ne!(before["header"]["draft"], fresh["header"]["draft"]);
+    assert_eq!(delta["header"]["draft"], fresh["header"]["draft"]);
+    assert_eq!(outline_files([&before, &delta]), outline_files([&fresh]));
+
+    let old = future_link_status(&fresh);
+    let checkpoint = append(server, agent, task, "Second checkpoint").await;
+    let delta = wait_for_outline_changes(
+        server,
+        person,
+        (&path, fresh["revision"].as_str().unwrap()),
+        "the second checkpoint",
+        |page| outline_has_object(page, &checkpoint["checkpoint"]["id"]),
+    )
+    .await;
+    let updated = list_page(server, person, &path, &[]).await;
+    let moved = future_link_status(&delta);
+    assert_eq!(old["id"], moved["id"]);
+    assert_eq!(old["at"], moved["at"]);
+    assert_eq!(old["chapter"].as_i64().unwrap() + 1, moved["chapter"]);
+    assert_eq!(moved, future_link_status(&updated));
+    assert_eq!(
+        delta["chapters"],
+        json!(&updated["chapters"].as_array().unwrap()[1..])
+    );
+    checkpoint
+}
+
+fn future_link_status(outline: &Value) -> &Value {
+    outline_objects(outline)
+        .iter()
+        .find(|row| {
+            row["kind"] == "link_status"
+                && row["record"]["link"]["address"] == "https://example.com/two"
+        })
+        .unwrap()
 }
 
 async fn assert_dated_link(
@@ -1401,6 +1515,53 @@ async fn assert_dated_link(
     at: &Value,
 ) {
     let path = format!("{}/{}", tasks_path(), task["key"].as_str().unwrap());
+    let outline = read_settled_outline(server, person, &format!("{path}/outline")).await;
+    let objects = outline_objects(&outline);
+    let statuses = objects
+        .iter()
+        .filter(|row| {
+            row["kind"] == "link_status" && row["record"]["link"]["address"] == REVIEWED_LINK
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(statuses.len(), 1);
+    let status = statuses[0];
+    assert_eq!(status["record"]["link"]["status"], "Reviewed");
+    assert_eq!(status["at"], *at);
+    assert_eq!(status["chapter"], 1);
+    let linked = objects
+        .iter()
+        .find(|row| row["kind"] == "file" && row["id"] == status["id"])
+        .unwrap();
+    assert_eq!(linked["at"], linked["record"]["created_at"]);
+    assert_eq!(linked["record"]["link"]["address"], REVIEWED_LINK);
+    assert!(linked["record"]["link"]["status"].is_null());
+    assert_cleared_link_status(server, (person, agent), &path, &outline, at).await;
+}
+
+async fn assert_cleared_link_status(
+    server: &Server,
+    (person, agent): (&Value, &Value),
+    path: &str,
+    before: &Value,
+    at: &Value,
+) {
+    let cleared = request(
+        server,
+        agent,
+        Method::POST,
+        &format!("{path}/link"),
+        json!({"address":REVIEWED_LINK}),
+    )
+    .await;
+    assert_eq!(cleared.status(), StatusCode::OK);
+    let outline = format!("{path}/outline");
+    assert_outline_reset_after_write(
+        server,
+        person,
+        &outline,
+        before["revision"].as_str().unwrap(),
+    )
+    .await;
     let timestamp_only = request(
         server,
         agent,
@@ -1410,45 +1571,16 @@ async fn assert_dated_link(
     )
     .await;
     assert_eq!(timestamp_only.status(), StatusCode::OK);
-    let saved = request(
-        server,
-        agent,
-        Method::POST,
-        &format!("{path}/link"),
-        json!({
-            "address":"https://example.com/one", "status":"Reviewed", "status_at":at
-        }),
-    )
-    .await;
-    assert_eq!(saved.status(), StatusCode::OK);
-    let link = saved.json::<Value>().await.unwrap();
-    let outline = list_page(server, person, &format!("{path}/outline"), &[]).await;
-    let objects = outline["objects"].as_array().unwrap();
-    assert_eq!(
-        objects
+    let fresh = list_page(server, person, &outline, &[]).await;
+    assert!(
+        fresh["objects"]
+            .as_array()
+            .unwrap()
             .iter()
-            .filter(|row| row["kind"] == "link_status")
-            .count(),
-        1
+            .all(|row| row["kind"] != "link_status")
     );
-    let status = objects
-        .iter()
-        .find(|row| row["kind"] == "link_status")
-        .unwrap();
-    assert_eq!(status["id"], link["id"]);
-    assert_eq!(status["record"]["link"]["status"], "Reviewed");
-    assert_eq!(status["at"], *at);
-    assert_eq!(status["chapter"], 1);
-    let linked = objects
-        .iter()
-        .find(|row| row["kind"] == "file" && row["id"] == link["id"])
-        .unwrap();
-    assert_eq!(linked["at"], link["created_at"]);
-    assert_eq!(
-        linked["record"]["link"]["address"],
-        "https://example.com/one"
-    );
-    assert!(linked["record"]["link"]["status"].is_null());
+    let count = |outline: &Value| outline["chapters"][0]["count"].as_u64().unwrap();
+    assert_eq!(count(&fresh) + 1, count(before));
 }
 
 async fn assert_structured_finish_and_deliverables(
@@ -2290,6 +2422,7 @@ async fn assert_attempt_two_claim_and_v2_isolation(
         alice_agent_2,
         &claimed_json,
         "https://example.com/v2-citation",
+        None,
     )
     .await;
     let finished_v2 = finish_done(

@@ -1,6 +1,6 @@
 use lorebay_core::{
     TaskOutline, TaskOutlineChapter, TaskOutlineChapterState, TaskOutlineContent,
-    TaskOutlineHeader, TaskOutlineObject,
+    TaskOutlineHeader, TaskOutlineHeaderField as Field, TaskOutlineObject,
 };
 use lorebay_http::ApiTime;
 use serde::Serialize;
@@ -37,7 +37,7 @@ pub(crate) struct TaskOutlineResponse {
     header: Option<OutlineHeader>,
     chapters: Vec<OutlineChapter>,
     objects: Vec<OutlineObject>,
-    /// To see concurrent inserts before the cursor, start a fresh outline read.
+    /// A walk can miss concurrent inserts before the cursor until the next `since` read.
     #[schema(required = true)]
     next_cursor: Option<String>,
 }
@@ -51,20 +51,32 @@ enum OutlineKind {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct OutlineHeader {
-    summary: SpaceTaskSummaryResponse,
-    #[schema(required = true)]
-    started_at: Option<ApiTime>,
-    #[schema(required = true)]
-    ended_at: Option<ApiTime>,
-    #[schema(required = true)]
-    latest_chapter: Option<i64>,
-    #[schema(required = true)]
-    draft: Option<TaskResultResponse>,
-    waits: Vec<PersonRequestResponse>,
-    proposals: Vec<PersonRequestResponse>,
-    request_links: Vec<String>,
-    files: Vec<SpaceFileResponse>,
-    children: Vec<SpaceTaskSummaryResponse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    summary: Option<SpaceTaskSummaryResponse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    started_at: Option<Option<ApiTime>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ended_at: Option<Option<ApiTime>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    latest_chapter: Option<Option<i64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    draft: Option<Option<TaskResultResponse>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    waits: Option<Vec<PersonRequestResponse>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    proposals: Option<Vec<PersonRequestResponse>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    request_links: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    files: Option<Vec<SpaceFileResponse>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    children: Option<Vec<SpaceTaskSummaryResponse>>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -129,7 +141,10 @@ impl TryFrom<TaskOutline> for TaskOutlineResponse {
             task_id: outline.task_id,
             key: outline.key,
             revision: outline.revision,
-            header: outline.header.map(TryInto::try_into).transpose()?,
+            header: outline
+                .header
+                .map(|header| OutlineHeader::new(header, outline.header_fields.as_deref()))
+                .transpose()?,
             chapters: convert(outline.chapters)?,
             objects: convert(outline.objects)?,
             next_cursor: outline.next_cursor,
@@ -137,21 +152,36 @@ impl TryFrom<TaskOutline> for TaskOutlineResponse {
     }
 }
 
-impl TryFrom<TaskOutlineHeader> for OutlineHeader {
-    type Error = ApiProblem;
-
-    fn try_from(header: TaskOutlineHeader) -> Result<Self, Self::Error> {
+impl OutlineHeader {
+    fn new(header: TaskOutlineHeader, fields: Option<&[Field]>) -> Result<Self, ApiProblem> {
+        let includes = |field| fields.is_none_or(|fields| fields.contains(&field));
         Ok(Self {
-            summary: header.summary.try_into()?,
-            started_at: optional_time(header.started_at)?,
-            ended_at: optional_time(header.ended_at)?,
-            latest_chapter: header.latest_chapter,
-            draft: header.draft.map(TryInto::try_into).transpose()?,
-            waits: convert(header.waits)?,
-            proposals: convert(header.proposals)?,
-            request_links: header.request_links,
-            files: convert(header.files)?,
-            children: convert(header.children)?,
+            summary: includes(Field::Summary)
+                .then(|| header.summary.try_into())
+                .transpose()?,
+            started_at: includes(Field::Timing)
+                .then(|| optional_time(header.started_at))
+                .transpose()?,
+            ended_at: includes(Field::Timing)
+                .then(|| optional_time(header.ended_at))
+                .transpose()?,
+            latest_chapter: includes(Field::Timing).then_some(header.latest_chapter),
+            draft: includes(Field::Draft)
+                .then(|| header.draft.map(TryInto::try_into).transpose())
+                .transpose()?,
+            waits: includes(Field::Requests)
+                .then(|| convert(header.waits))
+                .transpose()?,
+            proposals: includes(Field::Requests)
+                .then(|| convert(header.proposals))
+                .transpose()?,
+            request_links: includes(Field::Requests).then_some(header.request_links),
+            files: includes(Field::Files)
+                .then(|| convert(header.files))
+                .transpose()?,
+            children: includes(Field::Children)
+                .then(|| convert(header.children))
+                .transpose()?,
         })
     }
 }

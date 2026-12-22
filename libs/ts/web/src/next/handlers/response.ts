@@ -7,12 +7,22 @@ export function emptyResponse(status: number): Response {
   return new Response(null, { status, headers: privateHeaders });
 }
 
-export function readFailure(error: unknown): Response {
+export function readFailure(
+  error: unknown,
+  validationFields?: readonly string[],
+): Response {
   if (error instanceof AccountStoreUnreachable) return emptyResponse(503);
   if (!(error instanceof WebApiError)) return emptyResponse(500);
 
   if (error.code === "not_found.generic") return emptyResponse(404);
   if (error.status === 401) return emptyResponse(401);
+  if (error.status === 422 && error.code === "validation.failed") {
+    const field = error.fieldErrors?.find(({ field }) =>
+      validationFields?.includes(field),
+    )?.field;
+    if (field)
+      return Response.json({ field }, { status: 422, headers: privateHeaders });
+  }
   if (error.kind === "unreachable") return emptyResponse(503);
   return emptyResponse(502);
 }

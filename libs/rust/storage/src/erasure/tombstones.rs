@@ -446,6 +446,60 @@ pub struct StoredTombstone {
     pub class: PurgeClass,
 }
 
+pub enum TombstoneWindow {
+    Count(u64),
+    Ids(Vec<Uuid>),
+}
+
+/// Earliest time that can still receive a tombstone through writes or journal replay.
+pub async fn tombstone_window_start(
+    tx: &impl ConnectionTrait,
+) -> Result<Option<DateTimeWithTimeZone>, StorageError> {
+    let mark = mark::Entity::find_by_id(true)
+        .one(tx)
+        .await
+        .map_err(database_error)?
+        .ok_or(StorageError::Corrupt)?;
+    Ok(mark
+        .tombstone_cutoff
+        .map(|cutoff| Ord::min(cutoff, mark.mark)))
+}
+
+/// Reads the inclusive record, file and version window for a tenant, including unscoped rows.
+pub async fn read_tombstone_window(
+    tx: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    from: Option<DateTimeWithTimeZone>,
+    limit: u64,
+) -> Result<TombstoneWindow, StorageError> {
+    use sea_orm::PaginatorTrait;
+    use tombstones::{Column as T, Entity};
+
+    let mut query = Entity::find()
+        .filter(T::TenantId.eq(tenant_id).or(T::TenantId.is_null()))
+        .filter(T::ScopeKind.is_in(
+            [ScopeKind::Record, ScopeKind::File, ScopeKind::Version].map(ScopeKind::as_str),
+        ));
+    if let Some(from) = from {
+        query = query.filter(T::CreatedAt.gte(from));
+    }
+    let ids = query
+        .clone()
+        .select_only()
+        .column(T::Id)
+        .limit(limit.saturating_add(1))
+        .into_tuple::<Uuid>()
+        .all(tx)
+        .await
+        .map_err(database_error)?;
+    if ids.len() as u64 > limit {
+        return Ok(TombstoneWindow::Count(
+            query.count(tx).await.map_err(database_error)?,
+        ));
+    }
+    Ok(TombstoneWindow::Ids(ids))
+}
+
 impl StoredTombstone {
     pub fn cursor(&self) -> TombstoneCursor {
         TombstoneCursor {

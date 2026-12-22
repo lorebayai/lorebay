@@ -11,6 +11,7 @@ export * from "./knowledge";
 export * from "./namespaces";
 export * from "./notifications";
 export * from "./objects";
+export * from "./outlines";
 export * from "./people";
 export * from "./personal-context";
 export * from "./requests";

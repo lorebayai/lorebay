@@ -2620,6 +2620,7 @@ pub(crate) async fn history<S: WebApiState>(
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
         ("chapter" = Option<i64>, Query, minimum = 1, description = "One chapter number, including its body and records"),
+        ("since" = Option<String>, Query, description = "A saved outline revision. An unusable revision requires a fresh outline. Changes without an event, such as a renewed claim, held pick, passed deadline, or Host rule change, appear on a read without since."),
         ("order" = inline(Option<OutlineOrderParam>), Query, description = "oldest (default) or newest"),
         PageQuery,
     ),
@@ -2645,6 +2646,7 @@ pub(crate) async fn outline<S: WebApiState>(
     ApiQuery(query): ApiQuery<Vec<(String, String)>>,
 ) -> Result<Json<TaskOutlineResponse>, ApiProblem> {
     let input = TaskOutlineInput::builder()
+        .since(page_argument(&query, "since"))
         .chapter(page_argument(&query, "chapter"))
         .order(page_argument(&query, "order"))
         .limit(page_argument(&query, "limit"))

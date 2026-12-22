@@ -3,26 +3,34 @@ use std::cmp::Ordering;
 use aws_lc_rs::aead::{AES_256_GCM, Aad, NONCE_LEN, Nonce, RandomizedNonceKey};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use lorebay_types::{CursorBinding, SortKey};
-use serde::Serialize;
+use sea_orm::prelude::DateTimeWithTimeZone;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use uuid::Uuid;
 
 use super::super::pagination::{MAX_PAGE_SIZE, cursor_binding, decode_keyset, encode_keyset};
+use super::changes::{Changes, Guard, reset};
 use super::{OutlineRead, PageArgument, Position, TaskError, TaskOutlineInput};
-use crate::events::{head_position, outline_event_id};
+use crate::events::{Position as EventPosition, head_position, outline_event_id};
 
-const CURSOR_VERSION: u16 = 1;
-const REVISION_VERSION: u8 = 1;
+const CURSOR_VERSION: u16 = 2;
+const REVISION_VERSION: u8 = 2;
 const REVISION_PURPOSE: &[u8] = b"revision";
 const CONTINUATION_PURPOSE: &[u8] = b"continuation";
 
 pub(super) struct Query<'a> {
     pub chapter: Option<i64>,
     pub limit: usize,
+    since: Option<&'a str>,
     newest: bool,
     cursor: Option<&'a str>,
 }
 
 impl<'a> Query<'a> {
     pub fn parse(input: &'a TaskOutlineInput) -> Result<Self, TaskError> {
+        let since = text(&input.since, "since").map_err(|_| reset())?;
+        if since.is_some() && input.chapter.is_some() {
+            return Err(reset());
+        }
         let chapter = number(input.chapter.as_ref(), "chapter", i64::MAX as u64)?.map(|n| n as i64);
         let limit = number(input.limit.as_ref(), "limit", MAX_PAGE_SIZE)?
             .unwrap_or(lorebay_http::DEFAULT_PAGE_LIMIT.into()) as usize;
@@ -35,6 +43,7 @@ impl<'a> Query<'a> {
             chapter,
             limit,
             newest,
+            since,
             cursor: text(&input.cursor, "cursor")?,
         })
     }
@@ -53,43 +62,70 @@ impl<'a> Query<'a> {
 pub(super) struct Walk {
     pub revision: String,
     pub after: Option<Position>,
+    pub changes: Option<Changes>,
     binding: CursorBinding,
     cipher: RandomizedNonceKey,
 }
 
+#[derive(Deserialize, Serialize)]
+pub(super) struct Revision {
+    version: u8,
+    pub position: EventPosition,
+    pub anchor: Option<Uuid>,
+    pub issued_at: i64,
+    pub parent_id: Option<Uuid>,
+    pub guard: Guard,
+}
+
 impl Walk {
     pub async fn new(read: &OutlineRead<'_>, query: &Query<'_>) -> Result<Self, TaskError> {
+        let scope = format!(
+            "task-outline:{}:{}:{}",
+            read.task.tenant_id, read.task.space_id, read.task.id
+        );
+        let revision_binding = cursor_binding(scope.clone(), CURSOR_VERSION, read.caller);
         let binding = cursor_binding(
             format!(
-                "task-outline:{}:{}:{}:{:?}:{}",
-                read.task.tenant_id, read.task.space_id, read.task.id, query.chapter, query.newest
+                "{scope}:{:?}:{}:{:?}",
+                query.chapter, query.newest, query.since
             ),
             CURSOR_VERSION,
             read.caller,
         );
         let cipher = RandomizedNonceKey::new(&AES_256_GCM, &read.state.task_outline_key())
             .map_err(|_| anyhow::anyhow!("Could not initialize the outline position key"))?;
-        let (revision, after) = if let Some(cursor) = query.cursor {
-            open_cursor(&cipher, &binding, cursor)?
+        let open_revision = |encoded| Revision::open(&cipher, &revision_binding, encoded);
+        let tx = read.handle.transaction();
+        let floor = lorebay_storage::tombstone_window_start(tx)
+            .await
+            .map_err(anyhow::Error::from)?;
+        let base = query.since.map(open_revision).transpose()?;
+        if let Some(base) = &base {
+            base.guard.check(read, floor).await?;
+        }
+        let (revision, after, through) = if let Some(cursor) = query.cursor {
+            let (revision, after) = open_cursor(&cipher, &binding, cursor)?;
+            let issued = open_revision(&revision).map_err(|_| invalid("cursor"))?;
+            issued.guard.check(read, floor).await?;
+            if base.is_some() && outline_event_id(tx, issued.position).await? != issued.anchor {
+                return Err(reset());
+            }
+            (revision, after, issued.position)
         } else {
-            let tx = read.handle.transaction();
-            let position = head_position(tx).await.map_err(anyhow::Error::from)?;
-            let event_id = outline_event_id(tx, position).await?;
-            let payload = (
-                REVISION_VERSION,
-                position,
-                event_id,
-                read.state.now_millis()?,
-                &binding.caller,
-                read.task.tenant_id,
-                read.task.space_id,
-                read.task.id,
-            );
-            (seal(&cipher, REVISION_PURPOSE, &payload)?, None)
+            let revision = Revision::issue(read, floor).await?;
+            let head = revision.position;
+            let payload = (&revision_binding.caller, &revision_binding.list, revision);
+            (seal(&cipher, REVISION_PURPOSE, &payload)?, None, head)
+        };
+        let changes = if let Some(base) = &base {
+            Some(Changes::read(read, base, through, after.is_some()).await?)
+        } else {
+            None
         };
         Ok(Self {
             revision,
             after,
+            changes,
             binding,
             cipher,
         })
@@ -124,29 +160,68 @@ impl Walk {
     }
 }
 
+impl Revision {
+    async fn issue(
+        read: &OutlineRead<'_>,
+        floor: Option<DateTimeWithTimeZone>,
+    ) -> Result<Self, TaskError> {
+        let tx = read.handle.transaction();
+        let position = head_position(tx).await.map_err(anyhow::Error::from)?;
+        Ok(Self {
+            version: REVISION_VERSION,
+            position,
+            anchor: outline_event_id(tx, position).await?,
+            issued_at: read.state.now_millis()?,
+            parent_id: read.task.parent_id,
+            guard: Guard::read(read, floor).await?,
+        })
+    }
+
+    fn open(
+        cipher: &RandomizedNonceKey,
+        binding: &CursorBinding,
+        encoded: &str,
+    ) -> Result<Self, TaskError> {
+        let (caller, scope, revision): (String, String, Self) =
+            open(cipher, REVISION_PURPOSE, encoded).ok_or_else(reset)?;
+        if caller != binding.caller || scope != binding.list || revision.version != REVISION_VERSION
+        {
+            return Err(reset());
+        }
+        Ok(revision)
+    }
+}
+
 fn open_cursor(
     cipher: &RandomizedNonceKey,
     binding: &CursorBinding,
     encoded: &str,
 ) -> Result<(String, Option<Position>), TaskError> {
     let bad = || invalid("cursor");
-    if encoded.len() > lorebay_http::DEFAULT_BODY_LIMIT {
-        return Err(bad());
-    }
-    let mut bytes = URL_SAFE_NO_PAD.decode(encoded).map_err(|_| bad())?;
-    let at = bytes.len().checked_sub(NONCE_LEN).ok_or_else(bad)?;
-    let (body, nonce) = bytes.split_at_mut(at);
-    let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| bad())?;
-    let body = cipher
-        .open_in_place(nonce, Aad::from(CONTINUATION_PURPOSE), body)
-        .map_err(|_| bad())?;
-    let (revision, key): (String, String) = serde_json::from_slice(body).map_err(|_| bad())?;
+    let (revision, key): (String, String) =
+        open(cipher, CONTINUATION_PURPOSE, encoded).ok_or_else(bad)?;
     let key = decode_keyset(binding, Some(&key), bad())?.ok_or_else(bad)?;
     let SortKey::Text(sort) = key.sort_key else {
         return Err(bad());
     };
     let (chapter, kind, at) = serde_json::from_str(&sort).map_err(|_| bad())?;
     Ok((revision, Some((chapter, kind, at, key.id))))
+}
+
+fn open<T: DeserializeOwned>(
+    cipher: &RandomizedNonceKey,
+    purpose: &[u8],
+    encoded: &str,
+) -> Option<T> {
+    if encoded.len() > lorebay_http::DEFAULT_BODY_LIMIT {
+        return None;
+    }
+    let mut bytes = URL_SAFE_NO_PAD.decode(encoded).ok()?;
+    let at = bytes.len().checked_sub(NONCE_LEN)?;
+    let (body, nonce) = bytes.split_at_mut(at);
+    let nonce = Nonce::try_assume_unique_for_key(nonce).ok()?;
+    let body = cipher.open_in_place(nonce, Aad::from(purpose), body).ok()?;
+    serde_json::from_slice(body).ok()
 }
 
 fn seal(

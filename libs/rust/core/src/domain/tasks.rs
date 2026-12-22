@@ -882,12 +882,30 @@ pub async fn delete_task(
         .at_millis(write.now_millis()?)
         .target(DeletedRecord::Task)
         .build();
+    let mut changed = TaskVerdictRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .tasks_declined_as(task.id)
+        .await?;
+    changed.retain(|id| *id != task.id && Some(*id) != task.parent_id);
+    changed.extend(task.parent_id);
     let deleted = delete_task_source(write.transaction(), write.entitlements(), &deletion).await?;
     write.clear_pending_arrivals_for_task(task.tenant_id, task.id, &deleted.result_requests);
     deletion.record(write).await?;
     let mut refs = object_refs("task", task.id, Some(task.space_id));
     refs.version = (task.result_version > 0).then_some(task.result_version);
     write.record(WriteOperation::DeleteTask, &caller.tenant_id, vec![refs]);
+    for id in changed {
+        write.record_kind_metadata(
+            WriteOperation::DeleteTask,
+            crate::TASK_CHANGED,
+            &caller.tenant_id,
+            (
+                vec![object_refs("task", id, Some(task.space_id))],
+                Default::default(),
+            ),
+        );
+    }
     for file in deleted.files {
         write.record(
             WriteOperation::DeleteTask,

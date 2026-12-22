@@ -163,8 +163,7 @@ pub async fn read_checkpoint_pages(server: &Server, tokens: &Value, key: &str, e
 
 pub async fn assert_checkpoint_cursors(
     server: &Server,
-    person: &Value,
-    bob: &Value,
+    (person, bob, agent): (&Value, &Value, &Value),
     expected: &[Value],
 ) {
     let path = format!("{}/{}", tasks_path(), task_key(1));
@@ -205,8 +204,7 @@ pub async fn assert_checkpoint_cursors(
         .await;
     }
     assert_invalid_cursor_times(server, person, &history, cursor, |time| time.to_string()).await;
-    let agent = authorize_for(server, person, "Paging agent").await;
-    let other = create(server, &agent, SPACE, "Other task").await;
+    let other = create(server, agent, SPACE, "Other task").await;
     let other_path = format!(
         "{}/{}/history",
         tasks_path(),

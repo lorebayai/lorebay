@@ -14,7 +14,11 @@ use crate::helpers::{
     Server, assert_problem, create_space, list_page, list_response, login, namespace_space_path,
     request,
 };
-use crate::tasks::helpers::{SPACE, create, setup, space_member};
+use crate::tasks::helpers::{SPACE, append, create, setup, space_member};
+use crate::tasks::{
+    assert_outline_reset, outline_files, outline_has_object, read_settled_outline,
+    wait_for_outline_changes,
+};
 
 #[tokio::test]
 async fn space_files_keep_task_groups_and_filter_files_before_reading_details() {
@@ -43,17 +47,24 @@ async fn space_files_keep_task_groups_and_filter_files_before_reading_details() 
     )
     .await;
     assert_file_visibility(&server, &alice, (&first, &by_task), &created[1]).await;
+    let version = assert_version_changes(&server, (&alice, &agent), &first, &created[2]).await;
     assert_link_records(&server, (&alice, &agent), &first).await;
-    assert_version_detail(&server, (&alice, &agent), &first, &created[2]).await;
+    assert_version_erasure(&server, &alice, &first, &version).await;
     server.stop().await;
 }
 
-async fn assert_version_detail(
+async fn assert_version_changes(
     server: &Server,
     (alice, agent): (&Value, &Value),
     task: &Value,
     original: &Value,
-) {
+) -> String {
+    let outline = format!(
+        "{}/tasks/{}/outline",
+        namespace_space_path(SPACE),
+        task["key"].as_str().unwrap()
+    );
+    let before = read_settled_outline(server, alice, &outline).await;
     let response = registration(server, agent, SPACE, task["task_id"].as_str().unwrap(), json!({
         "name":"notes.md", "size":21, "description":"Updated notes", "content":"Revised<!--draft--> x", "encoding":"utf-8"
     })).await;
@@ -70,23 +81,41 @@ async fn assert_version_detail(
     assert_eq!(version["hash"], original["hash"]);
     assert_eq!(version["versions"], latest["versions"]);
     assert_eq!(version["versions"][0]["hash"], saved["hash"]);
-    for unknown in [
-        "0",
-        "01",
-        "+1",
-        "0x1",
-        "1.0",
-        "9223372036854775808",
-        "9223372036854775807",
-    ] {
-        assert_problem(
-            list_response(&path, server, alice, &[("v", unknown)]).await,
-            StatusCode::NOT_FOUND,
-            "not_found.generic",
-        )
-        .await;
-    }
-    erase_version(server, version["versions"][0]["id"].as_str().unwrap()).await;
+    let checkpoint = append(server, agent, task, "Uploaded revised notes").await;
+    let changed = wait_for_outline_changes(
+        server,
+        alice,
+        (&outline, before["revision"].as_str().unwrap()),
+        "the checkpoint after the new file version",
+        |page| outline_has_object(page, &checkpoint["checkpoint"]["id"]),
+    )
+    .await;
+    let version_id = version["versions"][0]["id"].as_str().unwrap();
+    let row = &outline_files([&changed])[version_id]["record"];
+    assert_eq!(row["id"], original["id"]);
+    assert_eq!(row["version"], 2);
+    assert_invalid_version_queries(server, alice, &path).await;
+    let fresh = list_page(server, alice, &outline, &[]).await;
+    assert_eq!(outline_files([&before, &changed]), outline_files([&fresh]));
+    version_id.to_owned()
+}
+
+async fn assert_version_erasure(server: &Server, alice: &Value, task: &Value, erased_id: &str) {
+    let space = namespace_space_path(SPACE);
+    let key = task["key"].as_str().unwrap();
+    let outline = format!("{space}/tasks/{key}/outline");
+    let fresh = read_settled_outline(server, alice, &outline).await;
+    erase_version(server, erased_id).await;
+    assert_outline_reset(
+        server,
+        alice,
+        &outline,
+        &[("since", fresh["revision"].as_str().unwrap())],
+    )
+    .await;
+    let clean = list_page(server, alice, &outline, &[]).await;
+    assert!(!clean.to_string().contains(erased_id));
+    let path = format!("{space}/files/{key}%2Fnotes.md");
     let erased = list_page(server, alice, &path, &[("v", "2")]).await;
     assert_eq!(
         erased,
@@ -99,6 +128,25 @@ async fn assert_version_detail(
     let bytes = list_response(&format!("{path}/content"), server, alice, &[("v", "1")]).await;
     assert_eq!(bytes.status(), StatusCode::OK);
     assert_eq!(bytes.bytes().await.unwrap(), "x");
+}
+
+async fn assert_invalid_version_queries(server: &Server, alice: &Value, path: &str) {
+    for unknown in [
+        "0",
+        "01",
+        "+1",
+        "0x1",
+        "1.0",
+        "9223372036854775808",
+        "9223372036854775807",
+    ] {
+        assert_problem(
+            list_response(path, server, alice, &[("v", unknown)]).await,
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        )
+        .await;
+    }
 }
 
 pub(crate) async fn erase_version(server: &Server, id: &str) {

@@ -4,10 +4,12 @@ use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::entity::space_task_result;
 use crate::entity::space_task_verdict::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -105,6 +107,19 @@ impl<C: ConnectionTrait> TaskVerdictRepository<'_, C> {
             }
         }
         Ok(latest)
+    }
+
+    /// Lists the tasks with a result declined as a duplicate of `task_id`.
+    pub async fn tasks_declined_as(&self, task_id: Uuid) -> Result<Vec<Uuid>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column(space_task_result::Column::TaskId)
+            .distinct()
+            .inner_join(space_task_result::Entity)
+            .filter(Column::DeclineOfTaskId.eq(task_id))
+            .into_tuple()
+            .all(self.connection)
+            .await
     }
 
     pub async fn clear_decline_of(
