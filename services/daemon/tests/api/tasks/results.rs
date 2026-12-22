@@ -17,7 +17,7 @@ use super::helpers::{
 };
 use super::{
     assert_outline_reset_after_write, outline_files, outline_has_object, outline_objects,
-    wait_for_outline_changes,
+    read_settled_outline, wait_for_outline_changes,
 };
 
 #[tokio::test]
@@ -35,7 +35,7 @@ async fn change_task_keeps_draft_results_until_finish() {
     append(&server, &agent, &task, "Checked the reconciliation inputs").await;
     assert_checkpoint_has_no_thread(&server, &person, &comment_path).await;
     let outline = format!("{path}/outline");
-    let before_drafts = list_page(&server, &person, &outline, &[]).await;
+    let before_drafts = read_settled_outline(&server, &person, &outline).await;
     let first = replace(
         &server,
         &agent,
@@ -1447,7 +1447,7 @@ async fn append_checkpoint_and_link(
     task: &Value,
 ) -> Value {
     let path = format!("{}/{}/outline", tasks_path(), task["key"].as_str().unwrap());
-    let before = list_page(server, person, &path, &[]).await;
+    let before = read_settled_outline(server, person, &path).await;
     let future = json!((Utc::now() + TimeDelta::hours(1)).to_rfc3339());
     link_deliverable(
         server,
@@ -1469,7 +1469,7 @@ async fn append_checkpoint_and_link(
         },
     )
     .await;
-    let fresh = list_page(server, person, &path, &[]).await;
+    let fresh = read_settled_outline(server, person, &path).await;
     assert_ne!(before["header"]["draft"], fresh["header"]["draft"]);
     assert_eq!(delta["header"]["draft"], fresh["header"]["draft"]);
     assert_eq!(outline_files([&before, &delta]), outline_files([&fresh]));
@@ -1515,7 +1515,7 @@ async fn assert_dated_link(
     at: &Value,
 ) {
     let path = format!("{}/{}", tasks_path(), task["key"].as_str().unwrap());
-    let outline = list_page(server, person, &format!("{path}/outline"), &[]).await;
+    let outline = read_settled_outline(server, person, &format!("{path}/outline")).await;
     let objects = outline_objects(&outline);
     let statuses = objects
         .iter()

@@ -16,7 +16,8 @@ use crate::helpers::{
 };
 use crate::tasks::helpers::{SPACE, append, create, setup, space_member};
 use crate::tasks::{
-    assert_outline_reset, outline_files, outline_has_object, wait_for_outline_changes,
+    assert_outline_reset, outline_files, outline_has_object, read_settled_outline,
+    wait_for_outline_changes,
 };
 
 #[tokio::test]
@@ -63,7 +64,7 @@ async fn assert_version_changes(
         namespace_space_path(SPACE),
         task["key"].as_str().unwrap()
     );
-    let before = list_page(server, alice, &outline, &[]).await;
+    let before = read_settled_outline(server, alice, &outline).await;
     let response = registration(server, agent, SPACE, task["task_id"].as_str().unwrap(), json!({
         "name":"notes.md", "size":21, "description":"Updated notes", "content":"Revised<!--draft--> x", "encoding":"utf-8"
     })).await;
@@ -103,7 +104,7 @@ async fn assert_version_erasure(server: &Server, alice: &Value, task: &Value, er
     let space = namespace_space_path(SPACE);
     let key = task["key"].as_str().unwrap();
     let outline = format!("{space}/tasks/{key}/outline");
-    let fresh = list_page(server, alice, &outline, &[]).await;
+    let fresh = read_settled_outline(server, alice, &outline).await;
     erase_version(server, erased_id).await;
     assert_outline_reset(
         server,

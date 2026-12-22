@@ -8,7 +8,9 @@ use crate::helpers::{
 };
 use crate::idempotency::{replay, send};
 use crate::tasks::helpers::{append, create as create_task, space_member};
-use crate::tasks::{outline_has_object, outline_objects, wait_for_outline_changes};
+use crate::tasks::{
+    outline_has_object, outline_objects, read_settled_outline, wait_for_outline_changes,
+};
 
 #[tokio::test]
 #[expect(
@@ -295,7 +297,7 @@ async fn request_web_pick_is_held_undoable_and_beaten_by_immediate_answer() {
         task["key"].as_str().unwrap()
     );
     let path = requests_path();
-    let before = list_page(&server, &alice, &outline, &[]).await;
+    let before = read_settled_outline(&server, &alice, &outline).await;
     let asked = ask_words(
         &server, &agent, "ask",
         json!({"to":to,"task_id":task["task_id"],"question":"Choose route", "options":[{"label":"East"}]}),

@@ -3,7 +3,10 @@ use crate::idempotency;
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
+use lorebay_core::{Position, head_position};
 use reqwest::{Method, StatusCode};
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Order, Query};
 use serde_json::{Value, json};
 use tokio::task::yield_now;
 use tokio::time::{sleep, timeout};
@@ -752,6 +755,28 @@ async fn check_outline_reset(response: reqwest::Response) {
     assert!(reset.get("objects").is_none());
 }
 
+/// Reads the outline once every event written so far is visible, so its revision covers them all.
+pub(crate) async fn read_settled_outline(server: &Server, reader: &Value, path: &str) -> Value {
+    let db = server.open_database().await;
+    let newest = Query::select()
+        .columns(["xid", "seq"])
+        .from("event")
+        .order_by("xid", Order::Desc)
+        .order_by("seq", Order::Desc)
+        .limit(1)
+        .to_owned();
+    let row = db.query_one(&newest).await.unwrap().unwrap();
+    let written = Position {
+        xid: row.try_get_by_index(0).unwrap(),
+        seq: row.try_get_by_index(1).unwrap(),
+    };
+    wait_for_outline("every written event", async || {
+        (head_position(&db).await.unwrap() >= written).then_some(())
+    })
+    .await;
+    list_page(server, reader, path, &[]).await
+}
+
 pub(crate) async fn wait_for_outline_changes(
     server: &Server,
     reader: &Value,
@@ -810,7 +835,7 @@ async fn assert_initial_outline(
     outline_path: &str,
     task: &Value,
 ) -> String {
-    let before = list_page(server, bob, outline_path, &[]).await;
+    let before = read_settled_outline(server, bob, outline_path).await;
     assert_eq!(before["kind"], "task");
     assert_eq!(before["task_id"], task["task_id"]);
     assert_eq!(before["key"], task["key"]);
