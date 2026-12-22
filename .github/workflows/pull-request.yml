@@ -220,7 +220,8 @@ jobs:
 
   integration-shard:
     name: integration (${{ matrix.shard }})
-    runs-on: ubuntu-latest
+    # The renderer's image takes a binary linked on the runner, so the runner's glibc must not be newer than the image's.
+    runs-on: ${{ matrix.shard == 'renderer' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     timeout-minutes: 20
     cache-mode: read
     strategy:
@@ -264,6 +265,7 @@ jobs:
         if: steps.tests.outputs.affected == 'true'
         env:
           PART: ${{ matrix.shard }}
+          RENDERER_PREBUILT: "true"
         run: moon run root:integration-batch -- "$PART" --affected
       - name: Run CLI Tests
         if: ${{ !cancelled() && matrix.shard == 'cli' && steps.tests.outputs.affected == 'true' }}

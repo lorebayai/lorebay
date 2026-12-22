@@ -5,6 +5,10 @@ inputs:
     description: Expression controlling whether rust-cache saves a new entry.
     required: false
     default: "false"
+  cache-version:
+    description: Version in the shared cache key.
+    required: false
+    default: "v7"
 outputs:
   cache-hit:
     description: Whether the Cargo cache restored an exact hit.
@@ -19,7 +23,7 @@ runs:
       id: cargo-cache
       uses: Swatinem/rust-cache@v2.9.3
       with:
-        shared-key: ci-linux-tests-lib-v7
+        shared-key: ci-linux-tests-lib-${{ inputs.cache-version }}
         cache-directories: |
           ~/.cache/lorebay/entity-tools-postgres
           ~/.cache/lorebay/entity-tools-postgres-build

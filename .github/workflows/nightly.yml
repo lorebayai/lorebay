@@ -71,6 +71,23 @@ jobs:
           path: tests/e2e/test-results/
           retention-days: 7
 
+  renderer-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@v7.0.1
+      - name: Setup Moon
+        uses: $/.github/actions/setup-moon
+      - name: Setup Rust
+        uses: $/.github/actions/setup-rust
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v4.4.1
+      - name: Expose Cache Runtime
+        uses: crazy-max/ghaction-github-runtime@v4.1.0
+      - name: Run Renderer Tests
+        run: moon run libs/rust/renderer:integration
+
   story-sweep:
     name: story-sweep (${{ matrix.shard }}/10)
     runs-on: ubuntu-latest
