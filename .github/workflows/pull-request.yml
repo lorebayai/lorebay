@@ -57,6 +57,30 @@ jobs:
 
   lint-crates:
     runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - name: Setup Moon
+        uses: $/.github/actions/setup-moon
+      - name: Check Rust Changes
+        id: rust
+        shell: bash
+        run: moon query tasks --affected --id "^lint$" --toolchain rust < /dev/null | jq -r '"affected=\(.tasks | length > 0)"' >> "$GITHUB_OUTPUT"
+      - name: Setup Rust
+        if: steps.rust.outputs.affected == 'true'
+        uses: $/.github/actions/setup-rust
+      - name: Run Workspace Clippy
+        if: steps.rust.outputs.affected == 'true'
+        run: cargo clippy --workspace --all-targets --locked --features lorebay-server/entity-generation -- -D warnings
+      - name: Run Repo Checks
+        if: ${{ !cancelled() }}
+        run: moon exec root:crate-layers root:request-card --ci --affected --on-failure continue --summary detailed --downstream none
+
+  entities:
+    runs-on: ubuntu-latest
     services:
       postgres:
         image: postgres:18.7@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc
@@ -80,10 +104,6 @@ jobs:
           filter: blob:none
       - name: Setup Moon
         uses: $/.github/actions/setup-moon
-      - name: Check Rust Changes
-        id: rust
-        shell: bash
-        run: moon query tasks --affected --id "^lint$" --toolchain rust < /dev/null | jq -r '"affected=\(.tasks | length > 0)"' >> "$GITHUB_OUTPUT"
       - name: Check Entity Changes
         id: entities
         shell: bash
@@ -92,16 +112,13 @@ jobs:
         if: steps.entities.outputs.affected == 'true'
         run: docker exec ${{ job.services.postgres.id }} psql -U lorebay_test -d postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET fsync = off' -c 'ALTER SYSTEM SET synchronous_commit = off' -c 'ALTER SYSTEM SET full_page_writes = off' -c 'SELECT pg_reload_conf()'
       - name: Setup Rust
-        if: steps.rust.outputs.affected == 'true' || steps.entities.outputs.affected == 'true'
+        if: steps.entities.outputs.affected == 'true'
         uses: $/.github/actions/setup-rust
-      - name: Run Workspace Clippy
-        if: steps.rust.outputs.affected == 'true'
-        run: cargo clippy --workspace --all-targets --locked --features lorebay-server/entity-generation -- -D warnings
-      - name: Run Repo Checks
-        if: ${{ !cancelled() }}
+      - name: Run Entity Checks
+        if: steps.entities.outputs.affected == 'true'
         env:
           DATABASE_URL: postgres://lorebay_test:lorebay_test@127.0.0.1:55432/postgres
-        run: moon exec root:crate-layers root:request-card "root:entities-check-*" --ci --affected --on-failure continue --summary detailed --downstream none
+        run: moon exec "root:entities-check-*" --ci --affected --on-failure continue --summary detailed --downstream none
 
   lint-root:
     runs-on: ubuntu-latest
@@ -122,17 +139,18 @@ jobs:
         run: moon exec :lint :check :plugin --query "project!=[root,lorebay] && language!=rust" --ci --affected --on-failure continue --summary detailed --downstream none
 
   # The require-ci ruleset requires this check by name, and a skipped job counts as passing,
-  # so it always runs and passes only when both lint jobs passed.
+  # so it always runs and passes only when all three lint jobs passed.
   lint:
     if: always()
-    needs: [lint-crates, lint-root]
+    needs: [lint-crates, lint-root, entities]
     runs-on: ubuntu-latest
     steps:
       - name: Check Lint Results
         env:
           CRATES_RESULT: ${{ needs.lint-crates.result }}
           ROOT_RESULT: ${{ needs.lint-root.result }}
-        run: test "$CRATES_RESULT" = success && test "$ROOT_RESULT" = success
+          ENTITIES_RESULT: ${{ needs.entities.result }}
+        run: test "$CRATES_RESULT" = success && test "$ROOT_RESULT" = success && test "$ENTITIES_RESULT" = success
 
   typecheck:
     runs-on: ubuntu-latest
@@ -196,7 +214,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [daemon, cli, server, rest]
+        shard:
+          [
+            daemon-agents,
+            daemon-accounts,
+            daemon-requests,
+            daemon-spaces,
+            cli,
+            server,
+            renderer,
+            core,
+            libs,
+          ]
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
@@ -205,23 +234,28 @@ jobs:
           filter: blob:none
       - name: Setup Moon
         uses: $/.github/actions/setup-moon
+      - name: Check Affected Tests
+        id: tests
+        env:
+          PART: ${{ matrix.shard }}
+        run: python3 -B .moon/integration-batch.py integration "$PART" --affected --check >> "$GITHUB_OUTPUT"
       - name: Setup Rust
+        if: steps.tests.outputs.affected == 'true'
         uses: $/.github/actions/setup-rust
       - name: Setup Docker Buildx
-        if: matrix.shard == 'server'
+        if: matrix.shard == 'renderer' && steps.tests.outputs.affected == 'true'
         uses: docker/setup-buildx-action@v4.4.1
       - name: Expose Cache Runtime
-        if: matrix.shard == 'server'
+        if: matrix.shard == 'renderer' && steps.tests.outputs.affected == 'true'
         uses: crazy-max/ghaction-github-runtime@v4.1.0
       - name: Run Integration Tests
-        if: matrix.shard != 'server'
+        if: steps.tests.outputs.affected == 'true'
         env:
-          SHARD: ${{ matrix.shard }}
-        run: moon run root:integration-batch -- "$SHARD" --affected
-      # The server shard runs its per-project tasks, so the renderer image builds while the server suite compiles and runs.
-      - name: Run Server Tests
-        if: matrix.shard == 'server'
-        run: moon exec :integration --query "project=[libs/rust/renderer,libs/rust/server]" --ci --affected --on-failure continue --summary detailed --downstream none
+          PART: ${{ matrix.shard }}
+        run: moon run root:integration-batch -- "$PART" --affected
+      - name: Run CLI Tests
+        if: ${{ !cancelled() && matrix.shard == 'cli' && steps.tests.outputs.affected == 'true' }}
+        run: cargo test --package lorebay-cli --bins --locked
 
   # The require-ci ruleset requires this check by name, and a skipped job counts as passing,
   # so it always runs and passes only when every shard passed.
@@ -242,7 +276,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(github.event_name == 'merge_group' && '["daemon","server","rest"]' || '["server","rest"]') }}
+        shard: ${{ fromJSON(github.event_name == 'merge_group' && '["daemon-agents","daemon-accounts","daemon-requests","daemon-spaces","server","core","libs"]' || '["server","core","libs"]') }}
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
@@ -251,23 +285,19 @@ jobs:
           filter: blob:none
       - name: Setup Moon
         uses: $/.github/actions/setup-moon
-      - name: Setup Rust
-        uses: $/.github/actions/setup-rust
-      - name: Setup Docker Buildx
-        if: matrix.shard == 'server'
-        uses: docker/setup-buildx-action@v4.4.1
-      - name: Expose Cache Runtime
-        if: matrix.shard == 'server'
-        uses: crazy-max/ghaction-github-runtime@v4.1.0
-      - name: Run Postgres Tests
-        if: matrix.shard != 'server'
+      - name: Check Affected Tests
+        id: tests
         env:
-          SHARD: ${{ matrix.shard }}
-        run: moon run root:integration-postgres-batch -- "$SHARD" --affected
-      # The server shard runs its per-project tasks, so the renderer image builds while the server suite compiles and runs.
-      - name: Run Server Tests
-        if: matrix.shard == 'server'
-        run: moon exec :integration-postgres --query "project=[libs/rust/renderer,libs/rust/server]" --ci --affected --on-failure continue --summary detailed --downstream none
+          PART: ${{ matrix.shard }}
+        run: python3 -B .moon/integration-batch.py integration-postgres "$PART" --affected --check >> "$GITHUB_OUTPUT"
+      - name: Setup Rust
+        if: steps.tests.outputs.affected == 'true'
+        uses: $/.github/actions/setup-rust
+      - name: Run Postgres Tests
+        if: steps.tests.outputs.affected == 'true'
+        env:
+          PART: ${{ matrix.shard }}
+        run: moon run root:integration-postgres-batch -- "$PART" --affected
 
   # The require-ci ruleset requires this check by name, and a skipped job counts as passing,
   # so it always runs and passes only when every shard passed.

@@ -42,6 +42,9 @@ jobs:
       - name: Build Unit Tests
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: cargo test --workspace --exclude lorebay-cli --lib --bins --locked --features lorebay-server/entity-generation --no-run
+      - name: Build CLI Tests
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: cargo test --package lorebay-cli --bins --locked --no-run
       - name: Build Entity Preparer
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: bash ci/generate-entities.sh --build-only
@@ -51,9 +54,3 @@ jobs:
       - name: Build Reference Host
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: cargo build --locked --package lorebay-server --example reference_host
-      - name: Build Server Tests
-        if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: cargo test --package lorebay-server --test api --locked --no-run
-      - name: Build Renderer Tests
-        if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: cargo test --package lorebay-renderer --test api --locked --no-run
