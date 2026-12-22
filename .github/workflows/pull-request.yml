@@ -110,11 +110,22 @@ jobs:
         uses: moonrepo/setup-toolchain@v0.6.5
         with:
           moon-version: 2.6.5
+      - name: Check Rust Changes
+        id: rust
+        shell: bash
+        run: moon query tasks --affected --id "^lint$" --toolchain rust < /dev/null | jq -r '"affected=\(.tasks | length > 0)"' >> "$GITHUB_OUTPUT"
+      - name: Check Entity Changes
+        id: entities
+        shell: bash
+        run: moon query tasks --affected --project root --id "^entities-check-" < /dev/null | jq -r '"affected=\(.tasks | length > 0)"' >> "$GITHUB_OUTPUT"
       - name: Install Rust Toolchain
+        if: steps.rust.outputs.affected == 'true' || steps.entities.outputs.affected == 'true'
         run: bash ci/rust-toolchain.sh
       - name: Configure Test Postgres
+        if: steps.entities.outputs.affected == 'true'
         run: docker exec ${{ job.services.postgres.id }} psql -U lorebay_test -d postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET fsync = off' -c 'ALTER SYSTEM SET synchronous_commit = off' -c 'ALTER SYSTEM SET full_page_writes = off' -c 'SELECT pg_reload_conf()'
       - name: Restore Cargo Cache
+        if: steps.rust.outputs.affected == 'true' || steps.entities.outputs.affected == 'true'
         uses: Swatinem/rust-cache@v2.9.3
         with:
           shared-key: ci-linux-tests-lib-v6
@@ -122,16 +133,9 @@ jobs:
             ~/.cache/lorebay/entity-tools-postgres
             ~/.cache/lorebay/entity-tools-postgres-build
           save-if: "false"
-      - name: Check Rust Changes
-        id: rust
-        shell: bash
-        run: moon query tasks --affected --id lint --toolchain rust | jq -r '"affected=\(.tasks | length > 0)"' >> "$GITHUB_OUTPUT"
       - name: Run Workspace Clippy
         if: steps.rust.outputs.affected == 'true'
         run: cargo clippy --workspace --all-targets --locked --features lorebay-server/entity-generation -- -D warnings
-      - name: Run Lint Checks
-        if: ${{ !cancelled() }}
-        run: moon exec :lint :check :plugin --query "project!=[root,lorebay] && language!=rust" --ci --affected --on-failure continue --summary detailed --downstream none
       - name: Run Repo Checks
         if: ${{ !cancelled() }}
         env:
@@ -162,6 +166,9 @@ jobs:
         run: bash ci/install-lychee.sh
       - name: Run Root Lint
         run: moon ci root:lint --downstream none
+      - name: Run Lint Checks
+        if: ${{ !cancelled() }}
+        run: moon exec :lint :check :plugin --query "project!=[root,lorebay] && language!=rust" --ci --affected --on-failure continue --summary detailed --downstream none
 
   # The require-ci ruleset requires this check by name, and a skipped job counts as passing,
   # so it always runs and passes only when both lint jobs passed.
@@ -220,7 +227,7 @@ jobs:
         with:
           moon-version: 2.6.5
       - name: Build Web Projects
-        run: moon exec :build --query "taskToolchain!=rust" --ci --affected --on-failure continue --summary detailed --downstream none
+        run: moon exec :build --query "language!=rust" --ci --affected --on-failure continue --summary detailed --downstream none
       - name: Install Lock Extension
         env:
           GH_TOKEN: ${{ github.token }}
@@ -253,7 +260,7 @@ jobs:
       - name: Check Rust Changes
         id: rust
         shell: bash
-        run: moon query tasks --affected --id test --toolchain rust | jq -r '"affected=\(.tasks | length > 0)"' >> "$GITHUB_OUTPUT"
+        run: moon query tasks --affected --id "^test$" --toolchain rust < /dev/null | jq -r '"affected=\(.tasks | length > 0)"' >> "$GITHUB_OUTPUT"
       - name: Install Rust Toolchain
         if: steps.rust.outputs.affected == 'true'
         run: bash ci/rust-toolchain.sh
