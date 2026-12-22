@@ -13,9 +13,9 @@ permissions:
   contents: read
 
 env:
-  # Backtraces keep file and line; rust-cache hashes CARGO* variables, so every workflow sharing its key sets the same values.
-  CARGO_PROFILE_DEV_DEBUG: line-tables-only
-  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  # rust-cache hashes CARGO* variables, so workflows sharing its key use the same profiles.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
   # moon refuses runInCI: false tasks while CI is set.
   CI: ""
 
@@ -70,7 +70,7 @@ jobs:
       - name: Restore Cargo Cache
         uses: Swatinem/rust-cache@v2.9.3
         with:
-          shared-key: ci-linux-tests-lib-v5
+          shared-key: ci-linux-tests-lib-v6
           cache-directories: |
             ~/.cache/lorebay/entity-tools-postgres
             ~/.cache/lorebay/entity-tools-postgres-build

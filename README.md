@@ -47,14 +47,15 @@ To change Lorebay, set up the tools as
 
 Every pull request must pass these jobs, then pass them again in the merge queue:
 
-- `format` `:format`; `typecheck` `:typecheck`; `build` `:build`, plus the action lockfile check; `unit` `:test`.
+- `format` runs `:format`, `typecheck` runs `:typecheck` and `unit` runs `:test`.
+- `build` runs web `:build` tasks and the action lockfile check.
 - `lint`: passes when `lint-crates` (`:lint :check :plugin` outside the root
   project, then the root project's `crate-layers`, `request-card` and
   `entities-check-*`: linters and repo checks) and `lint-root` (`root:lint`:
   Prettier and Markdown links across the whole repo, ESLint outside projects
   with their own lint config, and an npm key-management SDK ban in the
   lockfile) pass. Each TypeScript project runs typed ESLint in `lint-crates`.
-- `integration` and `integration-postgres`: the scenario suites on SQLite and on Postgres 18, each in three shards: `daemon` (`services/daemon`, `apps/cli`), `server` (`libs/rust/renderer`, `libs/rust/server`) and `rest` (every other project). `daemon` and `rest` run `root:integration-batch` or `root:integration-postgres-batch`, which tests the shard's affected projects in as few `cargo test` runs as their features allow; `server` runs its affected projects' own tasks. The job passes when all three shards pass.
+- `integration` and `integration-postgres` run the scenario suites on SQLite and Postgres 18 across three shards. The `daemon` shard runs `services/daemon`, `server` runs `libs/rust/renderer` and `libs/rust/server`, and `rest` runs every other project, including `apps/cli` on SQLite. The `daemon` and `rest` shards use `root:integration-batch` or `root:integration-postgres-batch` to group affected projects into as few Cargo runs as their features allow. The `server` shard runs its affected projects' own tasks. The job passes when all three shards pass.
 - `deny`: `moon run services/daemon:deny apps/cli:deny` with `CI` empty; checks
   dependency advisories, bans, licenses and sources for both executables, and
   runs `bash ci/check-ring-ban.sh` to reject `ring` anywhere in the workspace
