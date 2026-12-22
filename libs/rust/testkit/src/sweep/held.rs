@@ -26,6 +26,8 @@ pub(super) async fn run(
     let path = target.path(SPACE)?;
     let bob = add_waiter(server, fixture, target, &path).await?;
     let approval = ask_approval(server, target, &bob).await?;
+    // An agent reaches the space hold only on a request that waits on its own sponsor.
+    let own = ask_approval(server, target, &target.person_id).await?;
     let request = format!("{path}/requests/{}", text(&approval, "id")?);
     let space = Uuid::parse_str(text(&target.space, "id")?)?;
     let scope = (!tenant_wide).then_some(space);
@@ -73,7 +75,7 @@ pub(super) async fn run(
     )
     .await?;
     refused_person_writes(server, fixture, target, &request, ledger).await?;
-    refused_mcp(server, target, &joiner, ledger).await?;
+    refused_mcp(server, target, (&joiner, &own), ledger).await?;
     ensure!(
         target.space_snapshot(server).await? == before,
         "held calls changed the space"
@@ -229,7 +231,7 @@ async fn assert_hold_refusal(response: Response) -> Result<()> {
 async fn refused_mcp(
     server: &RunningServer,
     target: &Target,
-    joiner: &crate::TokenHandle,
+    (joiner, own): (&crate::TokenHandle, &Value),
     ledger: &mut Ledger,
 ) -> Result<()> {
     for (name, operation) in [
@@ -237,6 +239,9 @@ async fn refused_mcp(
         ("change_task", "ChangeTask"),
         ("decline_knowledge", "RejectPersonRequest"),
         ("not_me_request", "NotMeRequest"),
+        ("answer_request", "AnswerRequest"),
+        ("approve_request", "ApproveRequest"),
+        ("decline_request", "DeclineRequest"),
         ("not_me_knowledge", "NotMeKnowledge"),
         ("set_personal_context", "SetPersonalContext"),
     ] {
@@ -246,7 +251,14 @@ async fn refused_mcp(
                 json!({"name":"Review helper","code":target.join_code}),
             )
         } else {
-            (&target.agent, arguments(name, target))
+            let mut args = arguments(name, target);
+            if matches!(
+                name,
+                "answer_request" | "approve_request" | "decline_request"
+            ) {
+                args["request_id"] = own["id"].clone();
+            }
+            (&target.agent, args)
         };
         let result = rpc(
             server,

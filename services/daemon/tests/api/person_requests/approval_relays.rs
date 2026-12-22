@@ -896,3 +896,54 @@ async fn assert_removed_delete_relay_refused(server: &Server, sam: &Value, juno:
     );
     assert_eq!(entry(server, sam, key).await["version"], 2);
 }
+
+async fn ask_approval(server: &Server, agent: &Value, to: &Value) -> Value {
+    call(
+        server,
+        agent,
+        "ask_approval",
+        json!({"space_id":server.space_id(),"to":to,"action":"Deploy"}),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn approve_and_decline_request_record_relays_by_juno() {
+    let (server, sam, juno, harbor, _) = setup_approval().await;
+    let spaces = call(&server, &juno, "list_spaces", json!({})).await;
+    let sam_id = &spaces["items"][0]["caller_person_id"];
+    let asked = ask_approval(&server, &harbor, sam_id).await;
+    let id = asked["id"].as_str().unwrap();
+    let path = format!("{}/approve", by_key(id));
+    body(
+        request(&server, &juno, Method::POST, &path, json!({"quote":WORDS})).await,
+        StatusCode::OK,
+    )
+    .await;
+    let current = read(&server, &sam, id).await;
+    assert_eq!(current["resolution"]["by"]["name"], "alice");
+    assert_eq!(current["resolution"]["outcome"], "Approved");
+    assert_eq!(current["resolution"]["channel"], "relayed by Juno (Claude)");
+    assert!(current["resolution"]["relay"]["attribution"].is_null());
+    let own = ask_approval(&server, &juno, sam_id).await;
+    call(
+        &server,
+        &juno,
+        "decline_request",
+        json!({"request_id":own["id"],"reason":"Not yet","quote":WORDS}),
+    )
+    .await;
+    let current = read(&server, &sam, own["id"].as_str().unwrap()).await;
+    assert_eq!(current["resolution"]["outcome"], "Not yet");
+    assert_eq!(
+        current["resolution"]["channel"],
+        "in chat, relayed by Juno (Claude)"
+    );
+    assert_eq!(
+        current["resolution"]["relay"]["attribution"],
+        format!(
+            "relayed by Juno, which raised {}",
+            own["key"].as_str().unwrap()
+        )
+    );
+}

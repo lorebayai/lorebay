@@ -20,7 +20,9 @@ mod knowledge;
 pub(crate) enum ToolName {
     AcceptTask,
     AddCheckpoint,
+    AnswerRequest,
     ApproveKnowledge,
+    ApproveRequest,
     AskApproval,
     AskQuestion,
     CancelTask,
@@ -28,6 +30,7 @@ pub(crate) enum ToolName {
     ClaimTask,
     CreateTask,
     DeclineKnowledge,
+    DeclineRequest,
     DeclineTask,
     FinishTask,
     GetAgentFileUrl,
@@ -70,6 +73,9 @@ impl ToolName {
             Self::AddCheckpoint => "add_checkpoint",
             Self::ApproveKnowledge => "approve_knowledge",
             Self::NotMeKnowledge => "not_me_knowledge",
+            Self::AnswerRequest => "answer_request",
+            Self::ApproveRequest => "approve_request",
+            Self::DeclineRequest => "decline_request",
             Self::AskApproval => "ask_approval",
             Self::AskQuestion => "ask_question",
             Self::CancelTask => "cancel_task",
@@ -130,6 +136,10 @@ impl OwnedCallTarget {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive tool target map keeps every tool explicit"
+)]
 pub(crate) fn tool_target(
     tool: &RegisteredTool,
     arguments: Option<&JsonObject>,
@@ -184,7 +194,10 @@ pub(crate) fn tool_target(
         ToolName::UploadAgentFile => arg("store_id")
             .map(|id| OwnedCallTarget::Object(TargetKind::File, id))
             .or_else(|| arg("task_id").map(|id| OwnedCallTarget::Object(TargetKind::Task, id))),
-        ToolName::NotMeRequest
+        ToolName::AnswerRequest
+        | ToolName::ApproveRequest
+        | ToolName::DeclineRequest
+        | ToolName::NotMeRequest
         | ToolName::GetPersonRequest
         | ToolName::RevisePersonRequest
         | ToolName::WithdrawRequest => {
@@ -252,6 +265,9 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         knowledge::not_me_knowledge(),
         knowledge::decline_knowledge(),
         knowledge::not_me_request(),
+        knowledge::answer_request(),
+        knowledge::approve_request(),
+        knowledge::decline_request(),
         knowledge::get_personal_context(),
         knowledge::set_personal_context(),
         knowledge::propose_personal_context(),

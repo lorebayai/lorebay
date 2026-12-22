@@ -23,6 +23,9 @@ pub const TOOLS: &[&str] = &[
     "not_me_knowledge",
     "decline_knowledge",
     "not_me_request",
+    "answer_request",
+    "approve_request",
+    "decline_request",
     "finish_task",
     "get_file",
     "get_file_url",
@@ -242,6 +245,12 @@ fn request_arguments(name: &str, target: &Target) -> Option<Value> {
         }
         "not_me_request" => {
             json!({"request_id":target.request["id"],"decision":"01900000-0000-7000-8000-000000000001", "quote":"That was not my decision."})
+        }
+        "answer_request" => {
+            json!({"request_id":target.request["id"],"text":"Yes","quote":"Please do that."})
+        }
+        "approve_request" | "decline_request" => {
+            json!({"request_id":target.request["id"],"quote":"Please do that."})
         }
         "withdraw_request" | "get_request" => json!({"request_id":target.request["id"]}),
         "get_session_start" | "list_arrivals" => json!({"agent_id":target.agent_id}),
