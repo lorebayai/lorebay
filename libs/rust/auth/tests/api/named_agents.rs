@@ -1975,7 +1975,18 @@ async fn create_space_and_bind_agent_enforce_locks_roles_and_endings() -> Result
             .await?;
         }
         let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
-        assert_agent_space_creation_and_locks(db, &harness, (&auth, &parts, &prompt), &alice).await
+        let mut accounts = auth.clone();
+        accounts.people_source = lorebay_auth::PeopleSource::Accounts;
+        let context = (&auth, &accounts, &parts, &prompt);
+        let (bob, bob_browser) =
+            assert_agent_space_creation_and_locks(db, &harness, context, &alice).await?;
+        assert_create_and_bind_connection_classification(
+            db,
+            &harness,
+            context,
+            (&alice, &bob, &bob_browser),
+        )
+        .await
     })
     .await
 }
@@ -1987,16 +1998,19 @@ async fn create_space_and_bind_agent_enforce_locks_roles_and_endings() -> Result
 async fn assert_agent_space_creation_and_locks(
     db: &super::helpers::TestDatabase,
     harness: &AuthHarness,
-    (auth, parts, prompt): (&lorebay_auth::AuthState, &Parts, &SpaceJoinPrompt),
+    (auth, accounts, parts, prompt): (
+        &lorebay_auth::AuthState,
+        &lorebay_auth::AuthState,
+        &Parts,
+        &SpaceJoinPrompt,
+    ),
     alice: &Value,
-) -> Result<()> {
-    let mut accounts = auth.clone();
-    accounts.people_source = lorebay_auth::PeopleSource::Accounts;
+) -> Result<(Value, Value)> {
     let bob = cli_sign_in(auth, "bob").await?;
     let bob_browser = create_browser_session(auth, "bob").await?;
     let bob_caller = token_caller(auth, token(&bob)?, "org-a").await?;
     let people_path = format!("/namespaces/org-a/people/{}", bob_caller.person_id);
-    set_org_person_role(&accounts, token(alice)?, &people_path, "admin").await?;
+    set_org_person_role(accounts, token(alice)?, &people_path, "admin").await?;
 
     let resolver = lorebay_auth::caller_resolver(parts, lorebay_auth::WEB_API_SURFACE)?;
     let bob_conn = connection(auth, token(&bob)?, "Bob creator").await?;
@@ -2059,7 +2073,7 @@ async fn assert_agent_space_creation_and_locks(
         assert_eq!(ordered.space.name, "Tenant lock order");
     }
 
-    set_org_person_role(&accounts, token(alice)?, &people_path, "member").await?;
+    set_org_person_role(accounts, token(alice)?, &people_path, "member").await?;
     let policy = Arc::new(TaskReadPolicy::default());
     policy.admin_only_create_space.store(true, Ordering::SeqCst);
     let policy_auth = harness.state_with_policy(policy.clone())?;
@@ -2158,7 +2172,7 @@ async fn assert_agent_space_creation_and_locks(
     );
 
     if db.observer.is_some() {
-        set_org_person_role(&accounts, token(alice)?, &people_path, "admin").await?;
+        set_org_person_role(accounts, token(alice)?, &people_path, "admin").await?;
         let fresh_admin = resolver
             .select_agent(
                 &VerifiedCaller::Agent(agent_caller(auth, token(&bob_conn)?).await?)
@@ -2178,7 +2192,7 @@ async fn assert_agent_space_creation_and_locks(
                 .await
         });
         timeout(Duration::from_secs(10), entered).await?;
-        set_org_person_role(&accounts, token(alice)?, &people_path, "member").await?;
+        set_org_person_role(accounts, token(alice)?, &people_path, "member").await?;
         let renamed_caller = agent_caller(auth, token(&bob_conn)?).await?;
         lorebay_auth::join_space(
             auth,
@@ -2264,14 +2278,7 @@ async fn assert_agent_space_creation_and_locks(
     );
     assert_eq!(taken_problem.suggestion.as_deref(), Some("team-2"));
 
-    assert_create_and_bind_connection_classification(
-        db,
-        harness,
-        (auth, &accounts, parts, prompt),
-        (alice, &bob, &bob_browser),
-    )
-    .await?;
-    Ok(())
+    Ok((bob, bob_browser))
 }
 
 #[expect(
