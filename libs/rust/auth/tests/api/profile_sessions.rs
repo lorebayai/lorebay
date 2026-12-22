@@ -1,19 +1,21 @@
 use std::sync::Arc;
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use lorebay_auth::{AccountInbound, AuthState, ClaimsConfig, Config, SignUpMode};
+use lorebay_auth::{AccountInbound, AuthState, ClaimsConfig, Config, SessionsEnd, SignUpMode};
 use lorebay_http::IdempotencyKey;
 use lorebay_types::Secret;
+use sea_orm::Condition;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::helpers::{
-    AuthHarness, RecordingAccountStore, TestDatabase, auth_json, auth_request_with_headers,
-    past_org_id, response_json, token, token_sid, wait_for_events, with_database,
+    AuthHarness, RecordingAccountStore, TestDatabase, approved_device_code, auth_json,
+    auth_request_with_headers, count_where, past_org_id, response_json, token, token_sid,
+    token_sub, wait_for_events, with_database,
 };
 
 lorebay_testkit::identity_fixture!();
@@ -168,6 +170,51 @@ async fn end_others_records_one_signed_out_elsewhere() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+#[tokio::test]
+async fn sign_out_everywhere_else_ends_approved_device_requests() -> Result<()> {
+    with_database(async |db| {
+        let (_harness, auth) = profile_account(db).await?;
+        let current = browser_device(&auth, 2).await?;
+        browser_device(&auth, 3).await?;
+        let bearer = token(&current)?;
+        let code = approved_device_code(&auth, bearer, None).await?;
+        let target = (Method::DELETE, "/me/sessions/others");
+        let ended = auth_json(&auth, target, Value::Null, Some(bearer), StatusCode::OK).await?;
+        assert_eq!(ended["ended"]["cli_sign_ins"], 0);
+        let refused = poll_device(&auth, &code, StatusCode::BAD_REQUEST).await?;
+        assert_eq!(refused["error"], "invalid_grant");
+        let conn = auth.database.connection();
+        let cli_sign_ins = count_where(conn, "person_sign_in", Condition::all()).await?;
+        assert_eq!(cli_sign_ins, 0);
+        let fresh = approved_device_code(&auth, bearer, None).await?;
+        token(&poll_device(&auth, &fresh, StatusCode::OK).await?).map(|_| ())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn recovery_ends_approved_device_requests() -> Result<()> {
+    with_database(async |db| {
+        let (_harness, auth) = profile_account(db).await?;
+        let browser = browser_device(&auth, 2).await?;
+        let code = approved_device_code(&auth, token(&browser)?, None).await?;
+        let account = token_sub(&browser)?;
+        let cutoff = SystemTime::now().into();
+        AccountInbound::new(auth.clone())
+            .delete_account_sessions(account, None, SessionsEnd::PasswordRecovered, cutoff)
+            .await?;
+        let refused = poll_device(&auth, &code, StatusCode::BAD_REQUEST).await?;
+        assert_eq!(refused["error"], "invalid_grant");
+        Ok(())
+    })
+    .await
+}
+
+async fn poll_device(auth: &AuthState, code: &str, status: StatusCode) -> Result<Value> {
+    let request = json!({"grant_type":"urn:ietf:params:oauth:grant-type:device_code", "client_id":"lorebay-cli", "device_code":code});
+    auth_json(auth, (Method::POST, "/oauth/token"), request, None, status).await
 }
 
 #[tokio::test]

@@ -2239,16 +2239,13 @@ fn test_password_hash() -> Result<&'static Secret<String>> {
     HASH.get().context("password hash not initialized")
 }
 
-async fn count_where(connection: &DatabaseConnection, table: &str, condition: Cond) -> Result<i64> {
+pub(super) async fn count_where(db: &DatabaseConnection, table: &str, filter: Cond) -> Result<i64> {
     let query = Query::select()
         .expr(Func::count(Expr::col(Asterisk)))
         .from(Alias::new(table))
-        .cond_where(condition)
+        .cond_where(filter)
         .to_owned();
-    let row = connection
-        .query_one(&query)
-        .await?
-        .context("missing count row")?;
+    let row = db.query_one(&query).await?.context("missing count row")?;
     Ok(row.try_get_by_index(0)?)
 }
 

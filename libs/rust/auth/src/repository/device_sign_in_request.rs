@@ -1,3 +1,4 @@
+use chrono::{DateTime, FixedOffset};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
     QueryFilter, QuerySelect,
@@ -66,6 +67,23 @@ impl<C: ConnectionTrait> DeviceSignInRequestRepository<'_, C> {
 
     pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.update(self.connection).await
+    }
+
+    pub async fn delete_sign_in_requests_by_account(
+        &self,
+        account_id: Uuid,
+        status: &str,
+        through: Option<DateTime<FixedOffset>>,
+    ) -> Result<(), DbErr> {
+        let mut query = Entity::delete_many()
+            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::Status.eq(status))
+            .filter(Column::FreshChallenge.is_null());
+        if let Some(through) = through {
+            query = query.filter(Column::CreatedAt.lte(through));
+        }
+        query.exec(self.connection).await?;
+        Ok(())
     }
 
     pub async fn expired_page(

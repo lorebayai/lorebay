@@ -6,6 +6,7 @@ use std::net::IpAddr;
 use std::slice::from_ref;
 
 use anyhow::anyhow;
+use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
     CallTarget, Caller, CallerError, RecordRef, Refs, Tenant, TenantError, Write, WriteOperation,
     tenants_by_id,
@@ -29,6 +30,7 @@ use super::person_sign_in::{LoginError, Tokens, create_sign_in, new_refresh_toke
 use super::write::{PreparedWrite, finish_write};
 use super::{CLI_CODE_PATH, primary_key};
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
+use crate::entity::account;
 use crate::entity::device_sign_in_request::{ActiveModel, Model};
 use crate::rate_limit::{
     DEVICE_SIGN_IN_PREFIX, DEVICE_VERIFICATION_PREFIX, RateLimitError, check_rate_limit,
@@ -475,9 +477,12 @@ async fn run_device_decision(
                 Some(Claim::Fresh(run)) => Some(run),
                 _ => None,
             };
-            if !browser
-                .is_fresh_for_cli_code(state, Some(&transaction))
+            if lock_device_account(&transaction, account_id)
                 .await?
+                .is_none()
+                || !browser
+                    .is_fresh_for_cli_code(state, Some(&transaction))
+                    .await?
             {
                 return Err(CallerError::FreshSignInRequired { challenge: None }.into());
             }
@@ -600,6 +605,18 @@ pub(crate) async fn exchange_device_code(
     repository.update(model).await?;
     database.commit_write(transaction).await?;
     Ok(tokens)
+}
+
+pub(crate) async fn delete_approved_device_requests(
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+    through: Option<DateTime<FixedOffset>>,
+) -> Result<(), DbErr> {
+    DeviceSignInRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_sign_in_requests_by_account(account_id, DeviceStatus::Approved.as_str(), through)
+        .await
 }
 
 const CLI_DEVICE_NAME: &str = "Lorebay CLI";
@@ -749,6 +766,9 @@ async fn lock_device_request(
         attempt.rollback().await?;
     }
     let (account, tenant) = owner.ok_or(DeviceError::InvalidGrant)?;
+    lock_device_account(transaction, account)
+        .await?
+        .ok_or(DeviceError::InvalidGrant)?;
     if let Err(error) = lock_account_link(transaction, account, &tenant.to_string()).await {
         if matches!(error, AccessError::Tenant(TenantError::NotFound)) {
             let row = repository
@@ -772,6 +792,18 @@ async fn lock_device_request(
         .await?
         .filter(|row| row.account_id == Some(account) && row.tenant_id == Some(tenant))
         .ok_or(DeviceError::InvalidGrant)
+}
+
+async fn lock_device_account(
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+) -> Result<Option<account::Model>, DbErr> {
+    // Session ending takes FOR NO KEY UPDATE on the account.
+    AccountRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_share(account_id)
+        .await
 }
 
 fn device_poll(row: &Model, now: i64) -> Result<Option<DeviceError>, DeviceError> {

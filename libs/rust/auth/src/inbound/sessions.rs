@@ -17,6 +17,7 @@ use super::events::{AccountEvent, AccountEventKind, append_account_event};
 use super::{AccountInbound, InboundError};
 use crate::domain::account::account_scoped_record;
 use crate::domain::account_deletion::refuse_deleted_account;
+use crate::domain::device_sign_in::delete_approved_device_requests;
 use crate::domain::session::{SessionError, session_idle_cutoff};
 use crate::domain::session_end::sign_out_metadata;
 use crate::domain::tenant_deletion::end_person_sign_ins;
@@ -70,6 +71,7 @@ pub(crate) struct SessionEndDetail {
 
 impl AccountInbound {
     /// Ends matching sessions started strictly before `cutoff`, keeping `except`.
+    /// Recovery and sign-out also end approved device requests created through `cutoff`.
     /// Cutoffs use millisecond precision. Identical outcomes replay for 30 days.
     pub async fn delete_account_sessions(
         &self,
@@ -438,5 +440,6 @@ async fn end_cli_sessions(
         .build()
         .lock_by_account_for_no_key_update(account_id, before)
         .await?;
+    delete_approved_device_requests(transaction, account_id, before).await?;
     Ok(end_person_sign_ins(transaction, &ids, now.timestamp_millis(), cli_reason).await?)
 }
