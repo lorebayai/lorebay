@@ -29,9 +29,7 @@ impl Space {
 
     pub fn named(store: &Store, namespace: &str, slug: &str, group: &str) -> Result<Self> {
         api_path(&[namespace, slug])?;
-        let mut store = store.clone();
-        store.namespace = Some(namespace.to_owned());
-        let session = resolve_sign_in(&store, group)?;
+        let session = resolve_namespace_sign_in(store, namespace, group)?;
         Ok(Self::builder().session(session).slug(slug).build())
     }
 
@@ -132,6 +130,17 @@ impl Space {
     pub fn argument(&self) -> String {
         output::shell_word(&format!("{}/{}", self.session.sign_in.namespace, self.slug))
     }
+}
+
+pub(crate) fn resolve_namespace_sign_in(
+    store: &Store,
+    namespace: &str,
+    group: &str,
+) -> Result<Session> {
+    api_path(&[namespace])?;
+    let mut store = store.clone();
+    store.namespace = Some(namespace.to_owned());
+    resolve_sign_in(&store, group)
 }
 
 pub(crate) fn resolve_sign_in(store: &Store, group: &str) -> Result<Session> {

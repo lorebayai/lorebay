@@ -1527,6 +1527,10 @@ async fn assert_missing_surfaces(proxy: &Proxy, space: &str, full: &str) {
         vec!["person", "list"],
         vec!["member", "list", "--space", space],
         vec!["task", "show", full],
+        vec!["namespace", "list"],
+        vec!["namespace", "show", "team"],
+        vec!["file", "list", "--space", space],
+        vec!["request", "list"],
     ] {
         let output = proxy.server.run(&output_args("json", &args)).await;
         assert_eq!(output.status.code(), Some(7));
@@ -1540,6 +1544,7 @@ async fn assert_missing_surfaces(proxy: &Proxy, space: &str, full: &str) {
         ("knowledge", "show", "K-1"),
         ("request", "show", "R-1"),
         ("file", "download", "F-1"),
+        ("file", "show", "F-1"),
     ] {
         let output = proxy
             .server
@@ -1549,14 +1554,19 @@ async fn assert_missing_surfaces(proxy: &Proxy, space: &str, full: &str) {
         let problem: Value = serde_json::from_slice(&output.stderr).unwrap();
         assert_eq!(problem["code"], "server.feature_unsupported");
     }
+    assert_missing_surface_help(proxy).await;
+}
+
+async fn assert_missing_surface_help(proxy: &Proxy) {
     let help = proxy.server.run(&["--help"]).await;
     assert_success(&help);
     assert!(help.stderr.is_empty());
     let text = String::from_utf8_lossy(&help.stdout);
     for description in [
         "Read and change a space's Knowledge",
-        "Submit, read and decide Knowledge requests",
-        "Download task files",
+        "Read, submit and decide requests",
+        "List, show and download task files",
+        "List and show your namespaces",
         "Manage your spaces",
         "Manage a space's members",
         "Read and manage a space's tasks",

@@ -5,7 +5,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    SECOND_USERNAME, Server, WAIT, ask_approval_request, ask_question_request, ask_request,
+    SECOND_USERNAME, Server, WAIT, api, ask_approval_request, ask_question_request, ask_request,
     assert_current_request_approval, assert_decision_receipt, assert_human_request_creation,
     assert_json_request_decline, assert_keyword_request_pages, assert_knowledge_error,
     assert_no_knowledge, assert_own_request_approval_refused, assert_pending_request_listing,
@@ -14,9 +14,9 @@ use crate::helpers::{
     assert_request_decision_failure, assert_request_opened, assert_success, assert_usage, body,
     change_task, contributor, create, create_contributor_request, create_entry,
     create_person_request, create_task, knowledge_context, knowledge_json, knowledge_key,
-    list_items, output_args, parent_submission, person_request_json, propose_rollback,
-    read_entry_version, request_key, request_proposal_id, show_entry, show_person_request,
-    space_path, submit_agent_person_request, team,
+    list_items, next_command, output_args, parent_submission, person_request_json,
+    propose_rollback, read_entry_version, request_key, request_proposal_id, run_list_hint,
+    show_entry, show_person_request, space_path, submit_agent_person_request, team,
 };
 use tokio::time::timeout;
 
@@ -1695,4 +1695,123 @@ async fn request_list_show_and_decide_read_join_as_approval() {
     let shown_after = show_person_request(&server, &space, &key).await;
     assert_eq!(shown_after["status"], "resolved");
     assert_eq!(shown_after["resolution"]["decision"], "decline_agent");
+}
+
+#[tokio::test]
+async fn request_list_prints_waiting_on_you_across_spaces() {
+    let (server, first) = knowledge_context().await;
+    let second = create(&server, "Build").await;
+    let agent = server.agent("Harbor").await;
+    ask_question_request(&server, &first, &agent).await;
+    ask_approval_request(&server, &second, &agent, None).await;
+    let waiting = waiting_on_you(&server).await;
+    assert_eq!(
+        waiting["head"]["by_verb"],
+        json!({"answer": 1, "approve": 1, "review": 0, "decide": 0})
+    );
+    let text = server.run(&["request", "list"]).await;
+    assert_success(&text);
+    assert!(text.stderr.is_empty());
+    assert_eq!(
+        String::from_utf8_lossy(&text.stdout),
+        format!(
+            "2 requests wait on you in Team: 1 to answer · 1 to approve\n{} blocking · oldest 1 min\n{}",
+            waiting["head"]["blocking"],
+            waiting_table(&waiting),
+        )
+    );
+    let json = server.run(&["request", "list", "--json"]).await;
+    assert_success(&json);
+    let mut expected = waiting["items"].as_array().unwrap().clone();
+    expected.push(json!({"head": waiting["head"]}));
+    assert_eq!(list_items(&json), expected);
+}
+
+#[tokio::test]
+async fn request_list_pages_waiting_on_you() {
+    let (server, space) = knowledge_context().await;
+    let agent = server.agent("Harbor").await;
+    for _ in 0..26 {
+        ask_question_request(&server, &space, &agent).await;
+    }
+    for mode in ["human", "json"] {
+        let first = server.run(&output_args(mode, &["request", "list"])).await;
+        assert_success(&first);
+        let next = if mode == "json" {
+            next_command(&first).unwrap()
+        } else {
+            String::from_utf8(first.stderr.clone()).unwrap()
+        };
+        assert!(next.contains("lorebay request list --namespace 'team' --after '"));
+        let last = run_list_hint(&server, &next).await;
+        assert_success(&last);
+        if mode == "json" {
+            let pages = [list_items(&first), list_items(&last)];
+            assert_eq!(pages.each_ref().map(Vec::len), [26, 2]);
+            assert_eq!(pages[0][25]["head"]["total"], 26);
+            assert_eq!(pages[1][1]["head"]["total"], 26);
+        } else {
+            for (page, rows) in [(&first, 25), (&last, 1)] {
+                let text = String::from_utf8_lossy(&page.stdout);
+                assert!(text.starts_with("26 requests wait on you in Team: 26 to answer\n"));
+                assert_eq!(text.lines().count(), rows + 3);
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn request_list_says_nothing_waits() {
+    let server = Server::start().await;
+    server.login().await;
+    let text = server.run(&["request", "list"]).await;
+    assert_success(&text);
+    assert_eq!(
+        String::from_utf8_lossy(&text.stdout),
+        "Nothing is waiting on you in Team.\n"
+    );
+    let json = server.run(&["request", "list", "--json"]).await;
+    assert_success(&json);
+    assert_eq!(
+        list_items(&json),
+        [json!({"head": waiting_on_you(&server).await["head"]})]
+    );
+    for filter in [["--status", "pending"], ["--keyword", "release"]] {
+        let arguments = [&["request", "list", "--json"][..], &filter].concat();
+        assert_usage(&server.run(&arguments).await);
+    }
+}
+
+async fn waiting_on_you(server: &Server) -> Value {
+    server
+        .json(
+            Method::GET,
+            &api("/namespaces/team/requests"),
+            Value::Null,
+            server.credentials()["access_token"].as_str(),
+        )
+        .await
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenarios require each request's row fields."
+)]
+fn waiting_table(waiting: &Value) -> String {
+    let mut table = "Key\tSpace\tTo do\tBlocking\tAsked by\n".to_owned();
+    for item in waiting["items"].as_array().unwrap() {
+        let blocking = if item["blocking"].as_bool().unwrap() {
+            "yes"
+        } else {
+            "no"
+        };
+        table.push_str(&format!(
+            "{}\t{}\t{}\t{blocking}\t{}\n",
+            item["key"].as_str().unwrap(),
+            item["space"]["slug"].as_str().unwrap(),
+            item["verb"].as_str().unwrap(),
+            item["asker"]["name"].as_str().unwrap(),
+        ));
+    }
+    table
 }

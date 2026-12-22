@@ -103,6 +103,22 @@ pub(crate) enum AgentFileCommand {
         #[arg(long, help = "Replace an existing file of the same name")]
         replace: bool,
     },
+    /// List one page of a space's files by task, or one task's files.
+    List {
+        #[arg(long, help = "Space slug or <namespace>/<space>")]
+        space: String,
+        #[arg(long, help = "Show only the files of one task, by key or ID")]
+        task: Option<String>,
+        #[command(flatten)]
+        page: Page,
+    },
+    /// Show a file's record and versions.
+    Show {
+        #[arg(long, help = "Space containing the file")]
+        space: Option<String>,
+        #[arg(help = "File key, ID, text reference, address or short link")]
+        file: String,
+    },
 }
 
 #[derive(Clone, Debug, ValueEnum)]
@@ -329,7 +345,7 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: AgentCommand,
     },
-    /// Download task files.
+    /// List, show and download task files.
     #[command(name = "file")]
     AgentFile {
         #[command(subcommand)]
@@ -386,6 +402,11 @@ pub(crate) enum Command {
     Member {
         #[command(subcommand)]
         command: MemberCommand,
+    },
+    /// List and show your namespaces.
+    Namespace {
+        #[command(subcommand)]
+        command: NamespaceCommand,
     },
     /// Print what a short link, an address or a text reference names.
     Open {
@@ -893,13 +914,22 @@ pub(crate) enum PersonRequestCommand {
         #[arg(long, help = "Entry version the proposal is based on")]
         version: i64,
     },
-    /// List one page of requests, optionally by status and keyword.
+    /// List one page of what waits on you, or of one space's requests.
     List {
-        #[arg(long, help = "Space to list requests from")]
-        space: String,
-        #[arg(long, value_enum, help = "Filter by request status")]
+        #[arg(long, help = "List this space's requests instead")]
+        space: Option<String>,
+        #[arg(
+            long,
+            value_enum,
+            requires = "space",
+            help = "Filter a space's requests by status"
+        )]
         status: Option<PersonRequestStatus>,
-        #[arg(long, help = "Search requests by keyword")]
+        #[arg(
+            long,
+            requires = "space",
+            help = "Search a space's requests by keyword"
+        )]
         keyword: Option<String>,
         #[command(flatten)]
         page: Page,
@@ -1087,6 +1117,17 @@ pub(crate) enum SpaceCommand {
     Show {
         #[arg(help = "Space slug, such as team")]
         space: String,
+    },
+}
+
+#[derive(Clone, Debug, Subcommand)]
+pub(crate) enum NamespaceCommand {
+    /// List one page of your namespaces, Personal first.
+    List(Page),
+    /// Show a namespace's address, your role and what it allows.
+    Show {
+        #[arg(value_name = "NAMESPACE", help = "Namespace slug")]
+        slug: String,
     },
 }
 

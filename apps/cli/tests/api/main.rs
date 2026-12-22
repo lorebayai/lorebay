@@ -13,6 +13,7 @@ mod device;
 mod exports;
 mod goals;
 mod login;
+mod namespaces;
 mod network;
 mod spaces;
 #[expect(
