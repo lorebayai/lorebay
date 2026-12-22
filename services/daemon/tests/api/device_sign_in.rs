@@ -517,13 +517,13 @@ async fn read_device_request_fails_when_caller_is_agent() {
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert_eq!(
         response.json::<Value>().await.unwrap()["code"],
-        "caller.person_only"
+        "caller.browser_only"
     );
     let response = decide(&server, &codes, &agent.tokens, "confirm", Some("team")).await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert_eq!(
         response.json::<Value>().await.unwrap()["code"],
-        "caller.person_only"
+        "caller.browser_only"
     );
     server.stop().await;
 }

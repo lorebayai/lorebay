@@ -5,7 +5,8 @@ use serde_json::{Value, json};
 use url::Url;
 
 use crate::helpers::{
-    REDIRECT_URI, Server, create_space, join_authorized_agent, namespace_space_path, oauth, request,
+    DEVICE_A, REDIRECT_URI, Server, create_password_session_ok, create_space,
+    join_authorized_agent, namespace_space_path, oauth, request,
 };
 
 use super::helpers::{Gate, expire_client, postgres, wait, wait_for_cleanup};
@@ -23,13 +24,14 @@ async fn authorize_client_keeps_first_code_when_cleanup_contends() {
     let gate = Gate::authorization(&server).await;
     let cleanup = Gate::credential_cleanup(&server).await;
     let person = expire_one_refresh_history(&server, &server.tokens().await).await;
+    let session = create_password_session_ok(&server, DEVICE_A).await;
     create_space(&server, &person, "Team").await;
     let client = server.register_client("Concurrent consent").await;
     expire_client(&server, &client).await;
     wait(&server, 1).await;
     let approval = server
         .internal(Method::POST, "/v1/namespaces/team/sign-ins", "127.0.0.1")
-        .bearer_auth(person["access_token"].as_str().unwrap())
+        .bearer_auth(session["access_token"].as_str().unwrap())
         .json(
             &json!({"request": {"client_id":client, "redirect_uri":REDIRECT_URI,
             "response_type":"code", "code_challenge":"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",

@@ -29,6 +29,7 @@ use super::cli_step::{decide_step, step_label};
 use super::person_sign_in::{LoginError, Tokens, create_sign_in, new_refresh_token};
 use super::write::{PreparedWrite, finish_write};
 use super::{CLI_CODE_PATH, primary_key};
+use crate::caller::SignedInAccount;
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::device_sign_in_request::{ActiveModel, Model};
 use crate::entity::{account, account_person};
@@ -38,7 +39,7 @@ use crate::rate_limit::{
 };
 use crate::repository::account::AccountRepository;
 use crate::repository::device_sign_in_request::DeviceSignInRequestRepository;
-use crate::{AuthState, FreshCaller, PersonAccount};
+use crate::{AuthState, FreshCaller};
 
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -241,12 +242,9 @@ pub(super) async fn mint_device_codes(
 
 pub(crate) async fn read_device_request(
     state: &AuthState,
-    caller: &PersonAccount,
+    caller: &SignedInAccount,
     input: DeviceVerification,
 ) -> Result<DeviceDetails, DeviceError> {
-    if caller.cli_tenant_id.is_some() {
-        return Err(CallerError::FreshSignInRequired { challenge: None }.into());
-    }
     let key = state
         .identity
         .address_limit_key(DEVICE_VERIFICATION_PREFIX, input.address);
@@ -265,7 +263,7 @@ pub(crate) async fn read_device_request(
 
 async fn read_device_target(
     state: &AuthState,
-    caller: &PersonAccount,
+    caller: &SignedInAccount,
     normalized: &Secret<String>,
 ) -> Result<(Model, DeviceTarget), DeviceError> {
     let database = state.database.connection();
@@ -305,14 +303,11 @@ async fn read_device_target(
 
 pub(crate) async fn decide_device_request(
     state: &AuthState,
-    person: &PersonAccount,
+    person: &SignedInAccount,
     input: DeviceVerification,
     decision: DeviceDecision,
     idempotency_key: Option<IdempotencyKey>,
 ) -> Result<(), DeviceError> {
-    if person.cli_tenant_id.is_some() {
-        return Err(CallerError::FreshSignInRequired { challenge: None }.into());
-    }
     let row = DeviceSignInRequestRepository::builder()
         .connection(state.database.connection())
         .build()

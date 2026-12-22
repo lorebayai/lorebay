@@ -60,7 +60,7 @@ use crate::helpers::{
     wait_for_database_lock_waiters, wait_for_person_tenant_lock, write_users_file,
 };
 
-use crate::helpers::{cli_credentials, network_cli_credentials};
+use crate::helpers::{browser_session, cli_credentials, network_cli_credentials};
 use crate::sign_in_cleanup::{age_rotated_at, approve_code, sign_in_session};
 
 const COMMIT_REFUSED: &str = "commit refused by host adapter";
@@ -2043,12 +2043,13 @@ async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_loc
         let observer = credential_observer(&fixture).await?;
         let org = auth.org_tenant.get().context("missing org")?.to_owned();
         let deleted_at = Some("2026-01-01T00:00:00+00:00".parse::<DateTimeWithTimeZone>()?);
-        let bearer = log_in(&auth).await?;
+        let session = sign_in_session(&auth).await?;
+        let bearer = session["access_token"].as_str().context("missing session")?;
         let registered = credential_body(credential_request(&auth, (Method::POST, "/oauth/register", json!({"client_name":"Worker", "redirect_uris":[CREDENTIAL_REDIRECT], "token_endpoint_auth_method":"none"}), None)).await?, StatusCode::CREATED).await?;
         let client = registered["client_id"].as_str().context("missing client")?;
-        assert_authorization_removal(&auth, &observer, &bearer, client).await?;
+        assert_authorization_removal(&auth, &observer, bearer, client).await?;
 
-        let code = credential_code(&auth, &observer, client, &bearer).await?;
+        let code = credential_code(&auth, &observer, client, bearer).await?;
         let mut invalid = code.clone();
         invalid["code_verifier"] = json!("wrong-verifier-that-is-still-valid-and-long-enough");
         let refused = credential_body(credential_request(&auth, (Method::POST, "/oauth/token", invalid, None)).await?, StatusCode::BAD_REQUEST).await?;
@@ -2076,7 +2077,7 @@ async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_loc
         assert_eq!(replay["error"], "invalid_grant");
         credential_body(credential_request(&auth, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&tokens)))).await?, StatusCode::UNAUTHORIZED).await?;
 
-        let code = credential_code(&auth, &observer, client, &bearer).await?;
+        let code = credential_code(&auth, &observer, client, bearer).await?;
         let tokens = credential_body(credential_request(&missing, (Method::POST, "/oauth/token", code, None)).await?, StatusCode::OK).await?;
         let refresh = json!({"grant_type":"refresh_token", "client_id":client, "refresh_token":tokens["refresh_token"]});
         set_tenant_deleted(&observer, &org, deleted_at).await?;
@@ -2163,12 +2164,12 @@ async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_loc
         set_tenant_deleted(&observer, &org, None).await?;
         auth.library.run_write(async |write| add_person(write, &person.tenant_id, TenantKind::Org, &person.id, PersonDetails::new(person.username.clone(), person.name.clone())?).await).await?;
 
-        let code = credential_code(&auth, &observer, client, &bearer).await?;
+        let code = credential_code(&auth, &observer, client, bearer).await?;
         let tokens = credential_step(&auth, &observer, (Method::POST, "/oauth/token", code, None), StatusCode::OK).await?;
         let start = credential_body(credential_request(&auth, (Method::GET, "/namespaces/team/session-start", json!({}), Some(credential_bearer(&tokens)))).await?, StatusCode::OK).await?;
         assert!(start.get("agent").is_none());
         let connection = start["connection"].as_str().context("missing connection")?;
-        credential_step(&auth, &observer, (Method::POST, &format!("/namespaces/team/sign-ins/{connection}/disconnect"), json!({"confirm":true}), Some(&bearer)), StatusCode::OK).await?;
+        credential_step(&auth, &observer, (Method::POST, &format!("/namespaces/team/sign-ins/{connection}/disconnect"), json!({"confirm":true}), Some(bearer)), StatusCode::OK).await?;
         observer.close().await?;
         Ok(())
     }).await.unwrap();
@@ -2414,8 +2415,10 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
         let auth = mounted.auth;
         let observer = credential_observer(&fixture).await?;
         let person = log_in(&auth).await?;
+        let session = sign_in_session(&auth).await?;
+        let browser = session["access_token"].as_str().context("missing session")?;
         let registered = credential_body(credential_request(&auth, (Method::POST, "/oauth/register", json!({"client_name":"Worker", "redirect_uris":[CREDENTIAL_REDIRECT], "token_endpoint_auth_method":"none"}), None)).await?, StatusCode::CREATED).await?;
-        let code = credential_code(&auth, &observer, registered["client_id"].as_str().unwrap(), &person).await?;
+        let code = credential_code(&auth, &observer, registered["client_id"].as_str().unwrap(), browser).await?;
         let tokens = credential_step(&auth, &observer, (Method::POST, "/oauth/token", code, None), StatusCode::OK).await?;
         let agent = credential_bearer(&tokens);
         let address = mounted.public;
@@ -2711,11 +2714,12 @@ async fn delete_account_refuses_mounted_callers_with_account_deleted() {
             StatusCode::CREATED,
         )
         .await?;
+        let session = sign_in_session(auth).await?;
         let code = credential_code(
             auth,
             &observer,
             registered["client_id"].as_str().unwrap(),
-            &person,
+            session["access_token"].as_str().context("missing session")?,
         )
         .await?;
         let tokens = credential_step(
@@ -2730,7 +2734,6 @@ async fn delete_account_refuses_mounted_callers_with_account_deleted() {
             .accounts
             .get("alice")
             .context("missing alice account")?;
-        let session = sign_in_session(auth).await?;
         delete_account(auth, alice_account).await?;
         assert_mounted_account_deleted_calls(mounted.public, &person, agent).await;
         let response = mounted_request(mounted.internal, ("POST", "/v1/me/sessions/refresh", None, "Content-Type: application/json\r\n", &json!({"refresh_token":session["refresh_token"]}).to_string())).await;
@@ -2804,10 +2807,11 @@ pub(super) async fn stored_content(fixture: &Fixture) -> Result<(String, String)
         let json_header = "Content-Type: application/json\r\n";
         let login = network_cli_credentials(address, mounted.internal, mounted.auth.bases.api.as_str()).await;
         let person = login["access_token"].as_str().context("missing person token")?;
+        let session = browser_session(mounted.internal, "alice").await;
         let client = mounted_body(&mounted_request(address,("POST","/api/oauth/register",None,json_header,
             &json!({"client_name":"Worker","redirect_uris":[CREDENTIAL_REDIRECT],"token_endpoint_auth_method":"none"}).to_string())).await,201);
         let client = client["client_id"].as_str().context("missing client")?;
-        let decision = mounted_body(&mounted_request(mounted.internal,("POST","/v1/namespaces/team/sign-ins",Some(person),json_header,
+        let decision = mounted_body(&mounted_request(mounted.internal,("POST","/v1/namespaces/team/sign-ins",Some(&session),json_header,
             &credential_authorization(&mounted.auth,client).to_string())).await,201);
         let redirect = Url::parse(decision["redirect"].as_str().context("missing redirect")?)?;
         let code = redirect.query_pairs().find(|(key,_)|key=="code").context("missing code")?.1.into_owned();

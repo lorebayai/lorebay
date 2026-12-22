@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use lorebay_http::{SESSION_FRESH_SIGN_IN_REQUIRED, server_timeout};
+use lorebay_http::{NOT_FOUND_GENERIC, SESSION_FRESH_SIGN_IN_REQUIRED, server_timeout};
 use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem, Redacted};
 use serde_json::{Value, json};
 
@@ -86,8 +86,18 @@ impl CallerError {
                     )
                     .build();
             }
-            Self::InvalidSession | Self::InvalidCallerHeader { .. } => {
-                (422, "Validation failed", 2)
+            Self::InvalidSession => {
+                return join_validation("session_id", "too_long", self.to_string());
+            }
+            Self::InvalidCallerHeader { header, too_long } => {
+                let code = if *too_long { "too_long" } else { "invalid" };
+                return join_validation(header, code, self.to_string());
+            }
+            Self::OtherNamespace { .. } => {
+                return Problem::builder()
+                    .code(NOT_FOUND_GENERIC)
+                    .detail(self.to_string())
+                    .build();
             }
             Self::PersonRequired => (403, "People only", 1),
             Self::Refused(refusal) => return refusal.problem(),
@@ -95,24 +105,6 @@ impl CallerError {
         let mut problem = refusal(self.code(), status, title, exit_code, self.to_string());
         if let Self::AgentTooManyWrites { retry_after, .. } = self {
             problem.retry_after = Some(*retry_after);
-        }
-        if matches!(self, Self::InvalidSession) {
-            problem.errors.push(
-                InvalidField::builder()
-                    .field("session_id")
-                    .code("too_long")
-                    .detail(self.to_string())
-                    .build(),
-            );
-        }
-        if let Self::InvalidCallerHeader { header, too_long } = self {
-            problem.errors.push(
-                InvalidField::builder()
-                    .field(*header)
-                    .code(if *too_long { "too_long" } else { "invalid" })
-                    .detail(self.to_string())
-                    .build(),
-            );
         }
         problem
     }

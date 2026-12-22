@@ -1621,19 +1621,41 @@ pub(super) async fn register_and_authorize_with(
     Ok((client_id, code))
 }
 
+async fn consent_bearer(state: &AuthState, bearer: &str) -> Result<(String, bool)> {
+    if decode_claims_payload(bearer)
+        .ok()
+        .and_then(|claims| claims["kind"].as_str().map(str::to_owned))
+        .as_deref()
+        != Some("person_sign_in")
+    {
+        return Ok((bearer.to_owned(), false));
+    }
+    let profile = response_json(
+        auth_request(state, Method::GET, "/me/profile", Value::Null, Some(bearer)).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let username = profile["username"]
+        .as_str()
+        .context("missing profile username")?;
+    let session = create_browser_session(state, username).await?;
+    Ok((token(&session)?.to_owned(), true))
+}
+
 pub(super) async fn authorize_registered_client(
     state: &AuthState,
     bearer: &str,
     client_id: &str,
     agent_name: &Value,
 ) -> Result<String> {
+    let (consent_token, temporary_session) = consent_bearer(state, bearer).await?;
     let input = json!({
         "client_id": client_id, "redirect_uri": OAUTH_REDIRECT,
         "response_type": "code", "code_challenge": PKCE_CHALLENGE,
         "code_challenge_method": "S256",
         "resource": format!("{}/{}", state.bases.mcp.as_str().trim_end_matches('/'), org_slug(state).await?)
     });
-    let details = read_sign_in_request(state, bearer, &input).await?;
+    let details = read_sign_in_request(state, &consent_token, &input).await?;
     assert_eq!(details["kind"], "first_sign_in");
     assert_eq!(&details["tool"]["name"], agent_name);
     let declared = details["posts_set_by"] == "tool";
@@ -1651,12 +1673,26 @@ pub(super) async fn authorize_registered_client(
             Method::POST,
             &format!("/namespaces/{namespace}/sign-ins"),
             decision,
-            Some(bearer),
+            Some(&consent_token),
         )
         .await?,
         StatusCode::CREATED,
     )
     .await?;
+    if temporary_session {
+        response_json(
+            auth_request(
+                state,
+                Method::DELETE,
+                "/sign-in",
+                Value::Null,
+                Some(&consent_token),
+            )
+            .await?,
+            StatusCode::OK,
+        )
+        .await?;
+    }
     assert_eq!(response["outcome"], "done");
     let redirect = response["redirect"].as_str().context("missing redirect")?;
     let redirect = Url::parse(redirect)?;
@@ -1783,7 +1819,23 @@ pub(super) async fn approved_device_code(
         .as_str()
         .context("missing namespace slug")?;
     if let Some(cli) = cli {
-        assert_device_code_requires_fresh_sign_in(state, &path, cli, namespace).await?;
+        for (method, body) in [
+            (Method::GET, Value::Null),
+            (
+                Method::POST,
+                json!({"decision":"confirm", "namespace":namespace}),
+            ),
+        ] {
+            let refusal = auth_json(
+                state,
+                (method, &path),
+                body,
+                Some(cli),
+                StatusCode::FORBIDDEN,
+            )
+            .await?;
+            assert_eq!(refusal["code"], "caller.browser_only");
+        }
     }
     response_json(
         auth_request(

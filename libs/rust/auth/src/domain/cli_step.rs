@@ -15,6 +15,7 @@ use super::device_sign_in::{
 };
 use super::person_sign_in::cli_sign_in_is_live;
 use super::primary_key;
+use crate::caller::SignedInAccount;
 use crate::domain::stored::stored_id;
 use crate::entity::device_sign_in_request::{ActiveModel, Model};
 use crate::entity::person_sign_in;
@@ -175,7 +176,7 @@ pub(super) fn step_label(
 
 pub(super) async fn decide_step(
     state: &AuthState,
-    caller: &PersonAccount,
+    caller: &SignedInAccount,
     input: &DeviceVerification,
     decision: DeviceDecision,
     row: Model,

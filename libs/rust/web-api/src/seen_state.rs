@@ -1,4 +1,4 @@
-use axum::extract::State;
+use axum::extract::{FromRequest, Request, State};
 use axum::{
     Json, Router,
     routing::{get, post},
@@ -88,9 +88,10 @@ pub(crate) async fn mark<S: WebApiState>(
     State(state): State<S>,
     ApiCaller(caller): ApiCaller,
     ApiPath(path): ApiPath<MarkPath>,
-    ApiJson(body): ApiJson<Value>,
+    request: Request,
 ) -> Result<Json<Marked>, ApiProblem> {
     require_seen_state(state.library(), &caller).map_err(feed_problem)?;
+    let ApiJson(body) = ApiJson::<Value>::from_request(request, &state).await?;
     let body: MarkBody = serde_json::from_value(body).map_err(|_| {
         ApiProblem::invalid(
             "mark",

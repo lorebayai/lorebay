@@ -191,8 +191,8 @@ impl Server {
     }
 
     pub async fn approve_code(&self, client_id: &str) -> String {
-        let tokens = self.tokens().await;
-        self.approve_code_for(client_id, tokens["access_token"].as_str().unwrap(), None)
+        let session = create_password_session_ok(self, DEVICE_A).await;
+        self.approve_code_for(client_id, session["access_token"].as_str().unwrap(), None)
             .await
     }
 
@@ -234,6 +234,7 @@ impl Server {
         namespace: &str,
         posts: Option<bool>,
     ) -> String {
+        let session_token = browser_token(self, person_token).await;
         let mut query = form_urlencoded::Serializer::new(String::new());
         for (key, value) in input.as_object().unwrap() {
             query.append_pair(key, value.as_str().unwrap());
@@ -244,7 +245,7 @@ impl Server {
                 &format!("/v1/me/sign-in-requests/authorize?{}", query.finish()),
                 "127.0.0.1",
             )
-            .bearer_auth(person_token)
+            .bearer_auth(&session_token)
             .send()
             .await
             .unwrap();
@@ -261,7 +262,7 @@ impl Server {
                 &format!("/v1/namespaces/{namespace}/sign-ins"),
                 "127.0.0.1",
             )
-            .bearer_auth(person_token)
+            .bearer_auth(&session_token)
             .json(&body)
             .send()
             .await
@@ -615,6 +616,7 @@ pub async fn join_agent_in_namespace(
 }
 
 pub async fn confirm_agent_join(server: &Server, person: &Value, waiting: &Value) {
+    let session_token = browser_token(server, person["access_token"].as_str().unwrap()).await;
     let code = waiting["short_link"]
         .as_str()
         .unwrap()
@@ -627,7 +629,7 @@ pub async fn confirm_agent_join(server: &Server, person: &Value, waiting: &Value
             &format!("/v1/namespaces/{NAMESPACE}/links/{code}"),
             "127.0.0.1",
         )
-        .bearer_auth(person["access_token"].as_str().unwrap())
+        .bearer_auth(&session_token)
         .send()
         .await
         .unwrap();
@@ -639,7 +641,7 @@ pub async fn confirm_agent_join(server: &Server, person: &Value, waiting: &Value
             &super::namespace_path("/sign-ins"),
             "127.0.0.1",
         )
-        .bearer_auth(person["access_token"].as_str().unwrap())
+        .bearer_auth(&session_token)
         .json(&json!({"request":resolved["request"],"decision":"connect"}))
         .send()
         .await
@@ -650,6 +652,36 @@ pub async fn confirm_agent_join(server: &Server, person: &Value, waiting: &Value
         "{}",
         response.text().await.unwrap()
     );
+}
+
+async fn browser_token(server: &Server, person_token: &str) -> String {
+    if decode_claims(person_token)["kind"] != "person_sign_in" {
+        return person_token.to_owned();
+    }
+    let profile = server
+        .internal(Method::GET, "/v1/me/profile", "127.0.0.1")
+        .bearer_auth(person_token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let session = server
+        .create_session(
+            "127.0.0.1",
+            Some(DEVICE_A),
+            None,
+            password_session(profile["username"].as_str().unwrap(), TEST_PASSWORD),
+        )
+        .await;
+    assert_eq!(session.status(), StatusCode::CREATED);
+    session.json::<Value>().await.unwrap()["access_token"]
+        .as_str()
+        .unwrap()
+        .to_owned()
 }
 
 pub async fn authorize_for(server: &Server, tokens: &Value, name: &str) -> Value {

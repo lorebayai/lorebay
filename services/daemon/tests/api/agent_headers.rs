@@ -1,5 +1,8 @@
+use std::time::Duration;
+
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
+use tokio::time::sleep;
 
 use crate::claim_renewals::{
     create_held, mint_ok, post_renewal, read_task, rfc3339_millis, setup_pair,
@@ -12,8 +15,14 @@ use crate::helpers::{
 const AGENT: &str = "Lorebay-Agent";
 const SESSION: &str = "Lorebay-Session";
 
-/// Headers, then the refusal's status, code and field.
-type Refusal<'a> = (&'a [(&'a str, &'a str)], u16, &'a str, Option<&'a str>);
+/// Headers, then the refusal's status, code, field and field code.
+type Refusal<'a> = (
+    &'a [(&'a str, &'a str)],
+    u16,
+    &'a str,
+    Option<&'a str>,
+    Option<&'a str>,
+);
 
 async fn send(
     (server, tokens): (&Server, &Value),
@@ -92,6 +101,7 @@ async fn web_api_checkpoint_keeps_claim_with_named_session() {
     let renewal = mint_ok(&server, access).await;
     let token = renewal["renewal_token"].as_str().unwrap();
     let body = json!({"task_id": task, "session_id": "chat-1"});
+    sleep(Duration::from_millis(5)).await;
     let renewed = post_renewal(&server, "team", token, body).await;
     assert_eq!(renewed.status(), StatusCode::OK);
     let renewed: Value = renewed.json().await.unwrap();
@@ -111,22 +121,34 @@ async fn web_api_refuses_call_without_usable_agent() {
     let unknown = "01890000-0000-7000-8000-000000000000";
     let long = "s".repeat(257);
     let cases: [Refusal; 5] = [
-        (&[], 422, "agent.not_named", None),
-        (&[(AGENT, unknown)], 404, "not_found.generic", None),
-        (&[(AGENT, "")], 422, "validation.failed", Some(AGENT)),
+        (&[], 422, "agent.not_named", None, None),
+        (&[(AGENT, unknown)], 404, "not_found.generic", None, None),
+        (
+            &[(AGENT, "")],
+            422,
+            "validation.failed",
+            Some(AGENT),
+            Some("invalid"),
+        ),
         (
             &[(AGENT, &agent), (SESSION, &long)],
             422,
             "validation.failed",
             Some(SESSION),
+            Some("too_long"),
         ),
-        (&[(AGENT, &agent)], 403, "caller.person_only", None),
+        (&[(AGENT, &agent)], 403, "caller.person_only", None, None),
     ];
-    for (headers, status, code, field) in cases {
+    for (headers, status, code, field, field_code) in cases {
         let response = send((&server, &tokens), Method::GET, &path, headers, Value::Null).await;
         let status = StatusCode::from_u16(status).unwrap();
         let problem = assert_problem(response, status, code).await;
         assert_eq!(problem["errors"][0]["field"].as_str(), field, "{problem}");
+        assert_eq!(
+            problem["errors"][0]["code"].as_str(),
+            field_code,
+            "{problem}"
+        );
     }
     let ignored = &[(AGENT, "")];
     let response = send((&server, &person), Method::GET, &path, ignored, Value::Null).await;
@@ -163,13 +185,16 @@ async fn list_people_follows_named_agent_and_session() {
     server.stop().await;
 }
 
-fn documents_agent_headers(operation: &Value) -> bool {
-    [AGENT, SESSION].iter().all(|name| {
-        operation["parameters"].as_array().is_some_and(|all| {
-            all.iter()
-                .any(|parameter| parameter["name"] == *name && parameter["in"] == "header")
+fn documented_agent_headers(operation: &Value) -> usize {
+    [AGENT, SESSION]
+        .iter()
+        .filter(|name| {
+            operation["parameters"].as_array().is_some_and(|all| {
+                all.iter()
+                    .any(|parameter| parameter["name"] == **name && parameter["in"] == "header")
+            })
         })
-    })
+        .count()
 }
 
 async fn refuses_repeated_agent(
@@ -217,17 +242,17 @@ async fn openapi_names_agent_headers_on_exactly_routes_that_read_them() {
     let request = server.internal(Method::GET, "/openapi.json", "127.0.0.1");
     let document: Value = request.send().await.unwrap().json().await.unwrap();
     let people = &document["paths"]["/v1/namespaces/{namespace}/people"]["get"];
-    assert!(documents_agent_headers(people), "{people}");
+    assert_eq!(documented_agent_headers(people), 2, "{people}");
     for (path, item) in document["paths"].as_object().unwrap() {
         for (method, operation) in item.as_object().unwrap() {
-            let documented = documents_agent_headers(operation);
+            let documented = documented_agent_headers(operation);
             if !path.starts_with("/v1/namespaces/{namespace}") {
-                assert!(!documented, "{method} {path}");
+                assert_eq!(documented, 0, "{method} {path}");
                 continue;
             }
             let call = (method.as_str(), path.as_str());
             let refused = refuses_repeated_agent(&server, &agent.tokens, call, operation).await;
-            assert_eq!(refused, documented, "{method} {path}");
+            assert_eq!(documented, if refused { 2 } else { 0 }, "{method} {path}");
         }
     }
     server.stop().await;

@@ -170,8 +170,10 @@ pub fn reads_agent_headers(method: &Method, route: &str) -> bool {
         ]
         .iter()
         .any(|suffix| route.ends_with(suffix))
-        // Adding a person takes only a browser session.
-        && !(*method == Method::POST && route.ends_with("/namespaces/{namespace}/people"))
+        // Adding a person or deciding a tool's sign-in takes only a browser session.
+        && !(*method == Method::POST
+            && (route.ends_with("/namespaces/{namespace}/people")
+                || route.ends_with("/namespaces/{namespace}/sign-ins")))
 }
 
 // `ok` and `decline` refuse every agent, whatever its namespace.

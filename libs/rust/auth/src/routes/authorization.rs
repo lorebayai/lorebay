@@ -22,11 +22,11 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::AuthState;
-use crate::caller::PersonAccount;
+use crate::caller::SignedInAccount;
 use crate::domain::access::{linked_person, person_in_tenant};
 use crate::domain::authorization::{
-    self, AuthorizationDecision, AuthorizationError, AuthorizationInput, CLI_CLIENT_ID,
-    SignInRequestDetails,
+    self, AuthorizationDecision, AuthorizationError, AuthorizationInput, AuthorizationTarget,
+    CLI_CLIENT_ID, SignInRequestDetails,
 };
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::named_agents::{self, HandOffDecisionError, HandOffDecisionInput};
@@ -56,9 +56,7 @@ pub(crate) struct AuthorizationRequest {
     code_challenge_method: Option<String>,
     /// The client value to send back in the redirect.
     state: Option<String>,
-    /// The namespace's MCP address or the server's bare MCP address, which resolves to the live bootstrap org.
-    #[param(required = true)]
-    #[schema(required = true, nullable = false)]
+    /// The namespace's MCP address, when the client names one.
     resource: Option<String>,
 }
 
@@ -112,7 +110,7 @@ impl AuthorizationRequest {
     responses(
         (status = 200, body = SignInRequestResponse),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = Object, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.browser_only", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic, including malformed or unresolvable authorization parameters", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = Object, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
@@ -122,7 +120,7 @@ impl AuthorizationRequest {
 )]
 pub(crate) async fn get_sign_in_request(
     State(state): State<AuthState>,
-    caller: PersonAccount,
+    caller: SignedInAccount,
     query: Result<Query<AuthorizationRequest>, QueryRejection>,
 ) -> Result<Response, AuthProblem> {
     let Query(request) = query.map_err(|_| not_found_problem())?;
@@ -146,7 +144,7 @@ pub(crate) async fn get_sign_in_request(
     post,
     path = "/v1/namespaces/{namespace}/sign-ins",
     operation_id = "create_sign_in",
-    description = "The resource must resolve to the namespace in the path.",
+    description = "The resource, when given, must resolve to the namespace in the path.",
     params(("namespace" = String, Path, description = "The namespace's slug")),
     request_body = SignInDecisionRequest,
     responses(
@@ -155,7 +153,7 @@ pub(crate) async fn get_sign_in_request(
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "agent_sign_in.too_many; a refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.browser_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
@@ -169,14 +167,15 @@ pub(crate) async fn get_sign_in_request(
 )]
 pub(crate) async fn create_sign_in(
     State(state): State<AuthState>,
+    _: SignedInAccount,
     caller: VerifiedCaller,
     path: Result<Path<String>, PathRejection>,
-    key: Option<IdempotencyKey>,
     request: Request,
 ) -> Result<Response, AuthProblem> {
     let person = caller.person()?;
     let Path(namespace) = path.map_err(|_| not_found_problem())?;
     let tenant = read_namespace(&state.library, &caller.library_caller(), &namespace).await?;
+    let key = request.extensions().get::<IdempotencyKey>().copied();
     let request: SignInDecisionRequest = read_json(request, &state).await?;
     let keyed =
         sign_in_key(&state, person, &tenant.id, &request, key).map_err(AuthProblem::from)?;
@@ -341,7 +340,12 @@ struct SignInRequestResponse {
     name: Option<String>,
     tool: ToolResponse,
     person: PersonResponse,
-    tenant: TenantResponse,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    tenant: Option<TenantResponse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    namespaces: Option<Vec<TenantResponse>>,
     read_only: bool,
     posts: bool,
     #[schema(required = true)]
@@ -396,10 +400,27 @@ struct TenantResponse {
     name: String,
 }
 
+impl From<lorebay_core::Tenant> for TenantResponse {
+    fn from(tenant: lorebay_core::Tenant) -> Self {
+        Self::builder()
+            .id(tenant.id)
+            .slug(tenant.slug)
+            .name(tenant.name)
+            .build()
+    }
+}
+
 impl From<SignInRequestDetails> for SignInRequestResponse {
     fn from(details: SignInRequestDetails) -> Self {
         let posts = details.authorization.posts;
         let data_terms = details.authorization.vendor.data_terms;
+        let (tenant, namespaces) = match details.target {
+            AuthorizationTarget::Tenant(tenant) => (Some(TenantResponse::from(tenant)), None),
+            AuthorizationTarget::Namespaces(namespaces) => (
+                None,
+                Some(namespaces.into_iter().map(TenantResponse::from).collect()),
+            ),
+        };
         Self::builder()
             .kind("first_sign_in")
             .agent(None)
@@ -419,13 +440,8 @@ impl From<SignInRequestDetails> for SignInRequestResponse {
                     .name(details.person.name)
                     .build(),
             )
-            .tenant(
-                TenantResponse::builder()
-                    .id(details.tenant.id)
-                    .slug(details.tenant.slug)
-                    .name(details.tenant.name)
-                    .build(),
-            )
+            .tenant(tenant)
+            .namespaces(namespaces)
             .read_only(false)
             .posts(posts.unwrap_or(false))
             .posts_set_by(posts.map(|_| "tool"))
@@ -434,9 +450,20 @@ impl From<SignInRequestDetails> for SignInRequestResponse {
     }
 }
 
-#[utoipa::path(get,path="/v1/me/sign-in-requests/{request}",operation_id="get_hand_off_request",params(("request"=String,Path)),responses((status=200,body=SignInRequestResponse)),extensions(("x-internal" = json!(true))))]
+#[utoipa::path(
+    get,
+    path = "/v1/me/sign-in-requests/{request}",
+    operation_id = "get_hand_off_request",
+    params(("request" = String, Path)),
+    responses(
+        (status = 200, body = SignInRequestResponse),
+        (status = 403, description = "caller.browser_only", body = ProblemDocument, content_type = "application/problem+json"),
+    ),
+    extensions(("x-internal" = json!(true))),
+)]
 pub(crate) async fn get_hand_off_request(
     State(state): State<AuthState>,
+    _: SignedInAccount,
     caller: VerifiedCaller,
     Path(request): Path<String>,
 ) -> Result<Response, AuthProblem> {
@@ -576,11 +603,8 @@ fn hand_off_details(
             id: person.id,
             name: person.name,
         },
-        tenant: TenantResponse {
-            id: tenant.id,
-            slug: tenant.slug,
-            name: tenant.name,
-        },
+        tenant: Some(TenantResponse::from(tenant)),
+        namespaces: None,
         read_only: false,
         posts: sign_in.posts,
         posts_set_by: match sign_in.posts_source.as_deref() {

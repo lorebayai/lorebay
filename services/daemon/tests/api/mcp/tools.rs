@@ -619,8 +619,9 @@ async fn assert_multi_agent_selection(
         .unwrap();
     assert_eq!(resolved.status(), StatusCode::OK);
     let resolved: Value = resolved.json().await.unwrap();
+    let session = create_password_session_ok(server, DEVICE_A).await;
     let accepted = server.internal(Method::POST, "/v1/namespaces/team/sign-ins", "127.0.0.1")
-        .bearer_auth(person["access_token"].as_str().unwrap()).json(&json!({"request":resolved["request"],"decision":"connect","name":"Second carried identity","posts":false})).send().await.unwrap();
+        .bearer_auth(session["access_token"].as_str().unwrap()).json(&json!({"request":resolved["request"],"decision":"connect","name":"Second carried identity","posts":false})).send().await.unwrap();
     assert_eq!(accepted.status(), StatusCode::OK);
     let unnamed = call_error(
         server,

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::slice::from_ref;
 
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::Serialize;
@@ -14,8 +15,9 @@ use crate::operation::{OperationAccess, OperationHandle};
 use crate::repository::{MemberRepository, PersonRepository};
 use crate::repository::{SpaceRepository, SpaceSlugRepository};
 use crate::{
-    CallContext, CallOperation, CallTarget, Caller, LibraryState, OrgRole, Tenant, TenantError,
-    TenantKind, person_by_id, read_role, require_live_tenant, resolve_tenant_slug,
+    CallContext, CallOperation, CallTarget, Caller, CallerError, LibraryState, OrgRole, Tenant,
+    TenantError, TenantKind, TenantSlug, person_by_id, read_role, require_live_tenant,
+    resolve_tenant_slug, tenants_by_id,
 };
 
 #[derive(Debug, Error)]
@@ -237,10 +239,13 @@ pub(crate) async fn check_caller_namespace(
     caller: &Caller,
     slug: &str,
 ) -> Result<Tenant, TenantError> {
-    let tenant = resolve_tenant_slug(transaction, slug).await?;
-    if tenant.id != caller.tenant_id {
-        return Err(TenantError::NotFound);
-    }
+    let tenant = match resolve_tenant_slug(transaction, slug).await {
+        Ok(tenant) if tenant.id == caller.tenant_id => tenant,
+        Ok(_) | Err(TenantError::NotFound) => {
+            return Err(wrong_namespace_error(transaction, caller, slug).await?);
+        }
+        Err(error) => return Err(error),
+    };
     person_by_id(transaction, &tenant.id, caller.person_id())
         .await?
         .filter(|person| person.removed_at.is_none())
@@ -249,6 +254,27 @@ pub(crate) async fn check_caller_namespace(
         return Err(anyhow::anyhow!("missing org role").into());
     }
     Ok(tenant)
+}
+
+async fn wrong_namespace_error(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    slug: &str,
+) -> Result<TenantError, TenantError> {
+    if !caller.is_agent() || TenantSlug::try_from(slug.to_owned()).is_err() {
+        return Ok(TenantError::NotFound);
+    }
+    let Some(own) = tenants_by_id(transaction, from_ref(&caller.tenant_id))
+        .await?
+        .remove(&caller.tenant_id)
+    else {
+        return Ok(TenantError::NotFound);
+    };
+    Ok(CallerError::OtherNamespace {
+        own: own.name,
+        called: slug.to_owned(),
+    }
+    .into())
 }
 
 pub async fn resolve_space(
