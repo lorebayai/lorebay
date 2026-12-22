@@ -2317,7 +2317,7 @@ fn auth_personal_context_erasure(parts: &Parts) -> Result<Arc<dyn PersonalContex
 }
 
 fn account_erasure_registry() -> Result<ErasureRegistry> {
-    let spaces = [
+    let scoped = [
         lorebay_auth::space_purge_functions(),
         lorebay_core::comment_purge_functions(),
         lorebay_core::pin_purge_functions(),
@@ -2328,12 +2328,16 @@ fn account_erasure_registry() -> Result<ErasureRegistry> {
         ),
         lorebay_core::export_purge_functions(),
         lorebay_core::space_rows_purge_functions(),
+        lorebay_auth::tenant_purge_functions(),
+        lorebay_core::tenant_purge_functions(),
     ]
     .into_iter()
     .flatten()
     .filter(|purge| {
-        purge.scope_kind() == lorebay_storage::ScopeKind::Space
-            && purge.cause() == lorebay_storage::ErasureCause::Deletion
+        matches!(
+            purge.scope_kind(),
+            lorebay_storage::ScopeKind::Space | lorebay_storage::ScopeKind::Tenant
+        ) && purge.cause() == lorebay_storage::ErasureCause::Deletion
     });
     Ok(ErasureRegistry::new(
         [
@@ -2343,7 +2347,7 @@ fn account_erasure_registry() -> Result<ErasureRegistry> {
         ]
         .into_iter()
         .flatten()
-        .chain(spaces)
+        .chain(scoped)
         .collect(),
         Vec::new(),
     )?
@@ -2360,7 +2364,11 @@ fn test_password_hash() -> Result<&'static Secret<String>> {
     HASH.get().context("password hash not initialized")
 }
 
-async fn count_where(connection: &DatabaseConnection, table: &str, condition: Cond) -> Result<i64> {
+pub(super) async fn count_where(
+    connection: &DatabaseConnection,
+    table: &str,
+    condition: Cond,
+) -> Result<i64> {
     let query = Query::select()
         .expr(Func::count(Expr::col(Asterisk)))
         .from(Alias::new(table))

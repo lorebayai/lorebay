@@ -63,7 +63,8 @@ pub(crate) struct TenantLinkRow {
 
 impl<C: ConnectionTrait> AccountPersonRepository<'_, C> {
     pub async fn account_people(&self, account_id: Uuid) -> Result<Vec<AccountPersonRow>, DbErr> {
-        let query = people_select()
+        // A deleted org's link stays after its person's rows are removed.
+        let query = people_select(JoinType::LeftJoin)
             .column((Entity, Column::TenantId))
             .column((SpacePerson::Table, SpacePerson::RemovedAt))
             .and_where(Expr::col((Entity, Column::AccountId)).eq(account_id))
@@ -327,18 +328,19 @@ fn active_members_select(tenant: Uuid) -> SelectStatement {
 }
 
 fn active_people_select(tenant: Uuid) -> SelectStatement {
-    people_select()
+    people_select(JoinType::InnerJoin)
         .and_where(Expr::col((Entity, Column::TenantId)).eq(tenant))
         .and_where(Expr::col((SpacePerson::Table, SpacePerson::RemovedAt)).is_null())
         .order_by((Entity, Column::PersonId), Order::Asc)
         .to_owned()
 }
 
-fn people_select() -> SelectStatement {
+fn people_select(join: JoinType) -> SelectStatement {
     Query::select()
         .columns([(Entity, Column::PersonId), (Entity, Column::Role)])
         .from(Entity)
-        .inner_join(
+        .join(
+            join,
             SpacePerson::Table,
             Cond::all()
                 .add(

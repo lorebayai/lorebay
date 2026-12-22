@@ -42,26 +42,81 @@ pub fn space_rows_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
     vec![Arc::new(SpaceRowsPurge)]
 }
 
-/// Checks the space deletion and advances one bounded batch of a crate's child-first row purge.
-pub async fn purge_space_row_batches<F, Fut>(
+/// Checks the scope's deletion, then advances one bounded batch of a crate's child-first row purge.
+/// `Corrupt` for a scope that is not of `kind` or not deleted, or for a key range.
+pub async fn purge_row_batches<F, Fut>(
     tx: &DatabaseTransaction,
     request: &PurgeRequest<'_>,
+    kind: ScopeKind,
     step_count: usize,
-    mut remove: F,
+    remove: F,
 ) -> Result<PurgeStep, StorageError>
 where
     F: FnMut(usize, u64) -> Fut,
     Fut: Future<Output = Result<u64, StorageError>>,
 {
-    if request.scope.kind != ScopeKind::Space || request.to.is_some() {
+    if request.scope.kind != kind || request.to.is_some() {
         return Err(StorageError::Corrupt);
     }
-    require_space_deletion(tx, request.scope.id).await?;
-    let (start, mut removed) = request
-        .from
-        .map(parse_cursor)
-        .transpose()?
-        .unwrap_or((0, 0));
+    require_deletion(tx, request.scope).await?;
+    let last_key = remove_next_batch(request.from, step_count, remove).await?;
+    Ok(PurgeStep {
+        done: last_key.is_none(),
+        last_key,
+    })
+}
+
+/// `Corrupt` unless a deletion tombstone names exactly this scope.
+pub async fn require_deletion(tx: &DatabaseTransaction, scope: &Scope) -> Result<(), StorageError> {
+    if covering_tombstones(tx, from_ref(scope))
+        .await?
+        .iter()
+        .any(|row| row.cause == ErasureCause::Deletion)
+    {
+        return Ok(());
+    }
+    Err(StorageError::Corrupt)
+}
+
+/// Deletes the `scope` rows with the lowest primary keys, at most `limit` of them.
+pub fn delete_batch<E: EntityTrait>(
+    entity: E,
+    scope: impl Into<Condition>,
+    limit: u64,
+) -> DeleteStatement {
+    let scope = scope.into();
+    let columns = E::PrimaryKey::iter()
+        .map(PrimaryKeyToColumn::into_column)
+        .collect::<Vec<_>>();
+    let mut keys = Query::select();
+    keys.columns(columns.iter().copied())
+        .from(entity)
+        .cond_where(scope.clone())
+        .order_by_columns(columns.iter().copied().map(|column| (column, Order::Asc)))
+        .limit(limit);
+    let key = if let [column] = columns.as_slice() {
+        column.into_expr()
+    } else {
+        Expr::tuple(columns.into_iter().map(ColumnTrait::into_expr))
+    };
+    Query::delete()
+        .from_table(entity)
+        .cond_where(scope)
+        .and_where(key.in_subquery(keys))
+        .to_owned()
+}
+
+/// Runs the steps from `cursor` to the first that removes rows, and returns where to resume.
+pub(super) async fn remove_next_batch<F, Fut>(
+    cursor: Option<&str>,
+    step_count: usize,
+    mut remove: F,
+) -> Result<Option<String>, StorageError>
+where
+    F: FnMut(usize, u64) -> Fut,
+    Fut: Future<Output = Result<u64, StorageError>>,
+{
+    let (start, mut removed) = cursor.map(parse_cursor).transpose()?.unwrap_or((0, 0));
     if start >= step_count {
         return Err(StorageError::Corrupt);
     }
@@ -69,17 +124,11 @@ where
         let rows = remove(step, MAX_PURGE_ROWS).await?;
         if rows != 0 {
             let total = removed.checked_add(rows).ok_or(StorageError::Corrupt)?;
-            return Ok(PurgeStep {
-                done: false,
-                last_key: Some(format!("{step:02}:{total}")),
-            });
+            return Ok(Some(format!("{step:02}:{total}")));
         }
         removed = 0;
     }
-    Ok(PurgeStep {
-        done: true,
-        last_key: None,
-    })
+    Ok(None)
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
@@ -144,7 +193,7 @@ pub(super) async fn end_space_access(
 
 const MAX_PURGE_ROWS: u64 = 1_000;
 const PART: &str = "core.space_rows";
-const PURGE_STEPS: usize = 33;
+pub(super) const PURGE_STEPS: usize = 33;
 
 struct SpaceRowsPurge;
 
@@ -176,11 +225,17 @@ impl PurgeFunction for SpaceRowsPurge {
         tx: &'a DatabaseTransaction,
         request: &'a PurgeRequest<'a>,
     ) -> BoxFuture<'a, Result<PurgeStep, StorageError>> {
-        purge_space_row_batches(tx, request, PURGE_STEPS, move |step, limit| async move {
-            Ok(purge_space_batch(tx, request.scope.id, step, limit)
-                .await
-                .map_err(anyhow::Error::from)?)
-        })
+        purge_row_batches(
+            tx,
+            request,
+            ScopeKind::Space,
+            PURGE_STEPS,
+            move |step, limit| async move {
+                Ok(purge_space_batch(tx, request.scope.id, step, limit)
+                    .await
+                    .map_err(anyhow::Error::from)?)
+            },
+        )
         .boxed()
     }
 
@@ -200,24 +255,6 @@ impl PurgeFunction for SpaceRowsPurge {
     }
 }
 
-pub(super) async fn require_space_deletion(
-    tx: &DatabaseTransaction,
-    id: Uuid,
-) -> Result<(), StorageError> {
-    let scope = Scope {
-        kind: ScopeKind::Space,
-        id,
-    };
-    if covering_tombstones(tx, from_ref(&scope))
-        .await?
-        .iter()
-        .any(|row| row.cause == ErasureCause::Deletion)
-    {
-        return Ok(());
-    }
-    Err(StorageError::Corrupt)
-}
-
 fn parse_cursor(cursor: &str) -> Result<(usize, u64), StorageError> {
     let (step, rows) = cursor.split_once(':').ok_or(StorageError::Corrupt)?;
     Ok((
@@ -226,7 +263,7 @@ fn parse_cursor(cursor: &str) -> Result<(usize, u64), StorageError> {
     ))
 }
 
-async fn purge_space_batch(
+pub(super) async fn purge_space_batch(
     tx: &DatabaseTransaction,
     id: Uuid,
     step: usize,
@@ -431,32 +468,5 @@ fn ids<E: EntityTrait>(entity: E, column: E::Column, scope: Expr) -> SelectState
         .column(column)
         .from(entity)
         .and_where(scope)
-        .to_owned()
-}
-
-pub(super) fn delete_batch<E: EntityTrait>(
-    entity: E,
-    scope: impl Into<Condition>,
-    limit: u64,
-) -> DeleteStatement {
-    let scope = scope.into();
-    let columns = E::PrimaryKey::iter()
-        .map(PrimaryKeyToColumn::into_column)
-        .collect::<Vec<_>>();
-    let mut keys = Query::select();
-    keys.columns(columns.iter().copied())
-        .from(entity)
-        .cond_where(scope.clone())
-        .order_by_columns(columns.iter().copied().map(|column| (column, Order::Asc)))
-        .limit(limit);
-    let key = if let [column] = columns.as_slice() {
-        column.into_expr()
-    } else {
-        Expr::tuple(columns.into_iter().map(ColumnTrait::into_expr))
-    };
-    Query::delete()
-        .from_table(entity)
-        .cond_where(scope)
-        .and_where(key.in_subquery(keys))
         .to_owned()
 }

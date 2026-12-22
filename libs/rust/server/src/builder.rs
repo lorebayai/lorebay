@@ -678,6 +678,8 @@ impl ServerBuilder {
                 file_purge_functions(entitlements.clone(), events),
                 record_deletion_purge_functions(entitlements),
                 lorebay_core::space_rows_purge_functions(),
+                lorebay_auth::tenant_purge_functions(),
+                lorebay_core::tenant_purge_functions(),
                 export_purge_functions(),
                 moment_fact_purge_functions(),
                 lorebay_core::catch_up_purge_functions(),

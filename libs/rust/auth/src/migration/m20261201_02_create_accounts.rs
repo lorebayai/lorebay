@@ -439,20 +439,12 @@ fn account_person() -> TableCreateStatement {
             "account_person_role_check",
             Expr::col(AccountPerson::Role).is_in(["admin", "member"]),
         ))
+        // No key to `space_person`: the link outlives a deleted org's person.
         .foreign_key(
             ForeignKey::create()
                 .name("account_person_account_id_fkey")
                 .from(AccountPerson::Table, AccountPerson::AccountId)
                 .to(Account::Table, Account::Id),
-        )
-        .foreign_key(
-            ForeignKey::create()
-                .name("account_person_tenant_id_person_id_fkey")
-                .from(
-                    AccountPerson::Table,
-                    (AccountPerson::TenantId, AccountPerson::PersonId),
-                )
-                .to(SpacePerson::Table, (SpacePerson::TenantId, SpacePerson::Id)),
         )
         .to_owned()
 }

@@ -27,7 +27,7 @@ use crate::{
     WriteOperation, WriteSubject,
 };
 
-use super::space_rows_purge::{delete_batch, require_space_deletion};
+use super::space_rows_purge::{delete_batch, require_deletion};
 use super::tenant_input::{TENANT_SLUG_MAX_BYTES, TenantDetails, TenantInputError, TenantSlug};
 use super::time::now_millis;
 
@@ -248,7 +248,8 @@ pub async fn release_tenant_slug_reservations(
 }
 
 /// The Host authorizes deletion and resolves the target tenant's `kind`; `caller` supplies attribution only.
-/// The entry's sole operation; erases the tenant's root scope key and re-erases if already deleted.
+/// The entry's sole operation; erases the tenant's root scope key and re-erases if already deleted,
+/// until the purge removes the tenant's rows; after that it answers not found.
 /// A Host that uses Auth accounts must delete an org through `lorebay_auth::delete_org_tenant`, or
 /// end the org's sign-ins in the same transaction and journal after commit; otherwise a later account deletion cannot finish.
 pub async fn delete_tenant(
@@ -359,18 +360,20 @@ pub async fn delete_tenant_agent_deliveries(
         .await
 }
 
-/// Removes a bounded batch of session deliveries still pointing to a deleted space.
-pub async fn delete_space_agent_deliveries(
+/// Removes a bounded batch of session deliveries still pointing to a deleted space or tenant.
+/// `Corrupt` for a scope of another kind, or one that is not deleted.
+pub async fn delete_scope_agent_deliveries(
     transaction: &DatabaseTransaction,
-    space_id: Uuid,
+    scope: &Scope,
     limit: u64,
 ) -> Result<u64, StorageError> {
-    require_space_deletion(transaction, space_id).await?;
-    let delete = delete_batch(
-        space_agent_delivery::Entity,
-        space_agent_delivery::Column::SpaceId.eq(space_id),
-        limit,
-    );
+    let column = match scope.kind {
+        ScopeKind::Space => space_agent_delivery::Column::SpaceId,
+        ScopeKind::Tenant => space_agent_delivery::Column::TenantId,
+        _ => return Err(StorageError::Corrupt),
+    };
+    require_deletion(transaction, scope).await?;
+    let delete = delete_batch(space_agent_delivery::Entity, column.eq(scope.id), limit);
     let deleted = transaction
         .execute(&delete)
         .await

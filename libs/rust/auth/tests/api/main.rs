@@ -13,6 +13,7 @@ mod org_creation;
 mod org_deletion;
 mod org_people;
 mod tenant_foreign_keys;
+mod tenant_rows;
 mod tokens;
 
 mod profile_sessions;

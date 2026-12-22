@@ -37,7 +37,7 @@ const HOST_LINE: &str = "The org's host records are removed.";
 type Reply<'a, T> = BoxFuture<'a, Result<T>>;
 
 #[derive(Default)]
-struct DeletionHost {
+pub(super) struct DeletionHost {
     allows: AtomicUsize,
     policy_calls: AtomicUsize,
     fail_write: AtomicBool,
@@ -260,7 +260,7 @@ async fn delete_org_rolls_back_with_host_rows_when_host_write_fails() -> Result<
     .await
 }
 
-async fn setup(
+pub(super) async fn setup(
     db: &TestDatabase,
     people: &[&str],
 ) -> Result<(AuthHarness, AuthState, Arc<DeletionHost>, Uuid)> {
@@ -273,12 +273,12 @@ async fn setup(
     Ok((harness, state, host, org))
 }
 
-async fn caller(state: &AuthState, bearer: &str) -> Result<Caller> {
+pub(super) async fn caller(state: &AuthState, bearer: &str) -> Result<Caller> {
     let person = org_person_identity(state, bearer, "org-a").await?;
     Ok(VerifiedCaller::Person(person).library_caller())
 }
 
-async fn seed_content(
+pub(super) async fn seed_content(
     harness: &AuthHarness,
     state: &AuthState,
     owner: &Caller,

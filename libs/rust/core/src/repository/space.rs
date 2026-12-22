@@ -62,6 +62,17 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
             .await
     }
 
+    pub async fn first_id_in(&self, tenant: Uuid) -> Result<Option<Uuid>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::TenantId.eq(tenant))
+            .order_by_asc(Column::Id)
+            .into_tuple::<Uuid>()
+            .one(self.connection)
+            .await
+    }
+
     pub async fn by_join_code(&self, tenant: Uuid, code: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(addressable_space((Entity, Column::Id)))

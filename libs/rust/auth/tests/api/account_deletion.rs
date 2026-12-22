@@ -2156,7 +2156,11 @@ async fn assert_org_b_live(creds: &OrgCreds) -> Result<()> {
     Ok(())
 }
 
-async fn assert_slug_held(state: &AuthState, bob_account: Uuid, slug: &str) -> Result<()> {
+pub(super) async fn assert_slug_held(
+    state: &AuthState,
+    bob_account: Uuid,
+    slug: &str,
+) -> Result<()> {
     let Err(error) = change_profile(
         state,
         bob_account,
@@ -2184,7 +2188,11 @@ async fn assert_one_day_tombstone(harness: &AuthHarness, org_id: Uuid) -> Result
     .await
 }
 
-async fn assert_tombstone(harness: &AuthHarness, scope: Scope, class: PurgeClass) -> Result<Uuid> {
+pub(super) async fn assert_tombstone(
+    harness: &AuthHarness,
+    scope: Scope,
+    class: PurgeClass,
+) -> Result<Uuid> {
     let tombstones =
         covering_tombstones(harness.state.database.connection(), from_ref(&scope)).await?;
     assert_eq!(tombstones.len(), 1);
