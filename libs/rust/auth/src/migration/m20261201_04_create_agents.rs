@@ -23,6 +23,17 @@ impl MigrationTrait for Migration {
         manager.create_table(oauth_code()).await?;
         manager.create_table(refresh_token_history()).await?;
         manager.create_table(token_signing_key()).await?;
+        manager
+            .create_index(
+                Index::create()
+                    .name("token_signing_key_singleton_key")
+                    .table(TokenSigningKey::Table)
+                    .col(TokenSigningKey::Singleton)
+                    .unique()
+                    .and_where(Expr::col(TokenSigningKey::ExpiresAt).is_null())
+                    .to_owned(),
+            )
+            .await?;
         for definition in agent_indexes() {
             manager.create_index(definition).await?;
         }
@@ -347,16 +358,11 @@ fn token_signing_key() -> TableCreateStatement {
         .col(uuid(TokenSigningKey::MasterKeyId))
         .col(blob(TokenSigningKey::WrappedKey))
         .col(timestamp_with_time_zone(TokenSigningKey::CreatedAt))
+        .col(timestamp_with_time_zone_null(TokenSigningKey::ExpiresAt))
         .primary_key(
             Index::create()
                 .name("token_signing_key_pkey")
                 .col(TokenSigningKey::Id),
-        )
-        .index(
-            Index::create()
-                .name("token_signing_key_singleton_key")
-                .col(TokenSigningKey::Singleton)
-                .unique(),
         )
         .check((
             "token_signing_key_singleton_check",

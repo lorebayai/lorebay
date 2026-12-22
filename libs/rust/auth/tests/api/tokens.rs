@@ -22,7 +22,7 @@ use lorebay_auth::{
     CreatedOrg, InboundError, InviteOrgPersonError, NewAccount, NewOrg, OrgPersonInvitation,
     OrgPersonJoin, OrgRole, ProfileChange, SessionsEnd, SignUpMode, UsersFileAccounts, Verified,
     VerifiedCaller, WEB_API_SURFACE, add_org_person, caller_resolver, change_profile, create_org,
-    invite_org_person, remove_expired_credentials, token_verifier,
+    invite_org_person, remove_expired_credentials, rotate_signing_key, token_verifier,
 };
 use lorebay_core::{
     ActorChannel, AllowAll, Allowance, CallContext, CallOperation, Caller, CallerError,
@@ -38,6 +38,7 @@ use lorebay_http::{
     ApiTime, AttemptLimit, Decision, ListenerKind, MemoryRateLimitStore, RateLimitCapabilities,
     RateLimitReservation, RateLimitStore, TargetNamespace, TransactionHit,
 };
+use lorebay_jobs::RunningJobs;
 use lorebay_storage::{KeyProvider, LocalKeyFile};
 use lorebay_types::{Bases, Clock, Parts, Secret, sha256_hex};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
@@ -53,14 +54,15 @@ use crate::conformance::keys::CapturingKeys;
 
 use super::helpers::{
     AuthHarness, InMemoryAccountMap, KeySource, MAX_RESPONSE_BODY_BYTES, OAUTH_REDIRECT,
-    PKCE_CHALLENGE, PKCE_VERIFIER, TestDatabase, UNVERIFIED, agent_sign_in, aligned_now,
-    approved_device_code, assert_agent_ended, assert_agent_ended_detail, assert_cli_ended,
-    assert_cli_ended_http, assert_device_code_requires_fresh_sign_in, assert_personal_access,
-    auth_json, auth_request, auth_request_with_headers, cli_sign_in, create_browser_session,
-    decode_claims_payload, default_bases, future_org_id, hold_row, join_agent_setup,
-    load_users_into, past_org_id, pending_device_code, person_id_in, read_sign_in_request,
-    register_and_authorize, resolve_agent, response_json, timers_with_retention, token, token_sid,
-    token_sub, until, verify_token, wait_for_database_lock_waiters, with_database,
+    PKCE_CHALLENGE, PKCE_VERIFIER, SettableClock, TestDatabase, UNVERIFIED, agent_sign_in,
+    aligned_now, approved_device_code, assert_agent_ended, assert_agent_ended_detail,
+    assert_cli_ended, assert_cli_ended_http, assert_device_code_requires_fresh_sign_in,
+    assert_personal_access, auth_json, auth_request, auth_request_with_headers, cli_sign_in,
+    create_browser_session, decode_claims_payload, default_bases, future_org_id, hold_row,
+    join_agent_setup, load_users_into, past_org_id, pending_device_code, person_id_in,
+    read_sign_in_request, register_and_authorize, resolve_agent, response_json,
+    timers_with_retention, token, token_sid, token_sub, until, verify_token,
+    wait_for_database_lock_waiters, with_database,
 };
 
 lorebay_testkit::identity_fixture!();
@@ -5672,4 +5674,213 @@ async fn race_removal_before_cancel(
     assert_eq!(remove.await??.status(), StatusCode::OK);
     assert_eq!(cancel.await??.status(), StatusCode::UNAUTHORIZED);
     Ok(k_race)
+}
+
+async fn start_shared_key_servers(
+    db: &TestDatabase,
+    org_id: Uuid,
+    t0: SystemTime,
+) -> Result<(AuthHarness, AuthHarness, RunningJobs, RunningJobs)> {
+    let dir = tempfile::tempdir()?;
+    let counter = AtomicUsize::new(0);
+    let accounts = load_users_into(
+        dir.path(),
+        &counter,
+        Arc::new(InMemoryAccountMap::default()),
+        "org-a",
+        &["alice"],
+    )
+    .await?;
+    let a = AuthHarness::open_with(
+        db,
+        None,
+        default_bases()?,
+        Some(accounts.clone()),
+        Some(org_id),
+    )
+    .await?;
+    a.create_org(org_id, "org-a").await?;
+    accounts.apply(&a.state, &org_id.to_string()).await?;
+    let b = AuthHarness::open_with(
+        db,
+        Some(a.key_file.clone()),
+        default_bases()?,
+        None,
+        Some(org_id),
+    )
+    .await?;
+    a.clock.set(t0);
+    b.clock.set(t0);
+    let (ra, rb) = (
+        a.start_signing_keys_job(db).await?,
+        b.start_signing_keys_job(db).await?,
+    );
+    Ok((a, b, ra, rb))
+}
+
+async fn wait_for_jwks_count(state: &AuthState, count: usize) -> Result<JwkSet> {
+    timeout(Duration::from_secs(10), async {
+        loop {
+            let jwks = read_jwks(state).await?;
+            if jwks.keys.len() == count {
+                return Ok(jwks);
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await?
+}
+
+fn token_kid(jwt: &str) -> Result<String> {
+    decode_header(jwt)?.kid.context("missing kid in JWT header")
+}
+
+async fn rotate_harness_key(harness: &AuthHarness) -> Result<()> {
+    let keys = harness
+        .parts
+        .get::<Arc<dyn KeyProvider>>()
+        .context("missing KeyProvider")?;
+    rotate_signing_key(
+        &harness.state.database,
+        keys.as_ref(),
+        &harness.state.config,
+        harness.clock.as_ref(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn rotated_key_keeps_old_tokens_valid_until_they_expire() -> Result<()> {
+    with_database(async |db| {
+        let org = past_org_id(1);
+        let t0 = aligned_now()?;
+        let (a, b, ra, rb) = start_shared_key_servers(db, org, t0).await?;
+        let cli = cli_sign_in(&a.state, "alice").await?;
+        let (old_kid, rt0) = (
+            token_kid(token(&cli)?)?,
+            cli["refresh_token"].as_str().context("rt0")?.to_owned(),
+        );
+        rotate_harness_key(&a).await?;
+        wait_for_jwks_count(&a.state, 2).await?;
+        wait_for_jwks_count(&b.state, 2).await?;
+        let c = AuthHarness::open_with(
+            db,
+            Some(a.key_file.clone()),
+            default_bases()?,
+            None,
+            Some(org),
+        )
+        .await?;
+        assert_eq!(read_jwks(&c.state).await?.keys.len(), 2);
+        assert!(verify_token(&c.parts, token(&cli)?).await?.is_some());
+
+        a.clock.set(t0 + Duration::from_secs(59));
+        b.clock.set(t0 + Duration::from_secs(59));
+        let (rt1, t59) = rotate_str(&a.state, Some("lorebay-cli"), &rt0).await?;
+        let last_old = token(&t59)?.to_owned();
+        assert_eq!(token_kid(&last_old)?, old_kid);
+        assert!(verify_token(&b.parts, &last_old).await?.is_some());
+
+        a.clock.set(t0 + Duration::from_secs(60));
+        b.clock.set(t0 + Duration::from_secs(60));
+        let (rt2, t60) = rotate_str(&a.state, Some("lorebay-cli"), &rt1).await?;
+        let new_kid = token_kid(token(&t60)?)?;
+        assert_ne!(new_kid, old_kid);
+        assert!(verify_token(&b.parts, token(&t60)?).await?.is_some());
+
+        b.clock.set(t0 + Duration::from_secs(960));
+        assert!(verify_token(&b.parts, &last_old).await?.is_some());
+        b.clock.set(t0 + Duration::from_secs(1019));
+        assert!(verify_token(&b.parts, &last_old).await?.is_none());
+
+        for (secs, expected) in [(1559, 2), (1560, 1)] {
+            a.clock.set(t0 + Duration::from_secs(secs));
+            b.clock.set(t0 + Duration::from_secs(secs));
+            assert_eq!(read_jwks(&a.state).await?.keys.len(), expected);
+            let jwks_b = read_jwks(&b.state).await?;
+            assert_eq!(jwks_b.keys.len(), expected);
+            if expected == 1 {
+                assert_eq!(
+                    jwks_b.keys[0].common.key_id.as_deref(),
+                    Some(new_kid.as_str())
+                );
+            }
+        }
+        rotate_str(&a.state, Some("lorebay-cli"), &rt2).await?;
+        ra.stop().await;
+        rb.stop().await;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn refresh_retry_returns_same_successor_across_key_rotation() -> Result<()> {
+    with_database(async |db| {
+        let org = past_org_id(1);
+        let t0 = aligned_now()?;
+        let (a, b, ra, rb) = start_shared_key_servers(db, org, t0).await?;
+        let browser = create_browser_session(&a.state, "alice").await?;
+        let cli = cli_sign_in(&a.state, "alice").await?;
+        let (agent_client, agent) = agent_sign_in(&a.state, token(&cli)?, "rot-agent").await?;
+        rotate_harness_key(&a).await?;
+        wait_for_jwks_count(&a.state, 2).await?;
+        wait_for_jwks_count(&b.state, 2).await?;
+
+        for (client_id, initial) in [
+            (None, &browser),
+            (Some("lorebay-cli"), &cli),
+            (Some(agent_client.as_str()), &agent),
+        ] {
+            a.clock.set(t0 + Duration::from_secs(59));
+            let r0 = initial["refresh_token"].as_str().context("r0")?.to_owned();
+            let (r1, _) = rotate_str(&a.state, client_id, &r0).await?;
+
+            b.clock.set(t0 + Duration::from_secs(61));
+            let (retry, _) = rotate_str(&b.state, client_id, &r0).await?;
+            assert_eq!(retry, r1);
+            rotate_str(&b.state, client_id, &r1).await?;
+        }
+        ra.stop().await;
+        rb.stop().await;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn rotate_signing_key_refuses_without_a_current_key_it_can_open() -> Result<()> {
+    with_database(async |db| {
+        let dir = tempfile::tempdir()?;
+        let unused_file = dir.path().join("unused-keys");
+        let unused_keys = LocalKeyFile::new(Some(unused_file.clone()));
+        let config = Config::builder()
+            .hash_key(Secret::from("0".repeat(64)))
+            .build();
+        let clock = SettableClock::default();
+        assert!(
+            rotate_signing_key(&db.database, &unused_keys, &config, &clock)
+                .await
+                .is_err()
+        );
+        assert!(!unused_file.exists());
+
+        let a = AuthHarness::open_with(db, None, default_bases()?, None, None).await?;
+        let jwks_before = read_jwks(&a.state).await?;
+        assert_eq!(jwks_before.keys.len(), 1);
+
+        let wrong_keys = LocalKeyFile::new(Some(dir.path().join("wrong-keys")));
+        assert!(
+            rotate_signing_key(&db.database, &wrong_keys, &config, &clock)
+                .await
+                .is_err()
+        );
+        assert_eq!(read_jwks(&a.state).await?, jwks_before);
+
+        let b = AuthHarness::open_with(db, Some(a.key_file.clone()), default_bases()?, None, None)
+            .await?;
+        assert_eq!(read_jwks(&b.state).await?, jwks_before);
+        Ok(())
+    })
+    .await
 }

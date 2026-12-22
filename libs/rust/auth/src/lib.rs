@@ -33,6 +33,7 @@ pub use domain::{
         DeletionCounts, OrgDeletion, TenantDeletionError, TenantDeletionPreview, delete_org_tenant,
         delete_org_tenant_checked_in_write, delete_org_tenant_in_write, preview_delete_tenant,
     },
+    token::rotate_signing_key,
     users::{UsersFileAccountMap, UsersFileAccounts},
 };
 

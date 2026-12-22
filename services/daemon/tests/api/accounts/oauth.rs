@@ -5,10 +5,13 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
-use tokio::time::sleep;
+use tokio::process::Command;
+use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
-use crate::helpers::{SECOND_LOOPBACK, Server, mcp_path, oauth};
+use crate::helpers::{
+    SECOND_LOOPBACK, Server, TEST_TIMEOUT, list_response, mcp_path, namespace_path, oauth,
+};
 
 #[tokio::test]
 async fn get_authorization_server_metadata_returns_endpoints_under_bases() {
@@ -336,4 +339,57 @@ async fn assert_error(response: Response, status: StatusCode, error: &str, descr
             "error": error, "error_description": description
         })
     );
+}
+
+#[tokio::test]
+async fn rotate_signing_key_command_reaches_running_server() {
+    let server = Server::start().await;
+    let initial = server.tokens().await;
+    let old_refresh = initial["refresh_token"].as_str().unwrap().to_owned();
+
+    let output = timeout(
+        TEST_TIMEOUT,
+        Command::new(env!("CARGO_BIN_EXE_lorebayd"))
+            .arg("rotate-signing-key")
+            .arg("--config")
+            .arg(server.directory.path().join("server.json"))
+            .env_clear()
+            .env("TOKIO_WORKER_THREADS", "2")
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "rotate-signing-key failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Replaced the signing key."), "{stdout}");
+
+    timeout(Duration::from_secs(10), async {
+        loop {
+            let jwks = server.get(&oauth("/jwks")).await;
+            assert_eq!(jwks.status(), StatusCode::OK);
+            let body: Value = jwks.json().await.unwrap();
+            if body["keys"].as_array().is_some_and(|keys| keys.len() == 2) {
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(
+        list_response(&namespace_path("/people"), &server, &initial, &[])
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let refreshed = server.refresh_oauth("lorebay-cli", &old_refresh).await;
+    assert_eq!(refreshed.status(), StatusCode::OK);
+    server.stop().await;
 }

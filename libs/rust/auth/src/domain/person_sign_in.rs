@@ -738,7 +738,11 @@ async fn rotate_locked_owner(
         .state
         .identity
         .tokens
-        .seal_refresh_successor(&locked.successor_context(context.hash), &refresh_token)
+        .seal_refresh_successor(
+            &locked.successor_context(context.hash),
+            &refresh_token,
+            context.now,
+        )
         .map_err(LoginError::from)?;
     insert_refresh_history(
         context.transaction,
@@ -1269,10 +1273,15 @@ pub(crate) fn issue_tokens(
     refresh_token: Secret<String>,
     now: i64,
 ) -> Result<Tokens, LoginError> {
-    let now = (now / 1000) as u64;
+    let now_secs = u64::try_from((now / 1000).max(0)).map_err(anyhow::Error::from)?;
     let expires_in = state.config.access_token_lifetime_seconds;
     Ok(Tokens::builder()
-        .access_token(state.identity.tokens.sign(subject, now + expires_in, now)?)
+        .access_token(
+            state
+                .identity
+                .tokens
+                .sign(subject, now_secs + expires_in, now)?,
+        )
         .refresh_token(refresh_token)
         .expires_in(expires_in)
         .build())

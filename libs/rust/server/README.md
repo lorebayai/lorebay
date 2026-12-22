@@ -18,8 +18,9 @@ With `org.bootstrap` on, `finish_write` creates or renames the org and writes an
 when unchanged. A `users_file` needs `users_file_accounts` without a custom `account_store`.
 `FileStreams` seal content; `jobs` uses opened parts, `initialize` binds host adapters and `mcp_server_name` defaults to `Lorebay`.
 
-`run()` parses `serve` or `allowlist add|remove <address>` unless the Host sets
-`.command(ServerCommand)`. `try_parse_from` returns clap errors.
+`run()` parses `serve`, `allowlist add|remove <address>`, or
+`rotate-signing-key` unless the Host sets `.command(ServerCommand)`.
+`try_parse_from` returns clap errors.
 `.openapi(document)` registers full logical Host paths under its route prefixes;
 documents omit disabled operations and unused schemas. Both `/v1/openapi.json`
 URLs describe Public `/v1` alone; Internal `/openapi.json` includes Internal routes.

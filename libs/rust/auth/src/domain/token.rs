@@ -1,5 +1,7 @@
+use std::cmp::Ordering;
 use std::str::from_utf8;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, ensure};
 use aws_lc_rs::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
@@ -7,18 +9,22 @@ use aws_lc_rs::hkdf::{HKDF_SHA256, Salt};
 use aws_lc_rs::rand::{self, SystemRandom};
 use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
 use jsonwebtoken::jwk::{Jwk, JwkSet, PublicKeyUse};
-use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
-use lorebay_database::Database;
+use jsonwebtoken::{
+    Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, decode_header, encode,
+};
+use lorebay_database::{Database, WriteError};
 use lorebay_storage::{KeyMaterial, KeyProvider, TOKEN_SIGNING_CONTEXT, WrappedKey};
 use lorebay_types::{Clock, Secret, unix_millis};
-use sea_orm::Set;
+use sea_orm::{DbErr, Set};
 use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use super::stored::{stored_id, stored_time};
+use super::stored::{stored_id, stored_time, wire_time};
 use super::{primary_key, random_id};
+use crate::Config;
 use crate::entity::token_signing_key::{ActiveModel, Model};
 use crate::repository::token_signing_key::TokenSigningKeyRepository;
 
@@ -82,15 +88,63 @@ pub(crate) struct SuccessorContext {
     pub replaced_token_hash: String,
 }
 
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
+#[derive(Clone, Debug)]
+struct SigningKey {
+    id: Uuid,
+    created_at: i64,
+    expires_at: Option<i64>,
+    signing: EncodingKey,
+    verifying: DecodingKey,
+    jwk: Jwk,
+    refresh_successor: Arc<LessSafeKey>,
+}
+
+impl SigningKey {
+    async fn open(keys: &dyn KeyProvider, row: Model) -> Result<Self> {
+        let wrapped = WrappedKey::builder()
+            .master_key_id(row.master_key_id)
+            .bytes(row.wrapped_key)
+            .build();
+        let unwrapped = KeyProvider::unwrap(keys, TOKEN_SIGNING_CONTEXT, &wrapped)
+            .await
+            .context("could not unwrap token-signing key")?;
+        let kid = row.id.to_string();
+        let signing = EncodingKey::from_ec_der(unwrapped.expose());
+        let mut jwk = Jwk::from_encoding_key(&signing, Algorithm::ES256)
+            .context("could not build token-signing key JWK")?;
+        // `Jwk::from_encoding_key` leaves `kid` and `use` unset.
+        jwk.common.key_id = Some(kid);
+        jwk.common.public_key_use = Some(PublicKeyUse::Signature);
+        let verifying =
+            DecodingKey::from_jwk(&jwk).context("could not build token-signing verifying key")?;
+        let refresh_successor = Arc::new(derive_refresh_successor_key(unwrapped.expose())?);
+        Ok(Self {
+            id: row.id,
+            created_at: wire_time(row.created_at),
+            expires_at: row.expires_at.map(wire_time),
+            signing,
+            verifying,
+            jwk,
+            refresh_successor,
+        })
+    }
+
+    fn is_live(&self, now: i64) -> bool {
+        self.expires_at.is_none_or(|expires_at| expires_at > now)
+    }
+
+    fn with_expires_at(&self, expires_at: Option<i64>) -> Self {
+        Self {
+            expires_at,
+            ..self.clone()
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 pub(crate) struct LocalTokens {
-    signing_key: EncodingKey,
-    verifying_key: DecodingKey,
-    kid: String,
-    key_set: JwkSet,
+    keys: Arc<watch::Sender<Vec<SigningKey>>>,
     issuer: String,
-    refresh_successor_key: Arc<LessSafeKey>,
 }
 
 impl LocalTokens {
@@ -100,72 +154,71 @@ impl LocalTokens {
         issuer: &str,
         clock: &dyn Clock,
     ) -> Result<Self> {
-        let row = match read_key_row(database).await? {
-            Some(row) => row,
-            None => bootstrap_key_row(database, keys, clock).await?,
-        };
-        let wrapped = WrappedKey::builder()
-            .master_key_id(row.master_key_id)
-            .bytes(row.wrapped_key)
-            .build();
-        let unwrapped = KeyProvider::unwrap(keys, TOKEN_SIGNING_CONTEXT, &wrapped)
-            .await
-            .context("could not unwrap token-signing key")?;
-        let kid = row.id.to_string();
-        let signing_key = EncodingKey::from_ec_der(unwrapped.expose());
-        let mut jwk = Jwk::from_encoding_key(&signing_key, Algorithm::ES256)
-            .context("could not build token-signing key JWK")?;
-        // `Jwk::from_encoding_key` leaves `kid` and `use` unset.
-        jwk.common.key_id = Some(kid.clone());
-        jwk.common.public_key_use = Some(PublicKeyUse::Signature);
-        let verifying_key =
-            DecodingKey::from_jwk(&jwk).context("could not build token-signing verifying key")?;
-        let refresh_successor_key = Arc::new(derive_refresh_successor_key(unwrapped.expose())?);
+        let loaded = load_keys(database, keys, clock, &[]).await?;
         Ok(Self {
-            signing_key,
-            verifying_key,
-            kid,
-            key_set: JwkSet { keys: vec![jwk] },
+            keys: Arc::new(watch::Sender::new(loaded)),
             issuer: issuer.trim_end_matches('/').to_owned(),
-            refresh_successor_key,
         })
+    }
+
+    pub(crate) async fn reload(
+        &self,
+        database: &Database,
+        keys: &dyn KeyProvider,
+        clock: &dyn Clock,
+    ) -> Result<()> {
+        let known = self.keys.borrow().clone();
+        let loaded = load_keys(database, keys, clock, &known).await?;
+        self.keys.send_replace(loaded);
+        Ok(())
     }
 
     pub(crate) fn sign(
         &self,
         subject: TokenSubject,
         expiry: u64,
-        now: u64,
+        now: i64,
     ) -> Result<Secret<String>> {
+        let iat = u64::try_from((now / 1000).max(0))?;
         let claims = Claims::builder()
             .sub(subject.account.to_string())
             .sid(subject.sign_in.to_string())
             .kind(subject.kind)
             .exp(expiry)
-            .iat(now)
+            .iat(iat)
             .jti(random_id()?)
             .iss(self.issuer.clone())
             .aud(subject.audiences)
             .tenant_id(subject.tenant.map(|id| id.to_string()))
             .build();
+        let keys = self.keys.borrow();
+        let key = signer(&keys, now)?;
         let mut header = Header::new(Algorithm::ES256);
-        header.kid = Some(self.kid.clone());
-        Ok(Secret::from(encode(&header, &claims, &self.signing_key)?))
+        header.kid = Some(key.id.to_string());
+        Ok(Secret::from(encode(&header, &claims, &key.signing)?))
     }
 
     pub(crate) fn decode(&self, bearer: &str, clock: &dyn Clock) -> Result<Claims> {
+        let header = decode_header(bearer)?;
+        let kid = header.kid.as_deref().context("missing token key id")?;
+        let kid_id = stored_id(kid).context("unexpected token key id")?;
+        let now = unix_millis(clock.now())?;
+        let verifying = {
+            let keys = self.keys.borrow();
+            let key = keys
+                .iter()
+                .find(|key| key.id == kid_id && key.is_live(now))
+                .context("unexpected token key id")?;
+            key.verifying.clone()
+        };
         let mut validation = Validation::new(Algorithm::ES256);
         validation.leeway = 0;
         validation.validate_exp = false;
         validation.validate_nbf = false;
         validation.set_audience(&[&self.issuer]);
         validation.set_issuer(&[&self.issuer]);
-        let data = decode::<Claims>(bearer, &self.verifying_key, &validation)?;
-        ensure!(
-            data.header.kid.as_deref() == Some(self.kid.as_str()),
-            "unexpected token key id"
-        );
-        let now_secs = u64::try_from((unix_millis(clock.now())? / 1000).max(0))?;
+        let data = decode::<Claims>(bearer, &verifying, &validation)?;
+        let now_secs = u64::try_from((now / 1000).max(0))?;
         ensure!(
             data.claims.exp.saturating_add(TOKEN_EXPIRY_LEEWAY_SECONDS) > now_secs,
             "token expired"
@@ -183,8 +236,15 @@ impl LocalTokens {
         Ok(data.claims)
     }
 
-    pub(crate) fn key_set(&self) -> &JwkSet {
-        &self.key_set
+    pub(crate) fn key_set(&self, now: i64) -> JwkSet {
+        let keys = self
+            .keys
+            .borrow()
+            .iter()
+            .filter(|key| key.is_live(now))
+            .map(|key| key.jwk.clone())
+            .collect();
+        JwkSet { keys }
     }
 
     pub(crate) fn issuer(&self) -> &str {
@@ -195,6 +255,7 @@ impl LocalTokens {
         &self,
         context: &SuccessorContext,
         successor: &Secret<String>,
+        now: i64,
     ) -> Result<Vec<u8>> {
         let mut nonce = [0; SUCCESSOR_NONCE_LEN];
         rand::fill(&mut nonce)
@@ -204,7 +265,9 @@ impl LocalTokens {
             successor.expose().len() + SUCCESSOR_TAG_LEN,
         ));
         buffer.extend_from_slice(successor.expose().as_bytes());
-        self.refresh_successor_key
+        let keys = self.keys.borrow();
+        let key = signer(&keys, now)?;
+        key.refresh_successor
             .seal_in_place_append_tag(
                 Nonce::assume_unique_for_key(nonce),
                 Aad::from(aad.as_slice()),
@@ -226,22 +289,82 @@ impl LocalTokens {
             sealed.len() >= SUCCESSOR_NONCE_LEN + SUCCESSOR_TAG_LEN,
             "corrupt refresh successor"
         );
-        let nonce = Nonce::try_assume_unique_for_key(&sealed[..SUCCESSOR_NONCE_LEN])
-            .map_err(|_| anyhow!("invalid refresh successor nonce"))?;
         let aad = successor_aad(context)?;
-        let mut buffer = Zeroizing::new(sealed[SUCCESSOR_NONCE_LEN..].to_vec());
-        let plain_len = self
-            .refresh_successor_key
-            .open_in_place(nonce, Aad::from(aad.as_slice()), &mut buffer)
-            .map_err(|_| anyhow!("could not decrypt refresh successor"))?
-            .len();
-        let token = from_utf8(&buffer[..plain_len])
-            .context("refresh successor is not valid UTF-8")?
-            .to_owned();
-        Ok(Secret::from(token))
+        let keys = self.keys.borrow();
+        for key in keys.iter() {
+            let nonce = Nonce::try_assume_unique_for_key(&sealed[..SUCCESSOR_NONCE_LEN])
+                .map_err(|_| anyhow!("invalid refresh successor nonce"))?;
+            let mut buffer = Zeroizing::new(sealed[SUCCESSOR_NONCE_LEN..].to_vec());
+            if let Ok(plain) =
+                key.refresh_successor
+                    .open_in_place(nonce, Aad::from(aad.as_slice()), &mut buffer)
+            {
+                let plain_len = plain.len();
+                let token = from_utf8(&buffer[..plain_len])
+                    .context("refresh successor is not valid UTF-8")?
+                    .to_owned();
+                return Ok(Secret::from(token));
+            }
+        }
+        Err(anyhow!("could not decrypt refresh successor"))
     }
 }
 
+/// Replaces the current token-signing key; running servers publish both and sign with the new key after a minute.
+pub async fn rotate_signing_key(
+    database: &Database,
+    keys: &dyn KeyProvider,
+    config: &Config,
+    clock: &dyn Clock,
+) -> Result<()> {
+    let now = unix_millis(clock.now()).context("invalid clock time for token-signing key")?;
+    let rows = read_live_key_rows(database, now).await?;
+    let current = rows
+        .into_iter()
+        .find(|row| row.expires_at.is_none())
+        .context(
+            "There is no signing key to replace. Check `database_url`, or start the server once first.",
+        )?;
+    let current_id = current.id;
+    let _ = SigningKey::open(keys, current)
+        .await
+        .context("could not open the current token-signing key with this key provider")?;
+    let wrapped = generate_wrapped_key(keys).await?;
+    let lifetime = PUBLISH_BEFORE_SIGNING
+        + Duration::from_secs(config.access_token_lifetime_seconds)
+        + KEY_CACHE;
+    let expires_at = now
+        .checked_add(i64::try_from(lifetime.as_millis())?)
+        .context("signing key expiry overflow")?;
+    let model = ActiveModel {
+        id: Set(primary_key()),
+        singleton: Set(true),
+        master_key_id: Set(wrapped.master_key_id),
+        wrapped_key: Set(wrapped.bytes),
+        created_at: Set(stored_time(now)?),
+        expires_at: Set(None),
+    };
+    match database
+        .write(async |transaction| {
+            let repo = TokenSigningKeyRepository::builder()
+                .connection(transaction)
+                .build();
+            repo.replace(current_id, expires_at).await?;
+            repo.insert(model).await
+        })
+        .await
+    {
+        Ok(()) => Ok(()),
+        Err(WriteError::Operation(DbErr::RecordNotUpdated)) => {
+            Err(anyhow!("Another rotation finished first. Nothing changed."))
+        }
+        Err(error) => Err(error).context("could not rotate token-signing key"),
+    }
+}
+
+// Every server loads a key before any server signs with it.
+const PUBLISH_BEFORE_SIGNING: Duration = Duration::from_secs(60);
+const KEY_CACHE: Duration = Duration::from_secs(10 * 60);
 const TOKEN_EXPIRY_LEEWAY_SECONDS: u64 = 60;
 pub(crate) const REFRESH_REUSE_WINDOW_MILLIS: i64 = 10_000;
 const SUCCESSOR_KEY_LEN: usize = 32;
@@ -282,20 +405,66 @@ fn successor_aad(context: &SuccessorContext) -> Result<Vec<u8>> {
     Ok(aad)
 }
 
-async fn read_key_row(database: &Database) -> Result<Option<Model>> {
+fn signer(keys: &[SigningKey], now: i64) -> Result<&SigningKey> {
+    let wait = i64::try_from(PUBLISH_BEFORE_SIGNING.as_millis())?;
+    keys.iter()
+        .find(|key| key.created_at.saturating_add(wait) <= now)
+        .or_else(|| keys.last())
+        .context("missing token-signing key")
+}
+
+fn sort_keys(keys: &mut [SigningKey]) {
+    keys.sort_by(|left, right| match (left.expires_at, right.expires_at) {
+        (None, Some(_)) => Ordering::Less,
+        (Some(_), None) => Ordering::Greater,
+        (Some(left_exp), Some(right_exp)) => right_exp
+            .cmp(&left_exp)
+            .then_with(|| right.created_at.cmp(&left.created_at))
+            .then_with(|| right.id.cmp(&left.id)),
+        (None, None) => right
+            .created_at
+            .cmp(&left.created_at)
+            .then_with(|| right.id.cmp(&left.id)),
+    });
+}
+
+async fn load_keys(
+    database: &Database,
+    keys: &dyn KeyProvider,
+    clock: &dyn Clock,
+    known: &[SigningKey],
+) -> Result<Vec<SigningKey>> {
+    let now = unix_millis(clock.now()).context("invalid clock time for token-signing key")?;
+    let mut rows = read_live_key_rows(database, now).await?;
+    if !rows.iter().any(|row| row.expires_at.is_none()) {
+        rows = bootstrap_key_row(database, keys, clock).await?;
+    }
+    let mut loaded = Vec::with_capacity(rows.len());
+    for row in rows {
+        if let Some(existing) = known.iter().find(|key| key.id == row.id) {
+            loaded.push(existing.with_expires_at(row.expires_at.map(wire_time)));
+        } else {
+            loaded.push(SigningKey::open(keys, row).await?);
+        }
+    }
+    sort_keys(&mut loaded);
+    Ok(loaded)
+}
+
+async fn read_live_key_rows(database: &Database, now: i64) -> Result<Vec<Model>> {
     TokenSigningKeyRepository::builder()
         .connection(database.connection())
         .build()
-        .get()
+        .live(now)
         .await
-        .context("could not read token-signing key")
+        .context("could not read token-signing keys")
 }
 
 async fn bootstrap_key_row(
     database: &Database,
     keys: &dyn KeyProvider,
     clock: &dyn Clock,
-) -> Result<Model> {
+) -> Result<Vec<Model>> {
     let wrapped = generate_wrapped_key(keys).await?;
     let now = unix_millis(clock.now()).context("invalid clock time for token-signing key")?;
     let model = ActiveModel {
@@ -304,6 +473,7 @@ async fn bootstrap_key_row(
         master_key_id: Set(wrapped.master_key_id),
         wrapped_key: Set(wrapped.bytes),
         created_at: Set(stored_time(now)?),
+        expires_at: Set(None),
     };
     database
         .write(async |transaction| {
@@ -315,9 +485,12 @@ async fn bootstrap_key_row(
         })
         .await
         .context("could not store token-signing key")?;
-    read_key_row(database)
-        .await?
-        .context("token-signing key missing after bootstrap")
+    let rows = read_live_key_rows(database, now).await?;
+    ensure!(
+        rows.iter().any(|row| row.expires_at.is_none()),
+        "token-signing key missing after bootstrap"
+    );
+    Ok(rows)
 }
 
 async fn generate_wrapped_key(keys: &dyn KeyProvider) -> Result<WrappedKey> {
@@ -327,7 +500,16 @@ async fn generate_wrapped_key(keys: &dyn KeyProvider) -> Result<WrappedKey> {
                 .map_err(|_| anyhow!("could not generate token-signing key"))?;
         KeyMaterial::new(pkcs8.as_ref().to_vec())
     };
-    keys.wrap(TOKEN_SIGNING_CONTEXT, &material)
+    let wrapped = keys
+        .wrap(TOKEN_SIGNING_CONTEXT, &material)
         .await
-        .context("could not wrap token-signing key")
+        .context("could not wrap token-signing key")?;
+    let unwrapped = KeyProvider::unwrap(keys, TOKEN_SIGNING_CONTEXT, &wrapped)
+        .await
+        .context("could not unwrap newly wrapped token-signing key")?;
+    ensure!(
+        unwrapped.expose() == material.expose(),
+        "unwrapped token-signing key does not match generated key"
+    );
+    Ok(wrapped)
 }

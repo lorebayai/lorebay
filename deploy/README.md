@@ -38,3 +38,14 @@ from the repository root with Docker, OpenSSL and Python 3.11 or later:
 ```bash
 moon run deploy:check
 ```
+
+Rotate the token-signing key as the service user so it can read the key file
+and leave no root-owned SQLite files. After adding a master key to the key
+file, restart every server before rotating because running servers read that
+file only once:
+
+```bash
+runuser -u lorebay -- /opt/lorebay/lorebayd rotate-signing-key --config /etc/lorebay/lorebayd.json
+docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml exec lorebayd \
+  /usr/local/bin/lorebayd rotate-signing-key --config /etc/lorebay/lorebayd.json
+```
