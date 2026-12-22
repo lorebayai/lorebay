@@ -55,7 +55,7 @@ pub(crate) struct SpaceRepository<'a, C> {
 impl<C: ConnectionTrait> SpaceRepository<'_, C> {
     pub async fn count_private(&self, tenant: Uuid) -> Result<u64, DbErr> {
         Entity::find()
-            .filter(addressable_space())
+            .filter(addressable_space((Entity, Column::Id)))
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::Visibility.eq(crate::SpaceVisibility::Private.as_str()))
             .count(self.connection)
@@ -64,7 +64,7 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
 
     pub async fn by_join_code(&self, tenant: Uuid, code: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
-            .filter(addressable_space())
+            .filter(addressable_space((Entity, Column::Id)))
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::JoinCode.eq(code))
             .one(self.connection)
@@ -73,7 +73,7 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
 
     pub async fn in_tenant(&self, tenant: &str) -> Result<Vec<Model>, DbErr> {
         Entity::find()
-            .filter(addressable_space())
+            .filter(addressable_space((Entity, Column::Id)))
             .filter(Column::TenantId.eq(stored_id(tenant)))
             .all(self.connection)
             .await
@@ -93,6 +93,7 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
             .column(space_slug::Column::Slug)
             .expr_as(joinable.clone(), "joinable")
             .join(JoinType::InnerJoin, Relation::SpaceSlug.def())
+            .filter(addressable_space((Entity, Column::Id)))
             .filter(Column::TenantId.eq(stored_id(tenant)))
             .filter(Column::State.eq("active"))
             .filter(space_slug::Column::RetainedAt.is_null())
@@ -115,7 +116,7 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
             return Ok(None);
         };
         Entity::find_by_id(id)
-            .filter(addressable_space())
+            .filter(addressable_space((Entity, Column::Id)))
             .one(self.connection)
             .await
     }
@@ -126,7 +127,7 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
 
     pub async fn by_link_token(&self, token: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
-            .filter(addressable_space())
+            .filter(addressable_space((Entity, Column::Id)))
             .filter(Column::LinkToken.eq(token))
             .one(self.connection)
             .await
@@ -141,7 +142,7 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
             return Ok(Vec::new());
         }
         Entity::find()
-            .filter(addressable_space())
+            .filter(addressable_space((Entity, Column::Id)))
             .filter(Column::Id.is_in(ids))
             .all(self.connection)
             .await
@@ -338,11 +339,8 @@ pub(super) fn space_page_query<E: EntityTrait>(
         .limit(limit))
 }
 
-fn addressable_space() -> Expr {
-    Expr::not_exists(non_removal_tombstones(
-        ScopeKind::Space,
-        Expr::col((Entity, Column::Id)),
-    ))
+pub(super) fn addressable_space(id: impl IntoColumnRef) -> Expr {
+    Expr::not_exists(non_removal_tombstones(ScopeKind::Space, Expr::col(id)))
 }
 
 fn joinable_outside(person: Uuid) -> Expr {

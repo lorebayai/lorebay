@@ -1356,7 +1356,7 @@ async fn settle_attached_joins(
     let approvals = AgentApprovalRepository::builder()
         .connection(write.transaction())
         .build()
-        .in_request(row.id)
+        .live_in_request(row.id)
         .await?;
     if approvals.is_empty() {
         return Ok(());
@@ -1575,7 +1575,7 @@ async fn close_single_sibling_join(
     let rows = AgentApprovalRepository::builder()
         .connection(write.transaction())
         .build()
-        .in_request(sibling.id)
+        .live_in_request(sibling.id)
         .await?;
     for row in rows {
         if row.state == "pending" {

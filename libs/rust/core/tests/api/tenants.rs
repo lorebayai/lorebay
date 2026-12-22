@@ -1377,9 +1377,34 @@ async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
             .await
         })
         .await?;
+    let erased = create_space_as_owner(
+        &state,
+        &fixture.person,
+        NewSpace::new("Erased".into(), None)?,
+    )
+    .await?;
+    fixture.join_agent(&fixture.agent, &erased.id).await;
+    super::helpers::new_task_in_space(&state, &fixture.agent, &erased.id, "Erased work").await;
+    let space = Scope {
+        kind: ScopeKind::Space,
+        id: erased.id.parse()?,
+    };
+    let tx = fixture.database.begin().await?;
+    erase_storage_scope(&tx, space, TENANT_ID, ErasureCause::Deletion).await;
+    tx.commit().await?;
     let removed = state
         .run_write(async |write| remove_person(write, TENANT_ID, PERSON_ID).await)
         .await?;
+    assert!(
+        records
+            .lock()
+            .map_err(|error| anyhow::anyhow!("{error}"))?
+            .last()
+            .context("person removal records")?
+            .iter()
+            .all(|row| { row.refs.iter().all(|refs| refs.space_id != Some(space.id)) }),
+        "departures leave the deleted space outside the write"
+    );
     assert!(!removed.left);
     assert_eq!(
         read_task_by_id(&state, &observer, first.task_id.expose(), None)

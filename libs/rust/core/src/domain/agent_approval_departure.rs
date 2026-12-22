@@ -48,7 +48,7 @@ async fn withdraw_host_join_parent(
     let approvals = AgentApprovalRepository::builder()
         .connection(write.transaction())
         .build()
-        .in_request(parent.id)
+        .live_in_request(parent.id)
         .await?;
     let matching = matching_host_approvals(approvals, person, &BTreeSet::new());
     let pending_members = pending_host_members(write.transaction(), &matching).await?;
@@ -126,7 +126,7 @@ pub(crate) async fn plan_host_join_withdrawals(
         .build();
     let parent_ids: Vec<_> = parents.iter().map(|row| row.id).collect();
     let matching = matching_host_approvals(
-        approvals.for_requests(&parent_ids).await?,
+        approvals.live_for_requests(&parent_ids).await?,
         person,
         ended_members,
     );

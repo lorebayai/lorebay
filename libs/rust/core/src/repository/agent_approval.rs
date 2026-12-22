@@ -1,13 +1,15 @@
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{NullOrdering, Order};
+use sea_orm::sea_query::{NullOrdering, Order, Query};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
+    Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::space::addressable_space;
 use crate::entity::space_agent_approval::{ActiveModel, Column, Entity, Model};
-use crate::entity::space_person_request;
+use crate::entity::{member, space_person_request};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -25,11 +27,23 @@ impl<C: ConnectionTrait> AgentApprovalRepository<'_, C> {
     }
 
     pub async fn earliest_in_request(&self, request: Uuid) -> Result<Option<Model>, DbErr> {
-        Entity::find()
+        live_approvals()
             .filter(Column::RequestId.eq(request))
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::Id)
             .one(self.connection)
+            .await
+    }
+
+    pub async fn live_in_request(&self, request: Uuid) -> Result<Vec<Model>, DbErr> {
+        self.live_for_requests(&[request]).await
+    }
+
+    pub async fn live_for_requests(&self, requests: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        live_approvals()
+            .filter(Column::RequestId.is_in(requests.iter().copied()))
+            .order_by_asc(Column::Id)
+            .all(self.connection)
             .await
     }
 
@@ -96,4 +110,13 @@ impl<C: ConnectionTrait> AgentApprovalRepository<'_, C> {
     pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.update(self.connection).await
     }
+}
+
+fn live_approvals() -> Select<Entity> {
+    let members = Query::select()
+        .column(member::Column::Id)
+        .from(member::Entity)
+        .cond_where(addressable_space((member::Entity, member::Column::SpaceId)))
+        .to_owned();
+    Entity::find().filter(Column::MemberId.in_subquery(members))
 }

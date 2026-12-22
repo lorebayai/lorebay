@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use super::DepartureSpaces;
 use super::knowledge::{collated, keyword_condition};
-use super::space::space_page_query;
+use super::space::{addressable_space, space_page_query};
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::member::{ActiveModel, Column, Entity, Model, Relation};
 use crate::entity::{space, space_person};
@@ -119,6 +119,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         }
         Entity::find()
             .filter(Column::Id.is_in(ids.iter().copied()))
+            .filter(addressable_space((Entity, Column::SpaceId)))
             .all(self.connection)
             .await
     }
@@ -487,6 +488,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         let mut query = Entity::find()
             .filter(Column::AgentId.is_not_null())
             .filter(spaces.filter(Column::TenantId, Column::SpaceId))
+            .filter(addressable_space((Entity, Column::SpaceId)))
             .filter(Column::State.is_in(["active", "pending"]));
         if let Some(agents) = agents {
             query = query.filter(Column::AgentId.is_in(agents.iter().copied()));
@@ -806,6 +808,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .filter(Column::AccountId.eq(stored_id(account_id)))
             .filter(Column::AgentId.is_null())
             .filter(Column::State.eq("active"))
+            .filter(addressable_space((Entity, Column::SpaceId)))
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::SpaceId)
             .all(self.connection)
@@ -874,7 +877,9 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
 
     pub async fn remove_people_by_accounts(&self, ids: &[String], now: i64) -> Result<(), DbErr> {
         self.remove_people(
-            Cond::all().add(Column::AccountId.is_in(ids.iter().filter_map(|id| stored_id(id)))),
+            Cond::all()
+                .add(Column::AccountId.is_in(ids.iter().filter_map(|id| stored_id(id))))
+                .add(addressable_space((Entity, Column::SpaceId))),
             now,
             None,
         )
@@ -891,6 +896,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .select_only()
             .column(space::Column::Id)
             .filter(space::Column::TenantId.eq(tenant))
+            .filter(addressable_space((space::Entity, space::Column::Id)))
             .into_query();
         let row = Entity::find()
             .filter(Column::AccountId.eq(sponsor))
@@ -952,7 +958,7 @@ async fn finish_membership_page<C: ConnectionTrait>(
 ) -> Result<Vec<Model>, DbErr> {
     space_page_query(
         connection.get_database_backend(),
-        query,
+        query.filter(addressable_space((Entity, Column::SpaceId))),
         request.after,
         request.limit,
         (request.q, request.visibility),
