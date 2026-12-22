@@ -9,6 +9,8 @@ tasks:
     command: "python3 -B tests/skill/check.py"
     inputs:
       - "**/*"
+      - "/skill/hooks/**/*"
+      - "/skill/lorebay/SKILL.md"
     options:
       runFromWorkspaceRoot: true
   skill:
