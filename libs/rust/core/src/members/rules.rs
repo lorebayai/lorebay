@@ -496,18 +496,23 @@ async fn member_add_target(
     (username, bound): (&str, Option<Uuid>),
 ) -> Result<MemberAddTarget, SpaceMemberError> {
     let people = PersonRepository::builder().connection(tx).build();
-    let target = if let Ok(id) = Uuid::parse_str(username) {
-        Some(
-            people
-                .by_id(&caller.tenant_id, &id.to_string())
-                .await?
-                .ok_or(SpaceAccessError::NotFound)?,
-        )
+    let id = Uuid::parse_str(username).ok();
+    let by_id = if let Some(id) = id {
+        people.by_id(&caller.tenant_id, &id.to_string()).await?
     } else {
-        people
-            .active_by_username(&caller.tenant_id, username)
-            .await?
+        None
     };
+    let target = match by_id {
+        Some(person) => Some(person),
+        None => {
+            people
+                .active_by_username(&caller.tenant_id, username)
+                .await?
+        }
+    };
+    if id.is_some() && target.is_none() {
+        return Err(SpaceAccessError::NotFound.into());
+    }
     if caller.tenant_kind == TenantKind::Personal
         && target
             .as_ref()

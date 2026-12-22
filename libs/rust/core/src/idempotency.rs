@@ -96,27 +96,27 @@ async fn write_once_authorized<T, E>(
 where
     E: From<IdempotencyError> + From<anyhow::Error>,
 {
-    let result = state
-        .run_write(async |context| {
-            let Some(keyed) = keyed else {
-                return Ok(write(context).await.map_err(Exit::Failed)?.0);
-            };
-            let run = match claim_write(context.transaction(), keyed)
-                .await
-                .map_err(E::from)
-                .map_err(Exit::Failed)?
-            {
-                Claim::Fresh(run) => run,
-                Claim::Recorded(outcome) => return Err(Exit::Repeated(outcome)),
-            };
-            let (value, outcome) = write(context).await.map_err(Exit::Failed)?;
-            run.record(context.transaction(), &outcome)
-                .await
-                .map_err(E::from)
-                .map_err(Exit::Failed)?;
-            Ok(value)
-        })
-        .await;
+    // Keep the transaction future off the stack of routes that await this helper.
+    let result = Box::pin(state.run_write(async |context| {
+        let Some(keyed) = keyed else {
+            return Ok(write(context).await.map_err(Exit::Failed)?.0);
+        };
+        let run = match claim_write(context.transaction(), keyed)
+            .await
+            .map_err(E::from)
+            .map_err(Exit::Failed)?
+        {
+            Claim::Fresh(run) => run,
+            Claim::Recorded(outcome) => return Err(Exit::Repeated(outcome)),
+        };
+        let (value, outcome) = write(context).await.map_err(Exit::Failed)?;
+        run.record(context.transaction(), &outcome)
+            .await
+            .map_err(E::from)
+            .map_err(Exit::Failed)?;
+        Ok(value)
+    }))
+    .await;
     match result {
         Ok(value) => Ok(Written::First(value)),
         Err(Exit::Failed(error)) => Err(error),

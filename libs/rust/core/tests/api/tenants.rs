@@ -3798,6 +3798,8 @@ async fn check_closed_restore_previews(
     Ok(())
 }
 
+const UUID_USERNAME: &str = "019b0200-0000-7000-8000-000000000100";
+
 #[tokio::test]
 async fn add_member_names_subject_person_in_preview_and_write() {
     with_postgres(async |fixture| check_add_member_asks(fixture).await.unwrap()).await;
@@ -3814,7 +3816,7 @@ async fn check_add_member_asks(fixture: &Fixture) -> anyhow::Result<()> {
     };
     let state = &fixture.state;
     let space = create_space_as_owner(state, &owner, NewSpace::new("Roster".into(), None)?).await?;
-    let (person, id) = org_member(state, &Default::default(), &owner, "newcomer", &[]).await;
+    let (person, id) = org_member(state, &Default::default(), &owner, UUID_USERNAME, &[]).await;
     change_access(
         state,
         &owner,
@@ -3849,7 +3851,7 @@ async fn check_add_member_asks(fixture: &Fixture) -> anyhow::Result<()> {
     preview_add_member(&state_with(false), &owner, &space.slug, &id, None).await?;
     let custom = state_with(true);
     let before = persisted_event_count(&fixture.database).await?;
-    let added = add_space_member(&custom, &owner, &space.slug, "newcomer", None).await?;
+    let added = add_space_member(&custom, &owner, &space.slug, UUID_USERNAME, None).await?;
     assert!(added.added, "a stale default role restarts the admission");
     assert_eq!(added.member.role, SpaceRole::Admin);
     assert_eq!(
@@ -3882,7 +3884,7 @@ async fn check_member_reactivation(
         &fixture.state,
         owner,
         space,
-        "newcomer",
+        UUID_USERNAME,
         RemovalConfirmation::Confirmed,
     )
     .await?;
