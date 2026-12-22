@@ -242,8 +242,12 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
         await expect(session.page.getByText(/Not true/)).toBeVisible();
 
         await session.page.goto(requestUrl);
-        await expect(session.page.getByText(/Declined by/i)).toBeVisible();
-        await expect(session.page.getByText(/Not true/)).toBeVisible();
+        await expect(
+          session.page.getByText(/Declined by/i).filter({ visible: true }),
+        ).toBeVisible();
+        await expect(
+          session.page.getByText(/Not true/).filter({ visible: true }),
+        ).toBeVisible();
         expect(await showEntry(session, space, entry.key)).toMatchObject({
           version: 3,
           content: "# Release\n\nConfirm before publishing.",
