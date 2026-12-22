@@ -1311,8 +1311,13 @@ fn decode_sign_in_boundary(binding: &CursorBinding, cursor: &str) -> Result<Sign
         return Err(AgentError::InvalidCursor);
     };
     let (group, used) = key.split_once(':').ok_or(AgentError::InvalidCursor)?;
+    let disconnected = match group {
+        "0" => false,
+        "1" => true,
+        _ => return Err(AgentError::InvalidCursor),
+    };
     let used = used.parse().map_err(|_| AgentError::InvalidCursor)?;
-    Ok((group == "1", Reverse(used), Reverse(position.id)))
+    Ok((disconnected, Reverse(used), Reverse(position.id)))
 }
 
 /// Disconnected sign-ins go last; a group runs newest use first, counting creation until first use.

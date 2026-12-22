@@ -4782,20 +4782,22 @@ async fn list_sign_ins_refuses_cursor_from_id_order() -> Result<()> {
         )
         .await?;
         let cursor = first["next_cursor"].as_str().context("next cursor")?;
-        // An ID-ordered cursor has the same binding and row ID, and the sort key `i0`.
+        // ID order issued the sort key `i0` under this binding and row ID; `s2:0` names no group.
         let decoded = String::from_utf8(URL_SAFE_NO_PAD.decode(cursor)?)?;
         let (bound_row, _) = decoded.rsplit_once('\n').context("cursor sort key")?;
-        let outdated = URL_SAFE_NO_PAD.encode(format!("{bound_row}\ni0"));
-        let refused = auth_json(
-            &auth,
-            (Method::GET, &format!("{path}&cursor={outdated}")),
-            Value::Null,
-            Some(bearer),
-            StatusCode::UNPROCESSABLE_ENTITY,
-        )
-        .await?;
-        assert_eq!(refused["code"], "validation.failed");
-        assert_eq!(refused["errors"][0]["field"], "cursor");
+        for sort_key in ["i0", "s2:0"] {
+            let altered = URL_SAFE_NO_PAD.encode(format!("{bound_row}\n{sort_key}"));
+            let refused = auth_json(
+                &auth,
+                (Method::GET, &format!("{path}&cursor={altered}")),
+                Value::Null,
+                Some(bearer),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+            .await?;
+            assert_eq!(refused["code"], "validation.failed");
+            assert_eq!(refused["errors"][0]["field"], "cursor");
+        }
         Ok(())
     })
     .await
