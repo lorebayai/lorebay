@@ -5,12 +5,13 @@ use std::time::{Duration, SystemTime};
 use lorebay_core::{
     ActorChannel, AgentDepartureKey, AskedRequest, Caller, CreatedTask, GoalChanges, GoalDrop,
     GoalError, GoalGateChanges, GoalWrite, LibraryState, NewGoalGate, NewSpace, NewTask,
-    PageOptions, PersonDetails, SpaceRole, TASK_CANCELED, Task, TaskEnding, TaskError,
-    TaskFailureInput, TaskFinishInput, TaskGroup, TaskGroupQuery, TaskGroups, TaskReason,
-    TaskResultDraft, TaskResultInput, TaskState, TaskTimers, answer_request, ask_question,
-    change_goal, change_goal_gates, change_lapsed_claims, change_person, claim_task, create_space,
-    create_task, deliver_ordinary_arrivals, drop_goal, finish_task, get_goal, list_arrivals,
-    list_namespace_tasks, list_task_groups, plan_task, read_task, remove_agent,
+    PageOptions, PersonDetails, PersonRequestStatus, REQUEST_WITHDRAWN, SpaceRole, TASK_CANCELED,
+    Task, TaskEnding, TaskError, TaskFailureInput, TaskFinishInput, TaskFlagKind, TaskGroup,
+    TaskGroupQuery, TaskGroups, TaskReason, TaskResultDraft, TaskResultInput, TaskState,
+    TaskTimers, answer_request, ask_question, change_goal, change_goal_gates, change_lapsed_claims,
+    change_person, claim_task, create_space, create_task, deliver_ordinary_arrivals, drop_goal,
+    finish_task, get_goal, list_arrivals, list_namespace_tasks, list_task_groups, plan_task,
+    read_person_request, read_task, remove_agent,
 };
 use serde_json::{Value, json};
 
@@ -931,4 +932,131 @@ async fn drop_goal_normalizes_multiline_dropper_name_in_task_reason() {
         assert!(!reason.contains(['\r', '\n', '\0']));
     })
     .await;
+}
+
+#[tokio::test]
+async fn drop_goal_withdraws_planned_task_requests_and_takes_back_holds() {
+    databases(async |f| {
+        f.space().await;
+        set(f, &f.person, SPACE, input()).await.unwrap();
+        let clock = Arc::new(StepClock::at(SystemTime::now()));
+        let timers = Some(TaskTimers {
+            claim_lease: Duration::from_secs(1800),
+            ..Default::default()
+        });
+        let state = f.state_with(Gates {
+            clock: Some(clock.clone()),
+            task_timers: timers,
+            ..Default::default()
+        });
+        let (tasks, q1, q2) = seed_lapsed_planned_requests(f, &state, &clock).await;
+        drop_g(&state, &f.person, (SPACE, "G-1"), ("Stopped", true))
+            .await
+            .unwrap();
+        assert_dropped_planned_requests(f, &state, &tasks, [(&q1, false), (&q2, true)]).await;
+    })
+    .await;
+}
+
+async fn seed_lapsed_planned_requests(
+    f: &Fixture,
+    state: &LibraryState,
+    clock: &StepClock,
+) -> ([CreatedTask; 3], AskedRequest, AskedRequest) {
+    let root = start(state, &f.agent, SPACE, "Planner root", Some("G-1")).await;
+    let pid = root.task_id.expose();
+    let never = try_plan(state, (&f.agent, SPACE), pid, "Never", None)
+        .await
+        .unwrap();
+    let q_t = try_plan(state, (&f.agent, SPACE), pid, "Asked", None)
+        .await
+        .unwrap();
+    let h_t = try_plan(state, (&f.agent, SPACE), pid, "Held", None)
+        .await
+        .unwrap();
+    fail_task(state, &f.agent, &root).await;
+    for t in [&q_t, &h_t] {
+        state
+            .run_write(async |w| claim_task(w, &f.agent, target(t)).await)
+            .await
+            .unwrap();
+    }
+    let to = (&f.agent, &f.person);
+    let q1 = ask(state, to, &q_t, ("Need?", None, false)).await;
+    let opts = Some(json!([{"label": "East"}]));
+    let q2 = ask(state, to, &h_t, ("Route?", opts, false)).await;
+    clock.advance(88_203);
+    let mut after = None;
+    while let Some(next) = state
+        .run_write(async |w| change_lapsed_claims(w, after).await)
+        .await
+        .unwrap()
+    {
+        after = Some(next);
+    }
+    let words = serde_json::to_value(q2.request.details.words.as_ref().unwrap()).unwrap();
+    let ans =
+        serde_json::from_value(json!({"option": words["options"][0]["id"], "hold": true})).unwrap();
+    let web = Caller {
+        channel: Some(ActorChannel::Web),
+        ..f.person.clone()
+    };
+    let id2 = &q2.request.details.id;
+    state
+        .run_write(async |w| answer_request(w, &web, SPACE, id2, ans).await)
+        .await
+        .unwrap();
+    ([never, q_t, h_t], q1, q2)
+}
+
+async fn assert_dropped_planned_requests(
+    f: &Fixture,
+    state: &LibraryState,
+    tasks: &[CreatedTask; 3],
+    requests: [(&AskedRequest, bool); 2],
+) {
+    for t in tasks {
+        let task = read_t(state, &f.person, SPACE, &t.key).await;
+        assert_eq!(task.state, TaskState::Canceled);
+        assert!(!task.claim.as_ref().is_some_and(|c| c.lapsed));
+        assert!(
+            !task
+                .flags
+                .iter()
+                .any(|flag| flag.kind == TaskFlagKind::ClaimLapsed)
+        );
+    }
+    for (req, held) in requests {
+        let id = &req.request.details.id;
+        let read = read_person_request(state, &f.person, SPACE, id)
+            .await
+            .unwrap();
+        assert_eq!(
+            (read.details.status, read.details.cause.as_deref()),
+            (PersonRequestStatus::Withdrawn, Some("task_ended"))
+        );
+        assert!(read.details.waits_on.is_none());
+        assert_eq!(
+            read.details.hold.as_ref().map(|h| h.state.as_str()),
+            held.then_some("taken_back")
+        );
+        let events = wait_for_events(&f.database, 1, |e| {
+            e.kind == REQUEST_WITHDRAWN.name
+                && e.refs
+                    .record
+                    .as_ref()
+                    .is_some_and(|r| r.id.to_string() == *id)
+        })
+        .await
+        .unwrap();
+        assert!(!events.is_empty());
+    }
+    assert!(
+        get_goal(state, &f.person, SPACE, "G-1", None)
+            .await
+            .unwrap()
+            .work
+            .questions
+            .is_empty()
+    );
 }
