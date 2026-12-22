@@ -13,7 +13,7 @@ use lorebay_core::{
 };
 use lorebay_database::{Database, begin_read};
 use lorebay_http::ApiTime;
-use lorebay_types::{Secret, now_millis, sha256_hex};
+use lorebay_types::{Secret, sha256_hex, unix_millis};
 use sea_orm::{DatabaseTransaction, DbErr, Set, SqlErr, TransactionTrait};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -30,8 +30,8 @@ use super::person_sign_in::{LoginError, Tokens, create_sign_in, new_refresh_toke
 use super::write::{PreparedWrite, finish_write};
 use super::{CLI_CODE_PATH, primary_key};
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
-use crate::entity::account;
 use crate::entity::device_sign_in_request::{ActiveModel, Model};
+use crate::entity::{account, account_person};
 use crate::rate_limit::{
     DEVICE_SIGN_IN_PREFIX, DEVICE_VERIFICATION_PREFIX, RateLimitError, check_rate_limit,
     precheck_rate_limit,
@@ -181,7 +181,7 @@ pub(crate) async fn request_device_code(
     require_cli(client_id)?;
     let device_name = normalize_device_name(device_name)?;
     let transaction = database.begin_write().await?;
-    let now = now_millis().map_err(anyhow::Error::from)?;
+    let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     let codes = mint_device_codes(
         &transaction,
         ActiveModel {
@@ -287,7 +287,7 @@ async fn read_device_target(
     {
         return Err(CallerError::FreshSignInRequired { challenge: None }.into());
     }
-    let now = now_millis().map_err(anyhow::Error::from)?;
+    let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     let row = row
         .filter(|row| {
             wire_time(row.expires_at) > now && row.status == DeviceStatus::Pending.as_str()
@@ -334,7 +334,7 @@ pub(crate) async fn decide_device_request(
     let result = run_device_decision(
         state,
         &caller,
-        (account_id, row_id, FreshCaller::from(person)),
+        (row_id, FreshCaller::from(person)),
         (&input, decision, keyed.as_ref()),
     )
     .await;
@@ -406,7 +406,7 @@ async fn device_decision_claim(
         return Ok((None, None));
     };
     let read = begin_read(state.database.connection()).await?;
-    let now = now_millis().map_err(anyhow::Error::from)?;
+    let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     let row_id = {
         let row = DeviceSignInRequestRepository::builder()
             .connection(&read)
@@ -454,7 +454,7 @@ async fn device_decision_claim(
 async fn run_device_decision(
     state: &AuthState,
     caller: &Caller,
-    (account_id, row_id, browser): (Uuid, Option<Uuid>, FreshCaller),
+    (row_id, browser): (Option<Uuid>, FreshCaller),
     (input, decision, keyed): (&DeviceVerification, DeviceDecision, Option<&KeyedWrite>),
 ) -> Result<(), DeviceError> {
     let transaction = state.database.begin_write().await?;
@@ -464,7 +464,7 @@ async fn run_device_decision(
     };
     if matches!(claim, Some(Ok(Claim::Recorded(_)))) {
         transaction.rollback().await?;
-        authorize_device_repeat(state, caller, account_id, decision).await?;
+        authorize_device_repeat(state, caller, browser.account_id, decision).await?;
         return Ok(());
     }
     let key = state
@@ -477,18 +477,10 @@ async fn run_device_decision(
                 Some(Claim::Fresh(run)) => Some(run),
                 _ => None,
             };
-            if lock_device_account(&transaction, account_id)
-                .await?
-                .is_none()
-                || !browser
-                    .is_fresh_for_cli_code(state, Some(&transaction))
-                    .await?
-            {
-                return Err(CallerError::FreshSignInRequired { challenge: None }.into());
-            }
             precheck_rate_limit(state.identity.rate_limits.as_ref(), &key).await?;
             let id =
-                write_device_decision(write, caller, (account_id, row_id), input, decision).await?;
+                write_device_decision(write, state, caller, (row_id, browser), (input, decision))
+                    .await?;
             if let Some(run) = run {
                 run.record(
                     write.transaction(),
@@ -509,21 +501,21 @@ async fn run_device_decision(
 
 async fn write_device_decision(
     write: &mut Write<'_>,
+    state: &AuthState,
     caller: &Caller,
-    (account_id, resolved): (Uuid, Option<Uuid>),
-    input: &DeviceVerification,
-    decision: DeviceDecision,
+    (resolved, browser): (Option<Uuid>, FreshCaller),
+    (input, decision): (&DeviceVerification, DeviceDecision),
 ) -> Result<Uuid, DeviceError> {
     write
         .begin_operation(caller, WriteOperation::CreateCliSignIn, CallTarget::None)
         .await?
         .map_err(TenantError::from)?;
     let transaction = write.transaction();
-    let link = lock_account_link(transaction, account_id, &caller.tenant_id).await?;
+    let link = lock_device_decision(state, transaction, caller, browser).await?;
     let repository = DeviceSignInRequestRepository::builder()
         .connection(transaction)
         .build();
-    let now = now_millis().map_err(anyhow::Error::from)?;
+    let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     let row = repository
         .by_user_hash(&sha256_hex(normalize_user_code(&input.user_code).expose()))
         .await?
@@ -541,7 +533,7 @@ async fn write_device_decision(
             active_linked_person(transaction, &caller.tenant_id, link)
                 .await?
                 .ok_or(LoginError::Unauthorized)?;
-            model.account_id = Set(Some(account_id));
+            model.account_id = Set(Some(browser.account_id));
             model.tenant_id = Set(Some(require_stored_id(&caller.tenant_id)?));
             DeviceStatus::Approved
         }
@@ -578,7 +570,7 @@ pub(crate) async fn exchange_device_code(
     let repository = DeviceSignInRequestRepository::builder()
         .connection(&transaction)
         .build();
-    let row = lock_device_request(&transaction, &sha256_hex(device_code.expose())).await?;
+    let row = lock_device_request(state, &transaction, &sha256_hex(device_code.expose())).await?;
     if row.status == DeviceStatus::Used.as_str() {
         return Err(DeviceError::InvalidGrant);
     }
@@ -587,7 +579,7 @@ pub(crate) async fn exchange_device_code(
     {
         return Err(DeviceError::InvalidTarget);
     }
-    let now = now_millis().map_err(anyhow::Error::from)?;
+    let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     if let Some(poll) = device_poll(&row, now)? {
         let interval = row.poll_interval_seconds;
         let mut model: ActiveModel = row.into();
@@ -737,6 +729,7 @@ fn new_user_code() -> Result<Secret<String>, DeviceError> {
 }
 
 async fn lock_device_request(
+    state: &AuthState,
     transaction: &DatabaseTransaction,
     hash: &str,
 ) -> Result<Model, DeviceError> {
@@ -775,7 +768,8 @@ async fn lock_device_request(
                 .read_by_device_hash(hash)
                 .await?
                 .ok_or(DeviceError::InvalidGrant)?;
-            if device_poll(&row, now_millis().map_err(anyhow::Error::from)?)?.is_none()
+            let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
+            if device_poll(&row, now)?.is_none()
                 && let Some((row_account, row_tenant)) = row.account_id.zip(row.tenant_id)
                 && !account_has_active_person(transaction, row_account, row_tenant).await?
             {
@@ -792,6 +786,25 @@ async fn lock_device_request(
         .await?
         .filter(|row| row.account_id == Some(account) && row.tenant_id == Some(tenant))
         .ok_or(DeviceError::InvalidGrant)
+}
+
+async fn lock_device_decision(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    browser: FreshCaller,
+) -> Result<Option<account_person::Model>, DeviceError> {
+    lock_device_account(transaction, browser.account_id)
+        .await?
+        .ok_or(CallerError::FreshSignInRequired { challenge: None })?;
+    let link = lock_account_link(transaction, browser.account_id, &caller.tenant_id).await?;
+    if !browser
+        .is_fresh_for_cli_code(state, Some(transaction))
+        .await?
+    {
+        return Err(CallerError::FreshSignInRequired { challenge: None }.into());
+    }
+    Ok(link)
 }
 
 async fn lock_device_account(
