@@ -35,7 +35,7 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
   signIn,
   connect,
 }) => {
-  const org = await target.makeOrg(1);
+  const org = await target.makeOrg(2);
   if (
     !(await needsWithRefusals(
       { discovery, page, org },
@@ -49,7 +49,10 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
 
   const person = personAt(org, 0);
   const session = await signIn(org, person);
-  const space = await spaceWith(session, `Checkpoints ${person.username}`);
+  const colleague = personAt(org, 1);
+  const space = await spaceWith(session, `Checkpoints ${person.username}`, [
+    [colleague, "viewer"],
+  ]);
   const laptop = await connect(org, person, "Laptop agent");
   const server = await connect(org, person, "Server agent");
   await joinSpace(session, laptop, space, "Laptop agent");
@@ -148,15 +151,39 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
     });
   }
 
-  await test.step("the agent goes on past twenty checkpoints and finishes", async () => {
-    for (let number = 3; number <= 21; number += 1) {
-      toolRecord(
-        await toolWrite(laptop, "add_checkpoint", {
-          task_id,
-          headline: `Moved checkpoint ${String(number)}`,
-        }),
+  const live = pages && test.needs("surface.live_view");
+  const record = async (number: number) => {
+    toolRecord(
+      await toolWrite(laptop, "add_checkpoint", {
+        task_id,
+        headline: `Moved checkpoint ${String(number)}`,
+      }),
+    );
+  };
+  if (live) {
+    await test.step("two people follow the run live and see its next checkpoint", async () => {
+      await taskPage.openLive(org.slug, space.slug, key);
+      await taskPage.expectLiveCheckpoint("Moved the reference");
+      const viewer = await signIn(org, colleague);
+      const watching = new TaskPage(
+        viewer.page,
+        org.web ?? discovery.bases.web,
       );
-    }
+      await watching.openLive(org.slug, space.slug, key);
+      if (test.needs("surface.presence")) {
+        await watching.expectLooking(person.username);
+        await taskPage.expectLooking(colleague.username);
+      }
+      await record(3);
+      await taskPage.expectLiveCheckpoint("Moved checkpoint 3");
+      await watching.expectLiveCheckpoint("Moved checkpoint 3");
+    });
+  } else {
+    await record(3);
+  }
+
+  await test.step("the agent goes on past twenty checkpoints and finishes", async () => {
+    for (let number = 4; number <= 21; number += 1) await record(number);
     toolRecord(
       await toolWrite(laptop, "finish_task", {
         task_id,
@@ -185,4 +212,19 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
     await taskPage.nextChapter();
     await taskPage.expectCurrentChapter("Moved checkpoint 21");
   });
+
+  if (live) {
+    await test.step("the person reads the finished run as a whole", async () => {
+      await taskPage.openLive(org.slug, space.slug, key);
+      await taskPage.expectWholeOutline([
+        "Starting",
+        ...Array.from(
+          { length: 19 },
+          (_, index) => `Moved checkpoint ${String(21 - index)}`,
+        ),
+        "Moved the reference",
+        "Moved the guides",
+      ]);
+    });
+  }
 });
