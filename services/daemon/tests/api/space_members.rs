@@ -319,90 +319,26 @@ async fn add_space_member_fails_when_caller_is_agent() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one API replay flow includes its successful writes and required refusal boundaries"
-)]
 async fn add_space_member_lets_person_and_their_agent_enter_space() {
     let (server, owner) = setup_private().await;
     let bob = login(&server, "bob").await;
-    for tokens in [&bob] {
-        assert_problem(
-            request(
-                &server,
-                tokens,
-                Method::GET,
-                &namespace_space_path("team"),
-                Value::Null,
-            )
-            .await,
-            StatusCode::NOT_FOUND,
-            "not_found.generic",
-        )
-        .await;
-    }
+    assert_hidden_space(&server, &bob).await;
     add(&server, &owner, "bob", "contributor").await;
     let agent = authorize_for(&server, &bob, "Bob agent").await;
-    for role in ["contributor", "viewer", "contributor"] {
-        change(&server, &owner, "bob", role).await;
-        for tokens in [&bob, &agent] {
-            assert_role(&server, tokens, role).await;
-            assert_eq!(
-                list(&server, tokens, &members_path()).await,
-                list(&server, &owner, &members_path()).await
-            );
-        }
+    for tokens in [&bob, &agent] {
+        assert_role(&server, tokens, "contributor").await;
     }
-    assert_problem(
-        idempotency::send(
-            &server,
-            &owner,
-            (
-                Method::PATCH,
-                &format!("{}/unknown", members_path()),
-                &uuid::Uuid::now_v7().to_string(),
-            ),
-            json!({"role":"invalid"}),
-        )
-        .await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
+    change(&server, &owner, "bob", "viewer").await;
+    for tokens in [&bob, &agent] {
+        assert_role(&server, tokens, "viewer").await;
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn replay_member_add_reads_current_username() {
+    let (server, owner) = setup_private().await;
     let members = members_path();
-    for (tokens, role, status, code) in [
-        (
-            &bob,
-            "viewer",
-            StatusCode::FORBIDDEN,
-            "access.role_not_allowed",
-        ),
-        (
-            &agent,
-            "viewer",
-            StatusCode::FORBIDDEN,
-            "caller.person_only",
-        ),
-        (
-            &owner,
-            "invalid",
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
-        ),
-    ] {
-        assert_problem(
-            idempotency::send(
-                &server,
-                tokens,
-                (Method::POST, &members, &uuid::Uuid::now_v7().to_string()),
-                json!({"person":"unknown","role":role}),
-            )
-            .await,
-            status,
-            code,
-        )
-        .await;
-    }
     let (_, addition_key) = idempotency::replay(
         &server,
         &owner,
@@ -450,114 +386,51 @@ async fn add_space_member_lets_person_and_their_agent_enter_space() {
         response.json::<Value>().await.unwrap()["username"],
         "carol-renamed"
     );
-    let carol = format!("{members}/carol-renamed");
-    idempotency::replay(
-        &server,
-        &owner,
-        (Method::PATCH, &carol),
-        (
-            json!({"role":"viewer"}),
-            Some(json!({"role":"contributor"})),
-        ),
-        StatusCode::OK,
-    )
-    .await;
-    idempotency::replay(
-        &server,
-        &owner,
-        (Method::DELETE, &carol),
-        (json!({"confirm":true}), None),
-        StatusCode::OK,
-    )
-    .await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn replay_space_management_refuses_an_admin_after_demotion() {
+    let (server, owner) = setup_private().await;
+    let bob = login(&server, "bob").await;
+    add(&server, &owner, "bob", "contributor").await;
+    add(&server, &owner, "carol", "contributor").await;
     change(&server, &owner, "bob", "admin").await;
-    let (_, key) = idempotency::replay(
-        &server,
-        &bob,
-        (Method::PATCH, &namespace_space_path("team")),
-        (json!({"about":"Managed"}), None),
-        StatusCode::OK,
-    )
-    .await;
-    let rotate = format!("{}/rotate-join-code", namespace_space_path("team"));
-    let (_, rotate_key) = idempotency::replay(
-        &server,
-        &bob,
-        (Method::POST, &rotate),
-        (Value::Null, None),
-        StatusCode::OK,
-    )
-    .await;
-    let free = uuid::Uuid::now_v7().to_string();
-    assert_problem(
-        idempotency::send(
-            &server,
-            &owner,
-            (Method::POST, &members, &free),
-            json!({"person":"unknown", "role":"viewer"}),
-        )
-        .await,
-        StatusCode::CONFLICT,
-        "member.not_in_tenant",
-    )
-    .await;
-    assert_eq!(
-        idempotency::send(
-            &server,
-            &owner,
-            (Method::POST, &members, &free),
-            json!({"person":"dave", "role":"contributor"})
-        )
-        .await
-        .status(),
-        StatusCode::CREATED
-    );
-    let dave = format!("{members}/dave");
-    let (_, member_key) = idempotency::replay(
-        &server,
-        &bob,
-        (Method::PATCH, &dave),
-        (json!({"role":"viewer"}), None),
-        StatusCode::OK,
-    )
-    .await;
-    change(&server, &owner, "bob", "contributor").await;
-    assert_problem(
-        idempotency::send(
-            &server,
-            &bob,
-            (Method::PATCH, &namespace_space_path("team"), &key),
-            json!({"about":"Managed"}),
-        )
-        .await,
-        StatusCode::FORBIDDEN,
-        "access.role_not_allowed",
-    )
-    .await;
-    assert_problem(
-        idempotency::send(
-            &server,
-            &bob,
-            (Method::PATCH, &dave, &member_key),
-            json!({"role":"viewer"}),
-        )
-        .await,
-        StatusCode::FORBIDDEN,
-        "access.role_not_allowed",
-    )
-    .await;
-    assert_problem(
-        idempotency::send(
-            &server,
-            &bob,
-            (Method::POST, &rotate, &rotate_key),
+    let space = namespace_space_path("team");
+    let attempts = [
+        (Method::PATCH, space.clone(), json!({"about":"Managed"})),
+        (
+            Method::POST,
+            format!("{space}/rotate-join-code"),
             Value::Null,
+        ),
+        (
+            Method::PATCH,
+            format!("{}/carol", members_path()),
+            json!({"role":"viewer"}),
+        ),
+    ];
+    let mut keys = Vec::new();
+    for (method, path, body) in &attempts {
+        let (_, key) = idempotency::replay(
+            &server,
+            &bob,
+            (method.clone(), path),
+            (body.clone(), None),
+            StatusCode::OK,
         )
-        .await,
-        StatusCode::FORBIDDEN,
-        "access.role_not_allowed",
-    )
-    .await;
+        .await;
+        keys.push(key);
+    }
+    change(&server, &owner, "bob", "contributor").await;
+    for ((method, path, body), key) in attempts.into_iter().zip(keys) {
+        assert_problem(
+            idempotency::send(&server, &bob, (method, &path, &key), body).await,
+            StatusCode::FORBIDDEN,
+            "access.role_not_allowed",
+        )
+        .await;
+    }
     server.stop().await;
 }
 

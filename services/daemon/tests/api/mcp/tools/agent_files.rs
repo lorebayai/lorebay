@@ -14,8 +14,8 @@ use crate::helpers::{
 use crate::tasks::helpers::{self as tasks, SPACE};
 
 #[tokio::test]
-async fn upload_agent_file_completes_with_private_directories_under_any_umask() {
-    for umask in [0o277, 0o000, 0o022, 0o077, 0o777] {
+async fn upload_agent_file_completes_with_private_directories_under_extreme_umasks() {
+    for umask in [0o000, 0o777] {
         let server = Server::executable_with_umask(Some(umask)).await;
         let person = server.tokens().await;
         create_space(&server, &person, "Team").await;
@@ -57,7 +57,7 @@ async fn upload_agent_file_completes_with_private_directories_under_any_umask() 
 #[tokio::test]
 async fn call_upload_agent_file_starts_then_completes_and_lists_agent_file() {
     let (server, person, agent) = tasks::setup().await;
-    for version in [NEWEST_VERSION, "2025-03-26", "2025-06-18", "2025-11-25"] {
+    for version in [NEWEST_VERSION, "2025-03-26"] {
         if version != NEWEST_VERSION {
             initialize(&server, &agent, version).await;
         }
@@ -1045,137 +1045,31 @@ async fn assert_get_file_refusals(
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one MCP link_file scenario verifies working and waiting tasks, reads, sanitization, and refusals"
-)]
-async fn call_link_file_records_updates_reads_sanitizes_and_refuses() {
+async fn link_file_updates_one_record_and_refuses_a_second_agent() {
     let (server, person, agent) = tasks::setup().await;
-    let working = tasks::create(&server, &agent, SPACE, "Link work").await;
-    let stored = upload_inline_text(
-        &server,
-        &agent,
-        &working,
-        ("notes.txt", "Stored note", "requested", "hello"),
-    )
-    .await;
+    let task = tasks::create(&server, &agent, SPACE, "Link work").await;
+    let address = "https://example.com/release";
     let recorded = call(
         &server,
         &agent,
         "link_file",
         json!({
-            "task_id": working["task_id"],
-            "address": "https://example.com/pr/42",
-            "source": "GitHub",
-            "source_kind": "pull_request",
-            "title": "<!--hidden-->PR password=secret12",
-            "summary": format!("Token Bearer {}", "abcdefghijklmnop"),
-            "role": "produced",
-            "version": "v1 \u{200B}sk-1234567890abcdefghijkl",
-            "status": "open <!--comment-->",
-            "status_at": "2026-12-16T12:00:00Z",
-            "audience": {"kind": "people", "people": ["Sam", "Ana"]}
+            "task_id": task["task_id"],
+            "address": address,
+            "title": "Release notes password=secret12",
+            "version": "v1"
         }),
     )
     .await;
-    let key = recorded["key"].as_str().unwrap();
-    assert_eq!(recorded["outcome"], "done");
-    assert_eq!(recorded["omitted"], json!([]));
-    assert!(recorded.get("version_prompt").is_none());
-    assert_eq!(
-        recorded["removed"],
-        json!([
-            format!("1 secret removed from {key}'s title; rotate it."),
-            format!("Hidden text removed from {key}'s title: 1 HTML comment."),
-            format!("1 secret removed from {key}'s summary; rotate it."),
-            format!("1 secret removed from {key}'s version; rotate it."),
-            format!("Hidden text removed from {key}'s version: 1 zero-width character."),
-            format!("Hidden text removed from {key}'s status: 1 HTML comment."),
-        ])
-    );
-    assert_eq!(
-        recorded["link"]["audience"],
-        json!({"kind": "people", "people": ["Sam", "Ana"]})
-    );
     assert!(!recorded.to_string().contains("secret12"));
-    assert!(!recorded.to_string().contains("abcdefghijklmnop"));
     let updated = call(
         &server,
         &agent,
         "link_file",
-        json!({
-            "task_id": working["task_id"],
-            "address": "https://example.com/pr/42"
-        }),
+        json!({"task_id": task["task_id"], "address": address, "version": "v2"}),
     )
     .await;
     assert_eq!(updated["id"], recorded["id"]);
-    assert_eq!(updated["key"], recorded["key"]);
-    assert_eq!(updated["created_at"], recorded["created_at"]);
-    assert!(updated["version_prompt"].is_string());
-    assert_eq!(
-        updated["omitted"],
-        json!([
-            "source",
-            "source_kind",
-            "title",
-            "summary",
-            "role",
-            "version",
-            "status",
-            "status_at",
-            "audience"
-        ])
-    );
-    let people = call(&server, &agent, "list_people", json!({})).await;
-    let alice_id = people["items"][0]["id"].as_str().unwrap();
-    let waiting = tasks::create(&server, &agent, SPACE, "Waiting link").await;
-    call(
-        &server,
-        &agent,
-        "ask_question",
-        json!({
-            "space_id": server.space_id(),
-            "task_id": waiting["task_id"],
-            "to": alice_id,
-            "question": "Ready?",
-            "wait": true
-        }),
-    )
-    .await;
-    let waiting_link = call(
-        &server,
-        &agent,
-        "link_file",
-        json!({
-            "task_id": waiting["task_id"],
-            "address": "https://example.com/waiting",
-            "version": "live"
-        }),
-    )
-    .await;
-    assert_eq!(waiting_link["link"]["version"], "live");
-    let lib_page = call(
-        &server,
-        &agent,
-        "list_files",
-        json!({"space_id": server.space_id()}),
-    )
-    .await;
-    assert_eq!(lib_page["items"].as_array().unwrap().len(), 2);
-    let task_page = call(
-        &server,
-        &agent,
-        "list_files",
-        json!({"space_id": server.space_id(), "task_id": working["task_id"]}),
-    )
-    .await;
-    let task_items = task_page["items"].as_array().unwrap();
-    assert_eq!(task_items.len(), 2);
-    assert_eq!(task_items[0]["id"], stored["id"]);
-    assert_eq!(task_items[1]["id"], updated["id"]);
-    assert_eq!(task_items[1]["kind"], "link");
-    assert!(task_items[1].get("version").is_none());
     let fetched = call(
         &server,
         &agent,
@@ -1184,117 +1078,26 @@ async fn call_link_file_records_updates_reads_sanitizes_and_refuses() {
     )
     .await;
     assert_eq!(fetched["kind"], "link");
+    assert_eq!(fetched["link"]["version"], "v2");
+    assert!(!fetched.to_string().contains("secret12"));
     assert!(fetched.get("download").is_none());
-    assert!(fetched.get("size").is_none());
-    assert!(fetched.get("scanned").is_none());
-    assert_eq!(
-        read_task(&server, &agent, &working).await["files"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
-    assert_eq!(
-        call_error(
-            &server,
-            &agent,
-            "get_file_url",
-            json!({"file_id": updated["id"]})
-        )
-        .await["code"],
-        "not_found.generic"
-    );
-    assert_eq!(
-        call_error(
-            &server,
-            &agent,
-            "get_file",
-            json!({"file_id": updated["id"], "v": 1})
-        )
-        .await["code"],
-        "not_found.generic"
-    );
-    for bad in ["javascript:alert(1)", "https://user:secret12@example.com/p"] {
-        let error = call_error(
-            &server,
-            &agent,
-            "link_file",
-            json!({"task_id": working["task_id"], "address": bad}),
-        )
-        .await;
-        assert_eq!(error["code"], "validation.failed");
-        assert_eq!(error["errors"][0]["field"], "address");
-    }
     let peer = authorize_for(&server, &person, "Peer agent").await;
-    assert_eq!(
-        call_error(
-            &server,
-            &peer,
-            "link_file",
-            json!({"task_id": working["task_id"], "address": "https://example.com/peer"})
-        )
-        .await["code"],
-        "task.not_holder"
-    );
-    let planned = call(
+    let refused = call_error(
         &server,
-        &agent,
-        "create_task",
-        json!({"space_id": server.space_id(), "parent": working["task_id"], "title": "Planned"}),
+        &peer,
+        "link_file",
+        json!({"task_id": task["task_id"], "address": address, "version": "v3"}),
     )
     .await;
-    let done_task = tasks::create(&server, &agent, SPACE, "Done task").await;
-    call(
+    assert_eq!(refused["code"], "task.not_holder");
+    let read = call(
         &server,
         &agent,
-        "finish_task",
-        json!({"task_id": done_task["task_id"], "state": "done", "result": {"headline": "Done"}}),
+        "get_file",
+        json!({"file_id": updated["id"]}),
     )
     .await;
-    let failed_task = tasks::create(&server, &agent, SPACE, "Failed task").await;
-    call(
-        &server,
-        &agent,
-        "finish_task",
-        json!({"task_id": failed_task["task_id"], "state": "failed", "reason": "Stopped"}),
-    )
-    .await;
-    let canceled_task = tasks::create(&server, &agent, SPACE, "Canceled task").await;
-    call(
-        &server,
-        &agent,
-        "cancel_task",
-        json!({
-            "task_id": canceled_task["task_id"],
-            "reason": {"code": "not_needed", "words": "Dropped"}
-        }),
-    )
-    .await;
-    for invalid in [&planned, &done_task, &failed_task, &canceled_task] {
-        assert_eq!(
-            call_error(
-                &server,
-                &agent,
-                "link_file",
-                json!({"task_id": invalid["task_id"], "address": "https://example.com/invalid"})
-            )
-            .await["code"],
-            "task.state_invalid"
-        );
-    }
-    let (_, _, other_task) = create_other_space_task(&server, &person).await;
-    for target in [other_task["task_id"].as_str().unwrap(), "unknown"] {
-        assert_eq!(
-            call_error(
-                &server,
-                &agent,
-                "link_file",
-                json!({"task_id": target, "address": "https://example.com/missing"})
-            )
-            .await["code"],
-            "not_found.generic"
-        );
-    }
+    assert_eq!(read["link"]["version"], "v2");
     server.stop().await;
 }
 

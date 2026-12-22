@@ -3,8 +3,8 @@ use serde_json::{Value, json};
 
 use super::helpers::{body, requests_path};
 use crate::helpers::{
-    DEVICE_A, Server, assert_problem, authorize_for, call, create_password_session_ok,
-    create_space, list_page, login, namespace_path, namespace_space_path, request, two_people,
+    Server, assert_problem, authorize_for, call, create_space, list_page, login, namespace_path,
+    request, two_people,
 };
 use crate::idempotency::{replay, send};
 use crate::tasks::helpers::{create as create_task, space_member};

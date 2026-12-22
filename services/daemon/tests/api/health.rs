@@ -3,7 +3,6 @@ use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
-use std::time::Duration;
 
 use reqwest::{Client, StatusCode};
 use sea_orm::sea_query::{Alias, ColumnDef, Expr, ExprTrait, IntoTableRef, Order, Query, Table};
@@ -589,10 +588,6 @@ async fn stop_executable(child: &mut Child) {
             .unwrap()
             .success()
     );
-}
-
-async fn connect_without_foreign_keys(path: &Path) -> DatabaseConnection {
-    sqlite_database(path).await
 }
 
 mod database;

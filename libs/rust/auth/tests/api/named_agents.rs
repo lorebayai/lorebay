@@ -18,13 +18,13 @@ use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode, header};
 use chrono::{DateTime, Utc};
 use lorebay_core::{
-    AllowAll, Allowance, ApproveRequestOutcome, AskQuestion, CallContext, CallOperation,
-    CallTarget, Caller, CallerPolicy, ChangeConsumer, DecidedRequest, Event, HeldJoin,
-    HostRequestKind, IneligibleReason, KindDecision, KindDecisionAsk, KindOperation,
-    KnowledgeTarget, NewKnowledgeEntry, NewSpace, OrgRole, PageOptions, PersonRequestContent,
-    PersonRequestSource, PersonRequestStatus, PersonalContextAccess, RequestApproval, RequestForm,
-    RequestKinds, RouteAsk, SpaceJoinPrompt, SpaceRole, SpaceVisibility, VersionedKnowledgeTarget,
-    WaitingRequestFilters, Write, WriteOperation, approve_request_in_namespace, ask_question,
+    AllowAll, Allowance, ApproveRequestOutcome, CallContext, CallOperation, CallTarget, Caller,
+    CallerPolicy, ChangeConsumer, DecidedRequest, Event, HeldJoin, HostRequestKind,
+    IneligibleReason, KindDecision, KindDecisionAsk, KindOperation, KnowledgeTarget,
+    NewKnowledgeEntry, NewSpace, OrgRole, PageOptions, PersonRequestContent, PersonRequestSource,
+    PersonRequestStatus, PersonalContextAccess, RequestApproval, RequestForm, RequestKinds,
+    RouteAsk, SpaceJoinPrompt, SpaceRole, SpaceVisibility, VersionedKnowledgeTarget,
+    WaitingRequestFilters, Write, WriteOperation, approve_request_in_namespace,
     create_knowledge_entry, create_space_as_owner, get_space_join_prompt, list_waiting_requests,
     read_person_request_by_id, read_space, remove_person, rotate_space_join_code, rule_knowledge,
     submit_person_request,
@@ -5652,6 +5652,7 @@ async fn named_agent_write_limit_resets_next_minute_and_releases_on_rollback() -
         assert!(repeated.is_none());
         assert_eq!(harness.hold.write_attempts(), 0);
         assert_eq!(count_delivery_events(&auth.database, org).await?, 0);
+        let blocked_upload = upload("blocked.txt")?;
         harness.clock.set(t0 + Duration::from_secs(59));
         let blocked = auth
             .library
