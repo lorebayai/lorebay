@@ -1,15 +1,20 @@
+use std::sync::Arc;
+use std::time::SystemTime;
+
 use lorebay_core::{
     Caller, CallerError, FactsReader, HOST_WORDS_FACT, HostReason, RemovalConfirmation,
-    SpaceAccessError, SpaceError, SpaceMemberError, SpaceRole, archive_space, moment_facts,
-    read_person_request, read_role, remove_space_member, remove_space_member_for_host,
-    resolve_space,
+    SpaceAccessError, SpaceError, SpaceMemberError, SpaceRole, SpaceRoleCapInput, TaskFlag,
+    TaskFlagKind, TenantKind, archive_space, change_quiet_flags, change_space_role_cap,
+    moment_facts, read_person_request, read_role, read_task_by_id, remove_space_member,
+    remove_space_member_for_host, resolve_space,
 };
 use sea_orm::TransactionTrait;
 use uuid::Uuid;
 
 use super::super::helpers::{
-    Fixture, SPACE, mk_space, wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, SPACE, mk_space, new_task, wait_for_events, with_postgres, with_sqlite,
 };
+use super::super::task_claims::StepClock;
 use super::writes::{grants, member, person, proposal, role};
 
 #[tokio::test]
@@ -28,6 +33,68 @@ async fn host_removal_refuses_owner_when_no_one_can_replace_them() {
 async fn host_removal_succeeds_when_space_is_archived() {
     with_postgres(async |fixture| archived_space(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| archived_space(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn host_removal_refuses_owner_when_cap_keeps_successor_below_owner() {
+    with_postgres(async |fixture| capped_successor(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| capped_successor(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn host_removal_succeeds_when_agent_task_is_quiet() {
+    with_postgres(async |fixture| quiet_agent_task(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| quiet_agent_task(fixture).await.unwrap()).await;
+}
+
+async fn capped_successor(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    grants(fixture, &bob, Some("first")).await?;
+    let cap = SpaceRoleCapInput::new(Some(SpaceRole::Admin), "Team policy")?;
+    fixture
+        .state
+        .run_write(async |write| {
+            let (tenant, id) = (&bob.tenant_id, &bob.person_id);
+            change_space_role_cap(write, tenant, TenantKind::Org, id, cap, true).await
+        })
+        .await?;
+    let space = space_id(fixture, &fixture.person, SPACE).await?;
+    assert!(matches!(
+        remove(fixture, &fixture.person, space).await,
+        Err(SpaceMemberError::LastOwner)
+    ));
+    Ok(())
+}
+
+async fn quiet_agent_task(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    let agent = fixture.agent_named(&bob, "helper").await;
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let state = fixture.state_with(Gates {
+        clock: Some(clock.clone()),
+        ..Gates::default()
+    });
+    let task = new_task(&state, &agent, "Quiet work").await;
+    clock.advance(86_400);
+    state
+        .run_write(async |write| change_quiet_flags(write, None).await)
+        .await?;
+    let read = || read_task_by_id(&state, &fixture.person, task.task_id.expose(), None);
+    let is_quiet = |flag: &TaskFlag| flag.kind == TaskFlagKind::Quiet;
+    assert!(read().await?.task.flags.iter().any(is_quiet));
+
+    let space = space_id(fixture, &bob, SPACE).await?;
+    remove(fixture, &bob, space).await?;
+
+    assert!(!read().await?.task.flags.iter().any(is_quiet));
+    wait_for_events(&fixture.database, 1, |event| {
+        event.kind == "task.flags_changed" && event.operation == "RemoveMember"
+    })
+    .await?;
+    Ok(())
 }
 
 async fn space_id(fixture: &Fixture, caller: &Caller, slug: &str) -> anyhow::Result<Uuid> {
@@ -137,6 +204,12 @@ async fn ownerless_space(fixture: &Fixture) -> anyhow::Result<()> {
         wait_for_events(&fixture.database, 2, |event| event.kind == "member.removed").await?;
     let removals = events.iter().filter(|event| event.kind == "member.removed");
     assert_eq!(removals.count(), 2);
+    let added = events.iter().filter(|event| {
+        event.kind == "member.added"
+            && (event.refs.record.as_ref())
+                .is_some_and(|record| record.id.to_string() == bob.person_id)
+    });
+    assert_eq!(added.count(), 1);
     Ok(())
 }
 

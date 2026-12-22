@@ -1003,13 +1003,25 @@ pub async fn remove_space_member_for_host(
     person: Uuid,
     reason: HostReason,
 ) -> Result<(), SpaceMemberError> {
-    write.begin_server_operation_as(WriteOperation::RemoveMember)?;
+    write.begin_task_time(WriteOperation::RemoveMember)?;
     let reason = clean_host_reason(reason)?;
     let Some(target) = lock_host_removal_target(write, tenant, space, person).await? else {
         write.finish_without_record();
         return Ok(());
     };
-    open_spaces(write, &[space], SpaceEntry::Other).await?;
+    write.archived_removal = Some(space);
+    let removed = remove_for_host(write, tenant, target, reason).await;
+    write.archived_removal = None;
+    removed
+}
+
+async fn remove_for_host(
+    write: &mut Write<'_>,
+    tenant: &str,
+    target: member::Model,
+    reason: HostReason,
+) -> Result<(), SpaceMemberError> {
+    open_spaces(write, &[target.space_id], SpaceEntry::Other).await?;
     promote_host_removal_successors(write, tenant, &target).await?;
     apply_member_removal(write, tenant, target, Remover::Host(reason)).await
 }
@@ -1083,7 +1095,16 @@ async fn promote_host_removal_successors(
     let another_owner = roster
         .iter()
         .any(|row| row.account_id != target.account_id && row.role == "owner");
-    if target.role == "owner" && !another_owner && promotions.is_empty() {
+    // A person's space-role cap can keep a planned successor below Owner.
+    let mut successor_owns = false;
+    for person in people
+        .iter()
+        .filter(|person| promotions.iter().any(|(_, id)| *id == person.id))
+    {
+        successor_owns |=
+            PersonMemberRoles::of(person, SpaceRole::Owner)?.authorized() == SpaceRole::Owner;
+    }
+    if target.role == "owner" && !another_owner && !successor_owns {
         return Err(SpaceMemberError::LastOwner);
     }
     // Owners are in place before the departing person's goals and requests pass on.
