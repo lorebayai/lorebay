@@ -122,7 +122,7 @@ type SpaceSettingsSection = {
   reset?: { label: string; onReset?: () => void };
 };
 export type SpaceSettingsConfirmation =
-  | { kind: "danger"; dialog: ConfirmDialogProps }
+  | { kind: "danger"; dialog: ConfirmDialogProps; dialogKey?: number }
   | ((
       { kind: "action" } | { kind: "visibility"; value: "Open" | "Private" }
     ) & {
@@ -1126,17 +1126,20 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
           </>
         )}
         <ConfirmDialogPresence
-          selection={
-            confirmation?.kind === "danger" ? confirmation.dialog : undefined
-          }
-          presentation={confirmationPresentation}
+          selection={confirmation?.kind === "danger" ? confirmation : undefined}
+          presentation={({ dialog }) => confirmationPresentation(dialog)}
         >
-          {(dialog, presence) => (
+          {({ dialog, dialogKey }, presence) => (
             <ConfirmDialog
+              key={dialogKey}
               {...dialog}
               {...presence}
               presentation={confirmationPresentation(dialog)}
               onOpenChange={(open, details) => {
+                if (!presence.open) {
+                  details.cancel();
+                  return;
+                }
                 dialog.onOpenChange?.(open, details);
                 if (!open && !details.canceled) props.onCloseConfirmation();
               }}

@@ -124,6 +124,7 @@ type ConfirmationState =
   | { readonly kind: "code"; readonly error?: string }
   | {
       readonly kind: "delete";
+      readonly id: number;
       readonly name: string;
       readonly counts: SpaceDeletionPreview;
       readonly error?: string;
@@ -283,6 +284,7 @@ export function SpaceSettingsClient({
   >();
 
   const inFlightRef = useRef(false);
+  const deleteConfirmationRef = useRef({ id: 0, open: false });
   const deleteButton = useRef<HTMLButtonElement>(null);
   const idempotencyKeysRef = useRef(
     new Map<string, { signature: string; key: string }>(),
@@ -599,10 +601,12 @@ export function SpaceSettingsClient({
   const archived = space.state === "archived";
   const mayDelete = archived && space.role === "owner";
 
-  async function requestDeletion(name?: string) {
+  async function requestDeletion(confirmed?: { id: number; name: string }) {
     if (!mayDelete || inFlightRef.current) return;
+    const active = deleteConfirmationRef.current;
+    if (confirmed && (!active.open || active.id !== confirmed.id)) return;
     inFlightRef.current = true;
-    const confirm = name !== undefined;
+    const confirm = confirmed !== undefined;
     const slot = confirm ? "delete" : "delete-preview";
     setPending({ kind: slot });
     setRefusal(undefined);
@@ -613,7 +617,7 @@ export function SpaceSettingsClient({
       namespace: namespace.slug,
       space: space.id,
       confirm,
-      name,
+      name: confirmed?.name,
     };
     let deleted = false;
     try {
@@ -636,8 +640,11 @@ export function SpaceSettingsClient({
           );
         } else setRefusal(detail);
       } else if (result.value.kind === "preview") {
+        const id = deleteConfirmationRef.current.id + 1;
+        deleteConfirmationRef.current = { id, open: true };
         setConfirmation({
           kind: "delete",
+          id,
           name: space.name,
           counts: result.value.counts,
         });
@@ -894,10 +901,11 @@ export function SpaceSettingsClient({
 
   let viewConfirmation: SpaceSettingsConfirmation | undefined;
   if (confirmation?.kind === "delete" && mayDelete) {
-    const { counts, name, error } = confirmation;
+    const { id, counts, name, error } = confirmation;
     const instruction = `Type ${name} exactly to confirm.`;
     viewConfirmation = {
       kind: "danger",
+      dialogKey: id,
       dialog: {
         variant: "type-to-confirm",
         tone: "danger",
@@ -919,7 +927,8 @@ export function SpaceSettingsClient({
           if (inFlightRef.current || details.returnValue === "confirm") {
             details.cancel();
           }
-          if (details.returnValue === "confirm") void requestDeletion(name);
+          if (details.returnValue === "confirm")
+            void requestDeletion({ id, name });
         },
         consequences: (
           <ul>
@@ -1082,6 +1091,7 @@ export function SpaceSettingsClient({
         confirmation={viewConfirmation}
         onCloseConfirmation={() => {
           if (inFlightRef.current) return;
+          deleteConfirmationRef.current.open = false;
           idempotencyKeysRef.current.delete("rotate-join-code");
           setConfirmation(undefined);
         }}

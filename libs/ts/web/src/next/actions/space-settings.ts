@@ -47,10 +47,14 @@ const rotateJoinCodeSchema = z.strictObject({
   idempotencyKey: z.uuidv7(),
 });
 
-const deleteSpaceSchema = deleteSpace.input.strict().extend({
-  namespace: liveSlug,
-  idempotencyKey: z.uuidv7(),
-});
+const deleteSpaceSchema = deleteSpace.input
+  .strict()
+  .extend({
+    namespace: liveSlug,
+    space: z.uuid(),
+    idempotencyKey: z.uuidv7(),
+  })
+  .refine(({ confirm, name }) => !confirm || name !== undefined);
 
 const deletePreview = z.tuple([
   z.object({
@@ -75,6 +79,20 @@ export type SpaceSettingsActionResult<T> =
 const unavailableMessage =
   "Lorebay couldn’t get the result of this change. Try again.";
 
+async function spaceSettingsAnswer<T>(
+  run: () => Promise<T>,
+): Promise<SpaceSettingsActionResult<T>> {
+  const result = await answerAction(run, unavailableMessage);
+  if (result.ok) return result;
+  const fieldError = result.fieldErrors?.[0];
+  return {
+    ok: false,
+    code: result.code,
+    detail: fieldError?.detail ?? result.detail,
+    field: fieldError?.field,
+  };
+}
+
 async function ensureSettingsReleased(): Promise<void> {
   await requireViewer(await requestAddress());
   if (!isReleased("space_settings", await readReleasedSurfaces())) {
@@ -93,17 +111,10 @@ export async function changeSpaceAction(
   const checked = changeSpaceSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
   const { idempotencyKey, ...patch } = checked.data;
-  const result = await answerAction(async () => {
+  return spaceSettingsAnswer(async () => {
     await ensureSettingsReleased();
     return call(changeSpace, patch, { idempotencyKey });
-  }, unavailableMessage);
-  if (result.ok) return result;
-  return {
-    ok: false,
-    code: result.code,
-    detail: result.fieldErrors?.[0]?.detail ?? result.detail,
-    field: result.fieldErrors?.[0]?.field,
-  };
+  });
 }
 
 export async function rotateJoinCodeAction(
@@ -112,17 +123,10 @@ export async function rotateJoinCodeAction(
   const checked = rotateJoinCodeSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
   const { idempotencyKey, ...scope } = checked.data;
-  const result = await answerAction(async () => {
+  return spaceSettingsAnswer(async () => {
     await ensureSettingsReleased();
     return call(rotateJoinCode, scope, { idempotencyKey });
-  }, unavailableMessage);
-  if (result.ok) return result;
-  return {
-    ok: false,
-    code: result.code,
-    detail: result.fieldErrors?.[0]?.detail ?? result.detail,
-    field: result.fieldErrors?.[0]?.field,
-  };
+  });
 }
 
 export async function deleteSpaceAction(
@@ -135,7 +139,7 @@ export async function deleteSpaceAction(
   const checked = deleteSpaceSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
   const { idempotencyKey, ...payload } = checked.data;
-  return answerAction(async () => {
+  return spaceSettingsAnswer(async () => {
     await ensureSettingsReleased();
     try {
       await call(deleteSpace, payload, { idempotencyKey });
@@ -151,8 +155,10 @@ export async function deleteSpaceAction(
         throw error;
       }
       const preview = deletePreview.safeParse(error.preview);
-      if (!preview.success) throw error;
+      if (!preview.success) {
+        throw new WebApiError(422, "server.invalid_answer", "invalid_answer");
+      }
       return { kind: "preview", counts: preview.data[0] };
     }
-  }, unavailableMessage);
+  });
 }
