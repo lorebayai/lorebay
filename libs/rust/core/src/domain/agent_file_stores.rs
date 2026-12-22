@@ -1258,6 +1258,12 @@ async fn purge_origins(
             .await
             .map_err(anyhow::Error::from)?;
     }
+    if scope.kind == ScopeKind::Space && cause == ErasureCause::Deletion {
+        return Ok(owners
+            .into_iter()
+            .map(|owner| (owner, StorageOrigin::DeleteSpaceRows))
+            .collect());
+    }
     let scopes: Vec<_> = tenants
         .into_iter()
         .map(|id| Scope {

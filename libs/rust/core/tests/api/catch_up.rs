@@ -589,7 +589,7 @@ fn expected_scopes(event: &Event) -> impl Iterator<Item = Scope> {
 }
 
 #[derive(Default)]
-struct Hints(Mutex<Vec<Hint>>);
+pub(super) struct Hints(Mutex<Vec<Hint>>);
 
 impl Hints {
     fn take(&self) -> BTreeSet<Scope> {

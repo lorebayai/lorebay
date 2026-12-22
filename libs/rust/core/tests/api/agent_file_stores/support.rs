@@ -439,7 +439,7 @@ pub async fn download(
         &store.streams,
         &store.fixture.person,
         FileContentRead {
-            space: SPACE,
+            space: &file.space_id,
             key: &file.key,
             range,
             version: None,

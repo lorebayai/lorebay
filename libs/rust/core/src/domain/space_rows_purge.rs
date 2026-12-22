@@ -4,22 +4,81 @@ use std::sync::Arc;
 use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, KeyRange, PurgeClass, PurgeFunction, PurgeRequest,
-    PurgeStep, Scope, ScopeKind, StorageError, erase,
+    PurgeStep, Scope, ScopeKind, StorageError, covering_tombstones, erase,
 };
-use sea_orm::{DatabaseTransaction, DbErr};
+use sea_orm::sea_query::{DeleteStatement, Expr, ExprTrait, Order, Query, SelectStatement};
+use sea_orm::{
+    ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, Iterable,
+    PrimaryKeyToColumn, QueryFilter,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::Write;
+use crate::entity::{
+    agent_arrival as arrival, agent_departure_notice as notice, member, space,
+    space_agent_approval as approval, space_checkpoint as checkpoint, space_goal as goal,
+    space_goal_check as goal_check, space_goal_term_check as term_check, space_goal_terms as terms,
+    space_hold as hold, space_knowledge as knowledge, space_knowledge_proposal as proposal,
+    space_knowledge_version as knowledge_version, space_person_request as request,
+    space_personal_context as context, space_personal_context_proposal as context_proposal,
+    space_request_assignment as assignment, space_request_attachment_span as span,
+    space_request_hold as request_hold, space_request_relay as relay,
+    space_request_rotation as rotation, space_slug as slug, space_task as task,
+    space_task_result as result, space_task_result_decision as decision,
+    space_task_result_deliverable as deliverable, space_task_result_open_note as note,
+    space_task_verdict as verdict, space_task_verified_item as item,
+    space_task_verified_outcome as outcome,
+};
 use crate::repository::{
     AgentArrivalRepository, AgentDepartureNoticeRepository, MemberRepository, SpaceSlugRepository,
 };
 
-/// Registers the cleanup replayed when a deleted space's tombstone is restored.
+/// Registers space row purging and the cleanup replayed when a tombstone is restored.
 pub fn space_rows_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
     vec![Arc::new(SpaceRowsPurge)]
+}
+
+/// Checks the space deletion and advances one bounded batch of a crate's child-first row purge.
+pub async fn purge_space_row_batches<F, Fut>(
+    tx: &DatabaseTransaction,
+    request: &PurgeRequest<'_>,
+    step_count: usize,
+    mut remove: F,
+) -> Result<PurgeStep, StorageError>
+where
+    F: FnMut(usize, u64) -> Fut,
+    Fut: Future<Output = Result<u64, StorageError>>,
+{
+    if request.scope.kind != ScopeKind::Space || request.to.is_some() {
+        return Err(StorageError::Corrupt);
+    }
+    require_space_deletion(tx, request.scope.id).await?;
+    let (start, mut removed) = request
+        .from
+        .map(parse_cursor)
+        .transpose()?
+        .unwrap_or((0, 0));
+    if start >= step_count {
+        return Err(StorageError::Corrupt);
+    }
+    for step in start..step_count {
+        let rows = remove(step, MAX_PURGE_ROWS).await?;
+        if rows != 0 {
+            let total = removed.checked_add(rows).ok_or(StorageError::Corrupt)?;
+            return Ok(PurgeStep {
+                done: false,
+                last_key: Some(format!("{step:02}:{total}")),
+            });
+        }
+        removed = 0;
+    }
+    Ok(PurgeStep {
+        done: true,
+        last_key: None,
+    })
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
@@ -82,7 +141,9 @@ pub(super) async fn end_space_access(
     Ok(())
 }
 
+const MAX_PURGE_ROWS: u64 = 1_000;
 const PART: &str = "core.space_rows";
+const PURGE_STEPS: usize = 32;
 
 struct SpaceRowsPurge;
 
@@ -111,16 +172,14 @@ impl PurgeFunction for SpaceRowsPurge {
 
     fn purge<'a>(
         &'a self,
-        _tx: &'a DatabaseTransaction,
-        _request: &'a PurgeRequest<'a>,
+        tx: &'a DatabaseTransaction,
+        request: &'a PurgeRequest<'a>,
     ) -> BoxFuture<'a, Result<PurgeStep, StorageError>> {
-        // TODO(#844): Purge the deleted space's remaining rows in batches.
-        async {
-            Ok(PurgeStep {
-                done: true,
-                last_key: None,
-            })
-        }
+        purge_space_row_batches(tx, request, PURGE_STEPS, move |step, limit| async move {
+            Ok(purge_space_batch(tx, request.scope.id, step, limit)
+                .await
+                .map_err(anyhow::Error::from)?)
+        })
         .boxed()
     }
 
@@ -138,4 +197,264 @@ impl PurgeFunction for SpaceRowsPurge {
         }
         .boxed()
     }
+}
+
+pub(super) async fn require_space_deletion(
+    tx: &DatabaseTransaction,
+    id: Uuid,
+) -> Result<(), StorageError> {
+    let scope = Scope {
+        kind: ScopeKind::Space,
+        id,
+    };
+    if covering_tombstones(tx, from_ref(&scope))
+        .await?
+        .iter()
+        .any(|row| row.cause == ErasureCause::Deletion)
+    {
+        return Ok(());
+    }
+    Err(StorageError::Corrupt)
+}
+
+fn parse_cursor(cursor: &str) -> Result<(usize, u64), StorageError> {
+    let (step, rows) = cursor.split_once(':').ok_or(StorageError::Corrupt)?;
+    Ok((
+        step.parse().map_err(|_| StorageError::Corrupt)?,
+        rows.parse().map_err(|_| StorageError::Corrupt)?,
+    ))
+}
+
+async fn purge_space_batch(
+    tx: &DatabaseTransaction,
+    id: Uuid,
+    step: usize,
+    limit: u64,
+) -> Result<u64, DbErr> {
+    // The purge cursor persists these step numbers across restarts.
+    let delete = match step {
+        0..=3 => request_relation_batch(id, step, limit),
+        4..=12 => request_and_knowledge_batch(id, step, limit),
+        13..=21 => task_child_batch(id, step, limit),
+        22 => return clear_task_links(tx, id, limit).await,
+        23 => delete_batch(task::Entity, task::Column::SpaceId.eq(id), limit),
+        24 => delete_batch(
+            term_check::Entity,
+            term_check::Column::GoalId.in_subquery(goal_ids(id)),
+            limit,
+        ),
+        25 => delete_batch(
+            goal_check::Entity,
+            goal_check::Column::GoalId.in_subquery(goal_ids(id)),
+            limit,
+        ),
+        26 => delete_batch(
+            terms::Entity,
+            terms::Column::GoalId.in_subquery(goal_ids(id)),
+            limit,
+        ),
+        27 => delete_batch(goal::Entity, goal::Column::SpaceId.eq(id), limit),
+        28 => delete_batch(hold::Entity, hold::Column::SpaceId.eq(id), limit),
+        29 => delete_batch(member::Entity, member::Column::SpaceId.eq(id), limit),
+        30 => delete_batch(slug::Entity, slug::Column::SpaceId.eq(id), limit),
+        31 => delete_batch(space::Entity, space::Column::Id.eq(id), limit),
+        _ => return Err(DbErr::Custom("Unknown space purge step".into())),
+    };
+    Ok(tx.execute(&delete).await?.rows_affected())
+}
+
+fn request_relation_batch(id: Uuid, step: usize, limit: u64) -> DeleteStatement {
+    match step {
+        0 => delete_batch(
+            approval::Entity,
+            Condition::any()
+                .add(approval::Column::MemberId.in_subquery(ids(
+                    member::Entity,
+                    member::Column::Id,
+                    member::Column::SpaceId.eq(id),
+                )))
+                .add(approval::Column::RequestId.in_subquery(request_ids(id))),
+            limit,
+        ),
+        1 => delete_batch(
+            assignment::Entity,
+            assignment::Column::RequestId.in_subquery(request_ids(id)),
+            limit,
+        ),
+        2 => delete_batch(
+            span::Entity,
+            span::Column::SpaceId
+                .eq(id)
+                .or(span::Column::RequestId.in_subquery(request_ids(id))),
+            limit,
+        ),
+        _ => delete_batch(
+            request_hold::Entity,
+            request_hold::Column::SpaceId
+                .eq(id)
+                .or(request_hold::Column::RequestId.in_subquery(request_ids(id))),
+            limit,
+        ),
+    }
+}
+
+fn request_and_knowledge_batch(id: Uuid, step: usize, limit: u64) -> DeleteStatement {
+    match step {
+        4 => delete_batch(relay::Entity, relay::Column::SpaceId.eq(id), limit),
+        5 => delete_batch(rotation::Entity, rotation::Column::SpaceId.eq(id), limit),
+        6 => delete_batch(
+            arrival::Entity,
+            Condition::any()
+                .add(arrival::Column::SpaceId.eq(id))
+                .add(arrival::Column::RequestId.in_subquery(request_ids(id)))
+                .add(arrival::Column::TaskId.in_subquery(task_ids(id))),
+            limit,
+        ),
+        7 => delete_batch(notice::Entity, notice::Column::SpaceId.eq(id), limit),
+        8 => delete_batch(proposal::Entity, proposal::Column::SpaceId.eq(id), limit),
+        9 => delete_batch(
+            knowledge_version::Entity,
+            knowledge_version::Column::KnowledgeId.in_subquery(ids(
+                knowledge::Entity,
+                knowledge::Column::Id,
+                knowledge::Column::SpaceId.eq(id),
+            )),
+            limit,
+        ),
+        10 => delete_batch(knowledge::Entity, knowledge::Column::SpaceId.eq(id), limit),
+        11 => delete_batch(
+            context_proposal::Entity,
+            context_proposal::Column::SpaceId.eq(id),
+            limit,
+        ),
+        _ => delete_batch(context::Entity, context::Column::SpaceId.eq(id), limit),
+    }
+}
+
+fn task_child_batch(id: Uuid, step: usize, limit: u64) -> DeleteStatement {
+    match step {
+        13 => delete_batch(
+            decision::Entity,
+            decision::Column::TaskResultId.in_subquery(result_ids(id)),
+            limit,
+        ),
+        14 => delete_batch(
+            deliverable::Entity,
+            deliverable::Column::TaskResultId.in_subquery(result_ids(id)),
+            limit,
+        ),
+        15 => delete_batch(
+            note::Entity,
+            note::Column::TaskResultId.in_subquery(result_ids(id)),
+            limit,
+        ),
+        16 => delete_batch(
+            outcome::Entity,
+            outcome::Column::VerifiedItemId.in_subquery(ids(
+                item::Entity,
+                item::Column::Id,
+                item::Column::TaskResultId.in_subquery(result_ids(id)),
+            )),
+            limit,
+        ),
+        17 => delete_batch(
+            item::Entity,
+            item::Column::TaskResultId.in_subquery(result_ids(id)),
+            limit,
+        ),
+        18 => delete_batch(verdict::Entity, verdict::Column::SpaceId.eq(id), limit),
+        19 => delete_batch(
+            result::Entity,
+            result::Column::TaskId.in_subquery(task_ids(id)),
+            limit,
+        ),
+        20 => delete_batch(
+            checkpoint::Entity,
+            checkpoint::Column::TaskId.in_subquery(task_ids(id)),
+            limit,
+        ),
+        _ => delete_batch(request::Entity, request::Column::SpaceId.eq(id), limit),
+    }
+}
+
+async fn clear_task_links(tx: &DatabaseTransaction, id: Uuid, limit: u64) -> Result<u64, DbErr> {
+    let scope = task::Column::SpaceId.eq(id).and(
+        task::Column::ParentId
+            .is_not_null()
+            .or(task::Column::CancelOf.is_not_null()),
+    );
+    Ok(task::Entity::update_many()
+        .filter(scope.clone())
+        .filter(
+            task::Column::Id.in_subquery(
+                ids(task::Entity, task::Column::Id, scope)
+                    .order_by(task::Column::Id, Order::Asc)
+                    .limit(limit)
+                    .to_owned(),
+            ),
+        )
+        .col_expr(task::Column::ParentId, Expr::value(Option::<Uuid>::None))
+        .col_expr(task::Column::CancelOf, Expr::value(Option::<Uuid>::None))
+        .exec(tx)
+        .await?
+        .rows_affected)
+}
+
+fn goal_ids(id: Uuid) -> SelectStatement {
+    ids(goal::Entity, goal::Column::Id, goal::Column::SpaceId.eq(id))
+}
+
+fn task_ids(id: Uuid) -> SelectStatement {
+    ids(task::Entity, task::Column::Id, task::Column::SpaceId.eq(id))
+}
+
+fn request_ids(id: Uuid) -> SelectStatement {
+    ids(
+        request::Entity,
+        request::Column::Id,
+        request::Column::SpaceId.eq(id),
+    )
+}
+
+fn result_ids(id: Uuid) -> SelectStatement {
+    ids(
+        result::Entity,
+        result::Column::Id,
+        result::Column::TaskId.in_subquery(task_ids(id)),
+    )
+}
+
+fn ids<E: EntityTrait>(entity: E, column: E::Column, scope: Expr) -> SelectStatement {
+    Query::select()
+        .column(column)
+        .from(entity)
+        .and_where(scope)
+        .to_owned()
+}
+
+pub(super) fn delete_batch<E: EntityTrait>(
+    entity: E,
+    scope: impl Into<Condition>,
+    limit: u64,
+) -> DeleteStatement {
+    let scope = scope.into();
+    let columns = E::PrimaryKey::iter()
+        .map(PrimaryKeyToColumn::into_column)
+        .collect::<Vec<_>>();
+    let mut keys = Query::select();
+    keys.columns(columns.iter().copied())
+        .from(entity)
+        .cond_where(scope.clone())
+        .order_by_columns(columns.iter().copied().map(|column| (column, Order::Asc)))
+        .limit(limit);
+    let key = if let [column] = columns.as_slice() {
+        column.into_expr()
+    } else {
+        Expr::tuple(columns.into_iter().map(ColumnTrait::into_expr))
+    };
+    Query::delete()
+        .from_table(entity)
+        .cond_where(scope)
+        .and_where(key.in_subquery(keys))
+        .to_owned()
 }

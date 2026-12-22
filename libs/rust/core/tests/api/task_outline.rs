@@ -567,7 +567,7 @@ async fn read(
         .unwrap()
 }
 
-async fn checkpoint(
+pub(super) async fn checkpoint(
     fixture: &Fixture,
     state: &LibraryState,
     task: &CreatedTask,
@@ -633,7 +633,11 @@ async fn plan_child_and_compare_claim(
     child
 }
 
-async fn plan_child(fixture: &Fixture, state: &LibraryState, task: &CreatedTask) -> CreatedTask {
+pub(super) async fn plan_child(
+    fixture: &Fixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+) -> CreatedTask {
     state
         .run_write(async |write| {
             plan_task(

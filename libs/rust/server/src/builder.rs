@@ -16,7 +16,7 @@ use lorebay_auth::{
     DatabaseAccounts, Identity, OrgTenant, PeopleSource, SetupLinkUsedCallback, SignInMethod,
     SignUpPolicy, UsersFileAccountMap, UsersFileAccounts, account_purge_functions,
     change_allowlist_in, default_account_store, default_bot_check, default_sign_in_methods,
-    default_sign_up_policy, token_verifier,
+    default_sign_up_policy, space_purge_functions, token_verifier,
 };
 use lorebay_config::DiagnosticLevel;
 use lorebay_core::{
@@ -649,6 +649,7 @@ impl ServerBuilder {
             [
                 purge_functions(),
                 account_purge_functions(),
+                space_purge_functions(),
                 comment_purge_functions(),
                 pin_purge_functions(),
                 render_job_purge_functions(),

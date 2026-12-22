@@ -100,7 +100,7 @@ pub use space_hold::{
     change_space_hold_in,
 };
 pub use space_role_cap::*;
-pub use space_rows_purge::space_rows_purge_functions;
+pub use space_rows_purge::{purge_space_row_batches, space_rows_purge_functions};
 pub(crate) use space_state::{ArchiveRule, archive_rule};
 pub use space_state::{SpaceEntry, open_space};
 pub(crate) use spaces::build_space;
