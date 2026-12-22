@@ -1488,5 +1488,96 @@ class CodexHookTimingTest(unittest.TestCase):
                          ["hook/started", "hook/completed"])
 
 
+class DisconnectScenarioTest(unittest.TestCase):
+    """Scenario 19 on Codex, whose tool list is empty once the scenario has disconnected the agent."""
+
+    def setUp(self):
+        self.scenario = next(row for row in load_scenarios() if row["number"] == 19)
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def _execute(self, scenarios, *, listed=("start_task",), broken_turn=False, **patches):
+        connected = [True]
+        record = {"key": "T-1", "id": "s1", "slug": "sp", "join_code": "J", "agent_id": "ag-1",
+                  "claim": {"lapses_at": "2026-12-22T00:00:00+00:00"}, "state": "working"}
+
+        class _Clients:
+            secrets, redact, close = (), staticmethod(lambda text: text), staticmethod(lambda: None)
+
+            def cli(self, *args, **_kwargs):
+                if args[:2] == ("agent", "disconnect"):
+                    connected[0] = False
+                return [record] if args[1] in ("list", "outline") else record
+
+        class _Harness(_ObedientHarness):
+            loaded = True
+
+            def __init__(self, home, *args):
+                super().__init__(home, *args)
+                connected[0], self.tools = True, set()
+
+            def turn(self, text, **_kwargs):
+                if broken_turn:
+                    raise RuntimeError("Harness failed")
+
+            def codex_tools(self):
+                self.tools.update(listed if connected[0] else ())
+
+            def record(self):
+                return {"tools": sorted(self.tools)}
+
+        config = {
+            "output": str(self.root), "scenarios": [19, 20], "harnesses": ["claude", "codex"],
+            "people": {name: {"username": name} for name in ("owner", "other", "admin")},
+            "homes": {name: {"harness": name, "agent": name, "lock": "l", "skill": "SKILL.md"}
+                      for name in ("claude", "codex", "other")},
+            "mcp": "http://127.0.0.1:1/mcp/acme", "namespace": "acme",
+        }
+        fake_time = types.SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=lambda _seconds: None)
+        patches = {"load_scenarios": lambda: scenarios, "admit_agents": lambda *_a: None, "time": fake_time,
+                   "server_tools": lambda _a: {"start_task"}, "Harness": _Harness} | patches
+        output = io.StringIO()
+        with mock.patch.multiple(_run, **patches), contextlib.redirect_stdout(output):
+            _run.execute(config, lambda *_a: types.SimpleNamespace(
+                clients=_Clients(), agents={"owner": None}, locks={}))
+        results = max(self.root.glob("run-*/results.json"), key=os.path.getmtime)
+        return {row["id"]: row for row in json.loads(results.read_text())["scenarios"]}, output.getvalue()
+
+    def _tool_rows(self, report):
+        transcript = json.loads(Path(report["19-codex"]["attempts"][0]["transcript"]).read_text())
+        return {row["label"]: row["passed"] for row in transcript["expectations"] if row["label"].startswith("tools ")}
+
+    def test_codex_tool_parity_passes_when_agent_is_disconnected_later(self):
+        report, _output = self._execute([self.scenario])
+        rows = self._tool_rows(report)
+        self.assertEqual(list(rows.values()), [True, True], rows)
+
+    def test_codex_tool_parity_fails_when_tools_differ_before_disconnect(self):
+        report, _output = self._execute([self.scenario], listed=("start_task", "unknown_tool"))
+        rows = self._tool_rows(report)
+        self.assertEqual(list(rows.values()), [False, False], rows)
+
+    def test_scenario_keeps_first_attempt_when_it_fails_after_disconnect(self):
+        report, output = self._execute([self.scenario])
+        for identifier in ("19-claude", "19-codex"):
+            self.assertEqual((report[identifier]["automation"], len(report[identifier]["attempts"])), ("fail", 1))
+            self.assertIn("authorize", report[identifier]["note"])
+        self.assertIn("19-codex: the agent was disconnected on purpose; authorize it again", output)
+
+    def test_scenario_reruns_once_when_it_fails_before_disconnect(self):
+        report, output = self._execute([self.scenario], broken_turn=True)
+        self.assertEqual((report["19-codex"]["automation"], len(report["19-codex"]["attempts"])), ("fail", 2))
+        self.assertNotIn("note", report["19-codex"])
+        self.assertNotIn("disconnected", output)
+
+    def test_disconnecting_scenario_runs_after_higher_numbered_scenario(self):
+        later = {"number": 20, "harnesses": ["claude", "codex"], "steps": [], "questions": ["q"]}
+        report, _output = self._execute(
+            [self.scenario, later], attempt=lambda *_a: {"passed": True, "disconnected": False},
+        )
+        self.assertEqual(list(report), ["20-claude", "20-codex", "19-claude", "19-codex"])
+
+
 if __name__ == "__main__":
     unittest.main()
