@@ -614,7 +614,7 @@ async fn read_task_returns_outline_page_when_requested() {
             .all(|pair| pair[0]["at"].as_str() < pair[1]["at"].as_str())
     );
     assert_typed_outline(&server, &bob, &outline_path, &expected).await;
-    assert_checkpoint_cursors(&server, &person, &bob, &expected).await;
+    assert_checkpoint_cursors(&server, (&person, &bob, &agent), &expected).await;
     let sponsor_id =
         call_tool(&server, &agent, "list_spaces", json!({})).await["items"][0]["caller_person_id"]
             .clone();
