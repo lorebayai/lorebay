@@ -26,6 +26,7 @@ use crate::{
     CallContext, CallOperation, CallTarget, Caller, LibraryState, RequestAudience, ServerWordsInput,
 };
 
+use super::agent_names::agent_names;
 use super::agent_waiting::{
     allow_waiting_space_policy, readable_waiting_spaces, waiting_words_input,
 };
@@ -355,6 +356,7 @@ struct LoadedLookups {
     assignments: HashMap<Uuid, space_request_assignment::Model>,
     proposals: HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
     relays: HashMap<Uuid, space_request_relay::Model>,
+    agents: HashMap<Uuid, String>,
     expired_picks: HashSet<Uuid>,
     pending_approvals: HashSet<Uuid>,
     projected_requests: HashMap<Uuid, PersonRequestListItem>,
@@ -597,6 +599,8 @@ async fn load_lookups(
     let assignments = load_latest_assignments(tx, rows, &requests).await?;
     let proposals = load_proposals_by_request(tx, rows, &requests).await?;
     let relays = load_missed_relays(tx, rows, &requests, &proposals).await?;
+    let relay_spaces: Vec<_> = relays.values().map(|relay| relay.space_id).collect();
+    let agents = agent_names(tx, &relay_spaces).await?;
     let expired_picks = RequestHoldRepository::builder()
         .connection(tx)
         .build()
@@ -624,6 +628,7 @@ async fn load_lookups(
         assignments,
         proposals,
         relays,
+        agents,
         expired_picks,
         pending_approvals,
         projected_requests: HashMap::new(),
@@ -664,11 +669,14 @@ async fn load_missed_relays(
         .filter_map(|row| {
             let request = requests.get(&row.request_id?)?;
             let id = row.source_id?;
-            (request.kind == "knowledge"
-                && !proposals.get(&request.id).is_some_and(|list| {
+            // A Question or plain Approval decision is worded from its relay, voided or not.
+            let missed = match request.kind.as_str() {
+                "knowledge" => !proposals.get(&request.id).is_some_and(|list| {
                     list.iter().any(|proposal| proposal.decision_id == Some(id))
-                }))
-            .then_some(id)
+                }),
+                kind => matches!(kind, "question" | "approval"),
+            };
+            missed.then_some(id)
         })
         .collect::<BTreeSet<_>>()
         .into_iter()
@@ -1045,6 +1053,7 @@ fn assemble_items(
         assignments: &lookups.assignments,
         proposals: &lookups.proposals,
         relays: &lookups.relays,
+        agents: &lookups.agents,
         words_input: &context.words_input,
         audience: context.audience,
     };

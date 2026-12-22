@@ -32,7 +32,7 @@ use super::person_request_events::request_event_metadata;
 use super::person_request_input::validate_proposal_hash;
 use super::person_requests::person_request_result;
 use super::pins::remove_entry_pins;
-use super::request_relays::{RelayAct, RelayContext, kept_from_relay};
+use super::request_relays::{RelayAct, RelayContext, RelayTarget, kept_from_relay};
 use super::request_routing::lock_request_space;
 use super::space_access::{READ_ROLES, SpaceRole, check_space_membership, tenant_space};
 use super::spaces::SpaceIdentity;
@@ -204,7 +204,7 @@ pub async fn reject_person_request(
     )
     .await?;
     if let Some(relay) = &relay {
-        let recorded = (proposal_id, decision.0, RelayAct::Decline, None);
+        let recorded = (Some(proposal_id), decision.0, RelayAct::Decline, None, None);
         relay.record(write, caller, &parent, recorded).await?;
         removed.extend(relay.removed.iter().cloned());
     }
@@ -1079,10 +1079,11 @@ async fn persist_approval(
                 caller,
                 parent,
                 (
-                    proposal_id,
+                    Some(proposal_id),
                     decision.0,
                     RelayAct::Approve,
                     Some((entry.id, version.version)),
+                    None,
                 ),
             )
             .await?;
@@ -1115,7 +1116,7 @@ async fn decision_relay(
             write,
             caller,
             &locked.parent,
-            &locked.entry,
+            RelayTarget::Entry(&locked.entry),
             (
                 quote,
                 if operation == WriteOperation::ApprovePersonRequest {

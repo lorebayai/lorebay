@@ -265,7 +265,7 @@ impl NotMeReadContext {
             }
         };
         if relay.person_id != self.reader.id
-            || (relay.operation == "decline_knowledge"
+            || (relay.operation != "approve_knowledge"
                 && relay.voided_at.is_none()
                 && !matches!(request.status.as_str(), "pending" | "resolved"))
         {
@@ -396,7 +396,7 @@ pub async fn not_me_request(
         write,
         caller,
         &locked.parent,
-        &locked.entry,
+        super::request_relays::RelayTarget::Entry(&locked.entry),
         (input.quote, super::request_relays::RelayAct::TakeBack),
     )
     .await?;

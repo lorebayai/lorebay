@@ -1688,14 +1688,11 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         }
         AcceptTask
         | AddComment
-        | AnswerRequest
         | DismissKnowledge
-        | ApproveRequest
         | ChangeKnowledgeEntry
         | CreateKnowledgeEntry
         | CreateSpace
         | DeclineAgent
-        | DeclineRequest
         | DeclineTask
         | DeleteComment
         | DeleteKnowledgeEntry
@@ -1735,6 +1732,8 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         SetPersonalContext => Ok(RepeatAccess::PersonalContext(PersonalContextAction::Set)),
         AddPerson
         | AddRequestReminders
+        | AnswerRequest
+        | ApproveRequest
         | AskQuestion
         | BindAgentSession
         | CancelTask
@@ -1756,6 +1755,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | CreateConfirmLink
         | CreateTenant
         | DeleteAccount
+        | DeclineRequest
         | DeleteAgentFile
         | DeleteExpiredAuthorizationCodes
         | DeleteExpiredConsentHandOffs

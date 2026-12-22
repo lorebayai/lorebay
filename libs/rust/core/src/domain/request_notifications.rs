@@ -391,7 +391,9 @@ fn build_open_facts(
     };
     Some(RequestNotificationFacts {
         space_id: row.space_id,
-        relayable: row.kind == "knowledge" && row.space_id.is_some(),
+        relayable: matches!(row.kind.as_str(), "knowledge" | "question" | "approval")
+            && row.host_kind.is_none()
+            && row.space_id.is_some(),
         asker_agent_id: row.requester_agent_id,
         asker_person_id: row.requested_by,
         kind: row.kind.clone(),

@@ -19,7 +19,7 @@ use super::request_ask::invalid;
 use super::request_not_me::{
     check_reopened_waiter, not_me_space, reopen_parent, reopened_proposal,
 };
-use super::request_relays::{RelayAct, relay_gate, relay_words};
+use super::request_relays::{RelayAct, RelayTarget, relay_gate, relay_words};
 use super::space_access::{READ_ROLES, check_space};
 use super::stored::{require_stored_id, stored_time};
 use super::time::now_millis;
@@ -112,7 +112,7 @@ pub async fn not_me_knowledge(
         write,
         caller,
         &context.locked.parent,
-        &context.locked.entry,
+        RelayTarget::Entry(&context.locked.entry),
         (input.quote.is_some(), RelayAct::TakeBack),
     )
     .await?;
@@ -125,7 +125,7 @@ pub async fn not_me_knowledge(
         write,
         caller,
         &context.locked.parent,
-        &context.locked.entry,
+        RelayTarget::Entry(&context.locked.entry),
         (sign_in, input.quote, RelayAct::TakeBack),
     )
     .await?;

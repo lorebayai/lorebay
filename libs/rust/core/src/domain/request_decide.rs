@@ -13,12 +13,16 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_members::AgentMembershipError;
+use super::agent_names::{agent_name, agent_names};
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
 use super::person_request_apply::StepUpWait;
 use super::person_request_withdraw::PersonRequestTarget;
 use super::person_requests::{person_request_result, project_request_result, unknown_request};
 use super::request_ask::{clean_optional, invalid};
+use super::request_relays::{
+    RelayAct, RelayContext, RelayTarget, kept_for_web, refusal_words, relay_channel, relay_context,
+};
 use super::request_routing::lock_request_space;
 use super::space_access::{
     READ_ROLES, SpaceAccessError, SpaceRole, WRITE_ROLES, check_active_person,
@@ -38,7 +42,8 @@ use crate::operation::object_refs;
 use crate::repository::sync_request_attachments;
 use crate::repository::{
     AgentApprovalRepository, AgentDepartureNoticeRepository, MemberRepository,
-    PersonRequestRepository, RequestHoldRepository, ResolvedPick, SpaceRepository, TaskRepository,
+    PersonRequestRepository, RequestHoldRepository, RequestRelayRepository, ResolvedPick,
+    SpaceRepository, TaskRepository,
 };
 use crate::{
     ActorChannel, CallTarget, Caller, CallerError, HostRequestKind, HostTarget, KindDecider,
@@ -60,6 +65,9 @@ pub struct RequestAnswer {
     pub hold: Option<bool>,
     #[builder(default = None)]
     pub undo: Option<bool>,
+    /// The person's own words, from their agent relaying their decision.
+    #[builder(default = None)]
+    pub quote: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, TypedBuilder)]
@@ -68,6 +76,9 @@ pub struct RequestAnswer {
 pub struct RequestApproval {
     #[builder(default = None)]
     pub version: Option<i64>,
+    /// The person's own words, from their agent relaying their decision.
+    #[builder(default = None)]
+    pub quote: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, TypedBuilder)]
@@ -78,6 +89,9 @@ pub struct RequestDecline {
     pub reason: Option<String>,
     #[builder(default = None)]
     pub version: Option<i64>,
+    /// The person's own words, from their agent relaying their decision.
+    #[builder(default = None)]
+    pub quote: Option<String>,
 }
 
 const JOIN_OK_WEB_ONLY_DETAIL: &str =
@@ -95,6 +109,12 @@ pub struct DecidedRequest {
     pub request: PersonRequest,
     pub removed: Vec<String>,
 }
+
+type DecisionInput = (
+    RequestAnswer,
+    Option<space_request_hold::Model>,
+    Option<RelayContext>,
+);
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum HoldAction {
@@ -149,7 +169,7 @@ pub async fn approve_request(
     input: RequestApproval,
 ) -> Result<ApproveRequestOutcome, PersonRequestError> {
     let target = PersonRequestTarget::Space { space, request };
-    if let Some(row) = peek_agent_join(write, caller, target).await? {
+    if let Some(row) = peek_agent_join(write, caller, target, input.quote.is_some()).await? {
         return approve_join_request(write, caller, row.id, input.version).await;
     }
     decide(
@@ -159,6 +179,7 @@ pub async fn approve_request(
         WriteOperation::ApproveRequest,
         RequestAnswer {
             version: input.version,
+            quote: input.quote,
             ..RequestAnswer::default()
         },
     )
@@ -173,7 +194,7 @@ pub async fn approve_request_in_namespace(
     input: RequestApproval,
 ) -> Result<ApproveRequestOutcome, PersonRequestError> {
     let target = PersonRequestTarget::Id(request);
-    if let Some(row) = peek_agent_join(write, caller, target).await? {
+    if let Some(row) = peek_agent_join(write, caller, target, input.quote.is_some()).await? {
         return approve_join_request(write, caller, row.id, input.version).await;
     }
     decide(
@@ -183,6 +204,7 @@ pub async fn approve_request_in_namespace(
         WriteOperation::ApproveRequest,
         RequestAnswer {
             version: input.version,
+            quote: input.quote,
             ..RequestAnswer::default()
         },
     )
@@ -198,7 +220,7 @@ pub async fn decline_request(
     input: RequestDecline,
 ) -> Result<DecidedRequest, PersonRequestError> {
     let target = PersonRequestTarget::Space { space, request };
-    if let Some(row) = peek_agent_join(write, caller, target).await? {
+    if let Some(row) = peek_agent_join(write, caller, target, input.quote.is_some()).await? {
         return decline_join_request(write, caller, row.id, input).await;
     }
     decide(
@@ -209,6 +231,7 @@ pub async fn decline_request(
         RequestAnswer {
             version: input.version,
             text: input.reason,
+            quote: input.quote,
             ..RequestAnswer::default()
         },
     )
@@ -222,7 +245,7 @@ pub async fn decline_request_in_namespace(
     input: RequestDecline,
 ) -> Result<DecidedRequest, PersonRequestError> {
     let target = PersonRequestTarget::Id(request);
-    if let Some(row) = peek_agent_join(write, caller, target).await? {
+    if let Some(row) = peek_agent_join(write, caller, target, input.quote.is_some()).await? {
         return decline_join_request(write, caller, row.id, input).await;
     }
     decide(
@@ -233,18 +256,23 @@ pub async fn decline_request_in_namespace(
         RequestAnswer {
             version: input.version,
             text: input.reason,
+            quote: input.quote,
             ..RequestAnswer::default()
         },
     )
     .await
 }
 
+/// A person's own join decision. `decide()` refuses every relay and stray `quote` in its own order.
 async fn peek_agent_join(
     write: &Write<'_>,
     caller: &Caller,
     target: PersonRequestTarget<'_>,
+    quoted: bool,
 ) -> Result<Option<space_person_request::Model>, PersonRequestError> {
-    caller.person()?;
+    if caller.is_agent() || quoted {
+        return Ok(None);
+    }
     let repo = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build();
@@ -808,12 +836,17 @@ pub(super) async fn request_event(
     } else {
         row.requester_agent_id.is_none().then_some(row.requested_by)
     };
+    // A relayed decision is news to the person it was recorded for.
+    let relayed_for = row
+        .decided_by
+        .filter(|_| row.decided_channel.as_deref() == Some("relay"));
     metadata.insert(
         "recipients".into(),
         serde_json::json!(
             recipients
                 .filter(|id| Some(*id) != stored_id(caller.person_id()))
                 .into_iter()
+                .chain(relayed_for)
                 .collect::<Vec<_>>()
         ),
     );
@@ -998,10 +1031,11 @@ async fn lock_decision_target(
                     check_active_person(write.handle(), caller)
                         .await
                         .map_err(|err| unknown_request(err.into()))?;
-                    Ok((
-                        lock_request_in_tenant(write, &caller.tenant_id, request).await?,
-                        None,
-                    ))
+                    let row = lock_request_in_tenant(write, &caller.tenant_id, request).await?;
+                    if caller.is_agent() && row.requester_agent_id != caller.agent_id() {
+                        return Err(PersonRequestError::NotFound);
+                    }
+                    Ok((row, None))
                 }
             }
         }
@@ -1015,7 +1049,6 @@ async fn decide(
     operation: WriteOperation,
     mut input: RequestAnswer,
 ) -> Result<DecidedRequest, PersonRequestError> {
-    caller.person()?;
     let call_target = match target {
         PersonRequestTarget::Id(id) => CallTarget::Object(TargetKind::Request, id),
         PersonRequestTarget::Space { space, .. } => CallTarget::Space(space),
@@ -1025,18 +1058,8 @@ async fn decide(
         .await??;
     validate_answer_shape(caller, operation, &input)?;
     let (mut row, role) = lock_decision_target(write, caller, target).await?;
-    if row.status == "pending" {
-        validate_decider(write, caller, &row).await?;
-    }
-    open_request_spaces(
-        write,
-        &row,
-        role.map_or(SpaceEntry::Other, SpaceEntry::Target),
-        Some(caller),
-    )
-    .await?;
-    let mut cleaner = TextSanitizer::new();
-    clean_decision(&row, operation, &mut input, &mut cleaner)?;
+    let entry = role.map_or(SpaceEntry::Other, SpaceEntry::Target);
+    refuse_before_settle(write, caller, &row, (operation, entry)).await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
     let action = if input.undo == Some(true) {
         HoldAction::TakeBack
@@ -1045,11 +1068,30 @@ async fn decide(
     };
     let hold = settle_or_take_back(write, &mut row, now, action).await?;
     super::task_leases::reconcile_request(write, &row).await?;
+    if row.status == "pending" {
+        validate_decider(write, caller, &row, operation).await?;
+    }
+    open_request_spaces(write, &row, entry, Some(caller)).await?;
+    let quote = input.quote.take();
+    let relay_target = RelayTarget::Request(&row);
+    let act_name = relay_act(operation);
+    let relay = relay_context(write, caller, &row, relay_target, (quote, act_name)).await?;
+    let mut cleaner = TextSanitizer::new();
+    clean_decision(&row, operation, &mut input, &mut cleaner)?;
+    let mut removed = cleaner.into_removals();
+    removed.extend(relay.iter().flat_map(|relay| relay.removed.clone()));
     let repeated = check_state(write, caller, &row, operation, &input).await?;
     if !repeated {
         validate_host_parts(write, &row, operation, &input)?;
         check_version(write, &row, input.version).await?;
-        act(write, caller, &mut row, (operation, now), (input, hold)).await?;
+        act(
+            write,
+            caller,
+            &mut row,
+            (operation, now),
+            (input, hold, relay),
+        )
+        .await?;
     } else {
         write.finish_without_record();
     }
@@ -1061,10 +1103,29 @@ async fn decide(
         write.pick_now().await?,
     )
     .await?;
-    Ok(DecidedRequest {
-        request,
-        removed: cleaner.into_removals(),
-    })
+    Ok(DecidedRequest { request, removed })
+}
+
+/// Refuses what `decide()` never takes, before a settle could write anything for it.
+async fn refuse_before_settle(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+    (operation, entry): (WriteOperation, SpaceEntry),
+) -> Result<(), PersonRequestError> {
+    // Settling a Knowledge batch writes its entry, which the lock order puts before the request.
+    if matches!(row.kind.as_str(), "knowledge" | "result") {
+        caller.person()?;
+        if row.status == "pending" {
+            validate_decider(write, caller, row, operation).await?;
+        }
+        open_request_spaces(write, row, entry, Some(caller)).await?;
+        return Err(kind_refusal(row));
+    }
+    if caller.is_agent() && (row.kind == "agent_join" || row.host_kind.is_some()) {
+        return Err(kept_for_web(write, caller, row).await?);
+    }
+    Ok(())
 }
 
 fn validate_answer_shape(
@@ -1079,6 +1140,12 @@ fn validate_answer_shape(
         && caller.channel != Some(ActorChannel::Web)
     {
         return Err(PersonRequestError::BrowserOnly);
+    }
+    if !caller.is_agent() && input.quote.is_some() {
+        return Err(invalid(
+            "quote",
+            "Send the person's words only when relaying.",
+        ));
     }
     if operation != WriteOperation::AnswerRequest {
         return Ok(());
@@ -1115,6 +1182,7 @@ async fn validate_decider(
     write: &Write<'_>,
     caller: &Caller,
     row: &space_person_request::Model,
+    operation: WriteOperation,
 ) -> Result<(), PersonRequestError> {
     if row.waits_on != stored_id(caller.person_id()) {
         let names = people_names(
@@ -1130,6 +1198,17 @@ async fn validate_decider(
             .waits_on
             .and_then(|id| names.get(&id.to_string()))
             .map_or("its decider", String::as_str);
+        if caller.is_agent() {
+            let act = relay_act(operation);
+            let target = RelayTarget::Request(row);
+            let words = refusal_words(write, caller, row, target, act).await?;
+            return Err(PersonRequestError::NotDecider(format!(
+                "{} It waits on {name}, so {name} {} at {}.",
+                words.prefix,
+                act.does(),
+                words.link
+            )));
+        }
         return Err(PersonRequestError::NotDecider(format!(
             "This request waits on {name}; {name} decides it from the request in Lorebay or the Lorebay CLI: lorebay request list."
         )));
@@ -1145,19 +1224,7 @@ fn clean_decision(
 ) -> Result<(), PersonRequestError> {
     let answer = operation == WriteOperation::AnswerRequest;
     if (answer && row.kind != "question") || (!answer && row.kind != "approval") {
-        return Err(invalid(
-            "request",
-            match row.kind.as_str() {
-                "question" => "Use answer_request to decide a Question.",
-                "knowledge" => {
-                    "Use approve_knowledge or decline_knowledge to decide a Knowledge proposal."
-                }
-                "result" => {
-                    "Use accept_task, return_task or decline_task to decide a Result request."
-                }
-                _ => "Use approve_request or decline_request to decide an Approval.",
-            },
-        ));
+        return Err(kind_refusal(row));
     }
     let key = request_label(row);
     let (location, field, limit) = if answer {
@@ -1176,6 +1243,20 @@ fn clean_decision(
         return Err(invalid("option", "Pick an option from this Question."));
     }
     Ok(())
+}
+
+fn kind_refusal(row: &space_person_request::Model) -> PersonRequestError {
+    invalid(
+        "request",
+        match row.kind.as_str() {
+            "question" => "Use answer_request to decide a Question.",
+            "knowledge" => {
+                "Use approve_knowledge or decline_knowledge to decide a Knowledge proposal."
+            }
+            "result" => "Use accept_task, return_task or decline_task to decide a Result request.",
+            _ => "Use approve_request or decline_request to decide an Approval.",
+        },
+    )
 }
 
 async fn check_version(
@@ -1243,7 +1324,7 @@ async fn check_state(
                 _ => "declined",
             },
             decision_name(write, row).await?,
-            decision_channel(row),
+            decided_channel_words(write, row).await?,
             row.decided_at
                 .map(|at| at.format("%H:%M").to_string())
                 .unwrap_or_default(),
@@ -1251,6 +1332,35 @@ async fn check_state(
         )));
     }
     Ok(false)
+}
+
+/// The row's decision channel in words, naming the agent that relayed it.
+async fn decided_channel_words(
+    write: &Write<'_>,
+    row: &space_person_request::Model,
+) -> Result<String, PersonRequestError> {
+    let Some(decision) = row
+        .decision_id
+        .filter(|_| row.decided_channel.as_deref() == Some("relay"))
+    else {
+        return Ok(decision_channel(row));
+    };
+    let relay = RequestRelayRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .peek(row.id, decision)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("Missing decision relay"))?;
+    let agents = agent_names(write.transaction(), &[relay.space_id]).await?;
+    Ok(relay_channel(&relay, &agent_name(&agents, relay.agent_id)?))
+}
+
+fn relay_act(operation: WriteOperation) -> RelayAct {
+    match operation {
+        WriteOperation::AnswerRequest => RelayAct::Answer,
+        WriteOperation::ApproveRequest => RelayAct::ApproveRequest,
+        _ => RelayAct::DeclineRequest,
+    }
 }
 
 pub(super) fn format_channel(channel: Option<&str>, device: Option<&str>) -> String {
@@ -1325,7 +1435,7 @@ async fn act(
     caller: &Caller,
     row: &mut space_person_request::Model,
     (operation, now): (WriteOperation, DateTime<Utc>),
-    (input, hold): (RequestAnswer, Option<space_request_hold::Model>),
+    (input, hold, relay): DecisionInput,
 ) -> Result<(), PersonRequestError> {
     if input.undo == Some(true) {
         if hold.is_none_or(|hold| {
@@ -1340,7 +1450,7 @@ async fn act(
     if input.hold == Some(true) {
         return hold_pick(write, caller, row, input.option.as_deref()).await;
     }
-    resolve_immediate(write, caller, row, (operation, now), (input, hold)).await
+    resolve_immediate(write, caller, row, (operation, now), (input, hold, relay)).await
 }
 
 async fn resolve_immediate(
@@ -1348,7 +1458,7 @@ async fn resolve_immediate(
     caller: &Caller,
     row: &mut space_person_request::Model,
     (operation, now): (WriteOperation, DateTime<Utc>),
-    (input, hold): (RequestAnswer, Option<space_request_hold::Model>),
+    (input, hold, relay): DecisionInput,
 ) -> Result<(), PersonRequestError> {
     let decider = KindDecider {
         tenant_id: require_stored_id(&caller.tenant_id)?,
@@ -1358,12 +1468,16 @@ async fn resolve_immediate(
     if let Some(refusal) = host_check(write, row, &decider, (operation, &input)).await? {
         return Err(CallerError::Refused(refusal).into());
     }
+    let (decided_channel, decided_device) = decided_channel_and_device(caller);
+    let decision = Uuid::now_v7();
     if let Some(mut hold) = hold
         && hold.state == "held"
     {
         hold.state = "beaten".into();
         hold.beaten_by = stored_id(caller.person_id());
-        hold.beaten_channel = Some(channel(caller).into());
+        hold.beaten_channel = Some(decided_channel.into());
+        // Names the relay whose words the beaten pick reads, even once that decision is voided.
+        hold.decision_id = relay.is_some().then_some(decision);
         hold.beaten_at = Some(now.fixed_offset());
         hold.updated_at = now.fixed_offset();
         RequestHoldRepository::builder()
@@ -1372,18 +1486,22 @@ async fn resolve_immediate(
             .update(hold.into_active_model().reset_all())
             .await?;
     }
-    let (decided_channel, decided_device) = decided_channel_and_device(caller);
     row.status = "resolved".into();
     row.decided_by = stored_id(caller.person_id());
     row.decided_at = Some(now.fixed_offset());
     row.decided_channel = Some(decided_channel.into());
     row.decided_device = decided_device;
-    row.decision_id = Some(Uuid::now_v7());
+    row.decision_id = Some(decision);
     row.resolution_decision = Some(decision_operation(operation).into());
     row.resolution_option_id = input.option.as_deref().and_then(stored_id);
     row.resolution_text = input.text.clone();
     row.open_task_id = None;
     save_request(write, row).await?;
+    if let Some(relay) = relay {
+        let mapped = row.resolution_option_id;
+        let recorded = (None, decision, relay_act(operation), None, mapped);
+        relay.record(write, caller, row, recorded).await?;
+    }
     host_effect(write, row, &decider, (operation, &input)).await?;
     request_event(write, caller, row, operation, Some("pending")).await?;
     settle_attached_joins(write, caller, row, operation, now).await?;
@@ -1674,6 +1792,10 @@ async fn close_single_sibling_join(
 }
 
 pub(super) fn decided_channel_and_device(caller: &Caller) -> (&'static str, Option<String>) {
+    // A person's agent decides only by relaying.
+    if caller.is_agent() {
+        return ("relay", None);
+    }
     let decided = channel(caller);
     let device = (decided == "cli")
         .then(|| caller.sign_in_device.clone())

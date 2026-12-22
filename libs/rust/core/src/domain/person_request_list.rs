@@ -19,6 +19,7 @@ use super::knowledge::readable_entries;
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::request_decide::{decision_channel, decision_outcome, live_database_now, option_label};
+use super::request_relays::relay_channel;
 use super::space_access::{READ_ROLES, SpaceRole, check_space, readable_space_roles};
 use super::spaces::SpaceIdentity;
 use super::task_verdicts::{readable_duplicates, verdict_from_row};
@@ -166,10 +167,18 @@ pub struct RequestRelay {
     pub vendor: crate::RelayVendor,
     pub sign_in: RelaySignInRef,
     pub quote: String,
+    /// The Question option the agent mapped the words to.
     #[schema(required = true)]
-    pub mapped_option: Option<String>,
+    pub mapped_option: Option<RelayOption>,
     #[schema(required = true)]
     pub attribution: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RelayOption {
+    pub id: String,
+    pub label: String,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -535,7 +544,7 @@ pub(super) async fn project_requests_at(
     let (children, assignments, approvals, versions, duplicates) =
         projection_history((handle, state), reader, rows, &ids).await?;
     let (verdicts, decline_tasks) = result_verdicts((handle, state), caller, rows).await?;
-    let (relays, not_me) = projection_relays(handle, tenant, caller, rows).await?;
+    let (relays, not_me) = projection_relays(handle, tenant, caller, (rows, &holds)).await?;
     let mut people = projection_people(rows, &children, &assignments, &approvals);
     people.extend(
         rows.iter()
@@ -587,12 +596,20 @@ async fn projection_relays(
     handle: OperationHandle<'_>,
     tenant: &str,
     caller: Option<&Caller>,
-    rows: &[space_person_request::Model],
+    (rows, holds): (&[space_person_request::Model], &[space_request_hold::Model]),
 ) -> Result<RelayedRequests, PersonRequestError> {
+    // A Knowledge batch closed by staling keeps a relayed decision without the relay channel.
     let relay_ids: Vec<_> = rows
         .iter()
-        .filter(|row| row.kind == "knowledge" && row.status == "resolved")
+        .filter(|row| {
+            row.decided_channel.as_deref() == Some("relay")
+                || (row.kind == "knowledge" && row.status == "resolved")
+        })
         .filter_map(|row| row.decision_id)
+        .chain(holds.iter().filter_map(|hold| {
+            hold.decision_id
+                .filter(|_| hold.beaten_channel.as_deref() == Some("relay"))
+        }))
         .collect();
     let relays: HashMap<_, _> = crate::repository::RequestRelayRepository::builder()
         .connection(handle.transaction())
@@ -1106,11 +1123,7 @@ impl RequestProjection<'_> {
             return Ok(decision_channel(row));
         };
         let agent = agent_name(self.agents, relay.agent_id)?;
-        Ok(format!(
-            "{}relayed by {agent} ({})",
-            if relay.via_chat { "in chat, " } else { "" },
-            relay.vendor_name
-        ))
+        Ok(relay_channel(relay, &agent))
     }
 
     fn relay(
@@ -1140,7 +1153,10 @@ impl RequestProjection<'_> {
                 },
             },
             quote: relay.quote.clone(),
-            mapped_option: None,
+            mapped_option: relay.mapped_option_id.and_then(|id| {
+                let id = id.to_string();
+                option_label(row, &id).map(|label| RelayOption { id, label })
+            }),
             attribution: (row.requester_agent_id == Some(relay.agent_id)).then(|| {
                 format!(
                     "relayed by {name}, which raised {}",
@@ -1148,6 +1164,20 @@ impl RequestProjection<'_> {
                 )
             }),
         }))
+    }
+
+    /// The winner's channel words, read from its relay so they outlive a later Not me.
+    fn beaten_channel(
+        &self,
+        row: &space_person_request::Model,
+        hold: &space_request_hold::Model,
+    ) -> Result<String, PersonRequestError> {
+        let relay = hold.decision_id.and_then(|id| self.relays.get(&id));
+        let Some(relay) = relay.filter(|_| hold.beaten_channel.as_deref() == Some("relay")) else {
+            return Ok(decision_channel(row));
+        };
+        let agent = agent_name(self.agents, relay.agent_id)?;
+        Ok(relay_channel(relay, &agent))
     }
 
     fn result_decisions(&self, row: &space_person_request::Model) -> Vec<RequestDecision> {
@@ -1214,7 +1244,7 @@ impl RequestProjection<'_> {
             .map(|id| {
                 Ok::<_, PersonRequestError>(RequestBeaten {
                     by: person(self.names, id)?,
-                    channel: decision_channel(row),
+                    channel: self.beaten_channel(row, hold)?,
                     at: ApiTime(
                         hold.beaten_at
                             .ok_or_else(|| anyhow::anyhow!("Beaten hold has no time"))?

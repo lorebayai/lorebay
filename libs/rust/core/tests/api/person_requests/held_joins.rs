@@ -269,6 +269,7 @@ async fn pending_until_approved(fixture: &Fixture) -> anyhow::Result<()> {
 
     let refused = read_space(&state, &agent_caller, SPACE).await.unwrap_err();
     assert_eq!(refused.code(), "agent.join_waiting");
+    assert_other_agent_refused(&state, &fixture.agent, &r_id).await;
 
     let ApproveRequestOutcome::Done(approved) = state
         .run_write(async |write| {
@@ -287,6 +288,19 @@ async fn pending_until_approved(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(admissions[0].state, "active");
     assert_eq!(read_space(&state, &agent_caller, SPACE).await?.slug, SPACE);
     Ok(())
+}
+
+/// A request in no space is reached only by the agent that asked it.
+async fn assert_other_agent_refused(state: &LibraryState, agent: &Caller, request: &str) {
+    let input = RequestApproval {
+        quote: Some("Let it in.".into()),
+        ..RequestApproval::default()
+    };
+    let error = state
+        .run_write(async |write| approve_request_in_namespace(write, agent, request, input).await)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "person_request.not_found");
 }
 
 #[tokio::test]
