@@ -82,14 +82,19 @@ pub(crate) fn on_server(
     };
     if (url.host_str(), url.port()) != (web.host_str(), web.port()) {
         let host = authority(&url);
-        let address = login_address(&url);
-        return Err(Failure::local(
-            CLI_LOGIN_REQUIRED,
+        let detail = if store.agent.is_some() {
+            format!(
+                "This link is for {host}, and this CLI is signed in to {}.",
+                authority(&web)
+            )
+        } else {
+            let address = login_address(&url);
             format!(
                 "This link is for {host}, and this CLI is signed in to {}. Run lorebay login --server {address} first.",
                 authority(&web)
-            ),
-        ));
+            )
+        };
+        return Err(Failure::local(CLI_LOGIN_REQUIRED, detail));
     }
     let mut parts: Vec<&str> = url
         .path_segments()
@@ -135,6 +140,10 @@ const SCHEME_SEPARATOR: &str = "://";
 const SHORT_KINDS: [&str; 9] = ["c", "f", "g", "k", "n", "r", "s", "t", "u"];
 
 fn current_bases(store: &Store) -> Result<(String, Url)> {
+    if let Some(agent) = &store.agent {
+        let web = Url::parse(&agent.bases.web).map_err(|_| Failure::login_required())?;
+        return Ok((agent.bases.api.clone(), web));
+    }
     let saved = store.read()?;
     let sign_in = saved
         .sign_ins

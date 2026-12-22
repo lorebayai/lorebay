@@ -17,8 +17,13 @@ server lists and follow each tool's description. When the server answers "This
 Lorebay server doesn't support <feature>.", say that sentence as written and
 never work around it.
 
-Never run the `lorebay` CLI on the person's sign-in or personal token. Use MCP
-for agent work while the CLI cannot act as the agent.
+Never use the person's sign-in or personal token, on the CLI or anywhere else.
+Run the `lorebay` CLI only while `lorebay status` names you as the agent;
+otherwise use MCP alone and tell your person why, with your name in
+`Harbor`'s place: "Lorebay's CLI here runs as you, not as Harbor. Add Lorebay's
+plugin to this tool for Harbor to use it." while `status` names the person, and
+"Lorebay's CLI here isn't signed in as Harbor. Add Lorebay's plugin to this
+tool for Harbor to use it." while it names no sign-in.
 
 ## At session start
 

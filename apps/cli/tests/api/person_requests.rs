@@ -1,22 +1,24 @@
-use crate::helpers::done_body;
 use std::fs;
+use std::process::Output;
 
 use reqwest::Method;
 use serde_json::{Value, json};
 
+use crate::agent_shell::agent_shell;
 use crate::helpers::{
     SECOND_USERNAME, Server, WAIT, api, ask_approval_request, ask_question_request, ask_request,
     assert_current_request_approval, assert_decision_receipt, assert_human_request_creation,
-    assert_json_request_decline, assert_keyword_request_pages, assert_knowledge_error,
-    assert_no_knowledge, assert_own_request_approval_refused, assert_pending_request_listing,
-    assert_person_request_error, assert_person_request_fields, assert_person_request_pages,
-    assert_person_request_sources, assert_person_request_usage, assert_request_command_failure,
-    assert_request_decision_failure, assert_request_opened, assert_success, assert_usage, body,
-    change_task, contributor, create, create_contributor_request, create_entry,
-    create_person_request, create_task, knowledge_context, knowledge_json, knowledge_key,
-    list_items, next_command, output_args, parent_submission, person_request_json,
-    propose_rollback, read_entry_version, request_key, request_proposal_id, run_list_hint,
-    show_entry, show_person_request, space_path, submit_agent_person_request, team,
+    assert_json_error, assert_json_request_decline, assert_keyword_request_pages,
+    assert_knowledge_error, assert_no_knowledge, assert_own_request_approval_refused,
+    assert_pending_request_listing, assert_person_request_error, assert_person_request_fields,
+    assert_person_request_pages, assert_person_request_sources, assert_person_request_usage,
+    assert_request_command_failure, assert_request_decision_failure, assert_request_opened,
+    assert_success, assert_usage, body, change_task, contributor, create,
+    create_contributor_request, create_entry, create_person_request, create_task, done_body,
+    knowledge_context, knowledge_json, knowledge_key, list_items, next_command, output_args,
+    parent_submission, person_request_json, propose_rollback, read_entry_version, request_key,
+    request_proposal_id, run_list_hint, show_entry, show_person_request, space_path,
+    submit_agent_person_request, team,
 };
 use tokio::time::timeout;
 
@@ -1814,4 +1816,171 @@ fn waiting_table(waiting: &Value) -> String {
         ));
     }
     table
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenarios require the spawned CLI output and created record fields."
+)]
+async fn setup_rationale_agent(session: &str) -> (Server, String, String, Vec<(String, String)>) {
+    let (server, space) = knowledge_context().await;
+    let entry = create_entry(&server, &space, "guide.md", "Summary", "Initial").await;
+    let key = entry["key"].as_str().unwrap().to_owned();
+    let tokens = server.agent("Harbor").await;
+    let agents = server.run(&["agent", "list", "--json"]).await;
+    let agent_id = list_items(&agents)
+        .into_iter()
+        .find(|i| i["name"] == "Harbor")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let env = agent_shell(
+        &server,
+        Some(&tokens),
+        (Some(&agent_id), Some(&space)),
+        session,
+    )
+    .await;
+    (server, space, key, env)
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenarios require the spawned CLI output."
+)]
+async fn run_in_shell(server: &Server, env: &[(String, String)], args: &[&str]) -> Output {
+    let mut cmd = server.cli(args);
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    cmd.output().await.unwrap()
+}
+
+fn rationale_commands<'a>(
+    space: &'a str,
+    key: &'a str,
+    path: &'a str,
+    rationale: Option<&'a str>,
+) -> [Vec<&'a str>; 3] {
+    let mut create_cmd = vec![
+        "request",
+        "create",
+        path,
+        "--space",
+        space,
+        "--summary",
+        "S",
+        "--content",
+        "C",
+        "--json",
+    ];
+    let mut change_cmd = vec![
+        "request",
+        "change",
+        key,
+        "--space",
+        space,
+        "--version",
+        "1",
+        "--content",
+        "C2",
+        "--json",
+    ];
+    let mut delete_cmd = vec![
+        "request",
+        "delete",
+        key,
+        "--space",
+        space,
+        "--version",
+        "1",
+        "--json",
+    ];
+    if let Some(text) = rationale {
+        for cmd in [&mut create_cmd, &mut change_cmd, &mut delete_cmd] {
+            cmd.extend(["--rationale", text]);
+        }
+    }
+    [create_cmd, change_cmd, delete_cmd]
+}
+
+async fn run_rationale_step(
+    server: &Server,
+    env: &[(String, String)],
+    mut args: Vec<&str>,
+    rationale: &str,
+) -> Value {
+    args.extend(["--rationale", rationale, "--json"]);
+    let out = run_in_shell(server, env, &args).await;
+    assert_success(&out);
+    let submission = parent_submission(done_body(&out));
+    assert_eq!(submission["proposals"][0]["rationale"], rationale);
+    submission
+}
+
+#[tokio::test]
+async fn request_rationale_is_required_for_agents_and_refused_for_people() {
+    let (server, space, key, env) = setup_rationale_agent("rat").await;
+    for args in rationale_commands(&space, &key, "a.md", None) {
+        let out = run_in_shell(&server, &env, &args).await;
+        assert_json_error(&out, 2, "validation.failed");
+    }
+    for args in rationale_commands(&space, &key, "p.md", Some("Why")) {
+        assert_json_error(&server.run(&args).await, 2, "validation.failed");
+    }
+    let listed = server
+        .run(&["request", "list", "--space", &space, "--json"])
+        .await;
+    assert!(list_items(&listed).is_empty());
+}
+
+#[tokio::test]
+async fn request_rationale_creates_changes_and_deletes_as_agent() {
+    let (server, space, key, env) = setup_rationale_agent("rat2").await;
+    let create_base = vec![
+        "request",
+        "create",
+        "a.md",
+        "--space",
+        &space,
+        "--summary",
+        "S",
+        "--content",
+        "C",
+    ];
+    let r1 = run_rationale_step(&server, &env, create_base, "Add guide").await;
+    assert_eq!(r1["proposals"][0]["requester_agent_name"], "Harbor");
+    let shown = server
+        .run(&[
+            "request",
+            "show",
+            r1["key"].as_str().unwrap_or_default(),
+            "--space",
+            &space,
+        ])
+        .await;
+    assert!(String::from_utf8_lossy(&shown.stdout).contains("Rationale: \"Add guide\" — Harbor\n"));
+    let change_base = vec![
+        "request",
+        "change",
+        &key,
+        "--space",
+        &space,
+        "--version",
+        "1",
+        "--content",
+        "C2",
+    ];
+    run_rationale_step(&server, &env, change_base, "Update guide").await;
+    let delete_base = vec![
+        "request",
+        "delete",
+        &key,
+        "--space",
+        &space,
+        "--version",
+        "1",
+    ];
+    run_rationale_step(&server, &env, delete_base, "Retire guide").await;
 }

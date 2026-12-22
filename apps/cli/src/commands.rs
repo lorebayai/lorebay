@@ -1,6 +1,6 @@
-use crate::constants::FEATURE_UNSUPPORTED;
-
+use crate::agent_shell;
 use crate::args::{Command, OutputMode};
+use crate::constants::FEATURE_UNSUPPORTED;
 use crate::credentials::Store;
 use crate::device;
 use crate::error::{Failure, Result};
@@ -40,8 +40,10 @@ pub(crate) async fn run(
     json: bool,
     matches: &clap::ArgMatches,
 ) -> Result<Outcome> {
+    let agent = agent_shell::from_environment().await?;
     let mut store = Store::from_environment()?;
     store.namespace = namespace;
+    store.agent = agent;
     let mode = if json {
         OutputMode::Json
     } else {
@@ -61,6 +63,9 @@ pub(crate) async fn run(
             no_browser,
             device: _,
         } => {
+            if let Some(agent) = &store.agent {
+                return agent_shell::refuse_login(&store, agent).await;
+            }
             device::login(&store, &server, no_browser).await?;
             Ok(Outcome::completion("Signed in."))
         }
@@ -76,6 +81,9 @@ pub(crate) async fn run(
         Command::Unsupported(arguments) => Err(unsupported(&arguments)),
         Command::Person { command } => users::run(command, &store).await,
         Command::Logout => {
+            if let Some(agent) = &store.agent {
+                return agent_shell::refuse_person_only(&store, agent, "logout").await;
+            }
             http::logout(&store).await?;
             Ok(Outcome::completion("Signed out."))
         }

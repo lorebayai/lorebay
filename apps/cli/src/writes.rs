@@ -9,7 +9,8 @@ use uuid::Uuid;
 
 use crate::constants::{CLI_CREDENTIALS, CONNECTION_EXIT};
 use crate::credentials::{
-    CliSignIn, PendingWrite, PrivatePendingWrite, PrivateWriteIndex, Saved, Store, WriteTarget, now,
+    PendingWrite, PrivatePendingWrite, PrivateWriteIndex, SavedState, SignIn, StateAccess, Store,
+    WriteTarget, now,
 };
 use crate::error::{Failure, Result};
 
@@ -25,14 +26,14 @@ pub(crate) struct WriteKey {
 impl WriteKey {
     pub async fn begin(
         store: &Store,
-        sign_in: &CliSignIn,
+        sign_in: &SignIn,
         input_digest: Option<&str>,
     ) -> Result<Self> {
         let _lock = store.lock().await?;
         Self::pending_key(store, sign_in, input_digest)
     }
 
-    pub async fn begin_with_target(store: &Store, sign_in: &CliSignIn) -> Result<Self> {
+    pub async fn begin_with_target(store: &Store, sign_in: &SignIn) -> Result<Self> {
         let _lock = store.lock().await?;
         let mut write = Self::pending_key(store, sign_in, None)?;
         let users = OpenOptions::new()
@@ -47,108 +48,107 @@ impl WriteKey {
         Ok(write)
     }
 
-    fn pending_key(store: &Store, sign_in: &CliSignIn, input_digest: Option<&str>) -> Result<Self> {
-        let mut saved = store.read()?;
-        let entry = saved
-            .sign_ins
-            .iter_mut()
-            .find(|entry| entry.id == sign_in.id)
-            .ok_or_else(Failure::login_required)?;
-        let command = command_arguments();
-        entry
-            .pending
-            .retain(|pending| now().saturating_sub(pending.created_at) < RETENTION_SECONDS);
-        let key = if let Some(pending) = entry.pending.iter().find(|pending| {
-            pending.command == command && pending.input_digest.as_deref() == input_digest
-        }) {
-            pending.key
-        } else {
-            let key = Uuid::now_v7();
-            entry.pending.push(
-                PendingWrite::builder()
-                    .command(command)
-                    .input_digest(input_digest.map(str::to_owned))
-                    .key(key)
-                    .created_at(now())
-                    .build(),
-            );
-            key
-        };
-        store.persist(&saved)?;
-        Ok(Self::builder().sign_in(sign_in.id).key(key).build())
+    fn pending_key(store: &Store, sign_in: &SignIn, input_digest: Option<&str>) -> Result<Self> {
+        store.with_state(sign_in.id, StateAccess::CreateForAgent, |state| {
+            let state = state.ok_or_else(Failure::login_required)?;
+            let command = command_arguments();
+            state
+                .pending
+                .retain(|pending| now().saturating_sub(pending.created_at) < RETENTION_SECONDS);
+            let key = if let Some(pending) = state.pending.iter().find(|pending| {
+                pending.command == command && pending.input_digest.as_deref() == input_digest
+            }) {
+                pending.key
+            } else {
+                let key = Uuid::now_v7();
+                state.pending.push(
+                    PendingWrite::builder()
+                        .command(command)
+                        .input_digest(input_digest.map(str::to_owned))
+                        .key(key)
+                        .created_at(now())
+                        .build(),
+                );
+                key
+            };
+            Ok((true, Self::builder().sign_in(sign_in.id).key(key).build()))
+        })
     }
 
     pub async fn has_pending(
         store: &Store,
-        sign_in: &CliSignIn,
+        sign_in: &SignIn,
         input_digest: Option<&str>,
     ) -> Result<bool> {
         let _lock = store.lock().await?;
-        let saved = store.read()?;
-        let entry = saved
-            .sign_ins
-            .iter()
-            .find(|entry| entry.id == sign_in.id)
-            .ok_or_else(Failure::login_required)?;
-        let command = command_arguments();
-        Ok(entry.pending.iter().any(|pending| {
-            pending.command == command
-                && pending.input_digest.as_deref() == input_digest
-                && now().saturating_sub(pending.created_at) < RETENTION_SECONDS
-        }))
+        store.with_state(sign_in.id, StateAccess::ReadOnly, |state| {
+            let Some(state) = state else {
+                if store.agent.is_some() {
+                    return Ok((false, false));
+                }
+                return Err(Failure::login_required());
+            };
+            let command = command_arguments();
+            let found = state.pending.iter().any(|pending| {
+                pending.command == command
+                    && pending.input_digest.as_deref() == input_digest
+                    && now().saturating_sub(pending.created_at) < RETENTION_SECONDS
+            });
+            Ok((false, found))
+        })
     }
 
     pub async fn begin_private(
         store: &Store,
-        sign_in: &CliSignIn,
+        sign_in: &SignIn,
         index: PrivateWriteIndex,
     ) -> Result<Self> {
         let _lock = store.lock().await?;
-        let mut saved = store.read()?;
-        let entry = saved
-            .sign_ins
-            .iter_mut()
-            .find(|entry| entry.id == sign_in.id)
-            .ok_or_else(Failure::login_required)?;
-        entry
-            .private_pending
-            .retain(|pending| now().saturating_sub(pending.created_at) < RETENTION_SECONDS);
-        let key = if let Some(pending) = entry
-            .private_pending
-            .iter()
-            .find(|pending| pending.index == index)
-        {
-            pending.key
-        } else {
-            let key = Uuid::now_v7();
-            entry.private_pending.push(
-                PrivatePendingWrite::builder()
-                    .index(index)
-                    .key(key)
-                    .created_at(now())
-                    .build(),
-            );
-            key
-        };
-        store.persist(&saved)?;
-        Ok(Self::builder().sign_in(sign_in.id).key(key).build())
+        store.with_state(sign_in.id, StateAccess::CreateForAgent, |state| {
+            let state = state.ok_or_else(Failure::login_required)?;
+            state
+                .private_pending
+                .retain(|pending| now().saturating_sub(pending.created_at) < RETENTION_SECONDS);
+            let key = if let Some(pending) = state
+                .private_pending
+                .iter()
+                .find(|pending| pending.index == index)
+            {
+                pending.key
+            } else {
+                let key = Uuid::now_v7();
+                state.private_pending.push(
+                    PrivatePendingWrite::builder()
+                        .index(index)
+                        .key(key)
+                        .created_at(now())
+                        .build(),
+                );
+                key
+            };
+            Ok((true, Self::builder().sign_in(sign_in.id).key(key).build()))
+        })
     }
 
     pub async fn has_private_pending(
         store: &Store,
-        sign_in: &CliSignIn,
+        sign_in: &SignIn,
         index: &PrivateWriteIndex,
     ) -> Result<bool> {
         let _lock = store.lock().await?;
-        let saved = store.read()?;
-        let entry = saved
-            .sign_ins
-            .iter()
-            .find(|entry| entry.id == sign_in.id)
-            .ok_or_else(Failure::login_required)?;
-        Ok(entry.private_pending.iter().any(|pending| {
-            &pending.index == index && now().saturating_sub(pending.created_at) < RETENTION_SECONDS
-        }))
+        store.with_state(sign_in.id, StateAccess::ReadOnly, |state| {
+            let Some(state) = state else {
+                if store.agent.is_some() {
+                    return Ok((false, false));
+                }
+                return Err(Failure::login_required());
+            };
+            let found = state.private_pending.iter().any(|pending| {
+                &pending.index == index
+                    && now().saturating_sub(pending.created_at) < RETENTION_SECONDS
+            });
+            Ok((false, found))
+        })
     }
 
     pub async fn finish(&self, store: &Store, exit: u8) -> Result<()> {
@@ -168,59 +168,66 @@ impl WriteKey {
                 return Ok(());
             }
         }
-        let mut saved = store.read()?;
-        let Some(entry) = saved
-            .sign_ins
-            .iter_mut()
-            .find(|entry| entry.id == self.sign_in)
-        else {
-            return Ok(());
-        };
-        entry.pending.retain(|pending| pending.key != self.key);
-        entry
-            .private_pending
-            .retain(|pending| pending.key != self.key);
-        store.persist(&saved)
+        store.with_state(self.sign_in, StateAccess::Update, |state| {
+            let Some(state) = state else {
+                return Ok((false, ()));
+            };
+            let before = (state.pending.len(), state.private_pending.len());
+            state.pending.retain(|pending| pending.key != self.key);
+            state
+                .private_pending
+                .retain(|pending| pending.key != self.key);
+            let changed = (state.pending.len(), state.private_pending.len()) != before;
+            Ok((changed, ()))
+        })
     }
 
     pub async fn target(&self, store: &Store) -> Result<Option<WriteTarget>> {
         let _lock = store.lock().await?;
-        let mut saved = store.read()?;
-        Ok(self.pending(&mut saved)?.write_target.clone())
+        store.with_state(self.sign_in, StateAccess::ReadOnly, |state| {
+            let state = state.ok_or_else(|| missing_write_entry(store))?;
+            Ok((false, Self::pending(state, self.key)?.write_target.clone()))
+        })
     }
 
     pub async fn bind_target(&self, store: &Store, observed: WriteTarget) -> Result<WriteTarget> {
         let _lock = store.lock().await?;
-        let mut saved = store.read()?;
-        let target = self
-            .pending(&mut saved)?
-            .write_target
-            .get_or_insert(observed)
-            .clone();
-        store.persist(&saved)?;
-        Ok(target)
+        store.with_state(self.sign_in, StateAccess::Update, |state| {
+            let state = state.ok_or_else(|| missing_write_entry(store))?;
+            let target = Self::pending(state, self.key)?
+                .write_target
+                .get_or_insert(observed)
+                .clone();
+            Ok((true, target))
+        })
     }
 
     fn users_path(&self, store: &Store) -> PathBuf {
-        store.directory.join(format!("write-{}.lock", self.key))
+        store.folder().join(format!("write-{}.lock", self.key))
     }
 
-    fn pending<'a>(&self, saved: &'a mut Saved) -> Result<&'a mut PendingWrite> {
-        saved
-            .sign_ins
-            .iter_mut()
-            .find(|entry| entry.id == self.sign_in)
-            .ok_or_else(Failure::login_required)?
+    fn pending(state: &mut SavedState, key: Uuid) -> Result<&mut PendingWrite> {
+        state
             .pending
             .iter_mut()
-            .find(|pending| pending.key == self.key)
-            .ok_or_else(|| {
-                Failure::local(
-                    CLI_CREDENTIALS,
-                    "Another command finished this write. Run it again.",
-                )
-            })
+            .find(|pending| pending.key == key)
+            .ok_or_else(another_command_finished)
     }
+}
+
+fn missing_write_entry(store: &Store) -> Failure {
+    if store.agent.is_some() {
+        another_command_finished()
+    } else {
+        Failure::login_required()
+    }
+}
+
+fn another_command_finished() -> Failure {
+    Failure::local(
+        CLI_CREDENTIALS,
+        "Another command finished this write. Run it again.",
+    )
 }
 
 const RETENTION_SECONDS: u64 = 30 * 24 * 60 * 60;

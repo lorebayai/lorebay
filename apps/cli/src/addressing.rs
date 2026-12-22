@@ -63,7 +63,9 @@ impl Space {
         group: &str,
     ) -> Result<(Self, String)> {
         let Some((prefix, key)) = reference.split_once('#') else {
-            let supplied = supplied.ok_or_else(missing_space)?;
+            let supplied = supplied
+                .or_else(|| store.agent_space())
+                .ok_or_else(|| missing_space(store, reference))?;
             api_path(&[reference])?;
             let space = Self::resolve(store, supplied, group)?;
             return Ok((space, reference.to_owned()));
@@ -183,11 +185,18 @@ fn invalid_space() -> Failure {
     Failure::local(CLI_USAGE, "Use a space slug or namespace/space.")
 }
 
-fn missing_space() -> Failure {
-    Failure::local(
-        CLI_USAGE,
-        "Supply --space namespace/space or a full text reference.",
-    )
+pub(crate) fn missing_space(store: &Store, key: &str) -> Failure {
+    if store.agent.is_some() {
+        Failure::local(
+            CLI_USAGE,
+            format!("{key} needs its space. Add --space <slug>."),
+        )
+    } else {
+        Failure::local(
+            CLI_USAGE,
+            "Supply --space namespace/space or a full text reference.",
+        )
+    }
 }
 
 fn reference_conflict() -> Failure {

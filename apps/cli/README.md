@@ -56,7 +56,7 @@ cargo run -p lorebay-cli -- knowledge remove K-1 --space acme/team --yes --versi
 cargo run -p lorebay-cli -- knowledge restore K-1 --space acme/team --version 1
 cargo run -p lorebay-cli -- request list
 cargo run -p lorebay-cli -- request show 'acme/team#R-1'
-cargo run -p lorebay-cli -- request create deploy/staging.md --space acme/team --summary 'Staging steps' --content-file guide.md
+cargo run -p lorebay-cli -- request create deploy/staging.md --space acme/team --summary 'Staging steps' --content-file guide.md --rationale 'Document staging'
 cargo run -p lorebay-cli -- request change K-1 --space acme/team --version 1 --content '# Test'
 cargo run -p lorebay-cli -- request delete K-1 --space acme/team --version 1
 cargo run -p lorebay-cli -- request revise R-1 --space acme/team --proposal-id <proposal-uuid> --summary 'Revised'
@@ -71,17 +71,17 @@ cargo run -p lorebay-cli -- audit list --actor people --csv
 cargo run -p lorebay-cli -- logout
 ```
 
-Sign in per server and namespace (`--namespace`) with a device code. Commands that need fresh sign-in open the browser and keep the sign-in and request key.
+Sign in per server/namespace (`--namespace`) via device code; fresh sign-in
+opens the browser. In Claude Code shells (`LOREBAY_AGENT_SHELL`), commands act
+as the agent (`--rationale` on `request create`/`change`/`delete`).
 `--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available. Multiple task continuations go to stderr.
 `member list` nests agents in its Agents column and JSON. `--space` takes a slug or `<namespace>/<space>`.
 `request approve`/`decline` decide Approvals or Knowledge proposals (`approve`
 opens browser for joins; `--no-wait` exits 5). `answer` uses `--proposal-id`.
-Task/Knowledge/request/goal/file/pin targets take refs (`acme/team#T-1`) or
-URLs (short links need server support). Keys/IDs need `--space` unless acting
-by request ID. `open` checks requests first on this server; `remove` prompts.
-Agent IDs survive renames/connections; `agent show` keeps history. `agent ok`
-`[--space] [--no-wait]` opens browser for a lead OK. Removal prompts unless
-`--yes`; last usable link is protected; `disconnect`/`--sponsor` need manage.
+Record targets take refs (`acme/team#T-1`) or URLs. Keys need `--space` (or
+the agent's session space) unless by request ID. `open` checks requests first.
+Agent IDs survive renames; `agent show` keeps history. `agent ok` opens browser.
+Removal needs `--yes`; last link is kept; `disconnect`/`--sponsor` need manage.
 `space join-prompt --tool <tool>` gives connection steps. Omit the tool to select a live one or prompt in a terminal (exit 2 otherwise). `--prompt-only` prints the text to paste. Nothing is remembered.
 Org spaces default to Open. `member add` uses the joining role unless you supply `--role`.
 `space change --agent-ok` and `--agent-role` apply to future agent joins. `space rotate-join-code` leaves members connected.
@@ -94,7 +94,7 @@ Rule approvals step up. `context` takes `--revision` and accepts text through `-
 
 | Environment variable | Default | Values |
 | --- | --- | --- |
-| `LOREBAY_HOME` | `$HOME/.lorebay` | Nonempty directory for `credentials.json` and `credentials.lock` |
+| `LOREBAY_HOME` | `$HOME/.lorebay` | Nonempty directory for `credentials.json`, `credentials.lock` and `agents/` |
 | `HOME` | Operating environment | Home directory when `LOREBAY_HOME` is unset |
 | `SSL_CERT_FILE` | System trust store | PEM certificate authorities; replaces system trust |
 | `BROWSER` | System browser | Browser opener preference on Linux |

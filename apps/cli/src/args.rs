@@ -870,6 +870,12 @@ pub(crate) enum PersonRequestCommand {
         version: i64,
         #[command(flatten)]
         changes: KnowledgeChanges,
+        #[arg(
+            long,
+            value_name = "TEXT",
+            help = "One-line reason for the change (required for agents; not accepted from people)"
+        )]
+        rationale: Option<String>,
     },
     /// Propose creating a knowledge entry.
     #[command(group(ArgGroup::new("source").required(true)
@@ -885,6 +891,12 @@ pub(crate) enum PersonRequestCommand {
         summary: String,
         #[command(flatten)]
         content: ContentOptions,
+        #[arg(
+            long,
+            value_name = "TEXT",
+            help = "One-line reason for the proposal (required for agents; not accepted from people)"
+        )]
+        rationale: Option<String>,
     },
     /// Decline an Approval or single Knowledge proposal request by its key, ID, address or short link.
     Decline {
@@ -913,6 +925,12 @@ pub(crate) enum PersonRequestCommand {
         entry: String,
         #[arg(long, help = "Entry version the proposal is based on")]
         version: i64,
+        #[arg(
+            long,
+            value_name = "TEXT",
+            help = "One-line reason for the deletion (required for agents; not accepted from people)"
+        )]
+        rationale: Option<String>,
     },
     /// List one page of what waits on you, or of one space's requests.
     List {

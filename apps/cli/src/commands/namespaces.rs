@@ -2,6 +2,7 @@ use reqwest::Method;
 use serde_json::Value;
 
 use crate::addressing::{resolve_namespace_sign_in, resolve_sign_in};
+use crate::agent_shell;
 use crate::args::{NamespaceCommand, Page};
 use crate::constants::{CLI_USAGE, NAMESPACE_GROUP, NAMESPACES};
 use crate::credentials::{Session, Store};
@@ -27,6 +28,9 @@ pub(super) async fn read(session: &Session) -> Result<Value> {
 
 async fn list(store: &Store, page: Page) -> Result<Outcome> {
     let session = resolve_sign_in(store, NAMESPACE_GROUP)?;
+    if let Some(agent) = &store.agent {
+        return agent_shell::refuse_person_only(store, agent, "namespace list").await;
+    }
     let namespace = shell_word(&session.sign_in.namespace);
     list_page(
         &session,

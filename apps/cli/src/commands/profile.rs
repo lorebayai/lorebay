@@ -3,11 +3,12 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::addressing;
+use crate::agent_shell;
 use crate::args::ProfileCommand;
 use crate::constants::{
     CLI_CREDENTIALS, CLI_TIMEOUT, CODE, CONNECTION_EXIT, PROFILE_GROUP, PROFILE_SURFACE,
 };
-use crate::credentials::{FollowPhase, Session, Store};
+use crate::credentials::{Credential, FollowPhase, Session, SignIn, Store};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response};
 use crate::output::{Field, Fields, Outcome};
@@ -30,6 +31,9 @@ const RENAME_UNCERTAIN: &str = "Your username may have changed. Run the same com
 
 async fn show(store: &Store) -> Result<Outcome> {
     let session = addressing::resolve_sign_in_for_surface(store, PROFILE_GROUP, PROFILE_SURFACE)?;
+    if let Some(agent) = &store.agent {
+        return agent_shell::refuse_person_only(store, agent, PROFILE_GROUP).await;
+    }
     let profile = Http::new()?
         .authorized(&session, Method::GET, PROFILE_PATH, None)
         .await?;
@@ -44,6 +48,9 @@ async fn change(
 ) -> Result<Outcome> {
     let mut session =
         addressing::resolve_sign_in_for_surface(store, PROFILE_GROUP, PROFILE_SURFACE)?;
+    if let Some(agent) = &store.agent {
+        return agent_shell::refuse_person_only(store, agent, PROFILE_GROUP).await;
+    }
     let http = Http::new()?;
     let renaming = username.is_some();
     let request = change_request(name, username, time_zone);
@@ -74,18 +81,16 @@ async fn prepare_rename(http: &Http, session: &mut Session) -> Result<Uuid> {
         .await?;
     let account_id = parse_account_id(&current)?;
     let current_username = parse_username(&current)?;
+    let Credential::Person(sign_in) = &session.sign_in.credential else {
+        return Err(Failure::login_required());
+    };
     if let Some(kept) = session
         .store
-        .follow_username(
-            &session.sign_in,
-            account_id,
-            current_username,
-            FollowPhase::Prepare,
-        )
+        .follow_username(sign_in, account_id, current_username, FollowPhase::Prepare)
         .await
         .map_err(|error| error.context("Nothing was sent to the server."))?
     {
-        session.sign_in = kept;
+        session.sign_in = SignIn::from(kept);
     }
     Ok(account_id)
 }
@@ -93,14 +98,12 @@ async fn prepare_rename(http: &Http, session: &mut Session) -> Result<Uuid> {
 async fn finish_rename(session: &Session, account_id: Uuid, profile: &Value) -> Result<()> {
     let returned_username =
         parse_username(profile).map_err(|error| error.context(RENAME_UNCERTAIN))?;
+    let Credential::Person(sign_in) = &session.sign_in.credential else {
+        return Err(Failure::login_required());
+    };
     session
         .store
-        .follow_username(
-            &session.sign_in,
-            account_id,
-            returned_username,
-            FollowPhase::Finish,
-        )
+        .follow_username(sign_in, account_id, returned_username, FollowPhase::Finish)
         .await
         .map_err(|error| error.context(RENAME_UNCERTAIN))?;
     Ok(())

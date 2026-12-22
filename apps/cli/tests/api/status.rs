@@ -7,9 +7,10 @@ use chrono::{DateTime, SubsecRound, Utc};
 use reqwest::Method;
 use serde_json::{Value, json};
 
+use crate::agent_shell::agent_shell;
 use crate::helpers::{
     CREDENTIALS_FILE, DeviceSigningIn, SECOND_USERNAME, Server, api, assert_json_error,
-    assert_signed_out, assert_success, body, expected_device_name,
+    assert_signed_out, assert_success, body, expected_device_name, list_items,
 };
 use crate::network::{CLOUD_EDITION, LOSE_PROFILE_WRITE, Proxy, SELF_HOSTED_EDITION};
 
@@ -171,6 +172,33 @@ async fn profile_show_is_hidden_and_exits_seven_when_profile_is_off() {
         );
     }
     assert_eq!(proxy.calls.load(Ordering::SeqCst), calls);
+
+    let tokens = proxy.server.agent("Harbor").await;
+    let listed = proxy.server.run(&["agent", "list", "--json"]).await;
+    let agent_id = list_items(&listed)
+        .into_iter()
+        .find(|item| item["name"] == "Harbor")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let env = agent_shell(
+        &proxy.server,
+        Some(&tokens),
+        (Some(&agent_id), None),
+        "prof-off",
+    )
+    .await;
+    let mut cmd = proxy.server.cli(&["profile", "show", "--json"]);
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let refused = cmd.output().await.unwrap();
+    let error = assert_json_error(&refused, 7, "server.feature_unsupported");
+    assert_eq!(
+        error["detail"],
+        "This Lorebay server doesn't support `profile`."
+    );
 }
 
 #[tokio::test]

@@ -1,6 +1,11 @@
+import { execFile } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import type { Page } from "@playwright/test";
 
@@ -8,6 +13,11 @@ import { at } from "./address";
 import { ConsentPage, type PostingChoice } from "./pages/consent";
 
 const protocolVersion = "2026-07-28";
+const execFileAsync = promisify(execFile);
+const skillRoot = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../skill",
+);
 
 /** One tool's answer; `isError` marks a refusal the tool reports in its content. */
 export interface ToolResult {
@@ -20,6 +30,12 @@ export interface ToolResult {
 export interface Agent {
   /** Calls a tool; throws when the server answers an HTTP or JSON-RPC error. */
   call(tool: string, args?: Record<string, unknown>): Promise<ToolResult>;
+  /** Writes a throwaway Claude credentials file, runs the hook, and returns the agent shell's env. */
+  shellEnv(options: {
+    readonly sessionId: string;
+    readonly directory: string;
+    readonly certificateFile?: string;
+  }): Promise<Record<string, string>>;
 }
 
 /** The server answered HTTP 401 with a Bearer authentication challenge. */
@@ -150,6 +166,68 @@ function mcpClient(address: string, token: string): Agent {
       }
       if (!message.result) throw new Error(`MCP ${tool} answered no result`);
       return message.result;
+    },
+    async shellEnv({ sessionId, directory, certificateFile }) {
+      const cfgDir = join(directory, "claude-cfg");
+      const dataDir = join(directory, "claude-data");
+      const envFile = join(directory, "claude.env");
+      await mkdir(cfgDir, { recursive: true });
+      await mkdir(dataDir, { recursive: true });
+      await writeFile(
+        join(cfgDir, "settings.json"),
+        JSON.stringify({
+          pluginConfigs: {
+            "lorebay@lorebay": { options: { mcp_url: address } },
+          },
+        }),
+      );
+      await writeFile(
+        join(cfgDir, ".credentials.json"),
+        JSON.stringify({
+          mcpOAuth: {
+            "plugin:lorebay:lorebay|e2e": {
+              serverName: "plugin:lorebay:lorebay",
+              serverUrl: address,
+              accessToken: token,
+            },
+          },
+        }),
+      );
+      const path = process.env.PATH ?? "/usr/bin:/bin";
+      const child = execFileAsync(
+        join(skillRoot, "hooks/run.sh"),
+        ["session-start"],
+        {
+          env: {
+            PATH: path,
+            HOME: directory,
+            CLAUDE_CONFIG_DIR: cfgDir,
+            CLAUDE_PLUGIN_DATA: dataDir,
+            CLAUDE_PLUGIN_ROOT: skillRoot,
+            CLAUDE_ENV_FILE: envFile,
+            ...(certificateFile ? { SSL_CERT_FILE: certificateFile } : {}),
+          },
+          timeout: 10_000,
+        },
+      );
+      child.child.stdin?.end(
+        JSON.stringify({
+          session_id: sessionId,
+          cwd: directory,
+          source: "startup",
+        }),
+      );
+      await child;
+      const { stdout: pointer } = await execFileAsync(
+        "sh",
+        ["-c", '. "$1" && printf "%s" "$LOREBAY_AGENT_SHELL"', "_", envFile],
+        { timeout: 5_000 },
+      );
+      return {
+        LOREBAY_AGENT_SHELL: pointer,
+        CLAUDE_CODE_SESSION_ID: sessionId,
+        PATH: path,
+      };
     },
   };
 }
