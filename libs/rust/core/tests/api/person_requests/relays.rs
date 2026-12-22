@@ -109,6 +109,8 @@ pub(super) async fn void(
                 NotMeRequestInput {
                     decision: decision.to_string(),
                     quote: None,
+                    hold: None,
+                    undo: None,
                 },
             )
             .await
@@ -240,6 +242,8 @@ async fn assert_own_decline_refused(
                 NotMeRequestInput {
                     decision: own_decision.to_string(),
                     quote: None,
+                    hold: None,
+                    undo: None,
                 },
             )
             .await
@@ -367,10 +371,7 @@ async fn assert_withdrawn(fixture: &Fixture, state: &LibraryState, agent: &Calle
                 write,
                 &fixture.person,
                 PersonRequestTarget::Id(&request.details.id),
-                NotMeRequestInput {
-                    decision: decision.to_string(),
-                    quote: None,
-                },
+                serde_json::from_value(json!({ "decision": decision.to_string() })).unwrap(),
             )
             .await
         })

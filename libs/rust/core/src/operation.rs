@@ -2374,14 +2374,15 @@ impl<'a> Write<'a> {
         Ok(())
     }
 
+    /// Records a settled hold's fact as its holder's, at its deadline.
     pub(crate) fn record_settled_hold(
         &mut self,
-        tenant: &str,
+        (operation, tenant): (WriteOperation, &str),
         holder: Uuid,
         deadline: DateTime<Utc>,
         (refs, metadata): (Vec<Refs>, BTreeMap<String, serde_json::Value>),
     ) {
-        self.record_metadata(WriteOperation::AnswerRequest, tenant, refs, metadata);
+        self.record_metadata(operation, tenant, refs, metadata);
         if let Some(record) = self.records.last_mut() {
             let caller = Caller::builder()
                 .person_id(holder.to_string())

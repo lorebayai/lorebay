@@ -37,6 +37,7 @@ use super::request_arrivals_format::{
     format_goal_dropped, format_handoff, format_readable_request, format_unreadable_request,
 };
 use super::request_decide::live_database_now;
+use super::request_not_me::apply_due_void;
 use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson};
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -586,14 +587,15 @@ async fn load_lookups(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let requests: HashMap<Uuid, space_person_request::Model> = PersonRequestRepository::builder()
-        .connection(tx)
-        .build()
-        .by_ids(&request_ids)
-        .await?
-        .into_iter()
-        .map(|row| (row.id, row))
-        .collect();
+    let mut requests: HashMap<Uuid, space_person_request::Model> =
+        PersonRequestRepository::builder()
+            .connection(tx)
+            .build()
+            .by_ids(&request_ids)
+            .await?
+            .into_iter()
+            .map(|row| (row.id, row))
+            .collect();
     let tasks = load_tasks(tx, rows, &requests).await?;
     let goals = load_goals(tx, rows, &tasks).await?;
     let assignments = load_latest_assignments(tx, rows, &requests).await?;
@@ -601,15 +603,7 @@ async fn load_lookups(
     let relays = load_missed_relays(tx, rows, &requests, &proposals).await?;
     let relay_spaces: Vec<_> = relays.values().map(|relay| relay.space_id).collect();
     let agents = agent_names(tx, &relay_spaces).await?;
-    let expired_picks = RequestHoldRepository::builder()
-        .connection(tx)
-        .build()
-        .resolve(load_holds(tx, &request_ids).await?, context.now)
-        .await?
-        .into_iter()
-        .filter(|pick| pick.effective.expired_at().is_some())
-        .map(|pick| pick.hold.request_id)
-        .collect();
+    let expired_picks = apply_due_holds(tx, &mut requests, context.now).await?;
     let pending_approvals = load_pending_approvals(tx, context.person_id, rows, &requests).await?;
     let space_slugs = load_space_slugs(tx, rows, &requests, &tasks).await?;
     let names = load_people_names(
@@ -711,6 +705,32 @@ async fn load_tasks(
         .into_iter()
         .map(|row| (row.id, row))
         .collect())
+}
+
+/// Returns the requests a due pick has answered, and reopens in memory those a due Not me has.
+async fn apply_due_holds(
+    tx: &DatabaseTransaction,
+    requests: &mut HashMap<Uuid, space_person_request::Model>,
+    now: DateTime<Utc>,
+) -> Result<HashSet<Uuid>, DbErr> {
+    let request_ids: Vec<_> = requests.keys().copied().collect();
+    let holds = load_holds(tx, &request_ids).await?;
+    let due = RequestHoldRepository::builder()
+        .connection(tx)
+        .build()
+        .resolve(holds, now)
+        .await?
+        .into_iter()
+        .filter(|pick| pick.effective.expired_at().is_some());
+    let mut picked = HashSet::new();
+    for pick in due {
+        if pick.hold.kind == "pick" {
+            picked.insert(pick.hold.request_id);
+        } else if let Some(row) = requests.get_mut(&pick.hold.request_id) {
+            apply_due_void(row, pick.hold.holder_person_id);
+        }
+    }
+    Ok(picked)
 }
 
 async fn load_holds(

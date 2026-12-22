@@ -1517,6 +1517,8 @@ async fn relay_race_write(
                     NotMeRequestInput {
                         decision: decision.to_string(),
                         quote: Some("That wasn't my decision.".into()),
+                        hold: None,
+                        undo: None,
                     },
                 )
                 .await
@@ -1630,6 +1632,8 @@ async fn race_not_me(
                 NotMeRequestInput {
                     decision: decision.to_string(),
                     quote: None,
+                    hold: None,
+                    undo: None,
                 },
             )
             .await

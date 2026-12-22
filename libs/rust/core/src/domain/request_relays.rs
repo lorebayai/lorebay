@@ -11,6 +11,15 @@ use crate::repository::{
 };
 use crate::{ActorChannel, Caller, CallerError, RelaySignIn, TextSanitizer, Write};
 
+/// Proposal, decision, act, the approved entry version and the mapped option.
+pub(super) type RelayedDecision = (
+    Option<Uuid>,
+    Uuid,
+    RelayAct,
+    Option<(Uuid, i64)>,
+    Option<Uuid>,
+);
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum RelayAct {
     Answer,
@@ -177,6 +186,62 @@ pub(super) async fn refusal_words(
     act: RelayAct,
 ) -> Result<RelayWords, PersonRequestError> {
     let space = target.space().ok();
+    let names = relay_names(write, caller, parent, space).await?;
+    let number = parent
+        .number
+        .ok_or_else(|| anyhow::anyhow!("Missing request number"))?;
+    let key = format_key(KeyKind::Request, number);
+    let (asker, verb) = (names.asker, act.verb());
+    let prefix = match target {
+        RelayTarget::Entry(entry) => format!(
+            "{asker}'s change to {} isn't {verb} yet ({key}).",
+            entry.path
+        ),
+        RelayTarget::Request(row) => {
+            let subject = request_subject(write, caller, row).await?;
+            format!("{asker}'s {subject} isn't {verb} yet ({key}).")
+        }
+    };
+    let link = match space {
+        Some(space) => {
+            space_request_destination(
+                write.transaction(),
+                &write.state().settings().web_base,
+                &caller.tenant_id,
+                space,
+                number,
+            )
+            .await?
+        }
+        None => agent_join_destination(
+            write.transaction(),
+            &write.state().settings().web_base,
+            &caller.tenant_id,
+            &parent.id.to_string(),
+        )
+        .await
+        .map_err(anyhow::Error::from)?,
+    };
+    Ok(RelayWords {
+        prefix,
+        person: names.person,
+        link,
+        agent: names.agent,
+    })
+}
+
+struct RelayNames {
+    agent: String,
+    asker: String,
+    person: String,
+}
+
+async fn relay_names(
+    write: &Write<'_>,
+    caller: &Caller,
+    parent: &space_person_request::Model,
+    space: Option<Uuid>,
+) -> Result<RelayNames, PersonRequestError> {
     let people = PersonRepository::builder()
         .connection(write.transaction())
         .build()
@@ -212,51 +277,13 @@ pub(super) async fn refusal_words(
             None => name(parent.requested_by)?.to_owned(),
         }
     };
-    let person = name(require_stored_id(caller.person_id())?)?.to_owned();
-    let number = parent
-        .number
-        .ok_or_else(|| anyhow::anyhow!("Missing request number"))?;
-    let key = format_key(KeyKind::Request, number);
-    let verb = act.verb();
-    let prefix = match target {
-        RelayTarget::Entry(entry) => format!(
-            "{asker}'s change to {} isn't {verb} yet ({key}).",
-            entry.path
-        ),
-        RelayTarget::Request(row) => {
-            let subject = request_subject(write, caller, row).await?;
-            format!("{asker}'s {subject} isn't {verb} yet ({key}).")
-        }
-    };
-    let link = match space {
-        Some(space) => {
-            space_request_destination(
-                write.transaction(),
-                &write.state().settings().web_base,
-                &caller.tenant_id,
-                space,
-                number,
-            )
-            .await?
-        }
-        None => agent_join_destination(
-            write.transaction(),
-            &write.state().settings().web_base,
-            &caller.tenant_id,
-            &parent.id.to_string(),
-        )
-        .await
-        .map_err(anyhow::Error::from)?,
-    };
-    let agent = super::agent_names::agent_name(
-        &agents,
-        caller.agent_id().ok_or(CallerError::AgentNotFound)?,
-    )?;
-    Ok(RelayWords {
-        prefix,
-        person,
-        link,
-        agent,
+    Ok(RelayNames {
+        agent: super::agent_names::agent_name(
+            &agents,
+            caller.agent_id().ok_or(CallerError::AgentNotFound)?,
+        )?,
+        asker,
+        person: name(require_stored_id(caller.person_id())?)?.to_owned(),
     })
 }
 
@@ -313,13 +340,7 @@ impl RelayContext {
         write: &Write<'_>,
         caller: &Caller,
         parent: &space_person_request::Model,
-        (proposal, decision, act, approved, mapped): (
-            Option<Uuid>,
-            Uuid,
-            RelayAct,
-            Option<(Uuid, i64)>,
-            Option<Uuid>,
-        ),
+        (proposal, decision, act, approved, mapped): RelayedDecision,
     ) -> Result<(), PersonRequestError> {
         let at = stored_time(write.now_millis()?)?;
         RequestRelayRepository::builder()

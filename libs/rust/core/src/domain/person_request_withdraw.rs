@@ -15,6 +15,7 @@ use super::request_decide::{
     lock_attached_join_spaces, lock_request_in_tenant, open_request_spaces,
     recheck_attached_join_spaces, settle_or_take_back,
 };
+use super::request_routing::lock_held_void_entries;
 use super::space_access::{READ_ROLES, check_active_person, check_space_membership, tenant_space};
 use super::stored::{require_stored_id, stored_id, stored_time};
 use super::time::now_millis;
@@ -274,9 +275,15 @@ pub async fn withdraw_person_request(
         )
         .await;
     }
-    if parent.status == "pending" {
+    // A due Not me reopens a decided batch before it is judged decided.
+    if matches!(parent.status.as_str(), "pending" | "resolved") {
         let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
-        settle_or_take_back(write, &mut parent, now, HoldAction::TakeBack).await?;
+        let action = if proposal_id.is_some() {
+            HoldAction::Keep
+        } else {
+            HoldAction::TakeBack
+        };
+        settle_or_take_back(write, &mut parent, now, action).await?;
         super::task_leases::reconcile_request(write, &parent).await?;
     }
     if parent.status == "resolved" {
@@ -531,6 +538,7 @@ async fn withdrawal_parent(
             .lock_by_id(&task.to_string())
             .await?;
     }
+    lock_held_void_entries(write.transaction(), &[observed.id]).await?;
     let parent = match space.as_deref() {
         Some(space) => requests.locked(space, item).await?,
         None => {

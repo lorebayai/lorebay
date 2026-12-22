@@ -47,6 +47,8 @@ const IGNORED: &[&str] = &[
     "pin.added",
     "pin.moved",
     "pin.removed",
+    "request.held",
+    "request.hold_taken_back",
     "request.passed_on",
     "request.reminder_due",
     "request.revised",

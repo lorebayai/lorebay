@@ -20,6 +20,7 @@ use super::person_request_apply::StepUpWait;
 use super::person_request_withdraw::PersonRequestTarget;
 use super::person_requests::{person_request_result, project_request_result, unknown_request};
 use super::request_ask::{clean_optional, invalid};
+use super::request_not_me::settle_void;
 use super::request_relays::{
     RelayAct, RelayContext, RelayTarget, kept_for_web, refusal_words, relay_channel, relay_context,
 };
@@ -41,7 +42,7 @@ use crate::events::{
 use crate::operation::object_refs;
 use crate::repository::sync_request_attachments;
 use crate::repository::{
-    AgentApprovalRepository, AgentDepartureNoticeRepository, MemberRepository,
+    AgentApprovalRepository, AgentDepartureNoticeRepository, KnowledgeRepository, MemberRepository,
     PersonRequestRepository, RequestHoldRepository, RequestRelayRepository, ResolvedPick,
     SpaceRepository, TaskRepository,
 };
@@ -108,6 +109,13 @@ pub enum ApproveRequestOutcome {
 pub struct DecidedRequest {
     pub request: PersonRequest,
     pub removed: Vec<String>,
+}
+
+/// What a hold waits to do at its deadline.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum HoldKind {
+    NotMe { decision: Uuid },
+    Pick { option: Uuid },
 }
 
 type DecisionInput = (
@@ -542,26 +550,7 @@ pub async fn record_request_pickup(
         .read_in_tenant(&caller.tenant_id, request)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    let (mut row, role) = match discovered.space_id {
-        Some(space_id) => {
-            let authorized =
-                lock_request_space(write, caller, &space_id.to_string(), READ_ROLES).await?;
-            (
-                lock_request(write, &authorized.space.id.to_string(), request).await?,
-                Some(authorized.role),
-            )
-        }
-        None => {
-            lock_tenant_for_write(write.transaction(), &caller.tenant_id)
-                .await
-                .map_err(SpaceAccessError::from)?;
-            check_active_person(write.handle(), caller).await?;
-            (
-                lock_request_in_tenant(write, &caller.tenant_id, request).await?,
-                None,
-            )
-        }
-    };
+    let (mut row, role) = lock_pickup(write, caller, (&discovered, request)).await?;
     if row.requester_agent_id != caller.agent_id() || caller.agent_id().is_none() {
         write.finish_without_record();
         return Ok(row.picked_up_at.map(|at| ApiTime(at.with_timezone(&Utc))));
@@ -588,6 +577,35 @@ pub async fn record_request_pickup(
         write.finish_without_record();
     }
     Ok(row.picked_up_at.map(|at| ApiTime(at.with_timezone(&Utc))))
+}
+
+async fn lock_pickup(
+    write: &Write<'_>,
+    caller: &Caller,
+    (discovered, request): (&space_person_request::Model, &str),
+) -> Result<(space_person_request::Model, Option<SpaceRole>), PersonRequestError> {
+    let Some(space_id) = discovered.space_id else {
+        lock_tenant_for_write(write.transaction(), &caller.tenant_id)
+            .await
+            .map_err(SpaceAccessError::from)?;
+        check_active_person(write.handle(), caller).await?;
+        let row = lock_request_in_tenant(write, &caller.tenant_id, request).await?;
+        return Ok((row, None));
+    };
+    let authorized = lock_request_space(write, caller, &space_id.to_string(), READ_ROLES).await?;
+    // A pickup settles a Knowledge batch's due Not me, which may write its entry.
+    let entries = if discovered.kind == "knowledge" {
+        RequestHoldRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .held_void_entries(&[discovered.id])
+            .await?
+    } else {
+        BTreeSet::new()
+    };
+    let space = authorized.space.id.to_string();
+    let row = lock_request_with(write, &space, request, &entries).await?;
+    Ok((row, Some(authorized.role)))
 }
 
 pub(crate) async fn database_now<C: ConnectionTrait>(
@@ -647,7 +665,13 @@ pub(super) async fn settle_or_take_back_hold(
     action: HoldAction,
     mut hold: space_request_hold::Model,
 ) -> Result<space_request_hold::Model, PersonRequestError> {
-    if row.status != "pending" {
+    // A pick answers an open request; a Not me reopens a decided one, or an open batch's proposal.
+    let applies = if hold.kind == "pick" {
+        row.status == "pending"
+    } else {
+        row.status == "resolved" || (row.status == "pending" && row.kind == "knowledge")
+    };
+    if !applies {
         return Ok(hold);
     }
     let db_now = write.pick_now().await?;
@@ -661,7 +685,11 @@ pub(super) async fn settle_or_take_back_hold(
         return Ok(hold);
     };
     if let Some(deadline) = can_settle_hold_now(write, row, &pick).await? {
-        settle_hold(write, row, &hold, deadline, now).await?;
+        if hold.kind == "pick" {
+            settle_hold(write, row, &hold, deadline, now).await?;
+        } else {
+            settle_void(write, row, &hold, deadline).await?;
+        }
         hold.state = "settled".into();
     } else if pick.effective.expired_at().is_some() && !pick.scope_held
         || matches!(action, HoldAction::TakeBack)
@@ -678,6 +706,31 @@ pub(super) async fn settle_or_take_back_hold(
             .await?;
     }
     Ok(hold)
+}
+
+/// Settles the due held Not me holds of locked requests, and takes back those `action_for` says to.
+pub(super) async fn settle_held_voids(
+    write: &mut Write<'_>,
+    rows: &mut [space_person_request::Model],
+    action_for: impl Fn(&space_person_request::Model, &space_request_hold::Model) -> HoldAction,
+) -> Result<bool, PersonRequestError> {
+    let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
+    let mut holds = RequestHoldRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .active_for_requests(&ids)
+        .await?;
+    let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
+    let mut settled = false;
+    for row in rows {
+        let Some(hold) = holds.remove(&row.id).filter(|hold| hold.kind == "not_me") else {
+            continue;
+        };
+        let action = action_for(row, &hold);
+        let hold = settle_or_take_back_hold(write, row, now, action, hold).await?;
+        settled |= hold.state == "settled";
+    }
+    Ok(settled)
 }
 
 pub(super) fn is_task_holding_caller(caller: &Caller, task: &space_task::Model) -> bool {
@@ -860,6 +913,16 @@ pub(super) async fn lock_request(
     space: &str,
     request: &str,
 ) -> Result<space_person_request::Model, PersonRequestError> {
+    lock_request_with(write, space, request, &BTreeSet::new()).await
+}
+
+/// Locks the request after its task and then `entries`, which settling its held Not me may write.
+pub(super) async fn lock_request_with(
+    write: &Write<'_>,
+    space: &str,
+    request: &str,
+    entries: &BTreeSet<Uuid>,
+) -> Result<space_person_request::Model, PersonRequestError> {
     let repo = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build();
@@ -874,6 +937,11 @@ pub(super) async fn lock_request(
             .lock_by_id(&task.to_string())
             .await?;
     }
+    KnowledgeRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .lock_ids(entries)
+        .await?;
     let row = repo
         .locked(space, ItemRef::Id(&discovered.id.to_string()))
         .await?
@@ -1823,21 +1891,36 @@ async fn hold_pick(
     if repo.active(row.id).await?.is_some() {
         return Err(invalid("hold", "This Question already has a held pick."));
     }
+    let option = option
+        .and_then(stored_id)
+        .ok_or_else(|| invalid("option", "A held pick requires an option."))?;
+    insert_hold(write, caller, row, HoldKind::Pick { option }).await?;
+    write.finish_without_record();
+    Ok(())
+}
+
+/// Starts the caller's ten-second hold on a request that has none.
+pub(super) async fn insert_hold(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+    held: HoldKind,
+) -> Result<(), PersonRequestError> {
     let now = stored_time(write.now_millis()?)?;
     let (db_now, app_now) = write.pick_clock().await?;
+    let (kind, option_id, decision_id) = match held {
+        HoldKind::NotMe { decision } => ("not_me", None, Some(decision)),
+        HoldKind::Pick { option } => ("pick", Some(option), None),
+    };
     let hold = space_request_hold::Model {
         id: Uuid::now_v7(),
         tenant_id: require_stored_id(&caller.tenant_id)?,
         space_id: row.space_id,
         request_id: row.id,
-        kind: "pick".into(),
+        kind: kind.into(),
         holder_person_id: require_stored_id(caller.person_id())?,
-        option_id: Some(
-            option
-                .and_then(stored_id)
-                .ok_or_else(|| invalid("option", "A held pick requires an option."))?,
-        ),
-        decision_id: None,
+        option_id,
+        decision_id,
         channel: "web".into(),
         deadline_at: (db_now + Duration::seconds(10)).fixed_offset(),
         state: "held".into(),
@@ -1850,8 +1933,11 @@ async fn hold_pick(
             .map_err(anyhow::Error::from)?,
         updated_at: now,
     };
-    repo.insert(hold.into_active_model()).await?;
-    write.finish_without_record();
+    RequestHoldRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .insert(hold.into_active_model())
+        .await?;
     Ok(())
 }
 
@@ -1898,11 +1984,7 @@ pub(crate) async fn effectively_pending_ids(
     rows: &[space_person_request::Model],
     now: DateTime<Utc>,
 ) -> Result<BTreeSet<Uuid>, PersonRequestError> {
-    let ids: Vec<_> = rows
-        .iter()
-        .filter(|row| row.status == "pending")
-        .map(|row| row.id)
-        .collect();
+    let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
     let repo = RequestHoldRepository::builder()
         .connection(transaction)
         .build();
@@ -1914,15 +1996,21 @@ pub(crate) async fn effectively_pending_ids(
         .map(|pick| (pick.hold.request_id, pick))
         .collect();
     let mut pending = BTreeSet::new();
-    for row in rows.iter().filter(|row| row.status == "pending") {
-        if let Some(pick) = picks.get(&row.id)
-            && can_settle_hold_read(state, transaction, row, pick)
+    for row in rows {
+        let due = match picks.get(&row.id) {
+            Some(pick) => can_settle_hold_read(state, transaction, row, pick)
                 .await?
-                .is_some()
-        {
-            continue;
+                .map(|_| pick.hold.kind.as_str()),
+            None => None,
+        };
+        // A due pick has answered its request; a due Not me has reopened it.
+        let open = match due {
+            Some(kind) => kind == "not_me",
+            None => row.status == "pending",
+        };
+        if open {
+            pending.insert(row.id);
         }
-        pending.insert(row.id);
     }
     Ok(pending)
 }
@@ -1972,7 +2060,7 @@ async fn settle_hold(
         ),
     );
     write.record_settled_hold(
-        &hold.tenant_id.to_string(),
+        (WriteOperation::AnswerRequest, &hold.tenant_id.to_string()),
         hold.holder_person_id,
         deadline,
         (refs, metadata),
@@ -2000,7 +2088,7 @@ fn record_held_settlement_answer(
     }
 }
 
-fn request_label(row: &space_person_request::Model) -> String {
+pub(super) fn request_label(row: &space_person_request::Model) -> String {
     row.number.map_or_else(
         || "the request".to_owned(),
         |number| format_key(KeyKind::Request, number),

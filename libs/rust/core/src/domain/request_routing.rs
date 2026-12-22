@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
+use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use uuid::Uuid;
@@ -7,19 +7,20 @@ use uuid::Uuid;
 use super::stored::stored_time;
 use crate::entity::{
     member, space_agent_approval, space_person_request, space_request_assignment,
-    space_request_rotation,
+    space_request_hold, space_request_rotation,
 };
 use crate::operation::object_refs;
 use crate::repository::{
-    AgentApprovalRepository, KnowledgeProposalRepository, MemberRepository, PersonRepository,
-    PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository,
+    AgentApprovalRepository, KnowledgeProposalRepository, KnowledgeRepository, MemberRepository,
+    PersonRepository, PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository,
     RequestRotationRepository, TaskRepository,
 };
-use crate::{Caller, Refs, Write, WriteOperation};
+use crate::{Caller, LibraryState, Refs, Write, WriteOperation};
 
 use super::id::primary_key;
 use super::request_arrivals::NewArrival;
-use super::request_decide::effectively_pending_ids;
+use super::request_decide::{HoldAction, effectively_pending_ids, settle_or_take_back_hold};
+use super::request_not_me::apply_due_void;
 use super::space_access::{
     AuthorizedSpace, SpaceAccessError, SpaceRole, check_space_membership, tenant_space,
 };
@@ -150,7 +151,7 @@ pub(crate) async fn pass_ineligible_requests(
     let mut handoffs = Vec::new();
     let mut arrivals = Vec::new();
     let (mut changes, mut assignments) = (Vec::new(), Vec::new());
-    let (pending, rosters, rule_requests) =
+    let (pending, waiting, rosters, rule_requests) =
         pending_rosters(write.transaction(), tenant, spaces, person).await?;
     let approvals = join_approvals(write.transaction(), pending.iter()).await?;
     let mut holds = RequestHoldRepository::builder()
@@ -166,26 +167,32 @@ pub(crate) async fn pass_ineligible_requests(
         let roster = rosters
             .get(&space_id)
             .ok_or_else(|| anyhow::anyhow!("Space roster is missing"))?;
+        let rule_change = rule_requests.contains(&row.id);
+        // A holder who may no longer decide loses their Not me, whoever the request waits on.
+        if let Some(hold) = holds.get(&row.id).filter(|hold| {
+            hold.kind == "not_me"
+                && hold.holder_person_id == person
+                && !holder_may_wait(&row, roster, hold, rule_change)
+        }) {
+            settle_or_take_back_hold(write, &mut row, now, HoldAction::TakeBack, hold.clone())
+                .await?;
+        }
+        if row.status != "pending" || !(waiting.contains(&row.id) || row.waits_on == Some(person)) {
+            continue;
+        }
         let Some((from, to, waiter)) = next_waiter(
             write,
             &row,
             roster,
             (person, removing_lead),
-            (rule_requests.contains(&row.id), approvals.get(&row.id)),
+            (rule_change, approvals.get(&row.id)),
         )
         .await?
         else {
             continue;
         };
-        if let Some(hold) = holds.remove(&row.id) {
-            super::request_decide::settle_or_take_back_hold(
-                write,
-                &mut row,
-                now,
-                super::request_decide::HoldAction::TakeBack,
-                hold,
-            )
-            .await?;
+        if let Some(hold) = holds.remove(&row.id).filter(|hold| hold.kind == "pick") {
+            settle_or_take_back_hold(write, &mut row, now, HoldAction::TakeBack, hold).await?;
         }
         // A task can be shared by several requests and reconciliation sees prior settlements.
         super::task_leases::reconcile_request(write, &row).await?;
@@ -415,16 +422,11 @@ pub(crate) async fn preview_passing_requests(
     (withdrawn, change): (&BTreeSet<Uuid>, PlannedRoster<'_>),
 ) -> anyhow::Result<Vec<crate::PassingRequestsPreview>> {
     let transaction = write.transaction();
-    let requests = PersonRequestRepository::builder()
-        .connection(transaction)
-        .build();
-    let mut pending = requests.pending_waiting_on(&[space], departing.0).await?;
-    pending.retain(|row| !withdrawn.contains(&row.id));
+    let departed = (departing.0, withdrawn, now);
+    let pending = previewed_requests(write.state(), transaction, &[space], departed).await?;
     if pending.is_empty() {
         return Ok(Vec::new());
     }
-    let effective = effectively_pending_ids(write.state(), transaction, &pending, now).await?;
-    pending.retain(|row| effective.contains(&row.id));
     let mut roster = MemberRepository::builder()
         .connection(transaction)
         .build()
@@ -625,16 +627,14 @@ async fn pending_rosters(
     person: Uuid,
 ) -> anyhow::Result<(
     Vec<space_person_request::Model>,
+    BTreeSet<Uuid>,
     SpaceRosters,
     HashSet<Uuid>,
 )> {
     let members = MemberRepository::builder().connection(transaction).build();
-    let requests = PersonRequestRepository::builder()
-        .connection(transaction)
-        .build();
-    let pending = requests.pending_waiting_on(spaces, person).await?;
+    let (pending, waiting) = departing_requests(transaction, spaces, person).await?;
     if pending.is_empty() {
-        return Ok((Vec::new(), HashMap::new(), HashSet::new()));
+        return Ok((Vec::new(), waiting, HashMap::new(), HashSet::new()));
     }
     let mut rosters: SpaceRosters = spaces.iter().map(|space| (*space, Vec::new())).collect();
     for member in members.active_in_spaces(tenant, spaces).await? {
@@ -648,11 +648,78 @@ async fn pending_rosters(
         .build()
         .lock_ids(&tasks)
         .await?;
-    let pending = requests
-        .locked_ids(&pending.iter().map(|row| row.id).collect::<Vec<_>>())
+    let ids: Vec<_> = pending.iter().map(|row| row.id).collect();
+    lock_held_void_entries(transaction, &ids).await?;
+    let pending = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .locked_ids(&ids)
         .await?;
     let rule_requests = pending_rule_requests(transaction, &pending).await?;
-    Ok((pending, rosters, rule_requests))
+    Ok((pending, waiting, rosters, rule_requests))
+}
+
+/// The requests a change to `person`'s roles may touch: those waiting on them, and those they hold
+/// a Not me on, whoever they wait on. The second set holds the IDs of the first.
+pub(super) async fn departing_requests(
+    transaction: &DatabaseTransaction,
+    spaces: &[Uuid],
+    person: Uuid,
+) -> Result<(Vec<space_person_request::Model>, BTreeSet<Uuid>), DbErr> {
+    let mut rows = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .pending_waiting_on(spaces, person)
+        .await?;
+    let waiting: BTreeSet<_> = rows.iter().map(|row| row.id).collect();
+    let held = RequestHoldRepository::builder()
+        .connection(transaction)
+        .build()
+        .held_by(spaces, person)
+        .await?;
+    rows.extend(held.into_iter().filter(|row| !waiting.contains(&row.id)));
+    Ok((rows, waiting))
+}
+
+/// Locks the entries that settling these requests' held Not me may write, before the requests.
+pub(super) async fn lock_held_void_entries(
+    transaction: &DatabaseTransaction,
+    requests: &[Uuid],
+) -> Result<(), DbErr> {
+    let entries = RequestHoldRepository::builder()
+        .connection(transaction)
+        .build()
+        .held_void_entries(requests)
+        .await?;
+    KnowledgeRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_ids(&entries)
+        .await
+}
+
+/// The requests that wait on `departing` at `now`, for a preview: a due pick has answered one, and
+/// a due Not me has reopened one onto them.
+pub(crate) async fn previewed_requests(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    spaces: &[Uuid],
+    (departing, withdrawn, now): (Uuid, &BTreeSet<Uuid>, DateTime<Utc>),
+) -> anyhow::Result<Vec<space_person_request::Model>> {
+    let (mut rows, waiting) = departing_requests(transaction, spaces, departing).await?;
+    rows.retain(|row| !withdrawn.contains(&row.id));
+    if rows.is_empty() {
+        return Ok(rows);
+    }
+    let effective = effectively_pending_ids(state, transaction, &rows, now).await?;
+    rows.retain(|row| effective.contains(&row.id));
+    for row in &mut rows {
+        if row.status == "resolved" {
+            apply_due_void(row, departing);
+        }
+    }
+    rows.retain(|row| waiting.contains(&row.id) || row.waits_on == Some(departing));
+    Ok(rows)
 }
 
 async fn pending_rule_requests(
@@ -664,24 +731,45 @@ async fn pending_rule_requests(
         .filter(|row| row.kind == "knowledge")
         .map(|row| row.id)
         .collect();
-    Ok(if knowledge_ids.is_empty() {
-        HashSet::new()
-    } else {
-        KnowledgeProposalRepository::builder()
-            .connection(transaction)
-            .build()
-            .children(&knowledge_ids)
-            .await?
-            .into_iter()
-            .filter_map(|(child, entry)| {
-                (child.status == "pending"
-                    && entry.is_some_and(|entry| {
-                        super::knowledge_rules::is_rule_change(&entry, &child)
-                    }))
-                .then_some(child.request_id)
-            })
-            .collect()
-    })
+    if knowledge_ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    // A held Not me's declined proposal is pending again once it settles.
+    let voided: BTreeSet<_> = RequestHoldRepository::builder()
+        .connection(transaction)
+        .build()
+        .active_for_requests(&knowledge_ids)
+        .await?
+        .into_values()
+        .filter_map(|hold| hold.decision_id.filter(|_| hold.kind == "not_me"))
+        .collect();
+    Ok(KnowledgeProposalRepository::builder()
+        .connection(transaction)
+        .build()
+        .children(&knowledge_ids)
+        .await?
+        .into_iter()
+        .filter_map(|(child, entry)| {
+            let open = child.status == "pending"
+                || child.decision_id.is_some_and(|id| voided.contains(&id));
+            (open
+                && entry
+                    .is_some_and(|entry| super::knowledge_rules::is_rule_change(&entry, &child)))
+            .then_some(child.request_id)
+        })
+        .collect())
+}
+
+/// Whether a held Not me's holder could be waited on once it settles.
+pub(super) fn holder_may_wait(
+    request: &space_person_request::Model,
+    roster: &[member::Model],
+    hold: &space_request_hold::Model,
+    rule_change: bool,
+) -> bool {
+    let mut settled = request.clone();
+    settled.waits_on = Some(hold.holder_person_id);
+    eligible(&settled, roster, rule_change)
 }
 
 fn eligible(

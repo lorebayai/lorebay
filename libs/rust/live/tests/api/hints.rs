@@ -10,9 +10,9 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
 use lorebay_core::{
-    ChangeConsumer, Event, EventLog, EventScopes, EventWake, HandlerFailure, Hint, LiveBus,
-    LiveBusCapabilities, LiveMessage, LogConsumerJob, Presence, RecordRef, Refs, Scope,
-    register_positions,
+    Actor, ActorChannel, ActorKind, ChangeConsumer, Event, EventLog, EventScopes, EventWake,
+    HandlerFailure, Hint, LiveBus, LiveBusCapabilities, LiveMessage, LogConsumerJob, Presence,
+    RecordRef, Refs, Scope, register_positions,
 };
 use lorebay_database::{Backend, Database, DatabaseTimeout, is_database_timeout};
 use lorebay_jobs::{JobRunner, RunningJobs};
@@ -343,7 +343,22 @@ fn hints(scopes: ScopeKinds) -> Vec<Hint> {
         .collect()
 }
 
-fn scoped_events(tenant_id: Uuid, now: DateTime<Utc>) -> ([Event; 4], ScopeKinds) {
+/// A held Not me in a space wakes its holder's account alone.
+fn held_event(tenant_id: Uuid, space_id: Uuid, now: DateTime<Utc>) -> (Event, Scope) {
+    let holder = Uuid::now_v7();
+    let mut held = event("request.held", Some(tenant_id), now);
+    held.refs = Refs::builder().space_id(Some(space_id)).build();
+    held.actor = Some(
+        Actor::builder()
+            .kind(ActorKind::Person)
+            .person_id(holder)
+            .channel(ActorChannel::Web)
+            .build(),
+    );
+    (held, Scope::Account { account_id: holder })
+}
+
+fn scoped_events(tenant_id: Uuid, now: DateTime<Utc>) -> ([Event; 5], ScopeKinds) {
     let space_id = Uuid::now_v7();
     let goal_id = Uuid::now_v7();
     let task_id = Uuid::now_v7();
@@ -368,7 +383,9 @@ fn scoped_events(tenant_id: Uuid, now: DateTime<Utc>) -> ([Event; 4], ScopeKinds
     let account_id = Uuid::now_v7();
     let mut account = event("account.deleted", None, now);
     account.account_id = Some(account_id);
+    let (held, holder) = held_event(tenant_id, space_id, now);
     let expected = [
+        (holder, ["requests".into()].into()),
         (
             Scope::Space {
                 tenant_id,
@@ -393,7 +410,7 @@ fn scoped_events(tenant_id: Uuid, now: DateTime<Utc>) -> ([Event; 4], ScopeKinds
         (Scope::Account { account_id }, ["account".into()].into()),
     ]
     .into();
-    ([comment, file, member, account], expected)
+    ([comment, file, member, account, held], expected)
 }
 
 fn skipped_events(now: DateTime<Utc>) -> ([Event; 3], ScopeKinds) {

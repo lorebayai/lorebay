@@ -186,7 +186,7 @@ pub async fn read_knowledge_taken_back(
 }
 
 async fn take_back_context(
-    write: &Write<'_>,
+    write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
     target: &KnowledgeTarget,
@@ -669,7 +669,7 @@ async fn observed_approval(
 }
 
 async fn lock_approval_target(
-    write: &Write<'_>,
+    write: &mut Write<'_>,
     caller: &Caller,
     relay: relay::Model,
 ) -> Result<(LockedProposalChild, relay::Model), PersonRequestError> {

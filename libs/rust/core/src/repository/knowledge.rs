@@ -209,10 +209,12 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
         Ok(())
     }
 
+    /// Locks the published entries the targets name and the `also` entries, in ascending ID order.
     pub async fn lock_targets(
         &self,
         space: &str,
         targets: &[&KnowledgeTarget],
+        also: &BTreeSet<Uuid>,
     ) -> Result<Vec<Model>, DbErr> {
         let mut names = BTreeSet::new();
         let mut ids = BTreeSet::new();
@@ -233,18 +235,39 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
         }
         let mut query = Entity::find()
             .filter(Column::SpaceId.eq(stored_id(space)))
-            .filter(Column::LatestVersion.is_not_null())
             .filter(
                 Condition::any()
-                    .add(Column::PathKey.is_in(names))
-                    .add(Column::Id.is_in(ids))
-                    .add(Column::Number.is_in(numbers)),
+                    .add(
+                        Condition::all()
+                            .add(Column::LatestVersion.is_not_null())
+                            .add(
+                                Condition::any()
+                                    .add(Column::PathKey.is_in(names))
+                                    .add(Column::Id.is_in(ids))
+                                    .add(Column::Number.is_in(numbers)),
+                            ),
+                    )
+                    .add(Column::Id.is_in(also.iter().copied())),
             )
             .order_by_asc(Column::Id);
         if self.connection.get_database_backend() == DbBackend::Postgres {
             query = query.lock(LockType::NoKeyUpdate);
         }
         query.all(self.connection).await
+    }
+
+    /// Locks these entries in ascending ID order.
+    pub async fn lock_ids(&self, ids: &BTreeSet<Uuid>) -> Result<(), DbErr> {
+        if ids.is_empty() || self.connection.get_database_backend() != DbBackend::Postgres {
+            return Ok(());
+        }
+        Entity::find()
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .order_by_asc(Column::Id)
+            .lock_exclusive()
+            .all(self.connection)
+            .await?;
+        Ok(())
     }
 
     pub async fn lock_by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {

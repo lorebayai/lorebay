@@ -8,13 +8,12 @@ use uuid::Uuid;
 use crate::domain::agent_approval_departure::{plan_host_join_withdrawals, withdraw_host_joins};
 use crate::domain::request_routing::{
     SpacePassingCounts, pass_ineligible_requests, passing_request_groups,
-    preview_departure_handoffs, preview_recipients,
+    preview_departure_handoffs, preview_recipients, previewed_requests,
 };
 use crate::domain::space_state::open_spaces;
 use crate::domain::stored::require_stored_id;
 use crate::domain::{
-    SponsoredDeparturePreview, effectively_pending_ids, live_database_now,
-    preview_org_sponsored_agent_departures,
+    SponsoredDeparturePreview, live_database_now, preview_org_sponsored_agent_departures,
 };
 use crate::entity::{member, space_person, space_person_request};
 use crate::operation::object_refs;
@@ -356,14 +355,8 @@ async fn preview_handoffs(
     let members = MemberRepository::builder().connection(transaction).build();
     let memberships = members.memberships(person).await?;
     let affected = departure_spaces(transaction, tenant, person, &memberships).await?;
-    let mut pending = PersonRequestRepository::builder()
-        .connection(transaction)
-        .build()
-        .pending_waiting_on(&affected, person_id)
-        .await?;
-    pending.retain(|row| !withdrawn.contains(&row.id));
-    let effective = effectively_pending_ids(state, transaction, &pending, now).await?;
-    pending.retain(|row| effective.contains(&row.id));
+    let departing = (person_id, withdrawn, now);
+    let pending = previewed_requests(state, transaction, &affected, departing).await?;
     if pending.is_empty() {
         return Ok(BTreeMap::new());
     }

@@ -344,6 +344,8 @@ pub(super) async fn not_me(
     let input = lorebay_core::NotMeRequestInput {
         decision: arguments.string("decision")?,
         quote: arguments.optional_string("quote"),
+        hold: None,
+        undo: None,
     };
     let call = arguments.write_call(
         caller,

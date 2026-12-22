@@ -7,7 +7,7 @@ use anyhow::Result;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_core::{
     Applied, ChangeConsumer, Event, EventScopes, HandlerVersion, Hint, LiveBus, LogHandler,
-    RESYNC_KIND, Scope, Start,
+    REQUEST_HELD, REQUEST_HOLD_TAKEN_BACK, RESYNC_KIND, Scope, Start,
 };
 use lorebay_database::{Database, WriteError};
 use lorebay_jobs::LeaseKey;
@@ -194,6 +194,16 @@ fn targets(event: &Event) -> Vec<Scope> {
             .into_iter()
             .collect();
     };
+    // A held decision is its holder's alone: no shared page changes until it settles.
+    if [REQUEST_HELD.name, REQUEST_HOLD_TAKEN_BACK.name].contains(&event.kind.as_str()) {
+        return event
+            .actor
+            .iter()
+            .map(|actor| Scope::Account {
+                account_id: actor.person_id,
+            })
+            .collect();
+    }
     let mut scopes = Vec::new();
     if let Some(space_id) = event.refs.space_id {
         scopes.push(Scope::Space {

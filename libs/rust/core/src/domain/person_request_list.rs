@@ -1,5 +1,5 @@
 use super::space_hold::EffectivePick;
-use sea_orm::{DatabaseTransaction, DbErr};
+use sea_orm::{DatabaseTransaction, DbErr, TryIntoModel};
 use std::collections::{BTreeSet, HashMap};
 use std::slice;
 
@@ -19,6 +19,7 @@ use super::knowledge::readable_entries;
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::request_decide::{decision_channel, decision_outcome, live_database_now, option_label};
+use super::request_not_me::{apply_due_void, reopened_proposal};
 use super::request_relays::relay_channel;
 use super::space_access::{READ_ROLES, SpaceRole, check_space, readable_space_roles};
 use super::spaces::SpaceIdentity;
@@ -198,7 +199,12 @@ pub struct RelayTool {
 #[builder(field_defaults(setter(into)))]
 pub struct RequestHold {
     pub kind: String,
-    pub option: HeldOption,
+    /// The option of a held pick.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub option: Option<HeldOption>,
+    /// The decision a held Not me voids.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decision: Option<String>,
     pub deadline: ApiTime,
     pub server_time: ApiTime,
     pub state: String,
@@ -541,8 +547,9 @@ pub(super) async fn project_requests_at(
         RequestProjectionMode::AgentSummary(agent) => Some(agent),
         _ => caller,
     };
-    let (children, assignments, approvals, versions, duplicates) =
+    let (mut children, assignments, approvals, versions, duplicates) =
         projection_history((handle, state), reader, rows, &ids).await?;
+    reopen_voided_proposals(&mut children, &holds, &picks)?;
     let (verdicts, decline_tasks) = result_verdicts((handle, state), caller, rows).await?;
     let (relays, not_me) = projection_relays(handle, tenant, caller, (rows, &holds)).await?;
     let mut people = projection_people(rows, &children, &assignments, &approvals);
@@ -1253,40 +1260,50 @@ impl RequestProjection<'_> {
                 })
             })
             .transpose()?;
-        let option = hold
-            .option_id
-            .ok_or_else(|| anyhow::anyhow!("Held pick has no option"))?
-            .to_string();
+        let option = hold.option_id.map(|id| {
+            let id = id.to_string();
+            HeldOption {
+                label: option_label(row, &id).unwrap_or_default(),
+                id,
+            }
+        });
         Ok(Some(RequestHold {
-            kind: "pick".into(),
-            option: HeldOption {
-                label: option_label(row, &option).unwrap_or_default(),
-                id: option,
-            },
+            kind: hold.kind.clone(),
+            option,
+            decision: hold
+                .decision_id
+                .filter(|_| hold.kind == "not_me")
+                .map(|id| id.to_string()),
             deadline: ApiTime(self.picks.get(&hold.id).map_or_else(
                 || {
                     row.decided_at
-                        .filter(|_| hold.state == "settled")
+                        .filter(|_| hold.kind == "pick" && hold.state == "settled")
                         .unwrap_or(hold.deadline_at)
                         .to_utc()
                 },
                 |pick| pick.deadline(),
             )),
             server_time: ApiTime(self.now),
-            state: if row.host_kind.is_none()
-                && hold.state == "held"
-                && self
-                    .picks
-                    .get(&hold.id)
-                    .and_then(|pick| pick.expired_at())
-                    .is_some()
-            {
-                "settled".into()
-            } else {
-                hold.state.clone()
-            },
+            state: self.hold_state(row, hold),
             beaten_by,
         }))
+    }
+
+    fn hold_state(
+        &self,
+        row: &space_person_request::Model,
+        hold: &space_request_hold::Model,
+    ) -> String {
+        let due = self
+            .picks
+            .get(&hold.id)
+            .and_then(|pick| pick.expired_at())
+            .is_some();
+        if row.host_kind.is_none() && hold.state == "held" && due {
+            "settled".into()
+        } else {
+            hold.state.clone()
+        }
     }
 
     fn proposals(
@@ -1978,13 +1995,16 @@ fn computed_requests(
     rows.iter()
         .map(|row| {
             let mut row = row.clone();
-            if row.host_kind.is_none()
-                && row.status == "pending"
-                && let Some((hold, deadline)) = holds
-                    .iter()
-                    .filter(|hold| hold.request_id == row.id)
-                    .find_map(|hold| Some((hold, picks.get(&hold.id)?.expired_at()?)))
-            {
+            let Some((hold, deadline)) = holds
+                .iter()
+                .filter(|hold| hold.request_id == row.id)
+                .find_map(|hold| Some((hold, picks.get(&hold.id)?.expired_at()?)))
+            else {
+                return row;
+            };
+            if hold.kind == "not_me" {
+                apply_due_void(&mut row, hold.holder_person_id);
+            } else if row.host_kind.is_none() && row.status == "pending" {
                 row.status = "resolved".into();
                 row.decided_by = Some(hold.holder_person_id);
                 row.decided_at = Some(deadline.fixed_offset());
@@ -1995,6 +2015,29 @@ fn computed_requests(
             row
         })
         .collect()
+}
+
+/// The child step of a due Not me on a Knowledge batch: its declined proposal is pending again.
+fn reopen_voided_proposals(
+    children: &mut [(proposal::Model, Option<entry::Model>)],
+    holds: &[space_request_hold::Model],
+    picks: &HashMap<Uuid, EffectivePick>,
+) -> Result<(), sea_orm::DbErr> {
+    let voided: BTreeSet<_> = holds
+        .iter()
+        .filter(|hold| {
+            picks
+                .get(&hold.id)
+                .is_some_and(|pick| pick.expired_at().is_some())
+        })
+        .filter_map(|hold| hold.decision_id.filter(|_| hold.kind == "not_me"))
+        .collect();
+    for (child, _) in children {
+        if child.decision_id.is_some_and(|id| voided.contains(&id)) {
+            *child = reopened_proposal(child.clone()).try_into_model()?;
+        }
+    }
+    Ok(())
 }
 
 type ResultVerdictContext = (

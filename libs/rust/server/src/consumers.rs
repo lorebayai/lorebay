@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use lorebay_core::{ChangeConsumer, Entitlements, LiveBus};
+use lorebay_core::{ChangeConsumer, Entitlements, LiveBus, REQUEST_HELD, REQUEST_HOLD_TAKEN_BACK};
 use lorebay_notifications::{
     Instance, Notifier, PipelineSettings, RecipientDirectory, TypeRegistry,
     consumers as build_notification_consumers, digest_defaults_consumer,
@@ -25,6 +25,8 @@ pub(crate) fn oss_consumers(
     ]
     .into_iter()
     .flat_map(|kinds| kinds.into_iter())
+    // A held decision records nothing until it settles.
+    .filter(|(kind, _)| kind != REQUEST_HELD.name && kind != REQUEST_HOLD_TAKEN_BACK.name)
     .collect();
     [
         lorebay_core::consumers(&config.core, renderer),
