@@ -11,16 +11,16 @@ use uuid::Uuid;
 
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{
-    agent_arrival, agent_arrival_ack::Model as AckModel, space_agent_approval,
+    agent_arrival, agent_arrival_ack::Model as AckModel, space_agent_approval, space_goal,
     space_knowledge_proposal, space_person_request, space_request_assignment, space_request_hold,
     space_request_relay, space_task,
 };
 use crate::operation::{ArrivalRoute, OperationHandle};
 use crate::repository::{
-    AckSessionKey, AgentApprovalRepository, AgentArrivalRepository, KnowledgeProposalRepository,
-    MemberRepository, PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository,
-    RequestRelayRepository, SpaceSlugRepository, TaskRepository, WaitingAccess,
-    WaitingRequestRepository,
+    AckSessionKey, AgentApprovalRepository, AgentArrivalRepository, GoalRepository,
+    KnowledgeProposalRepository, MemberRepository, PersonRequestRepository,
+    RequestAssignmentRepository, RequestHoldRepository, RequestRelayRepository,
+    SpaceSlugRepository, TaskRepository, WaitingAccess, WaitingRequestRepository,
 };
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, LibraryState, RequestAudience, ServerWordsInput,
@@ -32,8 +32,8 @@ use super::agent_waiting::{
 use super::people::people_names;
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::request_arrivals_format::{
-    ArrivalLookups, format_acceptance, format_answer, format_cancellation, format_handoff,
-    format_readable_request, format_unreadable_request,
+    ArrivalLookups, format_acceptance, format_answer, format_cancellation, format_goal_changed,
+    format_goal_dropped, format_handoff, format_readable_request, format_unreadable_request,
 };
 use super::request_decide::live_database_now;
 use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson};
@@ -183,6 +183,50 @@ impl NewArrival {
         }
     }
 
+    pub(super) fn goal_changed(
+        (space_id, agent_id): (Uuid, Uuid),
+        (task_id, goal_version): (Uuid, i64),
+        actor_person_id: Option<Uuid>,
+        target_session: Option<(Uuid, String)>,
+        created_at: DateTimeWithTimeZone,
+    ) -> Self {
+        Self {
+            space_id: Some(space_id),
+            agent_id: Some(agent_id),
+            person_id: None,
+            kind: "goal_changed",
+            request_id: None,
+            task_id: Some(task_id),
+            source_id: None,
+            actor_person_id,
+            captured_target: target_session,
+            version: Some(goal_version),
+            created_at,
+        }
+    }
+
+    pub(super) fn goal_dropped(
+        (space_id, agent_id): (Uuid, Uuid),
+        task_id: Uuid,
+        actor_person_id: Option<Uuid>,
+        target_session: Option<(Uuid, String)>,
+        created_at: DateTimeWithTimeZone,
+    ) -> Self {
+        Self {
+            space_id: Some(space_id),
+            agent_id: Some(agent_id),
+            person_id: None,
+            kind: "goal_dropped",
+            request_id: None,
+            task_id: Some(task_id),
+            source_id: None,
+            actor_person_id,
+            captured_target: target_session,
+            version: None,
+            created_at,
+        }
+    }
+
     pub(super) fn request(
         space_id: Option<Uuid>,
         person_id: Uuid,
@@ -306,6 +350,7 @@ struct LoadedLookups {
     names: HashMap<String, String>,
     space_slugs: HashMap<Uuid, String>,
     tasks: HashMap<Uuid, space_task::Model>,
+    goals: HashMap<Uuid, space_goal::Model>,
     requests: HashMap<Uuid, space_person_request::Model>,
     assignments: HashMap<Uuid, space_request_assignment::Model>,
     proposals: HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
@@ -548,6 +593,7 @@ async fn load_lookups(
         .map(|row| (row.id, row))
         .collect();
     let tasks = load_tasks(tx, rows, &requests).await?;
+    let goals = load_goals(tx, rows, &tasks).await?;
     let assignments = load_latest_assignments(tx, rows, &requests).await?;
     let proposals = load_proposals_by_request(tx, rows, &requests).await?;
     let relays = load_missed_relays(tx, rows, &requests, &proposals).await?;
@@ -573,6 +619,7 @@ async fn load_lookups(
         names,
         space_slugs,
         tasks,
+        goals,
         requests,
         assignments,
         proposals,
@@ -581,6 +628,28 @@ async fn load_lookups(
         pending_approvals,
         projected_requests: HashMap::new(),
     })
+}
+
+async fn load_goals(
+    tx: &DatabaseTransaction,
+    rows: &[agent_arrival::Model],
+    tasks: &HashMap<Uuid, space_task::Model>,
+) -> Result<HashMap<Uuid, space_goal::Model>, DbErr> {
+    let ids: Vec<Uuid> = rows
+        .iter()
+        .filter(|row| matches!(row.kind.as_str(), "goal_changed" | "goal_dropped"))
+        .filter_map(|row| row.task_id.and_then(|id| tasks.get(&id)?.goal_id))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    Ok(GoalRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&ids)
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row))
+        .collect())
 }
 
 async fn load_missed_relays(
@@ -882,6 +951,10 @@ fn row_reaches_caller(
         "cancellation" | "acceptance" => row
             .task_id
             .is_some_and(|id| lookups.tasks.contains_key(&id)),
+        "goal_changed" | "goal_dropped" => row
+            .task_id
+            .and_then(|id| lookups.tasks.get(&id)?.goal_id)
+            .is_some_and(|id| lookups.goals.contains_key(&id)),
         _ => false,
     }
 }
@@ -967,6 +1040,7 @@ fn assemble_items(
         names: &lookups.names,
         space_slugs: &lookups.space_slugs,
         tasks: &lookups.tasks,
+        goals: &lookups.goals,
         requests: &lookups.requests,
         assignments: &lookups.assignments,
         proposals: &lookups.proposals,
@@ -1041,6 +1115,8 @@ fn render_agent_row(
         "answer" => Ok(format_answer(row, lookups)),
         "cancellation" => Ok(format_cancellation(row, lookups)),
         "acceptance" => Ok(format_acceptance(row, lookups)),
+        "goal_changed" => Ok(format_goal_changed(row, lookups)),
+        "goal_dropped" => Ok(format_goal_dropped(row, lookups)),
         _ => Ok(None),
     }
 }

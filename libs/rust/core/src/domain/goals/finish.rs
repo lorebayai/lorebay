@@ -1,16 +1,23 @@
-use sea_orm::{IntoActiveModel, Set};
+use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 use serde_json::json;
 
 use super::change::{draft, goal_key, lock_owned_goal, next_version, require_state};
 use super::health;
 use super::input::invalid;
 use super::read::render;
+use super::words::{goal_dropped_reason, queue_goal_task_notices};
 use super::{GoalDrop, GoalError, GoalWrite};
+use crate::domain::key::{KeyKind, format_key};
+use crate::domain::people::people_names;
+use crate::domain::request_decide::withdraw_task_requests;
 use crate::domain::stored::require_stored_id;
 use crate::domain::task_input::{TASK_REASON_MAX_CHARACTERS, validate_one_line};
+use crate::domain::task_leases::task_event;
+use crate::domain::task_state::{TaskState, change_state};
+use crate::entity::{space_goal, space_task};
 use crate::operation::object_refs;
-use crate::repository::GoalRepository;
-use crate::{Caller, TextSanitizer, Write, WriteOperation};
+use crate::repository::{GoalRepository, TaskRepository};
+use crate::{Caller, TASK_CANCELED, TextSanitizer, Write, WriteOperation};
 
 /// Drops an active goal only after confirming its preview and one-line reason.
 pub async fn drop_goal(
@@ -27,39 +34,30 @@ pub async fn drop_goal(
     validate_one_line(&input.reason, TASK_REASON_MAX_CHARACTERS)
         .map_err(|_| invalid("reason", "Give a one-line reason."))?;
     if !input.confirm {
+        let open = TaskRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .open_under_goal(row.id)
+            .await?;
         return Err(GoalError::DropPreview {
             goal: goal_key(&row),
-            preview: Vec::new(),
+            preview: drop_preview_lines(&open),
         });
     }
-    let now = health::now(write)?;
-    let mut active = row.clone().into_active_model();
-    active.state = Set("dropped".into());
-    active.finished_at = Set(Some(now.fixed_offset()));
-    active.finished_by_person_id = Set(Some(require_stored_id(caller.person_id())?));
-    active.drop_reason = Set(Some(input.reason));
-    active.revision = Set(row.revision + 1);
-    active.updated_at = Set(now.fixed_offset());
-    health::apply(
-        write,
-        &row,
-        &mut active,
-        health::Derived {
-            rules: Vec::new(),
-            due_at: None,
-        },
-    )?;
-    let updated = GoalRepository::builder()
+    let open = TaskRepository::builder()
         .connection(write.transaction())
         .build()
-        .update(active)
+        .lock_open_under_goal(row.id)
         .await?;
+    let now = health::now(write)?;
+    let updated = update_dropped_goal(write, caller, &row, input.reason, now).await?;
     write.record_metadata(
         WriteOperation::DropGoal,
         &caller.tenant_id,
         vec![object_refs("goal", row.id, Some(row.space_id))],
         [].into(),
     );
+    cancel_and_notify_open_tasks(write, caller, &updated, open, now.timestamp_millis()).await?;
     render(
         (write.transaction(), write.state(), caller),
         updated,
@@ -67,6 +65,113 @@ pub async fn drop_goal(
         None,
     )
     .await
+}
+
+fn drop_preview_lines(open: &[space_task::Model]) -> Vec<String> {
+    let mut planned = 0_usize;
+    let mut held = Vec::new();
+    for task in open {
+        if task.state == "planned" {
+            planned += 1;
+        } else {
+            held.push(task);
+        }
+    }
+    let mut preview = Vec::new();
+    if planned == 1 {
+        preview.push("Cancels 1 planned task".into());
+    } else if planned > 1 {
+        preview.push(format!("Cancels {planned} planned tasks"));
+    }
+    if held.len() == 1 {
+        preview.push(format!(
+            "Tells {}'s agent",
+            format_key(KeyKind::Task, held[0].number)
+        ));
+    } else if held.len() > 1 {
+        preview.push(format!("Tells {} working tasks' agents", held.len()));
+    }
+    preview
+}
+
+async fn update_dropped_goal(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    row: &space_goal::Model,
+    reason: String,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<space_goal::Model, GoalError> {
+    let mut active = row.clone().into_active_model();
+    active.state = Set("dropped".into());
+    active.finished_at = Set(Some(now.fixed_offset()));
+    active.finished_by_person_id = Set(Some(require_stored_id(caller.person_id())?));
+    active.drop_reason = Set(Some(reason));
+    active.revision = Set(row.revision + 1);
+    active.updated_at = Set(now.fixed_offset());
+    health::apply(
+        write,
+        row,
+        &mut active,
+        health::Derived {
+            rules: Vec::new(),
+            due_at: None,
+        },
+    )?;
+    Ok(GoalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(active)
+        .await?)
+}
+
+async fn cancel_and_notify_open_tasks(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    goal: &space_goal::Model,
+    open: Vec<space_task::Model>,
+    now_ms: i64,
+) -> Result<(), GoalError> {
+    let (planned, held): (Vec<_>, Vec<_>) =
+        open.into_iter().partition(|task| task.state == "planned");
+    if !planned.is_empty() {
+        let names = people_names(
+            write.transaction(),
+            &caller.tenant_id,
+            &[caller.person_id().to_owned()],
+        )
+        .await?;
+        let dropper = names
+            .get(caller.person_id())
+            .cloned()
+            .unwrap_or_else(|| "Someone".into());
+        let reason = goal_dropped_reason(&goal_key(goal), &dropper);
+        for mut task in planned {
+            change_state(
+                &mut task,
+                TaskState::Canceled,
+                Some(reason.clone()),
+                caller,
+                now_ms,
+            )
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
+            let task = task
+                .into_active_model()
+                .reset_all()
+                .update(write.transaction())
+                .await?;
+            withdraw_task_requests(write, (&caller.tenant_id, Some(caller.person_id())), &task)
+                .await
+                .map_err(anyhow::Error::from)?;
+            task_event(
+                write,
+                &caller.tenant_id,
+                &task,
+                (TASK_CANCELED, "planned"),
+                now_ms,
+            )?;
+        }
+    }
+    queue_goal_task_notices(write, caller, goal, &held, None)
 }
 
 /// Reopens a finished goal at a new terms version with health derived from now.

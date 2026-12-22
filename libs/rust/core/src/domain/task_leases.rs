@@ -850,6 +850,7 @@ fn record_task_transition(
                 TaskFinishDelivery::NoReviewerYet => false,
             }))
         || (kind == TASK_CANCELED
+            && write.current_operation() == Some(WriteOperation::CancelTask)
             && write
                 .task_fact_caller(at.timestamp_millis())
                 .is_some_and(|c| !c.is_agent() && c.person_id() != row.person_id.to_string()))

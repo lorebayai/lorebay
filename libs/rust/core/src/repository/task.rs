@@ -477,6 +477,32 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .await
     }
 
+    pub async fn open_under_goal(&self, goal_id: Uuid) -> Result<Vec<Model>, DbErr> {
+        self.open_under_goal_with(goal_id, None).await
+    }
+
+    pub async fn lock_open_under_goal(&self, goal_id: Uuid) -> Result<Vec<Model>, DbErr> {
+        self.open_under_goal_with(goal_id, Some(LockType::NoKeyUpdate))
+            .await
+    }
+
+    async fn open_under_goal_with(
+        &self,
+        goal_id: Uuid,
+        lock: Option<LockType>,
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::GoalId.eq(goal_id))
+            .filter(Column::State.is_in(["planned", "working", "waiting"]))
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres
+            && let Some(lock) = lock
+        {
+            query = query.lock(lock);
+        }
+        query.all(self.connection).await
+    }
+
     pub async fn export_page(
         &self,
         space: Uuid,

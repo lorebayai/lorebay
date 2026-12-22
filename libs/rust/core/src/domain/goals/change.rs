@@ -24,7 +24,7 @@ use crate::entity::{space_goal, space_goal_check, space_goal_term_check, space_g
 use crate::operation::object_refs;
 use crate::repository::{
     GoalCheckRepository, GoalRepository, GoalTermCheckRepository, GoalTermsRepository,
-    PersonRepository,
+    PersonRepository, TaskRepository,
 };
 use crate::{
     CallTarget, Caller, OperationAccess, OperationHandle, SpaceAccessError, SpaceEntry, SpaceError,
@@ -641,6 +641,18 @@ async fn save_version(
         .build()
         .update(active)
         .await?;
+    let open = TaskRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .open_under_goal(updated.id)
+        .await?;
+    super::words::queue_goal_task_notices(
+        write,
+        caller,
+        &updated,
+        &open,
+        Some(updated.terms_version),
+    )?;
     write.record_metadata(
         operation,
         &caller.tenant_id,
