@@ -80,7 +80,7 @@ tasks:
       - "@group(rust)"
       - "@group(rust-tests)"
       - project: "^"
-        filter: ["src/**/*", "Cargo.toml", "fonts/**/*"]
+        filter: ["src/**/*", "Cargo.toml"]
       - project: "lorebay-core"
         filter: ["tests/fixtures/**/*"]
       - project: "lorebay-renderer"

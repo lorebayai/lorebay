@@ -9,4 +9,4 @@ tasks:
       - "@group(rust)"
       - "@group(rust-tests)"
       - project: "^"
-        filter: ["src/**/*", "Cargo.toml", "fonts/**/*"]
+        filter: ["src/**/*", "Cargo.toml"]

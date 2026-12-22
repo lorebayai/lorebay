@@ -94,7 +94,7 @@ def notices(project):
     if project == "services/daemon":
         # The server's binary holds these fonts, which `cargo about` can't see.
         with notices.open("a", encoding="utf-8") as output:
-            output.write((ROOT / "libs/rust/core/fonts/OFL.txt").read_text(encoding="utf-8"))
+            output.write((ROOT / "libs/rust/core/src/domain/previews/fonts/OFL.txt").read_text(encoding="utf-8"))
     return directory
 
 

@@ -46,10 +46,10 @@ pub(super) fn display(source: &[u8]) -> Result<Option<Rendition>> {
 
 const DISPLAY_SHORTEST_LONG_SIDE: u32 = 1_600;
 const FONTS: [&[u8]; 4] = [
-    include_bytes!("../../../fonts/NotoSans-Regular.ttf"),
-    include_bytes!("../../../fonts/NotoSans-Bold.ttf"),
-    include_bytes!("../../../fonts/NotoSansMono-Regular.ttf"),
-    include_bytes!("../../../fonts/NotoSansSC-Regular.otf"),
+    include_bytes!("fonts/NotoSans-Regular.ttf"),
+    include_bytes!("fonts/NotoSans-Bold.ttf"),
+    include_bytes!("fonts/NotoSansMono-Regular.ttf"),
+    include_bytes!("fonts/NotoSansSC-Regular.otf"),
 ];
 const MONOSPACE_FAMILY: &str = "Noto Sans Mono";
 // The still's width and tallest aspect, as `add_still` keeps them.
