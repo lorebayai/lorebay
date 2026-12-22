@@ -3,6 +3,7 @@ use sea_orm_migration::prelude::*;
 mod identifiers;
 mod m20261201_01_create_tenancy;
 mod m20261201_03_create_spaces;
+mod m20261201_04_create_goals;
 mod m20261201_05_create_tasks;
 mod m20261201_06_create_knowledge;
 mod m20261201_07_create_requests;
@@ -12,13 +13,13 @@ mod m20261201_10_create_comments;
 mod m20261201_11_create_exports;
 mod m20261201_12_create_pins;
 mod m20261201_19_create_catch_up;
-mod m20261201_20_create_goals;
 mod m20261201_21_create_previews;
 
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     vec![
         Box::new(m20261201_01_create_tenancy::Migration),
         Box::new(m20261201_03_create_spaces::Migration),
+        Box::new(m20261201_04_create_goals::Migration),
         Box::new(m20261201_05_create_tasks::Migration),
         Box::new(m20261201_06_create_knowledge::Migration),
         Box::new(m20261201_07_create_requests::Migration),
@@ -28,7 +29,6 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261201_11_create_exports::Migration),
         Box::new(m20261201_12_create_pins::Migration),
         Box::new(m20261201_19_create_catch_up::Migration),
-        Box::new(m20261201_20_create_goals::Migration),
         Box::new(m20261201_21_create_previews::Migration),
     ]
 }
