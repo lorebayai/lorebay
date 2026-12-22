@@ -303,7 +303,10 @@ impl AccountStore for DatabaseAccounts {
                 .database
                 .commit_write(transaction)
                 .await
-                .map_err(platform_failure)?;
+                .map_err(|error| {
+                    tracing::error!(error = %error, "database password commit failed");
+                    AccountChangeError::Unsettled
+                })?;
             Ok(EndedCounts::default())
         }
         .boxed()

@@ -104,6 +104,7 @@ pub trait AccountStore: Send + Sync {
     ) -> BoxFuture<'a, Result<()>>;
 }
 
+/// Every variant except `Unsettled` is final.
 #[derive(Clone, Debug, Eq, PartialEq, Error)]
 pub enum AccountChangeError {
     #[error("This account was deleted.")]
@@ -120,7 +121,7 @@ pub enum AccountChangeError {
     PasswordRule { sentence: String },
     #[error("Choose a password you don't use here already.")]
     PasswordUnchanged,
-    /// The change failed and nothing changed.
+    /// A definite store or platform failure.
     #[error("The account store could not make the change.")]
     PlatformFailure,
     #[error("Sign in with your identity provider before changing this.")]
