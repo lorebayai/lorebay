@@ -38,6 +38,35 @@ impl<C: ConnectionTrait> RenderJobRepository<'_, C> {
             .await
     }
 
+    pub async fn recorded_locations_for_versions(
+        &self,
+        ids: &[Uuid],
+    ) -> Result<Vec<String>, DbErr> {
+        self.recorded_locations(Column::VersionId, ids).await
+    }
+
+    pub async fn recorded_locations_for_ids(&self, ids: &[Uuid]) -> Result<Vec<String>, DbErr> {
+        self.recorded_locations(Column::Id, ids).await
+    }
+
+    /// The asked `locations` a recorded rendition holds.
+    pub async fn recorded_among(&self, locations: &[String]) -> Result<Vec<String>, DbErr> {
+        let mut held = Vec::new();
+        for chunk in locations.chunks(super::RESULT_BATCH) {
+            held.extend(
+                Entity::find()
+                    .select_only()
+                    .column(Column::Location)
+                    .filter(Column::State.eq("recorded"))
+                    .filter(Column::Location.is_in(chunk))
+                    .into_tuple::<String>()
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(held)
+    }
+
     pub async fn delete_for_versions(&self, ids: &[Uuid]) -> Result<(), DbErr> {
         for chunk in ids.chunks(super::RESULT_BATCH) {
             Entity::delete_many()
@@ -82,5 +111,22 @@ impl<C: ConnectionTrait> RenderJobRepository<'_, C> {
             .into_tuple()
             .all(self.connection)
             .await
+    }
+
+    async fn recorded_locations(&self, by: Column, ids: &[Uuid]) -> Result<Vec<String>, DbErr> {
+        let mut locations = Vec::new();
+        for chunk in ids.chunks(super::RESULT_BATCH) {
+            locations.extend(
+                Entity::find()
+                    .select_only()
+                    .column(Column::Location)
+                    .filter(Column::State.eq("recorded"))
+                    .filter(by.is_in(chunk.iter().copied()))
+                    .into_tuple::<String>()
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(locations)
     }
 }

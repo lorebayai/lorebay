@@ -33,6 +33,7 @@ use super::file_scan::{self, ScanPath};
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::pins::purge_file_version_pins;
+use super::previews::queue_rendition_bytes;
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space, tenant_space};
 use super::space_files::{ErasedFileVersion, FileDetailBody, file_detail, space_file_at};
 use super::space_state::{SpaceEntry, open_locked_space, open_space};
@@ -1534,11 +1535,11 @@ async fn cleanup_versions(
     class: PurgeClass,
     (deadline, now): (SystemTime, DateTime<FixedOffset>),
 ) -> Result<(), AgentFileError> {
-    RenderJobRepository::builder()
-        .connection(tx)
-        .build()
-        .delete_for_versions(&rows.iter().map(|row| row.id).collect::<Vec<_>>())
-        .await?;
+    let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
+    let jobs = RenderJobRepository::builder().connection(tx).build();
+    let renditions = jobs.recorded_locations_for_versions(&ids).await?;
+    queue_rendition_bytes(tx, &renditions, class, now).await?;
+    jobs.delete_for_versions(&ids).await?;
     if rows.is_empty() {
         return Ok(());
     }
@@ -2388,6 +2389,7 @@ pub(super) fn object_location(
 ) -> Result<Option<Location>, AgentFileError> {
     let expected = match kind {
         ObjectKind::Exports => "exports",
+        ObjectKind::Renditions => "renditions",
         ObjectKind::Versions => "versions",
         ObjectKind::Texts => "texts",
         _ => return Ok(None),

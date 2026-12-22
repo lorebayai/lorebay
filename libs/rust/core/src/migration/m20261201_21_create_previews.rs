@@ -1,7 +1,8 @@
 use sea_orm_migration::prelude::Table as SchemaTable;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, text, text_null, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid,
+    big_integer, big_integer_null, integer_null, small_integer, text, text_null,
+    timestamp_with_time_zone, timestamp_with_time_zone_null, uuid, uuid_null,
 };
 
 use super::identifiers::Space;
@@ -12,20 +13,27 @@ pub(crate) struct Migration;
 
 #[derive(DeriveIden)]
 enum RenderJob {
+    AttemptId,
+    Attempts,
+    ClaimedUntil,
     CreatedAt,
     FailedAt,
     FileId,
     FileKind,
     Id,
+    Location,
+    Parts,
     Reason,
     RecordedAt,
     RenditionKind,
+    RenditionSize,
     Size,
     SpaceId,
     State,
     Table,
     TaskId,
     TenantId,
+    UpdatedAt,
     VersionId,
 }
 
@@ -48,6 +56,11 @@ impl MigrationTrait for Migration {
                 "render_job_tenant_id_space_id_idx",
                 RenderJob::Table,
                 [RenderJob::TenantId, RenderJob::SpaceId],
+            ),
+            index(
+                "render_job_state_created_at_idx",
+                RenderJob::Table,
+                [RenderJob::State, RenderJob::CreatedAt],
             ),
         ] {
             manager.create_index(entry).await?;
@@ -72,7 +85,14 @@ fn render_job() -> TableCreateStatement {
         .col(big_integer(Size))
         .col(text(State))
         .col(text_null(Reason))
+        .col(small_integer(Attempts).default(0))
+        .col(uuid_null(AttemptId))
+        .col(text_null(Location))
+        .col(timestamp_with_time_zone_null(ClaimedUntil))
+        .col(big_integer_null(RenditionSize))
+        .col(integer_null(Parts))
         .col(timestamp_with_time_zone(CreatedAt))
+        .col(timestamp_with_time_zone(UpdatedAt))
         .col(timestamp_with_time_zone_null(RecordedAt))
         .col(timestamp_with_time_zone_null(FailedAt))
         .foreign_key(&mut composite_fk(
@@ -96,8 +116,15 @@ fn render_job() -> TableCreateStatement {
                 .col(TenantId)
                 .col(Id),
         )
+        .index(
+            Index::create()
+                .unique()
+                .name("render_job_location_key")
+                .col(Location),
+        )
         .to_owned();
     constraints(&mut table);
+    attempt_constraints(&mut table);
     table
 }
 
@@ -139,6 +166,44 @@ fn constraints(table: &mut TableCreateStatement) {
                 .eq("failed")
                 .eq(Expr::col(FailedAt).is_not_null()),
         ));
+}
+
+fn attempt_constraints(table: &mut TableCreateStatement) {
+    use RenderJob::*;
+    table
+        .check((
+            "render_job_attempts_check",
+            Expr::col(Attempts).between(0, 3),
+        ))
+        .check((
+            "render_job_attempt_id_location_check",
+            Expr::col(AttemptId)
+                .is_null()
+                .eq(Expr::col(Location).is_null()),
+        ))
+        .check((
+            "render_job_claimed_until_state_check",
+            Expr::col(ClaimedUntil)
+                .is_null()
+                .or(Expr::col(State).eq("pending")),
+        ))
+        .check((
+            "render_job_state_rendition_size_check",
+            Expr::col(State)
+                .eq("recorded")
+                .eq(Expr::col(RenditionSize).is_not_null()),
+        ))
+        .check((
+            "render_job_state_parts_check",
+            Expr::col(State)
+                .eq("recorded")
+                .eq(Expr::col(Parts).is_not_null()),
+        ))
+        .check((
+            "render_job_rendition_size_check",
+            Expr::col(RenditionSize).gte(0),
+        ))
+        .check(("render_job_parts_check", Expr::col(Parts).gte(1)));
 }
 
 const RENDITION_KINDS: &[&str] = &[
