@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use lorebay_auth::AuthState;
 use lorebay_core::{
     Caller, FactsReader, NewKnowledgeEntry, NewSpace, PersonRequestContent, PersonRequestSource,
-    Position, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTarget,
+    Position, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTarget, TaskTitle,
     claim_task, create_space_as_owner, create_task, finish_task, get_space_join_prompt,
     moment_facts, plan_task, read_events, submit_person_request,
 };
@@ -33,7 +33,7 @@ async fn renewal_token_extends_held_claim_after_access_token_expires() -> Result
             .library
             .select_agent(&agent, None, Some(session))
             .await?;
-        let title = "Held task".to_owned().try_into()?;
+        let title: TaskTitle = "Held task".to_owned().try_into()?;
         let task = auth
             .library
             .run_write(async |write| create_task(write, &caller, "team", title).await)
