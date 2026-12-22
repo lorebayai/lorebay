@@ -1,3 +1,4 @@
+use std::fmt::Display;
 use std::sync::{Arc, OnceLock, Weak};
 
 use anyhow::{Context, Result, anyhow};
@@ -17,21 +18,22 @@ use tokio::task::spawn_blocking;
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
-use crate::account_store::refuse;
+use crate::account_store::{refuse, refuse_change};
 use crate::domain::access::AccessError;
 use crate::domain::account::{NewAccountRow, create_database_account};
 use crate::domain::account_deletion::refuse_deleted_account;
 use crate::domain::password::{hash_password, verify_password};
 use crate::domain::person_sign_in::password_check_slots;
 use crate::domain::random_id;
-use crate::domain::stored::{require_stored_id, stored_time};
+use crate::domain::stored::stored_time;
 use crate::domain::write::finish_write;
 use crate::rate_limit::hash_key;
 use crate::repository::account::AccountRepository;
 use crate::repository::account_password::AccountPasswordRepository;
 use crate::{
     AccountChangeError, AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities,
-    AuthState, Config, FlowMode, NewAccount, OutsideIdentity, SecondStep, normalized_address,
+    AuthState, Config, EmailChange, EmailChangeReason, EndedCounts, FlowMode, NewAccount,
+    OutsideIdentity, PasswordChangeReason, SecondStep, normalized_address,
 };
 
 /// Keeps local account credentials in the server's database.
@@ -190,8 +192,11 @@ impl AccountStore for DatabaseAccounts {
         _credential: Option<&'a Secret<String>>,
         _account_id: &'a str,
         _email: &'a str,
-    ) -> BoxFuture<'a, Result<()>> {
-        refuse()
+        _session_id: Option<&'a str>,
+        _key: IdempotencyKey,
+        _reason: EmailChangeReason,
+    ) -> BoxFuture<'a, Result<EmailChange, AccountChangeError>> {
+        refuse_change()
     }
 
     fn check_password<'a>(
@@ -253,17 +258,53 @@ impl AccountStore for DatabaseAccounts {
         _credential: Option<&'a Secret<String>>,
         account_id: &'a str,
         password: Secret<String>,
-    ) -> BoxFuture<'a, Result<()>> {
+        _session_id: Option<&'a str>,
+        _key: IdempotencyKey,
+        _reason: PasswordChangeReason,
+    ) -> BoxFuture<'a, Result<EndedCounts, AccountChangeError>> {
         async move {
-            let id = require_stored_id(account_id)?;
-            let bound = self.database()?;
+            let Ok(id) = Uuid::parse_str(account_id) else {
+                return Err(AccountChangeError::NotFound);
+            };
+            let bound = self.database().map_err(platform_failure)?;
             let prepared =
                 prepare_for_account(&bound.database, &self.password_checks, Some(id), password)
-                    .await?;
-            let transaction = bound.database.begin_write().await?;
-            set_password_in(&transaction, id, &prepared).await?;
-            bound.database.commit_write(transaction).await?;
-            Ok(())
+                    .await
+                    .map_err(password_change_error)?;
+            let transaction = bound
+                .database
+                .begin_write()
+                .await
+                .map_err(platform_failure)?;
+            let accounts = AccountRepository::builder()
+                .connection(&transaction)
+                .build();
+            if accounts
+                .lock_for_no_key_update(id)
+                .await
+                .map_err(platform_failure)?
+                .is_none()
+            {
+                return Err(AccountChangeError::NotFound);
+            }
+            match refuse_deleted_account(&transaction, id).await {
+                Ok(()) => {}
+                Err(AccessError::AccountDeleted) => return Err(AccountChangeError::AccountDeleted),
+                Err(error) => return Err(platform_failure(error)),
+            }
+            match set_locked_password_in(&transaction, id, &prepared)
+                .await
+                .map_err(platform_failure)?
+            {
+                PasswordSet::Changed => {}
+                PasswordSet::Unchanged => return Err(AccountChangeError::PasswordUnchanged),
+            }
+            bound
+                .database
+                .commit_write(transaction)
+                .await
+                .map_err(platform_failure)?;
+            Ok(EndedCounts::default())
         }
         .boxed()
     }
@@ -310,6 +351,14 @@ pub async fn set_password_in(
             AccessError::Database(error) => error,
             _ => DbErr::Custom(error.to_string()),
         })?;
+    set_locked_password_in(transaction, account_id, prepared).await
+}
+
+async fn set_locked_password_in(
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+    prepared: &PreparedPassword,
+) -> Result<PasswordSet, DbErr> {
     let passwords = AccountPasswordRepository::builder()
         .connection(transaction)
         .build();
@@ -323,6 +372,21 @@ pub async fn set_password_in(
         .map_err(|error| DbErr::Custom(error.to_string()))?;
     passwords.upsert(account_id, &prepared.hash, now).await?;
     Ok(PasswordSet::Changed)
+}
+
+fn password_change_error(error: PasswordError) -> AccountChangeError {
+    match error {
+        PasswordError::TooLong | PasswordError::TooShort => AccountChangeError::PasswordRule {
+            sentence: error.to_string(),
+        },
+        PasswordError::Database(error) => platform_failure(error),
+        PasswordError::Internal(error) => platform_failure(error),
+    }
+}
+
+fn platform_failure(error: impl Display) -> AccountChangeError {
+    tracing::error!(error = %error, "database password change failed");
+    AccountChangeError::PlatformFailure
 }
 
 pub(crate) enum Login {

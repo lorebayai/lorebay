@@ -22,12 +22,20 @@ pub const SETUP_LINK_NOT_OFFERED: ErrorCode = ErrorCode {
 pub trait AccountStore: Send + Sync {
     fn capabilities(&self) -> AccountStoreCapabilities;
 
+    /// A hosted store answers a repeat with the same key using its first settled outcome.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "hosted account stores take credential, account, input, session, key and reason"
+    )]
     fn change_email<'a>(
         &'a self,
         credential: Option<&'a Secret<String>>,
         account_id: &'a str,
         email: &'a str,
-    ) -> BoxFuture<'a, Result<()>>;
+        session_id: Option<&'a str>,
+        key: IdempotencyKey,
+        reason: EmailChangeReason,
+    ) -> BoxFuture<'a, Result<EmailChange, AccountChangeError>>;
 
     /// Returns the account ID when the password matches the username's account.
     fn check_password<'a>(
@@ -74,12 +82,20 @@ pub trait AccountStore: Send + Sync {
         session_id: &'a str,
     ) -> BoxFuture<'a, Result<SecondStep>>;
 
+    /// A hosted store answers a repeat with the same key using its first settled outcome.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "hosted account stores take credential, account, input, session, key and reason"
+    )]
     fn set_password<'a>(
         &'a self,
         credential: Option<&'a Secret<String>>,
         account_id: &'a str,
         password: Secret<String>,
-    ) -> BoxFuture<'a, Result<()>>;
+        session_id: Option<&'a str>,
+        key: IdempotencyKey,
+        reason: PasswordChangeReason,
+    ) -> BoxFuture<'a, Result<EndedCounts, AccountChangeError>>;
 
     fn start_recovery<'a>(
         &'a self,
@@ -88,10 +104,32 @@ pub trait AccountStore: Send + Sync {
     ) -> BoxFuture<'a, Result<()>>;
 }
 
-#[derive(Debug, Error)]
+#[derive(Clone, Debug, Eq, PartialEq, Error)]
 pub enum AccountChangeError {
-    #[error("the account store could not make the change")]
+    #[error("This account was deleted.")]
+    AccountDeleted,
+    #[error("That address can't be used. Try another one.")]
+    EmailUnavailable,
+    #[error("This request key expired. Start the change again.")]
+    KeyExpired,
+    #[error("This request key was already used for another change.")]
+    KeyReused,
+    #[error("This account was not found.")]
+    NotFound,
+    #[error("{sentence}")]
+    PasswordRule { sentence: String },
+    #[error("Choose a password you don't use here already.")]
+    PasswordUnchanged,
+    /// The change failed and nothing changed.
+    #[error("The account store could not make the change.")]
     PlatformFailure,
+    #[error("Sign in with your identity provider before changing this.")]
+    ProviderSignInRequired,
+    /// The outcome is unknown; repeat the call with the same key.
+    #[error("The change outcome is unknown; repeat it with the same key.")]
+    Unsettled,
+    #[error("This account store does not offer this change.")]
+    Unsupported,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -122,9 +160,21 @@ pub enum AccountStoreError {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EmailChangeReason {
+    Profile,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FlowMode {
     Hosted,
     Run,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PasswordChangeReason {
+    Recovery,
+    Settings,
+    SetupLink,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -141,6 +191,21 @@ pub struct AccountStoreCapabilities {
     /// Whether a `run` sign-up sends a confirmation link.
     #[builder(default = true)]
     pub confirmation_link: bool,
+}
+
+/// Addresses sent email-change links: new only, current then new, or none when nothing is due.
+#[derive(Clone, Debug, Default, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct EmailChange {
+    pub addresses: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct EndedCounts {
+    pub browsers: u64,
+    pub cli_sign_ins: u64,
+    pub tokens: u64,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -175,4 +240,8 @@ pub fn default_account_store(_config: &Config) -> Arc<dyn AccountStore> {
 
 pub(crate) fn refuse<'a, T: Send + 'a>() -> BoxFuture<'a, Result<T>> {
     ready(Err(Unsupported("account store").into())).boxed()
+}
+
+pub(crate) fn refuse_change<'a, T: Send + 'a>() -> BoxFuture<'a, Result<T, AccountChangeError>> {
+    ready(Err(AccountChangeError::Unsupported)).boxed()
 }

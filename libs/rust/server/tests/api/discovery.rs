@@ -10,8 +10,8 @@ use axum::http::Request;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_auth::{
     AccountChangeError, AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities,
-    ConfiguredSignUp, FlowMode, NewAccount, OutsideIdentity, SecondStep, SignUpMode,
-    default_sign_in_methods,
+    ConfiguredSignUp, EmailChange, EmailChangeReason, EndedCounts, FlowMode, NewAccount,
+    OutsideIdentity, PasswordChangeReason, SecondStep, SignUpMode, default_sign_in_methods,
 };
 use lorebay_core::{
     AllowAll, Allowance, Entitlements, EntitlementsCapabilities, FreedBytes, Limit, LimitSubject,
@@ -126,8 +126,11 @@ impl AccountStore for Accounts {
         _credential: Option<&'a Secret<String>>,
         _account: &'a str,
         _email: &'a str,
-    ) -> BoxFuture<'a, Result<()>> {
-        refuse()
+        _session_id: Option<&'a str>,
+        _key: IdempotencyKey,
+        _reason: EmailChangeReason,
+    ) -> BoxFuture<'a, Result<EmailChange, AccountChangeError>> {
+        Box::pin(ready(Err(AccountChangeError::Unsupported)))
     }
 
     fn check_password<'a>(
@@ -178,8 +181,11 @@ impl AccountStore for Accounts {
         _credential: Option<&'a Secret<String>>,
         _account: &'a str,
         _password: Secret<String>,
-    ) -> BoxFuture<'a, Result<()>> {
-        refuse()
+        _session_id: Option<&'a str>,
+        _key: IdempotencyKey,
+        _reason: PasswordChangeReason,
+    ) -> BoxFuture<'a, Result<EndedCounts, AccountChangeError>> {
+        Box::pin(ready(Err(AccountChangeError::Unsupported)))
     }
 
     fn start_recovery<'a>(

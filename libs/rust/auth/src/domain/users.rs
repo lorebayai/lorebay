@@ -26,10 +26,11 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::password::{validate_hash, verify_password};
-use crate::account_store::refuse;
+use crate::account_store::{refuse, refuse_change};
 use crate::{
     AccountChangeError, AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities,
-    FlowMode, NewAccount, OutsideIdentity, SecondStep,
+    EmailChange, EmailChangeReason, EndedCounts, FlowMode, NewAccount, OutsideIdentity,
+    PasswordChangeReason, SecondStep,
 };
 
 /// Persists and reads the host's mapping from users-file usernames to account IDs.
@@ -79,8 +80,11 @@ impl AccountStore for UsersFileAccounts {
         _credential: Option<&'a Secret<String>>,
         _account_id: &'a str,
         _email: &'a str,
-    ) -> BoxFuture<'a, Result<()>> {
-        refuse()
+        _session_id: Option<&'a str>,
+        _key: IdempotencyKey,
+        _reason: EmailChangeReason,
+    ) -> BoxFuture<'a, Result<EmailChange, AccountChangeError>> {
+        refuse_change()
     }
 
     fn check_password<'a>(
@@ -161,8 +165,11 @@ impl AccountStore for UsersFileAccounts {
         _credential: Option<&'a Secret<String>>,
         _account_id: &'a str,
         _password: Secret<String>,
-    ) -> BoxFuture<'a, Result<()>> {
-        refuse()
+        _session_id: Option<&'a str>,
+        _key: IdempotencyKey,
+        _reason: PasswordChangeReason,
+    ) -> BoxFuture<'a, Result<EndedCounts, AccountChangeError>> {
+        refuse_change()
     }
 
     fn start_recovery<'a>(

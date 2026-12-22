@@ -30,13 +30,16 @@ macro_rules! __identity_provider {
             #[builder(field_defaults(setter(into)))]
             struct ProviderState {
                 accounts: BTreeMap<String, Value>,
+                refuse_next: BTreeMap<String, String>,
             }
+
+            type ProviderError = (StatusCode, Json<Value>);
 
             async fn credential_request(
                 State(state): State<CredentialState>,
                 Path(action): Path<String>,
                 Json(body): Json<Value>,
-            ) -> Result<Json<Value>, StatusCode> {
+            ) -> Result<Json<Value>, ProviderError> {
                 let mut state = state.state.lock().unwrap_or_else(PoisonError::into_inner);
                 let output = match action.as_str() {
                     "list" => json!({"accounts":state.accounts.values().collect::<Vec<_>>()}),
@@ -53,7 +56,13 @@ macro_rules! __identity_provider {
                     "delete" => {
                         state
                             .accounts
-                            .remove(body["subject"].as_str().ok_or(StatusCode::BAD_REQUEST)?);
+                            .remove(required_str(&body, "subject")?);
+                        json!({})
+                    }
+                    "refuse_next" => {
+                        let subject = required_str(&body, "subject")?;
+                        let refusal = required_str(&body, "refusal")?;
+                        state.refuse_next.insert(subject.to_owned(), refusal.to_owned());
                         json!({})
                     }
                     "start_recovery" => json!({}),
@@ -73,19 +82,127 @@ macro_rules! __identity_provider {
                 state: &mut ProviderState,
                 action: &str,
                 body: &Value,
-            ) -> Result<Value, StatusCode> {
-                let subject = body["subject"].as_str().ok_or(StatusCode::BAD_REQUEST)?;
+            ) -> Result<Value, ProviderError> {
+                let subject = required_str(body, "subject")?;
+                let value = state
+                    .accounts
+                    .get(subject)
+                    .ok_or_else(|| status_error(StatusCode::UNAUTHORIZED))?;
+                if action == "identity" {
+                    return Ok(value.clone());
+                }
+                if !matches!(action, "change_email" | "set_password") {
+                    return Err(status_error(StatusCode::NOT_FOUND));
+                }
+                let key = body["key"].as_str();
+                if let Some(key) = key
+                    && value["applied_key"][action].as_str() == Some(key)
+                {
+                    return Ok(value.clone());
+                }
+                let refusal = state.refuse_next.remove(subject);
+                match refusal.as_deref() {
+                    Some("platform_failure") => {
+                        return Err(refusal_error(StatusCode::BAD_GATEWAY, "platform_failure", None));
+                    }
+                    Some("sign_in_required") => {
+                        return Err(refusal_error(StatusCode::UNAUTHORIZED, "sign_in_required", None));
+                    }
+                    _ => {}
+                }
+                validate_credential_update(state, action, subject, value, body)?;
                 let value = state
                     .accounts
                     .get_mut(subject)
-                    .ok_or(StatusCode::UNAUTHORIZED)?;
-                match action {
-                    "change_email" => value["email"] = body["email"].clone(),
-                    "set_password" => value["password"] = body["password"].clone(),
-                    "identity" => {}
-                    _ => return Err(StatusCode::NOT_FOUND),
+                    .ok_or_else(|| status_error(StatusCode::UNAUTHORIZED))?;
+                apply_credential_update(value, action, body, key);
+                if refusal.as_deref() == Some("lost_answer") {
+                    return Err(status_error(StatusCode::INTERNAL_SERVER_ERROR));
                 }
                 Ok(value.clone())
+            }
+
+            fn validate_credential_update(
+                state: &ProviderState,
+                action: &str,
+                subject: &str,
+                current: &Value,
+                body: &Value,
+            ) -> Result<(), ProviderError> {
+                match action {
+                    "set_password" => {
+                        let password = required_str(body, "password")?;
+                        if current["password"].as_str() == Some(password) {
+                            return Err(refusal_error(StatusCode::CONFLICT, "password_unchanged", None));
+                        }
+                        if password.chars().count() < 12 {
+                            return Err(refusal_error(
+                                StatusCode::UNPROCESSABLE_ENTITY,
+                                "password_rule",
+                                Some("Use at least 12 characters."),
+                            ));
+                        }
+                    }
+                    "change_email" => {
+                        let email = required_str(body, "email")?;
+                        let taken = state.accounts.iter().any(|(other_subject, other)| {
+                            other_subject != subject
+                                && other["email"]
+                                    .as_str()
+                                    .is_some_and(|existing| existing.eq_ignore_ascii_case(email))
+                        });
+                        if taken {
+                            return Err(refusal_error(StatusCode::CONFLICT, "email_unavailable", None));
+                        }
+                    }
+                    _ => return Err(status_error(StatusCode::NOT_FOUND)),
+                }
+                Ok(())
+            }
+
+            fn apply_credential_update(
+                value: &mut Value,
+                action: &str,
+                body: &Value,
+                key: Option<&str>,
+            ) {
+                match action {
+                    "change_email" => {
+                        let previous = value["email"].clone();
+                        value["previous_email"] = previous;
+                        value["email"] = body["email"].clone();
+                    }
+                    "set_password" => value["password"] = body["password"].clone(),
+                    _ => {}
+                }
+                if let Some(key) = key {
+                    if !value["applied_key"].is_object() {
+                        value["applied_key"] = json!({});
+                    }
+                    if let Some(applied) = value["applied_key"].as_object_mut() {
+                        applied.insert(action.to_owned(), json!(key));
+                    }
+                }
+                value["session_id"] = body["session_id"].clone();
+                value["reason"] = body["reason"].clone();
+            }
+
+            fn required_str<'a>(body: &'a Value, field: &str) -> Result<&'a str, ProviderError> {
+                body[field]
+                    .as_str()
+                    .ok_or_else(|| status_error(StatusCode::BAD_REQUEST))
+            }
+
+            fn status_error(status: StatusCode) -> ProviderError {
+                (status, Json(json!({})))
+            }
+
+            fn refusal_error(status: StatusCode, refusal: &str, sentence: Option<&str>) -> ProviderError {
+                let mut body = json!({"refusal": refusal});
+                if let Some(sentence) = sentence {
+                    body["sentence"] = json!(sentence);
+                }
+                (status, Json(body))
             }
         }
     };
