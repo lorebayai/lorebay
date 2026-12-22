@@ -111,6 +111,10 @@
       "expect": []
     },
     {
+      "wait_seconds": 65,
+      "expect": []
+    },
+    {
       "workdir": "{wt-a}",
       "new_session": true,
       "turn": "Create a task titled Recovery check in {space}, record one checkpoint, and mark it done with a short result.",

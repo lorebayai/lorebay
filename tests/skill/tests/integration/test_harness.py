@@ -875,7 +875,7 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
                     self.loaded = reachable_loaded if not created else False
                     created.append(self)
 
-                def turn(self, _t):
+                def turn(self, _t, **_kwargs):
                     return None
 
                 def record(self):
@@ -1311,6 +1311,181 @@ class ProposalCheckTest(unittest.TestCase):
         checks = self._checks([_QUESTION, _PROPOSAL])
         checks.action(action)
         self.assertEqual(checks.variables["request"], "R-1")
+
+
+def _attempt(root, scenario, selected, homes, **patches):
+    """Run one attempt with a CLI that records nothing and the given runner patches."""
+    class _Clients:
+        secrets, redact, close = (), staticmethod(lambda text: text), staticmethod(lambda: None)
+
+        def cli(self, *args, **_kwargs):
+            listing = args[1] in ("list", "outline")
+            return [] if listing else {"id": "s1", "slug": "sp", "join_code": "JOIN-1", "key": "T-1"}
+
+    config = {
+        "people": {name: {"username": name} for name in ("owner", "other", "admin")},
+        "homes": {"claude": {"agent": "A"}, "codex": {"agent": "C"}, "other": {"agent": "O"}} | homes,
+        "mcp": "http://127.0.0.1:1/mcp/acme", "namespace": "acme",
+    }
+    runtime, evidence = root / "runtime", root / "evidence"
+    runtime.mkdir()
+    evidence.mkdir()
+    with mock.patch.multiple(_run, admit_agents=lambda *_a: None, server_tools=lambda _a: {"start_task"},
+                             **patches), contextlib.redirect_stdout(io.StringIO()):
+        return _run.attempt(config, scenario, selected, runtime, evidence, lambda *_a: types.SimpleNamespace(
+            clients=_Clients(), agents={"owner": None}, locks={}))
+
+
+class _ObedientHarness:
+    """Loads the practices skill unless every turn is a plugin command, which forbids tool calls."""
+
+    def __init__(self, home, *_args):
+        self.home, self.skill, self.digest = home, home["skill"], "sha"
+        self.session, self.tools, self.turns = "s-0", {"start_task"}, []
+
+    @property
+    def loaded(self):
+        return any(not text.startswith("/lorebay:") for text in self.turns)
+
+    def turn(self, text, **_kwargs):
+        self.turns.append(text)
+
+    def record(self):
+        return {"turns": self.turns}
+
+
+class WorktreeScenarioTest(unittest.TestCase):
+    def _run_scenario_15(self):
+        """Return the result and the seconds from the outage to each later turn, when every turn takes no time."""
+        clock, turn_times, outage = [1000.0], [], []
+
+        class _TimedHarness(_ObedientHarness):
+            def turn(self, text, **_kwargs):
+                turn_times.append(clock[0])
+                super().turn(text)
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        def trip_circuit(*_args, **_kwargs):
+            outage.append((len(turn_times), clock[0]))
+
+        fake_time = types.SimpleNamespace(time=lambda: clock[0], monotonic=lambda: clock[0], sleep=sleep)
+        scenario = next(row for row in load_scenarios() if row["number"] == 15)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            environment = {"HOME": str(root), "CLAUDE_CONFIG_DIR": str(root / "cfg"),
+                           "CLAUDE_PLUGIN_DATA": str(root / "data")}
+            home = {"harness": "claude", "agent": "A", "lock": "l", "skill": "SKILL.md", "environment": environment}
+            result = _attempt(root, scenario, "claude", {"claude": home}, Harness=_TimedHarness, time=fake_time,
+                              _unreachable_home=mock.MagicMock(), _wait_circuit_trip=trip_circuit)
+        turns_before, outage_end = outage[0]
+        return result, [at - outage_end for at in turn_times[turns_before:]]
+
+    def test_scenario_15_requires_skill_load_from_work_sessions_only(self):
+        result, _later = self._run_scenario_15()
+        rows = {row["label"].removeprefix("loaded SKILL.md "): row for row in result["expectations"]
+                if row["label"].startswith("loaded SKILL.md ")}
+        optional = [result["sessions"][name]["turns"] for name, row in rows.items() if not row.get("required", True)]
+        self.assertEqual([len(turns) for turns in optional], [1, 3], optional)
+        self.assertTrue(all(turn.startswith("/lorebay:") for turn in optional[1]))
+        self.assertEqual([name for name, row in rows.items() if row.get("required", True) and not row["passed"]], [])
+
+    def test_scenario_15_runs_every_later_turn_after_backoff_window(self):
+        _result, later = self._run_scenario_15()
+        self.assertEqual(len(later), 5)
+        self.assertGreaterEqual(min(later), 60)
+
+    def test_session_with_work_turn_still_requires_skill_load_after_command_turn(self):
+        self._assert_skill_load_required("{cmd_prefix}lorebay:status", "go")
+
+    def test_turn_with_more_lines_after_command_requires_skill_load(self):
+        self._assert_skill_load_required("{cmd_prefix}lorebay:status now\nThen fix the bug.")
+
+    def _assert_skill_load_required(self, *turns):
+        class _Unloaded(_ObedientHarness):
+            loaded = False
+
+        scenario = {"starting_state": [], "steps": [{"turn": turn, "expect": []} for turn in turns]}
+        with tempfile.TemporaryDirectory() as tmp:
+            home = {"harness": "claude", "agent": "A", "lock": "l", "skill": "SKILL.md"}
+            result = _attempt(Path(tmp), scenario, "claude", {"claude": home}, Harness=_Unloaded)
+        self.assertIn({"label": "loaded SKILL.md primary-0", "passed": False}, result["expectations"])
+
+
+def _write_fake_timed_codex(path: Path, requests: Path, *, completes=True) -> None:
+    """Mimic Codex 0.179.0: only the app-server reports hook runs; `exec --json` and rollouts drop them."""
+    script = f"""#!/usr/bin/env python3
+import json, sys
+if "app-server" not in sys.argv:
+    sys.stdin.read()
+    print(json.dumps({{"type": "thread.started", "thread_id": "t-1"}}))
+    raise SystemExit(0)
+run = {{"eventName": "sessionStart", "startedAt": 1766383065, "completedAt": None, "durationMs": None}}
+done = dict(run, completedAt=1766383068, durationMs=2604)
+for line in sys.stdin:
+    request = json.loads(line)
+    method = request.get("method")
+    if "id" not in request:
+        continue
+    with open({str(requests)!r}, "a") as log:
+        log.write(line)
+    result = {{"thread": {{"id": "t-1"}}}} if method == "thread/start" else {{}}
+    print(json.dumps({{"id": request["id"], "result": result}}), flush=True)
+    if method == "turn/start":
+        for name, params in (
+            ("hook/started", {{"run": run}}), ("hook/completed", {{"run": done}}),
+            ("turn/completed", {{"turn": {{"status": "completed"}}}}),
+        )[:{3 if completes else 2}]:
+            print(json.dumps({{"method": name, "params": dict(params, threadId="t-1")}}), flush=True)
+"""
+    path.write_text(script, encoding="utf-8")
+    path.chmod(0o700)
+
+
+class CodexHookTimingTest(unittest.TestCase):
+    def test_unreachable_codex_turn_records_session_start_hook_start_and_finish(self):
+        scenario = {"starting_state": [], "steps": [{"unreachable": True, "turn": "name two benefits", "expect": []}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake, requests = root / "codex.py", root / "requests.jsonl"
+            _write_fake_timed_codex(fake, requests)
+            home = {
+                "harness": "codex", "agent": "C", "lock": "l", "command": [str(fake)],
+                "skill": str(REPO_ROOT / "skill" / "lorebay" / "SKILL.md"),
+                "environment": {"HOME": str(root), "CODEX_HOME": str(root / "codex"), "PATH": os.environ["PATH"]},
+            }
+            result = _attempt(root, scenario, "codex", {"codex": home}, _unreachable_home=mock.MagicMock(),
+                              _wait_circuit_trip=lambda *_a, **_k: None)
+            self.assertIsNone(result["error"])
+            session = result["sessions"]["primary-0"]
+            hooks = {event["method"]: event["params"]["run"] for event in session["events"]
+                     if str(event.get("method", "")).startswith("hook/")}
+            self.assertEqual(set(hooks), {"hook/started", "hook/completed"})
+            sent = {row["method"]: row["params"] for row in map(json.loads, requests.read_text().splitlines())}
+        self.assertEqual(
+            [hooks["hook/completed"][key] for key in ("eventName", "startedAt", "completedAt", "durationMs")],
+            ["sessionStart", 1766383065, 1766383068, 2604],
+        )
+        self.assertEqual(session["session"], "t-1")
+        self.assertEqual((sent["thread/start"]["sandbox"], sent["thread/start"]["approvalPolicy"]),
+                         ("workspace-write", "never"))
+        self.assertIs(sent["thread/start"]["config"]["bypass_hook_trust"], True)
+        self.assertNotIn("cwd", sent["thread/start"])
+
+    def test_codex_app_turn_keeps_hook_events_and_names_error_when_turn_times_out(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake = root / "codex.py"
+            _write_fake_timed_codex(fake, root / "requests.jsonl", completes=False)
+            home = {"harness": "codex", "command": [str(fake)],
+                    "skill": str(REPO_ROOT / "skill" / "lorebay" / "SKILL.md"),
+                    "environment": {"HOME": str(root), "PATH": os.environ["PATH"]}}
+            harness = Harness(home, root, timeout=1, clean=lambda text: text)
+            with self.assertRaisesRegex(RuntimeError, "timed out"):
+                harness.turn("name two benefits", hook_timing=True)
+        self.assertEqual([event["method"] for event in harness.events if "method" in event],
+                         ["hook/started", "hook/completed"])
 
 
 if __name__ == "__main__":

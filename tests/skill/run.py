@@ -4,6 +4,7 @@ import fcntl
 import ipaddress
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -24,6 +25,10 @@ from callers import home_leases, prepare_callers
 from checks import Checks, expand, server_tools
 from clients import require
 from leases import HomeInUse
+
+
+# The plugin answers these commands itself and their skills tell the model to make no tool calls.
+PLUGIN_COMMAND = re.compile(r"\{cmd_prefix\}lorebay:(?:choose|clear-choice|status|stop-reminder)(?:[ \t][^\n]*)?$")
 
 
 def write(path, value, clean):
@@ -700,7 +705,7 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
 
     sessions, setup_sessions = {}, {}
     result, checks = {"expectations": [], "sessions": {}, "error": None}, None
-    skip_tools_sessions = set()
+    skip_tools_sessions, work_sessions = set(), set()
     try:
         created = clients.cli("space", "create", "Skill acceptance " + uuid.uuid4().hex[:12])
         space = created["slug"]
@@ -789,6 +794,8 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
                 if step.get("compact"):
                     sessions[role].compact()
                 if "turn" in step:
+                    if not PLUGIN_COMMAND.match(step["turn"]):
+                        work_sessions.add(sessions[role])
                     backdated_at = None
                     if step.get("renewal_due"):
                         backdated_at = _backdate_renewal(config["homes"][home_name], sessions[role].session)
@@ -808,7 +815,7 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
                                 return armed
 
                         with _unreachable_home(home, config["mcp"], stall_when=stall_when) as target_url:
-                            sessions[role].turn(expand(step["turn"], variables))
+                            sessions[role].turn(expand(step["turn"], variables), hook_timing=True)
                             _wait_circuit_trip(
                                 home,
                                 target_url,
@@ -856,7 +863,7 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
                         checks.results.append({"label": "tools " + name, "passed": bool(tools_pass)})
                         print(f'{"PASS" if tools_pass else "FAIL"} tools {name}', flush=True)
                     loaded = bool(session.loaded)
-                    optional = name in skip_tools_sessions
+                    optional = name in skip_tools_sessions or session not in work_sessions
                     row = {"label": "loaded SKILL.md " + name, "passed": loaded}
                     if optional:
                         row["required"] = False
