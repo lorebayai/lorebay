@@ -1,6 +1,6 @@
 use std::time::{Duration, SystemTime};
 
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, FixedOffset, TimeDelta};
 use lorebay_core::{AccountCall, CallerError, WriteOperation};
 use lorebay_http::{
     Claim, IdempotencyError, IdempotencyKey, KeyedWrite, RecordedOutcome, claim_write, find_outcome,
@@ -16,7 +16,7 @@ use uuid::Uuid;
 use super::account::account_scoped_record;
 use super::primary_key;
 use super::profile::{ProfileError, lock_profile_account};
-use super::stored::{DAY_MILLIS, stored_time};
+use super::stored::stored_time;
 use super::write::{PreparedWrite, finish_write, rollback};
 use crate::AuthState;
 use crate::account_store::{AccountChangeError, EmailChange, EmailChangeReason};
@@ -25,7 +25,7 @@ use crate::repository::account::AccountRepository;
 use crate::repository::account_email_change::AccountEmailChangeRepository;
 
 const CLAIM_TTL_MILLIS: i64 = 30_000;
-const PENDING_TTL_MILLIS: i64 = 24 * DAY_MILLIS;
+const PENDING_TTL: TimeDelta = TimeDelta::hours(24);
 const STORE_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -78,17 +78,16 @@ impl From<ProfileError> for EmailChangeError {
 struct ActiveClaim {
     claim_id: Uuid,
     started_at: DateTime<FixedOffset>,
-    started_at_millis: i64,
 }
 
-enum AcquireDecision {
-    Claimed(ActiveClaim),
+enum SettledWrite<T> {
+    Committed(T),
     Replayed(Option<Uuid>),
 }
 
-enum FinishSuccessDecision {
+enum WriteDecision<T> {
     ClaimLost,
-    Commit(PreparedWrite<Option<Uuid>>),
+    Commit(PreparedWrite<T>),
     Replayed(Option<Uuid>),
 }
 
@@ -97,8 +96,8 @@ pub(crate) async fn request_email_change(
     input: EmailChangeInput,
 ) -> Result<Option<Uuid>, EmailChangeError> {
     let claim = match acquire_email_change(state, &input).await? {
-        AcquireDecision::Claimed(claim) => claim,
-        AcquireDecision::Replayed(pending_id) => return Ok(pending_id),
+        SettledWrite::Committed(claim) => claim,
+        SettledWrite::Replayed(pending_id) => return Ok(pending_id),
     };
     let task_state = state.clone();
     // Spawn so a dropped HTTP request does not cancel an in-flight store call or its claim cleanup.
@@ -131,40 +130,24 @@ pub(crate) async fn request_email_change(
 async fn acquire_email_change(
     state: &AuthState,
     input: &EmailChangeInput,
-) -> Result<AcquireDecision, EmailChangeError> {
+) -> Result<SettledWrite<ActiveClaim>, EmailChangeError> {
     let transaction = state.database.begin_write().await?;
     let decision = acquire_in_tx(state, &transaction, input).await;
-    match decision {
-        Ok(AcquireDecision::Replayed(pending_id)) => {
-            rollback(transaction, "email change acquire replay").await;
-            Ok(AcquireDecision::Replayed(pending_id))
-        }
-        Ok(AcquireDecision::Claimed(claim)) => {
-            finish_write(
-                &state.library,
-                transaction,
-                Ok(PreparedWrite::empty(AcquireDecision::Claimed(claim))),
-                "email change acquire",
-            )
-            .await
-        }
-        Err(error) => {
-            finish_write(
-                &state.library,
-                transaction,
-                Err::<PreparedWrite<AcquireDecision>, _>(error),
-                "email change acquire",
-            )
-            .await
-        }
-    }
+    settle_write(
+        state,
+        transaction,
+        input.keyed.as_ref(),
+        "email change acquire",
+        decision,
+    )
+    .await
 }
 
 async fn acquire_in_tx(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     input: &EmailChangeInput,
-) -> Result<AcquireDecision, EmailChangeError> {
+) -> Result<WriteDecision<ActiveClaim>, EmailChangeError> {
     state
         .library
         .allow_account_call(transaction, &input.call)
@@ -173,9 +156,7 @@ async fn acquire_in_tx(
     if let Some(keyed) = &input.keyed
         && let Some(outcome) = find_outcome(transaction, keyed).await?
     {
-        return Ok(AcquireDecision::Replayed(pending_id_from_outcome(
-            &outcome,
-        )?));
+        return Ok(WriteDecision::Replayed(pending_id_from_outcome(&outcome)?));
     }
     let now_millis = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     let now = stored_time(now_millis)?;
@@ -197,11 +178,10 @@ async fn acquire_in_tx(
         Some((claim_id, claim_expires_at)),
     )
     .await?;
-    Ok(AcquireDecision::Claimed(ActiveClaim {
+    Ok(WriteDecision::Commit(PreparedWrite::empty(ActiveClaim {
         claim_id,
         started_at: now,
-        started_at_millis: now_millis,
-    }))
+    })))
 }
 
 async fn finish_success(
@@ -212,33 +192,16 @@ async fn finish_success(
 ) -> Result<Option<Uuid>, EmailChangeError> {
     let transaction = state.database.begin_write().await?;
     let decision = finish_success_in_tx(state, &transaction, input, claim, email_change).await;
-    match decision {
-        Ok(FinishSuccessDecision::Commit(prepared)) => {
-            finish_write(
-                &state.library,
-                transaction,
-                Ok(prepared),
-                "email change finish",
-            )
-            .await
-        }
-        Ok(FinishSuccessDecision::Replayed(pending_id)) => {
-            rollback(transaction, "email change finish replay").await;
-            Ok(pending_id)
-        }
-        Ok(FinishSuccessDecision::ClaimLost) => {
-            rollback(transaction, "email change finish claim lost").await;
-            replay_or_in_progress(state, input.keyed.as_ref()).await
-        }
-        Err(error) => {
-            finish_write(
-                &state.library,
-                transaction,
-                Err::<PreparedWrite<Option<Uuid>>, _>(error),
-                "email change finish",
-            )
-            .await
-        }
+    match settle_write(
+        state,
+        transaction,
+        input.keyed.as_ref(),
+        "email change finish",
+        decision,
+    )
+    .await?
+    {
+        SettledWrite::Committed(pending_id) | SettledWrite::Replayed(pending_id) => Ok(pending_id),
     }
 }
 
@@ -248,22 +211,20 @@ async fn finish_success_in_tx(
     input: &EmailChangeInput,
     claim: ActiveClaim,
     email_change: EmailChange,
-) -> Result<FinishSuccessDecision, EmailChangeError> {
+) -> Result<WriteDecision<Option<Uuid>>, EmailChangeError> {
     // Claim the idempotency key before locking the account to preserve lock order.
     let run = match &input.keyed {
         Some(keyed) => match claim_write(transaction, keyed).await? {
             Claim::Fresh(run) => Some(run),
             Claim::Recorded(outcome) => {
-                return Ok(FinishSuccessDecision::Replayed(pending_id_from_outcome(
-                    &outcome,
-                )?));
+                return Ok(WriteDecision::Replayed(pending_id_from_outcome(&outcome)?));
             }
         },
         None => None,
     };
     let account = lock_profile_account(state, transaction, input.account_id, None).await?;
     if !has_live_claim(&account, claim.claim_id, state.clock.now())? {
-        return Ok(FinishSuccessDecision::ClaimLost);
+        return Ok(WriteDecision::ClaimLost);
     }
     let started_before_verified = account
         .email_verified_at
@@ -291,7 +252,7 @@ async fn finish_success_in_tx(
         "account",
         input.account_id,
     );
-    Ok(FinishSuccessDecision::Commit(PreparedWrite::records(
+    Ok(WriteDecision::Commit(PreparedWrite::records(
         pending_id,
         vec![record],
     )))
@@ -304,39 +265,55 @@ async fn finish_failure(
     store_error: AccountChangeError,
 ) -> Result<Option<Uuid>, EmailChangeError> {
     let transaction = state.database.begin_write().await?;
-    let cleared = async {
+    let decision = async {
         let account = lock_profile_account(state, &transaction, input.account_id, None).await?;
         if !has_live_claim(&account, claim.claim_id, state.clock.now())? {
-            return Ok::<_, EmailChangeError>(false);
+            return Ok(WriteDecision::ClaimLost);
         }
         set_claim(&transaction, input.account_id, None).await?;
-        Ok(true)
+        Ok(WriteDecision::Commit(PreparedWrite::empty(())))
     }
     .await;
-    match cleared {
-        Ok(true) => {
-            finish_write::<_, EmailChangeError>(
-                &state.library,
-                transaction,
-                Ok(PreparedWrite::empty(())),
-                "email change clear claim",
-            )
-            .await?;
-            Err(EmailChangeError::Store(store_error))
+    match settle_write(
+        state,
+        transaction,
+        input.keyed.as_ref(),
+        "email change clear claim",
+        decision,
+    )
+    .await?
+    {
+        SettledWrite::Committed(()) => Err(EmailChangeError::Store(store_error)),
+        SettledWrite::Replayed(pending_id) => Ok(pending_id),
+    }
+}
+
+async fn settle_write<T>(
+    state: &AuthState,
+    transaction: DatabaseTransaction,
+    keyed: Option<&KeyedWrite>,
+    operation: &str,
+    decision: Result<WriteDecision<T>, EmailChangeError>,
+) -> Result<SettledWrite<T>, EmailChangeError> {
+    match decision {
+        Ok(WriteDecision::Commit(prepared)) => {
+            finish_write(&state.library, transaction, Ok(prepared), operation)
+                .await
+                .map(SettledWrite::Committed)
         }
-        Ok(false) => {
-            rollback(transaction, "email change failure claim lost").await;
-            replay_or_in_progress(state, input.keyed.as_ref()).await
+        Ok(WriteDecision::Replayed(pending_id)) => {
+            rollback(transaction, operation).await;
+            Ok(SettledWrite::Replayed(pending_id))
+        }
+        Ok(WriteDecision::ClaimLost) => {
+            rollback(transaction, operation).await;
+            replay_or_in_progress(state, keyed)
+                .await
+                .map(SettledWrite::Replayed)
         }
         Err(error) => {
-            finish_write(
-                &state.library,
-                transaction,
-                Err::<PreparedWrite<()>, _>(error),
-                "email change clear claim",
-            )
-            .await?;
-            Err(EmailChangeError::Store(store_error))
+            rollback(transaction, operation).await;
+            Err(error)
         }
     }
 }
@@ -348,7 +325,7 @@ async fn store_pending_change(
     addresses: &[String],
 ) -> Result<Uuid, EmailChangeError> {
     let pending_id = primary_key();
-    let expires_at = stored_time(claim.started_at_millis + PENDING_TTL_MILLIS)?;
+    let expires_at = claim.started_at + PENDING_TTL;
     let addresses = serde_json::to_value(addresses).map_err(anyhow::Error::from)?;
     AccountEmailChangeRepository::builder()
         .connection(transaction)

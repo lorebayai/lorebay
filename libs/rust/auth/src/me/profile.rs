@@ -26,7 +26,6 @@ use crate::domain::profile::{
     ProfileChange, ProfileError, ProfileSnapshot, change_profile_keyed, read_profile,
     validate_name, validate_time_zone,
 };
-use crate::entity::account_email_change;
 use crate::oauth::no_store_headers;
 use crate::problem::{
     AuthProblem, PROFILE_USERNAME_FIXED, field_problem, idempotency_problem, internal_problem,
@@ -85,21 +84,18 @@ pub(crate) async fn read(
     let profile = read_profile(&state, caller.account_id)
         .await
         .map_err(|error| profile_problem(error, &state, ""))?;
-    let record = AccountRecord::from_parts(profile, None)
-        .map_err(|error| profile_problem(error, &state, ""))?;
-    Ok(Json(record))
+    Ok(Json(AccountRecord::from_parts(profile)))
 }
 
 impl AccountRecord {
-    pub(crate) fn from_parts(
-        profile: ProfileSnapshot,
-        links_sent_for: Option<Uuid>,
-    ) -> Result<Self, ProfileError> {
-        let email_change = profile
-            .email_change
-            .map(|row| EmailChangeRecord::from_model(row, links_sent_for))
-            .transpose()?;
-        Ok(Self::builder()
+    pub(crate) fn from_parts(profile: ProfileSnapshot) -> Self {
+        let email_change = profile.email_change.map(|row| {
+            EmailChangeRecord::builder()
+                .new_address(row.new_address)
+                .confirmed(Vec::new())
+                .build()
+        });
+        Self::builder()
             .id(profile.account.id.to_string())
             .name(profile.account.name)
             .username(profile.username)
@@ -109,24 +105,7 @@ impl AccountRecord {
             .time_zone(profile.account.time_zone)
             .photo(None)
             .updated_at(ApiTime(profile.account.updated_at.to_utc()))
-            .build())
-    }
-}
-
-impl EmailChangeRecord {
-    fn from_model(
-        row: account_email_change::Model,
-        links_sent_for: Option<Uuid>,
-    ) -> Result<Self, ProfileError> {
-        let links_sent = (links_sent_for == Some(row.id))
-            .then(|| serde_json::from_value::<Vec<String>>(row.addresses))
-            .transpose()
-            .map_err(anyhow::Error::from)?;
-        Ok(Self::builder()
-            .new_address(row.new_address)
-            .confirmed(Vec::new())
-            .links_sent(links_sent)
-            .build())
+            .build()
     }
 }
 
@@ -140,6 +119,7 @@ pub(crate) struct ChangeProfileRequest {
     username: Option<String>,
     #[schema(nullable = false)]
     time_zone: Option<String>,
+    #[expect(dead_code, reason = "utoipa request body schema for email changes")]
     #[schema(nullable = false)]
     email: Option<String>,
 }
@@ -198,9 +178,11 @@ pub(crate) async fn change(
     let profile = read_profile(&state, caller.account_id)
         .await
         .map_err(|error| profile_problem(error, &state, &username))?;
-    let record = AccountRecord::from_parts(profile, None)
-        .map_err(|error| profile_problem(error, &state, &username))?;
-    Ok((no_store_headers(), Json(WriteResult::done(record))).into_response())
+    Ok((
+        no_store_headers(),
+        Json(WriteResult::done(AccountRecord::from_parts(profile))),
+    )
+        .into_response())
 }
 
 async fn change_email(
@@ -210,42 +192,19 @@ async fn change_email(
     headers: &HeaderMap,
     body: &Map<String, Value>,
 ) -> Result<AccountRecord, AuthProblem> {
-    let Some(mode) = state
-        .identity
-        .account_store
-        .flow_mode(AccountFlow::EmailChange)
-        .filter(|_| {
-            state
-                .identity
-                .account_store
-                .capabilities()
-                .features
-                .contains(&AccountFeature::EmailChange)
-        })
-    else {
+    let store = &state.identity.account_store;
+    let Some(mode) = store.flow_mode(AccountFlow::EmailChange).filter(|_| {
+        store
+            .capabilities()
+            .features
+            .contains(&AccountFeature::EmailChange)
+    }) else {
         return Err(feature_unsupported("email_change").into());
     };
     if mode == FlowMode::Hosted && caller.cli_tenant_id.is_some() {
         return Err(AuthProblem::browser_only(state));
     }
-    if body.len() > 1 {
-        return Err(
-            field_problem("email", "invalid", "Change the email in a call of its own.").into(),
-        );
-    }
-    if !body.get("email").is_some_and(Value::is_string) {
-        return Err(field_problem("email", "invalid", "Send a string.").into());
-    }
-    let request: ChangeProfileRequest = serde_json::from_value(Value::Object(body.clone()))
-        .map_err(|error| internal_problem(&error, "profile input"))?;
-    let raw = request.email.as_deref().unwrap_or_default();
-    let address = normalized_address(raw).ok_or_else(|| {
-        field_problem(
-            "email",
-            "invalid",
-            "Enter an email address such as maya@example.com.",
-        )
-    })?;
+    let address = parse_email_address(body)?;
     let payload = json!({"email": address});
     let keyed = key
         .map(|key| keyed_write(state, caller.account_id, &payload, key))
@@ -264,8 +223,37 @@ async fn change_email(
     let profile = read_profile(state, caller.account_id)
         .await
         .map_err(|error| profile_problem(error, state, ""))?;
-    AccountRecord::from_parts(profile, pending_id)
-        .map_err(|error| profile_problem(error, state, ""))
+    let links_sent = profile
+        .email_change
+        .as_ref()
+        .filter(|row| Some(row.id) == pending_id)
+        .map(|row| serde_json::from_value::<Vec<String>>(row.addresses.clone()))
+        .transpose()
+        .map_err(|error| internal_problem(&error, "profile email links"))?;
+    let mut record = AccountRecord::from_parts(profile);
+    if let Some(email_change) = &mut record.email_change {
+        email_change.links_sent = links_sent;
+    }
+    Ok(record)
+}
+
+fn parse_email_address(body: &Map<String, Value>) -> Result<String, AuthProblem> {
+    if body.len() > 1 {
+        return Err(
+            field_problem("email", "invalid", "Change the email in a call of its own.").into(),
+        );
+    }
+    let Some(raw) = body.get("email").and_then(Value::as_str) else {
+        return Err(field_problem("email", "invalid", "Send a string.").into());
+    };
+    normalized_address(raw).ok_or_else(|| {
+        field_problem(
+            "email",
+            "invalid",
+            "Enter an email address such as maya@example.com.",
+        )
+        .into()
+    })
 }
 
 fn keyed_write(

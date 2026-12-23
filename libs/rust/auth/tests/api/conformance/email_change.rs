@@ -144,6 +144,7 @@ async fn change_profile_hands_email_to_store_when_store_offers_email_change() ->
             StatusCode::OK,
         )
         .await?;
+        assert_eq!(first["outcome"], "done");
         assert_eq!(first["email"], "alice@example.com");
         assert_eq!(
             first["email_change"],
@@ -455,6 +456,109 @@ async fn change_profile_returns_in_progress_when_another_change_is_running() -> 
         let ok = response_json(first_resp?, StatusCode::OK).await?;
         assert_eq!(ok["email_change"]["new_address"], "one@example.com");
         assert!(ok["email_change"]["links_sent"].is_array());
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn change_profile_expires_pending_email_change_after_24_hours() -> Result<()> {
+    with_database(async |db| {
+        let driver = hosted_driver(db).await?;
+        let (bearer, _, _) = sign_in_hosted(&driver, "alice").await?;
+        let key = IdempotencyKey::mint();
+        let first = response_json(
+            patch_email(
+                &driver,
+                bearer.expose(),
+                json!({"email": "first@example.com"}),
+                key,
+            )
+            .await?,
+            StatusCode::OK,
+        )
+        .await?;
+        assert!(first["email_change"]["links_sent"].is_array());
+        driver.set_time(driver.state().clock.now() + Duration::from_secs(24 * 3600 + 1));
+        let (bearer, _, _) = sign_in_hosted(&driver, "alice").await?;
+        assert_eq!(
+            get_profile(&driver, bearer.expose()).await?["email_change"],
+            Value::Null
+        );
+        let replay = response_json(
+            patch_email(
+                &driver,
+                bearer.expose(),
+                json!({"email": "first@example.com"}),
+                key,
+            )
+            .await?,
+            StatusCode::OK,
+        )
+        .await?;
+        assert_eq!(replay["email_change"], Value::Null);
+        assert_eq!(driver.recording_store().email_changes().len(), 1);
+        let unkeyed = response_json(
+            auth_request_with_headers(
+                driver.state(),
+                (Method::PATCH, "/me/profile"),
+                json!({"email": "second@example.com"}),
+                Some(bearer.expose()),
+                &[],
+            )
+            .await?,
+            StatusCode::OK,
+        )
+        .await?;
+        assert_eq!(unkeyed["outcome"], "done");
+        assert_eq!(unkeyed["email_change"]["new_address"], "second@example.com");
+        assert!(unkeyed["email_change"]["links_sent"].is_array());
+        assert_eq!(driver.recording_store().email_changes().len(), 2);
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn change_profile_returns_in_progress_when_call_loses_its_claim() -> Result<()> {
+    with_database(async |db| {
+        let driver = hosted_driver(db).await?;
+        let (bearer, _, _) = sign_in_hosted(&driver, "alice").await?;
+        let (entered, resume) = driver.recording_store().hold_next_email_change();
+        let first = patch_email(
+            &driver,
+            bearer.expose(),
+            json!({"email": "one@example.com"}),
+            IdempotencyKey::mint(),
+        );
+        let second = async {
+            entered.await?;
+            driver.set_time(driver.state().clock.now() + Duration::from_secs(31));
+            let resp = response_json(
+                patch_email(
+                    &driver,
+                    bearer.expose(),
+                    json!({"email": "two@example.com"}),
+                    IdempotencyKey::mint(),
+                )
+                .await?,
+                StatusCode::OK,
+            )
+            .await?;
+            assert_eq!(resp["email_change"]["new_address"], "two@example.com");
+            let _ = resume.send(());
+            Ok::<_, anyhow::Error>(())
+        };
+        let (first_resp, second_res) = tokio::join!(first, second);
+        second_res?;
+        let first_resp = first_resp?;
+        assert_eq!(first_resp.headers()["retry-after"], "1");
+        let refused = response_json(first_resp, StatusCode::SERVICE_UNAVAILABLE).await?;
+        assert_eq!(refused["code"], "idempotency.in_progress");
+        assert_eq!(
+            get_profile(&driver, bearer.expose()).await?["email_change"],
+            json!({"new_address": "two@example.com", "confirmed": []})
+        );
         driver.finish().await
     })
     .await
