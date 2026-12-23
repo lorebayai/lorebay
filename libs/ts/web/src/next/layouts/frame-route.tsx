@@ -32,7 +32,9 @@ import {
   withinBasePath,
   withPageQuery,
 } from "../../routes/web-address";
+import { routeIsVisible } from "../../shell/route-navigation";
 import { AgentPanel, agentPanelRecord } from "./agent-panel";
+import { useRecordSearch } from "./record-search";
 import { DropMovedNotice } from "./space-moved";
 import type { AppFrameProps } from "../../shell/app-frame";
 import { PageRoutesContext } from "../../shell/page-routes";
@@ -145,6 +147,9 @@ type CountsScope = {
   full: boolean;
 };
 
+// No goal page is on the web, so search leads to none.
+const unbuiltRoutes: ReadonlySet<string> = new Set(["goal", "goals"]);
+
 function canOpen(
   audience: Audience,
   permissions: ReadonlySet<string>,
@@ -207,7 +212,12 @@ export default function FrameRoute({
 }: {
   frame: FrameData;
   reader: string;
-  namespace: { id: string; slug: string; permissions: ReadonlySet<string> };
+  namespace: {
+    id: string;
+    slug: string;
+    kind: string;
+    permissions: ReadonlySet<string>;
+  };
   namespaceBanner?: ReactNode;
   personalBanner?: ReactNode;
   webBase: string;
@@ -746,6 +756,34 @@ export default function FrameRoute({
     frame.hostPages.length && isReleased("search_by_name", frame.released)
       ? pageSearchTargets(base, pages, navigation, params)
       : undefined;
+  const personalOff =
+    namespace.kind === "personal" &&
+    !isReleased("personal_spaces", frame.released);
+  const recordSearch = useRecordSearch(
+    base,
+    {
+      namespace: { id: namespaceId, slug: namespace.slug },
+      space:
+        spaceId && activeSpace ? { id: spaceId, slug: activeSpace } : undefined,
+    },
+    (route) => {
+      const found = pageRoute(route, pages);
+      return (
+        !!found &&
+        !unbuiltRoutes.has(route) &&
+        !(personalOff && route === "namespace") &&
+        routeIsVisible(navigation, route) &&
+        (typeof found.audience !== "object" ||
+          namespace.permissions.has(found.audience.permission))
+      );
+    },
+    onLiveRefused,
+  );
+  // A role held to some pages keeps to those pages' search.
+  const searchesRecords =
+    frame.restrictedTo == null &&
+    (isReleased("search_by_key", frame.released) ||
+      isReleased("search_by_name", frame.released));
   const area = pageArea(
     match?.id,
     match?.params.namespace !== undefined,
@@ -795,16 +833,29 @@ export default function FrameRoute({
     pageNav,
     spacePageHrefs,
     pageRoutes: pages,
+    pageKey: `${namespaceId}:${path}`,
     filteredPageSearch: targets !== undefined && targets.length > 0,
     searchGroups: targets
       ? [{ id: "pages", label: "Pages", items: targets }]
-      : undefined,
-    onSearchSelect: targets
-      ? (item) => {
-          const target = targets.find((target) => target.id === item.id);
-          if (target) void follow(target.href);
-        }
-      : undefined,
+      : searchesRecords
+        ? []
+        : undefined,
+    onSearchSelect:
+      targets || searchesRecords
+        ? (item) => {
+            const href =
+              recordSearch.hrefs.get(item.id) ??
+              targets?.find((target) => target.id === item.id)?.href;
+            if (href) void follow(href);
+          }
+        : undefined,
+    ...(searchesRecords && {
+      onSearchQuery: recordSearch.onQueryChange,
+      searchFound: recordSearch.found,
+      searchPending: recordSearch.pending,
+      searchFailed: recordSearch.failed,
+      onSearchRetry: recordSearch.retry,
+    }),
     counts,
     spaces: frame.spaces.map((space) => ({
       ...space,

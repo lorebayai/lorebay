@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import {
+  ArrowRight,
   BookOpen,
   Inbox,
   Link,
@@ -171,6 +172,112 @@ export const DisabledCommand: Story = {
       },
     ],
   },
+};
+const found: CommandPaletteGroup[] = [
+  {
+    id: "found-tasks",
+    label: "Tasks",
+    items: [
+      {
+        id: "record:task:1",
+        key: "T-41",
+        icon: ListTodo,
+        title: "Refunds batch 3",
+        description: "Customer research",
+        current: true,
+      },
+      {
+        id: "record:task:2",
+        key: "T-41",
+        icon: ListTodo,
+        title: "Renewal notices for annual customers",
+        description: "Ops & support",
+        archived: true,
+      },
+      {
+        id: "more:tasks",
+        icon: ArrowRight,
+        title: "More Tasks",
+        more: true,
+      },
+    ],
+  },
+];
+
+const searched = {
+  mode: "named",
+  placeholder: "Search by name or key",
+  groups: [],
+  recent: [],
+} as const;
+
+export const Found: Story = {
+  args: { ...searched, initialQuery: "re", found },
+};
+export const Pending: Story = {
+  args: { ...searched, initialQuery: "refunds", found: [], pending: true },
+};
+export const SearchFailed: Story = {
+  args: {
+    ...searched,
+    initialQuery: "refunds",
+    found: [],
+    emptyMessage: "Couldn't search. Try again.",
+    onRetry: () => {},
+  },
+};
+export const SearchFailedBesidePages: Story = {
+  args: {
+    ...searched,
+    initialQuery: "re",
+    found: [],
+    groups: [
+      {
+        id: "pages",
+        label: "Pages",
+        items: [{ id: "reports", title: "Reports" }],
+      },
+    ],
+    emptyMessage: "Couldn't search. Try again.",
+    onRetry: () => {},
+  },
+};
+export const LongAndRightToLeftNames: Story = {
+  args: {
+    ...searched,
+    initialQuery: "20",
+    found: [
+      {
+        id: "found-knowledge",
+        label: "Knowledge",
+        items: [
+          {
+            id: "record:knowledge:1",
+            icon: BookOpen,
+            title:
+              "Refunds, chargebacks and goodwill credits for annual plans bought through a reseller before 2026",
+            description: "Customer research and partner escalations",
+          },
+          {
+            id: "record:knowledge:2",
+            icon: BookOpen,
+            title: "מדיניות החזרים ללקוחות 2026",
+            description: "תמיכה בלקוחות",
+          },
+          {
+            id: "record:knowledge:3",
+            icon: BookOpen,
+            title: "دليل استرداد المبالغ 2026",
+            description: "Ops & support",
+          },
+        ],
+      },
+    ],
+  },
+};
+export const FoundOnPhone: Story = {
+  args: { ...Found.args, presentation: "phone" },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
 export const OpenOnPhone: Story = {
   args: { presentation: "phone" },

@@ -2,14 +2,17 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::process::{Output, Stdio};
 
-use reqwest::Method;
+use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::timeout;
 
+use crate::network::{HOLD_SIGN_IN_END, Proxy, REFUSE_SIGN_IN_END};
+use std::sync::atomic::Ordering;
+
 use crate::helpers::{
-    CREDENTIALS_FILE, DeviceSigningIn, Server, WAIT, assert_private_credentials, assert_success,
-    body, expected_device_name, list_items,
+    CREDENTIALS_FILE, DeviceSigningIn, Server, WAIT, api, assert_private_credentials,
+    assert_success, body, expected_device_name, list_items,
 };
 
 #[tokio::test]
@@ -245,4 +248,137 @@ async fn login_completes_while_browser_launcher_waits() {
     server.decide_device(&login, "confirm").await;
     assert_success(&login.finish().await);
     assert_success(&server.run(&["agent", "list"]).await);
+}
+
+#[tokio::test]
+async fn login_ends_only_replaced_sign_in() {
+    let server = Server::start().await;
+    server.login().await;
+    let other_device = server.credentials();
+    forget_sign_ins(&server);
+    server.login().await;
+    let first = server.credentials();
+
+    server.login().await;
+
+    assert_eq!(whoami(&first).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(whoami(&other_device).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn login_ends_replaced_sign_in_when_org_address_changed() {
+    let server = Server::start().await;
+    server.login().await;
+    let mut renamed = server.credentials();
+    renamed["namespace"] = json!("old-address");
+    server.save_credentials(&renamed);
+
+    server.login().await;
+
+    assert_eq!(whoami(&renamed).await, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn login_keeps_sign_in_of_another_org_under_same_address() {
+    let server = Server::start().await;
+    server.login().await;
+    let mut other_org = server.credentials();
+    other_org["namespace_id"] = json!("0190a1b2-0000-7000-8000-000000000000");
+    server.save_credentials(&other_org);
+
+    server.login().await;
+
+    assert_eq!(whoami(&other_org).await, StatusCode::OK);
+    assert_success(&server.run(&["agent", "list"]).await);
+}
+
+#[tokio::test]
+async fn login_succeeds_when_replaced_sign_in_cannot_be_ended() {
+    let server = Server::start().await;
+    server.login().await;
+    let mut unreachable = server.credentials();
+    unreachable["expires_at"] = json!(0);
+    unreachable["token_endpoint"] = json!("https://elsewhere.invalid/token");
+    server.save_credentials(&unreachable);
+
+    let output = server.login().await;
+
+    assert!(String::from_utf8_lossy(&output.stderr).contains(
+        "The earlier sign-in on this device couldn't be ended. Sign it out in Settings, under Tokens."
+    ));
+    assert_ne!(server.credentials()["id"], unreachable["id"]);
+}
+
+#[tokio::test]
+async fn login_warns_when_server_refuses_to_end_refreshed_sign_in() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    proxy.fault.store(REFUSE_SIGN_IN_END, Ordering::SeqCst);
+
+    let login = proxy.device_login().await;
+    proxy.server.decide_device(&login, "confirm").await;
+    let output = login.finish().await;
+
+    assert_success(&output);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("couldn't be ended"));
+}
+
+#[tokio::test]
+async fn login_prints_result_before_replaced_sign_in_is_ended() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    proxy.fault.store(HOLD_SIGN_IN_END, Ordering::SeqCst);
+    let child = proxy
+        .server
+        .cli(&["login", "--device", "--no-browser", "--json"])
+        .env("LOREBAY_END_SIGN_IN_TIMEOUT_SECONDS", "60")
+        .spawn()
+        .unwrap();
+    let mut login = DeviceSigningIn::start(child).await;
+    proxy.server.decide_device(&login, "confirm").await;
+
+    let result = login.result_line().await;
+
+    assert!(result.contains("Signed in to "), "{result}");
+    proxy.release_pin_lookup.notify_one();
+    assert_success(&login.finish().await);
+}
+
+#[tokio::test]
+async fn login_ends_new_sign_in_when_it_cannot_be_saved() {
+    let server = Server::start().await;
+    server.login().await;
+    let previous = server.credentials();
+    let folder = server.home().join(CREDENTIALS_FILE);
+    let folder = folder.parent().unwrap_or(&folder);
+    let child = server
+        .cli(&["login", "--server", &server.url, "--device", "--no-browser"])
+        .spawn()
+        .unwrap();
+    let login = DeviceSigningIn::start(child).await;
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o500)).unwrap();
+    server.decide_device(&login, "confirm").await;
+
+    let output = login.finish().await;
+
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(!output.status.success());
+    let failure = String::from_utf8_lossy(&output.stderr);
+    assert!(failure.contains("was ended again"), "{failure}");
+    assert_eq!(server.credentials()["id"], previous["id"]);
+}
+
+fn forget_sign_ins(server: &Server) {
+    let _ = fs::remove_file(server.home().join(CREDENTIALS_FILE));
+}
+
+async fn whoami(sign_in: &Value) -> StatusCode {
+    let base = sign_in["bases"]["api"].as_str().unwrap_or_default();
+    let url = format!("{base}{}", api("/namespaces/team"));
+    let token = sign_in["access_token"].as_str().unwrap_or_default();
+    let request = reqwest::Client::new().get(url).bearer_auth(token);
+    let response = request.send().await;
+    response.map_or(StatusCode::SERVICE_UNAVAILABLE, |response| {
+        response.status()
+    })
 }

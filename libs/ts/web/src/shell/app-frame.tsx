@@ -154,6 +154,14 @@ export type FramePersonalLinks = {
   inbox: string;
 };
 
+const searchWords = {
+  byName: "Search by name or key",
+  byKey: "Search by key",
+  keyHint: "Type the whole key, like T-41",
+  noMatches: (namespace: string) => `No matches in ${namespace}`,
+  failed: "Couldn't search. Try again.",
+};
+
 export interface AppFrameProps {
   released: ReadonlySet<string>;
   restrictedTo?: readonly string[] | null;
@@ -165,6 +173,8 @@ export interface AppFrameProps {
   pageRoutes?: PageRoutes;
   spacePageHrefs?: Readonly<Record<string, string | undefined>>;
   filteredPageSearch?: boolean;
+  /** Changes with the page shown; an open search closes then. */
+  pageKey?: string;
   /** The end of the namespace menu, where a host puts its switcher. */
   namespaceMenuEnd?: ReactNode;
   rail?: readonly Area[];
@@ -220,6 +230,12 @@ export interface AppFrameProps {
   back?: { label: string; href: string };
   searchGroups?: readonly CommandPaletteGroup[];
   searchRecent?: CommandPaletteProps["recent"];
+  onSearchQuery?: CommandPaletteProps["onQueryChange"];
+  searchFound?: CommandPaletteProps["found"];
+  searchPending?: boolean;
+  /** The records could not be searched. */
+  searchFailed?: boolean;
+  onSearchRetry?: () => void;
   sectionSearch?: CommandPaletteProps["sectionSearch"];
   onSearchSelect?: (item: CommandPaletteItem) => void;
   /** Absent when the viewer may not create a space. */
@@ -413,6 +429,7 @@ export function AppFrame({
   onInboxKey,
   initialPanel,
   initialSearch,
+  pageKey,
   singleKeyShortcuts,
   singleKeyShortcutsRefused,
   onSingleKeyShortcutsChange,
@@ -428,6 +445,11 @@ export function AppFrame({
   back,
   searchGroups,
   searchRecent,
+  onSearchQuery,
+  searchFound,
+  searchPending,
+  searchFailed,
+  onSearchRetry,
   sectionSearch,
   onSearchSelect,
   onCreateSpace,
@@ -468,6 +490,11 @@ export function AppFrame({
     ) : undefined);
   const [searchOpen, setSearchOpen] = useState(initialPanel === "search");
   const [helpOpen, setHelpOpen] = useState(initialPanel === "shortcuts");
+  const [searchedPage, setSearchedPage] = useState(pageKey);
+  if (searchedPage !== pageKey) {
+    setSearchedPage(pageKey);
+    setSearchOpen(false);
+  }
   const [meOpen, setMeOpen] = useState(false);
   const meOrigin = useRef<HTMLElement | null>(null);
   const skipMeFocus = useRef(false);
@@ -1407,10 +1434,19 @@ export function AppFrame({
                   mode={namedSearch ? "named" : "key"}
                   presentation={compact ? "phone" : "desktop"}
                   placeholder={
-                    namedSearch ? "Search by name or key" : "Search by key"
+                    namedSearch ? searchWords.byName : searchWords.byKey
                   }
-                  emptyMessage={`No matches in ${namespace.name}`}
+                  keyHint={searchWords.keyHint}
+                  emptyMessage={
+                    searchFailed
+                      ? searchWords.failed
+                      : searchWords.noMatches(namespace.name)
+                  }
+                  onQueryChange={onSearchQuery}
+                  found={searchFound}
+                  pending={searchPending}
                   recent={searchRecent}
+                  onRetry={searchFailed ? onSearchRetry : undefined}
                   sectionSearch={
                     fallbackSearch && {
                       label: fallbackSearch.label,
