@@ -4,11 +4,9 @@ use lorebay_core::{
     Caller, Goal, GoalChanges, GoalCheck, GoalCheckChange, GoalCheckKind, GoalDirection, GoalError,
     GoalHealthValue, GoalQuery, GoalVerdict, LibraryState, NewFinding, NewGoalCheck,
     NewGoalReading, RecordedFinding, RemovalConfirmation, SpaceRole, add_finding, add_space_member,
-    change_goal, change_space_member_role, list_goals, read_space, remove_agent,
+    change_goal, change_space_member_role, list_goals, read_finding, read_space, remove_agent,
     remove_space_member, reopen_goal, set_goal,
 };
-use sea_orm::ConnectionTrait;
-use sea_orm::sea_query::{Alias, Query};
 
 use super::health::tick;
 use super::pursuit::{arrivals, assert_refused, at, clocked, drop_key, pursue, read, release};
@@ -309,10 +307,38 @@ async fn add_finding_sets_a_judgment_check_only_by_its_decider() {
             assert_eq!(recorded.say, say);
             assert_eq!(recorded.check.state, "not_checked");
         }
-        assert_eq!(check(f, &t, 1).await.findings.len(), 2);
+        let again = record(&t, &t.sam, "C-1", fail()).await;
+        assert_eq!(again.finding.words, "sam says it isn't ready");
+        assert_eq!(check(f, &t, 1).await.findings.len(), 3);
         let decided = record(&t, &t.ana, "C-1", pass()).await;
         assert_eq!(decided.check.state, "passed");
         assert_eq!(decided.say, "C-1 · ana decided it's ready · Dec 1");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn read_finding_names_recorded_decider_when_check_has_another() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![judgment(&t.ana)]).await;
+        let recorded = record(&t, &t.sam, "C-1", fail()).await;
+        let changes = GoalChanges {
+            version: 1,
+            checks: vec![GoalCheckChange {
+                check: Some("C-1".into()),
+                decider: Some(t.dana.person_id().into()),
+                ..GoalCheckChange::default()
+            }],
+            ..GoalChanges::default()
+        };
+        t.state
+            .run_write(async |write| change_goal(write, &f.person, SPACE, "G-1", changes).await)
+            .await
+            .unwrap();
+        let goal = goal(f, &t).await.id.to_string();
+        let repeated = read_finding(&t.state, &t.sam, &goal, recorded.finding.id).await;
+        assert_eq!(repeated.unwrap().say, recorded.say);
     })
     .await;
 }
@@ -392,24 +418,6 @@ async fn add_finding_refuses_callers_and_goals_it_cannot_take() {
             (&other, "goal.not_joined", not_joined),
         ] {
             assert_refused(try_record(&t, caller, "C-1", pass()).await, code, detail);
-        }
-        // No operation declines a goal, so the row is written directly.
-        for (state, detail) in [
-            (
-                "declined",
-                "G-1 was declined, so its checks take no findings.",
-            ),
-            ("active", ""),
-        ] {
-            let update = Query::update()
-                .table(Alias::new("space_goal"))
-                .value(Alias::new("state"), state)
-                .to_owned();
-            f.database.execute(&update).await.unwrap();
-            if !detail.is_empty() {
-                let refused = try_record(&t, &t.dana, "C-1", pass()).await;
-                assert_refused(refused, "goal.state_invalid", detail);
-            }
         }
         drop_key(&t.state, &f.person, "G-1").await;
         assert_refused(
@@ -572,6 +580,20 @@ async fn add_finding_folds_failures_in_a_row_from_one_source() {
 }
 
 #[tokio::test]
+async fn add_finding_says_persons_own_reading_when_failures_fold() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![target_check(None)]).await;
+        record(&t, &t.dana, "C-1", reading(140.0)).await;
+        let second = record(&t, &t.dana, "C-1", reading(135.0)).await;
+        assert_eq!(second.finding.words, "Failed 2× since Tue");
+        let own = "C-1 · 135 ms · at most 120 ms · dana checked this · Dec 1";
+        assert_eq!(second.say, own);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn add_finding_tells_the_pursuing_agent_when_a_check_flips() {
     databases(async |f| {
         let t = team(f).await;
@@ -588,6 +610,9 @@ async fn add_finding_tells_the_pursuing_agent_when_a_check_flips() {
         record(&t, &t.dana, "C-1", fail()).await;
         // Unacknowledged notices stay listed, so the same single line means nothing was added.
         assert_eq!(arrivals(f, &t.quill).await, told);
+        record(&t, &t.dana, "C-1", pass()).await;
+        let passed = "C-1 of G-1 passed · dana checked this · Dec 1";
+        assert_eq!(arrivals(f, &t.quill).await[1].1, passed);
     })
     .await;
 }

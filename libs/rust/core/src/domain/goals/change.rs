@@ -202,10 +202,7 @@ pub(super) async fn require_state(
     let pursue = write.current_operation() == Some(WriteOperation::PursueGoal);
     let finding = write.current_operation() == Some(WriteOperation::AddFinding);
     let detail = match row.state.as_str() {
-        "achieved" | "dropped" if finding => {
-            format!("{key} is {}, so its checks take no findings.", row.state)
-        }
-        "declined" if finding => format!("{key} was declined, so its checks take no findings."),
+        "dropped" if finding => format!("{key} is dropped, so its checks take no findings."),
         "achieved" | "dropped" if pursue => {
             format!("{key} is {}, so no agent can work on it.", row.state)
         }

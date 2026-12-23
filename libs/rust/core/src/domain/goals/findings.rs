@@ -422,7 +422,7 @@ async fn recorded(
         &caller.tenant_id,
         (from_ref(&row), board.findings().chain([&finding])),
         &[],
-        &checks,
+        &[checks.as_slice(), &board.worded].concat(),
     )
     .await?;
     let check = words::checks(&identities, &checks, &names, &board)?
@@ -446,7 +446,7 @@ fn say(
     let worded = board.worded(finding)?;
     let judgment = worded.kind == "judgment";
     if finding.agent_id.is_none() {
-        let mut say = format!("{key} · {}", board.words(finding, names)?);
+        let mut say = format!("{key} · {}", board.entry_words(finding, names)?);
         if judgment && !finding.sets_state {
             let decider = board.deciding_name(worded, names)?;
             say = format!("{say} · {decider} decides");

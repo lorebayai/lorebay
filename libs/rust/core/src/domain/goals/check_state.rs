@@ -39,7 +39,7 @@ pub(super) struct Board {
     recent: Vec<space_goal_finding::Model>,
     setters: HashMap<Uuid, space_goal_finding::Model>,
     /// The checks as worded when the findings were recorded.
-    worded: Vec<space_goal_term_check::Model>,
+    pub(super) worded: Vec<space_goal_term_check::Model>,
     agents: HashMap<Uuid, GoalAgent>,
     absent: HashMap<Uuid, Absence>,
     owner: Uuid,
@@ -89,7 +89,8 @@ impl Board {
             &unique_uuids(&agents),
         )
         .await?;
-        let absent = absent_deciders(tx, row.space_id, checks).await?;
+        // A repeat may name the decider of an earlier wording.
+        let absent = absent_deciders(tx, row.space_id, &[checks, &worded].concat()).await?;
         Ok(Self {
             latest,
             recent,
@@ -224,12 +225,6 @@ impl Board {
         row: &space_goal_finding::Model,
         names: &Names,
     ) -> Result<String, GoalError> {
-        let worded = self.worded(row)?;
-        let author = self.author(row, names)?;
-        let newer_reading = row
-            .reading_value
-            .zip(row.reading_unit.as_ref())
-            .filter(|_| row.state_finding_id.is_some_and(|setter| setter != row.id));
         let mut words = if let Some(since) = row.failing_since.filter(|_| row.failures > 1) {
             let since = since.to_utc().date_naive();
             let format = if (self.today - since).num_days() < WEEKDAY_DAYS {
@@ -238,7 +233,28 @@ impl Board {
                 "%b %-d"
             };
             format!("Failed {}× since {}", row.failures, since.format(format))
-        } else if worded.kind == "judgment" && !row.sets_state {
+        } else {
+            self.entry_words(row, names)?
+        };
+        if row.agent_id.is_some() && !has_evidence(row) {
+            words.push_str(" · no evidence linked");
+        }
+        Ok(words)
+    }
+
+    /// How one finding reads apart from any run of failures it ends.
+    pub(super) fn entry_words(
+        &self,
+        row: &space_goal_finding::Model,
+        names: &Names,
+    ) -> Result<String, GoalError> {
+        let worded = self.worded(row)?;
+        let author = self.author(row, names)?;
+        let newer_reading = row
+            .reading_value
+            .zip(row.reading_unit.as_ref())
+            .filter(|_| row.state_finding_id.is_some_and(|setter| setter != row.id));
+        Ok(if worded.kind == "judgment" && !row.sets_state {
             let is = if row.verdict == FAILED {
                 "it isn't"
             } else {
@@ -250,11 +266,7 @@ impl Board {
             format!("{author} reports {value} {unit} · {day}")
         } else {
             state_words(row, worded, &author)?
-        };
-        if row.agent_id.is_some() && !has_evidence(row) {
-            words.push_str(" · no evidence linked");
-        }
-        Ok(words)
+        })
     }
 
     /// The check as worded when the finding was recorded.
@@ -378,17 +390,20 @@ pub(super) fn advance(
     row: &mut space_goal_finding::Model,
 ) {
     let failed = row.verdict == FAILED;
+    // Evidence that sets nothing neither starts nor continues a run of failures.
+    let counts = failed && row.sets_state;
     let run = previous.filter(|previous| {
-        failed
+        counts
+            && previous.sets_state
             && previous.verdict == FAILED
             && (previous.agent_id, previous.person_id) == (row.agent_id, row.person_id)
     });
-    row.failures = if failed {
+    row.failures = if counts {
         run.map_or(0, |run| run.failures) + 1
     } else {
         0
     };
-    row.failing_since = failed.then(|| {
+    row.failing_since = counts.then(|| {
         run.and_then(|run| run.failing_since)
             .unwrap_or(row.created_at)
     });
