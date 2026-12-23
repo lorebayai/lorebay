@@ -32,7 +32,6 @@ const Page = withAuthPageRetry(async function ForgotPasswordPage() {
     <ForgotPasswordClient
       action={forgotPasswordAction.bind(null, next)}
       entry={{ returnTo: next }}
-      hosted={capabilities.flow_modes.recovery === "hosted"}
       signInHref={releasedEntryAddress(
         "sign_in",
         releasedSurfaces(discovery),

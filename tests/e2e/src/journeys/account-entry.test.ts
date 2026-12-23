@@ -73,11 +73,10 @@ test("web/account/accounts: Ask for a password reset only where the account stor
     await signInPage.open();
     await signInPage.openRecovery();
   });
-  if (discovery.capabilities.flow_modes.recovery === "hosted") {
-    await test.step("Forgot password hands off to the platform", async () => {
-      await recovery.expectHandOff();
-    });
-  } else if (needsAll("flow_modes.recovery.run", "notifier_channels.email")) {
+  if (
+    discovery.capabilities.flow_modes.recovery === "hosted" ||
+    needsAll("flow_modes.recovery.run", "notifier_channels.email")
+  ) {
     await test.step("a reset request for an unknown address shows the receipt", async () => {
       await recovery.request(email);
       await recovery.expectReceipt();

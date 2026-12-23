@@ -131,6 +131,7 @@ export const createSession = {
     z.object({
       method: z.literal("hosted"),
       fresh_challenge: z.string().optional(),
+      recovery_expires_at: timestamp.optional(),
     }),
   ]),
   answer: z.object({
@@ -139,6 +140,8 @@ export const createSession = {
     access_token: z.string().optional(),
     refresh_token: z.string().optional(),
     expires_at: timestamp.optional(),
+    recovery_reference: z.string().optional(),
+    recovery_expires_at: timestamp.optional(),
   }),
   surface: "sign_in",
   caller: "web_session",
@@ -252,13 +255,17 @@ export const acceptUsername = {
 export const changePassword = {
   method: "PATCH",
   path: "/v1/me/password",
-  input: z.object({ password: z.string(), code: z.string().optional() }),
+  input: z.object({
+    password: z.string(),
+    code: z.string().optional(),
+    recovery_reference: z.string().optional(),
+  }),
   answer: z.object({
     outcome: done,
     ended,
     session: localSession.optional(),
   }),
-  surface: "sign_in",
+  surface: "recovery",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 

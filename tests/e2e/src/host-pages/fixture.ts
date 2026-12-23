@@ -123,7 +123,7 @@ async function startHost(variant: Variant, output: string, webPrefix: string) {
 }
 
 export const test = shared.extend<
-  object,
+  { reset: undefined },
   { variant: Variant; webPrefix: string; hostRun: Run }
 >({
   variant: ["rail", { scope: "worker", option: true }],
@@ -145,7 +145,12 @@ export const test = shared.extend<
     },
     { scope: "worker" },
   ],
-});
-test.beforeEach(({ hostRun }) => {
-  hostRun.backend.reset();
+  // A hook here would reach only the first test file a worker loads.
+  reset: [
+    async ({ hostRun }, use) => {
+      hostRun.backend.reset();
+      await use(undefined);
+    },
+    { auto: true },
+  ],
 });

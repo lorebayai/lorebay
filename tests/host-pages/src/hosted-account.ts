@@ -1,7 +1,13 @@
 import "server-only";
+import { createSession } from "@lorebay/web/api";
 import {
+  call,
+  cookieChange,
+  encodeSessionCookies,
   getConfig,
+  newIdempotencyKey,
   ossAuth,
+  recoveryCookie,
   webAddress,
   WebApiError,
   type AuthRefusal,
@@ -46,6 +52,38 @@ const refusals: Partial<Record<string, typeof dead>> = {
   },
 };
 
+/** Opens a confirmed recovery link's session and keeps its reference. */
+async function confirmRecovery() {
+  // What the account store answers the link's code with.
+  const subject = Buffer.from(JSON.stringify({ sub: "viewer" }));
+  const tokens = {
+    accessToken: `e30.${subject.toString("base64url")}.signature`,
+    refreshToken: "refresh",
+    expiresAt: Date.now() + 3_600_000,
+  };
+  const linkEnd = new Date(Date.now() + 600_000).toISOString();
+  // This is the token's first request, and nothing later extends the end it sends.
+  const proof = await call(
+    createSession,
+    { method: "hosted", recovery_expires_at: linkEnd },
+    { token: tokens.accessToken, idempotencyKey: newIdempotencyKey() },
+  );
+  const session = encodeSessionCookies(tokens);
+  if (!session || !proof.recovery_reference || !proof.recovery_expires_at)
+    return { kind: "refused" as const, ...dead };
+  const left = Date.parse(proof.recovery_expires_at) - Date.now();
+  const reference = cookieChange(
+    recoveryCookie,
+    proof.recovery_reference,
+    Math.floor(left / 1000),
+  );
+  return {
+    kind: "signed_in" as const,
+    changes: { cookies: [...session, reference], headers: {} },
+    next: "/forgot-password/new-password",
+  };
+}
+
 /** An account store on a hosted platform, which holds every sign-in until the address is confirmed. */
 export const hostedAccountAuth: WebAuth = {
   ...ossAuth,
@@ -70,7 +108,15 @@ export const hostedAccountAuth: WebAuth = {
   },
   async recover(form) {
     await record("recover", { form });
+    if (form.step === "new_password") return ossAuth.recover(form);
+    if (form.step === "hosted_start")
+      return {
+        kind: "next_page",
+        page: "check_email",
+        address: webAddress(getConfig().bases, "/forgot-password").href,
+      };
     if (form.step !== "confirm_link") return { kind: "refused", ...dead };
+    if (form.code === "reset") return confirmRecovery();
     if (form.code === "throws")
       // A thrown API problem, which the page must not read as an answer.
       throw new WebApiError(500, "sign_in.failed", "problem");
