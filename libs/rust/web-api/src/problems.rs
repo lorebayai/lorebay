@@ -4,11 +4,11 @@ use std::error::Error as StdError;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    CallerError, CheckpointStepsError, CommentError, KnowledgeError, KnowledgeInputError,
-    KnowledgeProposal, PersonRequestError, PersonalContextError, PinError, Refusal, SearchError,
-    SpaceAccessError, SpaceError, SpaceInputError, SpaceMemberError, TaskAccessError,
-    TaskChangeError, TaskError, TaskFilterError, TaskGroupError, TaskStateError, TaskTextError,
-    TenantError,
+    CallerError, CheckpointStepsError, CommentError, HomeError, KnowledgeError,
+    KnowledgeInputError, KnowledgeProposal, PersonRequestError, PersonalContextError, PinError,
+    Refusal, SearchError, SpaceAccessError, SpaceError, SpaceInputError, SpaceMemberError,
+    TaskAccessError, TaskChangeError, TaskError, TaskFilterError, TaskGroupError, TaskStateError,
+    TaskTextError, TenantError,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
@@ -296,6 +296,14 @@ impl From<PinError> for ApiProblem {
 
 impl From<SearchError> for ApiProblem {
     fn from(error: SearchError) -> Self {
+        error
+            .problem()
+            .map_or_else(|| Self::internal(&error), Into::into)
+    }
+}
+
+impl From<HomeError> for ApiProblem {
+    fn from(error: HomeError) -> Self {
         error
             .problem()
             .map_or_else(|| Self::internal(&error), Into::into)

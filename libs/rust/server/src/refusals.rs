@@ -1,7 +1,8 @@
+use std::collections::HashSet;
 use std::ptr;
 use std::sync::Arc;
 
-use lorebay_core::{CORE_REQUEST_KINDS, HostRequestKind};
+use lorebay_core::{CORE_REQUEST_KINDS, HostRequestKind, WidgetKindEntry};
 use lorebay_jobs::{Job, ProcessRole, RunnerError, check_jobs};
 use lorebay_notifications::TypeRegistryError;
 use lorebay_problem::ErrorCode;
@@ -34,6 +35,8 @@ pub enum ServerError {
     DuplicateRequestKind { name: String },
     #[error("duplicate host route {path}")]
     DuplicateRoute { path: String },
+    #[error("duplicate widget kind {kind}")]
+    DuplicateWidgetKind { kind: String },
     #[error("host table {table} has a foreign key into OSS table {oss_table}")]
     HostForeignKeyIntoOssTable { table: String, oss_table: String },
     #[error("host migration changes OSS table {table}")]
@@ -46,6 +49,10 @@ pub enum ServerError {
     HostRouteOutsideReservedRoots { path: String },
     #[error("invalid host route path {path:?}")]
     InvalidRoutePath { path: String },
+    #[error(
+        "widget kind {kind} needs at most 100 letters, digits, `.`, `_` or `-`, and sizes among s, m and l"
+    )]
+    InvalidWidgetKind { kind: String },
     #[error("missing {listener} listener for role {role:?}")]
     MissingListener {
         listener: &'static str,
@@ -60,6 +67,8 @@ pub enum ServerError {
         listener: &'static str,
         role: ProcessRole,
     },
+    #[error("widget kind {kind} needs a <prefix>.<name> form")]
+    UnprefixedWidgetKind { kind: String },
     #[error("OpenAPI path {path} has no registered host route")]
     UnregisteredOpenApiPath { path: String },
 }
@@ -179,6 +188,7 @@ const CORE_PROBLEM_CATEGORIES: &[&str] = &[
     "idempotency",
     "inbox",
     "goal",
+    "home",
     "knowledge",
     "member",
     "not_found",
@@ -275,6 +285,34 @@ fn host_namespace_path(path: &str) -> bool {
 
 fn parameter(segment: &str) -> bool {
     segment.starts_with('{') && segment.ends_with('}')
+}
+
+pub(crate) fn check_widget_kinds(kinds: &[WidgetKindEntry]) -> Result<(), ServerError> {
+    let mut names = HashSet::new();
+    for WidgetKindEntry { kind, sizes, .. } in kinds {
+        // The kind is stored in a bounded column and named in a suggestion's path.
+        let fits = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
+        let sized = !sizes.is_empty() && sizes.iter().all(|size| ["s", "m", "l"].contains(size));
+        if kind.len() > 100 || !kind.chars().all(fits) || !sized {
+            return Err(ServerError::InvalidWidgetKind {
+                kind: (*kind).into(),
+            });
+        }
+        if !kind
+            .split_once('.')
+            .is_some_and(|(prefix, name)| !prefix.is_empty() && !name.is_empty())
+        {
+            return Err(ServerError::UnprefixedWidgetKind {
+                kind: (*kind).into(),
+            });
+        }
+        if !names.insert(*kind) {
+            return Err(ServerError::DuplicateWidgetKind {
+                kind: (*kind).into(),
+            });
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn check_request_kinds(kinds: &[Arc<dyn HostRequestKind>]) -> Result<(), ServerError> {

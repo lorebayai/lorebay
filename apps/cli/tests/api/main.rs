@@ -15,6 +15,7 @@ mod goals;
 mod login;
 mod namespaces;
 mod network;
+mod space_use;
 mod spaces;
 #[expect(
     clippy::unwrap_used,

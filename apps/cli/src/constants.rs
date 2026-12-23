@@ -10,6 +10,7 @@ pub(crate) const AMBIGUOUS_RECORD: &str = "More than one record matches. Use its
 pub(crate) const AUDIT_GROUP: &str = "audit";
 pub(crate) const AUDIT_LOG_SURFACE: &str = "audit_log";
 pub(crate) const AUTH_UNAUTHORIZED: &str = "auth.unauthorized";
+pub(crate) const CALLER_BROWSER_ONLY: &str = "caller.browser_only";
 pub(crate) const CALLER_PERSON_ONLY: &str = "caller.person_only";
 pub(crate) const HOME_FOLDER: &str = ".lorebay";
 pub(crate) const HIDDEN_EVENTS_HEADER: &str = "Lorebay-Hidden-Events";

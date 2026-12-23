@@ -427,6 +427,7 @@ pub const COMMENTS_SURFACE: Surface = Surface("comments");
 pub const PINS_SURFACE: Surface = Surface("pins");
 pub const SEARCH_BY_KEY_SURFACE: Surface = Surface("search_by_key");
 pub const SEARCH_BY_NAME_SURFACE: Surface = Surface("search_by_name");
+pub const HOME_SURFACE: Surface = Surface("home");
 pub const PREVIEWS_SURFACE: Surface = Surface("previews");
 pub const RICH_PREVIEWS_SURFACE: Surface = Surface("rich_previews");
 pub const UPLOADS_SURFACE: Surface = Surface("uploads");
@@ -451,6 +452,8 @@ pub struct LibrarySettings {
     pub server_words: ServerWords,
     #[builder(default = RequestKinds::default())]
     pub request_kinds: RequestKinds,
+    #[builder(default = crate::WidgetKinds::default())]
+    pub widget_kinds: crate::WidgetKinds,
     #[builder(default = Released::builder().surfaces(HashSet::from([SHORT_LINKS_SURFACE])).build())]
     pub released: Released,
     pub public_url: String,
@@ -459,6 +462,17 @@ pub struct LibrarySettings {
     pub server_name: String,
     pub server_version: String,
     pub authorization_server: String,
+}
+
+impl LibrarySettings {
+    /// The MCP address of the namespace `slug`, with one slash between parts.
+    pub fn mcp_address(&self, slug: &str) -> String {
+        let base = self.public_url.trim_end_matches('/');
+        match self.mcp_path.trim_matches('/') {
+            "" => format!("{base}/{slug}"),
+            path => format!("{base}/{path}/{slug}"),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -1405,6 +1419,10 @@ pub(crate) enum ArrivalRoute {
 pub(crate) fn route_arrival(task: Option<&space_task::Model>, item: &NewArrival) -> ArrivalRoute {
     if item.kind == "request" {
         return ArrivalRoute::Person;
+    }
+    // The planner plans the blocked task without holding it, so its next response must carry the notice.
+    if item.kind == "upstream_canceled" {
+        return ArrivalRoute::Agent;
     }
     if let Some((sign_in, session)) = &item.captured_target {
         return ArrivalRoute::Session(*sign_in, session.clone());
@@ -2776,6 +2794,7 @@ pub enum WriteOperation {
     AddCheckpoint,
     AddComment,
     AddExportContents,
+    AddHomeOpen,
     AddMember,
     AddPerson,
     AddPin,
@@ -2793,6 +2812,9 @@ pub enum WriteOperation {
     ChangeGoal,
     ChangeGoalGates,
     ChangeGoalHealth,
+    ChangeHomeLayout,
+    ChangeHomePins,
+    ChangeHomeTemplate,
     ChangeKnowledgeEntry,
     ChangeLapsedClaims,
     ChangeMember,
@@ -2814,6 +2836,7 @@ pub enum WriteOperation {
     CreateCliSignIn,
     CreateConfirmLink,
     CreateExport,
+    CreateHomeLayout,
     CreateKnowledgeEntry,
     CreateSession,
     CreateSetupLink,
@@ -2847,6 +2870,7 @@ pub enum WriteOperation {
     EditComment,
     EndAbandonedStores,
     FinishTask,
+    HideHomeSuggestion,
     JoinSpace,
     JoinSpaceAsOwner,
     LinkFile,
@@ -2872,6 +2896,7 @@ pub enum WriteOperation {
     RemovePerson,
     RemovePin,
     ReopenGoal,
+    RestoreHomeLayout,
     RestoreSpace,
     ReturnTask,
     ReviewTask,
