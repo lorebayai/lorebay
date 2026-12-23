@@ -48,6 +48,7 @@ import { settingsCompactViewport } from "../../shell/settings-frame";
 import {
   SpaceAddress,
   SpaceSettingsView,
+  ToolName,
   type SpaceAdvancedSettings,
   type SpaceSetting,
   type SpaceSettingsConfirmation,
@@ -786,9 +787,13 @@ export function SpaceSettingsClient({
     {
       id: "tool",
       label: "Connected tool",
-      value: connectedToolLabel
-        ? `${connectedToolLabel} is connected`
-        : "Choose the tool you use with your agent.",
+      value: joinPrompt?.connected_tool ? (
+        <ToolName tool={joinPrompt.connected_tool}>
+          {`${toolLabelFor(joinPrompt.connected_tool)} is connected`}
+        </ToolName>
+      ) : (
+        "Choose the tool you use with your agent."
+      ),
       saved: saved === "tool",
       edit: {
         label: "Edit connected tool",
@@ -796,7 +801,10 @@ export function SpaceSettingsClient({
           kind: "select",
           label: "Tool",
           initial: connectedToolLabel ?? "",
-          choices: toolChoices.map(({ label }) => ({ value: label })),
+          choices: toolChoices.map(({ code, label }) => ({
+            value: label,
+            tool: code,
+          })),
           hint: "Finish connecting in the tool. Your join prompt stays the same.",
         },
         verb: "Connect tool",

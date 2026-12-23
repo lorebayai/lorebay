@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { VendorMark } from "../../../brand/vendor-mark";
 import styles from "./setup-picture.module.css";
 
 export type ConnectorField = "name" | "address";
@@ -154,7 +155,10 @@ export function SetupIllustration({
             <i />
             <i />
           </span>
-          <span className={styles.windowName}>Claude app</span>
+          <span className={styles.windowName}>
+            <VendorMark vendor="claude-app" kind="tool" tone="brand" />
+            Claude app
+          </span>
         </span>
         <span className={styles.windowBody}>
           <span className={styles.navigation}>

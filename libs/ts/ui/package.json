@@ -11,6 +11,7 @@
     "./logo": "./src/brand/logo/index.ts",
     "./mark": "./src/brand/mark/index.ts",
     "./seal": "./src/brand/seal/index.ts",
+    "./vendor-mark": "./src/brand/vendor-mark/index.ts",
     "./spot": "./src/brand/spots/index.ts",
     "./button": "./src/primitives/button/index.ts",
     "./icon-button": "./src/primitives/icon-button/index.ts",
