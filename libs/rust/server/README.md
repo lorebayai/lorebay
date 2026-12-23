@@ -61,6 +61,7 @@ moon run root:entities-check-server
 | `bases.mcp` | Web origin + `/mcp` | Base of each namespace's MCP address, `<base>/<namespace>`, and allowed Origin |
 | `bases.previews` | None | Base for `/previews/…` paths; omission uses the web base. `{token}/still/{width}` and `{token}/display` serve a grant's images (501 with `previews` off), other paths answer 501 |
 | `users_file`, `server_admins` | None, `[]` | Optional YAML or JSON users file; without one, the default store keeps accounts in the database. With one, each start joins or promotes each `server_admins` username, which the file must hold, as an org admin, and demotes no one |
+| `help_email` | None | Email address for help, given by discovery to anyone who reaches the server; the web's "Email us" writes to it and isn't shown without it. Any other value refuses start |
 | `org.name`, `org.slug` | `Team`, `team` | Name and slug of the bootstrap org |
 | `org.bootstrap` | `true` | Creates or renames the org at start; off refuses a users file |
 | `identity` | 900s access tokens, 2592000s refresh tokens | Required `hash_key` (64 lowercase hex characters, shared across processes); token lifetimes, sign-in and registration limits |

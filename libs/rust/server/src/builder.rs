@@ -543,8 +543,7 @@ impl ServerBuilder {
         })?;
         let options = self.migrate().await?;
         self.load_account_store().await?;
-        let answer = discovery::build(&self.parts, &self.routes, &surfaces, &self.edition)?;
-        self.parts.insert(answer);
+        self.load_discovery(&surfaces)?;
         let (state, database, hub_stop) = self.open_parts(options, root).await?;
         let ready = Arc::new(AtomicBool::new(false));
         let routers = Routers::new(
@@ -591,6 +590,18 @@ impl ServerBuilder {
 
     fn load_bot_check(&mut self) {
         self.parts.insert(default_bot_check(&self.config.bot_check));
+    }
+
+    fn load_discovery(&mut self, surfaces: &[Surface]) -> Result<()> {
+        let answer = discovery::build(
+            &self.parts,
+            &self.routes,
+            surfaces,
+            &self.edition,
+            self.config.help_email.as_deref(),
+        )?;
+        self.parts.insert(answer);
+        Ok(())
     }
 
     /// Registers every change consumer and the wake they share; returns the log consumers' jobs and the wake's.
