@@ -70,6 +70,7 @@ function createSession(page: LiveOutlinePage, base: string) {
   let lifecycle: "idle" | "attached" | "detached" | "disposed" = "idle";
   let reportRefusal: (() => void) | undefined;
   let order: Order = "newest";
+  let following = false;
   let pages = 1;
   let pauseFrom: Snapshot | undefined;
   let live = false;
@@ -222,11 +223,13 @@ function createSession(page: LiveOutlinePage, base: string) {
             });
             void faces.refresh("members");
           },
+          following,
         );
         signal.throwIfAborted();
         next = {
           index: result.index,
           body: result.body,
+          selected: result.selected,
           ...(pauseFrom && {
             arrivals: arrivalCount(pauseFrom, result.index, result.changes),
           }),
@@ -239,7 +242,8 @@ function createSession(page: LiveOutlinePage, base: string) {
       show({
         ...next,
         ...("body" in next && {
-          chapterUnavailable: before.selected !== undefined && !next.body,
+          chapterUnavailable:
+            (next.selected ?? before.selected) !== undefined && !next.body,
         }),
         status: "ready",
       });
@@ -376,7 +380,9 @@ function createSession(page: LiveOutlinePage, base: string) {
       }
       return false;
     },
-    select(number: number | undefined) {
+    /** `follow` moves the selection on to each newer latest chapter. */
+    select(number: number | undefined, follow = false) {
+      following = follow;
       if (!attached() || number === state.selected) return;
       abortWork();
       show({ selected: number, body: null, chapterUnavailable: false });

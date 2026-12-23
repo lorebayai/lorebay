@@ -164,6 +164,23 @@ function applyChanges(
   };
 }
 
+/** The new latest chapter, when everything in it arrived with the changes. */
+function followed(next: Drawn, selected: number | undefined) {
+  const { index } = next;
+  const latest = index?.header?.latest_chapter ?? undefined;
+  if (!index || latest === undefined || latest === selected) return;
+  const body = {
+    ...index,
+    header: undefined,
+    next_cursor: null,
+    chapters: index.chapters.filter(({ number }) => number === latest),
+    objects: index.objects.filter(({ chapter }) => chapter === latest),
+  };
+  return body.chapters.length && complete(body)
+    ? { body, selected: latest }
+    : undefined;
+}
+
 function complete(body: Outline | null) {
   return (
     body === null ||
@@ -313,10 +330,20 @@ export function outlineClient(page: LiveOutlinePage, base: string) {
     receipt: boolean,
     signal: AbortSignal,
     reset: () => void,
-  ) {
-    const { index, body, selected } = before;
+    follow: boolean,
+  ): Promise<
+    Drawn & { index: Outline; selected?: number; changes: Outline | null }
+  > {
+    const { index, body } = before;
+    let { selected } = before;
     let changes: Outline | null = null;
     try {
+      if (index && work.chapter && work.content !== "all" && !work.more) {
+        const opened = await chapter(selected, order, signal);
+        changes = await walk(order, { since: index.revision }, signal);
+        const next = applyChanges(index, opened, changes, order);
+        if (complete(next.body)) return { ...next, selected, changes };
+      }
       const incremental =
         index &&
         work.content !== "all" &&
@@ -339,7 +366,12 @@ export function outlineClient(page: LiveOutlinePage, base: string) {
             changes,
             order,
           );
-          if (complete(next.body)) return { ...next, changes };
+          const latest = next.index.header?.latest_chapter ?? undefined;
+          if (follow && latest !== selected) {
+            const moved = followed(next, selected);
+            if (moved) return { ...next, ...moved, changes };
+            selected = latest;
+          } else if (complete(next.body)) return { ...next, selected, changes };
         }
       }
     } catch (error) {
@@ -352,8 +384,9 @@ export function outlineClient(page: LiveOutlinePage, base: string) {
     }
 
     const fresh = await walk(order, {}, signal, pages);
+    if (follow) selected = fresh.header?.latest_chapter ?? selected;
     const opened = await chapter(selected, order, signal);
-    if (!opened) return { index: fresh, body: null, changes };
+    if (!opened) return { index: fresh, body: null, selected, changes };
     // Separate reads issue separate revision tokens. An incremental read aligns both to one snapshot.
     const aligned = await walk(order, { since: fresh.revision }, signal).catch(
       (error: unknown) => {
@@ -363,7 +396,7 @@ export function outlineClient(page: LiveOutlinePage, base: string) {
     );
     const next = applyChanges(fresh, opened, aligned, order);
     if (!complete(next.body)) throw new OutlineFailure("chapter");
-    return { ...next, changes };
+    return { ...next, selected, changes };
   }
 
   return {
