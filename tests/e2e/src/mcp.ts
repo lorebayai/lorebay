@@ -28,6 +28,7 @@ export interface ToolResult {
 
 /** An agent's MCP client, holding the access token its consent gave. */
 export interface Agent {
+  readonly token: string;
   /** Calls a tool; throws when the server answers an HTTP or JSON-RPC error. */
   call(tool: string, args?: Record<string, unknown>): Promise<ToolResult>;
   /** Writes a throwaway Claude credentials file, runs the hook, and returns the agent shell's env. */
@@ -118,6 +119,7 @@ async function readMessage(response: Response): Promise<Message> {
 
 function mcpClient(address: string, token: string): Agent {
   return {
+    token,
     async call(tool, args = {}) {
       const response = await fetch(address, {
         method: "POST",
