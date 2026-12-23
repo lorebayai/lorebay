@@ -4,12 +4,15 @@ import type { ReactNode } from "react";
 import { matchRoute, relativeWebPath } from "../../routes";
 import { requestAddress } from "../../server/address";
 import { gate } from "../../server/gate";
+import { pageNamespace } from "../../server/namespace";
 import { readPageRoutes } from "../../server/page-routes";
 import { isBareSpaceRoute, readSpaceAddress } from "../../server/space";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { guardedRead } from "../pages/read-guard";
-import LinkNoticePage from "../pages/link-notice";
+import { JoinSpaceClient } from "../pages/join-space-client";
+import { directorySpace } from "../pages/namespace-projection";
 import { redirectToCurrentSpace } from "../pages/space-page";
+import { DrawnNamespace } from "./current-namespace";
 import { SpaceMoved } from "./space-moved";
 import { SpacePanel } from "./space-panel";
 
@@ -38,7 +41,8 @@ export default async function SpaceLayout({
         space,
         isBareSpaceRoute(match?.id, parsed.searchParams),
       );
-      return { record, match, space };
+      const tenant = "joinable" in record ? await pageNamespace() : undefined;
+      return { record, match, tenant, space };
     }
     return undefined;
   });
@@ -60,12 +64,17 @@ export default async function SpaceLayout({
       { ...read.match.params, space: read.space },
       read.record,
     );
-  const joinable = read !== undefined && "joinable" in read.record;
   return (
     <>
       <SpaceMoved />
-      {joinable ? (
-        <LinkNoticePage />
+      {read?.tenant && "joinable" in read.record ? (
+        <>
+          <DrawnNamespace id={read.tenant.id} address={address} />
+          <JoinSpaceClient
+            namespace={read.tenant.slug}
+            space={directorySpace(read.record, 0, "")}
+          />
+        </>
       ) : (
         <SpacePanel panel={panel}>{children}</SpacePanel>
       )}

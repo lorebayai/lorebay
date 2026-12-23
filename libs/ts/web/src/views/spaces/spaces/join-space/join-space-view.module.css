@@ -1,0 +1,44 @@
+.join {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  align-content: start;
+  gap: var(--space-sm);
+  inline-size: 100%;
+  max-inline-size: 32rem;
+  margin-inline: auto;
+  padding-block: var(--space-3xl) var(--space-xl);
+  text-align: center;
+}
+
+.join h1,
+.about {
+  max-inline-size: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.join h1 {
+  font: var(--type-headline-md);
+  text-wrap: balance;
+}
+
+.about {
+  font: var(--type-body-md);
+  text-wrap: pretty;
+}
+
+.facts {
+  justify-content: center;
+  color: var(--color-on-surface-muted);
+}
+
+.button {
+  min-inline-size: 10rem;
+  margin-block-start: var(--space-xs);
+}
+
+.outcome {
+  max-inline-size: 100%;
+  text-align: start;
+}

@@ -44,7 +44,12 @@ Imported by `.github/AGENTS.md`.
   and declare the same `CARGO*` profile variables. Bump `shared-key` when
   `Cargo.toml` changes `[profile]` or `[workspace.dependencies]` features, or
   when the seeded commands in `cargo-cache.yml` change.
+- `cargo-cache.yml` builds into an empty `target/` when its key changes, so a
+  new entry holds no builds of replaced versions.
 - `renderer-cache.yml` keeps the renderer image's BuildKit cache warm.
+- A pull request's renderer tests put a binary built on the runner into the
+  image, unless it changes the renderer's `Dockerfile` or ignore file.
+  Nightly's `renderer-image` builds the whole image.
 
 ## Runs
 
@@ -75,3 +80,5 @@ Imported by `.github/AGENTS.md`.
 - A job with nothing to do ends before it installs a toolchain or restores a
   cache.
 - Only `ci` gathers results; no job exists to plan for another.
+- Every job sets `timeout-minutes` to about twice its usual time, rounded to 5
+  and at least 10, so a stuck run stops soon.

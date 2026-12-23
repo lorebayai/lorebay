@@ -1,4 +1,4 @@
-"""Verify CI job results, workflow needs, matrices, stray test targets, and .moon/ci-jobs.toml."""
+"""Verify CI job results, workflow needs, timeouts, matrices, stray test targets, and .moon/ci-jobs.toml."""
 
 import importlib.util
 import json
@@ -79,6 +79,7 @@ def main():
     batch, errors = load_batch(), []
     parts = batch.load_parts()
     check_needs(jobs, errors)
+    errors += [f"job {name}: no timeout-minutes" for name, job in sorted(jobs.items()) if "timeout-minutes" not in job]
     check_targets(batch.workspace_crates(), errors)
     check_matrices(jobs, parts, batch, errors)
     if errors:

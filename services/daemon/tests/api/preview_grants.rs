@@ -19,7 +19,7 @@ use crate::helpers::{
     create_password_session_for, create_password_session_ok, create_space, decode_claims,
     join_agent_in_space, namespace_space_path, request,
 };
-use crate::previews::{inline, large_image, preview, ready_state, text_state};
+use crate::previews::{inline, large_image, preview, ready_state};
 use crate::tasks::helpers::{SPACE, create};
 
 const DEVICE_B: &str = "Dw4NDAsKCQgHBgUEAwIBAAECAwQFBgcICQoLDA0ODxA";
@@ -589,10 +589,7 @@ async fn seed_t1_previews(
         let id = file["id"].as_str().unwrap();
         // A grant answers the preview as it then stands, so dispatch must be done with it first.
         match name {
-            "notes.md" => {
-                text_state(server, browser, id, "ready").await;
-            }
-            "photo.png" => {
+            "notes.md" | "photo.png" => {
                 ready_state(server, browser, id).await;
             }
             _ => {}

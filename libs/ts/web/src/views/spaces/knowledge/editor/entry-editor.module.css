@@ -97,6 +97,10 @@
   margin-inline-start: calc(-1 * var(--diff-view-gutter-width));
 }
 
+.conflictDiff dl {
+  padding-inline-start: var(--diff-view-gutter-width);
+}
+
 .conflict h2 {
   margin: 0;
   font: var(--type-headline-md);

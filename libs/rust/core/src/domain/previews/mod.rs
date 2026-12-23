@@ -24,6 +24,7 @@ mod purge;
 mod read;
 mod renditions;
 mod svg;
+mod text_still;
 mod versions;
 
 const TEXT_PART: &str = "text";

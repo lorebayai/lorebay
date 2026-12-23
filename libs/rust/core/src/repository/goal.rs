@@ -7,7 +7,7 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::reader_active_spaces;
+use super::{SearchNameRepository, reader_active_spaces};
 use crate::domain::key::{ItemRef, KeyKind};
 use crate::domain::stored::stored_id;
 use crate::entity::space_goal::{ActiveModel, Column, Entity, Model};
@@ -37,11 +37,15 @@ pub(crate) struct GoalPageQuery<'a> {
 
 impl<C: ConnectionTrait> GoalRepository<'_, C> {
     pub async fn insert(&self, row: ActiveModel) -> Result<Model, DbErr> {
-        row.insert(self.connection).await
+        let row = row.insert(self.connection).await?;
+        SearchNameRepository(self.connection).insert(&row).await?;
+        Ok(row)
     }
 
     pub async fn update(&self, row: ActiveModel) -> Result<Model, DbErr> {
-        row.update(self.connection).await
+        let row = row.update(self.connection).await?;
+        SearchNameRepository(self.connection).rename(&row).await?;
+        Ok(row)
     }
 
     /// Applies the same changes to several goals and raises each revision by one.

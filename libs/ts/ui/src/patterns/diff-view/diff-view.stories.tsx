@@ -168,6 +168,38 @@ export const HeaderLegend = {
   ),
 } satisfies Story;
 
+export const ChangedFields = {
+  tags: ["rtl"],
+  args: {
+    header: "legend",
+    notice: undefined,
+    changes: [
+      {
+        fields: [
+          {
+            label: "Path",
+            before: "policies/refunds/partner-refund-caps",
+            after: "support/escalations/partner-refund-caps",
+            ltr: true,
+          },
+          {
+            label: "Title",
+            before: "سياسة استرداد الشركاء لعام 2025.",
+            after: "مهلة الاسترداد 30 يومًا قبل التجديد!",
+          },
+          {
+            label: "Summary",
+            before: "Partner refund caps",
+            after: "Partner refund caps for annual orders and renewals",
+          },
+          { label: "Kind", before: "Reference", after: "Rule" },
+        ],
+        byline: <strong>Dana Brooks</strong>,
+      },
+    ],
+  },
+} satisfies Story;
+
 const plainBefore = [
   "Keep replies to three bullets, then the numbers.",
   "Quote prices in euros, without cents.",

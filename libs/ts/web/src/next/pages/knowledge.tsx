@@ -11,9 +11,9 @@ import { gate } from "../../server/gate";
 import {
   parseVersionQuery,
   resolveKnowledgeAddress,
-  type ResolvedKnowledge,
 } from "../../server/knowledge";
 import { readKnowledgeReviewData } from "../../server/knowledge-review";
+import { requireViewer } from "../../server/session";
 import { viewStateKey } from "../../shell/route-navigation";
 import { noticeDate } from "../../tables/notice-change";
 import type { PersonalContextAccess } from "../../views/spaces/knowledge/personal-context/personal-context-model";
@@ -81,37 +81,30 @@ async function readKnowledgePage(params: Params, search: Search) {
   const reviewView = singleQuery(search.view) === "review";
   const requestKey = singleQuery(search.request);
   const scope = { namespace: page.namespace.slug, space: page.space.slug };
-  let resolvedBase: ResolvedKnowledge;
-  try {
-    resolvedBase = await resolveKnowledgeAddress({
-      ...scope,
-      segments: params.path ?? [],
-      requestedVersion,
-      timeZone,
-    });
-  } catch (error) {
-    if (
-      requestKey &&
-      error instanceof WebApiError &&
-      error.code === "not_found.generic"
-    ) {
-      await redirectUnpublishedProposal(
-        scope,
-        requestKey,
-        params.space,
-        page.space,
-      );
-    }
-    throw error;
+  const resolvedBase = await resolveKnowledgeAddress({
+    ...scope,
+    segments: params.path ?? [],
+    requestedVersion,
+    timeZone,
+  });
+  if (!resolvedBase && requestKey) {
+    await redirectUnpublishedProposal(
+      scope,
+      requestKey,
+      params.space,
+      page.space,
+    );
+    notFound();
   }
 
   const canReadReview =
-    ((page.space.role === "owner" ||
+    resolvedBase &&
+    (((page.space.role === "owner" ||
       page.space.role === "admin" ||
       page.space.role === "contributor") &&
       resolvedBase.mode === "landing") ||
-    ((reviewView || Boolean(requestKey)) &&
-      !(resolvedBase.mode === "entry" && resolvedBase.olderVersion));
+      ((reviewView || Boolean(requestKey)) &&
+        !(resolvedBase.mode === "entry" && resolvedBase.olderVersion)));
 
   const review = canReadReview
     ? await readKnowledgeReviewData({
@@ -130,23 +123,24 @@ async function readKnowledgePage(params: Params, search: Search) {
     if (!matched) notFound();
     if (
       !reviewView &&
-      resolvedBase.mode === "entry" &&
+      resolvedBase?.mode === "entry" &&
       !matched.changes.some((c) => c.entryId === resolvedBase.entry.id)
     ) {
       notFound();
     }
   }
 
-  const resolved: ResolvedKnowledge = review
-    ? { ...resolvedBase, root: review.root }
-    : resolvedBase;
+  const resolved =
+    resolvedBase && review
+      ? { ...resolvedBase, root: review.root }
+      : resolvedBase;
 
   return {
     kind: "open",
     ...page,
     resolved,
     review,
-    reviewMode: reviewView && resolved.mode === "landing",
+    reviewMode: reviewView && resolved?.mode === "landing",
     focusedRequestKey: review?.focusedKey ?? requestKey,
     viewer: {
       name: frame.viewer.name,
@@ -195,6 +189,12 @@ export default async function KnowledgePage({
     webBase,
     today,
   } = result.value;
+  // Not the request's address: the space redirect strips `notice` from it.
+  const addressKey = viewStateKey(
+    ...(resolvedParams.path ?? []),
+    parseVersionQuery(resolvedSearch.r),
+  );
+  const reader = (await requireViewer(address)).userId;
   redirectToCurrentSpace(
     address,
     "knowledge",
@@ -230,7 +230,7 @@ export default async function KnowledgePage({
     <>
       <DrawnNamespace id={namespace.id} address={address} />
       <KnowledgeClient
-        key={viewStateKey(namespace.id, space.id)}
+        key={viewStateKey(reader, namespace.id, space.id)}
         scene={{
           namespace: namespace.slug,
           spaceId: space.id,
@@ -243,6 +243,8 @@ export default async function KnowledgePage({
         personalContext={personalContext}
         viewer={viewer}
         resolved={resolved}
+        address={addressKey}
+        reader={reader}
         review={review}
         reviewMode={reviewMode}
         focusedRequestKey={focusedRequestKey}

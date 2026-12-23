@@ -14,13 +14,26 @@ Stories in Storybook
 
 ## Editor, as a lead
 
-The editor shows placement and Rules limit as the lead edits. A conflict shows the new text and a choice about which draft to use. The lead can review and publish their changes.
+The editor shows placement and Rules limit as the lead edits. The lead can
+review and publish their changes. Unsaved changes stay when the entry moves.
+
+A conflict lists each changed part, path, title, summary and kind, before and
+after, with the body's difference, and offers a choice of draft. Use latest
+version takes every part; Keep my draft keeps what the person changed. A
+Contributor's editor does the same.
 
 Stories in Storybook
 
 - Editor
 - Editor · phone
 - Changed Since Opened
+- Changed since opened · moved
+- Changed since opened · title and summary
+- Changed since opened · now a Rule
+- Changed since opened · body and summary
+- Changed since opened · long body
+- Changed since opened · use latest
+- Changed since opened · keep my draft
 - Publish confirmation
 
 ## Editor on a phone

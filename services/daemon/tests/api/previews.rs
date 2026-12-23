@@ -81,6 +81,54 @@ async fn get_file_preview_reads_ready_for_images_and_svgs() {
 }
 
 #[tokio::test]
+async fn get_file_preview_reads_ready_for_text_files() {
+    let server = Server::configured(|settings| settings["release"]["previews"] = json!(true)).await;
+    let (_, agent, task) = prepare(&server).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let notes = format!(
+        concat!(
+            "# Plan \u{8BA1}\u{5212}\n\n**Note:** \u{4E2D}\u{6587} <!-- secret --> *done*\n\n",
+            "3. three\n\n> quoted\n\n```text\na\nb\n```\n\n| Name |\n| --- |\n| a |\n\n",
+            "![Logo](logo.png)\n\n---\n\n<div>raw</div>\n\n{} word\n",
+        ),
+        ">".repeat(40)
+    );
+    let report = format!(
+        "{}\n\u{4E2D}\u{6587} cafe\u{301} \u{1}\n",
+        "long ".repeat(200)
+    );
+    let cases = [
+        ("notes.md", notes.as_str()),
+        ("report.txt", report.as_str()),
+        (
+            "main.rs",
+            "fn main() {\n\tlet name = \"\u{4E2D}\u{6587}\";\n}\n",
+        ),
+        ("data.json", r#"{"a": 1}"#),
+    ];
+    for (name, text) in cases {
+        let file = store_inline(&server, &agent, &task, name, text.as_bytes()).await;
+        let body = ready_state(&server, &browser, file["id"].as_str().unwrap()).await;
+        assert_eq!(body["state"], "ready", "{name}");
+        assert!(body["reason"].is_null() && body["detail"].is_null());
+        assert_eq!(
+            body["renditions"],
+            json!([
+                {"kind":"still","state":"ready","reason":null,"parts":3},
+                {"kind":"text","state":"ready","reason":null,"parts":1},
+            ]),
+            "{name}"
+        );
+        assert_eq!(
+            body["facts"],
+            json!({"width":null,"height":null,"pages":null,"slide_hashes":null,"duration_ms":null,"rows":null,"columns":null,"sheets":null,"entries":null,"frame_interval_ms":null,"plays_from_source":null}),
+            "{name}"
+        );
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn get_file_preview_reads_failed_when_image_cannot_be_drawn() {
     let server = Server::configured(|settings| settings["release"]["previews"] = json!(true)).await;
     let (_, agent, task) = prepare(&server).await;
@@ -162,15 +210,7 @@ async fn preview_text_reads_plain_text_lines() {
     let file = store_inline(&server, &agent, &task, "report.txt", text).await;
     let id = file["id"].as_str().unwrap();
     let body = text_state(&server, &browser, id, "ready").await;
-    assert_eq!(body["state"], "preparing");
     assert!(body["reason"].is_null() && body["detail"].is_null());
-    assert_eq!(
-        body["renditions"],
-        json!([
-            {"kind":"still","state":"preparing","reason":null,"parts":0},
-            {"kind":"text","state":"ready","reason":null,"parts":1},
-        ])
-    );
     let lines = json!({"form":"lines","language":null,"lines":[
         {"number":1,"spans":[{"text":"one","marks":[]}]},
         {"number":2,"spans":[{"text":"two","marks":[]},{"text":"\u{200B}","marks":["hidden"]},{"text":"x","marks":[]}]},
@@ -213,14 +253,7 @@ async fn preview_text_reads_highlighted_code_and_json() {
     let code = "// a\u{200B}b\nfn main() {}\n".as_bytes();
     let file = store_inline(&server, &agent, &task, "main.rs", code).await;
     let id = file["id"].as_str().unwrap();
-    let body = text_state(&server, &browser, id, "ready").await;
-    assert_eq!(
-        body["renditions"],
-        json!([
-            {"kind":"still","state":"preparing","reason":null,"parts":0},
-            {"kind":"text","state":"ready","reason":null,"parts":1},
-        ])
-    );
+    text_state(&server, &browser, id, "ready").await;
     let response = preview_text(&server, &browser, id, "1").await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.json::<Value>().await.unwrap(), highlighted_rust());

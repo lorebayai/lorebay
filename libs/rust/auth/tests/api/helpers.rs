@@ -1157,6 +1157,15 @@ pub(super) async fn with_database(
     }
 }
 
+pub(super) async fn with_observed_sqlite(
+    scenario: impl AsyncFnOnce(&TestDatabase) -> Result<()>,
+) -> Result<()> {
+    let guard = sqlite()?;
+    let url = Secret::from(format!("sqlite://{}", guard.path().display()));
+    let leases = Arc::new(InProcessLeases::default());
+    scenario(&open_database(url, leases, ObserverMode::Enabled).await?).await
+}
+
 pub(super) fn past_org_id(index: u64) -> Uuid {
     Uuid::new_v7(Timestamp::from_unix(NoContext, 1_700_000_000 + index, 0))
 }

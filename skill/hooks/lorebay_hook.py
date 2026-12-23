@@ -7,6 +7,7 @@ if sys.version_info < (3, 11):
 from collections.abc import Callable
 from contextlib import contextmanager
 import base64
+import copy
 import ctypes
 from datetime import datetime
 import fcntl
@@ -24,7 +25,32 @@ import subprocess
 import tempfile
 import time
 
-_PROCESS_START = time.monotonic()
+
+def _process_start() -> float:
+    now = time.monotonic()
+    try:
+        if sys.platform == "darwin":
+            proc_pidinfo = ctypes.CDLL(None).proc_pidinfo
+            proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+            proc_pidinfo.restype = ctypes.c_int
+            info = ctypes.create_string_buffer(136)
+            if proc_pidinfo(os.getpid(), 3, 0, info, 136) != 136:
+                return now
+            seconds, micros = (ctypes.c_uint64 * 2).from_buffer(info, 120)
+            age = time.time() - seconds - micros / 1e6
+        else:
+            _, sep, rest = Path("/proc/self/stat").read_text(encoding="utf-8").rpartition(")")
+            if not sep:
+                return now
+            age = time.clock_gettime(time.CLOCK_BOOTTIME) - int(rest.split()[19]) / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, AttributeError, IndexError, ZeroDivisionError, ctypes.ArgumentError):
+        return now
+    # hooks.json ends a hook at 3 s, so an age of a minute is a misread clock.
+    return now - age if 0 <= age < 60 else now
+
+
+# Counts from the fork, because run.sh and Python's own start spend the hook's 3 s too.
+_PROCESS_START = _process_start()
 
 import tomllib
 from typing import Any
@@ -189,7 +215,11 @@ def update_json_file(path: Path, mutator: Callable[[dict[str, Any]], dict[str, A
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         current = read_json(path)
+        before = copy.deepcopy(current)
         updated = mutator(current)
+        # A person edits choices.json without the lock, so a write that changes nothing could undo the edit.
+        if updated == before:
+            return updated
         tmp_fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
         try:
             os.chmod(tmp_name, 0o600)
@@ -2881,7 +2911,8 @@ def _finish_renewal(
                 updated.pop("renewal_cursor", None)
         if advance_last_renewed:
             now = time.time()
-            updated["last_renewed_at"] = now
+            if updated.get("last_renewed_at") != 0:
+                updated["last_renewed_at"] = now
             updated["updated_at"] = now
         current[session_id] = updated
         return _sessions_doc(doc, current)
@@ -2907,6 +2938,9 @@ def _maybe_spawn_renewal(harness: str, paths: dict[str, Path], session_id: str, 
             return doc
         updated = dict(entry)
         updated["renewal_in_flight_until"] = now + RENEWAL_IN_FLIGHT_SECONDS
+        # Take the 0 an answer left, so a 0 found when this renewal ends is from a later answer.
+        if updated.get("last_renewed_at") == 0:
+            del updated["last_renewed_at"]
         updated["updated_at"] = now
         current[session_id] = updated
         claimed["ok"] = True
@@ -3149,7 +3183,7 @@ def handle_mint_renewal_token(harness: str, mcp_url: str) -> int:
         _clear_mint_in_flight(paths["renewal"], mcp_url)
         return 0
     fallback_sid = _jwt_claim(access_token, "sid")
-    deadline = _PROCESS_START + REQUEST_DEADLINE_SECONDS
+    deadline = time.monotonic() + REQUEST_DEADLINE_SECONDS
     ssl_ctx = build_ssl_context()
     network_failed = False
     try:
@@ -3228,7 +3262,7 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
 
     pass_deadline = _PROCESS_START + RENEWAL_IN_FLIGHT_SECONDS
     ssl_ctx = build_ssl_context()
-    discovery_deadline = min(pass_deadline, _PROCESS_START + REQUEST_DEADLINE_SECONDS)
+    discovery_deadline = min(pass_deadline, time.monotonic() + REQUEST_DEADLINE_SECONDS)
     api_base: str | None = None
     discovery_failed = False
     try:

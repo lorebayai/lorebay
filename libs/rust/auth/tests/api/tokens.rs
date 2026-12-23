@@ -33,7 +33,7 @@ use lorebay_core::{
     get_space_join_prompt, list_task_groups, person_by_id, submit_person_request,
     tenant_slug_availability, tenants_by_id, tenants_by_slug,
 };
-use lorebay_database::Backend;
+use lorebay_database::{Backend, WRITE_BOUND};
 use lorebay_http::{
     ApiTime, AttemptLimit, Decision, ListenerKind, MemoryRateLimitStore, RateLimitCapabilities,
     RateLimitReservation, RateLimitStore, TargetNamespace, TransactionHit,
@@ -62,7 +62,7 @@ use super::helpers::{
     join_agent_setup, load_users_into, past_org_id, pending_device_code, person_id_in,
     read_sign_in_request, register_and_authorize, resolve_agent, response_json,
     timers_with_retention, token, token_sid, token_sub, until, verify_token,
-    wait_for_database_lock_waiters, with_database,
+    wait_for_database_lock_waiters, with_database, with_observed_sqlite,
 };
 
 lorebay_testkit::identity_fixture!();
@@ -5818,6 +5818,51 @@ async fn rotated_key_keeps_old_tokens_valid_until_they_expire() -> Result<()> {
         rotate_str(&a.state, Some("lorebay-cli"), &rt2).await?;
         ra.stop().await;
         rb.stop().await;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn rotate_signing_key_succeeds_when_write_lock_outlasts_one_attempt() -> Result<()> {
+    with_observed_sqlite(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let provider = harness.parts.get::<Arc<dyn KeyProvider>>();
+        let keys = CapturingKeys::builder()
+            .inner(provider.context("missing KeyProvider")?.clone())
+            .build();
+        let observer = db.observer.as_ref().context("missing observer")?;
+        let lock = hold_row(
+            observer,
+            "token_signing_key",
+            ("id", Uuid::nil()),
+            LockType::Update,
+        )
+        .await?;
+        let (rotated, released) = tokio::join!(
+            rotate_signing_key(
+                &db.database,
+                &keys,
+                &harness.state.config,
+                harness.clock.as_ref(),
+            ),
+            async {
+                // The first write starts as soon as the new key is wrapped.
+                until(Duration::from_secs(10), async || {
+                    let wrapped = keys.material.lock().unwrap_or_else(PoisonError::into_inner);
+                    Ok(wrapped.is_some().then_some(()))
+                })
+                .await?;
+                sleep(WRITE_BOUND * 2).await;
+                lock.rollback().await?;
+                anyhow::Ok(())
+            }
+        );
+        released?;
+        rotated?;
+        let key_file = Some(harness.key_file.clone());
+        let reopened = AuthHarness::open_with(db, key_file, default_bases()?, None, None).await?;
+        assert_eq!(read_jwks(&reopened.state).await?.keys.len(), 2);
         Ok(())
     })
     .await

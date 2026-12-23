@@ -181,6 +181,10 @@ impl Attempt {
                 };
                 image_process::convert(&self.streams, &version, (kind, rendition)).await?
             }
+            (Some(kind @ (Code | Json | Markdown | PlainText)), "still") => {
+                let wanted = (kind, RenditionKind::Still);
+                image_process::convert(&self.streams, &version, wanted).await?
+            }
             _ => return Err(AttemptFailure::Failed(anyhow!("no converter for this job"))),
         };
         Ok((version, rendition))
@@ -256,9 +260,11 @@ fn converted_pairs() -> Vec<(&'static str, &'static str)> {
     let pictures = [Image, Svg]
         .into_iter()
         .flat_map(|kind| [(kind, RenditionKind::Still), (kind, RenditionKind::Display)]);
+    let text_stills = [Code, Json, Markdown, PlainText].map(|kind| (kind, RenditionKind::Still));
     texts
         .into_iter()
         .chain(pictures)
+        .chain(text_stills)
         .map(|(kind, rendition)| (kind.as_str(), rendition_name(rendition)))
         .collect()
 }

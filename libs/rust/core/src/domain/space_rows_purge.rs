@@ -27,8 +27,8 @@ use crate::entity::{
     space_personal_context as context, space_personal_context_proposal as context_proposal,
     space_request_assignment as assignment, space_request_attachment_span as span,
     space_request_hold as request_hold, space_request_relay as relay,
-    space_request_rotation as rotation, space_slug as slug, space_task as task,
-    space_task_result as result, space_task_result_decision as decision,
+    space_request_rotation as rotation, space_search_name as search_name, space_slug as slug,
+    space_task as task, space_task_result as result, space_task_result_decision as decision,
     space_task_result_deliverable as deliverable, space_task_result_open_note as note,
     space_task_verdict as verdict, space_task_verified_item as item,
     space_task_verified_outcome as outcome,
@@ -193,7 +193,7 @@ pub(super) async fn end_space_access(
 
 const MAX_PURGE_ROWS: u64 = 1_000;
 const PART: &str = "core.space_rows";
-pub(super) const PURGE_STEPS: usize = 33;
+pub(super) const PURGE_STEPS: usize = 34;
 
 struct SpaceRowsPurge;
 
@@ -296,7 +296,12 @@ pub(super) async fn purge_space_batch(
         29 => delete_batch(hold::Entity, hold::Column::SpaceId.eq(id), limit),
         30 => delete_batch(member::Entity, member::Column::SpaceId.eq(id), limit),
         31 => delete_batch(slug::Entity, slug::Column::SpaceId.eq(id), limit),
-        32 => delete_batch(space::Entity, space::Column::Id.eq(id), limit),
+        32 => delete_batch(
+            search_name::Entity,
+            search_name::Column::SpaceId.eq(id),
+            limit,
+        ),
+        33 => delete_batch(space::Entity, space::Column::Id.eq(id), limit),
         _ => return Err(DbErr::Custom("Unknown space purge step".into())),
     };
     Ok(tx.execute(&delete).await?.rows_affected())

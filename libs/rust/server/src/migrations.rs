@@ -105,6 +105,7 @@ pub const OSS_TABLES: &[&str] = &[
     "space_request_hold",
     "space_request_relay",
     "space_request_rotation",
+    "space_search_name",
     "space_slug",
     "space_task",
     "space_task_result",

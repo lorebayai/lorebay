@@ -19,7 +19,7 @@ runs:
       id: cargo-cache
       uses: Swatinem/rust-cache@v2.9.3
       with:
-        shared-key: ci-linux-tests-lib-v7
+        shared-key: ci-linux-tests-lib-v8
         cache-directories: |
           ~/.cache/lorebay/entity-tools-postgres
           ~/.cache/lorebay/entity-tools-postgres-build
