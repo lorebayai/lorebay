@@ -434,7 +434,7 @@ export function EntryEditor({
           return;
         }
         if (namingFolder && draft.folderPath === undefined) {
-          refuse("Enter a folder name using letters or numbers.");
+          refuse("Enter a folder name. A folder can’t be named “.” or “..”.");
           return;
         }
         if (!draft.folder.trim()) {
