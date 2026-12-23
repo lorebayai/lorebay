@@ -596,6 +596,7 @@ fn assert_core_types_registered(registry: &TypeRegistry) {
         "comments.mentioned",
         "agents.new_sign_in",
         "agents.sign_in_unused",
+        "agents.sign_in_cut_off",
         "agents.disconnected",
         "agents.declined",
         "agents.removed_from_space",
