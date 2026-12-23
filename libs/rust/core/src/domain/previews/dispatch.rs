@@ -322,7 +322,7 @@ impl Attempt {
 
 /// The `(file kind, rendition kind)` pairs this server converts, with the `offered` renderer kinds' own;
 /// other jobs stay pending.
-fn converted_pairs(offered: &[PreviewKind]) -> Vec<(&'static str, &'static str)> {
+pub(super) fn converted_pairs(offered: &[PreviewKind]) -> Vec<(&'static str, &'static str)> {
     use PreviewFileKind::{Code, Csv, Image, Json, Markdown, PlainText, Svg};
     let texts = [Code, Csv, Json, Markdown, PlainText].map(|kind| (kind, RenditionKind::Text));
     let pictures = [Image, Svg]
