@@ -473,6 +473,16 @@ export interface TaskLinkHrefs {
   knowledge: (path: string) => string | undefined;
 }
 
+function blockedStatus({ flags }: TaskDetail) {
+  const [first, ...rest] = flags.filter(
+    ({ kind }) => kind === "blocked" || kind === "upstream_canceled",
+  );
+  if (!first) return undefined;
+  return rest.length > 0
+    ? `${first.words} and ${rest.length} more`
+    : first.words;
+}
+
 function plannedContent(task: TaskDetail, hrefs: TaskLinkHrefs | undefined) {
   const references = (links: TaskDetail["blocked_by"]) =>
     links.map((link) => ({
@@ -483,13 +493,7 @@ function plannedContent(task: TaskDetail, hrefs: TaskLinkHrefs | undefined) {
     }));
   return {
     brief: task.brief ?? undefined,
-    status:
-      task.flags
-        .filter(
-          ({ kind }) => kind === "blocked" || kind === "upstream_canceled",
-        )
-        .map(({ words }) => words)
-        .join(" · ") || undefined,
+    status: blockedStatus(task),
     blockedBy: references(task.blocked_by),
     blocks: references(task.blocks),
     knowledge: task.knowledge.map(({ path, removed }) => ({

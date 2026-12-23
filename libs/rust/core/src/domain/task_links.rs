@@ -548,7 +548,6 @@ async fn checked_blockers(
     Ok(rows)
 }
 
-/// The entries at `paths`, in the order given, each once.
 fn knowledge_refusal() -> TaskError {
     TaskError::Validation {
         field: "knowledge",
@@ -557,6 +556,7 @@ fn knowledge_refusal() -> TaskError {
     }
 }
 
+/// The entries at `paths`, in the order given, each once.
 async fn checked_knowledge(
     (state, caller): (&LibraryState, &Caller),
     tx: &DatabaseTransaction,

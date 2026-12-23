@@ -967,7 +967,10 @@ export function PlannedView({
   const { scene } = view;
   const { blockedBy = [], blocks = [], knowledge = [] } = content;
   const body =
-    content.brief || blockedBy.length || blocks.length || knowledge.length;
+    content.brief ||
+    blockedBy.length > 0 ||
+    blocks.length > 0 ||
+    knowledge.length > 0;
   return (
     <TwoTabs
       view={view}

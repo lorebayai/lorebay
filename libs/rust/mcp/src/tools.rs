@@ -243,8 +243,10 @@ async fn start_or_plan(
     // start_task's schema takes none of these, so only create_task sends them.
     let (brief, blocked_by, knowledge) = (
         arguments.optional_string("brief"),
-        arguments.optional_strings("blocked_by"),
-        arguments.optional_strings("knowledge"),
+        arguments.optional_id_list("blocked_by")?,
+        arguments
+            .optional_string_list("knowledge")?
+            .unwrap_or_default(),
     );
     let written = write_once(state, call, async |write| {
         let task = NewTask::builder()
