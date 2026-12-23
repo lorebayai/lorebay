@@ -483,12 +483,33 @@ async fn apply_verdict(
         same_party,
     )
     .await?;
+    finish_verdict_write(
+        write,
+        caller,
+        (task, &result_row, open_request, standing),
+        (&request, &payload, relay.as_ref()),
+    )
+    .await
+}
+
+async fn finish_verdict_write(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (task, result_row, open_request, standing): (
+        &space_task::Model,
+        &space_task_result::Model,
+        Option<space_person_request::Model>,
+        StandingVerdicts,
+    ),
+    (request, payload, relay): (&VerdictRequest, &PreparedVerdict, Option<&RelayContext>),
+) -> Result<TaskVerdictOutcome, TaskError> {
+    let caller_person_id = require_stored_id(caller.person_id())?;
     let current_revision = standing.latest.as_ref().map_or(0, |row| row.sequence);
     if let Some(first) = standing.latest.as_ref().filter(|row| {
         is_same_person_repeat(
             row,
             caller_person_id,
-            &payload,
+            payload,
             request.review_revision(),
             (current_revision, standing.previous_revision),
         )
@@ -497,7 +518,7 @@ async fn apply_verdict(
         return build_verdict_outcome(
             write.transaction(),
             (write.state(), caller),
-            (task, &result_row),
+            (task, result_row),
             (first.clone(), current_revision),
         )
         .await;
@@ -507,7 +528,7 @@ async fn apply_verdict(
         &caller.tenant_id,
         (
             task,
-            &result_row,
+            result_row,
             open_request.as_ref(),
             standing.latest.as_ref(),
         ),
@@ -517,8 +538,8 @@ async fn apply_verdict(
     persist_verdict(
         write,
         caller,
-        (task, &result_row, open_request, standing.latest.as_ref()),
-        (&request, &payload, relay.as_ref(), standing.highest_sequence + 1),
+        (task, result_row, open_request, standing.latest.as_ref()),
+        (request, payload, relay, standing.highest_sequence + 1),
     )
     .await
 }
@@ -558,7 +579,11 @@ async fn prepare_relay_verdict(
             version: result_row.version,
             request: open_request,
         },
-        (sign_in, request.quote().map(str::to_owned), request.relay_act()),
+        (
+            sign_in,
+            request.quote().map(str::to_owned),
+            request.relay_act(),
+        ),
     )
     .await
     .map_err(task_relay_error)
@@ -913,30 +938,11 @@ async fn persist_verdict(
 ) -> Result<TaskVerdictOutcome, TaskError> {
     let now = write.now_millis()?;
     let now_db = stored_time(now)?;
-    let (decided_channel, decided_device) = decided_channel_and_device(caller);
+    let model = verdict_active_model(caller, task, result_row, payload, (sequence, now_db))?;
     let inserted = TaskVerdictRepository::builder()
         .connection(write.transaction())
         .build()
-        .insert(space_task_verdict::ActiveModel {
-            id: Set(primary_key()),
-            tenant_id: Set(task.tenant_id),
-            space_id: Set(task.space_id),
-            task_result_id: Set(result_row.id),
-            sequence: Set(sequence),
-            verdict: Set(payload.verdict.as_str().to_owned()),
-            decided_by: Set(require_stored_id(caller.person_id())?),
-            decided_channel: Set(decided_channel.to_owned()),
-            decided_device: Set(decided_device),
-            own_party: Set(payload.own_party),
-            reason: Set(payload.reason.clone()),
-            return_tag: Set(payload.return_tag.map(|tag| tag.as_str().to_owned())),
-            decline_reason: Set(payload
-                .decline_reason
-                .map(|reason| reason.as_str().to_owned())),
-            decline_of_task_id: Set(payload.decline_of_task_id),
-            created_at: Set(now_db),
-            updated_at: Set(now_db),
-        })
+        .insert(model)
         .await?;
     if let Some(relay) = relay {
         relay
@@ -957,7 +963,12 @@ async fn persist_verdict(
     TaskResultRepository::builder()
         .connection(write.transaction())
         .build()
-        .set_review(result_row.id, payload.verdict.as_str(), Some(now_db), now_db)
+        .set_review(
+            result_row.id,
+            payload.verdict.as_str(),
+            Some(now_db),
+            now_db,
+        )
         .await?;
     let resolved_request_id = open_request.as_ref().map(|req| req.id);
     if let Some(req) = open_request {
@@ -979,6 +990,36 @@ async fn persist_verdict(
         (inserted, sequence),
     )
     .await
+}
+
+fn verdict_active_model(
+    caller: &Caller,
+    task: &space_task::Model,
+    result_row: &space_task_result::Model,
+    payload: &PreparedVerdict,
+    (sequence, now_db): (i64, DateTimeWithTimeZone),
+) -> Result<space_task_verdict::ActiveModel, TaskError> {
+    let (decided_channel, decided_device) = decided_channel_and_device(caller);
+    Ok(space_task_verdict::ActiveModel {
+        id: Set(primary_key()),
+        tenant_id: Set(task.tenant_id),
+        space_id: Set(task.space_id),
+        task_result_id: Set(result_row.id),
+        sequence: Set(sequence),
+        verdict: Set(payload.verdict.as_str().to_owned()),
+        decided_by: Set(require_stored_id(caller.person_id())?),
+        decided_channel: Set(decided_channel.to_owned()),
+        decided_device: Set(decided_device),
+        own_party: Set(payload.own_party),
+        reason: Set(payload.reason.clone()),
+        return_tag: Set(payload.return_tag.map(|tag| tag.as_str().to_owned())),
+        decline_reason: Set(payload
+            .decline_reason
+            .map(|reason| reason.as_str().to_owned())),
+        decline_of_task_id: Set(payload.decline_of_task_id),
+        created_at: Set(now_db),
+        updated_at: Set(now_db),
+    })
 }
 
 fn queue_acceptance_arrival(
@@ -1284,6 +1325,36 @@ fn build_verdict_relay<'a>(
     Ok(VerdictRelayContext { row: relay, built })
 }
 
+fn verdict_channel(
+    row: &space_task_verdict::Model,
+    relay: Option<&VerdictRelayContext<'_>>,
+) -> String {
+    match relay {
+        Some(relay) => relay_channel(relay.row, &relay.built.agent.name),
+        None => format_channel(
+            Some(row.decided_channel.as_str()),
+            row.decided_device.as_deref(),
+        ),
+    }
+}
+
+fn voided_by_person(
+    names: &HashMap<String, String>,
+    relay: Option<&VerdictRelayContext<'_>>,
+) -> Result<Option<TaskVerdictPerson>, DbErr> {
+    relay
+        .and_then(|relay| relay.row.voided_by)
+        .map(|id| {
+            let id_str = id.to_string();
+            let name = names
+                .get(&id_str)
+                .cloned()
+                .ok_or_else(|| DbErr::Type("Missing voided_by person name".into()))?;
+            Ok(TaskVerdictPerson { id: id_str, name })
+        })
+        .transpose()
+}
+
 pub(super) fn verdict_from_row(
     row: space_task_verdict::Model,
     version: i64,
@@ -1312,25 +1383,8 @@ pub(super) fn verdict_from_row(
     let decline_of = row
         .decline_of_task_id
         .and_then(|id| tasks.get(&id).cloned());
-    let channel = match &relay {
-        Some(relay) => relay_channel(relay.row, &relay.built.agent.name),
-        None => format_channel(
-            Some(row.decided_channel.as_str()),
-            row.decided_device.as_deref(),
-        ),
-    };
-    let voided_by = relay
-        .as_ref()
-        .and_then(|relay| relay.row.voided_by)
-        .map(|id| {
-            let id_str = id.to_string();
-            let name = names
-                .get(&id_str)
-                .cloned()
-                .ok_or_else(|| DbErr::Type("Missing voided_by person name".into()))?;
-            Ok::<_, DbErr>(TaskVerdictPerson { id: id_str, name })
-        })
-        .transpose()?;
+    let channel = verdict_channel(&row, relay.as_ref());
+    let voided_by = voided_by_person(names, relay.as_ref())?;
     let mut words = format_verdict_words(
         verdict,
         version,

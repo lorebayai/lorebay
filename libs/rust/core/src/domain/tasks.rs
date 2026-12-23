@@ -1876,7 +1876,10 @@ async fn populate_done_task_review(
     } else {
         None
     };
-    let latest_id = verdict_rows.iter().map(|row| (row.id, row.clone())).collect::<HashMap<_, _>>();
+    let latest_id = verdict_rows
+        .iter()
+        .map(|row| (row.id, row.clone()))
+        .collect::<HashMap<_, _>>();
     let built = build_task_verdicts(
         (state, Some(caller)),
         (handle.transaction(), &caller.tenant_id),

@@ -547,13 +547,8 @@ pub async fn not_me_request(
     let observed = not_me_parent(write, caller, target).await?;
     let relay = relay_for_void(write, caller, &observed, decision).await?;
     if observed.kind == "result" {
-        return super::verdict_not_me::not_me_verdict(
-            write,
-            caller,
-            target,
-            (&relay, step, input),
-        )
-        .await;
+        return super::verdict_not_me::not_me_verdict(write, caller, target, (&relay, step, input))
+            .await;
     }
     if observed.kind != "knowledge" {
         return not_me_decision(write, caller, target, (&relay, step, input.quote)).await;
@@ -832,7 +827,11 @@ fn void_fact(
     metadata.insert("after".into(), serde_json::json!(parent.status));
     metadata.insert(
         crate::REQUEST_WAITS_ON_AFTER.into(),
-        serde_json::json!((parent.status == "pending").then_some(parent.waits_on).flatten()),
+        serde_json::json!(
+            (parent.status == "pending")
+                .then_some(parent.waits_on)
+                .flatten()
+        ),
     );
     metadata.insert("decision".into(), serde_json::json!(decision));
     let refs = vec![object_refs("request", parent.id, parent.space_id)];
@@ -993,11 +992,7 @@ async fn relay_for_void(
                     child.decision_id == Some(decision) && child.decided_by == person
                 });
         return Err(if own {
-            let noun = decision_noun(
-                own_verdict
-                    .as_deref()
-                    .or(observed.resolution_decision.as_deref()),
-            );
+            let noun = decision_noun(own_verdict.or(observed.resolution_decision.as_deref()));
             super::request_ask::invalid(
                 "decision",
                 &format!(

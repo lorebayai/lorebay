@@ -2,9 +2,7 @@ use sea_orm::Set;
 use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
-use super::request_ask::{
-    clean_text, invalid, space_request_destination, space_task_destination,
-};
+use super::request_ask::{clean_text, invalid, space_request_destination, space_task_destination};
 use super::{CHECKPOINT_MAX_CHARACTERS, PersonRequestError, agent_join_destination};
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{space_knowledge, space_person_request, space_request_relay, space_task};
@@ -224,13 +222,18 @@ pub(super) async fn refusal_words(
     let parent = target.request();
     let names = relay_names(write, caller, target, space).await?;
     // A Host request in no space has no number, so its words name no key.
-    let key = parent.and_then(|row| row.number).map_or_else(String::new, |number| {
-        format!(" ({})", format_key(KeyKind::Request, number))
-    });
+    let key = parent
+        .and_then(|row| row.number)
+        .map_or_else(String::new, |number| {
+            format!(" ({})", format_key(KeyKind::Request, number))
+        });
     let verb = act.verb();
     let prefix = match target {
         RelayTarget::Entry(_, entry) => {
-            format!("{}'s change to {} isn't {verb} yet{key}.", names.asker, entry.path)
+            format!(
+                "{}'s change to {} isn't {verb} yet{key}.",
+                names.asker, entry.path
+            )
         }
         RelayTarget::Request(row) => {
             let subject = request_subject(write, caller, row).await?;
@@ -241,48 +244,59 @@ pub(super) async fn refusal_words(
             format!("{task_key}'s v{version} isn't {verb} yet.")
         }
     };
-    let link = match (parent, space) {
-        (Some(parent), Some(space)) => {
-            space_request_destination(
-                write.transaction(),
-                &write.state().settings().web_base,
-                &caller.tenant_id,
-                space,
-                parent
-                    .number
-                    .ok_or_else(|| anyhow::anyhow!("Missing request number"))?,
-            )
-            .await?
-        }
-        (None, Some(space)) => match target {
-            RelayTarget::Result { task, .. } => {
-                space_task_destination(
-                    write.transaction(),
-                    &write.state().settings().web_base,
-                    &caller.tenant_id,
-                    space,
-                    task.number,
-                )
-                .await?
-            }
-            _ => return Err(PersonRequestError::NotFound),
-        },
-        (Some(parent), None) => agent_join_destination(
-            write.transaction(),
-            &write.state().settings().web_base,
-            &caller.tenant_id,
-            &parent.id.to_string(),
-        )
-        .await
-        .map_err(anyhow::Error::from)?,
-        (None, None) => return Err(PersonRequestError::NotFound),
-    };
+    let link = refusal_destination(write, caller, target, parent, space).await?;
     Ok(RelayWords {
         prefix,
         person: names.person,
         link,
         agent: names.agent,
     })
+}
+
+async fn refusal_destination(
+    write: &Write<'_>,
+    caller: &Caller,
+    target: RelayTarget<'_>,
+    parent: Option<&space_person_request::Model>,
+    space: Option<Uuid>,
+) -> Result<String, PersonRequestError> {
+    let base = &write.state().settings().web_base;
+    match (parent, space) {
+        (Some(parent), Some(space)) => {
+            space_request_destination(
+                write.transaction(),
+                base,
+                &caller.tenant_id,
+                space,
+                parent
+                    .number
+                    .ok_or_else(|| anyhow::anyhow!("Missing request number"))?,
+            )
+            .await
+        }
+        (None, Some(space)) => match target {
+            RelayTarget::Result { task, .. } => {
+                space_task_destination(
+                    write.transaction(),
+                    base,
+                    &caller.tenant_id,
+                    space,
+                    task.number,
+                )
+                .await
+            }
+            _ => Err(PersonRequestError::NotFound),
+        },
+        (Some(parent), None) => Ok(agent_join_destination(
+            write.transaction(),
+            base,
+            &caller.tenant_id,
+            &parent.id.to_string(),
+        )
+        .await
+        .map_err(anyhow::Error::from)?),
+        (None, None) => Err(PersonRequestError::NotFound),
+    }
 }
 
 struct RelayNames {

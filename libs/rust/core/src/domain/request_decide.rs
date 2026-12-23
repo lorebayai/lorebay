@@ -1579,22 +1579,13 @@ async fn resolve_immediate(
     }
     let (decided_channel, decided_device) = decided_channel_and_device(caller);
     let decision = Uuid::now_v7();
-    if let Some(mut hold) = hold
-        && hold.state == "held"
-    {
-        hold.state = "beaten".into();
-        hold.beaten_by = stored_id(caller.person_id());
-        hold.beaten_channel = Some(decided_channel.into());
-        // Names the relay whose words the beaten pick reads, even once that decision is voided.
-        hold.decision_id = relay.is_some().then_some(decision);
-        hold.beaten_at = Some(now.fixed_offset());
-        hold.updated_at = now.fixed_offset();
-        RequestHoldRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .update(hold.into_active_model().reset_all())
-            .await?;
-    }
+    mark_beaten_hold(
+        write,
+        caller,
+        hold,
+        (decision, decided_channel, relay.is_some(), now),
+    )
+    .await?;
     row.status = "resolved".into();
     row.decided_by = stored_id(caller.person_id());
     row.decided_at = Some(now.fixed_offset());
@@ -1628,6 +1619,30 @@ async fn resolve_immediate(
             ),
         );
     }
+    Ok(())
+}
+
+async fn mark_beaten_hold(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    hold: Option<space_request_hold::Model>,
+    (decision, decided_channel, has_relay, now): (Uuid, &str, bool, DateTime<Utc>),
+) -> Result<(), PersonRequestError> {
+    let Some(mut hold) = hold.filter(|row| row.state == "held") else {
+        return Ok(());
+    };
+    hold.state = "beaten".into();
+    hold.beaten_by = stored_id(caller.person_id());
+    hold.beaten_channel = Some(decided_channel.into());
+    // Names the relay whose words the beaten pick reads, even once that decision is voided.
+    hold.decision_id = has_relay.then_some(decision);
+    hold.beaten_at = Some(now.fixed_offset());
+    hold.updated_at = now.fixed_offset();
+    RequestHoldRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(hold.into_active_model().reset_all())
+        .await?;
     Ok(())
 }
 

@@ -278,7 +278,14 @@ pub(crate) async fn space_request_destination(
     number: i64,
 ) -> Result<String, PersonRequestError> {
     let key = format_key(KeyKind::Request, number);
-    space_record_destination(transaction, web_base, tenant_id, space_id, ("requests", &key)).await
+    space_record_destination(
+        transaction,
+        web_base,
+        tenant_id,
+        space_id,
+        ("requests", &key),
+    )
+    .await
 }
 
 pub(crate) async fn space_task_destination(

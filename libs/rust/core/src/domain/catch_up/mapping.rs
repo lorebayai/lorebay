@@ -491,14 +491,7 @@ fn anchor_task(
 fn change_values(event: &Event) -> Value {
     Value::Object(
         [
-            "action",
-            "decision",
-            "edited",
-            "kind",
-            "relayed",
-            "request",
-            "verdict",
-            "before",
+            "action", "decision", "edited", "kind", "relayed", "request", "verdict", "before",
             "after",
         ]
         .into_iter()

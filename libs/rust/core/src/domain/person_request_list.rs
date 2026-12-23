@@ -553,20 +553,7 @@ pub(super) async fn project_requests_at(
     let (verdicts, results, decline_tasks) = result_verdicts((handle, state), caller, rows).await?;
     let (relays, not_me) = projection_relays(handle, tenant, caller, (rows, &holds)).await?;
     let mut people = projection_people(rows, &children, &assignments, &approvals);
-    people.extend(
-        rows.iter()
-            .filter_map(|row| row.decided_by)
-            .chain(holds.iter().filter_map(|hold| hold.beaten_by))
-            .chain(verdicts.values().map(|verdict| verdict.decided_by))
-            .map(|id| id.to_string()),
-    );
-    people.extend(
-        relays
-            .values()
-            .flat_map(|relay| [Some(relay.person_id), relay.voided_by])
-            .flatten()
-            .map(|id| id.to_string()),
-    );
+    extend_projection_people(&mut people, rows, &holds, &verdicts, &relays);
     let names = people_names(handle.transaction(), tenant, &people).await?;
     let (spaces, roles, tasks, attached) = projection_context(handle, caller, rows).await?;
     let agent_counts = request_agent_counts(handle, caller, rows, (mode, now)).await?;
@@ -605,6 +592,29 @@ type RelayedRequests = (
     HashMap<Uuid, relay::Model>,
     HashMap<super::DecisionTarget, super::NotMeRead>,
 );
+
+fn extend_projection_people(
+    people: &mut Vec<String>,
+    rows: &[space_person_request::Model],
+    holds: &[space_request_hold::Model],
+    verdicts: &HashMap<Uuid, space_task_verdict::Model>,
+    relays: &HashMap<Uuid, relay::Model>,
+) {
+    people.extend(
+        rows.iter()
+            .filter_map(|row| row.decided_by)
+            .chain(holds.iter().filter_map(|hold| hold.beaten_by))
+            .chain(verdicts.values().map(|verdict| verdict.decided_by))
+            .map(|id| id.to_string()),
+    );
+    people.extend(
+        relays
+            .values()
+            .flat_map(|relay| [Some(relay.person_id), relay.voided_by])
+            .flatten()
+            .map(|id| id.to_string()),
+    );
+}
 
 async fn projection_relays(
     handle: OperationHandle<'_>,
@@ -1072,29 +1082,7 @@ impl RequestProjection<'_> {
             .decided_at
             .ok_or_else(|| anyhow::anyhow!("Resolved request has no time"))?;
         let resolution_relay = self.relay(row)?;
-        let verdict = row
-            .decision_id
-            .filter(|_| row.kind == "result")
-            .and_then(|id| self.verdicts.get(&id));
-        let outcome = match (verdict, knowledge) {
-            (Some(verdict), _) => {
-                let relay = self
-                    .relays
-                    .get(&verdict.id)
-                    .zip(resolution_relay.clone())
-                    .map(|(row, built)| VerdictRelayContext { row, built });
-                verdict_from_row(
-                    verdict.clone(),
-                    row.target_version,
-                    self.names,
-                    self.decline_tasks,
-                    relay,
-                )?
-                .words
-            }
-            (None, Some((_, outcome))) => outcome,
-            (None, None) => decision_outcome(row),
-        };
+        let outcome = self.resolution_outcome(row, knowledge.as_ref(), &resolution_relay)?;
         Ok(Some(RequestResolution {
             by: person(self.names, by)?,
             resolved_at: ApiTime(at.with_timezone(&Utc)),
@@ -1117,6 +1105,37 @@ impl RequestProjection<'_> {
                     _ => None,
                 }),
         }))
+    }
+
+    fn resolution_outcome(
+        &self,
+        row: &space_person_request::Model,
+        knowledge: Option<&(&'static str, String)>,
+        resolution_relay: &Option<RequestRelay>,
+    ) -> Result<String, PersonRequestError> {
+        let verdict = row
+            .decision_id
+            .filter(|_| row.kind == "result")
+            .and_then(|id| self.verdicts.get(&id));
+        if let Some(verdict) = verdict {
+            let relay = self
+                .relays
+                .get(&verdict.id)
+                .zip(resolution_relay.clone())
+                .map(|(row, built)| VerdictRelayContext { row, built });
+            return Ok(verdict_from_row(
+                verdict.clone(),
+                row.target_version,
+                self.names,
+                self.decline_tasks,
+                relay,
+            )?
+            .words);
+        }
+        Ok(match knowledge {
+            Some((_, outcome)) => outcome.clone(),
+            None => decision_outcome(row),
+        })
     }
 
     fn resolution_bound(&self, row: &space_person_request::Model) -> DecisionBound {

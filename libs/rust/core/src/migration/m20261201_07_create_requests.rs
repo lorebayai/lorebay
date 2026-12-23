@@ -1578,6 +1578,18 @@ fn request_relay_checks(table: &mut TableCreateStatement) {
                     .add(Expr::col(R::VoidedAt).is_not_null()),
             ),
     ));
+    request_relay_target_checks(table);
+    table.index(
+        Index::create()
+            .name("space_request_relay_knowledge_id_version_key")
+            .unique()
+            .col(R::KnowledgeId)
+            .col(R::Version),
+    );
+}
+
+fn request_relay_target_checks(table: &mut TableCreateStatement) {
+    use SpaceRequestRelay as R;
     table.check((
         "space_request_relay_version_check",
         Cond::any()
@@ -1622,11 +1634,4 @@ fn request_relay_checks(table: &mut TableCreateStatement) {
             .add(Expr::col(R::RequestId).is_not_null())
             .add(Expr::col(R::Operation).is_in(["accept_task", "return_task", "decline_task"])),
     ));
-    table.index(
-        Index::create()
-            .name("space_request_relay_knowledge_id_version_key")
-            .unique()
-            .col(R::KnowledgeId)
-            .col(R::Version),
-    );
 }

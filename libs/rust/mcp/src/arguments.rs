@@ -644,7 +644,10 @@ impl Arguments {
             .map(str::to_owned)
     }
 
-    pub(crate) fn optional_string_list(&self, name: &str) -> Result<Option<Vec<String>>, ToolError> {
+    pub(crate) fn optional_string_list(
+        &self,
+        name: &str,
+    ) -> Result<Option<Vec<String>>, ToolError> {
         self.values
             .get(name)
             .map(|value| {

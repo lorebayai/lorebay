@@ -255,40 +255,8 @@ impl TaskResults {
         )
         .await?;
         name_deleted_links(&mut hydrated);
-        let result_meta: HashMap<_, _> = rows
-            .iter()
-            .filter_map(|row| {
-                let task_number = task_numbers.get(&row.task_id)?;
-                Some((
-                    row.id,
-                    VerdictResultMeta {
-                        version: row.version,
-                        agent_id: row.agent_id,
-                        task_key: format_key(KeyKind::Task, *task_number),
-                    },
-                ))
-            })
-            .collect();
-        let verdict_rows = TaskVerdictRepository::builder()
-            .connection(tx)
-            .build()
-            .for_results(&result_meta.keys().copied().collect::<Vec<_>>())
-            .await?;
-        let by_id: HashMap<_, _> = verdict_rows
-            .iter()
-            .map(|row| (row.id, row.clone()))
-            .collect();
-        let verdicts =
-            build_verdicts_by_result((state, None), (tx, &tenant), &result_meta, verdict_rows)
-                .await?;
-        let latest_verdicts = verdicts
-            .iter()
-            .filter_map(|(result_id, list)| {
-                let standing = list.iter().rfind(|verdict| verdict.voided_by.is_none())?;
-                let id = Uuid::parse_str(&standing.id).ok()?;
-                Some((*result_id, by_id.get(&id)?.clone()))
-            })
-            .collect();
+        let (verdicts, latest_verdicts) =
+            load_export_verdicts(tx, state, &tenant, (&task_numbers, &rows)).await?;
         let mut grouped = HashMap::<_, Vec<_>>::new();
         for row in rows {
             grouped.entry(row.task_id).or_default().push(row);
@@ -429,6 +397,51 @@ impl TaskResults {
         }
         Ok(())
     }
+}
+
+async fn load_export_verdicts(
+    tx: &DatabaseTransaction,
+    state: &LibraryState,
+    tenant: &str,
+    (task_numbers, rows): (&HashMap<Uuid, i64>, &[result::Model]),
+) -> Result<(
+    HashMap<Uuid, Vec<TaskVerdict>>,
+    HashMap<Uuid, verdict::Model>,
+)> {
+    let result_meta: HashMap<_, _> = rows
+        .iter()
+        .filter_map(|row| {
+            let task_number = task_numbers.get(&row.task_id)?;
+            Some((
+                row.id,
+                VerdictResultMeta {
+                    version: row.version,
+                    agent_id: row.agent_id,
+                    task_key: format_key(KeyKind::Task, *task_number),
+                },
+            ))
+        })
+        .collect();
+    let verdict_rows = TaskVerdictRepository::builder()
+        .connection(tx)
+        .build()
+        .for_results(&result_meta.keys().copied().collect::<Vec<_>>())
+        .await?;
+    let by_id: HashMap<_, _> = verdict_rows
+        .iter()
+        .map(|row| (row.id, row.clone()))
+        .collect();
+    let verdicts =
+        build_verdicts_by_result((state, None), (tx, tenant), &result_meta, verdict_rows).await?;
+    let latest = verdicts
+        .iter()
+        .filter_map(|(result_id, list)| {
+            let standing = list.iter().rfind(|verdict| verdict.voided_by.is_none())?;
+            let id = Uuid::parse_str(&standing.id).ok()?;
+            Some((*result_id, by_id.get(&id)?.clone()))
+        })
+        .collect();
+    Ok((verdicts, latest))
 }
 
 fn name_deleted_links(hydrated: &mut HashMap<Uuid, TaskResult>) {
