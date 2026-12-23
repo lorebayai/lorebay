@@ -657,7 +657,9 @@ async fn run_people_page(
 }
 
 fn person_access(caller: &Caller, person: &Person) -> Option<PersonAccess> {
-    (caller.org_role == Some(OrgRole::Admin)).then(|| PersonAccess {
+    let org_admin =
+        caller.tenant_kind == TenantKind::Org && caller.org_role == Some(OrgRole::Admin);
+    org_admin.then(|| PersonAccess {
         space_role_cap: person.space_role_cap.clone(),
         grants: person.grants.clone(),
     })
