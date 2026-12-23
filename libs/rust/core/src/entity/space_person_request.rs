@@ -69,6 +69,9 @@ pub struct Model {
     pub resolution_decision: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub resolution_text: Option<String>,
+    pub opened_by: Option<Uuid>,
+    pub opened_at: Option<DateTimeWithTimeZone>,
+    pub opening_id: Option<Uuid>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -92,6 +95,14 @@ pub enum Relation {
     #[sea_orm(
         belongs_to = "super::space_person::Entity",
         from = "(Column::TenantId, Column::DecidedBy)",
+        to = "(super::space_person::Column::TenantId, super::space_person::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpacePerson4,
+    #[sea_orm(
+        belongs_to = "super::space_person::Entity",
+        from = "(Column::TenantId, Column::OpenedBy)",
         to = "(super::space_person::Column::TenantId, super::space_person::Column::Id)",
         on_update = "NoAction",
         on_delete = "NoAction"

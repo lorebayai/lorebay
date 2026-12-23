@@ -11,8 +11,8 @@ use lorebay_core::{
     TaskFlag, TaskFlagKind, TaskReason, TaskResultDraft, TaskResultInput, TaskState, TenantKind,
     add_checkpoint, add_person, add_space_member, answer_request, ask_question, cancel_task,
     change_task, claim_task, create_space_as_owner, decode_task_id, delete_task, finish_task,
-    not_me_request, plan_task, read_person_request, read_task_results, remove_agent,
-    renew_task_claim,
+    not_me_request, plan_task, read_person_request, read_task_by_id, read_task_results,
+    record_task_opening_if_needed, remove_agent, renew_task_claim,
 };
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, LockType, Query, SelectStatement};
 use sea_orm::{ConnectionTrait, TransactionTrait};
@@ -1195,6 +1195,39 @@ async fn assert_planned_finish_recipients(
         failed_event.recipients,
         vec![uuid::Uuid::parse_str(&other.person_id).unwrap()]
     );
+    assert_only_sponsor_opens(fixture, planned_failed, other).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario assertions verify who may open a failed task"
+)]
+async fn assert_only_sponsor_opens(fixture: &Fixture, task: &CreatedTask, agent: &Caller) {
+    let sponsor = Caller {
+        person_id: agent.person_id.clone(),
+        channel: Some(ActorChannel::Cli),
+        ..fixture.person.clone()
+    };
+    // The space's Owner reads the task too, and is not its sponsor.
+    let owner = Caller {
+        channel: Some(ActorChannel::Cli),
+        ..fixture.person.clone()
+    };
+    let opened = Query::select()
+        .column(Alias::new("sponsor_opened_at"))
+        .from(Alias::new("space_task"))
+        .and_where(Expr::col(Alias::new("sponsor_opened_at")).is_not_null())
+        .to_owned();
+    for (caller, expected) in [(agent, 0), (&owner, 0), (&sponsor, 1)] {
+        let read = read_task_by_id(&fixture.state, caller, task.task_id.expose(), None)
+            .await
+            .unwrap();
+        record_task_opening_if_needed(&fixture.state, caller, &read, None)
+            .await
+            .unwrap();
+        let rows = fixture.database.query_all(&opened).await.unwrap();
+        assert_eq!(rows.len(), expected);
+    }
 }
 
 #[expect(

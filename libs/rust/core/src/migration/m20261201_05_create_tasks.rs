@@ -328,6 +328,7 @@ fn task_ending_columns(table: &mut TableCreateStatement) {
         .col(text_null(SpaceTask::FailureNeeds))
         .col(text_null(SpaceTask::FailureNext))
         .col(text_null(SpaceTask::SideEffects))
+        .col(timestamp_with_time_zone_null(SpaceTask::SponsorOpenedAt))
         .col(text_null(SpaceTask::CancelCode))
         .col(text_null(SpaceTask::CancelWords))
         .col(uuid_null(SpaceTask::CancelOf))

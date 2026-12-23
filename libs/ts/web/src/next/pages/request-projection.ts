@@ -60,6 +60,7 @@ export type FocusedRequestModel = {
   notice?: Receipt;
   staleDecisionText?: string;
   readOnlyHint?: string;
+  waitsOnReader: boolean;
   knowledge: Readonly<Record<string, { approve?: string; decline?: string }>>;
   writeTarget: RequestWriteTarget;
 };
@@ -572,6 +573,10 @@ export function projectFocusedRequest(
   return {
     id: req.id,
     key,
+    waitsOnReader:
+      req.status === "pending" &&
+      !!ctx.reader &&
+      req.waits_on?.id === ctx.reader,
     namespace: ctx.namespace,
     spaceSlug: req.space?.slug,
     status: req.status,

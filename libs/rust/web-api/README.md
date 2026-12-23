@@ -40,6 +40,8 @@ content; a historical version retains its own kind and content.
 
 `GET /namespaces/{namespace}/tasks` lists the caller's agents' working and
 waiting tasks across readable, policy-allowed spaces, each with its space.
+`tasks/{task}` under the namespace reads one by its ID. A web read of a request
+or failed task with `opening` records that the person it waits on saw it.
 
 `GET /namespaces/{namespace}/requests` returns people's waiting lists and
 unfiltered space counts. Agents receive `{server_time, text, items,
