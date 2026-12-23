@@ -3,13 +3,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use lorebay_core::{
-    Caller, CancelTaskInput, CreatedTask, NewCheckpoint, NewSpace, PersonDetails, SpaceRole,
-    TaskAccessError, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskError,
-    TaskFailure, TaskFailureInput, TaskFailureSource, TaskFinishInput, TaskFlag, TaskFlagKind,
-    TaskReason, TaskResultDraft, TaskResultInput, TaskState, TenantKind, add_checkpoint,
-    add_person, add_space_member, cancel_task, change_task, claim_task, create_space_as_owner,
-    delete_task, finish_task, plan_task, read_task_results, renew_task_claim,
+    ActorChannel, Caller, CancelTaskInput, CreatedTask, NewCheckpoint, NewSpace, PersonDetails,
+    SpaceRole, TaskAccessError, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding,
+    TaskError, TaskFailure, TaskFailureInput, TaskFailureSource, TaskFinishInput, TaskFlag,
+    TaskFlagKind, TaskReason, TaskResultDraft, TaskResultInput, TaskState, TenantKind,
+    add_checkpoint, add_person, add_space_member, cancel_task, change_task, claim_task,
+    create_space_as_owner, delete_task, finish_task, plan_task, read_task_by_id, read_task_results,
+    record_task_opening_if_needed, renew_task_claim,
 };
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use tokio::sync::mpsc;
 
 use super::add_space_admin;
@@ -769,6 +772,34 @@ async fn assert_planned_finish_recipients(
         failed_event.recipients,
         vec![uuid::Uuid::parse_str(&other.person_id).unwrap()]
     );
+    assert_only_sponsor_opens(fixture, planned_failed, other).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario assertions verify who may open a failed task"
+)]
+async fn assert_only_sponsor_opens(fixture: &Fixture, task: &CreatedTask, agent: &Caller) {
+    let sponsor = Caller {
+        person_id: agent.person_id.clone(),
+        channel: Some(ActorChannel::Cli),
+        ..fixture.person.clone()
+    };
+    let opened = Query::select()
+        .column(Alias::new("sponsor_opened_at"))
+        .from(Alias::new("space_task"))
+        .and_where(Expr::col(Alias::new("sponsor_opened_at")).is_not_null())
+        .to_owned();
+    for (caller, expected) in [(agent, 0), (&sponsor, 1)] {
+        let read = read_task_by_id(&fixture.state, caller, task.task_id.expose(), None)
+            .await
+            .unwrap();
+        record_task_opening_if_needed(&fixture.state, caller, &read, None)
+            .await
+            .unwrap();
+        let rows = fixture.database.query_all(&opened).await.unwrap();
+        assert_eq!(rows.len(), expected);
+    }
 }
 
 #[expect(

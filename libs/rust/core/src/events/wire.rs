@@ -291,6 +291,11 @@ pub const REQUEST_CREATED: EventKind = EventKind {
     name: "request.created",
     version: 1,
 };
+/// `MarkRequestOpened`: the first opening by the person a request waits on.
+pub const REQUEST_OPENED: EventKind = EventKind {
+    name: "request.opened",
+    version: 1,
+};
 /// `AddRequestReminders`: a moment for the person an open request waits on once due.
 pub const REQUEST_REMINDER_DUE: EventKind = EventKind {
     name: "request.reminder_due",
@@ -468,6 +473,7 @@ const CORE_KINDS: &[EventKind] = &[
     REQUEST_DECISION_VOIDED,
     REQUEST_HELD,
     REQUEST_HOLD_TAKEN_BACK,
+    REQUEST_OPENED,
     REQUEST_PASSED_ON,
     REQUEST_REMINDER_DUE,
     REQUEST_RESOLVED,
@@ -521,6 +527,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::AskQuestion => "AskQuestion",
         WriteOperation::DeclineRequest => "DeclineRequest",
         WriteOperation::RecordRequestPickup => "RecordRequestPickup",
+        WriteOperation::MarkRequestOpened => "MarkRequestOpened",
         WriteOperation::RecordSpaceContextDelivery => "RecordSpaceContextDelivery",
         WriteOperation::AcceptTask => "AcceptTask",
         WriteOperation::AddCheckpoint => "AddCheckpoint",
@@ -653,6 +660,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         | WriteOperation::ApproveRequest
         | WriteOperation::DeclineRequest => Some(REQUEST_RESOLVED),
         WriteOperation::RecordRequestPickup => None,
+        WriteOperation::MarkRequestOpened => Some(REQUEST_OPENED),
         WriteOperation::RecordSpaceContextDelivery => None,
         WriteOperation::AddCheckpoint => Some(TASK_CHECKPOINT_ADDED),
         WriteOperation::AddPin => Some(PIN_ADDED),
@@ -933,6 +941,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::PassPersonRequest
         | WriteOperation::ProposePersonalContext
         | WriteOperation::RecordRequestPickup
+        | WriteOperation::MarkRequestOpened
         | WriteOperation::RecordSpaceContextDelivery
         | WriteOperation::RefuseAgentFile
         | WriteOperation::RegisterAgentFile

@@ -422,6 +422,10 @@ pub struct PersonRequestListItem {
     pub proposals: Vec<KnowledgeProposal>,
     pub assignments: Vec<RequestAssignment>,
     pub created_at: i64,
+    /// Who last opened it, which no answer gives.
+    #[serde(skip)]
+    #[builder(default = None)]
+    pub(super) opened_by: Option<Uuid>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -855,6 +859,7 @@ impl RequestProjection<'_> {
             proposals,
             assignments: history,
             created_at: wire_time(row.created_at),
+            opened_by: row.opened_by,
         })
     }
 

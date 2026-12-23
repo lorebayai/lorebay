@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { notFound, useRouter } from "next/navigation";
-import { Opening } from "../../shell/opening";
+import { OpenedSignal, Opening } from "../../shell/opening";
 import {
   cloneElement,
   startTransition,
@@ -1359,6 +1359,12 @@ function KnowledgeWorkspace({
           space={scene.spaceSlug}
           object={{ kind: "knowledge", id: currentEntry.id }}
           request={review?.focusedRequestId}
+        />
+      )}
+      {review?.focusedRequestWaits && review.focusedRequestId && (
+        <OpenedSignal
+          namespace={scene.namespace}
+          request={review.focusedRequestId}
         />
       )}
       <KnowledgeView

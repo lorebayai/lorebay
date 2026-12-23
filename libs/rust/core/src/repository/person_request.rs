@@ -799,6 +799,12 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .filter(Column::Status.eq("pending"))
             .filter(Column::RemindedAt.is_null())
             .filter(Column::WaitsOn.is_not_null())
+            // Opened by the person it waits on, so it owes them no reminder.
+            .filter(
+                Column::OpenedBy
+                    .is_null()
+                    .or(Expr::col(Column::OpenedBy).ne(Expr::col(Column::WaitsOn))),
+            )
             .filter(Column::CreatedAt.lte(cutoff))
             .filter(Column::TenantId.in_subquery(super::tenant::live_tenant_ids()))
             .filter(

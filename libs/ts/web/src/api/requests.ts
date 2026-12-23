@@ -531,3 +531,11 @@ export const getNamespacePersonRequest = {
   path: "/v1/namespaces/{namespace}/requests/{request}",
   input: requestReadInput.omit({ space: true }),
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+/** A read that records its person's opening, once, under `opening`. */
+export const openPersonRequest = {
+  ...getNamespacePersonRequest,
+  input: z.object({ namespace: z.string(), request: id, opening: z.uuid() }),
+  answer: z.unknown(),
+  surface: "opened_signal",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;

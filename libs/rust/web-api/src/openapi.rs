@@ -67,6 +67,7 @@ use crate::{
     tasks::list_namespace,
     tasks::create,
     tasks::read,
+    tasks::read_by_id,
     tasks::change,
     tasks::claim,
     tasks::append_checkpoint,

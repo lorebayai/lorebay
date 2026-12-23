@@ -239,6 +239,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::AskQuestion
             | WriteOperation::DeclineRequest
             | WriteOperation::RecordRequestPickup
+            | WriteOperation::MarkRequestOpened
             | WriteOperation::RecordSpaceContextDelivery
             | WriteOperation::BindAgentSession
             | WriteOperation::CreateAgentSignIn

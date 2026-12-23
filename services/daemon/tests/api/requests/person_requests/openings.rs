@@ -1,0 +1,114 @@
+use std::time::Duration;
+
+use reqwest::{Method, Response, StatusCode};
+use serde_json::{Value, json};
+use tokio::time::{sleep, timeout};
+use uuid::Uuid;
+
+use crate::helpers::{
+    DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, call,
+    create_password_session_ok, create_space, list_page, login,
+};
+use crate::tasks::helpers::space_member;
+
+use super::helpers::*;
+
+#[tokio::test]
+async fn get_request_records_one_opening_by_its_waiting_person() {
+    let users = [(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)];
+    let server =
+        Server::configured_with_users(&users, |config| config["audit"] = json!(true)).await;
+    let cli = server.tokens().await;
+    create_space(&server, &cli, "Team").await;
+    let other = login(&server, "bob").await;
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    space_member(&server, &cli, Method::POST, "admin").await;
+    let agent = authorize_for(&server, &cli, "Harbor").await;
+    let waiter =
+        call(&server, &agent, "list_spaces", json!({})).await["items"][0]["caller_person_id"]
+            .clone();
+    let ask = async |question: &str| {
+        let arguments = json!({"space_id":server.space_id(),"to":waiter,"question":question,
+            "session_id":"sess-h"});
+        call(&server, &agent, "ask_question", arguments).await["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let first = ask("Which road?").await;
+
+    call(&server, &agent, "get_request", json!({"request_id":first})).await;
+    read(&server, &other, &first).await;
+    assert_eq!(
+        web_get(&server, &web, &by_key(&first)).await.status(),
+        StatusCode::OK
+    );
+    list_page(&server, &cli, &requests_path(), &[]).await;
+    let malformed = format!("{}?opening={}", by_key(&first), Uuid::new_v4());
+    assert_problem(
+        web_get(&server, &web, &malformed).await,
+        StatusCode::BAD_REQUEST,
+        "validation.malformed",
+    )
+    .await;
+    let second = ask("Which port?").await;
+    assert!(
+        opened(&server, &cli, &second, "request.created")
+            .await
+            .is_empty()
+    );
+
+    for _ in 0..2 {
+        let path = format!("{}?opening={}", by_key(&first), Uuid::now_v7());
+        assert_eq!(web_get(&server, &web, &path).await.status(), StatusCode::OK);
+    }
+    read(&server, &cli, &first).await;
+    read(&server, &cli, &second).await;
+
+    let openings = opened(&server, &cli, &second, "request.opened").await;
+    let targets: Vec<_> = openings
+        .iter()
+        .map(|event| &event["target"]["id"])
+        .collect();
+    assert_eq!(targets, [second.as_str(), first.as_str()]);
+    assert!(
+        openings
+            .iter()
+            .all(|event| event["actor"]["kind"] == "person")
+    );
+    server.stop().await;
+}
+
+// A web session is answered on the Internal listener only.
+async fn web_get(server: &Server, web: &Value, path: &str) -> Response {
+    server
+        .internal(Method::GET, path, "127.0.0.1")
+        .bearer_auth(web["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap()
+}
+
+// The audit log fills after the write: waits for `until` on `marker`, and answers the openings by then.
+async fn opened(server: &Server, reader: &Value, marker: &str, until: &str) -> Vec<Value> {
+    timeout(Duration::from_secs(10), async {
+        loop {
+            let path = "/v1/namespaces/team/audit-events";
+            let page = list_page(server, reader, path, &[("limit", "100")]).await;
+            let events = page["items"].as_array().unwrap();
+            if events
+                .iter()
+                .any(|event| event["kind"] == until && event["target"]["id"] == marker)
+            {
+                break events
+                    .iter()
+                    .filter(|event| event["kind"] == "request.opened")
+                    .cloned()
+                    .collect();
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap()
+}

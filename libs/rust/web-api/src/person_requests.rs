@@ -26,8 +26,9 @@ use lorebay_core::{
     list_inbox_requests, list_person_requests, list_request_revisions, list_waiting_requests,
     prepare_person_request_withdrawal, read_person_request, read_person_request_after_withdrawal,
     read_person_request_by_proposal_id, read_person_request_in_namespace, read_space,
-    read_submitted_person_requests, read_task, record_pickup_if_needed, reject_person_request,
-    revise_person_request, submit_person_requests, withdraw_person_request,
+    read_submitted_person_requests, read_task, record_pickup_if_needed,
+    record_request_opening_if_needed, reject_person_request, revise_person_request,
+    submit_person_requests, withdraw_person_request,
 };
 use lorebay_http::{ApiTime, IdempotencyError, Page, PageQuery};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
@@ -38,7 +39,7 @@ use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
+use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller, opening_id};
 use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::knowledge::{
     KNOWLEDGE_BODY_MAX_BYTES, method_refusal, present_nullable_string, present_string,
@@ -133,6 +134,14 @@ pub(crate) struct ProposalPath {
 pub(crate) struct ListQuery {
     status: Option<String>,
     keyword: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
+#[into_params(parameter_in = Query)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct OpeningQuery {
+    /// The opening's UUIDv7, which the web sends once the request is on screen.
+    opening: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
@@ -1176,9 +1185,11 @@ pub(crate) async fn list<S: WebApiState>(
         ("namespace" = String, Path, description = "The namespace's slug"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("request" = String, Path, description = "The request's key or ID"),
+        OpeningQuery,
     ),
     responses(
         (status = 200, body = PersonRequestResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1194,10 +1205,13 @@ pub(crate) async fn read<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<RequestPath>,
+    ApiQuery(query): ApiQuery<OpeningQuery>,
 ) -> Result<Json<PersonRequestResponse>, ApiProblem> {
+    let opening = opening_id(&state, query.opening.as_deref())?;
     let mut request =
         read_person_request(state.library(), &caller, &path.space, &path.request).await?;
     record_pickup_if_needed(state.library(), &caller, &mut request).await?;
+    record_request_opening_if_needed(state.library(), &caller, &request, opening).await?;
     Ok(Json(request.try_into()?))
 }
 
@@ -1893,6 +1907,7 @@ pub(crate) async fn list_namespace<S: WebApiState>(
     params(
         ("namespace" = String, Path, description = "The namespace's slug"),
         ("request" = String, Path, description = "The request's key or ID"),
+        OpeningQuery,
     ),
     responses(
         (status = 200, body = PersonRequestResponse),
@@ -1912,10 +1927,13 @@ pub(crate) async fn read_namespace<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<NamespaceRequestPath>,
+    ApiQuery(query): ApiQuery<OpeningQuery>,
 ) -> Result<Json<PersonRequestResponse>, ApiProblem> {
+    let opening = opening_id(&state, query.opening.as_deref())?;
     let mut request =
         read_person_request_in_namespace(state.library(), &caller, &path.request).await?;
     record_pickup_if_needed(state.library(), &caller, &mut request).await?;
+    record_request_opening_if_needed(state.library(), &caller, &request, opening).await?;
     Ok(Json(request.try_into()?))
 }
 

@@ -579,7 +579,7 @@ pub async fn record_request_pickup(
     Ok(row.picked_up_at.map(|at| ApiTime(at.with_timezone(&Utc))))
 }
 
-async fn lock_pickup(
+pub(super) async fn lock_pickup(
     write: &Write<'_>,
     caller: &Caller,
     (discovered, request): (&space_person_request::Model, &str),

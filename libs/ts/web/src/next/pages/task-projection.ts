@@ -50,7 +50,7 @@ export interface TaskClock {
 }
 
 /** Compares person IDs: two people can share a name. */
-function isTaskSponsor(task: TaskDetail, reader: string | undefined) {
+export function isTaskSponsor(task: TaskDetail, reader: string | undefined) {
   return reader !== undefined && task.person_id === reader;
 }
 
