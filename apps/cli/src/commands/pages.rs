@@ -1,5 +1,8 @@
+use std::time::Duration;
+
 use reqwest::Method;
 use serde_json::Value;
+use tokio::time::timeout;
 use typed_builder::TypedBuilder;
 use url::{Position, Url};
 
@@ -63,14 +66,33 @@ pub(crate) async fn list_page_with_total(
     mode: OutputMode,
     listing: Listing,
 ) -> Result<Outcome> {
-    let body = read_page(session, &page, &listing).await?;
+    let http = Http::new()?;
+    let body = get_page(&http, session, &listing, page.after.as_deref(), None).await?;
     let outcome = page_outcome(&listing, &body)?;
     if !matches!(mode, OutputMode::Human)
         || (outcome.next.is_none() && outcome.grouped_next.is_empty())
     {
         return Ok(outcome);
     }
-    Ok(attach_count_footers(session, &listing, &body, outcome).await)
+    let items = body["items"].as_array().map_or(&[][..], Vec::as_slice);
+    let only = body["groups"]
+        .is_null()
+        .then(|| items.first().and_then(|item| item["group"].as_str()))
+        .flatten();
+    let fallback = match (listing.paging, body["total"].is_u64(), &body["groups"]) {
+        (Paging::Single, true, _) | (Paging::Grouped, _, Value::Array(_)) => None,
+        (Paging::Grouped, _, _) if only.is_none() => None,
+        _ if page.after.is_some() => {
+            let first = get_page(&http, session, &listing, None, Some("1"));
+            timeout(FALLBACK_TIMEOUT, first)
+                .await
+                .ok()
+                .and_then(Result::ok)
+        }
+        _ => None,
+    };
+    let source = fallback.as_ref().unwrap_or(&body);
+    Ok(footers(outcome, listing.paging, source, items, only))
 }
 
 pub(crate) fn shown_of_total(group: Option<&str>, shown: usize, total: u64) -> String {
@@ -81,18 +103,7 @@ pub(crate) fn shown_of_total(group: Option<&str>, shown: usize, total: u64) -> S
 }
 
 pub(crate) async fn read_page(session: &Session, page: &Page, listing: &Listing) -> Result<Value> {
-    let mut url = Url::parse(API_ROOT)
-        .and_then(|url| url.join(&listing.path))
-        .map_err(|_| Failure::local(CLI_USAGE, "Could not construct the list path."))?;
-    for (name, value) in &listing.query {
-        url.query_pairs_mut().append_pair(name, value);
-    }
-    if let Some(cursor) = &page.after {
-        url.query_pairs_mut().append_pair("cursor", cursor);
-    }
-    Http::new()?
-        .authorized(session, Method::GET, &url[Position::BeforePath..], None)
-        .await
+    get_page(&Http::new()?, session, listing, page.after.as_deref(), None).await
 }
 
 pub(crate) fn page_outcome(listing: &Listing, body: &Value) -> Result<Outcome> {
@@ -146,9 +157,32 @@ pub(crate) fn display_value(value: &Value) -> String {
 }
 
 const API_ROOT: &str = "http://localhost/v1/";
+const FALLBACK_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(crate) fn next_page(command: &str, cursor: &str) -> String {
     format!("lorebay {command} --after {}", output::shell_word(cursor))
+}
+
+async fn get_page(
+    http: &Http,
+    session: &Session,
+    listing: &Listing,
+    cursor: Option<&str>,
+    limit: Option<&str>,
+) -> Result<Value> {
+    let mut url = Url::parse(API_ROOT)
+        .and_then(|url| url.join(&listing.path))
+        .map_err(|_| Failure::local(CLI_USAGE, "Could not construct the list path."))?;
+    for (name, value) in &listing.query {
+        url.query_pairs_mut().append_pair(name, value);
+    }
+    for (name, value) in [("cursor", cursor), ("limit", limit)] {
+        if let Some(value) = value {
+            url.query_pairs_mut().append_pair(name, value);
+        }
+    }
+    http.authorized(session, Method::GET, &url[Position::BeforePath..], None)
+        .await
 }
 
 fn group_pages(body: &Value, command: &str) -> Vec<(String, String)> {
@@ -166,58 +200,35 @@ fn group_pages(body: &Value, command: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-async fn first_page_fallback(session: &Session, listing: &Listing) -> Option<Value> {
-    let mut fallback = listing.clone();
-    fallback.query.push(("limit", "1".to_owned()));
-    read_page(session, &Page::builder().after(None).build(), &fallback)
-        .await
-        .ok()
-}
-
-async fn attach_count_footers(
-    session: &Session,
-    listing: &Listing,
-    body: &Value,
+fn footers(
     mut outcome: Outcome,
+    paging: Paging,
+    source: &Value,
+    items: &[Value],
+    only: Option<&str>,
 ) -> Outcome {
-    let items = body["items"].as_array().map_or(&[][..], Vec::as_slice);
-    if matches!(listing.paging, Paging::Single) {
-        let total = match body["total"].as_u64() {
-            Some(total) => Some(total),
-            None => first_page_fallback(session, listing)
-                .await
-                .and_then(|first| first["total"].as_u64()),
-        };
-        if let Some(total) = total {
+    if matches!(paging, Paging::Single) {
+        if let Some(total) = source["total"].as_u64().filter(|&n| n > items.len() as u64) {
             outcome = outcome.with_human_footer(shown_of_total(None, items.len(), total));
         }
         return outcome;
     }
-    if let Some(groups) = body["groups"].as_array() {
-        for group in groups {
-            if group["next_cursor"].as_str().is_some_and(|c| !c.is_empty())
-                && let (Some(name), Some(total)) =
-                    (group["group"].as_str(), group["count"].as_u64())
-            {
-                let shown = items
-                    .iter()
-                    .filter(|i| i["group"].as_str() == Some(name))
-                    .count();
-                outcome = outcome.with_human_footer(shown_of_total(Some(name), shown, total));
-            }
+    for group in source["groups"].as_array().into_iter().flatten() {
+        let (Some(name), Some(total)) = (group["group"].as_str(), group["count"].as_u64()) else {
+            continue;
+        };
+        let more = group["next_cursor"].as_str().is_some_and(|c| !c.is_empty());
+        let shown = match only {
+            Some(one) if one == name => items.len(),
+            None if more => items
+                .iter()
+                .filter(|i| i["group"].as_str() == Some(name))
+                .count(),
+            _ => continue,
+        };
+        if total > shown as u64 {
+            outcome = outcome.with_human_footer(shown_of_total(Some(name), shown, total));
         }
-        return outcome;
-    }
-    if let Some(name) = items.first().and_then(|item| item["group"].as_str())
-        && let Some(first) = first_page_fallback(session, listing).await
-        && let Some(total) = first["groups"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|group| group["group"].as_str() == Some(name))
-            .and_then(|group| group["count"].as_u64())
-    {
-        outcome = outcome.with_human_footer(shown_of_total(Some(name), items.len(), total));
     }
     outcome
 }

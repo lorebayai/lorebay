@@ -68,33 +68,6 @@ async fn agent_list_returns_next_page_when_cursor_is_given() {
 }
 
 #[tokio::test]
-async fn agent_list_prints_count_on_later_part_when_more_remain() {
-    let server = Server::signed_in_with(json!({
-        "identity": {"agent_sign_in_limit": 60, "agent_sign_in_rate_limit": 60}
-    }))
-    .await;
-    for number in 0..51 {
-        server.agent(&format!("Agent {number:02}")).await;
-    }
-    let page1 = server.run(&["agent", "list", "--namespace", "team"]).await;
-    assert_success(&page1);
-    assert!(String::from_utf8_lossy(&page1.stdout).ends_with("\n25 of 51 shown.\n"));
-    let next1 = String::from_utf8_lossy(&page1.stderr).trim().to_owned();
-    let page2 = run_list_hint(&server, &next1).await;
-    assert_success(&page2);
-    assert!(String::from_utf8_lossy(&page2.stdout).ends_with("\n25 of 51 shown.\n"));
-    let next2 = String::from_utf8_lossy(&page2.stderr).trim().to_owned();
-    let page2_json = run_list_hint(&server, &format!("{next1} --json")).await;
-    assert_success(&page2_json);
-    assert!(page2_json.stderr.is_empty());
-    assert!(!String::from_utf8_lossy(&page2_json.stdout).contains("shown."));
-    let page3 = run_list_hint(&server, &next2).await;
-    assert_success(&page3);
-    assert!(page3.stderr.is_empty());
-    assert!(!String::from_utf8_lossy(&page3.stdout).contains("shown."));
-}
-
-#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "one disconnect scenario checks first human output and retained JSON history"

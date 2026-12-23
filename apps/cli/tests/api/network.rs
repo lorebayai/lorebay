@@ -535,6 +535,8 @@ pub(super) const PROFILE_EMAIL_INVALID: u8 = 68;
 const PERSON_PAGE_ONE: u8 = 69;
 const AGENT_PAGE_ONE: u8 = 70;
 const AGENT_FAIL_FALLBACK: u8 = 71;
+const AGENT_IMPOSSIBLE_TOTAL: u8 = 72;
+const AGENT_MISSING_TOTAL: u8 = 73;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
@@ -814,7 +816,9 @@ fn limited_rule_request(request: Vec<u8>, headers: &str, fault: u8) -> Vec<u8> {
     let target = match fault {
         RULE_PAGE_ONE => "/knowledge/rules",
         PERSON_PAGE_ONE => "/people",
-        AGENT_PAGE_ONE | AGENT_FAIL_FALLBACK => "/agents",
+        AGENT_PAGE_ONE | AGENT_FAIL_FALLBACK | AGENT_IMPOSSIBLE_TOTAL | AGENT_MISSING_TOTAL => {
+            "/agents"
+        }
         _ => return request,
     };
     let line = headers.lines().next().unwrap_or_default();
@@ -847,16 +851,6 @@ async fn write_response(
 
 fn csv_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
     if headers.contains("/audit-events") {
-        if state.fault.load(Ordering::SeqCst) == AGENT_FAIL_FALLBACK
-            && headers.starts_with("GET ")
-            && headers.lines().next().is_some_and(|line| {
-                line.contains("/agents") && line.contains("limit=1") && !line.contains("cursor=")
-            })
-        {
-            let problem =
-                json!({"code":"server.timeout","detail":"Try again.","exit_code":8}).to_string();
-            return Some(format!("HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/problem+json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{problem}", problem.len()).into_bytes());
-        }
         let fault = state.fault.load(Ordering::SeqCst);
         if (CSV_MISSING_EVENTS..=CSV_TRUNCATED).contains(&fault) && take_fault(&state.fault, fault)
         {
@@ -884,11 +878,15 @@ fn csv_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
 }
 
 fn agent_fallback_fault_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
-    if state.fault.load(Ordering::SeqCst) != AGENT_FAIL_FALLBACK || !headers.starts_with("GET ") {
+    if !headers.starts_with("GET ") {
         return None;
     }
     let line = headers.lines().next()?;
-    if !line.contains("/agents") || !line.contains("limit=1") || line.contains("cursor=") {
+    if !line.contains("/agents")
+        || !line.contains("limit=1")
+        || line.contains("cursor=")
+        || !take_fault(&state.fault, AGENT_FAIL_FALLBACK)
+    {
         return None;
     }
     let problem = json!({"code":"server.timeout","detail":"Try again.","exit_code":8}).to_string();
@@ -1073,23 +1071,26 @@ fn server_error_response(fault: &AtomicU8) -> Option<Vec<u8>> {
 
 fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::Result<Vec<u8>> {
     let response = knowledge_response(state, headers, response)?;
-    if headers.starts_with(&format!("GET /api{}", agents_path("team")))
-        && take_fault(&state.fault, DELAYED_POOL_TIMEOUT)
-    {
+    let agents = headers.starts_with(&format!("GET /api{}", agents_path("team")));
+    if agents && take_fault(&state.fault, AGENT_IMPOSSIBLE_TOTAL) {
+        return rewrite_json(response, |body| body["total"] = json!(1));
+    }
+    if agents && take_fault(&state.fault, AGENT_MISSING_TOTAL) {
+        return rewrite_json(response, |body| {
+            body.as_object_mut().map(|map| map.remove("total"));
+        });
+    }
+    if agents && take_fault(&state.fault, DELAYED_POOL_TIMEOUT) {
         let body = json!({"type": "about:blank", "code": "server.timeout",
             "title": "Server busy", "status": 503, "detail":"The server is busy.", "exit_code":8, "errors": []})
         .to_string();
         return Ok(format!("HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/problem+json\r\nRetry-After: 1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes());
     }
-    if headers.starts_with(&format!("GET /api{}", agents_path("team")))
-        && take_fault(&state.fault, CONTROL_CHARACTERS)
-    {
+    if agents && take_fault(&state.fault, CONTROL_CHARACTERS) {
         let body = control_character_error().to_string();
         return Ok(format!("HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes());
     }
-    if headers.starts_with(&format!("GET /api{}", agents_path("team")))
-        && take_fault(&state.fault, REDIRECT_CALL)
-    {
+    if agents && take_fault(&state.fault, REDIRECT_CALL) {
         let location = fs::read_to_string(&state.redirect_path)?;
         return Ok(format!("HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes());
     }
@@ -1113,14 +1114,20 @@ fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::
     } else {
         return Ok(response);
     };
+    rewrite_json(response, |metadata| {
+        metadata[field] = json!(format!("http://127.0.0.1:1{}", oauth("/device")));
+    })
+}
+
+fn rewrite_json(response: Vec<u8>, edit: impl FnOnce(&mut Value)) -> io::Result<Vec<u8>> {
     let start = response
         .windows(4)
         .position(|bytes| bytes == b"\r\n\r\n")
         .unwrap_or(response.len());
-    let mut metadata: Value =
+    let mut value: Value =
         serde_json::from_slice(&response[start.saturating_add(4).min(response.len())..])?;
-    metadata[field] = json!(format!("http://127.0.0.1:1{}", oauth("/device")));
-    let body = metadata.to_string();
+    edit(&mut value);
+    let body = value.to_string();
     Ok(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
 }
 
@@ -1969,13 +1976,11 @@ async fn person_list_prints_count_on_non_last_part_only() {
     assert!(next.starts_with("Next page: lorebay person list --namespace 'team' --after '"));
     let json_out = proxy.server.run(&["person", "list", "--json"]).await;
     assert_success(&json_out);
-    assert!(json_out.stderr.is_empty());
+    assert!(json_out.stderr.is_empty() && next_command(&json_out).is_some());
     assert!(!String::from_utf8_lossy(&json_out.stdout).contains("shown."));
-    assert!(next_command(&json_out).is_some());
     let last = run_list_hint(&proxy.server, &next).await;
     assert_success(&last);
-    assert!(last.stderr.is_empty());
-    assert!(!String::from_utf8_lossy(&last.stdout).contains("shown."));
+    assert!(last.stderr.is_empty() && !String::from_utf8_lossy(&last.stdout).contains("shown."));
 }
 
 #[tokio::test]
@@ -1985,19 +1990,32 @@ async fn agent_list_omits_count_when_fallback_total_request_fails() {
     for name in ["Alpha", "Beta", "Gamma"] {
         proxy.server.agent(name).await;
     }
+    for fault in [AGENT_MISSING_TOTAL, AGENT_IMPOSSIBLE_TOTAL] {
+        proxy.calls.store(0, Ordering::SeqCst);
+        proxy.fault.store(fault, Ordering::SeqCst);
+        let out = proxy.server.run(&["agent", "list"]).await;
+        assert_success(&out);
+        assert_eq!(proxy.calls.load(Ordering::SeqCst), 1);
+        assert!(String::from_utf8_lossy(&out.stdout).contains("Alpha"));
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("shown."));
+        assert!(String::from_utf8_lossy(&out.stderr).starts_with("Next page: "));
+    }
     proxy.fault.store(AGENT_PAGE_ONE, Ordering::SeqCst);
     let page1 = proxy.server.run(&["agent", "list"]).await;
     assert_success(&page1);
-    assert!(String::from_utf8_lossy(&page1.stdout).ends_with("\n1 of 3 shown.\n"));
     let next1 = String::from_utf8_lossy(&page1.stderr).trim().to_owned();
-    proxy.fault.store(AGENT_FAIL_FALLBACK, Ordering::SeqCst);
     let page2 = run_list_hint(&proxy.server, &next1).await;
     assert_success(&page2);
-    let stdout = String::from_utf8_lossy(&page2.stdout);
-    assert!(stdout.contains("Beta"));
-    assert!(!stdout.contains("shown."));
-    assert!(
-        String::from_utf8_lossy(&page2.stderr)
-            .starts_with("Next page: lorebay agent list --namespace 'team' --after '")
-    );
+    assert!(String::from_utf8_lossy(&page2.stdout).ends_with("\n1 of 3 shown.\n"));
+    let page2_json = run_list_hint(&proxy.server, &format!("{next1} --json")).await;
+    assert_success(&page2_json);
+    assert!(page2_json.stderr.is_empty());
+    assert!(!String::from_utf8_lossy(&page2_json.stdout).contains("shown."));
+    proxy.fault.store(AGENT_FAIL_FALLBACK, Ordering::SeqCst);
+    let failed = run_list_hint(&proxy.server, &next1).await;
+    assert_success(&failed);
+    assert_eq!(proxy.fault.load(Ordering::SeqCst), 0);
+    let stdout = String::from_utf8_lossy(&failed.stdout);
+    assert!(stdout.contains("Beta") && !stdout.contains("shown."));
+    assert!(String::from_utf8_lossy(&failed.stderr).starts_with("Next page: "));
 }

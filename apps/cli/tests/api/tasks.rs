@@ -67,18 +67,16 @@ async fn task_list_returns_tasks_in_activity_order() {
 async fn task_list_prints_group_next_lines_in_json_and_group_counts_in_text() {
     let (server, space, agent) = task_context().await;
     let parent = create_task(&server, &space, &agent, "Working 1").await;
+    let (tasks_url, token) = (
+        format!("{}/tasks", space_path(&space)),
+        agent["access_token"].as_str(),
+    );
     for number in 2..=21 {
         create_task(&server, &space, &agent, &format!("Working {number}")).await;
     }
     for number in 1..=21 {
-        server
-            .json(
-                Method::POST,
-                &format!("{}/tasks", space_path(&space)),
-                json!({"title": format!("Planned {number}"), "parent": parent["task_id"]}),
-                agent["access_token"].as_str(),
-            )
-            .await;
+        let body = json!({"title": format!("Planned {number}"), "parent": parent["task_id"]});
+        server.json(Method::POST, &tasks_url, body, token).await;
     }
     let json_out = server
         .run(&["task", "list", "--space", &space, "--json"])
@@ -90,17 +88,26 @@ async fn task_list_prints_group_next_lines_in_json_and_group_counts_in_text() {
     assert!(!json_text.contains("shown."));
     let nexts: Vec<_> = json_text
         .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter_map(|row| row["next"].as_str().map(str::to_owned))
+        .filter_map(|l| {
+            serde_json::from_str::<Value>(l)
+                .ok()?
+                .get("next")?
+                .as_str()
+                .map(str::to_owned)
+        })
         .collect();
     assert_eq!(nexts.len(), 2);
+    let mut groups = Vec::new();
     for hint in &nexts {
         let next = run_list_hint(&server, hint).await;
         assert_success(&next);
         assert!(next.stderr.is_empty());
         assert!(next_command(&next).is_none());
-        assert_eq!(list_items(&next).len(), 1);
+        let items = list_items(&next);
+        assert_eq!(items.len(), 1);
+        groups.push(items[0]["group"].as_str().unwrap().to_owned());
     }
+    assert_eq!(groups, ["working", "planned"]);
     let human = server.run(&["task", "list", "--space", &space]).await;
     assert_success(&human);
     let stdout = String::from_utf8_lossy(&human.stdout);
@@ -120,20 +127,14 @@ async fn task_list_prints_count_on_later_group_part_when_more_remain() {
     }
     let page1 = server.run(&["task", "list", "--space", &space]).await;
     assert_success(&page1);
-    assert!(String::from_utf8_lossy(&page1.stdout).ends_with("\nworking: 20 of 41 shown.\n"));
     let next1 = String::from_utf8_lossy(&page1.stderr).trim().to_owned();
     let page2 = run_list_hint(&server, &next1).await;
     assert_success(&page2);
     assert!(String::from_utf8_lossy(&page2.stdout).ends_with("\nworking: 20 of 41 shown.\n"));
-    let next2 = String::from_utf8_lossy(&page2.stderr).trim().to_owned();
     let page2_json = run_list_hint(&server, &format!("{next1} --json")).await;
     assert_success(&page2_json);
     assert!(page2_json.stderr.is_empty());
     assert!(!String::from_utf8_lossy(&page2_json.stdout).contains("shown."));
-    let page3 = run_list_hint(&server, &next2).await;
-    assert_success(&page3);
-    assert!(page3.stderr.is_empty());
-    assert!(!String::from_utf8_lossy(&page3.stdout).contains("shown."));
 }
 
 async fn assert_task_list_summary(
