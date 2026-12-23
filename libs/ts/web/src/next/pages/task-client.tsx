@@ -364,11 +364,21 @@ export function TaskClient({
     setSyncedAskKey(activeAskKey);
     if (decisionOpen) setDecisionOpen(false);
   }
+  const heldRequest = readerHolds.some(
+    ({ id }) => id === activeWaitingRequest?.id,
+  )
+    ? activeWaitingRequest?.id
+    : undefined;
+  // A result review waits on its reader without holding the Done task.
+  const resultReview =
+    task.state === "done" && !selectedRow ? task.review_request : undefined;
+  const reviewRequest =
+    reader !== undefined && resultReview?.waits_on?.id === reader
+      ? resultReview.id
+      : undefined;
   const inlineRequest =
-    !focusedRequest &&
-    chapter === undefined &&
-    readerHolds.some(({ id }) => id === activeWaitingRequest?.id)
-      ? activeWaitingRequest?.id
+    !focusedRequest && chapter === undefined
+      ? (heldRequest ?? reviewRequest)
       : undefined;
   const sponsorsFailure =
     task.state === "failed" &&

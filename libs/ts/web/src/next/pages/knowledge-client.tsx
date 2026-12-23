@@ -1295,6 +1295,14 @@ function KnowledgeWorkspace({
         initial={focusedRequestKey}
         opening={{ viewed: [] }}
         hiddenRules={review.hiddenRules}
+        signal={(proposal) => {
+          const request = review.waitingOnViewer[proposal.id];
+          return (
+            request && (
+              <OpenedSignal namespace={scene.namespace} request={request} />
+            )
+          );
+        }}
         editOnApprove={false}
         approveAll={false}
         context={buildReviewContext}
@@ -1310,6 +1318,9 @@ function KnowledgeWorkspace({
       />
     );
   }
+
+  const focusedWaiting =
+    review?.focusedKey && review.waitingOnViewer[review.focusedKey];
 
   const focusNode = focusedProposal && (
     <FocusedReview
@@ -1361,11 +1372,8 @@ function KnowledgeWorkspace({
           request={review?.focusedRequestId}
         />
       )}
-      {review?.focusedRequestWaits && review.focusedRequestId && (
-        <OpenedSignal
-          namespace={scene.namespace}
-          request={review.focusedRequestId}
-        />
+      {focusedWaiting && (
+        <OpenedSignal namespace={scene.namespace} request={focusedWaiting} />
       )}
       <KnowledgeView
         {...scene}

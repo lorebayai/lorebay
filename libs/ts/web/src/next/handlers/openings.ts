@@ -1,17 +1,17 @@
 import { z } from "zod";
 
 import { openPersonRequest } from "../../api/requests";
-import { openTask, taskRef } from "../../api/tasks";
+import { openTask, taskId } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
-import { call } from "../../server/caller";
+import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { getViewer } from "../../server/session";
 import { emptyResponse, readFailure } from "./response";
 
 const item = z.union([
   z.strictObject({ namespace: liveSlug, request: z.uuid() }),
-  z.strictObject({ namespace: liveSlug, task: taskRef }),
+  z.strictObject({ namespace: liveSlug, task: taskId }),
 ]);
 const openingId = z.uuid({ version: "v7" });
 
@@ -31,6 +31,12 @@ export async function POST(request: Request): Promise<Response> {
       : call(openPersonRequest, read));
     return emptyResponse(204);
   } catch (error) {
+    // The browser resends on 503 and drops a 501.
+    if (
+      error instanceof WebApiError &&
+      (error.status === 501 || error.status === 503)
+    )
+      return emptyResponse(error.status);
     return readFailure(error);
   }
 }
