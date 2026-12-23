@@ -877,3 +877,40 @@ function OverlappingDecisions() {
 export const PendingDecisionInvalidation: Story = {
   render: () => <OverlappingDecisions />,
 };
+
+const arabicComments = [
+  message(
+    "c1",
+    "Priya Nair",
+    "35 min",
+    "نحتاج إلى مراجعة المبلغ مع الفريق قبل الموافقة.\nDana approved $640 for #4821.",
+  ),
+  message("c2", "Dana Brooks", "30 min", "هل نعيد مبلغ $640 للطلب #4821؟"),
+];
+
+function ArabicThread() {
+  const [first, ...replies] = arabicComments;
+  if (!first) throw new Error("The Arabic thread needs a first comment");
+  return (
+    <Stage>
+      <Card>
+        <CommentThread
+          comments={[{ ...first, replies }]}
+          viewerId={me.id}
+          mentionNames={mentionNames}
+          members={members}
+        />
+      </Card>
+    </Stage>
+  );
+}
+
+export const RightToLeft: Story = {
+  tags: ["rtl"],
+  render: () => <ArabicThread />,
+};
+
+export const RightToLeftPhone: Story = {
+  ...RightToLeft,
+  globals: { viewport: { value: "phone", isRotated: false } },
+};

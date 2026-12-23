@@ -65,6 +65,7 @@ import {
   type CommentComposerMember,
 } from "../comment-composer/mentions";
 import styles from "./comment-thread.module.css";
+import { LtrValue } from "../../../primitives/ltr-value";
 
 export interface CommentAuthor {
   id: string;
@@ -501,7 +502,9 @@ function CommentItem({
                 {comment.age}
               </time>
             ) : (
-              <span className={styles.age}>{comment.age}</span>
+              <span className={styles.age}>
+                <LtrValue>{comment.age}</LtrValue>
+              </span>
             )}
             {comment.versionLabel && (
               <span className={styles.edited}>{comment.versionLabel}</span>
