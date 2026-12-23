@@ -1294,6 +1294,7 @@ fn arrival_checks(table: &mut TableCreateStatement) {
                 "goal_changed",
                 "goal_dropped",
                 "pursuit_released",
+                "upstream_canceled",
             ]),
         ))
         .check((

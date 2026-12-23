@@ -51,6 +51,10 @@
   text-wrap: balance;
 }
 
+.sentence[data-long] strong {
+  font: var(--type-body-md);
+}
+
 .followUp {
   justify-self: start;
 }
@@ -329,6 +333,7 @@
 .reference small,
 .reference strong {
   display: block;
+  overflow-wrap: anywhere;
 }
 
 .reference small {
@@ -466,6 +471,11 @@
   list-style: none;
 }
 
+.path > li {
+  display: grid;
+  gap: var(--space-xs);
+}
+
 .path > [aria-hidden] {
   color: var(--color-on-surface-muted);
 }
@@ -496,6 +506,11 @@
   background: none;
   border: 1.5px dashed var(--color-outline-strong);
   box-shadow: none;
+}
+
+.dependency > span {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 
 .dependency strong,
@@ -535,7 +550,7 @@
     grid-column: 1 / -1;
   }
 
-  .sentence strong {
+  .sentence:not([data-long]) strong {
     font-size: 1.5rem;
   }
 

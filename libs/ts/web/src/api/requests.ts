@@ -203,7 +203,7 @@ const resolution = z.object({
   relay: z
     .object({
       agent: named,
-      sponsor: id,
+      sponsor: named,
       vendor: z.object({
         code: z.string().optional(),
         name: z.string(),
@@ -211,7 +211,7 @@ const resolution = z.object({
       }),
       sign_in: z.object({
         id,
-        tool: z.object({ name: z.string(), version: z.string() }),
+        tool: z.object({ name: z.string(), version: z.string().nullable() }),
       }),
       quote: z.string().nullable(),
       mapped_option: option.nullable(),
@@ -288,6 +288,22 @@ const resolved = row.extend({
 });
 const requestRow = z.discriminatedUnion("state", [open, resolved]);
 
+/** Leaves out a row the Inbox can't read, so the rest of its list still loads. */
+const readable = <Row extends z.ZodType>(row: Row, max?: number) => {
+  const rows = z.array(
+    row.nullable().catch(({ issues }) => {
+      console.warn(
+        "The Inbox left out a request it can't read:",
+        issues.map((issue) => issue.path?.join(".")),
+      );
+      return null;
+    }),
+  );
+  return (max ? rows.max(max) : rows).transform((items) =>
+    items.filter((item) => item !== null),
+  );
+};
+
 const input = z.object({
   namespace: z.string().min(1),
   view: z.literal("waiting").optional(),
@@ -331,7 +347,7 @@ const head = z
 const waiting = z.object({
   server_time: time,
   head,
-  items: z.array(open).max(100),
+  items: readable(open, 100),
   also_decide_count: count,
   counts,
   next_cursor: z.string().min(1).nullable(),
@@ -343,8 +359,8 @@ export const listWaitingFirst = {
     cursor: z.never().optional(),
   }),
   answer: waiting.extend({
-    also_decide: z.array(open).max(100),
-    resolved: z.array(resolved),
+    also_decide: readable(open, 100),
+    resolved: readable(resolved),
   }),
   surface: "inbox",
 } as const;
@@ -373,7 +389,7 @@ export const listInboxRequests = {
   }),
   answer: z.object({
     as_of: time,
-    items: z.array(z.intersection(requestRow, position)).max(50),
+    items: readable(z.intersection(requestRow, position), 50),
     next_cursor: z.string().min(1).nullable(),
   }),
   surface: "inbox",

@@ -11,7 +11,7 @@ use lorebay_core::{
     SpaceInputError, StorageTotals, TaskAccessError, TaskError, TaskTarget, archive_space,
     change_goal, change_space, claim_task, create_knowledge_entry, create_space_as_owner,
     create_task, decide_agent_join, delete_space, drop_goal, get_personal_context, link_agent_file,
-    list_namespace_tasks, load_agent_list_facts, pursue_goal, read_agent_admissions,
+    list_namespace_tasks, load_agent_list_facts, plan_task, pursue_goal, read_agent_admissions,
     read_person_request, read_space, read_space_link, read_task, remove_agent, restore_space,
     revise_person_request, set_goal, space_storage_in,
 };
@@ -43,6 +43,7 @@ use crate::helpers::{
     with_postgres, with_sqlite,
 };
 use crate::personal_context::Harness as ContextHarness;
+use crate::pins::create_entry;
 use crate::space_hold::hold_for_review;
 use crate::task_claims::StepClock;
 use crate::task_outline::{checkpoint, plan_child};
@@ -313,11 +314,12 @@ async fn delete_space_rows_job_calls_free_bytes_per_batch() {
         let pending = seed_final_space_rows(store, &state, &task).await;
         let space = require_agent_approval(f, None).await;
         prepare_agent_history(f, &space, &live).await;
+        seed_home(f, &space.id, &live.id).await;
         archive_for_review(f, &space.id).await;
         delete_team(&state, &f.person).await.unwrap();
         deleted_events(f, 1).await;
 
-        purge_in_two_runs(store, port, &live_file).await;
+        purge_in_two_runs(store, port, (&live_file, &live.id)).await;
         assert_space_purged(store, &space, stored, &pending, &live_file).await;
         drain_space_consumers(store, &consumers).await;
     })
@@ -345,6 +347,7 @@ async fn seed_final_space_rows(
     let pending = start(store, state, &unfinished, 4).await.unwrap();
     let request = submit_task_proposal(f, &unfinished, "Keep private").await;
     revise_once(f, &request.to_string()).await;
+    plan_blocked_child(f, &unfinished, task).await;
     seed_goal_task_and_arrivals(f).await;
     seed_beaten_hold(f).await;
     seed_handoff_assignment(f).await;
@@ -371,6 +374,161 @@ async fn revise_once(f: &Fixture, request: &str) {
                 changes: None,
             };
             revise_person_request(write, &f.agent, SPACE, request, revision).await
+        })
+        .await
+        .unwrap();
+}
+
+// A widget and a pin hold the space's foreign keys, the Home holds the org's.
+async fn seed_home(f: &Fixture, space: &str, live: &str) {
+    let (home, space) = (Uuid::now_v7(), uid(space));
+    let (tenant, person) = (uid(&f.person.tenant_id), uid(f.person.person_id()));
+    let now = Utc::now().fixed_offset();
+    let rows = [
+        (
+            "home_state",
+            vec![
+                ("id", home.into()),
+                ("tenant_id", tenant.into()),
+                ("person_id", person.into()),
+                ("account_id", Uuid::now_v7().into()),
+                ("revision", 1.into()),
+                ("template", "balanced".into()),
+                ("setup_line_hidden", false.into()),
+                ("created_at", now.into()),
+                ("updated_at", now.into()),
+            ],
+        ),
+        (
+            "home_widget",
+            vec![
+                ("id", Uuid::now_v7().into()),
+                ("tenant_id", tenant.into()),
+                ("home_id", home.into()),
+                ("place", 0.into()),
+                ("kind", "goals".into()),
+                ("size", "m".into()),
+                ("filters", json!({}).into()),
+                ("from_space", space.into()),
+                ("created_at", now.into()),
+            ],
+        ),
+        (
+            "home_pin",
+            vec![
+                ("id", Uuid::now_v7().into()),
+                ("tenant_id", tenant.into()),
+                ("home_id", home.into()),
+                ("place", 0.into()),
+                ("object_kind", "goal".into()),
+                ("object_id", home.into()),
+                ("space_id", space.into()),
+                ("outer_id", home.into()),
+                ("created_at", now.into()),
+            ],
+        ),
+    ];
+    let filtered = [json!([space.to_string(), live]), json!([space.to_string()])];
+    let filtered = (1..).zip(filtered).map(|(place, spaces)| {
+        let row = filtered_widget((tenant, home), place, spaces, now);
+        ("home_widget", row)
+    });
+    insert_rows(f, rows.into_iter().chain(filtered)).await;
+    insert_batch_overflow(f, (tenant, person), space).await;
+}
+
+// One more of each row naming the space than a purge batch takes.
+async fn insert_batch_overflow(f: &Fixture, (tenant, person): (Uuid, Uuid), space: Uuid) {
+    let now = Utc::now().fixed_offset();
+    let home = Query::select()
+        .column(Alias::new("id"))
+        .from(Alias::new("home_state"))
+        .and_where(Expr::col(Alias::new("person_id")).eq(person))
+        .to_owned();
+    let home: Uuid = f
+        .database
+        .query_one(&home)
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "id")
+        .unwrap();
+    let rows = (0..=1_000).flat_map(|at| {
+        let filtered = filtered_widget((tenant, home), at, json!([space.to_string()]), now);
+        let mut added = filtered_widget((tenant, home), at, json!([]), now);
+        added.retain(|(column, _)| *column != "filters");
+        added.push(("id", Uuid::now_v7().into()));
+        added.remove(0);
+        added.push(("filters", json!({}).into()));
+        added.push(("from_space", space.into()));
+        let object = Uuid::now_v7();
+        let pin = vec![
+            ("id", Uuid::now_v7().into()),
+            ("tenant_id", tenant.into()),
+            ("home_id", home.into()),
+            ("place", at.into()),
+            ("object_kind", "entry".into()),
+            ("object_id", object.into()),
+            ("space_id", space.into()),
+            ("outer_id", object.into()),
+            ("created_at", now.into()),
+        ];
+        [
+            ("home_widget", filtered),
+            ("home_widget", added),
+            ("home_pin", pin),
+        ]
+    });
+    insert_rows(f, rows).await;
+}
+
+async fn insert_rows(
+    f: &Fixture,
+    rows: impl Iterator<Item = (&'static str, Vec<(&'static str, sea_orm::Value)>)>,
+) {
+    for (table, row) in rows {
+        let (columns, values): (Vec<_>, Vec<sea_orm::Value>) = row.into_iter().unzip();
+        let mut insert = Query::insert();
+        insert
+            .into_table(Alias::new(table))
+            .columns(columns.into_iter().map(Alias::new))
+            .values_panic(values.into_iter().map(Expr::val));
+        f.database.execute(&insert).await.unwrap();
+    }
+}
+
+fn filtered_widget(
+    (tenant, home): (Uuid, Uuid),
+    place: i32,
+    spaces: serde_json::Value,
+    now: chrono::DateTime<chrono::FixedOffset>,
+) -> Vec<(&'static str, sea_orm::Value)> {
+    vec![
+        ("id", Uuid::now_v7().into()),
+        ("tenant_id", tenant.into()),
+        ("home_id", home.into()),
+        ("place", place.into()),
+        ("kind", "feed".into()),
+        ("size", "m".into()),
+        ("filters", json!({ "spaces": spaces }).into()),
+        ("created_at", now.into()),
+    ]
+}
+
+async fn plan_blocked_child(
+    f: &Fixture,
+    parent: &lorebay_core::CreatedTask,
+    blocker: &lorebay_core::CreatedTask,
+) {
+    create_entry(f, "runbooks/restore").await;
+    let child = NewTask::builder()
+        .title(title("Blocked at deletion"))
+        .blocked_by(vec![blocker.key.clone()])
+        .knowledge(vec!["runbooks/restore".to_owned()])
+        .build();
+    f.state
+        .run_write(async |write| {
+            plan_task(write, &f.agent, SPACE, parent.task_id.expose(), child).await
         })
         .await
         .unwrap();
@@ -415,7 +573,7 @@ async fn seed_goal_task_and_arrivals(f: &Fixture) {
 async fn purge_in_two_runs(
     store: &StoreFixture,
     port: Arc<StoresRecorded>,
-    live_file: &lorebay_core::AgentFileStore,
+    (live_file, live): (&lorebay_core::AgentFileStore, &str),
 ) {
     let f = &store.fixture;
     let clock = Arc::new(StepClock::at(SystemTime::now()));
@@ -453,11 +611,40 @@ async fn purge_in_two_runs(
         run_jobs(store, &f.state, jobs(log)),
     );
     wait_for_purges(f, true).await;
+    assert_home_left_space(f, live).await;
     let tx = f.database.begin().await.unwrap();
     schedule_tenant_purge(&tx, SystemTime::now()).await;
     tx.commit().await.unwrap();
     wait_for_purges(f, false).await;
     tokio::join!(next.stop(), concurrent.stop());
+    for table in ["home_state", "home_widget", "home_pin"] {
+        let query = Query::select()
+            .expr(Expr::val(1))
+            .from(Alias::new(table))
+            .to_owned();
+        let left = f.database.query_one(&query).await.unwrap();
+        assert!(left.is_none(), "{table}");
+    }
+}
+
+/// Only the widget filtered to the live space too is left, and the Home's revision rose.
+async fn assert_home_left_space(f: &Fixture, live: &str) {
+    let widgets = Query::select()
+        .column(Alias::new("filters"))
+        .from(Alias::new("home_widget"))
+        .to_owned();
+    let widgets = f.database.query_all(&widgets).await.unwrap();
+    let filters: Vec<serde_json::Value> = widgets
+        .iter()
+        .map(|row| row.try_get("", "filters").unwrap())
+        .collect();
+    assert_eq!(filters, [json!({ "spaces": [live] })]);
+    let revision = Query::select()
+        .column(Alias::new("revision"))
+        .from(Alias::new("home_state"))
+        .to_owned();
+    let revision = f.database.query_one(&revision).await.unwrap().unwrap();
+    assert!(revision.try_get::<i64>("", "revision").unwrap() > 1);
 }
 
 async fn defer_tenant_purge(f: &Fixture) {
@@ -508,12 +695,14 @@ fn space_purge_registry(port: Arc<dyn Entitlements>, events: EventLog) -> Erasur
             lorebay_storage::purge_functions(),
             lorebay_core::comment_purge_functions(),
             lorebay_core::pin_purge_functions(),
+            lorebay_core::home_purge_functions(),
             lorebay_core::render_job_purge_functions(),
             file_purge_functions(port.clone(), events),
             lorebay_core::export_purge_functions(),
             lorebay_core::catch_up_purge_functions(),
             lorebay_core::record_deletion_purge_functions(port),
             lorebay_core::space_rows_purge_functions(),
+            lorebay_core::tenant_purge_functions(),
         ]
         .concat(),
         [

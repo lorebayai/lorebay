@@ -9,6 +9,7 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::insert_batched;
 use crate::entity::agent_arrival::{ActiveModel, Column, Entity, Model};
 use crate::entity::{agent_arrival_ack, agent_arrival_counter};
 
@@ -66,13 +67,7 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
     }
 
     pub async fn insert_many(&self, models: Vec<ActiveModel>) -> Result<(), DbErr> {
-        if models.is_empty() {
-            return Ok(());
-        }
-        Entity::insert_many(models)
-            .exec_without_returning(self.connection)
-            .await?;
-        Ok(())
+        insert_batched::<Entity, _>(self.connection, models).await
     }
 
     pub async fn max_seq(&self, tenant_id: Uuid) -> Result<i64, DbErr> {

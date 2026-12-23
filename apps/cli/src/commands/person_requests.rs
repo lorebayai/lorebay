@@ -107,7 +107,16 @@ async fn run_proposal_write(command: PersonRequestCommand, store: &Store) -> Res
             summary,
             content: source,
             rationale,
-        } => create(store, &space, (path, name), (summary, rationale), source).await,
+        } => {
+            create(
+                store,
+                space.as_deref(),
+                (path, name),
+                (summary, rationale),
+                source,
+            )
+            .await
+        }
         PersonRequestCommand::Delete {
             space,
             entry,
@@ -376,12 +385,12 @@ fn revision_fields(revision: &Value) -> Vec<Field> {
 
 async fn create(
     store: &Store,
-    supplied: &str,
+    supplied: Option<&str>,
     (path, name): (String, Option<String>),
     (summary, rationale): (String, Option<String>),
     source: ContentOptions,
 ) -> Result<Outcome> {
-    let space = Space::resolve(store, supplied, REQUEST_GROUP)?;
+    let space = Space::required(store, supplied, REQUEST_GROUP)?;
     let (text, digest) = content::read(source)?;
     let mut body = json!({
         "action": "create", "path":path, "name": name, "summary": summary,

@@ -51,3 +51,11 @@ impl HostRequestKind for VendorCheck {
         Box::pin(async move { Ok(ask.sponsor) })
     }
 }
+
+pub fn widgets() -> Vec<lorebay_core::WidgetKindEntry> {
+    vec![lorebay_core::WidgetKindEntry {
+        kind: "ref.vendor_checks",
+        sizes: &["s", "m"],
+        filters: &["status"],
+    }]
+}
