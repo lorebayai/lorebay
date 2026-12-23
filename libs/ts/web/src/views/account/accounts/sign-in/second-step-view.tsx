@@ -29,7 +29,7 @@ type Verification =
 
 export type SecondStepViewProps = {
   verification: Verification;
-  codeRules: { authenticator: string; backup: string };
+  codeRules?: { authenticator: string; backup: string };
   entry?: AccountEntry;
   initialMethod?: Method;
   initialCode?: string;
@@ -296,7 +296,7 @@ function SecondStepForm({
         </Button>
       }
     >
-      <p className={styles.lead}>{codeRules[method]}</p>
+      {codeRules && <p className={styles.lead}>{codeRules[method]}</p>}
       {verification.kind === "refused" && (
         <Notice tone="warning" role="status">
           {refusal ?? "We couldn’t check the code. Try again."}

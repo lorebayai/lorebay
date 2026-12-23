@@ -5,7 +5,11 @@ import {
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { ComponentProps } from "react";
 import { action } from "storybook/actions";
-import { previewFirstCodes, setupData } from "../../../../sample/account";
+import {
+  authenticatorCodeRule,
+  previewFirstCodes,
+  setupData,
+} from "../../../../sample/account";
 import { AuthenticatorSetupView } from "../sign-in-and-security/security-dialogs";
 import {
   SaveBackupCodesView,
@@ -180,7 +184,7 @@ export const EmptyCode: Story = {
       verification={{ kind: "wrong" }}
       refusal="Enter a code."
       codeRules={{
-        authenticator: setupData.codeRule,
+        authenticator: authenticatorCodeRule,
         backup: "Enter one of your saved backup codes.",
       }}
       methodHref="#backup"

@@ -1,9 +1,13 @@
 import { notFound, redirect } from "next/navigation";
 
 import { host } from "@host";
+import { WebApiError } from "../../server/caller";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import { gate } from "../../server/gate";
-import { secondStepAction } from "../actions/second-step";
+import {
+  answeredWithBackupCodes,
+  secondStepAction,
+} from "../actions/second-step";
 import { entryAddress, releasedEntryAddress } from "../auth/account-entry";
 import { returnAddress, returnPath, signInAddress } from "../auth/auth-action";
 import {
@@ -25,16 +29,36 @@ export default withAuthPageRetry(async function SecondStepPage() {
   if (!access.viewer) redirect(signInAddress(next ?? path).href);
   if (!(await readDiscovery()).capabilities.account.includes("second_step"))
     notFound();
-  const state = await host.auth.readSecondStep();
+  const step = await host.auth.resumeSecondStep();
+  // A finished setup renders here with its backup codes, which a redirect would lose.
+  if (step === "next" && !(await answeredWithBackupCodes()))
+    redirect(returnAddress(next).href);
+  if (step === "setup") {
+    try {
+      // The setup's own read: a session no longer admitted to it loads again and resumes.
+      await host.auth.readSecondStep();
+    } catch (error) {
+      if (
+        error instanceof WebApiError &&
+        error.code === "session.second_step_required"
+      )
+        redirect(entryAddress("second_step", next));
+      throw error;
+    }
+  }
+  const view = step === "code" ? "code" : "setup";
   const method =
     singleQuery(url.searchParams, "view") === "backup"
       ? "backup"
       : "authenticator";
   const methodUrl = new URL(entryAddress("second_step", next));
   if (method === "authenticator") methodUrl.searchParams.set("view", "backup");
+  const { userId } = access.viewer;
   return (
     <SecondStepClient
-      action={secondStepAction.bind(null, next)}
+      key={`${userId}:${view}`}
+      step={view}
+      action={secondStepAction.bind(null, userId, next)}
       method={method}
       methodHref={methodUrl.href}
       backHref={releasedEntryAddress(
@@ -43,9 +67,7 @@ export default withAuthPageRetry(async function SecondStepPage() {
         next,
       )}
       nextHref={returnAddress(next).href}
-      waiting={state.waitingForAuthenticator}
-      backupCodesLeft={state.backupCodesLeft}
-      codeRules={state.codeRules}
+      codeRules={host.secondStepCodeRules}
     />
   );
 });

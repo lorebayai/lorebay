@@ -172,6 +172,11 @@ export interface Host {
   readonly bases: Bases;
   readonly session: WebSession;
   readonly auth: WebAuth;
+  /** The sentence each code field of the second step's page states; unset, the fields state none. */
+  readonly secondStepCodeRules?: {
+    readonly authenticator: string;
+    readonly backup: string;
+  };
   /** The org roles the role picker lists, in order. */
   readonly roles: readonly HostRole[];
   readonly roleAdapter?: HostRoleAdapter;

@@ -12,21 +12,33 @@ import type {
   SecurityMethod,
   SecuritySubmission,
 } from "../../views/account/accounts/sign-in-and-security/security-model";
-import { SecurityView } from "../../views/account/accounts/sign-in-and-security/security-view";
+import {
+  SecurityView,
+  type SecurityViewProps,
+} from "../../views/account/accounts/sign-in-and-security/security-view";
 import { deleteSessionAction } from "../actions/personal-settings";
 import { networkResult } from "./network-result";
 import { PersonalSection } from "./personal-section";
+import { useSecondStepSettings } from "./use-second-step-settings";
 
 export function SettingsSecurityClient({
   viewerId,
   initialMethods,
   initialBrowsers,
   showSecurityEmails,
+  supportsSecondStep,
+  authenticator,
+  requiredBy,
+  codeRule,
 }: {
   viewerId: string;
   initialMethods: readonly SecurityMethod[];
   initialBrowsers: readonly BrowserSession[];
   showSecurityEmails: boolean;
+  supportsSecondStep: boolean;
+  authenticator?: SecurityViewProps["authenticator"];
+  requiredBy?: string;
+  codeRule?: string;
 }) {
   const router = useRouter();
   const [browsers, setBrowsers] = useState(initialBrowsers);
@@ -41,17 +53,32 @@ export function SettingsSecurityClient({
   const submittingRef = useRef(false);
 
   const returnPath = routePath("settings_security");
+  const secondStep = useSecondStepSettings({
+    viewerId,
+    codeRule,
+    showSecurityEmails,
+    dialog,
+    setDialog,
+    setFeedback,
+  });
 
   const closeDialog = () => {
-    if (submittingRef.current) return;
+    if (submittingRef.current || secondStep.busy()) return;
     pendingRetry.current = null;
     setDialog(undefined);
+    secondStep.closed();
   };
 
   const openChange = (change: SecurityChange) => {
     pendingRetry.current = null;
     setFeedback(undefined);
-    if (change.kind === "sign-out") {
+    if (
+      change.kind === "setup" ||
+      change.kind === "remove" ||
+      change.kind === "new"
+    ) {
+      secondStep.open(change.kind);
+    } else if (change.kind === "sign-out") {
       setDialog({ kind: "sign-out" });
     } else if (change.kind === "sign-out-browser") {
       setDialog({ kind: "sign-out-browser", session: change.session });
@@ -59,6 +86,18 @@ export function SettingsSecurityClient({
   };
 
   const handleSubmit = (submission: SecuritySubmission) => {
+    if (submission.kind === "backup-saved") {
+      secondStep.saved();
+      return;
+    }
+    if (
+      submission.kind === "setup" ||
+      submission.kind === "remove" ||
+      submission.kind === "new"
+    ) {
+      secondStep.submit(submission.kind, submission.code);
+      return;
+    }
     if (
       submission.kind !== "sign-out" &&
       submission.kind !== "sign-out-browser"
@@ -167,14 +206,17 @@ export function SettingsSecurityClient({
           state={offline ? "offline" : "ready"}
           methods={initialMethods}
           browsers={browsers}
-          supportsSecondStep={false}
+          supportsSecondStep={supportsSecondStep}
+          authenticator={authenticator}
+          setupStarting={secondStep.starting}
+          requiredBy={requiredBy}
           tokenCount={0}
           showSecurityEmails={showSecurityEmails}
           dialog={dialog}
           feedback={feedback}
           onOpen={openChange}
           onClose={closeDialog}
-          onQrOpenChange={() => {}}
+          onQrOpenChange={secondStep.setQrOpen}
           onSubmit={handleSubmit}
           onRetry={() => {
             router.refresh();

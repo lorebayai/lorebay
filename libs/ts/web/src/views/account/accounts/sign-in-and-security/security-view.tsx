@@ -39,6 +39,7 @@ export type SecurityViewProps = AccountPageProps & {
   browsers: readonly BrowserSession[];
   supportsSecondStep: boolean;
   authenticator?: Authenticator;
+  setupStarting?: boolean;
   requiredBy?: string;
   affectedOrganizations?: readonly string[];
   tokenCount: number;
@@ -148,6 +149,7 @@ export function SecurityView({
   browsers,
   supportsSecondStep,
   authenticator,
+  setupStarting,
   requiredBy,
   affectedOrganizations = [],
   tokenCount,
@@ -241,6 +243,7 @@ export function SecurityView({
                   action={
                     <Button
                       size="page-action"
+                      loading={setupStarting}
                       variant={
                         authenticator
                           ? "ghost"

@@ -382,7 +382,13 @@ function ManageCodes({
       confirmDisabled={verification?.status === "verifying"}
       blockedLabel="Enter your code"
       tone="danger"
-      cancelLabel={removing ? "Keep two-step sign-in" : "Keep existing codes"}
+      cancelLabel={
+        dialog.unconfirmed
+          ? "Close"
+          : removing
+            ? "Keep two-step sign-in"
+            : "Keep existing codes"
+      }
       confirmLabel={
         removing ? "Remove two-step sign-in" : "Make new backup codes"
       }
@@ -667,6 +673,7 @@ export function SecurityOverlay({
       return (
         <AuthenticatorSetupView
           setup={dialog.setup}
+          busy={dialog.busy}
           phone={phone}
           onQrOpenChange={onQrOpenChange}
           onClose={onClose}
@@ -679,7 +686,7 @@ export function SecurityOverlay({
       return (
         <SecretOnceField
           variant="backup-codes"
-          stage="authenticator-setup"
+          stage={dialog.stage}
           presentation={presentation}
           secret={dialog.codes}
           onDismiss={(id) => {
