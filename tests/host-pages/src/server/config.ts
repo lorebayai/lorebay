@@ -12,6 +12,7 @@ const environment = z.object({
       "static",
       "space_mode",
       "settings",
+      "second-step",
     ])
     .default("rail"),
 });
