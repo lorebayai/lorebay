@@ -16,6 +16,7 @@ import {
   type CommentComposerDraft,
 } from "../comment-composer/comment-composer";
 import { PhoneStoryShell } from "../../story-data/phone-story-shell";
+import { rightToLeftThread } from "../../story-data/right-to-left";
 import { agent, member, person, world } from "../../story-data/world";
 import {
   CommentThread,
@@ -879,13 +880,8 @@ export const PendingDecisionInvalidation: Story = {
 };
 
 const arabicComments = [
-  message(
-    "c1",
-    "Priya Nair",
-    "35 min",
-    "نحتاج إلى مراجعة المبلغ مع الفريق قبل الموافقة.\nDana approved $640 for #4821.",
-  ),
-  message("c2", "Dana Brooks", "30 min", "هل نعيد مبلغ $640 للطلب #4821؟"),
+  message("c1", "Priya Nair", "35 min", rightToLeftThread.comment),
+  message("c2", "Dana Brooks", "30 min", rightToLeftThread.reply),
 ];
 
 function ArabicThread() {

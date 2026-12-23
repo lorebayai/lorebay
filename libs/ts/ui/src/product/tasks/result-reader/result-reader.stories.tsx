@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Tile } from "../../../primitives/tile";
 import { HarnessLogo } from "../../agents/harness-logo";
+import { rightToLeftResult } from "../../story-data/right-to-left";
 import { agent, person, world } from "../../story-data/world";
 import { type Doc } from "./document";
 import { ResultReader, type ResultReaderProps } from "./result-reader";
@@ -250,56 +251,9 @@ export const HiddenText: Story = {
   },
 };
 
-const arabic: Doc = {
-  id: "arabic",
-  name: "refund-review.md",
-  title: "مراجعة سياسة الاسترداد",
-  pages: [
-    [
-      { id: "title", kind: "title", text: "مراجعة سياسة الاسترداد" },
-      {
-        id: "lead",
-        kind: "lead",
-        text: "راجعت ليلى الطلب #4821 وأعادت $640 إلى العميل.",
-      },
-      { id: "heading", kind: "heading", text: "ما تغير هذا الأسبوع؟" },
-      {
-        id: "answer",
-        kind: "answer",
-        n: 1,
-        ask: "هل نعيد مبلغ $640 ضمن المهمة T-41؟",
-        text: [{ was: "لا.", now: "نعم، بعد موافقة قائد الفريق." }],
-      },
-      {
-        id: "english",
-        kind: "text",
-        text: "Dana approved the $640 refund for #4821.",
-      },
-      {
-        id: "list",
-        kind: "list",
-        items: ["راجع المهمة T-41.", "Check the returns terms."],
-      },
-      { id: "field", kind: "field", label: "الطلب", text: "#4821" },
-      {
-        id: "table",
-        kind: "table",
-        head: ["الطلب", "المبلغ"],
-        rows: [["#4821", "$640"]],
-      },
-      {
-        id: "code",
-        kind: "text",
-        pre: true,
-        text: "refund --order 4821 --amount 640",
-      },
-    ],
-  ],
-};
-
 export const RightToLeft: Story = {
   tags: ["rtl"],
-  args: { documents: [arabic], version: 1, reading: undefined },
+  args: { documents: [rightToLeftResult], version: 1, reading: undefined },
 };
 
 export const RightToLeftPhone: Story = {
