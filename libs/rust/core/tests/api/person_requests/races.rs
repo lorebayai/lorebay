@@ -1519,6 +1519,8 @@ async fn relay_race_write(
                         quote: Some("That wasn't my decision.".into()),
                         hold: None,
                         undo: None,
+                        confirm: None,
+                        preview: None,
                     },
                 )
                 .await
@@ -1634,6 +1636,8 @@ async fn race_not_me(
                     quote: None,
                     hold: None,
                     undo: None,
+                    confirm: None,
+                    preview: None,
                 },
             )
             .await

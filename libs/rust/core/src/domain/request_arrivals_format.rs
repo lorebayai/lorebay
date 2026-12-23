@@ -443,7 +443,7 @@ fn knowledge_answer_words(
             .and_then(|id| lookups.relays.get(&id))
             .filter(|relay| {
                 relay.tenant_id == request.tenant_id
-                    && relay.request_id == request.id
+                    && relay.request_id == Some(request.id)
                     && matches!(
                         relay.operation.as_str(),
                         "decline_knowledge" | "approve_knowledge"

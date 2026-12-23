@@ -547,6 +547,9 @@ impl From<TaskError> for ApiProblem {
             TaskError::GoalNotInForce(_) => Self::new(TASK_GOAL_NOT_IN_FORCE, error.to_string()),
             TaskError::OtherSponsor(_) => Self::new(TASK_OTHER_SPONSOR, error.to_string()),
             TaskError::OwnPartyAccept(_) => Self::new(ACCESS_ROLE_NOT_ALLOWED, error.to_string()),
+            TaskError::RelayNotAllowed(_) => {
+                Self::new(REQUEST_RELAY_NOT_ALLOWED, error.to_string())
+            }
             TaskError::ResultChanged { .. } => Self::new(TASK_RESULT_CHANGED, error.to_string()),
             TaskError::ReviewOpen(_) => Self::new(TASK_REVIEW_OPEN, error.to_string()),
             TaskError::Passage(error) => {
@@ -616,7 +619,8 @@ impl From<KnowledgeError> for ApiProblem {
 impl From<PersonRequestError> for ApiProblem {
     fn from(error: PersonRequestError) -> Self {
         match error {
-            error @ PersonRequestError::ConfirmRequired { .. } => error
+            error @ (PersonRequestError::ConfirmRequired { .. }
+            | PersonRequestError::PreviewChanged { .. }) => error
                 .problem()
                 .map(Into::into)
                 .unwrap_or_else(|| Self::internal(&error)),

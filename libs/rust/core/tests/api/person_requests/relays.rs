@@ -111,6 +111,8 @@ pub(super) async fn void(
                     quote: None,
                     hold: None,
                     undo: None,
+                    confirm: None,
+                    preview: None,
                 },
             )
             .await
@@ -286,6 +288,8 @@ async fn assert_own_decline_refused(
                     quote: None,
                     hold: None,
                     undo: None,
+                    confirm: None,
+                    preview: None,
                 },
             )
             .await
@@ -936,8 +940,8 @@ async fn take_back_restored_entry(fixture: &Fixture) {
         .await
         .unwrap_err();
     assert!(
-        matches!(&preview, PersonRequestError::ConfirmRequired { preview }
-        if preview == "Removes Restored guide and reopens alice's change"),
+        matches!(&preview, PersonRequestError::ConfirmRequired { preview, .. }
+        if preview == &["Removes Restored guide and reopens alice's change"]),
         "{preview:?}"
     );
     let taken_back = take_back_approval(&state, &fixture.person, entry, 3).await;
@@ -1054,8 +1058,8 @@ async fn take_back_restored_entry_after_later_edit(fixture: &Fixture) {
         .unwrap_err();
     let taken_back = take_back_approval(&state, &fixture.person, entry, 3).await;
     assert!(
-        matches!(&preview, PersonRequestError::ConfirmRequired { preview }
-        if preview == "Keeps v4 of Restored guide and opens a Proposal reversing v3's change; the Proposal removes the entry"),
+        matches!(&preview, PersonRequestError::ConfirmRequired { preview, .. }
+        if preview == &["Keeps v4 of Restored guide and opens a Proposal reversing v3's change; the Proposal removes the entry"]),
         "{preview:?}"
     );
     assert_eq!(taken_back.entry.version, Some(4));

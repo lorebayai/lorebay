@@ -18,7 +18,7 @@ use helpers::*;
 mod approval_relays;
 mod batches;
 pub(crate) mod helpers;
-mod knowledge_proposals;
+pub(crate) mod knowledge_proposals;
 mod relays;
 mod revisions;
 mod waiting;
