@@ -63,6 +63,8 @@ pub enum AgentFileError {
     InvalidCursor,
     #[error("{}", match *.0 {
         "task" => "Expected a task key or ID.",
+        "view" => "Choose results.",
+        "space_id" => "This ID and this name are for different records. Send the ID alone.",
         _ => "Expected a task and file name in T-1/file form.",
     })]
     InvalidFilter(&'static str),

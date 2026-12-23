@@ -43,7 +43,7 @@ export type WidgetPhoneEditorProps<
 > = {
   title: string;
   items: readonly T[];
-  name: (kind: string) => string;
+  name: (kind: string, id: string) => string;
   sizes?: readonly Size[] | ((item: T) => readonly Size[] | undefined);
   removable: boolean | ((item: T) => boolean);
   spacesFor?: (item: T) => readonly { id: string; label: string }[];
@@ -132,7 +132,7 @@ export function WidgetPhoneEditor<
   function moveBy(item: T, index: number, direction: -1 | 1) {
     const target = index + direction;
     if (target < 0 || target >= items.length) return;
-    const widget = name(item.kind);
+    const widget = name(item.kind, item.id);
     const becameDisabled =
       direction === -1 ? target === 0 : target === items.length - 1;
     focusNext.current = {
@@ -152,7 +152,7 @@ export function WidgetPhoneEditor<
   }
 
   function remove(item: T, index: number) {
-    const widget = name(item.kind);
+    const widget = name(item.kind, item.id);
     const next = items[index + 1];
     focusNext.current = next
       ? { kind: "remove", id: next.id }
@@ -208,7 +208,7 @@ export function WidgetPhoneEditor<
           <div role="list" aria-label="Widgets" className={css.list}>
             {items.map((item, index) => {
               const active = lift?.id === item.id;
-              const widget = name(item.kind);
+              const widget = name(item.kind, item.id);
               const itemSizes =
                 typeof sizes === "function" ? sizes(item) : sizes;
               const itemRemovable =

@@ -776,3 +776,8 @@ button.requestLine:hover {
   color: inherit;
   text-decoration: none;
 }
+
+.editLayout {
+  flex-shrink: 0;
+  white-space: nowrap;
+}

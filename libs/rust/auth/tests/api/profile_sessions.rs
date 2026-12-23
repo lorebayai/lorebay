@@ -18,9 +18,10 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::helpers::{
-    AuthHarness, RecordingAccountStore, TestDatabase, aligned_now, approved_device_code, auth_json,
-    auth_request_with_headers, past_org_id, response_json, token, token_sid, token_sub,
-    verify_token, wait_for_events, with_database,
+    AuthHarness, RecordingAccountStore, TestDatabase, aligned_now, approved_device_code,
+    assert_verifies_without_waiting, auth_json, auth_request_with_headers, before_next_hour,
+    past_org_id, response_json, token, token_sid, token_sub, verify_token, wait_for_events,
+    with_database,
 };
 
 lorebay_testkit::identity_fixture!();
@@ -33,6 +34,28 @@ async fn change_profile_without_org_from_browser() -> Result<()> {
         let browser = hosted_token(&account, 0).await?;
         register_browser(&harness.state, browser.expose()).await?;
         assert_profile_change(&harness.state, browser.expose()).await?;
+        account.guard.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn verify_token_accepts_outside_session_without_waiting_when_its_row_is_held() -> Result<()> {
+    with_database(async |db| {
+        // Only Postgres locks one row rather than the database.
+        let Some(observer) = db.observer.as_ref() else {
+            return Ok(());
+        };
+        let account = org_free_account(db).await?;
+        let harness = &account.harness;
+        let t0 = before_next_hour()?;
+        harness.clock.set(t0);
+        let bearer = hosted_token(&account, 0).await?;
+        let session = register_browser(&harness.state, bearer.expose()).await?;
+        let id = Uuid::parse_str(session["session"]["id"].as_str().context("session")?)?;
+        harness.clock.set(t0 + Duration::from_secs(120));
+        let row = ("session", id);
+        assert_verifies_without_waiting(&harness.parts, bearer.expose(), observer, row).await?;
         account.guard.finish().await
     })
     .await

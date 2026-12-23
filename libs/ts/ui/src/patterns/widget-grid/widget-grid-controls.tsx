@@ -48,11 +48,15 @@ export function WidgetGridControls({
   onRemove?: (pointer: boolean) => void;
 }) {
   const scope = item.scope ?? [];
-  const first = spaces.find(({ id }) => id === scope[0])?.label ?? scope[0];
+  // A space the reader left has no name here, so it is never shown by its ID.
+  const known = scope.filter((id) => spaces.some((space) => space.id === id));
+  const first = spaces.find(({ id }) => id === known[0])?.label;
   const scopeLabel = !first
-    ? labels.allSpaces
-    : scope.length > 1
-      ? `${first}, +${String(scope.length - 1)}`
+    ? scope.length
+      ? labels.otherSpaces
+      : labels.allSpaces
+    : known.length > 1
+      ? `${first}, +${String(known.length - 1)}`
       : first;
   return (
     <div
@@ -147,9 +151,9 @@ export function WidgetGridControls({
           </MenuContent>
         </Menu>
       )}
-      {(variant === "columns" || phone) && scope.length > 0 && (
+      {(variant === "columns" || phone) && known.length > 0 && (
         <div className={cx(styles.scopeChips, phone && styles.phoneChips)}>
-          {scope.map((id) => {
+          {known.map((id) => {
             const name = spaces.find((space) => space.id === id)?.label ?? id;
             return (
               <Button

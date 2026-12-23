@@ -64,7 +64,7 @@ moon run root:entities-check-server
 | `help_email` | None | Email address for help, given by discovery to anyone who reaches the server; the web's "Email us" writes to it and isn't shown without it. Any other value refuses start |
 | `org.name`, `org.slug` | `Team`, `team` | Name and slug of the bootstrap org |
 | `org.bootstrap` | `true` | Creates or renames the org at start; off refuses a users file |
-| `identity` | 900s access tokens, 2592000s refresh tokens | Required `hash_key` (64 lowercase hex characters, shared across processes); token lifetimes, sign-in and registration limits |
+| `identity` | 900s access tokens, 7862400s refresh tokens | Required `hash_key` (64 lowercase hex characters, shared across processes); token lifetimes, sign-in and registration limits. A CLI sign-in ends after 90 days unused. The renewal lifetime is a day longer by default, so that rule decides while access tokens live less than a day; a shorter renewal lifetime ends an unused sign-in sooner |
 | `bot_check.provider`, `bot_check.site_key`, `bot_check.secret_key` | `none`, unset keys | `turnstile` and `hcaptcha` both require a site key and secret key. The server logs invalid settings and disables bot checks. |
 | `release.<surface>` | Surface default | Overrides for Core and host surfaces. Default-off surfaces include `comments`, `personal_spaces`, `previews` and `rich_previews`; enable previews with `release.previews`/`release.rich_previews`. With `release.pins = false` pin routes answer `501 server.feature_unsupported` and discovery and OpenAPI omit them. Unknown names are ignored and logged |
 | `audit` | `false` | On keeps an audit log for every org; a Personal namespace keeps none |

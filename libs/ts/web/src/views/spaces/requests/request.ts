@@ -1,5 +1,5 @@
 import type { Translate } from "@lorebay/ui/messages";
-import { requestAddress } from "@lorebay/ui/widget-content";
+import { requestAddress } from "@lorebay/ui/request-address";
 import type { FileThumbnailPreview } from "@lorebay/ui/file-thumbnail";
 import type { MarkdownEntryLink } from "@lorebay/ui/markdown-view";
 import type { RequestKind } from "@lorebay/ui/request-chip";

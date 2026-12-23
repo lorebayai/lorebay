@@ -9,6 +9,7 @@ use lorebay_http::{RouteLimits, apply_limits, idempotency_layer};
 use crate::WebApiState;
 
 pub(crate) use content::__path_content;
+pub(crate) use latest::__path_latest;
 pub(crate) use link::{__path_link, LinkRecordResponse};
 pub use slots::UploadSlots;
 pub(crate) use start::__path_start;
@@ -17,6 +18,7 @@ pub(crate) use upload::__path_upload;
 pub(crate) use records::{__path_list, __path_read, __path_storage, SpaceFileResponse};
 pub(crate) mod content;
 pub(crate) mod headers;
+mod latest;
 mod link;
 mod problems;
 mod records;
@@ -56,6 +58,7 @@ pub fn routes<S: WebApiState>() -> Router<S> {
     );
     let download = apply_limits(
         Router::new()
+            .route("/namespaces/{namespace}/files", get(latest::latest::<S>))
             .route(
                 "/namespaces/{namespace}/spaces/{space}/files/{file}/content",
                 get(content::content::<S>),

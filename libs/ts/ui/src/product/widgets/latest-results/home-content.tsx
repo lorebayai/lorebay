@@ -31,7 +31,7 @@ export type ResultCard = {
   reviewer?: boolean;
   age: string;
   deliveredOn?: string;
-  goal: string;
+  goal?: string;
   file: string;
   version?: string;
 };
@@ -228,7 +228,7 @@ export function HomeLatestResults({
                       record.title,
                       [
                         space,
-                        record.goal,
+                        ...(record.goal ? [record.goal] : []),
                         `${record.file}${record.version ? ` ${record.version}` : ""}`,
                         record.agent,
                         resultStates[state],

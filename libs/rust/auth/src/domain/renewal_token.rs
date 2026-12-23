@@ -148,6 +148,7 @@ pub(crate) async fn verify_renewal_bearer(
         .clock(state.clock.as_ref())
         .timers(&state.agent_timers)
         .words(&state.library.settings().server_words)
+        .identity(state.identity.as_ref())
         .build();
     Ok(verify_renewal_token(&state.database, &hash, &ctx).await?)
 }
