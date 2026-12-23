@@ -972,6 +972,7 @@ function KnowledgeWorkspace({
 
           const result = submitted.creating
             ? await writeEntryAction({
+                reader,
                 namespace: scene.namespace,
                 space: scene.spaceSlug,
                 path: writePath,
@@ -982,6 +983,7 @@ function KnowledgeWorkspace({
               })
             : folderChanged
               ? await moveEntryAction({
+                  reader,
                   namespace: scene.namespace,
                   space: scene.spaceSlug,
                   entry: submitted.recordId,
@@ -995,6 +997,7 @@ function KnowledgeWorkspace({
                   editIdempotencyKey: idempotencyKeyFor(marker, "edit"),
                 })
               : await editEntryAction({
+                  reader,
                   namespace: scene.namespace,
                   space: scene.spaceSlug,
                   entry: submitted.recordId,
