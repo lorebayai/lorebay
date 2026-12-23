@@ -193,13 +193,11 @@ export const ConfirmLinkRateLimited: Story = {
     },
   },
 };
-export const Ended: Story = {
-  name: "Ended",
-  args: {
-    state: "ended",
-    sentence: "This setup link was used or has expired. Ask for a new one.",
-  },
-};
+const ended = {
+  state: "ended",
+  sentence: "This setup link was used or has expired. Ask for a new one.",
+} satisfies SetupLinkViewProps;
+export const Ended: Story = { name: "Ended", args: ended };
 export const EndedPhone: Story = {
   ...Ended,
   name: "Ended on a phone",
@@ -208,7 +206,7 @@ export const EndedPhone: Story = {
 export const EndedSignedOut: Story = {
   ...Ended,
   name: "Ended signed out",
-  args: { ...Ended.args, signInHref },
+  args: { ...ended, signInHref },
 };
 export const EndedSignedOutPhone: Story = {
   ...EndedSignedOut,
