@@ -479,7 +479,7 @@ function blockedStatus({ flags }: TaskDetail) {
   );
   if (!first) return undefined;
   return rest.length > 0
-    ? `${first.words} and ${rest.length} more`
+    ? `${first.words} and ${String(rest.length)} more`
     : first.words;
 }
 
