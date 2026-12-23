@@ -287,7 +287,6 @@ pub async fn read_knowledge_entry_by_id(
                 let target = KnowledgeTarget {
                     path: None,
                     key: Some(entry_id.to_owned()),
-                    fallback_path: None,
                 };
                 entry_in_space(handle, caller, &space.to_string(), &target)
                     .await

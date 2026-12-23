@@ -639,7 +639,7 @@ async fn authorization_keeps_tool_name_until_join_chooses_valid_name() {
 }
 
 #[tokio::test]
-async fn join_refuses_dot_segment_names_after_authorization() {
+async fn join_refuses_dot_segment_and_id_shaped_names_after_authorization() {
     let server = Server::start().await;
     let person = server.tokens().await;
     let space = create_space(&server, &person, "Team").await;
@@ -651,7 +651,7 @@ async fn join_refuses_dot_segment_names_after_authorization() {
         &[],
     )
     .await;
-    for name in [".", ".."] {
+    for name in [".", "..", "0190a7c4-7e1a-7c3a-9b1e-3f2a5d6c8e90"] {
         let client = server.register_client(name).await;
         let code = server.approve_code(&client).await;
         let tool = successful_tokens(server.exchange_code(&client, &code).await).await;

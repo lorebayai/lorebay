@@ -1189,6 +1189,10 @@ async fn start_refuses_reserved_or_malformed_users_file_name() {
     for (username, sentence) in [
         ("Bad_Name", malformed),
         ("inbox", "This tenant slug is reserved."),
+        (
+            "0190a7c47e1a7c3a9b1e3f2a5d6c8e90",
+            "Must not have the shape of an ID.",
+        ),
         ("alice", "This name repeats an earlier entry."),
         ("team", "This name is the org's slug."),
     ] {

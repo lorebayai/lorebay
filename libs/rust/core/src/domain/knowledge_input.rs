@@ -1,3 +1,4 @@
+use lorebay_types::is_id_shaped;
 use thiserror::Error;
 
 use super::key::{ItemRef, KeyKind, is_key_shaped};
@@ -21,7 +22,9 @@ pub enum KnowledgeInputError {
     Empty(&'static str),
     #[error("Provide exactly one of path and key.")]
     InvalidTarget,
-    #[error("Choose a path whose first level isn't shaped like an entry key, such as K-3.")]
+    #[error(
+        "Choose a path whose first level isn't shaped like an entry key, such as K-3, or an ID."
+    )]
     KeyShapedName,
     #[error("Must be one line.")]
     MultipleLines(&'static str),
@@ -70,19 +73,14 @@ impl KnowledgeInputError {
 pub struct KnowledgeTarget {
     pub(crate) path: Option<String>,
     pub(crate) key: Option<String>,
-    pub(crate) fallback_path: Option<String>,
 }
 
 impl KnowledgeTarget {
     pub fn from_reference(reference: String) -> Result<Self, KnowledgeInputError> {
-        if uuid::Uuid::parse_str(&reference).is_ok() {
-            let fallback_path = validate_knowledge_path(&reference)
-                .is_ok()
-                .then(|| reference.clone());
+        if is_id_shaped(&reference) {
             Ok(Self {
                 path: None,
                 key: Some(reference),
-                fallback_path,
             })
         } else if is_key_shaped(KeyKind::Knowledge, &reference) {
             Self::new(None, Some(reference))
@@ -98,11 +96,7 @@ impl KnowledgeTarget {
         if let Some(path) = &path {
             validate_knowledge_path(path)?;
         }
-        Ok(Self {
-            path,
-            key,
-            fallback_path: None,
-        })
+        Ok(Self { path, key })
     }
 
     pub(crate) fn item(&self) -> Option<ItemRef<'_>> {
@@ -215,7 +209,8 @@ pub(super) fn validate_knowledge_path(path: &str) -> Result<(), KnowledgeInputEr
         return Err(KnowledgeInputError::Name);
     }
     if path.split('/').next().is_some_and(|level| {
-        is_key_shaped(KeyKind::Knowledge, level)
+        is_id_shaped(level)
+            || is_key_shaped(KeyKind::Knowledge, level)
             || matches!(
                 level.to_ascii_lowercase().as_str(),
                 "health" | "proposals" | "propose" | "rules"
