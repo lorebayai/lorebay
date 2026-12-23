@@ -31,7 +31,9 @@ pub(super) async fn run(command: AgentFileCommand, store: &Store) -> Result<Outc
             let (space, file) = locate(store, space.as_deref(), &file).await?;
             download(&space, &file, version, (&to, replace)).await
         }
-        AgentFileCommand::List { space, task, page } => list(store, &space, task, page).await,
+        AgentFileCommand::List { space, task, page } => {
+            list(store, space.as_deref(), task, page).await
+        }
         AgentFileCommand::Show { space, file } => {
             let (space, file) = locate(store, space.as_deref(), &file).await?;
             read(&space, &file).await
@@ -76,8 +78,13 @@ async fn download(
     Ok(Outcome::completion("File downloaded."))
 }
 
-async fn list(store: &Store, input: &str, task: Option<String>, page: Page) -> Result<Outcome> {
-    let space = Space::resolve(store, input, FILE_GROUP)?;
+async fn list(
+    store: &Store,
+    input: Option<&str>,
+    task: Option<String>,
+    page: Page,
+) -> Result<Outcome> {
+    let space = Space::required(store, input, FILE_GROUP)?;
     let mut command = format!("file list --space {}", space.argument());
     let mut query = Vec::new();
     if let Some(task) = task {

@@ -660,7 +660,7 @@ fn valid_username(value: &str) -> bool {
 async fn set(store: &Store, options: GoalSet, matches: &ArgMatches) -> Result<Outcome> {
     parse_due(&options.due)?;
     let budget = options.budget.as_deref().map(parse_budget).transpose()?;
-    let space = Space::resolve(store, &options.space, GOAL_GROUP)?;
+    let space = Space::required(store, options.space.as_deref(), GOAL_GROUP)?;
     let mut people = People::builder().build();
     let mut checks = checks(matches)?;
     bind_people(&space, &mut people, &mut checks).await?;

@@ -51,6 +51,10 @@ pub enum Relation {
     AgentDepartureNotice,
     #[sea_orm(has_many = "super::export::Entity")]
     Export,
+    #[sea_orm(has_many = "super::home_pin::Entity")]
+    HomePin,
+    #[sea_orm(has_many = "super::home_widget::Entity")]
+    HomeWidget,
     #[sea_orm(has_many = "super::member::Entity")]
     Member,
     #[sea_orm(has_many = "super::render_job::Entity")]
@@ -130,6 +134,18 @@ impl Related<super::agent_departure_notice::Entity> for Entity {
 impl Related<super::export::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Export.def()
+    }
+}
+
+impl Related<super::home_pin::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::HomePin.def()
+    }
+}
+
+impl Related<super::home_widget::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::HomeWidget.def()
     }
 }
 

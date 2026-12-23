@@ -5,7 +5,7 @@ use crate::commands::{api_path, unsupported};
 use crate::constants::{
     CLI_USAGE, KNOWLEDGE_GROUP, NAMESPACES, SPACES, TASK_GROUP, WEB_API_SURFACE,
 };
-use crate::credentials::{Session, Store};
+use crate::credentials::{Session, SignIn, Store};
 use crate::error::{Failure, Result};
 use crate::output;
 
@@ -14,6 +14,9 @@ use crate::output;
 pub(crate) struct Space {
     pub session: Session,
     pub slug: String,
+    /// Set for the kept space, whose slug another space can claim.
+    #[builder(default = None)]
+    pub id: Option<String>,
 }
 
 impl Space {
@@ -33,6 +36,46 @@ impl Space {
         Ok(Self::builder().session(session).slug(slug).build())
     }
 
+    /// The space `space use` kept for the picked sign-in; never one for an agent.
+    pub fn kept(store: &Store, group: &str) -> Result<Option<Self>> {
+        if store.agent.is_some() {
+            return Ok(None);
+        }
+        let sign_in = store.load()?.ok_or_else(Failure::login_required)?;
+        let Some(kept) = sign_in.kept_space.clone() else {
+            return Ok(None);
+        };
+        let mut session = Session::builder()
+            .store(store.clone())
+            .sign_in(SignIn::from(sign_in))
+            .build();
+        require_web_api(&session, group)?;
+        session.sign_in.kept_space = Some(kept.id.clone());
+        let space = Self::builder().session(session).slug(kept.slug).id(kept.id);
+        Ok(Some(space.build()))
+    }
+
+    pub fn required(store: &Store, supplied: Option<&str>, group: &str) -> Result<Self> {
+        if let Some(supplied) = supplied {
+            return Self::resolve(store, supplied, group);
+        }
+        Self::kept(store, group)?
+            .ok_or_else(|| missing(store, "This command needs a space.".to_owned()))
+    }
+
+    /// The space of a record named by `key` alone.
+    pub fn of_record(
+        store: &Store,
+        supplied: Option<&str>,
+        key: &str,
+        group: &str,
+    ) -> Result<Self> {
+        if let Some(supplied) = supplied.or_else(|| store.agent_space()) {
+            return Self::resolve(store, supplied, group);
+        }
+        Self::kept(store, group)?.ok_or_else(|| missing(store, format!("{key} needs its space.")))
+    }
+
     pub fn knowledge(
         store: &Store,
         supplied: Option<&str>,
@@ -42,12 +85,17 @@ impl Space {
         let text_reference = reference.split_once('#').is_some_and(|(prefix, key)| {
             is_knowledge_key(key) && (prefix.is_empty() || qualified_space(prefix).is_ok())
         });
-        if let Some(supplied) = supplied
-            && !text_reference
-        {
+        // `guides/old ?#x.md` can't be a reference, so it is a path in the space the person acts in.
+        let only_a_path = reference.split_once('#').is_some_and(|(prefix, _)| {
+            !prefix
+                .chars()
+                .all(|char| char.is_ascii_alphanumeric() || "-_/".contains(char))
+        });
+        if !text_reference && (supplied.is_some() || only_a_path) {
             let levels: Vec<_> = reference.split('/').collect();
             api_path(&levels)?;
-            return Ok((Self::resolve(store, supplied, group)?, reference.to_owned()));
+            let space = Self::of_record(store, supplied, reference, group)?;
+            return Ok((space, reference.to_owned()));
         }
         Self::item(store, supplied, reference, group)
     }
@@ -63,11 +111,8 @@ impl Space {
         group: &str,
     ) -> Result<(Self, String)> {
         let Some((prefix, key)) = reference.split_once('#') else {
-            let supplied = supplied
-                .or_else(|| store.agent_space())
-                .ok_or_else(|| missing_space(store, reference))?;
             api_path(&[reference])?;
-            let space = Self::resolve(store, supplied, group)?;
+            let space = Self::of_record(store, supplied, reference, group)?;
             return Ok((space, reference.to_owned()));
         };
         if key.is_empty() || key.contains('#') {
@@ -106,12 +151,22 @@ impl Space {
         Ok((space, key.to_owned()))
     }
 
+    /// What the server takes to name this space.
+    pub fn reference(&self) -> &str {
+        self.id.as_deref().unwrap_or(&self.slug)
+    }
+
+    /// Whether a space cached under this slug is this one.
+    pub fn is_cached_as(&self, cached: Uuid) -> bool {
+        self.id.as_ref().is_none_or(|id| *id == cached.to_string())
+    }
+
     pub fn path(&self, tail: &[&str]) -> Result<String> {
         let mut segments = vec![
             NAMESPACES,
             &self.session.sign_in.namespace,
             SPACES,
-            &self.slug,
+            self.reference(),
         ];
         segments.extend_from_slice(tail);
         api_path(&segments)
@@ -130,7 +185,8 @@ impl Space {
     }
 
     pub fn argument(&self) -> String {
-        output::shell_word(&format!("{}/{}", self.session.sign_in.namespace, self.slug))
+        let namespace = &self.session.sign_in.namespace;
+        output::shell_word(&format!("{namespace}/{}", self.reference()))
     }
 }
 
@@ -147,9 +203,7 @@ pub(crate) fn resolve_namespace_sign_in(
 
 pub(crate) fn resolve_sign_in(store: &Store, group: &str) -> Result<Session> {
     let session = store.session()?;
-    if !session.sign_in.lists(WEB_API_SURFACE) {
-        return Err(unsupported(&[group.to_owned()]));
-    }
+    require_web_api(&session, group)?;
     Ok(session)
 }
 
@@ -181,22 +235,15 @@ pub(crate) fn invalid_reference() -> Failure {
     )
 }
 
-fn invalid_space() -> Failure {
-    Failure::local(CLI_USAGE, "Use a space slug or namespace/space.")
+fn require_web_api(session: &Session, group: &str) -> Result<()> {
+    if !session.sign_in.lists(WEB_API_SURFACE) {
+        return Err(unsupported(&[group.to_owned()]));
+    }
+    Ok(())
 }
 
-pub(crate) fn missing_space(store: &Store, key: &str) -> Failure {
-    if store.agent.is_some() {
-        Failure::local(
-            CLI_USAGE,
-            format!("{key} needs its space. Add --space <slug>."),
-        )
-    } else {
-        Failure::local(
-            CLI_USAGE,
-            "Supply --space namespace/space or a full text reference.",
-        )
-    }
+fn invalid_space() -> Failure {
+    Failure::local(CLI_USAGE, "Use a space slug or namespace/space.")
 }
 
 fn reference_conflict() -> Failure {
@@ -204,6 +251,16 @@ fn reference_conflict() -> Failure {
         CLI_USAGE,
         "The reference and --space name different spaces.",
     )
+}
+
+fn missing(store: &Store, need: String) -> Failure {
+    // An agent never takes the device's space, so it is not told to set one.
+    let advice = if store.agent.is_some() {
+        "Add --space <slug>."
+    } else {
+        "Add --space <slug>, or set one with lorebay space use <slug>."
+    };
+    Failure::local(CLI_USAGE, format!("{need} {advice}"))
 }
 
 pub(crate) fn is_knowledge_key(entry: &str) -> bool {

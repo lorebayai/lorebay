@@ -8,10 +8,10 @@ pub struct Model {
     #[sea_orm(
         primary_key,
         auto_increment = false,
-        unique_key = "space_knowledge_tenant_id_id_key"
+        unique_key = "space_knowledge_tenant_id_space_id_id_key"
     )]
     pub id: Uuid,
-    #[sea_orm(unique_key = "space_knowledge_tenant_id_id_key")]
+    #[sea_orm(unique_key = "space_knowledge_tenant_id_space_id_id_key")]
     pub tenant_id: Uuid,
     #[sea_orm(unique_key = "space_knowledge_space_path_key")]
     pub space_id: Uuid,
@@ -48,6 +48,8 @@ pub enum Relation {
     SpaceKnowledgeVersion,
     #[sea_orm(has_many = "super::space_request_relay::Entity")]
     SpaceRequestRelay,
+    #[sea_orm(has_many = "super::space_task_knowledge::Entity")]
+    SpaceTaskKnowledge,
 }
 
 impl Related<super::space::Entity> for Entity {
@@ -65,6 +67,12 @@ impl Related<super::space_knowledge_version::Entity> for Entity {
 impl Related<super::space_request_relay::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceRequestRelay.def()
+    }
+}
+
+impl Related<super::space_task_knowledge::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceTaskKnowledge.def()
     }
 }
 

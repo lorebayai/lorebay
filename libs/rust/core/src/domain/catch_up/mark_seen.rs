@@ -30,17 +30,17 @@ use super::seen_reads::{
     ChangeCursor, HORIZON, OPERATION as READ_OPERATION, Reader, RecentChange, SeenMutes,
     require_seen_state,
 };
+use crate::domain::display_caller::lock_display_caller;
 use crate::domain::space_access::{SpaceAccessError, tenant_space};
 use crate::domain::stored::require_stored_id;
 use crate::entity::{
     indexed_change as change, last_look, seen_change as seen, space, space_knowledge as knowledge,
     space_knowledge_proposal as proposal, space_person_request as request, space_task as task,
 };
-use crate::repository::{MemberRepository, PersonRepository, SpaceRepository};
+use crate::repository::{MemberRepository, SpaceRepository};
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, CallerError, Hint, LibraryState,
     OperationHandle, RefusalKind, Scope, TargetSpace, Write, WriteOperation, decode_task_id,
-    lock_tenant_for_write,
 };
 use change::Column as C;
 
@@ -271,32 +271,9 @@ impl Marker<'_> {
     }
 
     async fn lock_caller(&self, tx: &DatabaseTransaction) -> Result<(), FeedError> {
-        self.state
-            .display_accounts()
-            .lock_display_account_in_transaction(tx, self.account)
-            .await??;
-        lock_tenant_for_write(tx, &self.caller.tenant_id).await?;
-        if self.state.refresh_caller(tx, self.caller).await?.as_ref() != Some(self.caller) {
+        let held = lock_display_caller::<FeedError>(self.state, tx, self.caller, self.account);
+        if !held.await? {
             return Err(FeedError::NotFound);
-        }
-        let active = PersonRepository::builder()
-            .connection(tx)
-            .build()
-            .share_ids(
-                &self.caller.tenant_id,
-                &[self.caller.person_id().to_owned()],
-            )
-            .await?
-            .into_iter()
-            .any(|person| person.removed_at.is_none());
-        if !active {
-            return Err(FeedError::NotFound);
-        }
-        if !hidden(tx, &[scope(ScopeKind::Account, self.account)])
-            .await?
-            .is_empty()
-        {
-            return Err(CallerError::AccountDeleted.into());
         }
         Ok(())
     }

@@ -1,5 +1,6 @@
-import json
 from pathlib import Path
+
+import run
 
 
 directory = Path(__file__).parent
@@ -11,5 +12,5 @@ for path in paths:
     for number, line in enumerate(source.splitlines(), 1):
         if len(line) > 120:
             raise SystemExit(f"{path}:{number}: line exceeds 120 characters")
-json.loads((directory / "example.json").read_text())
-print("Deployment suite syntax and example JSON passed")
+assert callable(run.main)
+print("Deployment suite syntax and imports passed")

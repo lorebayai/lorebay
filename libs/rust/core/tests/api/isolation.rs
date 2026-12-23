@@ -4,17 +4,17 @@ use lorebay_core::{
     Caller, CommentError, CommentRecordRef, CommentTarget, CreatedTask, NewCheckpoint, NewTenant,
     PersonDetails, PersonGrantChanges, PersonalContextAccess, RemovalConfirmation, SpaceRole,
     SpaceRoleCapInput, TaskInclude, TaskRead, TenantDetails, TenantKind, add_checkpoint,
-    add_person, add_pin, add_space_member, change_person_grants, change_space_member_role,
-    change_space_role_cap, create_tenant, delete_agent_file, delete_task, delete_tenant,
-    get_personal_context, list_comments, list_namespace_tasks, list_pins, move_pin, person_by_id,
-    read_task, remove_pin, tenants_by_id,
+    add_person, add_pin, add_space_member, change_person_grants, change_space_role_cap,
+    create_tenant, delete_agent_file, delete_task, delete_tenant, get_personal_context,
+    list_comments, list_namespace_tasks, list_pins, move_pin, person_by_id, read_task, remove_pin,
+    tenants_by_id,
 };
 use sea_orm::TransactionTrait;
 use uuid::Uuid;
 
 use super::helpers::{
-    Fixture, Pc, SPACE, complete_registered_file, mk_space, new_space, new_task, org_member, page,
-    pc_err, register, target, uid, with_postgres, with_sqlite,
+    Fixture, Pc, SPACE, change_space_member_role, complete_registered_file, mk_space, new_space,
+    new_task, org_member, page, pc_err, register, target, uid, with_postgres, with_sqlite,
 };
 use super::personal_context::Harness;
 
