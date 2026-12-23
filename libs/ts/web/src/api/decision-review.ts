@@ -156,7 +156,7 @@ export const goalTerms = z.object({
         id,
         key: z.string(),
         wording: goalText,
-        evidence_needed: z.string(),
+        evidence_needed: z.string().nullable(),
       }),
     )
     .min(1),

@@ -1009,7 +1009,7 @@ export function GoalProposal({
                       </span>
                       <p className={css.muted}>
                         Evidence:{" "}
-                        {check.evidence_needed.trim() || "a link or a note"}
+                        {check.evidence_needed?.trim() || "a link or a note"}
                       </p>
                     </li>
                   ))}
