@@ -65,12 +65,13 @@ use super::helpers::{
     PKCE_CHALLENGE, PKCE_VERIFIER, SettableClock, TestDatabase, UNVERIFIED, agent_sign_in,
     aligned_now, approved_device_code, assert_agent_ended, assert_agent_ended_detail,
     assert_cli_ended, assert_cli_ended_http, assert_device_code_requires_fresh_sign_in,
-    assert_personal_access, auth_json, auth_request, auth_request_with_headers, cli_sign_in,
-    create_browser_session, decode_claims_payload, default_bases, future_org_id, hold_row,
-    join_agent_setup, load_users_into, past_org_id, pending_device_code, person_id_in,
-    read_sign_in_request, register_and_authorize, resolve_agent, response_json,
-    timers_with_retention, token, token_sid, token_sub, until, verify_token,
-    wait_for_database_lock_waiters, with_database, with_observed_sqlite,
+    assert_personal_access, assert_verifies_without_waiting, auth_json, auth_request,
+    auth_request_with_headers, before_next_hour, cli_sign_in, create_browser_session,
+    decode_claims_payload, default_bases, future_org_id, hold_row, join_agent_setup,
+    load_users_into, past_org_id, pending_device_code, person_id_in, read_sign_in_request,
+    register_and_authorize, resolve_agent, response_json, timers_with_retention, token, token_sid,
+    token_sub, until, verify_token, wait_for_database_lock_waiters, with_database,
+    with_observed_sqlite,
 };
 
 lorebay_testkit::identity_fixture!();
@@ -2074,6 +2075,27 @@ async fn verify_token_accepts_agent_when_sqlite_is_locked() -> Result<()> {
     with_observed_sqlite(verify_agent_while_sign_in_is_held).await
 }
 
+#[tokio::test]
+async fn verify_token_accepts_cli_without_waiting_when_its_sign_in_is_held() -> Result<()> {
+    with_database(async |db| {
+        // Only Postgres locks one row rather than the database.
+        let Some(observer) = db.observer.as_ref() else {
+            return Ok(());
+        };
+        let harness = AuthHarness::new(db).await?;
+        let t0 = before_next_hour()?;
+        harness.clock.set(t0);
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let cli = cli_sign_in(&auth, "alice").await?;
+        harness.clock.set(t0 + Duration::from_secs(120));
+        let row = ("person_sign_in", token_sid(&cli)?);
+        assert_verifies_without_waiting(&parts, token(&cli)?, observer, row).await
+    })
+    .await
+}
+
 // Holding a row on SQLite takes the database's write lock; plain `with_database` has no observer there.
 async fn verify_agent_while_sign_in_is_held(db: &TestDatabase) -> Result<()> {
     let Some(observer) = db.observer.as_ref() else {
@@ -2144,8 +2166,11 @@ async fn release_after_first_try(
     observer: &DatabaseConnection,
     held: DatabaseTransaction,
 ) -> Result<()> {
-    wait_for_database_lock_waiters(observer, 1, |_| true).await?;
-    let first = lock_waiters(observer).await?;
+    let first = until(Duration::from_secs(5), || async {
+        let waiting = lock_waiters(observer).await?;
+        Ok((!waiting.is_empty()).then_some(waiting))
+    })
+    .await?;
     // Only the database's time limit can end that wait while the row is held.
     until(Duration::from_secs(5), || async {
         let waiting = lock_waiters(observer).await?;
@@ -2983,6 +3008,9 @@ async fn assert_unreplayed_cleanup_removes_after_original_expiry(
     let (ax2, _) = rotate_str(auth, Some(&agent2_client), &ax1).await?;
     harness.clock.set(t0 + Duration::from_secs(60 * 86_400));
     let (ax3, _) = rotate_str(auth, Some(&agent2_client), &ax2).await?;
+    // The agent's rows expire on day 90, the command line's on day 91.
+    harness.clock.set(t0 + Duration::from_secs(90 * 86_400));
+    assert!(run_cleanup(auth).await?.refresh_token_history >= 2);
     harness.clock.set(t0 + Duration::from_secs(92 * 86_400));
     assert!(run_cleanup(auth).await?.refresh_token_history >= 2);
     assert_oauth_invalid_grant(refresh_oauth_response(auth, "lorebay-cli", &cx0).await?).await?;

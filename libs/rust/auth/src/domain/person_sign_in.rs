@@ -139,8 +139,6 @@ pub struct Identity {
     pub(crate) device_verification_window: FixedRateLimit,
     /// The least time between two saves of an agent sign-in's last use.
     pub(crate) agent_use_saved_every: Duration,
-    /// The longest one save of a sign-in's last use may take.
-    pub(crate) use_saved_within: Duration,
     #[builder(default = Arc::new(Notify::new()))]
     pub(crate) account_changes: Arc<Notify>,
     #[builder(default = password_check_slots())]
@@ -219,7 +217,6 @@ impl Identity {
             .device_window(device)
             .device_verification_window(device_verification)
             .agent_use_saved_every(config.agent_use_saved_every)
-            .use_saved_within(Duration::from_millis(config.sign_in_use_saved_within_ms))
             .setup_link_used(parts.get::<Arc<dyn SetupLinkUsedCallback>>())
             .build())
     }
@@ -1112,7 +1109,6 @@ pub(crate) async fn verify(
     database: &Database,
     claims: Claims,
     clock: &dyn Clock,
-    use_saved_within: Duration,
 ) -> Result<PersonCaller, LoginError> {
     if claims.kind != TokenKind::PersonSignIn {
         return Err(LoginError::Unauthorized);
@@ -1134,16 +1130,11 @@ pub(crate) async fn verify(
     )
     .await?;
     let current_hour = truncate_hour(now);
-    if truncate_hour(wire_time(sign_in.last_used_at)) != current_hour {
-        save_use(use_saved_within, async {
-            let write = database.begin_write().await?;
-            PersonSignInRepository::builder()
-                .connection(&write)
-                .build()
-                .touch_last_used(sign_in.id, stored_time(current_hour)?)
-                .await?;
-            database.commit_write(write).await?;
-            Ok(())
+    if truncate_hour(wire_time(sign_in.last_used_at)) < current_hour {
+        save_use(database, async |write| {
+            let sign_ins = PersonSignInRepository::builder().connection(write).build();
+            let hour = stored_time(current_hour)?;
+            Ok(sign_ins.touch_last_used(sign_in.id, hour).await?)
         })
         .await;
     }

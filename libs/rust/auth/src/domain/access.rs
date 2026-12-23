@@ -1,6 +1,4 @@
 use std::cmp::Ordering;
-use std::future::Future;
-use std::time::Duration;
 
 use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_core::{
@@ -11,7 +9,6 @@ use lorebay_core::{
 use lorebay_types::{Clock, unix_millis};
 use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr};
 use thiserror::Error;
-use tokio::time::timeout;
 use tracing::warn;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -262,8 +259,10 @@ async fn accept_agent_sign_in(
     snapshot.commit().await?;
     let every = use_saved_every(ctx)?;
     if use_is_due(&sign_in, now, every) {
-        let save = record_use(database, sign_in.id, (now, every), ctx.timers);
-        save_use(ctx.identity.use_saved_within, save).await;
+        save_use(database, async |write| {
+            record_use(write, sign_in.id, (now, every), ctx.timers).await
+        })
+        .await;
     }
     Ok(AgentCaller::builder()
         .tenant_id(tenant_id)
@@ -295,23 +294,22 @@ fn use_is_due(sign_in: &agent_sign_in::Model, now: i64, every: i64) -> bool {
 }
 
 async fn record_use(
-    database: &lorebay_database::Database,
+    write: &DatabaseTransaction,
     id: Uuid,
     (now, every): (i64, i64),
     timers: &AgentSignInTimers,
 ) -> anyhow::Result<()> {
-    let write = database.begin_write().await?;
-    let sign_ins = AgentSignInRepository::builder().connection(&write).build();
+    let sign_ins = AgentSignInRepository::builder().connection(write).build();
     // An ending or another call may hold the row; this call then saves nothing.
     let Some(row) = sign_ins
         .lock_unless_held(id)
         .await?
         .filter(|row| use_is_due(row, now, every))
     else {
-        return Ok(write.rollback().await?);
+        return Ok(());
     };
     sign_ins.touch(&row, now, timers.deadline(now)?).await?;
-    Ok(database.commit_write(write).await?)
+    Ok(())
 }
 
 fn agent_token_ids(claims: &Claims) -> Result<(Uuid, Uuid), AccessError> {
@@ -323,14 +321,20 @@ fn agent_token_ids(claims: &Claims) -> Result<(Uuid, Uuid), AccessError> {
     Ok((account_id, sign_in_id))
 }
 
-/// Saves a sign-in's last use within `within`; the call has passed, so a failure only warns.
-pub(crate) async fn save_use(within: Duration, write: impl Future<Output = anyhow::Result<()>>) {
-    let failure = match timeout(within, write).await {
-        Ok(Ok(())) => return,
-        Ok(Err(error)) => error,
-        Err(elapsed) => elapsed.into(),
+/// Saves a sign-in's last use in a write of its own; the call has passed, so a failure only warns.
+pub(crate) async fn save_use(
+    database: &lorebay_database::Database,
+    save: impl AsyncFnOnce(&DatabaseTransaction) -> anyhow::Result<()>,
+) {
+    // Only the database bounds the write: dropping it midway can pool a connection still in use.
+    let write = async {
+        let transaction = database.begin_write().await?;
+        save(&transaction).await?;
+        anyhow::Ok(database.commit_write(transaction).await?)
     };
-    warn!(error = %format_args!("{failure:#}"), "could not save a sign-in's last use");
+    if let Err(error) = write.await {
+        warn!(error = %format_args!("{error:#}"), "could not save a sign-in's last use");
+    }
 }
 
 pub(super) async fn lock_account_link(

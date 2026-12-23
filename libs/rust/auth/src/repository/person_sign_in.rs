@@ -8,7 +8,7 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::{expired_owner_page, no_refresh_history};
+use super::{expired_owner_page, no_refresh_history, one_unless_held};
 use crate::domain::stored::stored_time;
 use crate::entity::person_sign_in::{ActiveModel, Column, Entity, Model};
 use crate::entity::refresh_token_history;
@@ -178,18 +178,21 @@ impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
         model.update(self.connection).await
     }
 
+    /// Moves a live sign-in's last use forward, unless another transaction holds its row.
     pub async fn touch_last_used(
         &self,
         id: Uuid,
         last_used_at: DateTimeWithTimeZone,
     ) -> Result<(), DbErr> {
-        Entity::update_many()
-            .col_expr(Column::LastUsedAt, Expr::value(last_used_at))
-            .filter(Column::Id.eq(id))
-            .filter(Column::EndedAt.is_null())
-            .filter(Column::LastUsedAt.lt(last_used_at))
-            .exec(self.connection)
-            .await?;
+        let live = Entity::find_by_id(id).filter(Column::EndedAt.is_null());
+        if one_unless_held(self.connection, live).await?.is_some() {
+            Entity::update_many()
+                .col_expr(Column::LastUsedAt, Expr::value(last_used_at))
+                .filter(Column::Id.eq(id))
+                .filter(Column::LastUsedAt.lt(last_used_at))
+                .exec(self.connection)
+                .await?;
+        }
         Ok(())
     }
 

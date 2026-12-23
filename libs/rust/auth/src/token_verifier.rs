@@ -4,11 +4,9 @@ use std::sync::Arc;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
-use lorebay_database::Database;
 use lorebay_types::{Clock, Parts, Secret, unix_millis};
 use sea_orm::{DatabaseConnection, TransactionTrait};
 use typed_builder::TypedBuilder;
-use uuid::Uuid;
 
 use crate::caller_resolver::{VerifierParts, map_verification_refusal};
 use crate::domain::access::{AgentVerifyContext, PersonSignIn, save_use, verify_agent};
@@ -166,9 +164,13 @@ async fn verify_outside_session(
         return map_verification_refusal(LoginError::SessionEnded);
     }
     let current_hour = truncate_hour(now);
-    if truncate_hour(wire_time(session.last_used_at)) != current_hour {
-        let save = save_session_use(&parts.database, session.id, current_hour);
-        save_use(parts.identity.use_saved_within, save).await;
+    if truncate_hour(wire_time(session.last_used_at)) < current_hour {
+        save_use(&parts.database, async |write| {
+            let sessions = SessionRepository::builder().connection(write).build();
+            let hour = stored_time(current_hour)?;
+            Ok(sessions.touch(session.id, hour).await?)
+        })
+        .await;
     }
     Ok(Some(
         Verified::builder()
@@ -183,17 +185,6 @@ async fn verify_outside_session(
     ))
 }
 
-async fn save_session_use(database: &Database, id: Uuid, hour: i64) -> Result<()> {
-    let write = database.begin_write().await?;
-    SessionRepository::builder()
-        .connection(&write)
-        .build()
-        .touch(id, stored_time(hour)?)
-        .await?;
-    database.commit_write(write).await?;
-    Ok(())
-}
-
 async fn verify_person_token(parts: &VerifierParts, claims: Claims) -> Result<Option<Verified>> {
     let expires_at = i64::try_from(claims.exp)
         .ok()
@@ -201,8 +192,7 @@ async fn verify_person_token(parts: &VerifierParts, claims: Claims) -> Result<Op
     let audiences = claims.aud.clone();
     let claim_tenant = claims.tenant_id.clone();
     let clock = parts.clock.as_ref();
-    let within = parts.identity.use_saved_within;
-    match person_sign_in::verify(&parts.database, claims, clock, within).await {
+    match person_sign_in::verify(&parts.database, claims, clock).await {
         Ok(caller) => {
             if claim_tenant.as_deref() != Some(caller.tenant_id.as_str()) {
                 return Ok(None);

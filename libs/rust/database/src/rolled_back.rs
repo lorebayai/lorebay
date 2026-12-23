@@ -7,10 +7,6 @@ use sea_orm::{DbErr, RuntimeErr};
 #[cfg(feature = "postgres")]
 use sqlx::Error as SqlxError;
 
-// Postgres's codes for a serialization failure, a deadlock and its transaction time limit.
-#[cfg(feature = "postgres")]
-const ROLLED_BACK_CODES: [&str; 3] = ["40001", "40P01", "25P04"];
-
 /// The code of an error for which Postgres rolled the transaction back, so another try repeats nothing.
 #[cfg(feature = "postgres")]
 pub fn rolled_back_code(error: &(dyn Error + 'static)) -> Option<&'static str> {
@@ -26,6 +22,10 @@ pub fn rolled_back_code(error: &(dyn Error + 'static)) -> Option<&'static str> {
 pub fn rolled_back_code(_error: &(dyn Error + 'static)) -> Option<&'static str> {
     None
 }
+
+// Postgres's codes for a serialization failure, a deadlock and its transaction time limit.
+#[cfg(feature = "postgres")]
+const ROLLED_BACK_CODES: [&str; 3] = ["40001", "40P01", "25P04"];
 
 // SeaORM keeps the sqlx error out of `source`, so unwrap its own layers.
 #[cfg(feature = "postgres")]

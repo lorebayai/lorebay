@@ -9,6 +9,7 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::one_unless_held;
 use crate::entity::session::{ActiveModel, Column, Entity, Model};
 
 pub(crate) const SESSION_ID_BATCH_SIZE: usize = 500;
@@ -138,14 +139,17 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
             .await
     }
 
-    /// Stores the caller's hour in `last_used_at`.
+    /// Stores the caller's hour in a live session, unless another transaction holds its row.
     pub async fn touch(&self, id: Uuid, hour: DateTimeWithTimeZone) -> Result<(), DbErr> {
-        Entity::update_many()
-            .col_expr(Column::LastUsedAt, Expr::value(hour))
-            .filter(Column::Id.eq(id))
-            .filter(Column::LastUsedAt.lt(hour))
-            .exec(self.connection)
-            .await?;
+        let live = Entity::find_by_id(id).filter(Column::EndedAt.is_null());
+        if one_unless_held(self.connection, live).await?.is_some() {
+            Entity::update_many()
+                .col_expr(Column::LastUsedAt, Expr::value(hour))
+                .filter(Column::Id.eq(id))
+                .filter(Column::LastUsedAt.lt(hour))
+                .exec(self.connection)
+                .await?;
+        }
         Ok(())
     }
 

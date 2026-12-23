@@ -5,7 +5,6 @@ use std::time::Duration;
 use lorebay_config::{
     ConfigDiagnostic, DiagnosticLevel, FieldPresence, SectionsError, parse_whole_duration,
 };
-use lorebay_database::WRITE_BOUND;
 use lorebay_types::{HashKey, Secret};
 use serde::Deserialize;
 use serde_json::Value;
@@ -94,12 +93,9 @@ pub struct Config {
     /// Whether apps can connect with a client metadata document, which the server reads over HTTPS.
     #[builder(default = true)]
     pub client_metadata_documents: bool,
-    /// The least time between two saves of an agent sign-in's last use: whole seconds, at least one.
+    /// Least time between saves of an agent sign-in's last use: whole seconds, `1s` to `3650d`.
     #[builder(default = DEFAULT_AGENT_USE_SAVED_EVERY)]
     pub agent_use_saved_every: Duration,
-    /// The longest one save of a sign-in's last use may take, in milliseconds, from 1 to 1000.
-    #[builder(default = DEFAULT_SIGN_IN_USE_SAVED_WITHIN_MS)]
-    pub sign_in_use_saved_within_ms: u64,
     #[builder(default = Vec::new(), setter(skip))]
     diagnostics: Vec<ConfigDiagnostic>,
     #[builder(default = false, setter(skip))]
@@ -162,7 +158,9 @@ impl Config {
                 reason: "a shared key of 64 lowercase hexadecimal characters is required".into(),
             });
         }
-        self.validate_durations()?;
+        FRESH_SIGN_IN_FOR.check(Some(self.fresh_sign_in_for))?;
+        CLI_CODE_SIGN_IN_WITHIN.check(Some(self.cli_code_sign_in_within))?;
+        AGENT_USE_SAVED_EVERY.check(Some(self.agent_use_saved_every))?;
 
         let mut issuers = HashSet::new();
         for (index, issuer) in self.issuers.iter().enumerate() {
@@ -235,19 +233,6 @@ impl Config {
             ));
         }
     }
-
-    fn validate_durations(&self) -> Result<(), SectionsError> {
-        FRESH_SIGN_IN_FOR.check(Some(self.fresh_sign_in_for))?;
-        CLI_CODE_SIGN_IN_WITHIN.check(Some(self.cli_code_sign_in_within))?;
-        AGENT_USE_SAVED_EVERY.check(Some(self.agent_use_saved_every))?;
-        if !(1..=MAX_SIGN_IN_USE_SAVED_WITHIN_MS).contains(&self.sign_in_use_saved_within_ms) {
-            return Err(SectionsError::Invalid {
-                key: "identity.sign_in_use_saved_within_ms".into(),
-                reason: format!("must be between 1 and {MAX_SIGN_IN_USE_SAVED_WITHIN_MS}"),
-            });
-        }
-        Ok(())
-    }
 }
 
 impl Default for ClaimsConfig {
@@ -301,9 +286,6 @@ const DEFAULT_SIGN_UP_RATE_LIMIT: u32 = 10;
 const DEFAULT_SIGN_UP_RATE_WINDOW_SECONDS: u64 = 3600;
 const DEFAULT_CLI_CODE_SIGN_IN_WITHIN: Duration = Duration::from_secs(12 * 3600);
 const DEFAULT_AGENT_USE_SAVED_EVERY: Duration = Duration::from_secs(60);
-const DEFAULT_SIGN_IN_USE_SAVED_WITHIN_MS: u64 = 250;
-// The database ends a write at its own bound, so a longer limit would never apply.
-const MAX_SIGN_IN_USE_SAVED_WITHIN_MS: u64 = WRITE_BOUND.as_secs() * 1000;
 const MAX_SIGN_IN_WINDOW: Duration = Duration::from_secs(3650 * 86400);
 const NONQUALIFYING_METHODS: &[&str] = &[
     "agent_sign_in",
@@ -399,7 +381,6 @@ struct RawConfig {
     agent_sign_in_rate_limit: FieldPresence,
     client_metadata_documents: bool,
     agent_use_saved_every: FieldPresence,
-    sign_in_use_saved_within_ms: u64,
 }
 
 impl Default for RawConfig {
@@ -431,7 +412,6 @@ impl Default for RawConfig {
             agent_sign_in_rate_limit: FieldPresence::Absent,
             client_metadata_documents: base.client_metadata_documents,
             agent_use_saved_every: FieldPresence::Absent,
-            sign_in_use_saved_within_ms: base.sign_in_use_saved_within_ms,
         }
     }
 }
@@ -467,7 +447,6 @@ impl TryFrom<RawConfig> for Config {
             registration_body_limit_bytes: raw.registration_body_limit_bytes,
             client_metadata_documents: raw.client_metadata_documents,
             agent_use_saved_every: AGENT_USE_SAVED_EVERY.parse(raw.agent_use_saved_every)?,
-            sign_in_use_saved_within_ms: raw.sign_in_use_saved_within_ms,
             device_request_lifetime_seconds: raw.device_request_lifetime_seconds,
             device_poll_interval_seconds: raw.device_poll_interval_seconds,
             device_rate_limit: raw.device_rate_limit,
