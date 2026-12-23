@@ -2371,7 +2371,6 @@ async fn remove_space_member_admits_join_when_successor_already_approved() {
             .to_owned()
     };
     let alice_id = person_id("alice");
-    let bob_id = person_id("bob");
     // lorebayd uses AllowAll policy; seed the Host approval row a Host CallerPolicy would open.
     let database = server.directory.open_database().await;
     let now = chrono::Utc::now().fixed_offset();
@@ -2429,8 +2428,7 @@ async fn remove_space_member_admits_join_when_successor_already_approved() {
         .unwrap();
     assert_eq!(host_ok.status(), StatusCode::OK);
     let host_ok: Value = host_ok.json().await.unwrap();
-    assert_eq!(host_ok["state"], "pending");
-    assert_eq!(host_ok["waiting_on"], json!([bob_id]));
+    assert_eq!(host_ok["agent"]["connection"], "waiting_for_ok");
     let path = format!("{}/bob", members_path());
     let preview = assert_problem(
         request(

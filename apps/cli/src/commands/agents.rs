@@ -110,8 +110,14 @@ async fn sign_ins(
             .path(api_path(&segments)?)
             .command(command)
             .query(query)
-            .columns(vec!["ID", "Tool", "State", "Last use"])
-            .fields(vec!["id", "tool", "state", "last_used_at"])
+            .columns(vec!["ID", "Tool", "State", "Last use", "Disconnects"])
+            .fields(vec![
+                "id",
+                "tool",
+                "state",
+                "last_used_at",
+                "disconnects_at",
+            ])
             .display_field(sign_in_field as fn(&Value, &str) -> String)
             .build(),
     )
@@ -356,6 +362,8 @@ fn connection_lines(value: &Value) -> String {
                 .iter()
                 .map(|(label, value)| format!("{label}: {value}"))
                 .collect::<Vec<_>>();
+            let disconnects_at = connection["disconnects_at"].as_str();
+            lines.extend(disconnects_at.map(|at| format!("Disconnects: {at}")));
             lines.push(format!(
                 "Posting: {} (set by {})",
                 connection["posts"],

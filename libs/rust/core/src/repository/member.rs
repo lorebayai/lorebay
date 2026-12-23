@@ -543,6 +543,22 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .await
     }
 
+    pub async fn pending_for_agents(
+        &self,
+        spaces: &[Uuid],
+        agents: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        if spaces.is_empty() || agents.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+            .filter(Column::AgentId.is_in(agents.iter().copied()))
+            .filter(Column::State.eq("pending"))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn active_sponsors_in_spaces(
         &self,
         spaces: &[Uuid],
