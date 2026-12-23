@@ -59,7 +59,7 @@ async fn get_sign_in_request_returns_tool_person_and_tenant() {
                 }
             },
             "person": {"id": person["id"], "name": TEST_USERNAME},
-            "tenant": {"id": tenant["id"], "slug": "team", "name": "Team"},
+            "tenant": {"id": tenant["id"], "slug": "team", "name": "Team", "kind": "org"},
             "read_only": false, "posts": false, "posts_set_by": null, "data_terms": null
         })
     );

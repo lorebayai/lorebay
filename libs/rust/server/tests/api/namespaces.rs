@@ -783,7 +783,7 @@ fn body(response: &str) -> Value {
 fn assert_namespace(answer: &Value, slug: &str, expected: &[&str]) {
     assert!(Uuid::parse_str(answer["id"].as_str().unwrap()).is_ok());
     assert_eq!(answer["slug"], slug);
-    assert_eq!(answer["name"], "Team");
+    assert_eq!(answer["name"], "Our organization");
     assert_eq!(answer["kind"], "org");
     assert_eq!(answer["address"], format!("{WEB_BASE}/{slug}"));
     assert_eq!(answer["role"], "admin");

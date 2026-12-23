@@ -756,7 +756,11 @@ async fn unreleased_surface_verifies_a_sent_credential_first() {
         for (cred, expected_code, expected_detail) in [
             ("bad", "auth.unauthorized", "Sign in to continue."),
             (ended_token.as_str(), "cli_sign_in.ended", "was signed out"),
-            (dep.as_str(), "agent_sign_in.ended", "was removed from Team"),
+            (
+                dep.as_str(),
+                "agent_sign_in.ended",
+                "was removed from Our organization",
+            ),
         ] {
             let response = call(&router, method, path, Some(cred)).await;
             assert_eq!(response.status(), StatusCode::UNAUTHORIZED);

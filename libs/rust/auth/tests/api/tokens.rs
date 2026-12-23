@@ -3941,7 +3941,7 @@ fn expected_namespace_item(
 ) -> Result<Value> {
     let joined_at =
         DateTime::from_timestamp_millis(person.created_at).context("invalid person created_at")?;
-    Ok(json!({
+    let mut item = json!({
         "id": tenant.id,
         "slug": tenant.slug,
         "name": tenant.name,
@@ -3949,7 +3949,12 @@ fn expected_namespace_item(
         "role": role,
         "joined_at": ApiTime(joined_at),
         "waiting": waiting,
-    }))
+    });
+    if kind == "personal" {
+        item["name"] = json!(format!("{}'s org", tenant.name));
+        item["person_name"] = json!(tenant.name);
+    }
+    Ok(item)
 }
 
 async fn assert_alice_namespaces(
