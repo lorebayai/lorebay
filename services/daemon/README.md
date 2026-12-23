@@ -21,7 +21,8 @@ optional. Startup runs OSS (`lorebay_migration`) and Host (`lorebayd_migration`)
 migrations under one lock; earlier schemas refuse, and an empty database with
 the users file recreates accounts. Absent `server_setting` rows start with
 unlimited quotas, everyone as creator and admins as ownerless takers (persisted;
-no editor). `readiness` probes `/readyz` on `internal_listen_address` (0/1). See [the deployment guide](../../deploy/README.md#usage) for hashing/users-file.
+no editor). `readiness` probes `/readyz` on `internal_listen_address` (0/1).
+See [the deployment guide](../../deploy/README.md#usage) for hashing/users-file.
 
 Regenerate `lorebayd_users_file_account` from disposable Postgres 18:
 
