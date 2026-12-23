@@ -2,6 +2,7 @@ use std::error::Error;
 #[cfg(feature = "sqlite")]
 use std::io;
 use std::iter::successors;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use opentelemetry::global;
@@ -126,7 +127,6 @@ impl Database {
             .await
             .map_err(|error| self.database_failure(error))?;
         let started = Instant::now();
-        let _timer = WriteTimer(started);
         let deadline = started + WRITE_BOUND;
         #[cfg(feature = "sqlite")]
         if self.backend == Backend::Sqlite {
@@ -181,7 +181,7 @@ impl Database {
         Ok(value)
     }
 
-    /// Starts a database-bounded write without a client-side timeout or slow-write timer.
+    /// Starts a database-bounded write without a client-side timeout.
     pub async fn begin_write(&self) -> Result<DatabaseTransaction, DbErr> {
         let transaction = self.begin().await?;
         if self.backend == Backend::Postgres
@@ -197,7 +197,7 @@ impl Database {
         Ok(transaction)
     }
 
-    /// Ends database-bounded work with an unbounded commit; no client timeout or slow-write timer.
+    /// Ends database-bounded work with an unbounded commit and no client timeout.
     pub async fn commit_write(&self, transaction: DatabaseTransaction) -> Result<(), DbErr> {
         if let Err(error) = self.prepare_unbounded_commit(&transaction).await {
             let _ = transaction.rollback().await;
@@ -250,9 +250,14 @@ impl Database {
     }
 
     async fn begin(&self) -> Result<DatabaseTransaction, DbErr> {
-        match self.backend {
+        let timer = Arc::new(WriteTimer::new());
+        let observer = Arc::clone(&timer);
+        // SeaORM has no hook for a transaction's end, but drops this callback with the transaction.
+        let mut connection = self.connection.clone();
+        connection.set_metric_callback(move |query| observer.observe(&query.statement.sql));
+        let transaction = match self.backend {
             Backend::Postgres => {
-                self.connection
+                connection
                     .begin_with_config(
                         Some(IsolationLevel::ReadCommitted),
                         Some(AccessMode::ReadWrite),
@@ -260,14 +265,16 @@ impl Database {
                     .await
             }
             Backend::Sqlite => {
-                self.connection
+                connection
                     .begin_with_options(TransactionOptions {
                         sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
                         ..Default::default()
                     })
                     .await
             }
-        }
+        }?;
+        timer.opened.get_or_init(Instant::now);
+        Ok(transaction)
     }
 
     fn database_failure<E>(&self, error: DbErr) -> WriteError<E> {
@@ -297,22 +304,70 @@ const SQLITE_INTERRUPT: i32 = 9;
 #[cfg(feature = "sqlite")]
 const SQLITE_PRIMARY_CODE_MASK: i32 = 0xff;
 
-struct WriteTimer(Instant);
+/// Reports one write when dropped, if it was slow to run or never got to begin.
+struct WriteTimer {
+    asked: Instant,
+    opened: OnceLock<Instant>,
+    table: OnceLock<String>,
+}
+
+impl WriteTimer {
+    fn new() -> Self {
+        Self {
+            asked: Instant::now(),
+            opened: OnceLock::new(),
+            table: OnceLock::new(),
+        }
+    }
+
+    fn observe(&self, sql: &str) {
+        if let Some(table) = locked_or_changed_table(sql) {
+            self.table.get_or_init(|| table.to_owned());
+        }
+    }
+}
 
 impl Drop for WriteTimer {
     fn drop(&mut self) {
-        let elapsed = self.0.elapsed();
-        if elapsed > SLOW_WRITE {
+        let (begin, open, slow) = match self.opened.get() {
+            Some(opened) => {
+                let open = opened.elapsed();
+                (opened.duration_since(self.asked), open, open)
+            }
+            None => {
+                let waited = self.asked.elapsed();
+                (waited, Duration::ZERO, waited)
+            }
+        };
+        if slow > SLOW_WRITE {
             global::meter("lorebay-database")
                 .u64_counter("database.write_transactions.slow")
                 .build()
                 .add(1, &[]);
             warn!(
-                open_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
-                "write transaction open past 500 ms"
+                open_ms = millis(open),
+                begin_ms = millis(begin),
+                table = self.table.get().map(String::as_str),
+                "slow write transaction"
             );
         }
     }
+}
+
+fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+fn locked_or_changed_table(sql: &str) -> Option<&str> {
+    let after = |clause| sql.split_once(clause).map(|(_, rest)| rest);
+    let target = ["INSERT INTO ", "UPDATE ", "DELETE FROM "]
+        .into_iter()
+        .find_map(|verb| sql.strip_prefix(verb))
+        .or_else(|| after(" FOR ").and_then(|_| after(" FROM ")))?;
+    target
+        .split_whitespace()
+        .next()
+        .map(|name| name.trim_matches('"'))
 }
 
 async fn set_postgres_timeout(
