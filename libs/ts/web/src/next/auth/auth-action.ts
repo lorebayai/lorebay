@@ -8,7 +8,7 @@ import { z } from "zod";
 import { getProfile } from "../../api/accounts";
 import { routePath, type RouteId } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
-import type { AuthAnswer } from "../../server/auth";
+import type { AuthAnswer, ResendConfirmation } from "../../server/auth";
 import { call, WebApiError } from "../../server/caller";
 import { startDevice } from "../../server/device";
 import { clearFreshChallenge } from "../../server/fresh-challenge";
@@ -285,6 +285,24 @@ export function mergeCookieChanges(
   return Array.from(merged.values());
 }
 
+export async function resendConfirmationEmail(
+  form: ResendConfirmation,
+): Promise<AuthState<AuthFlow>> {
+  try {
+    const store = await cookies();
+    const snapshot = Object.fromEntries(
+      store.getAll().map(({ name, value }) => [name, value]),
+    );
+    const answer = await host.auth.resendConfirmation(form, snapshot);
+    for (const cookie of answer.changes?.cookies ?? []) store.set(cookie);
+    return answer.kind === "sent"
+      ? { ok: true, value: { kind: "email_sent" } }
+      : { ok: false, code: answer.code, detail: answer.sentence };
+  } catch (error) {
+    return refused(error);
+  }
+}
+
 export async function localAuthAction(
   run: () => Promise<AuthAnswer>,
   options: {
@@ -304,7 +322,8 @@ export async function localAuthAction(
       ? await startDevice(run)
       : { result: await run(), change: null };
 
-    if (result.kind === "refused")
+    if (result.kind === "refused") {
+      for (const cookie of result.changes?.cookies ?? []) store.set(cookie);
       return {
         ok: false,
         code: result.code,
@@ -317,6 +336,7 @@ export async function localAuthAction(
           : undefined,
         suggestion: result.suggestion,
       };
+    }
 
     if (
       result.kind === "next_page" &&

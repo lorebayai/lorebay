@@ -4,6 +4,7 @@ inheritedBy:
 fileGroups:
   typescript:
     - "src/**/*"
+    - "messages/**/*"
     - "*.{js,json,ts}"
     - "/.prettierrc.json"
     - "/tsconfig.base.json"
@@ -12,6 +13,7 @@ fileGroups:
     - "/package.json"
     - "/pnpm-lock.yaml"
     - "/pnpm-workspace.yaml"
+    - "/locales.json"
 
 tasks:
   format:
@@ -21,18 +23,18 @@ tasks:
       - "@group(typescript)"
       - "**/*.{js,json,ts,tsx,yml}"
       - project: "^"
-        filter: ["src/**/*", "package.json"]
+        filter: ["src/**/*", "messages/**/*", "package.json"]
   lint:
     toolchains: ["javascript", "node", "typescript"]
     command: "eslint --max-warnings 0 ."
     inputs:
       - "@group(typescript)"
       - project: "^"
-        filter: ["src/**/*", "package.json"]
+        filter: ["src/**/*", "messages/**/*", "package.json"]
   typecheck:
     toolchains: ["javascript", "node", "typescript"]
     command: "tsc --noEmit"
     inputs:
       - "@group(typescript)"
       - project: "^"
-        filter: ["src/**/*", "package.json"]
+        filter: ["src/**/*", "messages/**/*", "package.json"]

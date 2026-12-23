@@ -49,7 +49,7 @@ export async function readFixturePage(
   const address = await requestAddress();
   const match = matchRoute(
     relativeWebPath(host.bases.web, new URL(address, host.bases.web).pathname),
-    createPageRoutes(host.routes),
+    createPageRoutes(host.routes, {}),
   );
   if (!match || isRouteId(match.id)) notFound();
   const id = match.id;
@@ -118,7 +118,7 @@ export async function readFixturePage(
         )}
       {(query.roles === "1" || query.roles === "filter") && (
         <FixtureRoles
-          roles={host.roles}
+          roles={host.roles("en")}
           released={new Set(discovery.surfaces)}
           filter={query.roles === "filter"}
           phone={query.phone === "1"}

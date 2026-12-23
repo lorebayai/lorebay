@@ -1,0 +1,9 @@
+{
+  "roleChange": {
+    "passes": "[qaa] <v>{key}</v> · passes to <v>{space}</v>’s Owner",
+    "openRequests": "[qaa] {count, plural, one {# open request passes on} other {# open requests pass on}}",
+    "privateGoals": "[qaa] {goals, plural, one {# goal} other {# goals}} in {spaces, plural, one {# private space · Its space’s Owner} other {# private spaces · Their spaces’ Owners}}",
+    "privateRequests": "[qaa] {requests, plural, one {# request} other {# requests}} in {spaces, plural, one {# private space · Its space’s Owner} other {# private spaces · Their spaces’ Owners}}",
+    "nothing": "[qaa] Nothing"
+  }
+}

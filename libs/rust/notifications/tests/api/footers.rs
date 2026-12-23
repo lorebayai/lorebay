@@ -84,6 +84,14 @@ fn assert_footers(emails: &[RenderedEmail]) -> Result<()> {
         .iter()
         .find(|email| email.class == EmailClass::Security && email.to != PREVIOUS)
         .context("the password notice sends to the currently verified address")?;
+    assert_eq!(
+        security
+            .text
+            .matches("Your Lorebay password changed")
+            .count(),
+        1,
+        "the body doesn't repeat the heading"
+    );
     let export = emails
         .iter()
         .find(|email| email.class == EmailClass::Transactional)
@@ -117,11 +125,19 @@ fn assert_footers(emails: &[RenderedEmail]) -> Result<()> {
         assert_eq!(email.from, "Lorebay <notices@example.test>");
     }
     assert!(security.text.contains("10:02 Berlin time"));
-    assert_eq!(security.html.matches("<a").count(), 1);
+    assert_eq!(
+        security.html.matches("<a").count(),
+        2,
+        "the logo and the button"
+    );
     assert!(emails.iter().any(|email| email.to == PREVIOUS));
-    let plain = "Your update\n\n\n\n\n\nLorebay always sends emails about your exports. You can't turn them off.\n\
+    let plain = "Your update\n\n\n\n\nLorebay always sends emails about your exports. You can't turn them off.\n\
                  You're receiving this email because it's about your Lorebay account.";
     assert_eq!(export.text, plain);
+    assert_hidden_preview(export, security)
+}
+
+fn assert_hidden_preview(export: &RenderedEmail, security: &RenderedEmail) -> Result<()> {
     let preview = "Preview &#60;tag&#62; &#38; &#34;quoted&#34; &#39;single&#39;";
     assert_eq!(export.html.matches(preview).count(), 1);
     let (before_table, _) = export.html.split_once("<table").context("missing table")?;

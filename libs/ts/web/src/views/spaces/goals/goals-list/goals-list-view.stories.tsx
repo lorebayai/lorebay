@@ -24,11 +24,13 @@ export const WorstFirstPhone: Story = {
 };
 
 export const Default: Story = {
+  tags: ["rtl"],
   name: "Goals list",
   args: { state: "default" },
 };
 
 export const DefaultPhone: Story = {
+  tags: ["rtl"],
   name: "Default Goals list on a phone",
   args: { state: "default", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },

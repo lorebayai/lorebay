@@ -32,6 +32,7 @@ export function CardTitle({
       {
         className: partClassName(styles.title, className),
         "data-variant": variant,
+        dir: "auto",
       },
       props,
     ),

@@ -1,6 +1,7 @@
 use crate::helpers as api_helpers;
 use crate::helpers::done_result;
 use crate::idempotency;
+use crate::space_members::person_id;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, TimeDelta, Utc};
 use reqwest::{Method, StatusCode};
@@ -77,6 +78,11 @@ async fn new_space_is_open_unless_created_private() {
     server.stop().await;
 }
 
+async fn alice_preview(server: &Server, person: &Value) -> Value {
+    let id = person_id(server, person, "alice").await;
+    json!({"id":id, "name":"alice"})
+}
+
 async fn assert_member_space(
     server: &Server,
     person: &Value,
@@ -104,6 +110,7 @@ async fn assert_member_space(
         "agent_ok": false,
         "agent_role": "contributor",
         "counts": zero_counts(1, 0),
+        "member_preview": [alice_preview(server, person).await],
         "created_at": space["created_at"],
     });
     assert_eq!(space, expected);
@@ -234,6 +241,9 @@ async fn change_space_fails_when_caller_is_agent() {
     server.stop().await;
 }
 
+const ID_SLUG: &str = "0190a7c4-7e1a-7c3a-9b1e-3f2a5d6c8e90";
+const SIMPLE_ID_SLUG: &str = "0190a7c47e1a7c3a9b1e3f2a5d6c8e90";
+
 #[tokio::test]
 async fn create_space_fails_when_name_is_empty() {
     let server = Server::start().await;
@@ -248,6 +258,8 @@ async fn create_space_fails_when_name_is_empty() {
         (json!({"name": "Name", "summary": "Summary"}), malformed),
         (json!({}), malformed),
         (json!({"name": "a".repeat(101)}), failed),
+        (json!({"name": "Name", "slug": ID_SLUG}), failed),
+        (json!({"name": "Name", "slug": SIMPLE_ID_SLUG}), failed),
     ] {
         assert_problem(
             request(&server, &person, Method::POST, &path, body).await,
@@ -278,6 +290,8 @@ async fn create_space_fails_when_name_is_empty() {
         (json!({"name": null}), malformed),
         (json!({"about": "a".repeat(121)}), failed),
         (json!({"name": "a".repeat(101)}), failed),
+        (json!({"slug": ID_SLUG}), failed),
+        (json!({"slug": SIMPLE_ID_SLUG}), failed),
     ] {
         assert_problem(
             request(&server, &person, Method::PATCH, &space, body).await,
@@ -627,6 +641,7 @@ async fn change_space_updates_name_and_about_when_caller_is_owner() {
         "agent_ok": false,
         "agent_role": "contributor",
         "counts": zero_counts(1, 0),
+        "member_preview": [alice_preview(&server, &person).await],
         "created_at": space["created_at"],
     });
     for changes in [
@@ -811,6 +826,7 @@ fn open_summary(space: &Value) -> Value {
     let mut expected = outside_identity(space);
     expected["about"] = Value::Null;
     expected["counts"] = json!({"people":1,"agents":0});
+    expected["member_preview"] = json!([]);
     expected
 }
 

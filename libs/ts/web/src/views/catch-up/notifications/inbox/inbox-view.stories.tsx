@@ -2,6 +2,7 @@ import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { useState } from "react";
 import { expect, within } from "storybook/test";
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { rightToLeft } from "@lorebay/ui/story-data";
 import type { InboxStoryState } from "../../../../sample/inbox";
 import {
   relayedAnswerActivity,
@@ -29,6 +30,7 @@ function scenario(state: InboxStoryState, phone = false, name?: string): Story {
 }
 
 export const All: Story = {
+  tags: ["rtl"],
   ...scenario("all"),
   args: {
     state: "all",
@@ -49,6 +51,7 @@ export const All: Story = {
 };
 
 export const AllPhone = {
+  tags: ["rtl"],
   ...scenario("all", true),
   name: "The All tab on a phone",
 };
@@ -115,11 +118,13 @@ export const AllFilteredPhone = {
 };
 
 export const AllEmpty = {
+  tags: ["rtl"],
   ...scenario("all-empty"),
   name: "All · Nothing here yet",
 };
 
 export const AllEmptyPhone = {
+  tags: ["rtl"],
   ...scenario("all-empty", true),
   name: "All · Nothing here yet · phone",
 };
@@ -784,4 +789,30 @@ export const CreatesLaunchSpace: Story = {
       canvas.getByRole("heading", { name: "Copy the join prompt" }),
     ).toBeVisible();
   },
+};
+
+export const RightToLeft: Story = {
+  tags: ["rtl"],
+  args: {
+    ...All.args,
+    subjects: {
+      result: rightToLeft.titles.withQuote,
+      member: rightToLeft.titles.short,
+      "goal-health": rightToLeft.titles.long,
+      "removed-space": rightToLeft.titles.long,
+      "passed-space": rightToLeft.titles.withQuote,
+    },
+    request: {
+      question: rightToLeft.request.question,
+      why: rightToLeft.request.why,
+      meanwhile: rightToLeft.request.meanwhile,
+    },
+  },
+};
+
+export const RightToLeftPhone: Story = {
+  ...RightToLeft,
+  tags: ["rtl"],
+  args: { ...RightToLeft.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };

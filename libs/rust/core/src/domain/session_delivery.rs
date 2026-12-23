@@ -106,6 +106,9 @@ pub struct SessionStart {
     #[serde(skip)]
     #[builder(default = 0)]
     pub arrival_floor_seq: i64,
+    #[serde(skip)]
+    #[builder(default = Vec::new())]
+    pub sent_back_arrivals: Vec<Uuid>,
 }
 
 #[derive(Clone, Debug)]
@@ -255,8 +258,13 @@ pub async fn deliver_session(
     let plan = match snapshot {
         SnapshotOutcome::FastPath(delivery) => {
             if let Some(SessionDelivery::Start(ref start)) = delivery {
-                record_session_start_floor(state, &selected_caller, start.arrival_floor_seq)
-                    .await?;
+                record_session_start_floor(
+                    state,
+                    &selected_caller,
+                    start.arrival_floor_seq,
+                    &start.sent_back_arrivals,
+                )
+                .await?;
             }
             return Ok(delivery);
         }
@@ -728,7 +736,13 @@ async fn build_delivery_result(
     let start =
         assemble_session_start_in(state, read_handle, caller, (agent, sponsor, posts), part5)
             .await?;
-    record_session_start_floor_in(write, caller, start.arrival_floor_seq).await?;
+    record_session_start_floor_in(
+        write,
+        caller,
+        start.arrival_floor_seq,
+        &start.sent_back_arrivals,
+    )
+    .await?;
     Ok(SessionDelivery::Start(Box::new(start)))
 }
 
@@ -852,5 +866,6 @@ async fn assemble_session_start_in(
         map: part5.map,
         text: Secret::from(text),
         arrival_floor_seq: waiting.arrival_floor_seq,
+        sent_back_arrivals: part2.sent_back_arrivals,
     })
 }

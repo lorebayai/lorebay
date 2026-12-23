@@ -1012,9 +1012,10 @@ function ScopedTasksList(props: TasksListViewProps) {
                 states && (
                   <span className={css.foldTested}>
                     <CheckPipsTrack states={states} variant="compact" />
-                    {
-                      states.filter((state) => state === "passed").length
-                    } of {states.length} checked
+                    <bdi>
+                      {states.filter((state) => state === "passed").length} of{" "}
+                      {states.length} checked
+                    </bdi>
                   </span>
                 )
               }

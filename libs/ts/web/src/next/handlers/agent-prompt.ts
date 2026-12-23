@@ -11,6 +11,7 @@ import {
   visibleModeEntries,
 } from "../../server/frame-counts";
 import { getViewer } from "../../server/session";
+import { requestLocale } from "../../server/request-locale";
 import { emptyResponse, privateHeaders, readFailure } from "./response";
 
 const cleanText = z
@@ -48,10 +49,11 @@ export async function GET(request: Request): Promise<Response> {
     const record = await call(getNamespace, {
       namespace: query.data.namespace,
     });
-    const mode = personalFrameMode(discovery, {
-      ...record,
-      permissions: new Set(record.permissions),
-    });
+    const mode = personalFrameMode(
+      discovery,
+      { ...record, permissions: new Set(record.permissions) },
+      (await requestLocale(request.headers)) ?? "en",
+    );
     const visible = visibleModeEntries(mode);
     if (visible && !visible.includes("agent")) return emptyResponse(404);
 

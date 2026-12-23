@@ -10,9 +10,10 @@ use lorebay_core::{
 };
 use lorebay_core::{
     ConnectStep, FoundSpace, JoinPromptRequest, ListedSpace, NewSpace, OpenSpace, Space,
-    SpaceAdders, SpaceChanges, SpaceInputError, SpaceRole, SpaceRoleCap, SpaceView,
-    SpaceVisibility, TaskKeyword, change_space, create_space_as_owner_in, get_space_with_reach,
-    join_space_as_owner_in, list_spaces_filtered, read_space, resolve_reach_space,
+    SpaceAdders, SpaceChanges, SpaceInputError, SpaceMemberPreview, SpaceRole, SpaceRoleCap,
+    SpaceView, SpaceVisibility, TaskKeyword, change_space, create_space_as_owner_in,
+    get_space_with_reach, join_space_as_owner_in, list_spaces_filtered, read_space,
+    resolve_reach_space,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_http::{IdempotencyKey, KeyedWrite, OutcomeResponse, RecordedOutcome};
@@ -179,6 +180,8 @@ pub(crate) struct SpaceResponse {
     agent_ok: bool,
     agent_role: String,
     counts: SpaceCountsResponse,
+    /// Up to four active people, by Space role (owner, admin, contributor, viewer), then name, then person ID. Agents are left out.
+    member_preview: Vec<SpaceMemberPreviewResponse>,
     created_at: ApiTime,
 }
 
@@ -197,6 +200,23 @@ pub(crate) struct CreatedSpaceResponse {
 }
 
 type CreateAnswer = (StatusCode, Json<WriteResult<CreatedSpaceResponse>>);
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SpaceMemberPreviewResponse {
+    /// The person's ID.
+    id: String,
+    name: String,
+}
+
+impl From<SpaceMemberPreview> for SpaceMemberPreviewResponse {
+    fn from(person: SpaceMemberPreview) -> Self {
+        Self {
+            id: person.id,
+            name: person.name,
+        }
+    }
+}
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -239,6 +259,8 @@ pub(crate) struct OpenSpaceResponse {
     #[schema(required = true)]
     about: Option<String>,
     counts: OpenSpaceCountsResponse,
+    /// Always empty: only members see who is in a space.
+    member_preview: Vec<SpaceMemberPreviewResponse>,
     /// True on an individual read. Omitted on a list item.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -264,6 +286,7 @@ impl From<OpenSpace> for OpenSpaceResponse {
                 people: space.counts.people,
                 agents: space.counts.agents,
             },
+            member_preview: Vec::new(),
             joinable: space.joinable,
         }
     }
@@ -355,6 +378,13 @@ impl TryFrom<Space> for SpaceResponse {
                     .knowledge(space.counts.knowledge)
                     .files(space.counts.files)
                     .build(),
+            )
+            .member_preview(
+                space
+                    .member_preview
+                    .into_iter()
+                    .map(Into::into)
+                    .collect::<Vec<_>>(),
             )
             .created_at(api_time(space.created_at)?)
             .build())

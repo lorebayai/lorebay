@@ -197,7 +197,10 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
     );
     assert_eq!(
         mail.iter()
-            .filter(|mail| mail.text.contains("Your sign-in from Workbench"))
+            .filter(|mail| {
+                mail.text.contains("Your sign-in is unused\n")
+                    && mail.text.contains("\nFrom Workbench in ")
+            })
             .count(),
         1
     );

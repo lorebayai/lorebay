@@ -2,7 +2,11 @@ import "server-only";
 
 import { z } from "zod";
 
-import { createAccount, createSession } from "../api/accounts";
+import {
+  createAccount,
+  createSession,
+  resendConfirmation,
+} from "../api/accounts";
 import type { Endpoint } from "../api/endpoint";
 import { routePath } from "../routes";
 import { webAddress } from "./address";
@@ -46,22 +50,34 @@ export interface OidcCallback {
   freshChallenge?: string;
 }
 
-/** Account details and the optional receipt of the pending signup being replaced. */
 type RunSignUpForm = {
   name: string;
   email: string;
   password: string;
   username: string;
   timeZone: string;
-  next?: string;
   botCheck?: string;
+  /** The `signUp` receipt of the pending sign-up this one replaces. */
   replaces?: string;
+  next?: string;
 };
 
-/** A local sign-up or a credential-free start at the account store. */
+/** The account details for a sign-up run by this server, or the address alone for one the account store runs. */
 export type SignUpForm =
   | RunSignUpForm
-  | { mode: "hosted"; next: string; botCheck?: string; replaces?: string };
+  | {
+      mode: "hosted";
+      email: string;
+      next: string;
+      botCheck?: string;
+      /** The `signUp` receipt of the pending sign-up this one replaces. */
+      replaces?: string;
+    };
+
+/** Sends a confirmation link again, from the sign-up receipt or a refused sign-in. */
+export type ResendConfirmation =
+  | { from: "sign_up"; email: string; signUp: string }
+  | { from: "sign_in"; email: string };
 
 /** Identifies the setup link that starts account creation. */
 export interface SetupLinkContext {
@@ -78,6 +94,10 @@ export type RecoveryForm =
       step: "confirm_link";
       code: string;
       kind: ConfirmationKind;
+      /** These three come with a hosted sign-up's link alone. */
+      email?: string;
+      name?: string;
+      password?: string;
     };
 
 /** The purpose the issuer must include as kind on /auth/confirm?code=…&kind=…. */
@@ -95,6 +115,16 @@ export interface SecondStepCode {
 /** Begins authenticator setup or verifies its first code. */
 export type SecondStepSetup = { step: "start" } | { code: string };
 
+/** A refusal to show on the form, with any cookies to write along with it. */
+export type AuthRefusal = {
+  kind: "refused";
+  code: string;
+  sentence: string;
+  field?: string;
+  suggestion?: string;
+  changes?: CookieChanges;
+};
+
 /** An account flow's sign-in, next page, or refusal to show on the form. */
 export type AuthAnswer =
   | { kind: "signed_in"; changes: CookieChanges; next: string }
@@ -102,13 +132,7 @@ export type AuthAnswer =
       | { page: "second_step" | "username" | "oidc" | "hosted" }
       | { page: "check_email"; signUp?: string }
     ))
-  | {
-      kind: "refused";
-      code: string;
-      sentence: string;
-      field?: string;
-      suggestion?: string;
-    };
+  | AuthRefusal;
 
 /** The account's second step, its remaining backup codes and unmet namespace rules. */
 export interface SecondStepState {
@@ -130,12 +154,47 @@ export interface WebAuth {
   signIn(form: SignInForm): Promise<AuthAnswer>;
   /** Exchanges the authorization code in the browser that started OIDC sign-in. */
   exchangeOidcCode(callback: OidcCallback): Promise<AuthAnswer>;
-  /** Runs sign-up with the setup link context when present. For run-mode account creation, return Core's `sign_up` unchanged as `check_email.signUp` and pass `form.replaces` through unchanged. */
+  /**
+   * Runs sign-up, with any setup link. `check_email` always carries `signUp`, a later one's `replaces`, and is the same for every address.
+   *
+   * For a hosted sign-up:
+   * - The mailed link is `/auth/confirm?code=…&kind=sign_up&email=…`, percent-encoded (`+` is `%2B`).
+   * - The code is long, random, single-use and expires.
+   * - Any setup link and `next` stay in the signing-up browser alone, never on the pending sign-up or in the link.
+   * - A kept setup link is kept with its address, used only when the verified address is that one, and dropped at the next sign-up, Confirm or sign-out.
+   */
   handOffSignUp(
     form: SignUpForm,
     setupLink?: SetupLinkContext,
   ): Promise<AuthAnswer>;
-  /** Handles recovery and account email links. Issuers and adapters normalizing links supply the code and its exact purpose. */
+  /**
+   * Sends the confirmation link again. `email` is unverified: match it to the receipt or to the sign-in proof in `cookies`, and pace it.
+   * It answers the same for every address, pacing refusals included.
+   * An adapter bounds each call it makes in time; `ossAuth` stops at 10 seconds.
+   */
+  resendConfirmation(
+    form: ResendConfirmation,
+    cookies: SessionCookies,
+  ): Promise<{ kind: "sent"; changes?: CookieChanges } | AuthRefusal>;
+  /**
+   * Handles recovery and account email links, supplied with their exact purpose.
+   *
+   * For a hosted sign-up's `confirm_link`:
+   * - A link without `email`, `name` and `password`, or breaking the adapter's own rules (`validation.failed` on `name` or `password`), is refused before it is used.
+   * - The code is verified as a sign-up's, never a recovery's, and the verified address is compared with `email`, ignoring case, before anything is saved.
+   * - A mismatch, a finished account, or an expired, used, replaced or unknown link answers `sign_in.failed` alike, without looking the address up first.
+   * - Nothing set for the address before Confirm stays valid after it, also when saving the new password fails.
+   * - A refusal ends any session the check opened, and neither writes nor clears a session cookie.
+   * - With no answer from its platform, the adapter asks once more.
+   * - Where the link may then be used, it never throws: it answers `signed_in`, or a refusal that is true either way, such as `sign_up.password_unsaved`.
+   * - It throws only while the link is surely unused, and passes on a refused account without `field`.
+   * - A platform that refuses the password after the link is used answers `sign_up.password_unsaved`; `unavailable` and `link.invalid` belong to the page.
+   * - `sign_up.password_unsaved` follows an unanswered link check only if the reset link also reaches a never-confirmed address, else `sign_in.failed`.
+   * - A session still held after such a failure answers `signed_in` to the new password page, where the web serves it.
+   * - A refusal sentence never names a button and never says the address is confirmed.
+   * - Every refusal other than `sign_up.password_unsaved` says why and what the person can do.
+   * - `code`, `email`, `name` and `password` stay out of logs and errors, and the code and address out of access logs on `/auth/confirm` and `/sign-in`.
+   */
   recover(form: RecoveryForm): Promise<AuthAnswer>;
   /**
    * Records a pass the account store holds, and says what the second step's page draws: `next` when no code is
@@ -157,7 +216,7 @@ export interface WebAuth {
   signOut(cookies: SessionCookies): Promise<CookieChanges>;
 }
 
-const unsupportedRefusal = {
+export const unsupportedRefusal = {
   kind: "refused",
   code: "server.feature_unsupported",
   sentence: "This Lorebay server doesn't support this.",
@@ -255,6 +314,25 @@ export const ossAuth: WebAuth = {
         code: error.code,
         sentence: field?.detail ?? error.detail ?? "Sign-up failed.",
         field: field?.field ?? (error.suggestion ? "username" : undefined),
+        suggestion: error.suggestion,
+      };
+    }
+  },
+  async resendConfirmation({ email }) {
+    try {
+      await call(
+        resendConfirmation,
+        { email },
+        { idempotencyKey: newIdempotencyKey() },
+      );
+      return { kind: "sent" };
+    } catch (error) {
+      if (!(error instanceof WebApiError) || error.kind !== "problem")
+        throw error;
+      return {
+        kind: "refused",
+        code: error.code,
+        sentence: error.detail ?? "Try again in a minute.",
         suggestion: error.suggestion,
       };
     }

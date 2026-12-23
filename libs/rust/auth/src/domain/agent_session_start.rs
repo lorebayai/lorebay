@@ -347,8 +347,8 @@ async fn no_space_start_response(
     generic: bool,
 ) -> Result<Value, NamedAgentError> {
     let waiting = read_agent_waiting(&state.library, caller, generic).await?;
-    lorebay_core::record_session_start_floor(&state.library, caller, waiting.arrival_floor_seq)
-        .await?;
+    let floor = waiting.arrival_floor_seq;
+    lorebay_core::record_session_start_floor(&state.library, caller, floor, &[]).await?;
     let words = lorebay_core::agent_space_words(&state.library, caller).await?;
     let next_step = state
         .library
@@ -396,9 +396,15 @@ async fn active_start_without_part5(
     (spaces, pending, generic): (&Page<Space>, &[AgentAdmission], bool),
 ) -> Result<Value, NamedAgentError> {
     let waiting = read_agent_waiting(&state.library, caller, generic).await?;
-    lorebay_core::record_session_start_floor(&state.library, caller, waiting.arrival_floor_seq)
-        .await?;
     let part2 = read_agent_session_start_tasks(&state.library, caller).await?;
+    let floor = waiting.arrival_floor_seq;
+    lorebay_core::record_session_start_floor(
+        &state.library,
+        caller,
+        floor,
+        &part2.sent_back_arrivals,
+    )
+    .await?;
     let mut response = json!({
         "agent": agent,
         "sponsor": {"id": sponsor.id, "name": sponsor.name},

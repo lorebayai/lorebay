@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 
 import { getKnowledgeRequest } from "../../api/knowledge";
 import { routePath } from "../../routes";
+import { decodeSegment } from "../../routes/web-address";
 import { requestAddress, webAddress } from "../../server/address";
 import { redirectWithPageQuery } from "../../server/page-routes";
 import { call, WebApiError } from "../../server/caller";
@@ -159,10 +160,15 @@ export default async function KnowledgePage({
   searchParams: Promise<Search>;
 }) {
   const address = await requestAddress();
-  const [resolvedParams, resolvedSearch] = await Promise.all([
+  const [encodedParams, resolvedSearch] = await Promise.all([
     params,
     searchParams,
   ]);
+  // Next.js leaves the path percent-encoded, while entries and folders are named decoded.
+  const resolvedParams = {
+    ...encodedParams,
+    path: encodedParams.path?.map(decodeSegment),
+  };
   const result = await guardedRead(address, async () => {
     const access = await gate("knowledge");
     if (access.kind === "notice") return { kind: "notice" } as const;
@@ -211,6 +217,7 @@ export default async function KnowledgePage({
     space,
   );
 
+  const readOnly = space.state === "archived" || space.held === true;
   const personalContext:
     { sessionKey: string; access: PersonalContextAccess } | undefined =
     namespace.person_id
@@ -222,7 +229,15 @@ export default async function KnowledgePage({
                   kind: "read",
                   reason: `Viewer in ${space.name} · set by ${space.name}. You can only read Personal context.`,
                 }
-              : { kind: "write" },
+              : readOnly
+                ? {
+                    kind: "clear",
+                    // The server refuses an archived space's writes before a hold's.
+                    reason:
+                      (space.state !== "archived" && space.hold?.sentence) ||
+                      "This space is read-only.",
+                  }
+                : { kind: "write" },
         }
       : undefined;
 
@@ -240,6 +255,7 @@ export default async function KnowledgePage({
         webBase={webBase}
         spaceName={space.name}
         role={space.role}
+        readOnly={readOnly}
         personalContext={personalContext}
         viewer={viewer}
         resolved={resolved}

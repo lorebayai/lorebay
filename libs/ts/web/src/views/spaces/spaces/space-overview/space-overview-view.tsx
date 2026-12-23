@@ -717,7 +717,9 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
               <Card className={css.question}>
                 {shown.actor}
                 <h2>{shown.request.question}</h2>
-                {shown.request.meanwhile && <p>{shown.request.meanwhile}</p>}
+                {shown.request.meanwhile && (
+                  <p dir="auto">{shown.request.meanwhile}</p>
+                )}
                 <InlineDecision
                   navigation={navigation}
                   request={shown.request}

@@ -47,6 +47,7 @@ async function startHost(variant: Variant, output: string, webPrefix: string) {
       WEB__BASES__PREVIEWS: web,
       WEB__API__URL: backend.origin,
       WEB__PROXY__TRUSTED_HOPS: "0",
+      WEB__LOCALE__FIXTURE: "true",
       NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
     },
     stdio: ["ignore", "pipe", "pipe"],

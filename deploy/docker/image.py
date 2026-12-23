@@ -5,6 +5,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import tomllib
@@ -28,6 +29,14 @@ def paths():
     return target, directory, directory / "image"
 
 
+def web_metadata(member):
+    member.uid = member.gid = 0
+    member.uname = member.gname = ""
+    if not member.issym():
+        member.mode = 0o755 if member.isdir() or member.mode & 0o111 else 0o644
+    return member
+
+
 def build():
     target, directory, stored = paths()
     architecture = {"x86_64": "amd64", "aarch64": "arm64"}[target.split("-")[0]]
@@ -38,6 +47,21 @@ def build():
             "--provenance=false", "--file", ROOT / "deploy/docker/Dockerfile",
             "--build-context", f"server={server}", "--tag", image, ROOT)
         with tempfile.TemporaryDirectory(dir=directory) as temporary:
+            if target == "x86_64-unknown-linux-musl":
+                container = run(
+                    "docker", "create", "--platform", f"linux/{architecture}", image,
+                    capture_output=True,
+                ).stdout.strip()
+                try:
+                    web_directory = Path(temporary) / "web"
+                    run("docker", "cp", f"{container}:/opt/lorebay/web", web_directory)
+                finally:
+                    subprocess.run(["docker", "rm", "--force", container], check=False)
+                web_archive = Path(temporary) / "lorebay-web-x86_64-unknown-linux-gnu.tar.gz"
+                with tarfile.open(web_archive, "w:gz") as output:
+                    output.add(web_directory, arcname="web", filter=web_metadata)
+                    output.add(ROOT / "LICENSE", arcname="LICENSE", filter=web_metadata)
+                shutil.move(web_archive, server.parent / web_archive.name)
             archive = Path(temporary) / "image.tar"
             run("docker", "image", "save", "--output", archive, image)
             if stored.exists():

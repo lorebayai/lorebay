@@ -494,6 +494,7 @@
 }
 
 .markdownSource {
+  unicode-bidi: plaintext;
   padding: var(--space-lg) var(--space-control-sm);
   font: var(--type-mono-md);
   line-height: 1.7;
@@ -778,6 +779,7 @@
       text-align: center;
       text-overflow: ellipsis;
       white-space: nowrap;
+      unicode-bidi: plaintext;
     }
 
     & .fileSteps,

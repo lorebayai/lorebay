@@ -1,7 +1,6 @@
 "use client";
 
 import { Button } from "@lorebay/ui/button";
-import type { SignInProviderLogo } from "@lorebay/ui/oauth-buttons";
 import {
   useSyncExternalStore,
   useId,
@@ -13,7 +12,7 @@ import { isReservedRoot } from "../../../../routes/reserved";
 import { EmailAddress } from "../../../../shell/dialog-parts";
 import {
   AccountAuthPanel,
-  AccountForm,
+  ChallengeStatus,
   AccountLink,
   AccountPasswordField,
   AccountProviders,
@@ -44,11 +43,12 @@ export type SignUpDraft = {
 export type SignUpViewProps = {
   entry?: AccountEntry;
   providers: readonly AccountProvider[];
-  providerLogos?: Readonly<Record<string, SignInProviderLogo>>;
   methods: AccountMethods;
   signUp: "open" | "invite_only" | "allowlist" | "closed";
   setupLink?: { addressFor?: string; namesAddress?: boolean; org?: string };
-  passwordRule: string;
+  passwordRule?: string;
+  /** Asks for the address alone, where the account is named when the address is confirmed. */
+  emailOnly?: boolean;
   initialDraft?: Partial<SignUpDraft>;
   errors?: Partial<SignUpDraft>;
   refusal?: ProviderRefusal;
@@ -60,15 +60,11 @@ export type SignUpViewProps = {
   onSignIn?: (entry: AccountEntry) => void;
   onSubmit: (draft: SignUpDraft, entry: AccountEntry) => void;
   onProvider: (provider: string, entry: AccountEntry) => void;
-  onHostedStart?: (entry: AccountEntry) => void;
   onEmailLink?: (email: string, entry: AccountEntry) => void;
   onPasskey?: (entry: AccountEntry) => void;
   usernameChoice?: { suggestion?: string };
   controls?: AccountFormControls;
-  emailControls?: AccountFormControls;
   providerForm?: string;
-  /** The ID for the email link's own form, which a hosted sign-up draws. */
-  emailForm?: string;
   challengeField?: ReactNode;
   signUpNotice?: ReactNode;
 };
@@ -98,11 +94,11 @@ function usernameFromName(name: string) {
 export function SignUpView({
   entry,
   providers,
-  providerLogos,
   methods,
   signUp,
   setupLink,
   passwordRule,
+  emailOnly = false,
   initialDraft,
   errors,
   refusal,
@@ -114,19 +110,14 @@ export function SignUpView({
   onSignIn,
   onSubmit,
   onProvider,
-  onHostedStart,
   onEmailLink,
   onPasskey,
   usernameChoice,
   controls,
-  emailControls,
   providerForm,
-  emailForm,
   challengeField,
   signUpNotice,
 }: SignUpViewProps) {
-  const generatedEmailForm = useId();
-  const emailFormId = emailForm ?? generatedEmailForm;
   const mainFormId = useId();
   const [name, setName] = useState(initialDraft?.name ?? "");
   const [email, setEmail] = useState(
@@ -166,10 +157,10 @@ export function SignUpView({
     signUp === "closed" || (signUp === "invite_only" && !setupLink);
   const cannotSubmit = offline || busy !== undefined;
   const checking = challenge?.state === "checking" && busy === undefined;
-  const passwordForm = methods.password && !onHostedStart;
-  const emailOnly = methods.emailLink && !passwordForm && !onHostedStart;
-  const showForm =
-    !closed && (passwordForm || methods.emailLink || onHostedStart);
+  const passwordForm = methods.password;
+  const linkOnly = methods.emailLink && !passwordForm;
+  const accountFields = passwordForm && !emailOnly;
+  const showForm = !closed && (passwordForm || methods.emailLink);
   let lead: ReactNode;
   if (closed)
     lead = "Sign-up on this server is open only to people its admins let in.";
@@ -196,29 +187,23 @@ export function SignUpView({
       busy={busy}
       challenge={closed ? undefined : challenge}
       checksEmailLink
-      submitLabel={emailOnly ? "Email me a sign-in link" : "Create account"}
-      submitIntent={emailOnly ? "email-link" : "submit"}
-      submitDisabled={emailOnly && !onEmailLink && !controls}
+      submitLabel={linkOnly ? "Email me a sign-in link" : "Create account"}
+      submitIntent={linkOnly ? "email-link" : "submit"}
+      submitDisabled={linkOnly && !onEmailLink && !controls}
       controls={controls}
       formId={mainFormId}
-      loadingLabel={
-        emailOnly
-          ? "Sending the link…"
-          : onHostedStart
-            ? "Opening…"
-            : "Creating your account…"
-      }
+      loadingLabel={linkOnly ? "Sending the link…" : "Creating your account…"}
       onSubmit={
         showForm
           ? () => {
-              if (onHostedStart) onHostedStart({ returnTo: entry?.returnTo });
-              else if (passwordForm)
+              if (passwordForm)
                 onSubmit(
                   {
                     name,
                     email,
                     password,
-                    ...(usernameChoice && { username, timeZone }),
+                    timeZone,
+                    ...(usernameChoice && { username }),
                   },
                   currentEntry,
                 );
@@ -231,11 +216,10 @@ export function SignUpView({
           <AccountProviders
             choices={providers}
             form={providerForm}
-            logos={providerLogos}
             busy={busy}
             disabled={offline}
             waiting={checking}
-            divider={Boolean(showForm || methods.passkey)}
+            divider={showForm || methods.passkey}
             onPick={(provider) => {
               if (!holdForChallenge(challenge))
                 onProvider(provider, currentEntry);
@@ -246,42 +230,20 @@ export function SignUpView({
       alternative={
         !closed && (
           <>
-            {onHostedStart && methods.emailLink && (
-              <AccountForm
-                id={emailFormId}
-                busy={cannotSubmit || (!onEmailLink && !emailControls)}
-                controls={emailControls}
-                challenge={challenge}
-                errors={errors}
-                onSubmit={() => {
-                  onEmailLink?.(email, currentEntry);
-                }}
-              >
-                <AccountTextField
-                  label="Email"
-                  name="email"
-                  type="email"
-                  autoComplete="email"
-                  value={email}
-                  onChange={setEmail}
-                  error={errors?.email}
-                  readOnly={busy !== undefined}
-                />
-              </AccountForm>
+            {/* The server checks a provider press too, so the check is drawn without a form. */}
+            {!showForm && challengeField && (
+              <>
+                {challengeField}
+                <ChallengeStatus challenge={challenge} />
+              </>
             )}
-            {!emailOnly && methods.emailLink && (
+            {!linkOnly && methods.emailLink && (
               <Button
                 size="lg"
-                type={onHostedStart || controls ? "submit" : "button"}
-                form={
-                  onHostedStart
-                    ? emailFormId
-                    : controls
-                      ? mainFormId
-                      : undefined
-                }
-                name={controls && !onHostedStart ? "intent" : undefined}
-                value={controls && !onHostedStart ? "email_link" : undefined}
+                type={controls ? "submit" : "button"}
+                form={controls ? mainFormId : undefined}
+                name={controls && "intent"}
+                value={controls && "email_link"}
                 disabled={
                   cannotSubmit || checking || (!onEmailLink && !controls)
                 }
@@ -289,7 +251,7 @@ export function SignUpView({
                 loading={busy === "email-link"}
                 loadingLabel="Sending the link…"
                 onClick={
-                  onHostedStart || controls
+                  controls
                     ? undefined
                     : () => {
                         if (!holdForChallenge(challenge))
@@ -334,7 +296,7 @@ export function SignUpView({
         )
       }
     >
-      {passwordForm && (
+      {accountFields && (
         <AccountTextField
           label="Name"
           name="name"
@@ -349,19 +311,17 @@ export function SignUpView({
           readOnly={busy !== undefined}
         />
       )}
-      {!onHostedStart && (
-        <AccountTextField
-          label="Email"
-          name="email"
-          type="email"
-          autoComplete="email"
-          value={email}
-          onChange={setEmail}
-          error={errors?.email}
-          readOnly={busy !== undefined}
-        />
-      )}
-      {passwordForm && (
+      <AccountTextField
+        label="Email"
+        name="email"
+        type="email"
+        autoComplete="email"
+        value={email}
+        onChange={setEmail}
+        error={errors?.email}
+        readOnly={busy !== undefined}
+      />
+      {accountFields && (
         <AccountPasswordField
           label="Password"
           autoComplete="new-password"
@@ -372,59 +332,58 @@ export function SignUpView({
           readOnly={busy !== undefined}
         />
       )}
-      {passwordForm && usernameChoice && (
-        <>
-          <div className={parts.usernameGroup}>
-            <AccountTextField
-              label="Username"
-              name="username"
-              autoComplete="username"
-              value={username}
-              hint={usernameRule}
-              error={errors?.username}
-              readOnly={busy !== undefined}
-              onChange={(value) => {
+      {accountFields && usernameChoice && (
+        <div className={parts.usernameGroup}>
+          <AccountTextField
+            label="Username"
+            name="username"
+            autoComplete="username"
+            value={username}
+            hint={usernameRule}
+            error={errors?.username}
+            readOnly={busy !== undefined}
+            onChange={(value) => {
+              chosenUsername.current = true;
+              setUsername(value);
+            }}
+          />
+          {usernameChoice.suggestion && (
+            <UsernameSuggestion
+              suggestion={usernameChoice.suggestion}
+              name={controls && "intent"}
+              value={controls && "use_suggestion"}
+              disabled={cannotSubmit}
+              onUse={() => {
                 chosenUsername.current = true;
-                setUsername(value);
+                setUsername(usernameChoice.suggestion ?? "");
               }}
             />
-            {usernameChoice.suggestion && (
-              <UsernameSuggestion
-                suggestion={usernameChoice.suggestion}
-                name={controls && "intent"}
-                value={controls && "use_suggestion"}
-                disabled={cannotSubmit}
-                onUse={() => {
-                  chosenUsername.current = true;
-                  setUsername(usernameChoice.suggestion ?? "");
-                }}
-              />
-            )}
-          </div>
-          {askTimeZone ? (
-            timeZoneField
-          ) : deviceTimeZone ? (
-            <input type="hidden" name="timeZone" value={timeZone} />
-          ) : (
-            <noscript>{timeZoneField}</noscript>
           )}
-        </>
+        </div>
       )}
+      {accountFields &&
+        (askTimeZone ? (
+          timeZoneField
+        ) : deviceTimeZone ? (
+          <input type="hidden" name="timeZone" value={timeZone} />
+        ) : (
+          <noscript>{timeZoneField}</noscript>
+        ))}
       {passwordForm &&
         providerForm &&
         providers.length > 0 &&
-        Object.entries({ name, email, username, timeZone }).map(
-          ([field, value]) => (
-            <input
-              key={field}
-              type="hidden"
-              form={providerForm}
-              name={field}
-              value={value}
-            />
-          ),
-        )}
-      {challengeField}
+        Object.entries(
+          emailOnly ? { email } : { name, email, username, timeZone },
+        ).map(([field, value]) => (
+          <input
+            key={field}
+            type="hidden"
+            form={providerForm}
+            name={field}
+            value={value}
+          />
+        ))}
+      {showForm && challengeField}
     </AccountAuthPanel>
   );
 }

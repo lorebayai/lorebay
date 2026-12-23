@@ -264,7 +264,7 @@ export function readOnlyRequest(view: TaskView): WaitingAction | undefined {
         {!unavailableReason && (ask.requestKey || age) && (
           <small className={css.actionOrigin}>
             <RequestKeyLink ask={ask} view={view} hasTrailing={Boolean(age)} />
-            {age ? `${age} ago` : null}
+            {age ? <bdi>{age} ago</bdi> : null}
           </small>
         )}
       </>
@@ -366,7 +366,7 @@ export function currentAction(view: TaskView): WaitingAction | undefined {
           />
           {ask.from ? <Link href={ask.from.href}>{ask.from.title}</Link> : null}
           {ask.from && ask.age ? ", " : ""}
-          {age && `${age} ago`}
+          {age && <bdi>{age} ago</bdi>}
         </small>
       </>
     ),
@@ -433,7 +433,12 @@ function reviewBarAction(view: TaskView): WaitingAction | undefined {
     subtitle: (
       <>
         <Name name={ask.who} label={ask.name} /> {ask.verb}
-        {ask.age ? ` · ${ask.age} ago` : null}
+        {ask.age ? (
+          <>
+            {" "}
+            · <bdi>{ask.age} ago</bdi>
+          </>
+        ) : null}
       </>
     ),
     openLabel: "Review",

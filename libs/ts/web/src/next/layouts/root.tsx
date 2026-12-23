@@ -3,6 +3,7 @@ import "@lorebay/ui/styles.css";
 import { host } from "@host";
 import { surfaceDark, surfaceLight } from "@lorebay/ui/tokens";
 import type { Metadata, Viewport } from "next";
+import { getLocale } from "next-intl/server";
 import { connection } from "next/server";
 import type { ReactNode } from "react";
 
@@ -13,6 +14,7 @@ import { call } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { getViewer } from "../../server/session";
 import { AppNavigation } from "../../shell/navigation";
+import { Messages } from "../messages";
 
 export function generateMetadata(): Metadata {
   return { title: host.brand.name };
@@ -34,6 +36,7 @@ export default async function RootLayout({
   children: ReactNode;
 }) {
   await connection();
+  const locale = await getLocale();
   const restriction = await readInboxDocumentRestriction();
   const appearance =
     restriction === "scope-denied"
@@ -49,7 +52,8 @@ export default async function RootLayout({
           .catch(() => null);
   return (
     <html
-      lang="en"
+      lang={locale}
+      dir={new Intl.Locale(locale).getTextInfo().direction}
       data-theme={
         appearance?.theme === "device" ? undefined : appearance?.theme
       }
@@ -58,7 +62,9 @@ export default async function RootLayout({
       data-underline-links={appearance?.underline_links ? "" : undefined}
     >
       <body>
-        <AppNavigation>{children}</AppNavigation>
+        <Messages>
+          <AppNavigation>{children}</AppNavigation>
+        </Messages>
       </body>
     </html>
   );

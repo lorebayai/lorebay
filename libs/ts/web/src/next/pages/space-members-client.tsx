@@ -46,6 +46,7 @@ import {
 } from "./space-members-data";
 import { useAddressQuery } from "./use-address-query";
 import { usePhone } from "./use-phone";
+import { useAppRefresh } from "../../shell/navigation";
 
 const noop = () => {};
 
@@ -98,6 +99,7 @@ export function SpaceMembersClient({
   personalSpaceLineEnd?: ReactNode;
 }) {
   const router = useRouter();
+  const refresh = useAppRefresh();
   const phone = usePhone();
   const frame = useContext(FrameContext);
   const setPhoneFooter = frame?.setPhoneWorkspaceFooter;
@@ -109,7 +111,7 @@ export function SpaceMembersClient({
   const [removal, setRemoval] = useState<RemovalData>();
   const [confirmPending, setConfirmPending] = useState(false);
   const [confirmError, setConfirmError] = useState<string>();
-  const [receipt, setReceipt] = useState<string>();
+  const [receipt, setReceipt] = useState<ReactNode>();
   const [refusal, setRefusal] = useState<string>();
   const inFlightRef = useRef(false);
   const confirmKeyRef = useRef<{ scope: string; key: string } | undefined>(
@@ -205,7 +207,11 @@ export function SpaceMembersClient({
       if (answer.value.kind === "removed") {
         clearConfirmationState();
         setRecord(undefined);
-        setReceipt(`${person.name} was removed from ${space.name}.`);
+        setReceipt(
+          <>
+            <bdi>{person.name}</bdi> was removed from <bdi>{space.name}</bdi>.
+          </>,
+        );
         router.refresh();
         return;
       }
@@ -281,7 +287,7 @@ export function SpaceMembersClient({
     if (!next) {
       const hadUnansweredConfirm = confirmKeyRef.current !== undefined;
       clearConfirmationState();
-      if (hadUnansweredConfirm) router.refresh();
+      if (hadUnansweredConfirm) refresh();
       return;
     }
     if (next.kind === "remove") {
@@ -323,7 +329,11 @@ export function SpaceMembersClient({
         );
         return;
       }
-      setReceipt(`${person.name} was added to ${space.name}.`);
+      setReceipt(
+        <>
+          <bdi>{person.name}</bdi> was added to <bdi>{space.name}</bdi>.
+        </>,
+      );
       router.refresh();
     } catch (error) {
       if (isRedirect(error)) return;
@@ -369,7 +379,11 @@ export function SpaceMembersClient({
         );
         return;
       }
-      setReceipt(`${target.name} is now ${role}.`);
+      setReceipt(
+        <>
+          <bdi>{target.name}</bdi> is now {role}.
+        </>,
+      );
       router.refresh();
     } catch (error) {
       if (isRedirect(error)) return;
@@ -404,7 +418,11 @@ export function SpaceMembersClient({
         if (answer.ok) {
           clearConfirmationState();
           setRefusal(undefined);
-          setReceipt(`${person.name} is now a Viewer.`);
+          setReceipt(
+            <>
+              <bdi>{person.name}</bdi> is now a Viewer.
+            </>,
+          );
           router.refresh();
           return;
         }
@@ -445,7 +463,11 @@ export function SpaceMembersClient({
         clearConfirmationState();
         setRecord(undefined);
         setRefusal(undefined);
-        setReceipt(`${person.name} was removed from ${space.name}.`);
+        setReceipt(
+          <>
+            <bdi>{person.name}</bdi> was removed from <bdi>{space.name}</bdi>.
+          </>,
+        );
         router.refresh();
         return;
       }
@@ -539,9 +561,7 @@ export function SpaceMembersClient({
       }}
       onDecideJoin={noop}
       onAnswer={noop}
-      onRetry={() => {
-        router.refresh();
-      }}
+      onRetry={refresh}
     />
   );
   return (

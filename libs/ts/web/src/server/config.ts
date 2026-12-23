@@ -31,6 +31,8 @@ const environment = z.object({
     .transform(Number)
     .pipe(z.int().nonnegative()),
   NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: actionsKey.optional(),
+  // Offers the test language `qaa`; only tests set it.
+  WEB__LOCALE__FIXTURE: z.stringbool().optional(),
   NODE_ENV: z.string().optional(),
 });
 const production = environment.extend({
@@ -44,6 +46,7 @@ export interface Config {
   readonly proxy: { readonly trustedHops: number };
   readonly actionsKey: string;
   readonly development: boolean;
+  readonly localeFixture: boolean;
 }
 
 let config: Config | undefined;
@@ -76,6 +79,7 @@ export function getConfig(): Config {
     proxy: Object.freeze({ trustedHops: values.WEB__PROXY__TRUSTED_HOPS }),
     actionsKey: values.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY ?? "",
     development: values.NODE_ENV === "development",
+    localeFixture: values.WEB__LOCALE__FIXTURE ?? false,
   });
   return config;
 }

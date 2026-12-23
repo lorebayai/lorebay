@@ -8,6 +8,7 @@ import {
   readAccountDocument,
   type AccountDiscovery,
 } from "../../server/account-document";
+import type { ConfirmationKind } from "../../server/auth";
 import { addressHeader, webAddress } from "../../server/address";
 import { type AccountMethods } from "../../views/account/accounts/sign-up/account-parts";
 
@@ -42,6 +43,39 @@ export function releasedEntryAddress(
 ) {
   if (isReleased(routes[route].surface, released))
     return entryAddress(route, next);
+}
+
+export function recoveryOffered(discovery: AccountDiscovery) {
+  return (
+    Boolean(discovery.capabilities.flow_modes.recovery) &&
+    isReleased("recovery", releasedSurfaces(discovery))
+  );
+}
+
+/** A hosted server makes no account whose password nobody can reset. */
+export function emailSignUpOffered(discovery: AccountDiscovery) {
+  return (
+    discovery.capabilities.flow_modes.sign_up !== "hosted" ||
+    recoveryOffered(discovery)
+  );
+}
+
+/** A sign-up link whose account the person names, and gives a password, on the confirm page. */
+export function hostedSignUpLink(
+  kind: ConfirmationKind,
+  discovery: AccountDiscovery,
+) {
+  return (
+    kind === "sign_up" && discovery.capabilities.flow_modes.sign_up === "hosted"
+  );
+}
+
+/** Whether the sign-up page has a way to draw: the email form, or without a setup link a provider. */
+export function signUpDrawn(discovery: AccountDiscovery, setup: boolean) {
+  return (
+    emailSignUpOffered(discovery) ||
+    (!setup && entryMethods(discovery).providers.length > 0)
+  );
 }
 
 export function entryMethods(discovery: AccountDiscovery) {

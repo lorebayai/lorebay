@@ -6,6 +6,7 @@ import { Opening } from "../../shell/opening";
 import {
   cloneElement,
   startTransition,
+  useContext,
   useEffect,
   useId,
   useMemo,
@@ -31,10 +32,12 @@ import { X } from "lucide-react";
 import { routePath, type RouteId } from "../../routes";
 import type { ResolvedKnowledge } from "../../server/knowledge";
 import type { KnowledgeReviewData } from "../../server/knowledge-review";
-import { newIdempotencyKey } from "../../shell/action-result";
+import { newIdempotencyKey, thrownWrite } from "../../shell/action-result";
 import { ConfirmDialogPresence } from "../../shell/confirm-dialog-presence";
 import { copyText } from "../../shell/copy-text";
 import { useAppNavigate } from "../../shell/navigation";
+import { FrameOfflineRetry } from "../../shell/offline-retry";
+import { OfflineNotice } from "../../shell/state-view";
 import {
   basedRouteHref,
   followRouteLink,
@@ -106,6 +109,8 @@ export interface KnowledgeClientProps {
   webBase: string;
   spaceName: string;
   role: "owner" | "admin" | "contributor" | "viewer" | null;
+  /** The space is archived or held. */
+  readOnly?: boolean;
   personalContext?: {
     sessionKey: string;
     access: PersonalContextAccess;
@@ -182,7 +187,7 @@ function resolveFolderSegments(
   if (!segments) {
     return {
       ok: false,
-      error: "Enter a folder name using letters or numbers.",
+      error: "Enter a folder name. A folder can’t be named “.” or “..”.",
     };
   }
   return { ok: true, segments };
@@ -259,6 +264,7 @@ function KnowledgeWorkspace({
   webBase,
   spaceName,
   role,
+  readOnly,
   personalContext,
   viewer,
   resolved,
@@ -272,6 +278,7 @@ function KnowledgeWorkspace({
   const router = useRouter();
   const navigate = useAppNavigate();
   const phone = usePhone();
+  const offlineRetry = useContext(FrameOfflineRetry);
   const formId = useId();
   const knowledgeBase = useMemo(
     () =>
@@ -409,6 +416,7 @@ function KnowledgeWorkspace({
     latestEditorRef.current = editor;
   }, [editor]);
   const canWrite =
+    !readOnly &&
     scene.navigation.permissions?.has("write_content") === true &&
     role !== null &&
     role !== "viewer";
@@ -1332,8 +1340,8 @@ function KnowledgeWorkspace({
         if (decidingRef.current.has(marker)) return;
         decidingRef.current.add(marker);
         void settleProposal(focusedProposal, { [id]: decision })
-          .then(setFocusOutcome, () => {
-            setFocusOutcome({ kind: "unknown" });
+          .then(setFocusOutcome, (error: unknown) => {
+            setFocusOutcome(thrownWrite(error));
           })
           .finally(() => {
             decidingRef.current.delete(marker);
@@ -1358,6 +1366,7 @@ function KnowledgeWorkspace({
         webBase={webBase}
         spaceName={spaceName}
         root={resolved.root}
+        edge={readOnly ? "readonly" : undefined}
         personalContext={
           personalContext && contextSource
             ? { ...personalContext, source: contextSource }
@@ -1410,8 +1419,15 @@ function KnowledgeWorkspace({
                 phone={phone}
                 formId={formId}
                 spaceName={spaceName}
-                // The phone editor covers the page's own banner.
-                spaceBanner={phone ? spaceBanner : undefined}
+                // The phone editor covers the page's own banners.
+                spaceBanner={
+                  phone ? (
+                    <>
+                      {offlineRetry && <OfflineNotice onRetry={offlineRetry} />}
+                      {spaceBanner}
+                    </>
+                  ) : undefined
+                }
                 base={editor.base}
                 draft={editor.draft}
                 // A stale tree holds this entry at its old folder, taking that path.

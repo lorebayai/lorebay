@@ -4,8 +4,8 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { action } from "storybook/actions";
 import {
-  accountProviderLogos,
   accountProviders,
+  longAccountEmail,
   sixProviders,
 } from "../../../../sample/account";
 import { passwordRule } from "./account-validation";
@@ -19,8 +19,12 @@ import { WaysInStory } from "../../../../sample/ways-in-story";
 import type { AuthChallenge } from "./account-parts";
 import { SignUpView, type SignUpViewProps } from "./sign-up-view";
 import {
+  ConfirmEmailLinkView,
   EmailChangeConfirmedView,
+  ExpiredEmailLinkView,
   SignInConfirmationSentView,
+  SignUpEmailSentView,
+  SignUpUnfinishedView,
 } from "./email-link-view";
 
 const meta = {
@@ -204,7 +208,6 @@ function SignUpStateStory(props: Partial<SignUpViewProps>) {
       signUp="open"
       passwordRule={passwordRule}
       providers={Object.values(accountProviders)}
-      providerLogos={accountProviderLogos}
       methods={{ password: true, emailLink: false, passkey: false }}
       onSignIn={action("Sign in")}
       onSubmit={action("Create account")}
@@ -254,6 +257,205 @@ export const SixProviders: Story = {
 export const SixProvidersPhone: Story = {
   ...SixProviders,
   name: "Six providers on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ProvidersOnly: Story = {
+  name: "Providers without email sign-up",
+  render: () => (
+    <SignUpStateStory
+      methods={{ password: false, emailLink: false, passkey: false }}
+    />
+  ),
+};
+export const ProvidersOnlyPhone: Story = {
+  ...ProvidersOnly,
+  name: "Providers without email sign-up on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ProvidersOnlyCheck: Story = {
+  name: "Providers without email sign-up and a failed security check",
+  render: () => (
+    <SignUpStateStory
+      methods={{ password: false, emailLink: false, passkey: false }}
+      challenge={{ state: "failed", onRetry: action("Retry security check") }}
+      challengeField={<SlotPlaceholder name="botCheck" layout="block" />}
+    />
+  ),
+};
+export const ProvidersOnlyCheckPhone: Story = {
+  ...ProvidersOnlyCheck,
+  name: "Providers without email sign-up and a failed security check on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+const unsavedSentence =
+  "We couldn’t finish setting up your account. Your password may not be saved.";
+
+export const Hosted: Story = {
+  name: "Sign up by email address alone",
+  render: () => <SignUpStateStory emailOnly />,
+};
+export const HostedPhone: Story = {
+  ...Hosted,
+  name: "Sign up by email address alone on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const CheckEmailOtherWays: Story = {
+  name: "Check your email with other ways in",
+  render: () => (
+    <SignUpEmailSentView
+      email={longAccountEmail}
+      onChangeEmail={action("Change it")}
+      providers={["Google", "GitHub"]}
+      resend={{ onResend: action("Send it again") }}
+    />
+  ),
+};
+export const CheckEmailOtherWaysPhone: Story = {
+  ...CheckEmailOtherWays,
+  name: "Check your email with other ways in on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const SendAgainRefused: Story = {
+  name: "Send it again refused",
+  render: () => (
+    <SignUpEmailSentView
+      email={longAccountEmail}
+      onChangeEmail={action("Change it")}
+      providers={["Google", "GitHub"]}
+      resend={{ onResend: action("Send it again"), failed: true }}
+      notice={{ message: "Try again in 40 minutes." }}
+    />
+  ),
+};
+export const SendAgainRefusedPhone: Story = {
+  ...SendAgainRefused,
+  name: "Send it again refused on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ConfirmAccount: Story = {
+  name: "Confirm with a name and password",
+  render: () => (
+    <ConfirmEmailLinkView
+      kind="sign_up"
+      newAccount={{
+        email: longAccountEmail,
+        rule: passwordRule,
+      }}
+      onConfirm={action("Confirm")}
+    />
+  ),
+};
+export const ConfirmAccountPhone: Story = {
+  ...ConfirmAccount,
+  name: "Confirm with a name and password on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ConfirmAccountRefused: Story = {
+  name: "Name and password refused",
+  render: () => (
+    <ConfirmEmailLinkView
+      kind="sign_up"
+      newAccount={{
+        email: longAccountEmail,
+        rule: passwordRule,
+        errors: {
+          name: "Enter your name.",
+          password: passwordRule,
+        },
+      }}
+      onConfirm={action("Confirm")}
+    />
+  ),
+};
+export const ConfirmAccountRefusedPhone: Story = {
+  ...ConfirmAccountRefused,
+  name: "Name and password refused on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const DeadSignUpLink: Story = {
+  name: "Dead sign-up link",
+  render: () => <ExpiredEmailLinkView newerEmail href="/sign-up" />,
+};
+export const DeadSignUpLinkPhone: Story = {
+  ...DeadSignUpLink,
+  name: "Dead sign-up link on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const DeadSignUpLinkInvited: Story = {
+  name: "Dead sign-up link on an invite-only server",
+  render: () => (
+    <ExpiredEmailLinkView newerEmail signInHref="/sign-in" setupLink />
+  ),
+};
+export const DeadSignUpLinkInvitedPhone: Story = {
+  ...DeadSignUpLinkInvited,
+  name: "Dead sign-up link on an invite-only server on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const DeadSignUpLinkSignedIn: Story = {
+  name: "Dead sign-up link while signed in",
+  render: () => <ExpiredEmailLinkView newerEmail continueHref="/" />,
+};
+export const DeadSignUpLinkSignedInPhone: Story = {
+  ...DeadSignUpLinkSignedIn,
+  name: "Dead sign-up link while signed in on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const PasswordUnsaved: Story = {
+  name: "Sign-up did not finish",
+  render: () => (
+    <SignUpUnfinishedView
+      sentence={unsavedSentence}
+      passwordUnsaved
+      forgotPasswordHref="/forgot-password"
+    />
+  ),
+};
+export const PasswordUnsavedPhone: Story = {
+  ...PasswordUnsaved,
+  name: "Sign-up did not finish on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const PasswordUnsavedNoRecovery: Story = {
+  name: "Sign-up did not finish without recovery",
+  render: () => (
+    <SignUpUnfinishedView
+      sentence={unsavedSentence}
+      passwordUnsaved
+      signInHref="/sign-in"
+    />
+  ),
+};
+export const PasswordUnsavedNoRecoveryPhone: Story = {
+  ...PasswordUnsavedNoRecovery,
+  name: "Sign-up did not finish without recovery on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const SignUpRefused: Story = {
+  name: "Sign-up refused at the link",
+  render: () => (
+    <SignUpUnfinishedView
+      sentence="Sign-up on this server is open only to people its admins let in."
+      signInHref="/sign-in"
+    />
+  ),
+};
+export const SignUpRefusedPhone: Story = {
+  ...SignUpRefused,
+  name: "Sign-up refused at the link on a phone",
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -307,7 +509,6 @@ function SignUpChallengeStory({ state }: { state: AuthChallenge["state"] }) {
       signUp="open"
       passwordRule={passwordRule}
       providers={Object.values(accountProviders)}
-      providerLogos={accountProviderLogos}
       methods={{ password: true, emailLink: true, passkey: false }}
       initialDraft={signUpChallengeDraft()}
       challenge={{

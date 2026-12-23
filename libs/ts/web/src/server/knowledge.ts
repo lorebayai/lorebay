@@ -384,7 +384,12 @@ export async function resolveKnowledgeAddress({
   timeZone: string;
 }): Promise<ResolvedKnowledge | undefined> {
   const scope = { namespace, space };
-  if (segments.some((part) => !part || part === "." || part === "..")) {
+  // A decoded `%2F` would otherwise serve a nested entry at a second address.
+  if (
+    segments.some(
+      (part) => !part || part === "." || part === ".." || part.includes("/"),
+    )
+  ) {
     notFound();
   }
 

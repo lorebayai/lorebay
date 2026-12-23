@@ -18,8 +18,7 @@ Applies to every change in the repo. Issues follow [issues.md](issues.md).
   git worktree list
   ```
 
-- Never delete another agent's branch or worktree to free a name; take the
-  next number instead.
+- Never delete another agent's branch or worktree to free a name.
 - Create the worktree, then copy the main checkout's gitignored env files
   into it:
 
@@ -58,28 +57,31 @@ Applies to every change in the repo. Issues follow [issues.md](issues.md).
   | `Related to #n` | Context only |
 
 - Open a PR ready for review, not as a draft.
+- Build only what the change needs, by the simplest means: a manual step before
+  a command, a command before a script, a script before a tool or workflow.
+- Aim for a few hundred lines of business code per PR; tests and generated
+  files don't count. Combine trivial related issues into one PR, with an intent
+  line for each. An urgent fix doesn't wait for others.
+- A small follow-up lands in the same PR. An issue takes at most three PRs.
 
 ## CI
 
-- Before pushing, run only the fast checks for what the change touches:
-  format, lint (Clippy with `-D warnings`), type checks, and tests the change
-  adds or edits, run by name.
-- On each pull request push and queued merge, CI runs `format`, `lint`,
-  `typecheck`, `build`, `unit`, `deny`, and integration suites on SQLite and
-  Postgres. Run those full checks locally only when changing the check or
-  reproducing a CI failure.
-- Nightly runs E2E journeys, the Storybook sweep and `renderer-image`, which
-  tests the renderer's full image build. Deployment images build and smoke in
-  the manual `image-smoke.yml` workflow and releases.
-- For changes covered only by nightly or manual workflows (Storybook stories,
-  E2E sweeps or deployment images), run the affected check locally or trigger
-  its manual workflow, and require it to pass before landing.
-- Push as soon as the fast checks pass; reviews run while CI does.
-- After a rebase without conflicts, skip local checks; CI checks the new head.
-- Batch every known fix before the next push.
-- On a CI failure, read and classify it before rerunning. Rerun unchanged code
-  at most once, and only the failed job; any further run needs a fix or new
-  evidence. A passing rerun does not erase the failure.
+- Before pushing, run only the fast checks: format, ESLint and type checks of
+  what changed, Stylelint where the package has it, and the tests, stories and
+  journeys the change adds or edits, by name, on SQLite if they can.
+- CI runs the rest on each push and queued merge: Clippy, whole-project lint,
+  builds, `deny` and the suites, on the databases
+  [testing.md](../topics/testing.md#databases) sets. Run one of them locally
+  only when changing it or reproducing its failure.
+- Nightly (journeys, story sweep, renderer image) runs on `main` for a batch of
+  merges, not per pull request; whoever starts it fixes its failures forward.
+  Only a change to deployment images runs `image-smoke.yml` before landing.
+- Push as soon as the fast checks pass, with every known fix in one push. A
+  merge of `main` without conflicts needs no local check.
+- Read and classify a CI failure before acting. Rerun unchanged code only for
+  a runner or network failure, once, and only the failed job. A test that
+  fails with no cause in the change is
+  [deleted, not rerun](../topics/testing.md#flaky-and-failing-tests).
 - Secrets stay out of logs, comments and commands, including while
   debugging CI.
 
@@ -110,23 +112,21 @@ Applies to every change in the repo. Issues follow [issues.md](issues.md).
 
 ## Landing
 
-A PR lands when:
-
-- its acceptance criteria are met;
-- every CI check is green;
-- it has one approving review, and no review requests changes;
-- every comment is answered and every thread resolved.
+A PR lands when its acceptance criteria are met, every CI check is green, it
+has one approving review and no review requests changes, and every comment is
+answered and every thread resolved.
 
 ```bash
 gh pr merge <N> --squash --body 'See the PR for scope and validation.'
 ```
 
-- Rebase only to resolve a conflict. A PR merely behind `main` merges as it is.
+- Never rebase or force-push a pushed branch. Resolve a conflict with
+  `git merge origin/main -m "Merge origin/main"`. A PR merely behind lands as is.
+- A Dependabot PR lands once its diff is read and CI is green; fix a red one.
 - With a merge queue, the command queues the PR: CI tests it on the latest
   `main` and the PRs ahead of it, then GitHub merges it. Fix a PR that fails
-  in the queue, then queue it again. The queue refuses `--delete-branch`.
-- Without a queue, the command merges at once. Leave out `--delete-branch`
-  while a worktree uses the branch; cleanup deletes it.
+  in the queue, then queue it again. Without a queue, it merges at once.
+- Never pass `--delete-branch`: cleanup deletes the branch.
 - `--admin` needs the user's grant for that PR. A grant never carries over
   to another PR.
 
@@ -140,13 +140,11 @@ git -C ".worktrees/$BRANCH" status --short
 git fetch --prune origin
 git pull --ff-only
 git worktree remove ".worktrees/$BRANCH"
-git branch -D "$BRANCH"
+git branch -D "$BRANCH" # a squash-merged branch looks unmerged to git
 git push origin --delete "$BRANCH" || true
 ```
 
-- `status --short` must print nothing before the worktree is removed.
-- Removing the worktree deletes its ignored files, drafts included. Copy
-  nothing from it into the main checkout; anything worth keeping lands in the
-  PR, as a doc or as code.
-- `git branch -D` is expected: a squash-merged branch looks unmerged to git.
-- Clean up only the worktree and branch of the PR you merged.
+- `status --short` must print nothing first. Removing the worktree deletes its
+  ignored files, drafts included; what is worth keeping lands in the PR.
+- Clean up only your own PR's worktree and branch, once
+  `gh pr view <N> --json state` says `MERGED`; a queued PR can still drop out.

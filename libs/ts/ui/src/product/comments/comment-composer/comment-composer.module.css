@@ -275,6 +275,9 @@
   margin-inline-start: auto;
   color: var(--color-on-surface-muted);
   font: var(--type-body-xs);
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 @container comment-suggestions (width < 15rem) {
@@ -405,6 +408,10 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   pointer-events: none;
+}
+
+.mirror > div {
+  unicode-bidi: plaintext;
 }
 
 .composer[data-variant="docked"] .mirror {

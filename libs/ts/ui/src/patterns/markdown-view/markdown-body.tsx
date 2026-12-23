@@ -2,6 +2,7 @@ import { BookOpen } from "lucide-react";
 import { Fragment, type CSSProperties, type ReactNode } from "react";
 import { Icon } from "../../icon";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
+import { isolateValues } from "../../primitives/ltr-value";
 import styles from "./markdown-view.module.css";
 import { parseMarkdown, type MarkdownBlock } from "./parse-markdown";
 
@@ -97,7 +98,11 @@ export function renderMarkdownInline(
     let node: ReactNode = source;
 
     if (code !== undefined) {
-      node = <code key={index}>{code}</code>;
+      node = (
+        <code key={index} dir="ltr">
+          {code}
+        </code>
+      );
     } else if (strong !== undefined) {
       node = (
         <strong key={index}>{renderMarkdownInline(strong, entries)}</strong>
@@ -123,11 +128,14 @@ export function renderMarkdownInline(
     } else if (emphasis !== undefined) {
       node = <em key={index}>{renderMarkdownInline(emphasis, entries)}</em>;
     }
-    nodes.push(text.slice(offset, index), node);
+    nodes.push(
+      ...isolateValues(text.slice(offset, index), String(offset)),
+      node,
+    );
     offset = end;
   }
 
-  nodes.push(text.slice(offset));
+  nodes.push(...isolateValues(text.slice(offset), String(offset)));
   return nodes;
 }
 
@@ -150,7 +158,7 @@ function Table({
           <tr>
             {columns.map((column, index) => (
               <th scope="col" key={`${String(index)}:${column}`}>
-                {renderMarkdownInline(column, entries)}
+                <bdi>{renderMarkdownInline(column, entries)}</bdi>
               </th>
             ))}
           </tr>
@@ -160,7 +168,7 @@ function Table({
             <tr key={line}>
               {cells.map((cell, index) => (
                 <td key={`${String(index)}:${cell}`}>
-                  {renderMarkdownInline(cell, entries)}
+                  <bdi>{renderMarkdownInline(cell, entries)}</bdi>
                 </td>
               ))}
             </tr>
@@ -207,6 +215,7 @@ export function MarkdownBody({
           <Heading
             className={styles.heading}
             data-depth={block.depth}
+            dir="auto"
             key={block.line}
           >
             {renderMarkdownInline(block.text, entries)}
@@ -215,11 +224,13 @@ export function MarkdownBody({
       }
       case "paragraph":
         return (
-          <p key={block.line}>{renderMarkdownInline(block.text, entries)}</p>
+          <p key={block.line} dir="auto">
+            {renderMarkdownInline(block.text, entries)}
+          </p>
         );
       case "quote":
         return (
-          <blockquote key={block.line}>
+          <blockquote key={block.line} dir="auto">
             <p>{renderMarkdownInline(block.text, entries)}</p>
           </blockquote>
         );
@@ -230,6 +241,7 @@ export function MarkdownBody({
             aria-label="Code block"
             tabIndex={0}
             key={block.line}
+            dir="ltr"
           >
             <code>{block.text}</code>
           </pre>
@@ -245,6 +257,7 @@ export function MarkdownBody({
           <List
             role="list"
             key={block.line}
+            dir="auto"
             start={start}
             style={
               start === undefined

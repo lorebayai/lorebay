@@ -172,7 +172,9 @@ export function RelayedDecision({
               {reply.relay}
               <span>{reply.label}</span>
             </figcaption>
-            <blockquote>“{reply.text}”</blockquote>
+            <blockquote>
+              “<bdi>{reply.text}</bdi>”
+            </blockquote>
           </figure>
           <div className={styles.actions}>
             {!effect ? (

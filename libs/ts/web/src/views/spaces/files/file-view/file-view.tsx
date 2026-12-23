@@ -110,6 +110,7 @@ import type {
 import css from "./file-view.module.css";
 
 import { fileRoutes, fileSource, tombstoneWords } from "./file-record";
+import { LtrValue } from "@lorebay/ui/ltr-value";
 
 export interface FileViewProps extends SceneNavigation {
   phone: boolean;
@@ -415,7 +416,7 @@ function Confirmation({
         {dialog.kind === "chapter" && file.live && (
           <>
             <Author actor={copy.author} />
-            <p>{file.live.question}</p>
+            <p dir="auto">{file.live.question}</p>
           </>
         )}
       </Modal>
@@ -475,7 +476,7 @@ function Confirmation({
           <ul className={css.deleteFacts}>
             {versionRecord?.result && file.task && (
               <li>
-                Result {versionRecord.result} of {file.task.title}
+                Result {versionRecord.result} of <bdi>{file.task.title}</bdi>
               </li>
             )}
             {backingChecks(file, versionRecord)?.map(({ id, title }) => (
@@ -513,11 +514,16 @@ function Confirmation({
             : `Delete file v${String(version)}?`
       }
       description={
-        removing
-          ? `The finding stays on “${file.checks?.[0]?.title ?? "this check"}”. Its evidence link will say that the attachment was removed.`
-          : restoring
-            ? "Restore a copy as the latest version. The earlier version stays in the trail."
-            : `${file.filename} · file v${String(version)} · ${copy.size}`
+        removing ? (
+          `The finding stays on “${file.checks?.[0]?.title ?? "this check"}”. Its evidence link will say that the attachment was removed.`
+        ) : restoring ? (
+          "Restore a copy as the latest version. The earlier version stays in the trail."
+        ) : (
+          <>
+            <LtrValue>{file.filename}</LtrValue> · file{" "}
+            <LtrValue>v{version}</LtrValue> · <LtrValue>{copy.size}</LtrValue>
+          </>
+        )
       }
       tone={restoring ? "default" : "danger"}
       confirmLabel={
@@ -1230,8 +1236,12 @@ function FileRecordView({
                     ) : (
                       <>
                         <Author actor={version.author} />
-                        <span>{keepTogether(version.date)}</span>
-                        <span>{keepTogether(version.size)}</span>
+                        <span>
+                          <LtrValue>{keepTogether(version.date)}</LtrValue>
+                        </span>
+                        <span>
+                          <LtrValue>{keepTogether(version.size)}</LtrValue>
+                        </span>
                         {version.scanned === false && (
                           <span>Not scanned for secrets</span>
                         )}

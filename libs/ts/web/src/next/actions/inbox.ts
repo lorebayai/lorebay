@@ -2,6 +2,7 @@ import "server-only";
 
 import { host } from "@host";
 import { z } from "zod";
+import { getLocale } from "next-intl/server";
 
 import { getProfile } from "../../api/accounts";
 import type { Endpoint } from "../../api/endpoint";
@@ -204,6 +205,7 @@ async function authorize(scope: InboxScope) {
     capabilities: (await readDiscovery()).capabilities,
     surfaces: released,
     space: null,
+    locale: await getLocale(),
   });
   if (inboxNavigation(mode).kind !== "open")
     throw new WebApiError(
@@ -265,6 +267,7 @@ async function targetNavigation(
         capabilities: (await readDiscovery()).capabilities,
         surfaces: released,
         space,
+        locale: await getLocale(),
       })
     : undefined;
   const entries = (mode: ReturnType<NavMode> | undefined) =>

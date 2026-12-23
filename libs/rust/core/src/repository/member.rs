@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
-    CaseStatement, Cond, Expr, ExprTrait, Func, IntoColumnRef, IntoIden, JoinType, LockType, Order,
-    Query, SelectStatement,
+    Alias, CaseStatement, Cond, Expr, ExprTrait, Func, IntoColumnRef, IntoIden, JoinType, LockType,
+    Order, Query, SelectStatement, WindowStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, DeriveIden,
@@ -21,8 +21,8 @@ use crate::entity::member::{ActiveModel, Column, Entity, Model, Relation};
 use crate::entity::{space, space_person};
 use crate::members::PersonMemberRoles;
 use crate::{
-    MembershipPage, SpaceMemberFilters, SpaceMemberKind, SpaceRole, SpaceRoleCounts,
-    person_name_search_key,
+    MembershipPage, SpaceMemberFilters, SpaceMemberKind, SpaceMemberPreview, SpaceRole,
+    SpaceRoleCounts, person_name_search_key,
 };
 
 #[derive(Clone, Debug, Default, Serialize, TypedBuilder)]
@@ -39,6 +39,13 @@ struct SpaceMemberCountRow {
     own_role: String,
     kind: String,
     total: i64,
+}
+
+#[derive(Debug, FromQueryResult)]
+struct SpaceMemberPreviewRow {
+    space_id: Uuid,
+    person_id: Uuid,
+    name: String,
 }
 
 #[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
@@ -877,6 +884,65 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         Ok(counts)
     }
 
+    /// The first four active people of each space, by own role, name and person ID.
+    pub async fn space_member_previews(
+        &self,
+        tenant: &str,
+        spaces: &[Uuid],
+    ) -> Result<HashMap<Uuid, Vec<SpaceMemberPreview>>, DbErr> {
+        if spaces.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let backend = self.connection.get_database_backend();
+        let position = Alias::new("position");
+        let mut ranked = active_roster_base(tenant);
+        ranked
+            .column((Entity, Column::SpaceId))
+            .expr_as(
+                Expr::col((SpacePerson::Table, SpacePerson::Id)),
+                Alias::new("person_id"),
+            )
+            .column((SpacePerson::Table, SpacePerson::Name))
+            .expr_window_as(
+                Func::cust(Alias::new("row_number")),
+                WindowStatement::partition_by((Entity, Column::SpaceId))
+                    .order_by_expr(own_role_rank(), Order::Asc)
+                    .order_by_expr(
+                        collated(backend, Expr::col((SpacePerson::Table, SpacePerson::Name))),
+                        Order::Asc,
+                    )
+                    .order_by((SpacePerson::Table, SpacePerson::Id), Order::Asc)
+                    .take(),
+                position.clone(),
+            )
+            .and_where(Expr::col((Entity, Column::SpaceId)).is_in(spaces.iter().copied()))
+            .and_where(Expr::col((Entity, Column::AgentId)).is_null());
+        let mut query = Query::select();
+        query
+            .columns([
+                Alias::new("space_id"),
+                Alias::new("person_id"),
+                Alias::new("name"),
+            ])
+            .from_subquery(ranked, Alias::new("ranked"))
+            .and_where(Expr::col(position.clone()).lte(4))
+            .order_by(Alias::new("space_id"), Order::Asc)
+            .order_by(position, Order::Asc);
+        let rows = SpaceMemberPreviewRow::find_by_statement(backend.build(&query))
+            .all(self.connection)
+            .await?;
+        let mut previews = HashMap::<Uuid, Vec<SpaceMemberPreview>>::new();
+        for row in rows {
+            previews.entry(row.space_id).or_default().push(
+                SpaceMemberPreview::builder()
+                    .id(row.person_id.to_string())
+                    .name(row.name)
+                    .build(),
+            );
+        }
+        Ok(previews)
+    }
+
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.insert(self.connection).await
     }
@@ -1141,6 +1207,16 @@ fn agent_states(table_former: bool, table: impl IntoIden) -> Condition {
 #[derive(DeriveIden)]
 enum RosterAgents {
     Table,
+}
+
+fn own_role_rank() -> Expr {
+    let own_role = Expr::col((Entity, Column::OwnRole));
+    CaseStatement::new()
+        .case(own_role.clone().eq(SpaceRole::Owner.as_str()), 0)
+        .case(own_role.clone().eq(SpaceRole::Admin.as_str()), 1)
+        .case(own_role.eq(SpaceRole::Contributor.as_str()), 2)
+        .finally(3)
+        .into()
 }
 
 fn active_roster_base(tenant: &str) -> SelectStatement {

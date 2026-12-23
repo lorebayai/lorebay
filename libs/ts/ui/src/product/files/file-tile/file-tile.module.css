@@ -144,6 +144,9 @@
   color: var(--color-on-surface-muted);
   text-overflow: ellipsis;
   white-space: nowrap;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .author {
