@@ -22,7 +22,10 @@ use super::access::{
     AccessError, active_account_namespaces, active_linked_person, linked_person, lock_account_link,
 };
 use super::caller::{PersonCallerError, VerifiedCaller};
-use super::oauth_client::RegisteredClientMetadata;
+use super::client_document::{
+    AppRefusal, document_host, refresh_document_client, require_current_document, unlisted_redirect,
+};
+use super::oauth_client::{RegisteredClientMetadata, names_document};
 use super::resource::{ResourceError, resolve_resource};
 use super::{primary_key, random_id};
 use crate::AuthState;
@@ -47,6 +50,11 @@ pub(crate) enum AuthorizationError {
     AccountDeleted,
     #[error("Agent name must be at most {AGENT_NAME_MAX_CHARACTERS} characters.")]
     AgentNameTooLong,
+    #[error("This app can't connect.")]
+    AppRefused {
+        refusal: AppRefusal,
+        host: Option<String>,
+    },
     #[error(transparent)]
     Caller(#[from] PersonCallerError),
     #[error(transparent)]
@@ -67,6 +75,11 @@ pub(crate) enum AuthorizationError {
     PostsRequired,
     #[error(transparent)]
     Tenant(#[from] TenantError),
+    #[error("Too many app checks")]
+    TooManyAppChecks {
+        retry_after: Duration,
+        retry_at: ApiTime,
+    },
     #[error("Too many tool connection starts")]
     TooManyConnects {
         limit: u32,
@@ -130,6 +143,8 @@ pub(crate) struct AuthorizationDetails {
     pub software_version: Option<String>,
     pub vendor: VendorMark,
     pub posts: Option<bool>,
+    /// The host of the document a document app describes itself in.
+    pub document_host: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -151,6 +166,9 @@ pub(crate) async fn read_sign_in_request(
     account_id: Uuid,
     input: &AuthorizationInput,
 ) -> Result<SignInRequestDetails, AuthorizationError> {
+    if names_document(&input.client_id) {
+        refresh_document_client(state, account_id, &input.client_id).await?;
+    }
     let transaction = state.database.connection().begin().await?;
     let (target, person) = match input.resource.as_deref() {
         Some(resource) => {
@@ -177,7 +195,7 @@ pub(crate) async fn read_sign_in_request(
             (AuthorizationTarget::Namespaces(tenants), person)
         }
     };
-    let authorization = client_details(&transaction, input).await?;
+    let authorization = client_details(state, &transaction, input).await?;
     transaction.commit().await?;
     Ok(SignInRequestDetails::builder()
         .authorization(authorization)
@@ -243,6 +261,14 @@ pub(crate) async fn decide_authorization(
     }
 }
 
+/// Whether the client lists the redirect address; a loopback address may use any port.
+pub(crate) fn lists_redirect(metadata: &RegisteredClientMetadata, requested: &str) -> bool {
+    metadata
+        .redirect_uris
+        .iter()
+        .any(|registered| redirect_matches(registered, requested))
+}
+
 async fn commit_authorization_write(
     state: &AuthState,
     transaction: DatabaseTransaction,
@@ -299,7 +325,7 @@ async fn run_authorization_write(
     OAuthClientRepository::new(transaction)
         .lock_client_id(&input.client_id)
         .await?;
-    let details = client_details(transaction, input).await?;
+    let details = client_details(state, transaction, input).await?;
     let (status, response) = match decision {
         AuthorizationDecision::Approve => {
             let target =
@@ -529,6 +555,7 @@ async fn issue_code<C: ConnectionTrait>(
 }
 
 async fn client_details<C: ConnectionTrait>(
+    state: &AuthState,
     connection: &C,
     input: &AuthorizationInput,
 ) -> Result<AuthorizationDetails, AuthorizationError> {
@@ -538,17 +565,15 @@ async fn client_details<C: ConnectionTrait>(
         .by_client_id(&input.client_id)
         .await?
         .ok_or(AuthorizationError::InvalidParameter("client_id"))?;
+    require_current_document(state, &client)?;
     let metadata =
         RegisteredClientMetadata::parse(&client.metadata).map_err(anyhow::Error::from)?;
-    if !metadata
-        .redirect_uris
-        .iter()
-        .any(|registered| redirect_matches(registered, &input.redirect_uri))
-    {
-        return Err(AuthorizationError::InvalidParameter("redirect_uri"));
+    if !lists_redirect(&metadata, &input.redirect_uri) {
+        return Err(unlisted_redirect(&client));
     }
-    let vendor = metadata.vendor_mark(&client.client_name);
+    let vendor = metadata.vendor_mark(&client);
     let posts = metadata.settled_posts(vendor.strength);
+    let document_host = document_host(&client);
     Ok(AuthorizationDetails::builder()
         .client_name(client.client_name)
         .oauth_client_id(client.id)
@@ -556,6 +581,7 @@ async fn client_details<C: ConnectionTrait>(
         .software_version(metadata.software_version)
         .vendor(vendor)
         .posts(posts)
+        .document_host(document_host)
         .build())
 }
 
@@ -586,7 +612,8 @@ fn loopback_parts(uri: &str) -> Option<(&str, &str, &str)> {
         .strip_prefix('[')
         .and_then(|host| host.strip_suffix(']'))
         .unwrap_or(host);
-    if !literal.parse::<IpAddr>().ok()?.is_loopback() {
+    // Native tools also register `localhost`, and pick a free port each time they return.
+    if literal != "localhost" && !literal.parse::<IpAddr>().ok()?.is_loopback() {
         return None;
     }
     if !port.is_empty() {

@@ -108,6 +108,16 @@ fn oauth_client() -> TableCreateStatement {
         .col(timestamp_with_time_zone_null(
             OauthClient::FirstAuthorizedAt,
         ))
+        .col(text_null(OauthClient::MetadataUrl).unique_key())
+        .check((
+            "oauth_client_metadata_url_check",
+            Expr::col(OauthClient::MetadataUrl)
+                .is_null()
+                .or(length(OauthClient::MetadataUrl).lte(512)),
+        ))
+        .col(timestamp_with_time_zone_null(
+            OauthClient::MetadataFetchedAt,
+        ))
         .to_owned()
 }
 

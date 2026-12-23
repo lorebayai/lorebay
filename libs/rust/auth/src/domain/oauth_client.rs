@@ -1,15 +1,22 @@
+use std::net::{Ipv4Addr, Ipv6Addr};
+
 use lorebay_core::{VendorMark, VendorStrength, derive_vendor_mark};
 use lorebay_database::Database;
 use lorebay_types::{Clock, UnixMillisError, unix_millis};
 use sea_orm::{DbErr, Set};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
+use url::{Host, Url};
 
 use crate::domain::stored::stored_time;
 use crate::domain::{encode_random_id, primary_key, random_uuid};
-use crate::entity::oauth_client::ActiveModel;
+use crate::entity::oauth_client::{ActiveModel, Model};
 use crate::repository::OAuthClientRepository;
+
+pub(crate) const AUTHORIZATION_CODE_GRANT: &str = "authorization_code";
+pub(crate) const CODE_RESPONSE_TYPE: &str = "code";
+pub(crate) const PUBLIC_CLIENT_AUTH_METHOD: &str = "none";
 
 #[derive(Debug, Error)]
 pub(crate) enum OAuthClientError {
@@ -28,7 +35,7 @@ pub(crate) struct NewOAuthClient {
     pub metadata: String,
 }
 
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct RegisteredClientMetadata {
     pub redirect_uris: Vec<String>,
@@ -45,12 +52,15 @@ impl RegisteredClientMetadata {
         serde_json::from_str(metadata)
     }
 
-    pub(crate) fn vendor_mark(&self, client_name: &str) -> VendorMark {
-        derive_vendor_mark(
-            client_name,
-            self.software_id.as_deref(),
-            &self.redirect_uris,
-        )
+    pub(crate) fn vendor_mark(&self, client: &Model) -> VendorMark {
+        // The document's address counts too, or a stranger's copy of it would read as verified.
+        let addresses: Vec<String> = self
+            .redirect_uris
+            .iter()
+            .chain(&client.metadata_url)
+            .cloned()
+            .collect();
+        derive_vendor_mark(&client.client_name, self.software_id.as_deref(), &addresses)
     }
 
     /// The answer consent takes without asking; an unverified `posts: false` settles nothing.
@@ -73,6 +83,8 @@ pub(crate) async fn register_client(
         metadata: Set(input.metadata),
         created_at: Set(stored_time(unix_millis(clock.now())?)?),
         first_authorized_at: Set(None),
+        metadata_url: Set(None),
+        metadata_fetched_at: Set(None),
     };
     let transaction = database.begin_write().await?;
     OAuthClientRepository::new(&transaction)
@@ -80,4 +92,35 @@ pub(crate) async fn register_client(
         .await?;
     database.commit_write(transaction).await?;
     Ok(encode_random_id(client_id))
+}
+
+/// Whether the client ID is the address of the app's metadata document.
+pub(crate) fn names_document(client_id: &str) -> bool {
+    client_id.starts_with("https://")
+}
+
+/// The client ID the app uses: its document's address, or the ID registration gave it.
+pub(crate) fn wire_client_id(client: &Model) -> String {
+    client
+        .metadata_url
+        .clone()
+        .unwrap_or_else(|| encode_random_id(client.client_id))
+}
+
+pub(crate) fn valid_redirect_uri(value: &str) -> bool {
+    let Ok(url) = Url::parse(value) else {
+        return false;
+    };
+    let loopback = match url.host() {
+        Some(Host::Domain("localhost")) => true,
+        Some(Host::Ipv4(address)) => address == Ipv4Addr::LOCALHOST,
+        Some(Host::Ipv6(address)) => address == Ipv6Addr::LOCALHOST,
+        _ => false,
+    };
+    (url.scheme() == "https" || url.scheme() == "http" && loopback)
+        && url.has_host()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.fragment().is_none()
+        && value.trim() == value
 }

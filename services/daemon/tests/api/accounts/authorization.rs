@@ -178,7 +178,7 @@ async fn get_sign_in_request_fails_when_redirect_uri_is_not_registered() {
     for (registered, requested) in [
         (
             "http://localhost:46137/callback",
-            "http://localhost:46138/callback",
+            "http://localhost.example.com:46137/callback",
         ),
         (
             "https://127.0.0.1:46137/callback",
@@ -267,6 +267,10 @@ async fn get_sign_in_request_fails_when_unused_client_was_removed() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one code flow repeated over each loopback address form"
+)]
 async fn create_sign_in_returns_redirect_with_code_when_loopback_port_differs() {
     let server = Server::start().await;
     let person = create_password_session_ok(&server, DEVICE_A).await;
@@ -286,6 +290,10 @@ async fn create_sign_in_returns_redirect_with_code_when_loopback_port_differs() 
         (
             "http://[0:0:0:0:0:0:0:1]:46137/callback",
             "http://[0:0:0:0:0:0:0:1]:46138/callback",
+        ),
+        (
+            "http://localhost:46137/callback",
+            "http://localhost:46138/callback",
         ),
     ] {
         let response = server

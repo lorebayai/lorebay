@@ -15,6 +15,7 @@ use super::access::{
     AccessError, AgentTenantLock, account_has_active_person, linked_person, lock_account_link,
     lock_agent_graph,
 };
+use super::authorization::lists_redirect;
 use super::device_sign_in::{DeviceError, exchange_device_code};
 use super::oauth_client::RegisteredClientMetadata;
 use super::person_sign_in::{
@@ -369,7 +370,11 @@ fn agent_sign_in_model(
 ) -> Result<ActiveModel, TokenError> {
     let metadata =
         RegisteredClientMetadata::parse(&client.metadata).map_err(anyhow::Error::from)?;
-    let vendor = metadata.vendor_mark(&client.client_name);
+    // A document's list can change between the consent and this first exchange.
+    if !lists_redirect(&metadata, &code.redirect_uri) {
+        return Err(TokenError::InvalidGrant);
+    }
+    let vendor = metadata.vendor_mark(&client);
     Ok(ActiveModel {
         id: Set(id),
         account_id: Set(code.account_id),

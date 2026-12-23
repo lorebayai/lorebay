@@ -1,5 +1,3 @@
-use std::net::{Ipv4Addr, Ipv6Addr};
-
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, FromRequest, Request, State};
 use axum::http::StatusCode;
@@ -8,10 +6,9 @@ use axum::{Extension, Json};
 use lorebay_http::ClientIp;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
-use url::{Host, Url};
 
 use crate::AuthState;
-use crate::domain::{self, NewOAuthClient};
+use crate::domain::{self, NewOAuthClient, valid_redirect_uri};
 use crate::oauth::error::{OAuthError, no_store_headers};
 use crate::oauth::{
     AUTHORIZATION_CODE_GRANT, CODE_RESPONSE_TYPE, PUBLIC_CLIENT_AUTH_METHOD, REFRESH_TOKEN_GRANT,
@@ -145,24 +142,6 @@ struct RegistrationResponse {
     client_id: String,
     #[serde(flatten)]
     metadata: RegistrationRequest,
-}
-
-fn valid_redirect_uri(value: &str) -> bool {
-    let Ok(url) = Url::parse(value) else {
-        return false;
-    };
-    let loopback = match url.host() {
-        Some(Host::Domain("localhost")) => true,
-        Some(Host::Ipv4(address)) => address == Ipv4Addr::LOCALHOST,
-        Some(Host::Ipv6(address)) => address == Ipv6Addr::LOCALHOST,
-        _ => false,
-    };
-    (url.scheme() == "https" || url.scheme() == "http" && loopback)
-        && url.has_host()
-        && url.username().is_empty()
-        && url.password().is_none()
-        && url.fragment().is_none()
-        && value.trim() == value
 }
 
 fn json_error(error: JsonRejection) -> OAuthError {

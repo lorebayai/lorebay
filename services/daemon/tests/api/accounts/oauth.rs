@@ -9,8 +9,10 @@ use tokio::process::Command;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
+use crate::accounts::authorization::read_request;
 use crate::helpers::{
-    SECOND_LOOPBACK, Server, TEST_TIMEOUT, list_response, mcp_path, namespace_path, oauth,
+    DEVICE_A, SECOND_LOOPBACK, Server, TEST_TIMEOUT, create_password_session_ok, list_response,
+    mcp_path, namespace_path, oauth,
 };
 
 #[tokio::test]
@@ -45,7 +47,8 @@ async fn get_authorization_server_metadata_returns_endpoints_under_bases() {
             "grant_types_supported": ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"],
             "code_challenge_methods_supported": ["S256"],
             "token_endpoint_auth_methods_supported": ["none"],
-            "authorization_response_iss_parameter_supported": true
+            "authorization_response_iss_parameter_supported": true,
+            "client_id_metadata_document_supported": true
         })
     );
     assert_eq!(
@@ -56,6 +59,33 @@ async fn get_authorization_server_metadata_returns_endpoints_under_bases() {
         StatusCode::NOT_FOUND
     );
     assert_jwks_and_signed_token(&server).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn get_authorization_server_metadata_offers_no_client_documents_when_switched_off() {
+    let server = Server::configured(|config| {
+        config["identity"]["client_metadata_documents"] = json!(false);
+    })
+    .await;
+    let response = server
+        .get("/.well-known/oauth-authorization-server/api")
+        .await;
+    let metadata: Value = response.json().await.unwrap();
+    assert_eq!(
+        metadata["client_id_metadata_document_supported"],
+        json!(false)
+    );
+    let session = create_password_session_ok(&server, DEVICE_A).await;
+    let input = json!({
+        "client_id": "https://app.invalid/client.json",
+        "redirect_uri": "https://app.invalid/callback",
+        "response_type": "code",
+        "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+        "code_challenge_method": "S256",
+    });
+    let consent = read_request(&server, input, Some(&session)).await;
+    assert_eq!(consent.status(), StatusCode::NOT_FOUND);
     server.stop().await;
 }
 

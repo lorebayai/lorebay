@@ -81,6 +81,9 @@ pub struct Config {
     /// Maximum new agent sign-in starts per account per fixed hour; must be positive.
     #[builder(default = DEFAULT_AGENT_SIGN_IN_RATE_LIMIT)]
     pub agent_sign_in_rate_limit: u32,
+    /// Whether apps can connect with a client metadata document, which the server reads over HTTPS.
+    #[builder(default = true)]
+    pub client_metadata_documents: bool,
     #[builder(default = Vec::new(), setter(skip))]
     diagnostics: Vec<ConfigDiagnostic>,
     #[builder(default = false, setter(skip))]
@@ -338,6 +341,7 @@ struct RawConfig {
     issuers: Vec<IssuerConfig>,
     agent_sign_in_limit: FieldPresence,
     agent_sign_in_rate_limit: FieldPresence,
+    client_metadata_documents: bool,
 }
 
 impl Default for RawConfig {
@@ -365,6 +369,7 @@ impl Default for RawConfig {
             issuers: base.issuers,
             agent_sign_in_limit: FieldPresence::Absent,
             agent_sign_in_rate_limit: FieldPresence::Absent,
+            client_metadata_documents: base.client_metadata_documents,
         }
     }
 }
@@ -396,6 +401,7 @@ impl TryFrom<RawConfig> for Config {
             registration_redirect_uri_limit: raw.registration_redirect_uri_limit,
             registration_redirect_uri_max_bytes: raw.registration_redirect_uri_max_bytes,
             registration_body_limit_bytes: raw.registration_body_limit_bytes,
+            client_metadata_documents: raw.client_metadata_documents,
             device_request_lifetime_seconds: raw.device_request_lifetime_seconds,
             device_poll_interval_seconds: raw.device_poll_interval_seconds,
             device_rate_limit: raw.device_rate_limit,

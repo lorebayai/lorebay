@@ -15,6 +15,9 @@ pub struct Model {
     pub metadata: String,
     pub created_at: DateTimeWithTimeZone,
     pub first_authorized_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "Text", nullable, unique)]
+    pub metadata_url: Option<String>,
+    pub metadata_fetched_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
