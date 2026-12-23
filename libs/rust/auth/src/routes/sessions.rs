@@ -26,6 +26,7 @@ use crate::domain::session::{
 use crate::fresh_sign_in::MAX_CHALLENGE_BYTES;
 use crate::hosted::{DeviceHeaders, HostedSessionError, start_hosted_session};
 use crate::oauth::no_store_headers;
+use crate::oidc_verifier::valid_method;
 use crate::problem::{AuthProblem, field_problem, internal_problem, read_json, require_non_empty};
 use crate::{AuthState, SignInKind};
 
@@ -401,9 +402,13 @@ fn listed_provider<'a>(
             .filter(|offered| offered.kind == SignInKind::Oidc)
             .any(|offered| offered.providers.iter().any(|provider| provider.id == *id))
     };
-    value.as_str().filter(listed).map(Some).ok_or_else(|| {
-        field_problem("provider", "invalid", "Send a listed sign-in provider.").into()
-    })
+    value
+        .as_str()
+        .filter(|id| valid_method(id) && listed(id))
+        .map(Some)
+        .ok_or_else(|| {
+            field_problem("provider", "invalid", "Send a listed sign-in provider.").into()
+        })
 }
 
 fn unaccepted_field(field: &str) -> AuthProblem {

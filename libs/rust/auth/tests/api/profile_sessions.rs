@@ -445,6 +445,29 @@ async fn create_session_returns_validation_failed_when_hosted_provider_is_unlist
     .await
 }
 
+#[tokio::test]
+async fn create_session_returns_validation_failed_when_hosted_provider_is_reserved() -> Result<()> {
+    with_database(async |db| {
+        let account = org_free_account(db).await?;
+        let auth = &account.harness.state;
+        let bearer = hosted_token(&account, 0).await?;
+
+        for provider in ["cli_sign_in", "agent_sign_in"] {
+            let refusal = auth_json(
+                auth,
+                (Method::POST, "/me/sessions"),
+                json!({"method":"hosted", "provider":provider}),
+                Some(bearer.expose()),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+            .await?;
+            assert_eq!(refusal["errors"][0]["field"], "provider", "{refusal}");
+        }
+        account.guard.finish().await
+    })
+    .await
+}
+
 pub(super) async fn profile_account(db: &TestDatabase) -> Result<(AuthHarness, AuthState)> {
     let harness = AuthHarness::new(db).await?;
     let org = past_org_id(1);
@@ -533,14 +556,15 @@ async fn assert_profile_change(auth: &AuthState, bearer: &str) -> Result<()> {
     Ok(())
 }
 
-struct GoogleSignIn;
+struct OidcSignIn;
 
-impl SignInMethod for GoogleSignIn {
+impl SignInMethod for OidcSignIn {
     fn capabilities(&self) -> SignInCapabilities {
-        let google = OidcProvider::builder().id("google").name("Google").build();
+        let providers = ["google", "cli_sign_in", "agent_sign_in"]
+            .map(|id| OidcProvider::builder().id(id).name(id).build());
         SignInCapabilities::builder()
             .kind(SignInKind::Oidc)
-            .providers(vec![google])
+            .providers(providers.to_vec())
             .build()
     }
 
@@ -568,7 +592,7 @@ pub(super) async fn org_free_account(db: &TestDatabase) -> Result<HostedAccount>
     issuer.publish(&[&key]);
     let store = Arc::new(identity_fixture::FakeHostedStore::new(issuer.url.clone()));
     harness.store = Arc::new(RecordingAccountStore::new(store.clone()));
-    let methods: Vec<Arc<dyn SignInMethod>> = vec![Arc::new(GoogleSignIn)];
+    let methods: Vec<Arc<dyn SignInMethod>> = vec![Arc::new(OidcSignIn)];
     Arc::get_mut(&mut harness.parts)
         .context("harness parts already shared")?
         .insert(methods);

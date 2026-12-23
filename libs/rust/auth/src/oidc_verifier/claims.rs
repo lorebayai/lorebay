@@ -97,7 +97,7 @@ impl OutsideToken {
 
 const MAX_METHOD_BYTES: usize = 64;
 
-fn valid_method(method: &str) -> bool {
+pub(crate) fn valid_method(method: &str) -> bool {
     !method.is_empty()
         && method.len() <= MAX_METHOD_BYTES
         && !matches!(method, AGENT_SIGN_IN_METHOD | CLI_SIGN_IN_METHOD)

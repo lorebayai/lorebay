@@ -253,12 +253,16 @@ pub(crate) async fn verify_bearer(
         }
         return Ok(verified);
     }
-    Ok(verified.filter(|token| {
-        matches!(
+    Ok(verified.filter(is_cli_or_agent_sign_in))
+}
+
+// A Host's verifier may name any method, so a CLI or agent sign-in also names its tenant.
+fn is_cli_or_agent_sign_in(token: &Verified) -> bool {
+    token.tenant.is_some()
+        && matches!(
             token.method.as_str(),
             AGENT_SIGN_IN_METHOD | CLI_SIGN_IN_METHOD
         )
-    }))
 }
 
 // Every answer but `off`, or `passed` with the pass recorded on the session, holds it.
@@ -267,14 +271,12 @@ async fn require_second_step(
     headers: &HeaderMap,
     token: &Verified,
 ) -> Result<()> {
-    if matches!(
-        token.method.as_str(),
-        AGENT_SIGN_IN_METHOD | CLI_SIGN_IN_METHOD
-    ) || !access
-        .account_store
-        .capabilities()
-        .features
-        .contains(&AccountFeature::SecondStep)
+    if is_cli_or_agent_sign_in(token)
+        || !access
+            .account_store
+            .capabilities()
+            .features
+            .contains(&AccountFeature::SecondStep)
     {
         return Ok(());
     }
