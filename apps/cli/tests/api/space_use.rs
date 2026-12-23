@@ -11,8 +11,6 @@ use crate::helpers::{
 #[tokio::test]
 async fn space_use_sets_space_for_later_commands() {
     let server = Server::signed_in().await;
-    // The harness's sign-in names no person; one the CLI saves does.
-    server.login().await;
     let kept = create(&server, "Annual plans").await;
     let other = create(&server, "Other").await;
     let agent = server.agent("Harbor").await;

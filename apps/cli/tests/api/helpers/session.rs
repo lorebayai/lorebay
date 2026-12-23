@@ -7,7 +7,7 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{CLIENT_ID, CREDENTIALS_FILE, Server, oauth};
+use super::{CLIENT_ID, CREDENTIALS_FILE, Server, api, oauth};
 
 const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
@@ -35,7 +35,7 @@ impl Server {
         let discovery = self
             .json(Method::GET, "/v1/discovery", Value::Null, None)
             .await;
-        let api = discovery["bases"]["api"].as_str().unwrap();
+        let resource = discovery["bases"]["api"].as_str().unwrap();
         let response = self
             .client
             .post(format!("{}{}", self.url, oauth("/device")))
@@ -52,13 +52,25 @@ impl Server {
                 ("grant_type", DEVICE_GRANT),
                 ("client_id", CLIENT_ID),
                 ("device_code", request["device_code"].as_str().unwrap()),
-                ("resource", api),
+                ("resource", resource),
             ])
             .await;
-        self.write_fixture_credentials(&credentials, &discovery, &tokens);
+        let path = api(&format!(
+            "/namespaces/{}",
+            tokens["namespace"].as_str().unwrap()
+        ));
+        let token = tokens["access_token"].as_str();
+        let namespace = self.json(Method::GET, &path, Value::Null, token).await;
+        self.write_fixture_credentials(&credentials, &discovery, &tokens, &namespace);
     }
 
-    fn write_fixture_credentials(&self, credentials: &Path, discovery: &Value, tokens: &Value) {
+    fn write_fixture_credentials(
+        &self,
+        credentials: &Path,
+        discovery: &Value,
+        tokens: &Value,
+        namespace: &Value,
+    ) {
         DirBuilder::new()
             .mode(0o700)
             .recursive(true)
@@ -82,6 +94,8 @@ impl Server {
                 "sign_ins": [{
                     "id": Uuid::now_v7(),
                     "namespace": tokens["namespace"],
+                    "namespace_id": namespace["id"],
+                    "person_id": namespace["person_id"],
                     "surfaces": discovery["surfaces"],
                     "pending": [],
                     "bases": discovery["bases"],
