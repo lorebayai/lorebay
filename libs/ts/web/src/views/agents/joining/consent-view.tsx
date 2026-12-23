@@ -44,7 +44,19 @@ export type ConsentTool = {
   verified: boolean;
   returnsTo?: { kind: "web"; domain: string } | { kind: "computer" };
   terms?: { vendor: string; href: string };
+  /** The host of the document the app describes itself in. */
+  documentHost?: string;
 };
+
+export type ConsentRefusalCause =
+  | "address"
+  | "client_id_mismatch"
+  | "invalid_document"
+  | "limited"
+  | "redirect_uri_not_listed"
+  | "response"
+  | "too_large"
+  | "unreachable";
 
 type ConsentParty = {
   name: string;
@@ -127,6 +139,12 @@ export type ConsentViewProps =
       message: string;
       action: (form: FormData) => void | Promise<void>;
     }
+  | {
+      state: "refused";
+      cause: ConsentRefusalCause;
+      host?: string;
+      retryMinutes?: number;
+    }
   | { state: "loading" | "lapsed" };
 
 const words = consentWords.prompt;
@@ -205,6 +223,21 @@ function ToolWarning({ tool }: { tool: ConsentTool }) {
     <Notice variant="tinted" tone="warning">
       {words.startedIt(tool.name)}
     </Notice>
+  );
+}
+
+function DocumentSource({ tool }: { tool: ConsentTool }) {
+  if (!tool.documentHost) return null;
+  const returns =
+    tool.returnsTo?.kind === "web"
+      ? words.signInReturnsTo(tool.returnsTo.domain)
+      : tool.returnsTo && words.signInReturnsHere;
+  return (
+    <FocusedPageLead
+      variant="aside"
+      className={styles.breakable}
+      lines={[words.detailsFrom(tool.documentHost), returns]}
+    />
   );
 }
 
@@ -555,6 +588,7 @@ function Prompt({
             disabled={busy || offline}
           />
         ))}
+      <DocumentSource tool={tool} />
       {offline && (
         <Notice variant="tinted" tone="warning" role="alert">
           {words.offline}
@@ -608,7 +642,7 @@ function WrongAccount({
       titleSize="section"
       brand={<Logo />}
       title={
-        <h1 className={styles.account} tabIndex={-1}>
+        <h1 className={styles.breakable} tabIndex={-1}>
           {message}
         </h1>
       }
@@ -639,6 +673,19 @@ function outcomeTitle(
   return consentWords.connected.connect(tool);
 }
 
+function Stopped({ title, lead }: { title: string; lead: readonly string[] }) {
+  return (
+    <FocusedPage
+      fullScreen
+      titleSize="section"
+      brand={<Logo />}
+      title={<h1 tabIndex={-1}>{title}</h1>}
+    >
+      <FocusedPageLead className={styles.breakable} lines={lead} />
+    </FocusedPage>
+  );
+}
+
 export function ConsentView(props: ConsentViewProps) {
   switch (props.state) {
     case "prompt":
@@ -650,16 +697,12 @@ export function ConsentView(props: ConsentViewProps) {
         <FocusedPageLoading label={consentWords.loading} shape="consent" />
       );
     case "lapsed":
-      return (
-        <FocusedPage
-          fullScreen
-          titleSize="section"
-          brand={<Logo />}
-          title={<h1 tabIndex={-1}>{consentWords.lapsed.title}</h1>}
-        >
-          <FocusedPageLead lines={consentWords.lapsed.lead} />
-        </FocusedPage>
-      );
+      return <Stopped {...consentWords.lapsed} />;
+    case "refused": {
+      const { title, causes, nothing } = consentWords.refused;
+      const reason = causes[props.cause](props.host, props.retryMinutes);
+      return <Stopped title={title} lead={[reason, nothing]} />;
+    }
     case "connected":
     case "canceled": {
       const success = props.state === "connected";

@@ -29,9 +29,9 @@ use uuid::Uuid;
 
 use super::authorization::{AuthorizationError, refuse_id_shaped_agent_name, validate_agent_name};
 use super::caller::{PersonCallerError, VerifiedCaller};
-use super::encode_random_id;
 use super::personal_context::is_personal_tool;
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
+use super::wire_client_id;
 use crate::entity::{agent, agent_sign_in, agent_sign_in_agent, oauth_client};
 use crate::repository::agent::AgentRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
@@ -2169,7 +2169,7 @@ fn project_connection(
     Ok(AgentSignIn {
         id: row.id.to_string(),
         sponsor: row.sponsor_person_id.to_string(),
-        client_id: encode_random_id(client.client_id),
+        client_id: wire_client_id(client),
         tool: Tool {
             name: row.tool_name.clone(),
             software_id: row.tool_code.clone(),

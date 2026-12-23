@@ -81,7 +81,7 @@
   display: inline;
 }
 
-/* An address has no spaces to wrap at; with enlarged text the shared title would cut it off. */
-.account {
+/* A host name or an address has no spaces to wrap at, and cut off it would name nothing. */
+.breakable {
   overflow-wrap: anywhere;
 }

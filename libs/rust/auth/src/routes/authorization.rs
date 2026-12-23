@@ -40,7 +40,7 @@ use crate::problem::{AuthProblem, field_problem, internal_problem, not_found_pro
 #[builder(field_defaults(setter(into)))]
 #[into_params(parameter_in = Query)]
 pub(crate) struct AuthorizationRequest {
-    /// The registered client ID.
+    /// The registered client ID, or the `https` address of the app's metadata document.
     client_id: String,
     /// A redirect URI registered for the client.
     redirect_uri: String,
@@ -111,7 +111,9 @@ impl AuthorizationRequest {
         (status = 200, body = SignInRequestResponse),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = Object, content_type = "application/problem+json"),
         (status = 403, description = "caller.browser_only; sign_in.wrong_account", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 404, description = "not_found.generic, including malformed authorization parameters", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic, including malformed or unresolvable authorization parameters", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "sign_in.app_refused, with its cause and the document's host", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "sign_in.too_many_app_checks. retry_at gives the time to try again.", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = Object, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout", body = Object, content_type = "application/problem+json"),
@@ -157,7 +159,7 @@ pub(crate) async fn get_sign_in_request(
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; sign_in.app_refused; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "agent_sign_in.too_many_connects", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = Object, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
@@ -392,6 +394,10 @@ struct ToolResponse {
     #[schema(required = true)]
     version: Option<String>,
     vendor: VendorResponse,
+    /// The host of the app's metadata document, when it describes itself in one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    document_host: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -461,6 +467,7 @@ impl From<SignInRequestDetails> for SignInRequestResponse {
                     .software_id(details.authorization.software_id)
                     .version(details.authorization.software_version)
                     .vendor(VendorResponse::from(details.authorization.vendor))
+                    .document_host(details.authorization.document_host)
                     .build(),
             )
             .person(
@@ -627,6 +634,7 @@ fn hand_off_details(
                 name: sign_in.vendor_name,
                 strength: sign_in.vendor_strength,
             },
+            document_host: None,
         },
         person: PersonResponse {
             id: person.id,

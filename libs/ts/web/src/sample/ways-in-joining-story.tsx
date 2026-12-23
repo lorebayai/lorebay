@@ -54,6 +54,14 @@ function consentData(state: ConsentStoryState) {
     };
   }
 
+  if (state === "from-document" || state === "from-document-local") {
+    const tool =
+      state === "from-document"
+        ? consentTools.fromDocument
+        : consentTools.fromDocumentLocal;
+    return { tool, request, choices, org: consentFixture.org };
+  }
+
   const tool =
     request.kind !== "connect" ||
     state === "this-computer" ||
@@ -84,6 +92,7 @@ function initialScreen(state: ConsentStoryState): ConsentScreen {
       return "canceled";
     case "lapsed":
     case "loading":
+    case "refused":
       return state;
     case "wrong-account":
       return "wrong_account";
@@ -201,6 +210,13 @@ function ConsentFlow({ state, outcome }: ConsentStoryProps) {
         action: () => {
           setScreen("prompt");
         },
+      };
+      break;
+    case "refused":
+      view = {
+        state: screen,
+        cause: "redirect_uri_not_listed",
+        host: "desktop.ledger.example",
       };
       break;
   }

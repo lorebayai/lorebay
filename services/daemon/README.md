@@ -38,8 +38,7 @@ sea-orm-cli generate entity --compact-format --with-prelude none --tables loreba
 
 ## Configuration
 
-`release.previews` and `release.rich_previews` are off by default.
-Public answers 404 to `…/preview[/text]` and `…/preview-grants[/renewals]`.
+`release.previews` and `release.rich_previews` are off by default. Public answers 404 to `…/preview[/text]` and `…/preview-grants[/renewals]`.
 
 Values load from defaults, the `--config` JSON file, the `--dotenv` file and
 `LOREBAY__` environment variables, in that order. Names are case-insensitive;
@@ -78,6 +77,7 @@ changes no process environment. Relative paths use the working directory. The de
 | `identity.device_request_lifetime_seconds`, `identity.device_poll_interval_seconds` | `600`, `5` | Seconds; the interval is shorter than the lifetime |
 | `identity.device_rate_limit`, `identity.device_rate_window_seconds`, `identity.device_verification_rate_limit`, `identity.device_verification_rate_window_seconds` | `10`, `60`, `10`, `60` | Positive attempts and window seconds |
 | `identity.agent_sign_in_limit`, `identity.agent_sign_in_rate_limit` | `25`, `20` | Positive live sign-ins per tenant and hourly starts per account (invalid/omitted values default with diagnostics) |
+| `identity.client_metadata_documents` | `true` | An app may use the `https` address of its client metadata document as its client ID, with no registration. The server reads it over outbound HTTPS from public addresses, without a proxy; set `false` where it can't, so apps register instead |
 | `storage.key_file` | `<data_directory>/keys` | Private master-key JSON file |
 | `storage.root`, `storage.s3.*` | `lorebay`, unset | [Storage configuration](../../libs/rust/storage/README.md#configuration) |
 | `http.trusted_proxies` | `[]` | Trusted proxy addresses and CIDRs |

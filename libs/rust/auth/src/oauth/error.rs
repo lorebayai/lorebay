@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::error::Error as StdError;
 
 use axum::Json;
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::TenantError;
 use lorebay_database::is_database_timeout;
@@ -29,6 +29,8 @@ pub(super) enum OAuthError {
     DeviceRateLimited(u64),
     #[error("internal server error")]
     Internal,
+    #[error("invalid client")]
+    InvalidClient(StatusCode),
     #[error("invalid client metadata")]
     InvalidClientMetadata,
     #[error("invalid device authorization request")]
@@ -199,6 +201,7 @@ impl OAuthError {
                 "server_error",
                 "An internal error occurred.",
             ),
+            Self::InvalidClient(status) => invalid_client_details(status),
             Self::InvalidClientMetadata => (
                 StatusCode::BAD_REQUEST,
                 "invalid_client_metadata",
@@ -254,6 +257,13 @@ impl IntoResponse for OAuthError {
             );
             (status, no_store_headers(), body).into_response()
         };
+        // RFC 6749 asks a 401 to name the scheme the client tried.
+        if matches!(self, Self::InvalidClient(StatusCode::UNAUTHORIZED)) {
+            let scheme = HeaderValue::from_static("Basic");
+            response
+                .headers_mut()
+                .insert(header::WWW_AUTHENTICATE, scheme);
+        }
         let wait = match self {
             Self::RateLimited(seconds)
             | Self::RefusedRateLimited(seconds)
@@ -281,6 +291,14 @@ pub fn no_store_headers() -> [(header::HeaderName, &'static str); 2] {
 struct ErrorResponse<'a> {
     error: &'static str,
     error_description: Cow<'a, str>,
+}
+
+fn invalid_client_details(status: StatusCode) -> (StatusCode, &'static str, &'static str) {
+    (
+        status,
+        "invalid_client",
+        "An app that identifies by a document sends no client credentials.",
+    )
 }
 
 fn timeout_details() -> (StatusCode, &'static str, &'static str) {

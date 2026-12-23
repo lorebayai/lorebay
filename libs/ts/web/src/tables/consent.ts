@@ -1,4 +1,7 @@
-import type { ConsentViewProps } from "../views/agents/joining/consent-view";
+import type {
+  ConsentRefusalCause,
+  ConsentViewProps,
+} from "../views/agents/joining/consent-view";
 
 type ConsentWords = {
   prompt: {
@@ -17,6 +20,9 @@ type ConsentWords = {
     verified: (tool: string) => string;
     unverifiedName: (tool: string) => string;
     startedIt: (tool: string) => string;
+    detailsFrom: (host: string) => string;
+    signInReturnsTo: (domain: string) => string;
+    signInReturnsHere: string;
     alreadyOn: (tool: string) => string;
     alreadyHere: (agent: string) => string;
     asked: (when: string) => string;
@@ -59,6 +65,14 @@ type ConsentWords = {
   continue: string;
   lapsed: { title: string; lead: readonly string[] };
   wrong_account: { switch: string };
+  refused: {
+    title: string;
+    causes: Record<
+      ConsentRefusalCause,
+      (host?: string, retryMinutes?: number) => string
+    >;
+    nothing: string;
+  };
   connected: {
     connect: (tool: string) => string;
     addTool: (tool: string, agent: string) => string;
@@ -74,6 +88,13 @@ type ConsentWords = {
 
 const returnToTool = (tool: string) =>
   `Go back to ${tool}. You can close this tab.`;
+
+const site = (host?: string) => host ?? "the app's site";
+const tellMaker = "Tell the people who make the app.";
+const wait = (minutes?: number) => {
+  if (minutes === undefined) return "a few minutes";
+  return minutes === 1 ? "1 minute" : `${String(minutes)} minutes`;
+};
 
 export const consentWords = {
   prompt: {
@@ -94,6 +115,9 @@ export const consentWords = {
     verified: (tool) => `${tool}, verified`,
     unverifiedName: (tool) => `${tool} · unverified`,
     startedIt: (tool) => `Only continue if you just started this in ${tool}.`,
+    detailsFrom: (host) => `App details come from ${host}.`,
+    signInReturnsTo: (domain) => `Sign-in returns to ${domain}.`,
+    signInReturnsHere: "Sign-in returns to this computer.",
     alreadyOn: (tool) => `Already on ${tool}`,
     alreadyHere: (agent) => `Already here: ${agent}`,
     asked: (when) => ` · Asked ${when}`,
@@ -147,6 +171,27 @@ export const consentWords = {
     lead: ["Ask your agent to join again.", "It gives you a new one."],
   },
   wrong_account: { switch: "Use another account" },
+  refused: {
+    title: "This app can't connect",
+    causes: {
+      address: () => `Lorebay can't use this app's address. ${tellMaker}`,
+      client_id_mismatch: (host) =>
+        `The app details at ${site(host)} belong to another address. ${tellMaker}`,
+      invalid_document: (host) =>
+        `Lorebay can't use the app details at ${site(host)}. ${tellMaker}`,
+      limited: (_, minutes) =>
+        `Lorebay has checked too many apps just now. Try again in ${wait(minutes)}.`,
+      redirect_uri_not_listed: (host) =>
+        `The app details at ${site(host)} don't list where this sign-in would return. ${tellMaker}`,
+      response: (host) =>
+        `${site(host)} didn't answer with the app's details. ${tellMaker}`,
+      too_large: (host) =>
+        `The app details at ${site(host)} are too large. ${tellMaker}`,
+      unreachable: (host) =>
+        `Lorebay couldn't reach ${site(host)}. Try again in a few minutes, or ask your server's administrator.`,
+    },
+    nothing: "Nothing was connected.",
+  },
   connected: {
     connect: (tool) => `${tool} is connected`,
     addTool: (tool, agent) => `${tool} is on ${agent}'s connected tools`,

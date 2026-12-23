@@ -176,7 +176,7 @@ async fn get_sign_in_request_fails_when_redirect_uri_is_not_registered() {
     for (registered, requested) in [
         (
             "http://localhost:46137/callback",
-            "http://localhost:46138/callback",
+            "http://localhost.example.com:46137/callback",
         ),
         (
             "https://127.0.0.1:46137/callback",
@@ -222,44 +222,12 @@ async fn create_sign_in_returns_redirect_with_code_when_loopback_port_differs() 
             "http://[0:0:0:0:0:0:0:1]:46137/callback",
             "http://[0:0:0:0:0:0:0:1]:46138/callback",
         ),
+        (
+            "http://localhost:46137/callback",
+            "http://localhost:46138/callback",
+        ),
     ] {
-        let response = server
-            .json(
-                Method::POST,
-                &oauth("/register"),
-                json!({"client_name": requested, "redirect_uris": [registered],
-                "token_endpoint_auth_method": "none"}),
-                None,
-            )
-            .await;
-        assert_eq!(response.status(), StatusCode::CREATED);
-        let client = response.json::<Value>().await.unwrap();
-        let client = client["client_id"].as_str().unwrap();
-        let mut input = authorization_request(client, requested, &server);
-        assert_eq!(
-            read_request(&server, input.clone(), Some(&person))
-                .await
-                .status(),
-            StatusCode::OK
-        );
-        input["decision"] = json!("connect");
-        input["posts"] = json!(false);
-        let query = decide(&server, "team", input, &person).await;
-        let mut form = vec![
-            ("grant_type", "authorization_code"),
-            ("client_id", client),
-            ("code", query["code"].as_str()),
-            ("redirect_uri", registered),
-            ("code_verifier", PKCE_VERIFIER),
-        ];
-        let response = server.token_request(&form).await;
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        assert_eq!(
-            response.json::<Value>().await.unwrap()["error"],
-            "invalid_grant"
-        );
-        form[3].1 = requested;
-        successful_tokens(server.token_request(&form).await).await;
+        assert_code_exchanged_on_port(&server, &person, registered, requested).await;
     }
     server.stop().await;
 }
@@ -448,6 +416,51 @@ async fn create_sign_in_returns_redirect_with_code_when_person_connects() {
     assert_eq!(server.agent_names(&cli).await, ["Example client"]);
     assert_posting_provenance_decisions(&server, &session, &cli).await;
     server.stop().await;
+}
+
+async fn assert_code_exchanged_on_port(
+    server: &Server,
+    person: &Value,
+    registered: &str,
+    requested: &str,
+) {
+    let response = server
+        .json(
+            Method::POST,
+            &oauth("/register"),
+            json!({"client_name": requested, "redirect_uris": [registered],
+            "token_endpoint_auth_method": "none"}),
+            None,
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let client = response.json::<Value>().await.unwrap();
+    let client = client["client_id"].as_str().unwrap();
+    let mut input = authorization_request(client, requested, server);
+    assert_eq!(
+        read_request(server, input.clone(), Some(person))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    input["decision"] = json!("connect");
+    input["posts"] = json!(false);
+    let query = decide(server, "team", input, person).await;
+    let mut form = vec![
+        ("grant_type", "authorization_code"),
+        ("client_id", client),
+        ("code", query["code"].as_str()),
+        ("redirect_uri", registered),
+        ("code_verifier", PKCE_VERIFIER),
+    ];
+    let response = server.token_request(&form).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        response.json::<Value>().await.unwrap()["error"],
+        "invalid_grant"
+    );
+    form[3].1 = requested;
+    successful_tokens(server.token_request(&form).await).await;
 }
 
 async fn assert_sign_in_request_metadata(server: &Server, session: &Value) {

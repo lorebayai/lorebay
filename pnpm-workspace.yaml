@@ -10,6 +10,9 @@ allowBuilds:
   "@swc/core": false
   esbuild: true
 
+ignoredOptionalDependencies:
+  - sharp
+  - "@img/*"
 overrides:
   # One copy, so that the provider and every component share one context.
   use-intl: "catalog:"

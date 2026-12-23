@@ -90,6 +90,8 @@ export function ConsentClient({
         action={switchAccount}
       />
     );
+  if (result?.ok === false && result.refusal)
+    return <ConsentView state="refused" {...result.refusal} />;
 
   const choices = {
     options: namespaces.map((option) => ({

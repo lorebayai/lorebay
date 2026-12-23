@@ -58,6 +58,12 @@ You're signed in as sam@example.com. This account can't use this connection.
 ( Use another account )
 ```
 
+For an app that describes itself in a document, a line above the rows reads
+"App details come from claude.ai." and "Sign-in returns to claude.ai.", or
+"Sign-in returns to this computer." When Lorebay can't
+accept the app's details, the page shows "This app can't connect", one
+sentence saying why and what to do, then "Nothing was connected."
+
 Stories in Storybook
 
 - Consent
@@ -70,6 +76,11 @@ Stories in Storybook
 - Shared channel declared by the tool
 - Verified personal tool
 - Signed in to another account
+- App from a document
+- App from a document on a phone
+- App from a document on this computer
+- Refused app
+- Refused app on a phone
 
 ## Choose the org
 
