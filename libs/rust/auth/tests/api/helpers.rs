@@ -173,7 +173,7 @@ pub(super) struct RecordingAccountStore {
     #[builder(default = Arc::default())]
     recovery_mode: Arc<Mutex<Option<FlowMode>>>,
     #[builder(default = Arc::default())]
-    second_step_required: Arc<AtomicBool>,
+    requires_second_step: Arc<AtomicBool>,
 }
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
@@ -421,16 +421,16 @@ impl RecordingAccountStore {
             .unwrap_or_else(PoisonError::into_inner) = Some(mode);
     }
 
-    /// Holds every browser session at a second step it has not passed.
-    pub fn require_second_step(&self) {
-        self.second_step_required.store(true, Ordering::Release);
-    }
-
     fn recovery_mode(&self) -> Option<FlowMode> {
         *self
             .recovery_mode
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Offers the second step and holds every session at it.
+    pub fn require_second_step(&self) {
+        self.requires_second_step.store(true, Ordering::Release);
     }
 
     pub fn set_email_change_mode(&self, mode: FlowMode) {
@@ -447,7 +447,7 @@ impl AccountStore for RecordingAccountStore {
         if self.recovery_mode().is_some() {
             capabilities.features.push(AccountFeature::Recovery);
         }
-        if self.second_step_required.load(Ordering::Acquire) {
+        if self.requires_second_step.load(Ordering::Acquire) {
             capabilities.features.push(AccountFeature::SecondStep);
         }
         capabilities
@@ -569,8 +569,8 @@ impl AccountStore for RecordingAccountStore {
         account_id: &'a str,
         session_id: &'a str,
     ) -> BoxFuture<'a, Result<SecondStep>> {
-        if self.second_step_required.load(Ordering::Acquire) {
-            return Box::pin(async { Ok(SecondStep::Required) });
+        if self.requires_second_step.load(Ordering::Acquire) {
+            return Box::pin(ready(Ok(SecondStep::Required)));
         }
         self.inner.second_step(credential, account_id, session_id)
     }
@@ -2464,7 +2464,11 @@ fn build_library_state_with(
         .authorization_server("http://127.0.0.1:8080/api")
         .request_kinds(request_kinds.unwrap_or_default())
         .build();
-    let mut surfaces = HashSet::from([SHORT_LINKS_SURFACE, Surface("recovery")]);
+    let mut surfaces = HashSet::from([
+        SHORT_LINKS_SURFACE,
+        Surface("recovery"),
+        Surface("social_sign_in"),
+    ]);
     if personal_spaces {
         surfaces.insert(PERSONAL_SPACES_SURFACE);
     }

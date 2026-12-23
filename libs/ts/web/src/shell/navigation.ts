@@ -19,6 +19,45 @@ export function AppNavigation({ children }: { children: ReactNode }) {
   return createElement(InApp.Provider, { value: group === "(app)" }, children);
 }
 
+let noted = 0;
+let shown = 0;
+let leaving = false;
+let held: (() => void) | undefined;
+
+/** Numbers a change the page has to show; any later `refreshPage` covers it. */
+export function noteChange(): number {
+  return ++noted;
+}
+
+/** Refreshes once for the changes noted so far, and waits while a page load is under way. */
+export function refreshPage(refresh: () => void, change = noteChange()) {
+  if (change <= shown) return;
+  if (leaving) {
+    held = refresh;
+    return;
+  }
+  shown = noted;
+  refresh();
+}
+
+function stayed() {
+  if (!leaving) return;
+  leaving = false;
+  const refresh = held;
+  held = undefined;
+  if (refresh) refreshPage(refresh);
+}
+
+// Next can turn a refresh into a load of this page, which would cancel the load the person started.
+if (typeof window !== "undefined") {
+  window.addEventListener("beforeunload", () => {
+    leaving = true;
+  });
+  // A download or a stopped load leaves the page open; the person's next input shows it stayed.
+  for (const type of ["pageshow", "pointerdown", "keydown"])
+    window.addEventListener(type, stayed, true);
+}
+
 export const AppRefreshScope = createContext<(() => void) | null>(null);
 
 /** `router.refresh`, held back while the server can't answer. */

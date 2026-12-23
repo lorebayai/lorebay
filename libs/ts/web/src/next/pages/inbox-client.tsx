@@ -209,6 +209,28 @@ function sameReversal(left: NotMe, right: NotMe) {
   );
 }
 
+function decidedOn(item: InboxItem) {
+  if (!("row" in item)) return [item.update.id];
+  const { id, state, space, target, hold, decisions, resolution } = item.row;
+  return [
+    id,
+    state,
+    space?.slug,
+    target?.version,
+    hold?.state,
+    hold?.deadline,
+    decisions.map((decision) => [
+      decision.operation,
+      decision.bound,
+      decision.requires_step_up,
+      decision.channel_limit,
+      decision.required_parts,
+    ]),
+    resolution?.version,
+    resolution?.not_me?.state,
+  ];
+}
+
 function samePayload(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true;
   if (Array.isArray(left) || Array.isArray(right))
@@ -441,9 +463,14 @@ export function InboxClient({
     focus.detail.row.id === selectedId
   )
     setFocus(undefined);
+  // The loaded record stays through a reload, so a press isn't lost; the server refuses an old version.
   const detail =
-    currentWindow && !lostSelectedSpace && focus?.source === selected
-      ? focus?.detail
+    windowState.matches &&
+    !lostSelectedSpace &&
+    focus &&
+    selected &&
+    samePayload(decidedOn(focus.source), decidedOn(selected))
+      ? focus.detail
       : undefined;
 
   function publishWindow(next: typeof windowState) {
@@ -565,8 +592,6 @@ export function InboxClient({
       setOlder((before) => (before === "loading" ? "idle" : before));
       return;
     }
-    focusSequence.current++;
-    setFocus(undefined);
     setFocusError(undefined);
     publishWindow({ origin, data: result.value, filters: next, matches: true });
     setReadOverrides({});
@@ -577,7 +602,6 @@ export function InboxClient({
     if (latest.current.origin === data) return;
     sequence.current++;
     windowRead.current = undefined;
-    focusSequence.current++;
     const previous = latest.current.filters;
     const newAddress = addressed && lastAddress.current !== addressed;
     lastAddress.current = addressed;
@@ -599,7 +623,6 @@ export function InboxClient({
       void refresh(wanted, changedSelection, data);
       return;
     }
-    setFocus(undefined);
     setFocusError(undefined);
     setReadOverrides({});
     setReadError(undefined);

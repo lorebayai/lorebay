@@ -48,6 +48,15 @@ pub(crate) struct HostedSession {
     pub(crate) recovery: Option<RecoveryProof>,
 }
 
+/// What a hosted start's request carries beside its token and device.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct HostedSessionInput<'a> {
+    pub(crate) fresh_challenge: Option<Secret<&'a str>>,
+    pub(crate) provider: Option<&'a str>,
+    pub(crate) recovery_expires_at: Option<DateTime<Utc>>,
+}
+
 #[derive(Debug, Error)]
 pub(crate) enum HostedSessionError {
     #[error(transparent)]
@@ -72,8 +81,7 @@ pub(crate) async fn start_hosted_session(
     state: &AuthState,
     bearer: &Secret<String>,
     device: &DeviceHeaders<'_>,
-    fresh_challenge: Option<Secret<&str>>,
-    recovery_expires_at: Option<DateTime<Utc>>,
+    input: HostedSessionInput<'_>,
 ) -> Result<HostedSession, HostedSessionError> {
     let token = state
         .identity
@@ -104,7 +112,8 @@ pub(crate) async fn start_hosted_session(
         return Err(HostedSessionError::SessionEnded);
     };
     // Only a session this call records can gain a proof.
-    let recovery = recovery_expires_at
+    let recovery = input
+        .recovery_expires_at
         .map(|deadline| recovery_proof(state, &token, deadline, now))
         .transpose()?;
     let session_key = session_key.clone();
@@ -124,11 +133,11 @@ pub(crate) async fn start_hosted_session(
         .await?;
     let sign_in = HostedSignIn::builder()
         .session_key(session_key)
-        .method(method)
+        .method(input.provider.map_or(method, str::to_owned))
         .signed_in_at(signed_in_at.fixed_offset())
         .qualifying(token.qualifying)
         .auth_time(token.auth_time)
-        .fresh_challenge(fresh_challenge.filter(|_| recovery.is_none()))
+        .fresh_challenge(input.fresh_challenge.filter(|_| recovery.is_none()))
         .recovery(recovery)
         .now(now)
         .build();

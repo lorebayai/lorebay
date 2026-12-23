@@ -9,6 +9,7 @@ pub fn record_worker_event(line: &str, events: &mpsc::UnboundedSender<WorkerEven
     if let Ok(entry) = serde_json::from_str::<Value>(line)
         && entry["target"].as_str().is_some_and(|target| {
             target.starts_with("lorebay_daemon::worker::")
+                || target == "lorebay_core::domain::previews::dispatch"
                 || target == "lorebay_auth::jobs"
                 || target == "lorebay_jobs::retention"
                 || target == "lorebay_server::org_directory"

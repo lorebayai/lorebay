@@ -44,6 +44,8 @@ pub(crate) struct SessionDeviceRecord {
     #[schema(value_type = Option<String>)]
     session: Option<Uuid>,
     #[schema(required = true)]
+    method: Option<String>,
+    #[schema(required = true)]
     second_step_passed_at: Option<ApiTime>,
 }
 
@@ -314,6 +316,7 @@ impl SessionDeviceRecord {
             last_signed_in_at: ApiTime(row.last_signed_in_at.to_utc()),
             current: is_current,
             session: session.map(|session| session.id),
+            method: session.map(|session| session.method.clone()),
             second_step_passed_at: session
                 .and_then(|session| session.second_step_passed_at)
                 .map(|at| ApiTime(at.to_utc())),
