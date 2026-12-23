@@ -66,7 +66,7 @@ pub(crate) struct RestoreLayoutBody {
     responses(
         (status = 200, body = SpaceLayout),
         (status = 403, description = "caller.browser_only", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 404, description = "not_found.generic; space.not_found", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
     )
@@ -95,7 +95,7 @@ pub(crate) async fn read<S: WebApiState>(
     responses(
         (status = 200, body = WriteResult<SpaceLayout>),
         (status = 403, description = "access.role_not_allowed; caller.browser_only", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 404, description = "not_found.generic; space.not_found", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "layout.changed; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
@@ -138,7 +138,7 @@ pub(crate) async fn change<S: WebApiState>(
     responses(
         (status = 200, body = WriteResult<SpaceLayout>),
         (status = 403, description = "access.role_not_allowed; caller.browser_only", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 404, description = "not_found.generic; space.not_found", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "layout.changed; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
@@ -184,7 +184,7 @@ pub(crate) async fn template<S: WebApiState>(
     responses(
         (status = 200, body = WriteResult<SpaceLayout>),
         (status = 403, description = "access.role_not_allowed; caller.browser_only", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 404, description = "not_found.generic; space.not_found", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "layout.changed; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
