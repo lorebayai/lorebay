@@ -480,7 +480,7 @@ export function AccountPasswordField({
         <PasswordInputControl aria-required />
         <PasswordInputToggle />
       </PasswordInput>
-      {hint && <FieldDescription>{hint}</FieldDescription>}
+      {hint && hint !== error && <FieldDescription>{hint}</FieldDescription>}
       <FieldNote error={error} />
     </Field>
   );

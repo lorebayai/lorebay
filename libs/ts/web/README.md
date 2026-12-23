@@ -85,14 +85,7 @@ include private form state such as the signup receipt. Hosts also set `experimen
 
 Where discovery names a `bot_check`, every sign-up sends the challenge's token as `botCheck`, on `handOffSignUp` and on `signIn` for an email link or a provider. The page only checks that it is there; the adapter verifies it before it sends a link or starts the provider. An email link or a provider on the sign-in page carries no token.
 
-Where sign-up is `hosted`, the form sends the email address alone, and the confirm page takes the name and password, printing `Host.passwordRule`. An adapter:
-
-- Issues links as `/auth/confirm?code=…&kind=sign_up&email=…`, percent-encoded (`+` is `%2B`), keeping any setup link and `next` in the signing-up browser alone, never on the pending sign-up or in the link.
-- In `recover`, refuses a `sign_up` without `email`, `name` and `password`, or breaking its own rules (`validation.failed` on `name` or `password`), before it uses the link.
-- Verifies the code as a sign-up's, never a recovery's, then compares the verified address with `email`, ignoring case, before saving. A mismatch, a finished account, or an expired, used, replaced or unknown link ends the check and answers `sign_in.failed` alike, never looking the address up first.
-- With no answer from its platform, asks once more. If the link may then be used, never throws: it answers `signed_in`, or a refusal true either way, such as `sign_up.password_unsaved`. It throws only while the link is surely unused, and passes on a refused account without `field`.
-- Answers `sign_up.password_unsaved` after an unanswered link check only if its reset link also reaches a never-confirmed address, else `sign_in.failed`. A session it still holds goes `signed_in` to the new password page where the web serves it. Its own sentence names no button and doesn't say the address is confirmed; for any other refusal it says why and what the person can do.
-- Keeps `code`, `email`, `name` and `password` out of logs and errors, and the query of `/auth/confirm` out of access logs.
+Where sign-up is `hosted`, the form sends the email address alone, and the confirm page takes the name and password, printing `Host.passwordRule`. What an adapter must do is on the members of `WebAuth` in [src/server/auth.ts](src/server/auth.ts).
 
 When account creation returns a session, `handOffSignUp` sets its cookies and continues to the return path.
 When it sends a link, it answers `check_email` at the form's own address with an opaque `signUp` receipt.

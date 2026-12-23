@@ -108,6 +108,12 @@ test("web/account/accounts: Confirm a hosted sign-up with a name and password", 
   await confirm.click();
   await expect(nameField).toHaveAttribute("aria-invalid", "true");
   await expect(passwordField).toHaveAttribute("aria-invalid", "true");
+  await expect(passwordField).toHaveAccessibleDescription(
+    "Use at least 8 characters.",
+  );
+  await expect(
+    page.locator("form").getByText("Use at least 8 characters."),
+  ).toHaveCount(1);
   expect(calls).toHaveLength(0);
 
   await nameField.fill("Refused");
@@ -189,6 +195,16 @@ test("web/account/accounts: Open a sign-up link that can't finish", async ({
     await expect
       .poll(() => (hostRun.backend.calls.at(-1) as { form: object }).form)
       .toEqual({ step: "confirm_link", code: "good", kind });
+    // Nothing stands between the title and the button where there is nothing to add.
+    await expect(
+      page
+        .getByRole("heading", {
+          name: "This link expired, or was used already",
+        })
+        .locator(
+          "xpath=ancestor-or-self::*[following-sibling::*][1]/following-sibling::*[1]",
+        ),
+    ).toContainText("Send a new link");
   }
 });
 

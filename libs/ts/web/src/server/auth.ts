@@ -154,13 +154,22 @@ export interface WebAuth {
   signIn(form: SignInForm): Promise<AuthAnswer>;
   /** Exchanges the authorization code in the browser that started OIDC sign-in. */
   exchangeOidcCode(callback: OidcCallback): Promise<AuthAnswer>;
-  /** Runs sign-up, with any setup link. `check_email` always carries `signUp`, a later one's `replaces`, and is the same for every address. */
+  /**
+   * Runs sign-up, with any setup link. `check_email` always carries `signUp`, a later one's `replaces`, and is the same for every address.
+   *
+   * For a hosted sign-up:
+   * - The mailed link is `/auth/confirm?code=…&kind=sign_up&email=…`, percent-encoded (`+` is `%2B`).
+   * - The code is long, random, single-use and expires.
+   * - Any setup link and `next` stay in the signing-up browser alone, never on the pending sign-up or in the link.
+   * - A kept setup link is kept with its address, used only when the verified address is that one, and dropped at the next sign-up, Confirm or sign-out.
+   */
   handOffSignUp(
     form: SignUpForm,
     setupLink?: SetupLinkContext,
   ): Promise<AuthAnswer>;
   /**
    * Sends the confirmation link again. `email` is unverified: match it to the receipt or to the sign-in proof in `cookies`, and pace it.
+   * It answers the same for every address, pacing refusals included.
    * An adapter bounds each call it makes in time; `ossAuth` stops at 10 seconds.
    */
   resendConfirmation(
@@ -168,8 +177,23 @@ export interface WebAuth {
     cookies: SessionCookies,
   ): Promise<{ kind: "sent"; changes?: CookieChanges } | AuthRefusal>;
   /**
-   * Handles recovery and account email links, supplied with their exact purpose. A hosted sign-up is refused unless the verified address is `email`.
-   * Where the link may be used and its answer is lost, never throw: answer `signed_in`, or a refusal that is true either way.
+   * Handles recovery and account email links, supplied with their exact purpose.
+   *
+   * For a hosted sign-up's `confirm_link`:
+   * - A link without `email`, `name` and `password`, or breaking the adapter's own rules (`validation.failed` on `name` or `password`), is refused before it is used.
+   * - The code is verified as a sign-up's, never a recovery's, and the verified address is compared with `email`, ignoring case, before anything is saved.
+   * - A mismatch, a finished account, or an expired, used, replaced or unknown link answers `sign_in.failed` alike, without looking the address up first.
+   * - Nothing set for the address before Confirm stays valid after it, also when saving the new password fails.
+   * - A refusal ends any session the check opened, and neither writes nor clears a session cookie.
+   * - With no answer from its platform, the adapter asks once more.
+   * - Where the link may then be used, it never throws: it answers `signed_in`, or a refusal that is true either way, such as `sign_up.password_unsaved`.
+   * - It throws only while the link is surely unused, and passes on a refused account without `field`.
+   * - A platform that refuses the password after the link is used answers `sign_up.password_unsaved`; `unavailable` and `link.invalid` belong to the page.
+   * - `sign_up.password_unsaved` follows an unanswered link check only if the reset link also reaches a never-confirmed address, else `sign_in.failed`.
+   * - A session still held after such a failure answers `signed_in` to the new password page, where the web serves it.
+   * - A refusal sentence never names a button and never says the address is confirmed.
+   * - Every refusal other than `sign_up.password_unsaved` says why and what the person can do.
+   * - `code`, `email`, `name` and `password` stay out of logs and errors, and the code and address out of access logs on `/auth/confirm` and `/sign-in`.
    */
   recover(form: RecoveryForm): Promise<AuthAnswer>;
   /**

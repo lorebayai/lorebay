@@ -6,6 +6,7 @@ import { action } from "storybook/actions";
 import {
   accountProviderLogos,
   accountProviders,
+  longAccountEmail,
   sixProviders,
 } from "../../../../sample/account";
 import { passwordRule } from "./account-validation";
@@ -291,8 +292,6 @@ export const ProvidersOnlyCheckPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
-const hostedAddress =
-  "maximiliana.featherstonehaugh@regional-research.rowanfield.example.com";
 const unsavedSentence =
   "We couldn’t finish setting up your account. Your password may not be saved.";
 
@@ -310,7 +309,7 @@ export const CheckEmailOtherWays: Story = {
   name: "Check your email with other ways in",
   render: () => (
     <SignUpEmailSentView
-      email="maya.chen@rowanfield.example.com"
+      email={longAccountEmail}
       onChangeEmail={action("Change it")}
       providers={["Google", "GitHub"]}
       resend={{ onResend: action("Send it again") }}
@@ -327,7 +326,7 @@ export const SendAgainRefused: Story = {
   name: "Send it again refused",
   render: () => (
     <SignUpEmailSentView
-      email="maya.chen@rowanfield.example.com"
+      email={longAccountEmail}
       onChangeEmail={action("Change it")}
       providers={["Google", "GitHub"]}
       resend={{ onResend: action("Send it again"), failed: true }}
@@ -347,7 +346,7 @@ export const ConfirmAccount: Story = {
     <ConfirmEmailLinkView
       kind="sign_up"
       newAccount={{
-        email: hostedAddress,
+        email: longAccountEmail,
         rule: passwordRule,
       }}
       onConfirm={action("Confirm")}
@@ -366,7 +365,7 @@ export const ConfirmAccountRefused: Story = {
     <ConfirmEmailLinkView
       kind="sign_up"
       newAccount={{
-        email: hostedAddress,
+        email: longAccountEmail,
         rule: passwordRule,
         errors: {
           name: "Enter your name.",

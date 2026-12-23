@@ -35,20 +35,20 @@ export async function confirmAuthAction(
 ): Promise<ConfirmResult> {
   const input = confirmation.safeParse(link);
   if (!input.success) return { ok: false, code: "link.invalid" };
+  const name = formText(form, "name");
+  const draft = name === undefined ? undefined : { name };
   const read = await readAuthPreamble(async () => ({
     access: await gateConfirmation(input.data.kind),
     discovery: await readAccountDiscovery(),
   }));
   if (!read || read.access.kind === "notice")
-    return { ok: false, code: "unavailable" };
+    return { ok: false, code: "unavailable", draft };
   const confirm = { step: "confirm_link", ...input.data } as const;
   if (!hostedSignUpLink(input.data.kind, read.discovery))
     return localAuthAction(() => host.auth.recover(confirm), { device: true });
 
   const email = emailInput.safeParse(link.email);
   if (!email.success) return { ok: false, code: "link.invalid" };
-  const name = formText(form, "name");
-  const draft = name === undefined ? undefined : { name };
   const account = newAccountInput(host.passwordRule).safeParse({
     name: name ?? "",
     password: formText(form, "password") ?? "",
@@ -64,8 +64,10 @@ export async function confirmAuthAction(
 }
 
 /** Only an answer may end the form, and a thrown API problem would read as one. */
-function recoverAccount(form: RecoveryForm) {
-  return host.auth.recover(form).catch(() => {
+async function recoverAccount(form: RecoveryForm) {
+  try {
+    return await host.auth.recover(form);
+  } catch {
     throw new Error("recover failed");
-  });
+  }
 }

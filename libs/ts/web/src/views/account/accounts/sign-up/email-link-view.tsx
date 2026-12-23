@@ -380,7 +380,7 @@ export function ExpiredEmailLinkView({
   const lines = [
     newerEmail && "If a newer email from us arrived, use its link.",
     setupLink && "If you signed up with a setup link, open it again.",
-  ].filter((line) => typeof line === "string");
+  ].filter(Boolean) as string[];
   const [label, target] = continueHref
     ? ["Continue", continueHref]
     : signInHref
@@ -390,7 +390,9 @@ export function ExpiredEmailLinkView({
     <AccountFocused
       title="This link expired, or was used already"
       titleSize="section"
-      description={lines.length > 0 && <FocusedPageLead lines={lines} />}
+      description={
+        lines.length > 0 ? <FocusedPageLead lines={lines} /> : undefined
+      }
       actionLayout="stack"
       primaryAction={
         (target || onSendNewLink) && (
@@ -428,13 +430,15 @@ export function SignUpUnfinishedView({
       (forgotPasswordHref
         ? "Choose Forgot password to set a password."
         : "Try to sign in with the password you chose."),
-  ].filter((line) => typeof line === "string");
+  ].filter(Boolean) as string[];
   const href = forgotPasswordHref ?? signInHref;
   return (
     <AccountFocused
       title="Sign-up didn’t finish"
       titleSize="section"
-      description={<FocusedPageLead lines={lines} />}
+      description={
+        lines.length > 0 ? <FocusedPageLead lines={lines} /> : undefined
+      }
       actionLayout="stack"
       primaryAction={
         href && (
