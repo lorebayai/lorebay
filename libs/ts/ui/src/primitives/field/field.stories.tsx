@@ -19,6 +19,7 @@ export const WithDescription: Story = {
   ),
 };
 export const Invalid: Story = {
+  tags: ["rtl"],
   args: { invalid: true },
   render: (args) => (
     <Field {...args}>

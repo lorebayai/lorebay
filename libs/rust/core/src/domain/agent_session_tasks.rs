@@ -1,16 +1,19 @@
 use super::request_decide::live_database_now;
-use std::iter::once;
+use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use super::agent_waiting::SESSION_START_OPERATION;
 use super::space_access::check_active_person;
 use super::stored::require_stored_id;
 use super::tasks::{namespace_task_items, namespace_task_spaces};
-use super::{NamespaceTaskSummary, TaskError, TaskState, TaskSummary};
-use crate::repository::{NamespaceTaskQuery, TaskRepository, TaskSnapshot};
+use super::{NamespaceTaskSummary, TaskError, TaskReviewState, TaskState, TaskSummary};
+use crate::repository::{
+    AgentArrivalRepository, NamespaceTaskQuery, TaskRepository, TaskResultRepository, TaskSnapshot,
+};
 use crate::{CallContext, CallTarget, Caller, LibraryState, OperationHandle};
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -25,9 +28,14 @@ pub struct AgentSessionTasks {
     pub text: String,
     pub tasks: Vec<NamespaceTaskSummary>,
     pub more: SessionStartMore,
+    /// The return and decline arrivals of the listed tasks, for a session start to record as named.
+    #[serde(skip)]
+    #[builder(default = Vec::new())]
+    pub sent_back_arrivals: Vec<Uuid>,
 }
 
-/// Reads the agent's held working and waiting tasks across allowed spaces under 2,000 characters.
+/// Reads the agent's held working and waiting tasks, and those returned or declined that no
+/// session start has named, across allowed spaces under 2,000 characters.
 pub async fn read_agent_session_start_tasks(
     state: &LibraryState,
     caller: &Caller,
@@ -74,11 +82,14 @@ async fn read_agent_session_start_tasks_unlocked(
 ) -> Result<AgentSessionTasks, TaskError> {
     check_active_person(handle, caller).await?;
     let agent_id = require_stored_id(caller.agent()?)?;
+    let sent_back = read_sent_back(handle, caller, agent_id).await?;
+    let sent_back_ids: Vec<_> = sent_back.keys().copied().collect();
     let query = NamespaceTaskQuery::builder()
         .tenant_id(caller.tenant_id.as_str())
         .person_id(caller.person_id())
         .agent_id(Some(agent_id))
         .holder(Some(agent_id))
+        .sent_back(sent_back_ids.as_slice())
         .build();
     let spaces =
         namespace_task_spaces(state, handle, caller, SESSION_START_OPERATION, &query).await?;
@@ -101,11 +112,16 @@ async fn read_agent_session_start_tasks_unlocked(
             text: String::new(),
             tasks: Vec::new(),
             more: SessionStartMore { tasks: 0 },
+            sent_back_arrivals: Vec::new(),
         });
     }
     let records = repository
         .list_namespace(&query, &spaces, None, SESSION_START_TASKS_CANDIDATE_LIMIT)
         .await?;
+    let listed: Vec<_> = records
+        .iter()
+        .map(|row| sent_back.get(&row.id).filter(|_| row.state == "done"))
+        .collect();
     let items = namespace_task_items(
         handle,
         (state, caller),
@@ -113,31 +129,95 @@ async fn read_agent_session_start_tasks_unlocked(
         (now, db_now, &state.settings().task_timers),
     )
     .await?;
-    Ok(pack_session_start_tasks(items, total))
+    Ok(pack_sent_back(items, &listed, total))
+}
+
+/// Labels the sent-back tasks, packs the list and keeps the arrivals of the tasks it lists.
+fn pack_sent_back(
+    mut items: Vec<NamespaceTaskSummary>,
+    listed: &[Option<&SentBack>],
+    total: u64,
+) -> AgentSessionTasks {
+    for (item, sent) in items.iter_mut().zip(listed) {
+        item.summary.review = sent.map(|sent| sent.review);
+    }
+    let mut part = pack_session_start_tasks(items, total);
+    part.sent_back_arrivals = listed
+        .iter()
+        .take(part.tasks.len())
+        .copied()
+        .flatten()
+        .flat_map(|sent| sent.arrivals.iter().copied())
+        .collect();
+    part
+}
+
+struct SentBack {
+    review: TaskReviewState,
+    arrivals: Vec<Uuid>,
+}
+
+/// The agent's unnamed returns and declines whose task still shows its own result that way.
+async fn read_sent_back(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    agent_id: Uuid,
+) -> Result<HashMap<Uuid, SentBack>, TaskError> {
+    let rows = AgentArrivalRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .unnamed_sent_back(require_stored_id(&caller.tenant_id)?, agent_id)
+        .await?;
+    let task_ids: Vec<_> = rows.iter().filter_map(|row| row.task_id).collect();
+    // Read after the arrivals, so a listed row's verdict is never newer than the state shown.
+    let results = TaskResultRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .latest_for_tasks(&task_ids)
+        .await?;
+    let mut sent_back = HashMap::new();
+    for row in rows {
+        let Some(result) = row.task_id.and_then(|id| results.get(&id)) else {
+            continue;
+        };
+        let review = TaskReviewState::try_from(result.review_state.as_str())?;
+        let returned_or_declined = matches!(
+            review,
+            TaskReviewState::ChangesRequested | TaskReviewState::Declined
+        );
+        if result.agent_id == agent_id && returned_or_declined {
+            sent_back
+                .entry(result.task_id)
+                .or_insert_with(|| SentBack {
+                    review,
+                    arrivals: Vec::new(),
+                })
+                .arrivals
+                .push(row.id);
+        }
+    }
+    Ok(sent_back)
 }
 
 const SESSION_START_TASKS_TEXT_LIMIT: usize = 2000;
-// Shortest task line exceeds 20 chars, so 200 candidates always fills < 2,000 characters.
+// Shortest task line exceeds 20 bytes, so 200 candidates always fills < 2,000.
 const SESSION_START_TASKS_CANDIDATE_LIMIT: u64 = 200;
 
 fn pack_session_start_tasks(items: Vec<NamespaceTaskSummary>, total: u64) -> AgentSessionTasks {
     let mut lines = Vec::new();
     let mut tasks = Vec::new();
     let mut more = total;
+    let mut shown_bytes = 0;
     for item in items {
         let Some(remaining) = more.checked_sub(1) else {
             break;
         };
         let line = task_line(&item);
-        let closing = more_tasks_line(remaining);
-        let candidate = lines
-            .iter()
-            .chain(once(&line))
-            .chain(closing.as_ref())
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join("\n");
-        if candidate.chars().count() >= SESSION_START_TASKS_TEXT_LIMIT {
+        // The plugin adds the ID to each line, then cuts the list at this limit in UTF-8 bytes.
+        let id = item.summary.task_id.expose();
+        shown_bytes += line.len() + " (task_id: )".len() + id.len() + "\n".len();
+        let closing = more_tasks_line(remaining).map_or(0, |closing| closing.len());
+        if shown_bytes + closing >= SESSION_START_TASKS_TEXT_LIMIT {
             break;
         }
         lines.push(line);
@@ -151,6 +231,7 @@ fn pack_session_start_tasks(items: Vec<NamespaceTaskSummary>, total: u64) -> Age
         text: lines.join("\n"),
         tasks,
         more: SessionStartMore { tasks: more },
+        sent_back_arrivals: Vec::new(),
     }
 }
 
@@ -176,6 +257,8 @@ fn task_status_words(summary: &TaskSummary) -> &'static str {
         }
         TaskState::Working => "Working",
         TaskState::Waiting => "Waiting on a person",
+        TaskState::Done if summary.review == Some(TaskReviewState::Declined) => "Declined",
+        TaskState::Done => "Returned",
         _ => "",
     }
 }

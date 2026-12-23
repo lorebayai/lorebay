@@ -198,7 +198,7 @@ function Shelf({
               }
             />
           </span>
-          <p className={styles.cardTitle} title={result.title}>
+          <p className={styles.cardTitle} title={result.title} dir="auto">
             {result.title}
           </p>
           <ResultMeta result={result} />
@@ -236,7 +236,9 @@ function PhoneResults({
             />
           </span>
           <div className={styles.rowText}>
-            <p className={styles.rowTitle}>{result.title}</p>
+            <p className={styles.rowTitle} dir="auto">
+              {result.title}
+            </p>
             <ResultMeta result={result} phone />
           </div>
           <ReviewAction
@@ -353,7 +355,7 @@ function ReviewResults({
   const count = results.length;
   return (
     <>
-      <p className={styles.lead}>
+      <p className={styles.lead} dir="auto">
         {number.format(count)} {count === 1 ? "result" : "results"} to review.{" "}
         <span>
           {number.format(myCount)} wait on you · {oldestWords}

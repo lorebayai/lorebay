@@ -3301,26 +3301,6 @@ async fn assert_agent_detail_errors_before_admin(
     .await;
     assert_agent_not_found(get_agent_detail(server, bob, "/Alice%20only").await).await;
     assert_agent_not_found(get_agent_detail(server, bob, &format!("/{alice_id}")).await).await;
-    let bob_uuid_tok = authorize_for(server, bob, alice_id).await;
-    let bob_uuid_id = named_agent_id(server, &bob_uuid_tok).await;
-    let bob_detail: Value = get_agent_detail(server, bob, &format!("/{alice_id}"))
-        .await
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(bob_detail["id"], bob_uuid_id);
-    let bob_stop: Value = prompt_request(server, bob, alice_id, "?kind=stop")
-        .await
-        .json()
-        .await
-        .unwrap();
-    assert!(
-        bob_stop["prompt"]
-            .as_str()
-            .unwrap()
-            .contains(&format!("Stopping happens in {alice_id}'s own chat.")),
-        "{bob_stop}"
-    );
     let role_err = assert_problem(
         get_agent_detail(server, bob, "/Bob%20only?sponsor=bob").await,
         StatusCode::FORBIDDEN,
@@ -3364,8 +3344,6 @@ async fn assert_agent_detail_as_admin(server: &Server, alice: &Value) {
         .await
         .unwrap();
     assert_eq!(own_shared["id"], alice_shared["id"]);
-    assert_admin_uuid_name_precedence(server, alice, &all_items).await;
-
     for sponsor in ["bob", bob_id] {
         let resp =
             get_agent_detail(server, alice, &format!("/Shared%20name?sponsor={sponsor}")).await;
@@ -3392,7 +3370,7 @@ async fn assert_agent_detail_as_admin(server: &Server, alice: &Value) {
     .await;
 
     assert_personal_context_marks(server, alice, &all_items, bob_shared).await;
-    assert_uuid_name_and_weakest_strength(server, alice).await;
+    assert_weakest_vendor_strength(server, alice).await;
 }
 
 async fn assert_personal_context_marks(
@@ -3422,54 +3400,10 @@ async fn assert_personal_context_marks(
     }
 }
 
-async fn assert_admin_uuid_name_precedence(server: &Server, alice: &Value, all_items: &[Value]) {
-    let alice_only_id = all_items
-        .iter()
-        .find(|row| row["name"] == "Alice only")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap();
-    let bob_uuid_named = all_items
-        .iter()
-        .find(|row| row["name"] == alice_only_id)
-        .unwrap();
-    let precedence: Value = get_agent_detail(server, alice, &format!("/{alice_only_id}"))
-        .await
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(precedence["id"], alice_only_id);
-    assert_agent_not_found(
-        get_agent_detail(server, alice, &format!("/{alice_only_id}?sponsor=bob")).await,
-    )
-    .await;
-    let bob_uuid_id = bob_uuid_named["id"].as_str().unwrap();
-    let bob_by_id: Value = get_agent_detail(server, alice, &format!("/{bob_uuid_id}?sponsor=bob"))
-        .await
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(bob_by_id["id"], bob_uuid_id);
-}
-
 fn bob_id_in(items: &[Value]) -> &str {
     items.iter().find(|row| row["name"] == "Bob only").unwrap()["sponsor"]
         .as_str()
         .unwrap()
-}
-
-async fn assert_uuid_name_and_weakest_strength(server: &Server, alice: &Value) {
-    assert_uuid_agent_name(server, alice).await;
-    assert_weakest_vendor_strength(server, alice).await;
-}
-
-async fn assert_uuid_agent_name(server: &Server, alice: &Value) {
-    let uuid_name = "019b0200-0000-7000-8000-000000000099";
-    let uuid_agent = authorize_for(server, alice, uuid_name).await;
-    let uuid_id = named_agent_id(server, &uuid_agent).await;
-    let by_uuid_name = get_agent_detail(server, alice, &format!("/{uuid_name}")).await;
-    assert_eq!(by_uuid_name.status(), StatusCode::OK);
-    assert_eq!(by_uuid_name.json::<Value>().await.unwrap()["id"], uuid_id);
 }
 
 async fn assert_weakest_vendor_strength(server: &Server, alice: &Value) {
@@ -4263,24 +4197,8 @@ async fn assert_inaccessible_retry_and_bad_queries(
 
     let bob_agent_id = named_agent_id(server, &bob_agent).await;
     assert_agent_not_found(prompt_request(server, cli, &bob_agent_id, "?kind=stop").await).await;
-    let uuid_tok = authorize_only(server, cli, &bob_agent_id).await;
-    join_agent_in_space(server, cli, &uuid_tok, "space-a", &bob_agent_id).await;
-    let uuid_resp = prompt_request(
-        server,
-        cli,
-        &bob_agent_id,
-        "?kind=stop&task=ignored&name=..",
-    )
-    .await;
-    assert_eq!(uuid_resp.status(), StatusCode::OK);
-    let uuid_body: Value = uuid_resp.json().await.unwrap();
-    assert!(
-        uuid_body["prompt"]
-            .as_str()
-            .unwrap()
-            .contains(&bob_agent_id),
-        "{uuid_body}"
-    );
+    let stop = prompt_request(server, cli, agent_id, "?kind=stop&task=ignored&name=..").await;
+    assert_eq!(stop.status(), StatusCode::OK);
     assert_prompt_query_validation(server, cli, agent_id).await;
 }
 

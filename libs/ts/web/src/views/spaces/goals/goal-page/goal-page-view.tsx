@@ -59,6 +59,7 @@ import {
 import { UpdatesTab, type UpdatesTabProps } from "./updates-tab";
 import { WorkTab, type WorkTabProps } from "./work-tab";
 import css from "./goal-page-view.module.css";
+import { LtrValue } from "@lorebay/ui/ltr-value";
 
 type HeldGoalDecision = { requestId: string; version: number };
 
@@ -355,7 +356,9 @@ function GoalPage(input: GoalPageViewProps) {
           waitingPosition.onMove(-1);
         }}
       />
-      <span aria-live="polite">{count}</span>
+      <span aria-live="polite">
+        <LtrValue>{count}</LtrValue>
+      </span>
       <IconButton
         icon={ChevronRight}
         label="Next request"

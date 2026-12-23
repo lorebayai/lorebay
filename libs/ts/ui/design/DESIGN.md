@@ -494,7 +494,11 @@ controls.
   whose language is unknown takes its direction from its first strong letter
   (`dir="auto"`), so its punctuation stays with it. Rows keep one alignment
   edge for scanning while the text inside each row takes its own direction.
-  Free-text inputs use `dir="auto"`.
+  Free-text inputs use `dir="auto"`. Long prose that someone wrote (rendered
+  Markdown, agent quotes, comments, results, plain-text files) is the
+  exception: each paragraph also starts at its own edge, a list takes one side
+  for its markers, and code stays left to right. A line that cuts or clamps text sets
+  `unicode-bidi: plaintext`, so it keeps the beginning.
 - **Values.** Fixed-format values stay whole and left-to-right inside any
   text: IDs such as `T-41` and `#4821`, links, handles, emails, file names,
   versions and code. Amounts, percentages, dates, durations and ratios are

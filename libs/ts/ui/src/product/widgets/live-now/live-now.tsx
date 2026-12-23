@@ -241,7 +241,9 @@ function Update({ item, now }: { item: LiveNowItem; now: number | null }) {
       since={ageLabel(item.reportedAt, now)}
     />
   ) : (
-    <span className={styles.quote}>“{item.headline}”</span>
+    <span className={styles.quote} dir="auto">
+      “<bdi>{item.headline}</bdi>”
+    </span>
   );
 }
 
@@ -258,7 +260,7 @@ function FoldedTasks({
     <ul className={styles.tasks} role="list" aria-label="Live tasks">
       {tasks.map(({ key, title, reportedAt, waitingOn, headline }) => (
         <li key={key}>
-          <Tag>{key}</Tag> {title}
+          <Tag>{key}</Tag> <bdi>{title}</bdi>
           <Dot />
           {waitingOn ? (
             <StatusLabel
@@ -268,7 +270,9 @@ function FoldedTasks({
               viewer={waitingOn.id === viewer.id ? viewer.name : undefined}
             />
           ) : (
-            <>“{headline}”</>
+            <>
+              “<bdi>{headline}</bdi>”
+            </>
           )}
           <Dot />
           <Age timestamp={reportedAt} now={now} />
@@ -303,7 +307,7 @@ function CompactRun({
       />
       <div className={styles.compactText}>
         <p className={styles.compactTitle}>
-          <strong>{item.title}</strong>
+          <strong dir="auto">{item.title}</strong>
           <VisuallyHidden>, {agent.name}</VisuallyHidden>
           {request && (
             <>
@@ -345,7 +349,9 @@ function DetailedRun({
   return (
     <li className={styles.run}>
       <div className={styles.byline}>
-        <strong className={styles.title}>{item.title}</strong>
+        <strong className={styles.title} dir="auto">
+          {item.title}
+        </strong>
         <Tag>{item.key}</Tag>
         <AgentMark
           name={agent.name}
@@ -367,7 +373,9 @@ function DetailedRun({
       {request && (
         <div className={styles.request}>
           <RequestStatus viewer={viewer} />
-          <span>“{request.question}”</span>
+          <span>
+            “<bdi>{request.question}</bdi>”
+          </span>
           {request.canOpen !== false && onOpen && (
             <Button
               size="sm"
@@ -492,7 +500,7 @@ export function LiveNow({
       : state;
   const body = (
     <>
-      <p className={styles.lead}>
+      <p className={styles.lead} dir="auto">
         {rows.length} running.{" "}
         <span>
           {askCount

@@ -196,7 +196,12 @@ function timelineTakeaway(
   );
   if (overdue) {
     return {
-      takeaway: `${overdue.record.title} is ${relativeDue(t, overdue.due, today)}.`,
+      takeaway: (
+        <>
+          <bdi>{overdue.record.title}</bdi> is{" "}
+          {relativeDue(t, overdue.due, today)}.
+        </>
+      ),
     };
   }
 
@@ -219,9 +224,12 @@ function timelineTakeaway(
   const first = ordered[0];
   return {
     takeaway: `${countLabel(rows.length)} in 4 weeks.`,
-    continuation: first
-      ? `${first.record.title} is first, ${relativeDue(t, first.due, today)}.`
-      : undefined,
+    continuation: first ? (
+      <>
+        <bdi>{first.record.title}</bdi> is first,{" "}
+        {relativeDue(t, first.due, today)}.
+      </>
+    ) : undefined,
   };
 }
 
@@ -271,7 +279,7 @@ export function Deadlines({
     if (size === "S") {
       body = (
         <>
-          <p className={styles.lead}>
+          <p className={styles.lead} dir="auto">
             {countLabel(rows.length)} <span>in 4 weeks.</span>
           </p>
           <TimelineChart

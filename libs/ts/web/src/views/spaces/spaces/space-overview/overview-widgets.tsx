@@ -773,7 +773,13 @@ function WaitingOnPeople({
         <p className={css.actor}>
           {phone && <span>{waitCount} waiting · </span>}
           <span>
-            {blockingCount} blocking{oldestWait && ` · oldest ${oldestWait}`}
+            <bdi>{blockingCount} blocking</bdi>
+            {oldestWait && (
+              <>
+                {" "}
+                · <bdi>oldest {oldestWait}</bdi>
+              </>
+            )}
           </span>
           {!phone && size !== "S" && (
             <>
@@ -801,7 +807,9 @@ function WaitingOnPeople({
               <Identity actor={actors[question.asker]} name={question.asker} />{" "}
               asks
             </span>
-            <span>{question.age}</span>
+            <span>
+              <bdi>{question.age}</bdi>
+            </span>
           </p>
           <CardTitle level={3} variant="question">
             {question.question}
@@ -859,7 +867,8 @@ function WaitingOnPeople({
             actor={actors[reviewRequest.asker]}
             name={reviewRequest.asker}
           />{" "}
-          Review · {reviewRequest.target.title} · {reviewRequest.age}
+          Review · <bdi>{reviewRequest.target.title}</bdi> ·{" "}
+          <bdi>{reviewRequest.age}</bdi>
         </Button>
       )}
       {!phone &&
@@ -869,7 +878,9 @@ function WaitingOnPeople({
             <span className={css.actor}>
               <Identity actor={actors[agent]} name={agent} /> {q} · for {who}
             </span>
-            <span>{age}</span>
+            <span>
+              <bdi>{age}</bdi>
+            </span>
           </div>
         ))}
       {size === "L" && isReleased("figures", navigation.released) && (

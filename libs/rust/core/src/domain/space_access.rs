@@ -261,7 +261,7 @@ async fn wrong_namespace_error(
     caller: &Caller,
     slug: &str,
 ) -> Result<TenantError, TenantError> {
-    if !caller.is_agent() || TenantSlug::try_from(slug.to_owned()).is_err() {
+    if !caller.is_agent() || TenantSlug::stored(slug.to_owned()).is_err() {
         return Ok(TenantError::NotFound);
     }
     let Some(own) = tenants_by_id(transaction, from_ref(&caller.tenant_id))
@@ -317,7 +317,7 @@ pub(crate) async fn tenant_space(
         .connection(transaction)
         .build();
     let tenant = stored_id(&caller.tenant_id);
-    // A slug may have a UUID's shape, so an ID naming no space in the tenant is tried as a slug.
+    // Stored slugs aren't rechecked and may look like an ID, so an unknown ID is tried as a slug.
     if let Some(found) = spaces
         .live_by_id(space)
         .await?

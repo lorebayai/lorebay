@@ -466,7 +466,9 @@ function LinkCard({
               <div>
                 <dt>{record.author.name}’s summary</dt>
                 <dd>
-                  <blockquote>“{record.summary}”</blockquote>
+                  <blockquote>
+                    “<bdi>{record.summary}</bdi>”
+                  </blockquote>
                 </dd>
               </div>
             )}

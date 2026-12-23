@@ -62,14 +62,18 @@ export function NotificationItem({
                 render={cloneElement(
                   link as ReactElement<Record<string, unknown>>,
                   undefined,
-                  title,
+                  <bdi>{title}</bdi>,
                 )}
               />
             ) : (
-              title
+              <bdi>{title}</bdi>
             )}
           </div>
-          {body != null && <div className={styles.body}>{body}</div>}
+          {body != null && (
+            <div className={styles.body} dir="auto">
+              {body}
+            </div>
+          )}
           <time className={styles.time} dateTime={dateTime}>
             {time}
           </time>

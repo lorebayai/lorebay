@@ -494,7 +494,7 @@ export function WaitingOnYou({
     <div className={styles.body} data-size={size}>
       <div className={styles.main}>
         <div className={styles.summary}>
-          <p className={styles.lead}>
+          <p className={styles.lead} dir="auto">
             {total > 99 ? "99+" : formatter.format(total)}{" "}
             {total === 1 ? "waits" : "wait"} on you.
           </p>

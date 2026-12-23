@@ -2,6 +2,7 @@
 
 import {
   Children,
+  isValidElement,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -114,11 +115,19 @@ export function InlineOverflow({
 
   const usesControl = !!control && scrolling.tabIndex === 0;
   // Elements may be several pieces in a row, which their own direction would reorder.
-  const dir = Children.toArray(children).every(
-    (child) => typeof child !== "object",
-  )
-    ? "auto"
-    : undefined;
+  const pieces = Children.toArray(children);
+  const [only] = pieces;
+  const dir =
+    pieces.every((child) => typeof child !== "object") ||
+    // One plain element of text is one piece; the scroll start must follow it too.
+    (pieces.length === 1 &&
+      isValidElement<{ children?: unknown; dir?: string }>(only) &&
+      typeof only.type === "string" &&
+      only.type !== "bdi" &&
+      only.props.dir === undefined &&
+      typeof only.props.children === "string")
+      ? "auto"
+      : undefined;
   return (
     <>
       <Element

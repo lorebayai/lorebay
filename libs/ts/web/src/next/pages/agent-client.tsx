@@ -59,14 +59,14 @@ type PromptModalState =
       kind: "stop" | "follow_up";
       title: string;
       prompt?: string;
-      error?: string;
+      error?: ReactNode;
     }
   | {
       kind: "retry" | "rename";
       title: string;
       value: string;
       prompt?: string;
-      error?: string;
+      error?: ReactNode;
       loading?: boolean;
     };
 
@@ -193,7 +193,7 @@ export default function AgentClient({
       kind: AgentPromptKind,
       params?: { task?: string; name?: string },
     ): Promise<
-      { ok: true; prompt: string } | { ok: false; message: string }
+      { ok: true; prompt: string } | { ok: false; message: ReactNode }
     > => {
       const promptPath =
         basedRouteHref(webBase, "home") !== undefined
@@ -244,9 +244,14 @@ export default function AgentClient({
           return {
             ok: false,
             message:
-              kind === "retry"
-                ? `${detail.name} has no failed task with that key or ID.`
-                : "That agent couldn’t be found.",
+              kind === "retry" ? (
+                <>
+                  <bdi>{detail.name}</bdi> has no failed task with that key or
+                  ID.
+                </>
+              ) : (
+                "That agent couldn’t be found."
+              ),
           };
         }
         if (response.status === 401) {

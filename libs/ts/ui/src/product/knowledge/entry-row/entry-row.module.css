@@ -67,6 +67,9 @@
   line-height: 1.35;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .summary {
@@ -77,6 +80,9 @@
   font: var(--type-body-sm);
   white-space: nowrap;
   text-overflow: ellipsis;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .when {
@@ -98,6 +104,9 @@
 }
 .row[data-variant="compact"] .name {
   -webkit-line-clamp: 1;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 @container (max-width: 600px) {
@@ -124,6 +133,9 @@
 @container (max-width: 420px) {
   .row[data-variant="compact"] .name {
     -webkit-line-clamp: 2;
+    unicode-bidi: plaintext;
+    text-align: -webkit-match-parent;
+    text-align: match-parent;
   }
 }
 @media (prefers-reduced-motion: reduce) {

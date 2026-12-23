@@ -43,7 +43,7 @@ function UpdateRow({
       <time dateTime={date}>{dateLabel(locale, date)}</time>
       <div>
         <h2>{title}</h2>
-        <p>{text}</p>
+        <p dir="auto">{text}</p>
         <p className={css.updateHealth} data-tone={health.tone}>
           <Icon icon={healthMarks[health.tone]} />
           <span>

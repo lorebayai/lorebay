@@ -183,7 +183,7 @@ export function FilePanel({
     >
       <div className={css.fileLead}>
         <TaskFileCover file={file} />
-        {file.summary && <p>{file.summary}</p>}
+        {file.summary && <p dir="auto">{file.summary}</p>}
       </div>
       <FileWarning file={file} />
       {file.versions.length > 0 && (

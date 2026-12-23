@@ -119,7 +119,9 @@ function AchievedGoal({ goal }: { goal: DoneLatelyGoal }) {
   return (
     <div className={styles.goal}>
       <div className={styles.goalText}>
-        <p className={styles.goalTitle}>{goal.title}</p>
+        <p className={styles.goalTitle} dir="auto">
+          {goal.title}
+        </p>
         <p className={styles.byline}>
           {goal.space.name} · achieved{" "}
           <time dateTime={goal.achievedOn}>
@@ -161,7 +163,9 @@ function AcceptedResult({ result }: { result: DoneLatelyResult }) {
         }
       />
       <div className={styles.resultText}>
-        <p className={styles.resultTitle}>{title}</p>
+        <p className={styles.resultTitle} dir="auto">
+          {title}
+        </p>
         <p className={styles.byline}>
           {agent && <AgentMark className={styles.agent} {...agent} />}
           {agent && (
