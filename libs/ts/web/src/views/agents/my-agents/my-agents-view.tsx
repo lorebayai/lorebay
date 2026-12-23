@@ -44,6 +44,7 @@ import {
   ToastTitle,
 } from "@lorebay/ui/toast";
 import { Tray, TrayHeader } from "@lorebay/ui/tray";
+import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
 import { Bot, Check, Ellipsis, Search } from "lucide-react";
 import {
   useContext,
@@ -1211,10 +1212,12 @@ export function MyAgentsView({
           )}
         </div>
       </header>
-      {offline && (
+      {offline ? (
         <div className={styles.notice}>
           <OfflineNotice onRetry={onRefresh} />
         </div>
+      ) : (
+        <FrameOfflineNotice />
       )}
       <div className={styles.main}>
         {more && hasMore && (

@@ -48,6 +48,7 @@ import {
   routeIsVisible,
 } from "./route-navigation";
 import { FrameContext } from "./frame-context";
+import { FrameOfflineNotice } from "./frame-offline-notice";
 import styles from "./settings-frame.module.css";
 
 export type SettingsFrameData = Omit<
@@ -444,17 +445,20 @@ export function SettingsFrame({
                   }
                 >
                   {inlineIndex ? (
-                    <SettingsOrganizationIndex
-                      label={namespaceSettingsLabel}
-                      current={screen}
-                      sections={indexSections}
-                      requests={
-                        personal.inbox
-                          ? { href: personal.inbox, count: counts.waiting }
-                          : undefined
-                      }
-                      onFollow={follow}
-                    />
+                    <>
+                      <FrameOfflineNotice />
+                      <SettingsOrganizationIndex
+                        label={namespaceSettingsLabel}
+                        current={screen}
+                        sections={indexSections}
+                        requests={
+                          personal.inbox
+                            ? { href: personal.inbox, count: counts.waiting }
+                            : undefined
+                        }
+                        onFollow={follow}
+                      />
+                    </>
                   ) : (
                     page
                   )}
@@ -501,6 +505,7 @@ export function SettingsFrame({
                       ? { notifications: phoneNotificationsSummary }
                       : undefined
                   }
+                  helpEmail={frame.helpEmail}
                   onNavigate={follow}
                   onHelp={() => {
                     skipMeFocus.current = true;

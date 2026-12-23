@@ -6,6 +6,7 @@ import {
   type DirectorySpace,
 } from "@lorebay/ui/space-card";
 
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import css from "./join-space-view.module.css";
 
 export type JoinSpaceViewProps = {
@@ -25,6 +26,7 @@ export function JoinSpaceView({
     <div className={css.join}>
       <SpaceTile space={space} large />
       <h1 dir="auto">{space.name}</h1>
+      <FrameOfflineNotice />
       {space.about && (
         <p className={css.about} dir="auto">
           {space.about}

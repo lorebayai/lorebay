@@ -174,6 +174,8 @@ export type UserMenuMeProps = UserMenuMePropsBase &
             href: string;
             external?: boolean;
           }[];
+          /** Drawn under Help, such as the address for help. */
+          helpLine?: ReactNode;
           onNavigate: (event: MouseEvent, href: string) => void;
         };
       }
@@ -772,6 +774,9 @@ export function UserMenuMe({
               >
                 {labels.help}
               </SidebarItem>
+            )}
+            {settingsIndex.helpLine && (
+              <li className={styles.helpLine}>{settingsIndex.helpLine}</li>
             )}
             {actions?.signOut && (
               <SidebarItem

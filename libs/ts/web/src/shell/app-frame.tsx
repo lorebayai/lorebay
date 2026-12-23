@@ -215,6 +215,8 @@ export interface AppFrameProps {
   initialPanel?: "spaces" | "search" | "shortcuts" | "namespace";
   initialSearch?: string;
   singleKeyShortcuts: boolean;
+  /** The server's address for help; without one there is no "Email us". */
+  helpEmail?: string;
   /** The last change to the switch wasn't saved; the shortcuts list says so. */
   singleKeyShortcutsRefused?: boolean;
   onSingleKeyShortcutsChange?: (enabled: boolean) => void;
@@ -433,6 +435,7 @@ export function AppFrame({
   initialSearch,
   pageKey,
   singleKeyShortcuts,
+  helpEmail,
   singleKeyShortcutsRefused,
   onSingleKeyShortcutsChange,
   spacePageLayout,
@@ -1539,6 +1542,7 @@ export function AppFrame({
                       ? { notifications: phoneNotificationsSummary }
                       : undefined
                   }
+                  helpEmail={helpEmail}
                   onNavigate={followMeLink}
                   onHelp={() => {
                     closeMe(true);
@@ -1572,6 +1576,7 @@ export function AppFrame({
         open={helpOpen}
         shortcuts={availableShortcuts}
         singleKeys={singleKeyShortcuts}
+        helpEmail={helpEmail}
         refused={singleKeyShortcutsRefused}
         onOpenChange={closeHelp}
         onSingleKeys={

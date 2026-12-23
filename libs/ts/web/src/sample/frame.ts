@@ -169,6 +169,8 @@ export const noSpacesFrame: FrameSample = {
   breadcrumb: { ancestors: [namespaceCrumb], current: "All spaces" },
 };
 
+export const sampleHelpEmail = "help@lorebay.example.com";
+
 export const phoneFrame: FrameSample = {
   ...sharedFrame,
   spaceId: "ops",
