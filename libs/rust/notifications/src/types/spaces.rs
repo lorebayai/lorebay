@@ -63,15 +63,7 @@ impl TypeHandler for SpaceNotice {
             (ACTOR_PERSON_ID.into(), json!(moments::actor_person(event))),
         ]);
         if *self == Self::Removed {
-            let canceled: Vec<_> = event
-                .metadata
-                .get(moments::CANCELED_TASKS)
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .filter(|key| !key.trim().is_empty())
-                .collect();
+            let canceled = value_keys(event.metadata.get(moments::CANCELED_TASKS));
             fields.insert(moments::CANCELED_TASKS.into(), json!(canceled));
         }
         Some(Fields(fields))
@@ -123,9 +115,15 @@ impl TypeHandler for SpaceNotice {
 }
 
 pub(super) fn canceled_keys(fields: &Fields) -> Vec<&str> {
-    fields
-        .0
-        .get(moments::CANCELED_TASKS)
+    key_list(fields, moments::CANCELED_TASKS)
+}
+
+pub(super) fn key_list<'a>(fields: &'a Fields, key: &str) -> Vec<&'a str> {
+    value_keys(fields.0.get(key))
+}
+
+pub(super) fn value_keys(value: Option<&Value>) -> Vec<&str> {
+    value
         .and_then(Value::as_array)
         .into_iter()
         .flatten()

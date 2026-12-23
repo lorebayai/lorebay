@@ -595,7 +595,11 @@ fn assert_core_types_registered(registry: &TypeRegistry) {
         "knowledge.out_of_date",
         "comments.mentioned",
         "agents.new_sign_in",
+        "agents.sign_in_unused",
         "agents.disconnected",
+        "agents.declined",
+        "agents.removed_from_space",
+        "agents.ok_given",
         "tokens.stopped",
     ] {
         assert!(

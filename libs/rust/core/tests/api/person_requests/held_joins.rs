@@ -350,8 +350,7 @@ async fn declined_held_join_disconnects_the_agent_in_the_tenant() {
 async fn decline_disconnects(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
     let host = web_host(fixture, "bob").await?;
-    let host_id = Uuid::parse_str(&host.person_id)?;
-    let (state, _, _) = held_state(fixture, host_id, false, None);
+    let (state, _, _) = held_state(fixture, Uuid::parse_str(&host.person_id)?, false, None);
     let agent_id = Uuid::now_v7().to_string();
     let (agent_caller, pending) = join_held_agent(
         &state,
@@ -361,7 +360,6 @@ async fn decline_disconnects(fixture: &Fixture) -> anyhow::Result<()> {
     )
     .await?;
     let r_id = pending.request.unwrap();
-
     let declined = state
         .run_write(async |write| {
             decline_request_in_namespace(write, &host, &r_id, RequestDecline::default()).await
@@ -371,10 +369,13 @@ async fn decline_disconnects(fixture: &Fixture) -> anyhow::Result<()> {
         declined.request.details.status,
         PersonRequestStatus::Resolved
     );
-
-    let space_refused = read_space(&state, &agent_caller, SPACE).await.unwrap_err();
-    assert_eq!(space_refused.code(), "agent.declined");
-
+    assert_eq!(
+        read_space(&state, &agent_caller, SPACE)
+            .await
+            .unwrap_err()
+            .code(),
+        "agent.declined"
+    );
     let start_refused =
         read_agent_session_start_spaces(&state, &agent_caller, PageOptions::new(None, None)?)
             .await
@@ -385,18 +386,7 @@ async fn decline_disconnects(fixture: &Fixture) -> anyhow::Result<()> {
         "{start_refused}"
     );
 
-    let (_, space_id) = ((), Uuid::parse_str(&pending.space_id)?);
-    let is_declined = |event: &Event| {
-        event.kind == "agent.declined"
-            && event.refs.record.as_ref().map(|rec| rec.id.to_string()) == Some(agent_id.clone())
-    };
-    let declined_events = wait_for_events(&fixture.database, 1, is_declined)
-        .await?
-        .into_iter()
-        .filter(is_declined)
-        .collect::<Vec<_>>();
-    assert_eq!(declined_events.len(), 1);
-    assert_eq!(declined_events[0].refs.space_id, Some(space_id));
+    assert_declined_event(fixture, &agent_id, &pending.space_id).await?;
 
     state
         .run_write(async |write| {
@@ -408,6 +398,33 @@ async fn decline_disconnects(fixture: &Fixture) -> anyhow::Result<()> {
             Ok::<_, anyhow::Error>(())
         })
         .await?;
+    Ok(())
+}
+
+async fn assert_declined_event(
+    fixture: &Fixture,
+    agent_id: &str,
+    space_id: &str,
+) -> anyhow::Result<()> {
+    let is_declined = |event: &Event| {
+        event.kind == "agent.declined"
+            && event.refs.record.as_ref().map(|rec| rec.id.to_string()) == Some(agent_id.into())
+    };
+    let declined: Vec<_> = wait_for_events(&fixture.database, 1, is_declined)
+        .await?
+        .into_iter()
+        .filter(is_declined)
+        .collect();
+    assert_eq!(declined.len(), 1);
+    assert_eq!(declined[0].refs.space_id, Some(Uuid::parse_str(space_id)?));
+    assert_eq!(
+        declined[0].recipients,
+        [Uuid::parse_str(&fixture.person.person_id)?]
+    );
+    assert_eq!(
+        declined[0].metadata.get("server_ok"),
+        Some(&serde_json::json!(true))
+    );
     Ok(())
 }
 

@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 use url::Url;
 
-use crate::delivery::{delivery_when, email_consumer};
+use crate::delivery::email_consumer;
 use crate::helpers::{
     CapturingNotifier, InboxHarness, TestClock, TestDatabase, run_worker, until, with_database,
     worker_settings,
@@ -41,6 +41,13 @@ use crate::pipeline::{Directory, commit_part};
 )]
 pub(super) async fn check(db: &TestDatabase) -> Result<()> {
     let (mut harness, first, tokens, client) = produced_sign_in(db).await?;
+    let (status, _) = harness
+        .patch_settings(
+            "password:alice",
+            json!({"waiting_on_you": "off", "digest": {"frequency": "off"}}),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK);
     let mut events = produce_lifecycle(&mut harness, (&first, tokens, client)).await?;
     let (space_removed, removed) = produced_removal(&harness, &first).await?;
     let mut audited = events.clone();
@@ -71,11 +78,9 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
             account_id: harness.account,
             person_ids: vec![harness.person],
         },
-        &[event.id],
+        &events.iter().map(|item| item.id).collect::<Vec<_>>(),
     )
-    .await?
-    .remove(&event.id)
-    .context("Auth occurrence names")?;
+    .await?;
     let clock = Arc::new(TestClock::new(event.occurred_at + TimeDelta::seconds(21)));
     let mut directory = Directory {
         accounts: HashMap::from([(harness.person, harness.account)]),
@@ -102,12 +107,16 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
         .write()
         .unwrap_or_else(PoisonError::into_inner)
         .insert(agent, "Renamed after the notice".into());
-    let mut current = names;
-    current.insert(agent, "Renamed after the notice".into());
-    directory.current.insert(
-        (harness.account, event.id),
-        CurrentNotification::Ready(NotificationFacts::builder().names(current).build()),
-    );
+    for notice in &events {
+        let mut current = names.get(&notice.id).cloned().unwrap_or_default();
+        if notice.id == event.id {
+            current.insert(agent, "Renamed after the notice".into());
+        }
+        directory.current.insert(
+            (harness.account, notice.id),
+            CurrentNotification::Ready(NotificationFacts::builder().names(current).build()),
+        );
+    }
     let consumer = Arc::new(email_consumer(
         core_types(),
         directory.clone(),
@@ -132,7 +141,7 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
         &inbox_query(harness.account, harness.tenant, 10),
     )
     .await?;
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.len(), 5);
     assert_eq!(
         rows.iter()
             .find(|row| row.event_id == removed.id)
@@ -149,7 +158,7 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
         list_deliveries(db.database.connection(), harness.account)
             .await?
             .len(),
-        1
+        4
     );
     let words = super::render(&directory, created, Some((harness.account, harness.person))).await?;
     assert_eq!(words.subject, "New sign-in for Harbor");
@@ -160,17 +169,27 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
         worker_settings(directory, clock, notifier.clone(), None)?,
     )
     .await?;
-    let sent = delivery_when(db, harness.account, |row| {
-        row.state == DeliveryState::Sent && row.type_key == "agents.new_sign_in"
+    let sent = until(async || {
+        let rows = list_deliveries(db.database.connection(), harness.account).await?;
+        Ok(
+            (rows.len() == 4 && rows.iter().all(|row| row.state == DeliveryState::Sent))
+                .then_some(rows),
+        )
     })
     .await;
     jobs.stop().await;
     sent?;
     let mail = notifier.emails();
-    assert_eq!(mail.len(), 1);
+    assert_eq!(mail.len(), 4);
     assert_eq!(
         mail.iter()
             .filter(|mail| mail.text.contains("Harbor"))
+            .count(),
+        1
+    );
+    assert_eq!(
+        mail.iter()
+            .filter(|mail| mail.text.contains("Your sign-in from Workbench"))
             .count(),
         1
     );
@@ -1359,6 +1378,12 @@ async fn agent_inbox(db: &TestDatabase, harness: &InboxHarness, events: &[Event]
         rows.iter()
             .filter(|row| row.type_key == "agents.disconnected")
             .count(),
+        2
+    );
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row.type_key == "agents.removed_from_space")
+            .count(),
         1
     );
     assert_eq!(
@@ -1369,14 +1394,14 @@ async fn agent_inbox(db: &TestDatabase, harness: &InboxHarness, events: &[Event]
     );
     assert!(!rows.iter().any(|row| matches!(
         row.type_key.as_str(),
-        "spaces.removed" | "spaces.role_changed"
+        "spaces.removed" | "spaces.role_changed" | "agents.declined" | "agents.ok_given"
     )));
     assert_eq!(
         list_deliveries(db.database.connection(), harness.account)
             .await?
             .len(),
-        3,
-        "only new sign-ins create email intents"
+        4,
+        "new sign-ins and an own disconnect receipt create email intents"
     );
     Ok(())
 }
