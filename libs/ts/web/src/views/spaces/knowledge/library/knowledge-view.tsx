@@ -818,7 +818,8 @@ function KnowledgeLibrary(
           You’re offline. You can read the entries already loaded.
         </OfflineNotice>
       ) : (
-        <FrameOfflineNotice />
+        // A phone's editor covers the page and draws the notice itself.
+        !(phoneRequested && props.entryEditor) && <FrameOfflineNotice />
       )}
       {!phone && pendingReview && (
         <KnowledgeWaiting
