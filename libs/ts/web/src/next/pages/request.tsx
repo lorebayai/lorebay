@@ -96,10 +96,12 @@ export default async function RequestPage({
   // The request page draws neither an agent's join nor a goal's decision.
   if (!target && !isSupportedFocusedRequest(req)) {
     if (!isAgentJoinRequest(req) && req.target?.kind !== "goal") notFound();
-    target = webAddress(host.bases, routePath("inbox"));
-    target.searchParams.set("namespace", scope.namespace);
+    const inbox = webAddress(host.bases, routePath("inbox"));
+    // TODO(#1525): pass the namespace's ID once `?namespace=` takes one.
+    inbox.searchParams.set("namespace", scope.namespace);
     // A request key is unique only within its space.
-    target.searchParams.set("request", req.id);
+    inbox.searchParams.set("request", req.id);
+    redirectWithPageQuery(host.bases.web, inbox.href, address);
   }
 
   if (target) {

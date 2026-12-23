@@ -258,6 +258,12 @@ export const requestAddress = z.object({
 });
 export type InboxRequestAddress = z.output<typeof requestAddress>;
 
+/** The request `?request=` names by ID, which the loaded rows may not hold. */
+export async function readLinkedRequest(namespace: string, address?: string) {
+  const request = z.uuidv7().safeParse(address).data;
+  if (request) return call(getInboxNamespaceRequest, { namespace, request });
+}
+
 export async function readFocusedRequest(
   namespace: string,
   subject: InboxRequestAddress,

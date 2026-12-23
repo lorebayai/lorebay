@@ -549,8 +549,8 @@ export function projectFocusedRequest(
     knowledge,
     writeTarget: {
       namespace: ctx.namespace,
-      space: req.space?.slug,
-      request: key ?? req.id,
+      space: req.space?.id,
+      request: req.id,
     },
   };
 }

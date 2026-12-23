@@ -341,10 +341,16 @@ async function shortNotice(
       );
     } else {
       target = webAddress(host.bases, routePath("inbox"));
+      // TODO(#1525): pass the namespace's ID once `?namespace=` takes one.
       target.searchParams.set("namespace", link.namespace.slug);
       target.searchParams.set("request", link.id);
     }
-    redirectWithPageQuery(host.bases.web, target.href, query);
+    redirectWithPageQuery(
+      host.bases.web,
+      target.href,
+      query,
+      scope ? ["namespace", "request"] : undefined,
+    );
   }
   if (!scope) notFound();
   if (link.kind === "space") {
