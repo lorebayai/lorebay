@@ -17,6 +17,7 @@ import {
   challengeNotice,
   ChallengeStatus,
   holdForChallenge,
+  isChecking,
   type AccountFormAction,
   type AccountFormControls,
   type AccountNotice,
@@ -56,7 +57,7 @@ export function EmailSentView({
   after,
 }: EmailSentViewProps) {
   const resendId = useId();
-  const checking = challenge?.state === "checking";
+  const checking = isChecking(challenge);
 
   return (
     <AccountFocused

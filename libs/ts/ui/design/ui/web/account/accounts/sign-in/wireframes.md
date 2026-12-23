@@ -6,8 +6,9 @@ The Sign in screen's states and their Storybook stories. [Accounts screens](../o
 
 The sign-in page at `lorebay.example.com/sign-in`, which a signed-out
 link to a page behind sign-in opens first. Signing in or switching to
-[Sign up](../sign-up/wireframes.md#sign-up-1) keeps the destination. Forgot your password? opens recovery.
-An unconfirmed address sees Confirm your email first with Send it again.
+[Sign up](../sign-up/wireframes.md#sign-up-1) keeps the destination. Forgot your password? opens recovery
+where the account store offers it. An unconfirmed address sees Confirm your
+email first with Send it again.
 
 Stories in Storybook
 
@@ -56,7 +57,8 @@ page shows “We couldn’t finish the security check.
 Your details are kept.” with Try again below the lead. Try again repeats
 the check and keeps the typed values. The submit action reads
 “Checking…” during the retry. After it passes, the status reads
-“Security check ready. Your details are kept.”
+“Security check ready. Your details are kept.” A press made while the check
+runs by itself waits for it, and goes ahead once it passes.
 
 - Security check failed
 - Checking

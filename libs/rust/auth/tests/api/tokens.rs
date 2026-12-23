@@ -32,8 +32,7 @@ use lorebay_core::{
     Person, PersonRequestContent, PersonRequestSource, PersonalContextAccess, Refusal, RefusalKind,
     SpaceJoinPrompt, SpaceRole, TaskFilters, TaskGroupQuery, Tenant, TenantDetails, TenantKind,
     TenantSlug, WriteOperation, add_space_member, create_space_as_owner, create_task,
-    get_space_join_prompt, list_task_groups, person_by_id, submit_person_request,
-    tenant_slug_availability, tenants_by_id, tenants_by_slug,
+    get_space_join_prompt, list_task_groups, person_by_id, submit_person_request, tenants_by_id,
 };
 use lorebay_database::{Backend, WRITE_BOUND};
 use lorebay_http::{
@@ -542,8 +541,8 @@ async fn token_outlives_username_rename() -> Result<()> {
             initial_bindings(&parts_a, alice_account, org_a, (&cli, &agent)).await?;
 
         rename_and_wait(db, &harness, alice_account, (org_a, &person_id), "alicia").await?;
-        assert!(harness.personal_tenant("alice").await.is_err());
-        let holder = claim_renamed_username(db, &harness, &auth_a).await?;
+        let bob_token = cli_sign_in(&auth_a, "bob").await?;
+        let holder = token_caller(&auth_a, token(&bob_token)?, "org-a").await?;
         verify_rename_identity(
             &auth_a,
             &parts_a,
@@ -938,55 +937,6 @@ async fn removed_history(harness: &AuthHarness) -> Result<(Uuid, Person)> {
     Ok((past_org, removed))
 }
 
-async fn claim_renamed_username(
-    db: &TestDatabase,
-    harness: &AuthHarness,
-    auth_a: &AuthState,
-) -> Result<Caller> {
-    let bob = account_id_of(harness, "bob").await?;
-    let original_personal = harness.personal_tenant("bob").await?;
-    change_profile(
-        &harness.state,
-        bob,
-        ProfileChange::builder()
-            .username(TenantSlug::try_from("alice".to_owned())?)
-            .build(),
-    )
-    .await?;
-    let bob_personal = harness.personal_tenant("alice").await?;
-    assert_eq!(bob_personal.id, original_personal.id);
-    let transaction = harness.state.database.connection().begin().await?;
-    assert!(
-        !tenant_slug_availability(
-            &transaction,
-            &TenantSlug::try_from("alice".to_owned())?,
-            TenantKind::Personal,
-        )
-        .await?
-        .available
-    );
-    transaction.commit().await?;
-    assert_ne!(bob_personal.id, harness.personal_tenant("alicia").await?.id);
-    let runner = harness.start_job(db).await?;
-    until(Duration::from_secs(10), async || {
-        let tx = harness.state.database.connection().begin().await?;
-        let free = tenant_slug_availability(
-            &tx,
-            &TenantSlug::try_from("bob".to_owned())?,
-            TenantKind::Personal,
-        )
-        .await?
-        .available;
-        tx.commit().await?;
-        Ok(free.then_some(()))
-    })
-    .await?;
-    runner.stop().await;
-    let bob_token = cli_sign_in(auth_a, "bob").await?;
-    let holder = token_caller(auth_a, token(&bob_token)?, "org-a").await?;
-    Ok(holder)
-}
-
 async fn verify_token_continuity(
     (auth_a, parts_a): (&AuthState, &Parts),
     (cli, agent): (&Value, &Value),
@@ -1131,18 +1081,6 @@ async fn verify_rename_identity(
         StatusCode::OK,
     )
     .await?;
-    response_json(
-        auth_request(
-            auth,
-            Method::GET,
-            "/namespaces/alice/people",
-            Value::Null,
-            Some(token(browser)?),
-        )
-        .await?,
-        StatusCode::NOT_FOUND,
-    )
-    .await?;
     let after = verify_token(parts, token(browser)?)
         .await?
         .context("missing browser after rename")?;
@@ -1228,20 +1166,6 @@ async fn rename_and_wait(
         let person = person_by_id(&tx, &org_a.to_string(), person_id).await?;
         tx.commit().await?;
         Ok(person.filter(|p| p.username == new_username).map(|_| ()))
-    })
-    .await?;
-    until(Duration::from_secs(10), async || {
-        let tx = harness.state.database.connection().begin().await?;
-        let free = tenant_slug_availability(
-            &tx,
-            &TenantSlug::try_from("alice".to_owned())?,
-            TenantKind::Personal,
-        )
-        .await?
-        .available;
-        let existing = tenants_by_slug(&tx, &["alice".to_owned()]).await?;
-        tx.commit().await?;
-        Ok((free && existing.is_empty()).then_some(()))
     })
     .await?;
     runner.stop().await;

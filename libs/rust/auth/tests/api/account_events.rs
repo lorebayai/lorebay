@@ -56,13 +56,13 @@ async fn account_identities_read_hides_linked_identity_when_deletion_starts() ->
     .await
 }
 
-fn open_sign_up(harness: &AuthHarness) -> AccountInbound {
+pub(super) fn open_sign_up(harness: &AuthHarness) -> AccountInbound {
     let mut state = harness.state.clone();
     state.sign_up_policy = Arc::new(ConfiguredSignUp::builder().mode(SignUpMode::Open).build());
     AccountInbound::new(state)
 }
 
-fn outside_alice() -> OutsideAccount {
+pub(super) fn outside_alice() -> OutsideAccount {
     OutsideAccount::builder()
         .issuer("https://issuer.example")
         .subject("outside-alice")

@@ -19,6 +19,9 @@ pub struct Config {
     /// The finding entries a goal check shows; a run of failures counts as one.
     #[builder(default = DEFAULT_CHECK_FINDINGS_SHOWN)]
     pub check_findings_shown: NonZeroU32,
+    /// The old slugs a namespace keeps. Lowering it frees none; a namespace at or past it adds none.
+    #[builder(default = DEFAULT_KEPT_SLUGS_MAX)]
+    pub kept_slugs_max: NonZeroU32,
 }
 
 impl Config {
@@ -46,6 +49,7 @@ const AGENT_ACTIVITY_SAVED_EVERY_RANGE: RangeInclusive<Duration> =
     Duration::from_secs(1)..=Duration::from_secs(3600);
 const DEFAULT_AGENT_ACTIVITY_SAVED_EVERY: Duration = Duration::from_secs(60);
 const DEFAULT_CHECK_FINDINGS_SHOWN: NonZeroU32 = NonZeroU32::MIN.saturating_add(19);
+const DEFAULT_KEPT_SLUGS_MAX: NonZeroU32 = NonZeroU32::MIN.saturating_add(9);
 
 fn whole_duration<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Duration, D::Error> {
     let value = String::deserialize(deserializer)?;
