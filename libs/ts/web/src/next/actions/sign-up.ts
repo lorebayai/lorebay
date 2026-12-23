@@ -76,24 +76,6 @@ const identity = signUpInput.extend({
   timeZone,
 });
 
-/** The account store's password rule is its own: no normalizing, trimming or maximum. */
-function hostedIdentity(rule: typeof host.passwordRule) {
-  const password = z.string().min(1, "Enter your password.");
-  return signUpInput.extend({
-    name: signUpInput.shape.name.refine(
-      (value) => Array.from(value).length <= 100,
-      "A name has 1 to 100 characters.",
-    ),
-    password: rule
-      ? password.refine(
-          (value) => Array.from(value).length >= rule.minLength,
-          rule.sentence,
-        )
-      : password,
-    timeZone,
-  });
-}
-
 type Details = Record<
   "name" | "email" | "username" | "timeZone" | "password",
   string
@@ -118,7 +100,7 @@ function readSignUpForm(
     ...(context.replaces && { replaces: context.replaces }),
   };
   if (hosted) {
-    const input = hostedIdentity(host.passwordRule).safeParse(details);
+    const input = z.object({ email: emailInput }).safeParse(details);
     if (!input.success) return input;
     return {
       success: true,
@@ -352,8 +334,9 @@ export async function signUpAction(
     { device: true, receipt: { ...receipt, requireSignUp: true } },
   );
   const refusedFields = Object.keys(result.fields ?? {});
-  const drawn = ["name", "email", "password", "timeZone"];
-  if (!hosted) drawn.push("username");
+  const drawn = hosted
+    ? ["email"]
+    : ["name", "email", "password", "timeZone", "username"];
   // The store no longer knows this pending sign-up, so the next one starts afresh.
   const forgotten = refusedFields.includes("replaces");
   return {

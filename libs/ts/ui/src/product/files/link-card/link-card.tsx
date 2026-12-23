@@ -1,12 +1,6 @@
 "use client";
 
-import {
-  ChevronRight,
-  ExternalLink,
-  FileText,
-  GitPullRequest,
-  Link as LinkIcon,
-} from "lucide-react";
+import { ChevronRight, ExternalLink } from "lucide-react";
 import {
   useId,
   useLayoutEffect,
@@ -23,6 +17,7 @@ import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { partClassName } from "../../../styles/part-class-name";
 import { CheckPip } from "../../goals/check-pips";
 import { AgentMark, type AgentMarkProps } from "../../shared/agent-mark";
+import { LinkGlyph } from "./link-glyph";
 import {
   LinkReports,
   type LinkAccessReports,
@@ -33,19 +28,10 @@ import styles from "./link-card.module.css";
 export interface LinkDestination {
   title: string;
   source: string;
+  kind?: string;
   host: string;
   /** The URL of the external work. Opens in a new tab. */
   href: string;
-}
-
-const sources = new Map([
-  ["GitHub", { icon: GitPullRequest, kind: "Pull request" }],
-  ["Google Docs", { icon: FileText, kind: "Document" }],
-  ["SharePoint", { icon: FileText, kind: "Document" }],
-]);
-
-function sourceDetails(source: string) {
-  return sources.get(source) ?? { icon: LinkIcon, kind: "Link" };
 }
 
 interface OpenLinkProps {
@@ -82,7 +68,7 @@ export function LinkLine({ link, className }: LinkLineProps) {
     <div className={partClassName(styles.line, className)}>
       <div className={styles.lineContent}>
         <span className={styles.lineGlyph}>
-          <Icon icon={sourceDetails(link.source).icon} />
+          <LinkGlyph href={link.href} />
         </span>
         <span className={styles.lineMain}>
           <span className={styles.lineTitle} title={link.title}>
@@ -241,7 +227,6 @@ export function LinkCard({
   ...props
 }: LinkCardProps) {
   const titleId = useId();
-  const { icon, kind } = sourceDetails(link.source);
   const pullRequestTitle =
     link.source === "GitHub" && /^(PR #[\d,]+) "(.+)"$/u.exec(link.title);
 
@@ -253,8 +238,8 @@ export function LinkCard({
       {...props}
     >
       <TrayHeader
-        icon={icon}
-        heading={`${link.source} · ${kind}`}
+        mark={<LinkGlyph href={link.href} />}
+        heading={[link.source, link.kind].filter(Boolean).join(" · ")}
         actions={
           <span className={styles.host} title={link.host}>
             {link.host}
