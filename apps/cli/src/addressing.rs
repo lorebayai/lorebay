@@ -5,7 +5,7 @@ use crate::commands::{api_path, unsupported};
 use crate::constants::{
     CLI_USAGE, KNOWLEDGE_GROUP, NAMESPACES, SPACES, TASK_GROUP, WEB_API_SURFACE,
 };
-use crate::credentials::{Session, Store};
+use crate::credentials::{Session, SignIn, Store};
 use crate::error::{Failure, Result};
 use crate::output;
 
@@ -14,6 +14,9 @@ use crate::output;
 pub(crate) struct Space {
     pub session: Session,
     pub slug: String,
+    /// Set for the kept space, whose slug another space can claim.
+    #[builder(default = None)]
+    pub id: Option<String>,
 }
 
 impl Space {
@@ -38,11 +41,18 @@ impl Space {
         if store.agent.is_some() {
             return Ok(None);
         }
-        let Some(slug) = store.load()?.and_then(|sign_in| sign_in.kept_space) else {
+        let sign_in = store.load()?.ok_or_else(Failure::login_required)?;
+        let Some(kept) = sign_in.kept_space.clone() else {
             return Ok(None);
         };
-        let session = resolve_sign_in(store, group)?;
-        Ok(Some(Self::builder().session(session).slug(slug).build()))
+        let mut session = Session::builder()
+            .store(store.clone())
+            .sign_in(SignIn::from(sign_in))
+            .build();
+        require_web_api(&session, group)?;
+        session.sign_in.kept_space = Some(kept.id.clone());
+        let space = Self::builder().session(session).slug(kept.slug).id(kept.id);
+        Ok(Some(space.build()))
     }
 
     pub fn required(store: &Store, supplied: Option<&str>, group: &str) -> Result<Self> {
@@ -75,12 +85,17 @@ impl Space {
         let text_reference = reference.split_once('#').is_some_and(|(prefix, key)| {
             is_knowledge_key(key) && (prefix.is_empty() || qualified_space(prefix).is_ok())
         });
-        if let Some(supplied) = supplied
-            && !text_reference
-        {
+        // `guides/old ?#x.md` can't be a reference, so it is a path in the space the person acts in.
+        let only_a_path = reference.split_once('#').is_some_and(|(prefix, _)| {
+            !prefix
+                .chars()
+                .all(|char| char.is_ascii_alphanumeric() || "-_/".contains(char))
+        });
+        if !text_reference && (supplied.is_some() || only_a_path) {
             let levels: Vec<_> = reference.split('/').collect();
             api_path(&levels)?;
-            return Ok((Self::resolve(store, supplied, group)?, reference.to_owned()));
+            let space = Self::of_record(store, supplied, reference, group)?;
+            return Ok((space, reference.to_owned()));
         }
         Self::item(store, supplied, reference, group)
     }
@@ -136,12 +151,22 @@ impl Space {
         Ok((space, key.to_owned()))
     }
 
+    /// What the server takes to name this space.
+    pub fn reference(&self) -> &str {
+        self.id.as_deref().unwrap_or(&self.slug)
+    }
+
+    /// Whether a space cached under this slug is this one.
+    pub fn is_cached_as(&self, cached: Uuid) -> bool {
+        self.id.as_ref().is_none_or(|id| *id == cached.to_string())
+    }
+
     pub fn path(&self, tail: &[&str]) -> Result<String> {
         let mut segments = vec![
             NAMESPACES,
             &self.session.sign_in.namespace,
             SPACES,
-            &self.slug,
+            self.reference(),
         ];
         segments.extend_from_slice(tail);
         api_path(&segments)
@@ -177,9 +202,7 @@ pub(crate) fn resolve_namespace_sign_in(
 
 pub(crate) fn resolve_sign_in(store: &Store, group: &str) -> Result<Session> {
     let session = store.session()?;
-    if !session.sign_in.lists(WEB_API_SURFACE) {
-        return Err(unsupported(&[group.to_owned()]));
-    }
+    require_web_api(&session, group)?;
     Ok(session)
 }
 
@@ -209,6 +232,13 @@ pub(crate) fn invalid_reference() -> Failure {
         CLI_USAGE,
         "Use #key or namespace/space#key with exactly one '#'.",
     )
+}
+
+fn require_web_api(session: &Session, group: &str) -> Result<()> {
+    if !session.sign_in.lists(WEB_API_SURFACE) {
+        return Err(unsupported(&[group.to_owned()]));
+    }
+    Ok(())
 }
 
 fn invalid_space() -> Failure {

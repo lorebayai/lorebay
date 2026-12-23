@@ -104,6 +104,7 @@ pub(super) async fn space_name(space: &Space) -> String {
     let store = &space.session.store;
     let id = space.session.sign_in.id;
     if let Ok(Some(cached)) = store.cached_space(id, &space.slug)
+        && space.is_cached_as(cached.space_id)
         && let Some(name) = cached.space_name
     {
         return name;

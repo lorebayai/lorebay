@@ -198,11 +198,7 @@ impl Http {
         let response = self
             .call(&CallAuth::person(sign_in), &request, &mut None)
             .await?;
-        let secrets = [
-            sign_in.access_token.expose().as_str(),
-            sign_in.refresh_token.expose().as_str(),
-        ];
-        decode(response, &secrets).await
+        decode(response, &[]).await
     }
 
     pub async fn authorized_without_key(
@@ -684,6 +680,14 @@ pub(crate) fn tokens_from_value(value: Value) -> Result<Tokens> {
         return Err(invalid_response());
     }
     Ok(tokens)
+}
+
+/// The text a server record must hold in `field`.
+pub(crate) fn required_text<'a>(record: &'a Value, field: &str) -> Result<&'a str> {
+    record[field]
+        .as_str()
+        .filter(|text| !text.is_empty())
+        .ok_or_else(invalid_response)
 }
 
 pub(crate) async fn decode(response: Response, secrets: &[&str]) -> Result<Value> {

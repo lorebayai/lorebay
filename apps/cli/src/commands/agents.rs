@@ -174,7 +174,7 @@ async fn decline(store: &Store, agent: &str, space: Option<&str>) -> Result<Outc
             &space.session,
             Method::POST,
             &path,
-            Some(&json!({"space": space.slug})),
+            Some(&json!({"space": space.reference()})),
         )
         .await?;
     Ok(changed_output(body))

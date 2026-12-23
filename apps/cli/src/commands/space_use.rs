@@ -4,10 +4,10 @@ use serde_json::json;
 use crate::addressing::Space;
 use crate::agent_shell;
 use crate::constants::{DETAIL, SPACE_GROUP};
-use crate::credentials::Store;
+use crate::credentials::{KeptSpace, Store};
 use crate::error::Result;
 use crate::http::Http;
-use crate::output::{self, Outcome};
+use crate::output::Outcome;
 
 use super::spaces::require_member_space;
 
@@ -21,11 +21,14 @@ pub(super) async fn run(store: &Store, input: &str) -> Result<Outcome> {
         .await?;
     // A space the person can see but not open answers without a role.
     let cached = require_member_space(&body)?;
-    let slug = output::safe(&cached.space_slug);
-    let name = cached
-        .space_name
-        .map_or_else(|| slug.clone(), |name| output::safe(&name));
-    store.keep_space(space.session.sign_in.id, &slug).await?;
+    let slug = cached.space_slug;
+    let name = cached.space_name.unwrap_or_else(|| slug.clone());
+    let kept = KeptSpace::builder()
+        .id(cached.space_id.to_string())
+        .name(name.clone())
+        .slug(slug.clone())
+        .build();
+    store.keep_space(space.session.sign_in.id, kept).await?;
     let detail = format!("Commands on this device act in {name} unless --space names another.");
     let namespace = &space.session.sign_in.namespace;
     let body = json!({"namespace": namespace, "space": slug, "name": name, (DETAIL): detail});

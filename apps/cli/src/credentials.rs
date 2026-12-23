@@ -55,9 +55,13 @@ pub(crate) struct CliSignIn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[builder(default = None)]
     pub device: Option<String>,
+    /// Who signed in, so a kept space never passes to another person.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[builder(default = None)]
-    pub kept_space: Option<String>,
+    pub person_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub kept_space: Option<KeptSpace>,
     #[serde(flatten)]
     #[builder(default = SavedState::default())]
     pub state: SavedState,
@@ -66,6 +70,14 @@ pub(crate) struct CliSignIn {
     pub access_token: Secret<String>,
     pub refresh_token: Secret<String>,
     pub expires_at: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct KeptSpace {
+    pub id: String,
+    pub name: String,
+    pub slug: String,
 }
 
 #[derive(Clone, Debug)]
@@ -82,6 +94,9 @@ pub(crate) struct SignIn {
     pub surfaces: Vec<String>,
     pub bases: Bases,
     pub credential: Credential,
+    /// The kept space's ID when the command acts in it, so a retry key stays with that space.
+    #[builder(default = None)]
+    pub kept_space: Option<String>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -169,6 +184,9 @@ pub(crate) struct PendingWrite {
     )]
     #[builder(default = None)]
     pub write_target: Option<WriteTarget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub kept_space: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -233,6 +251,7 @@ impl From<CliSignIn> for SignIn {
             surfaces: sign_in.surfaces.clone(),
             bases: sign_in.bases.clone(),
             credential: Credential::Person(sign_in),
+            kept_space: None,
         }
     }
 }
@@ -459,7 +478,7 @@ impl Store {
         Ok(self.read_saved()?.and_then(|saved| saved.current_server))
     }
 
-    pub async fn keep_space(&self, sign_in_id: Uuid, slug: &str) -> Result<()> {
+    pub async fn keep_space(&self, sign_in_id: Uuid, space: KeptSpace) -> Result<()> {
         let _lock = self.lock().await?;
         let mut saved = self.read()?;
         let entry = saved
@@ -467,7 +486,7 @@ impl Store {
             .iter_mut()
             .find(|entry| entry.id == sign_in_id)
             .ok_or_else(Failure::login_required)?;
-        entry.kept_space = Some(slug.to_owned());
+        entry.kept_space = Some(space);
         self.persist(&saved)
     }
 
@@ -476,7 +495,10 @@ impl Store {
         let (replaced, others): (Vec<_>, Vec<_>) = saved.sign_ins.into_iter().partition(|entry| {
             entry.bases.api == sign_in.bases.api && entry.namespace == sign_in.namespace
         });
-        sign_in.kept_space = replaced.into_iter().find_map(|entry| entry.kept_space);
+        sign_in.kept_space = replaced
+            .into_iter()
+            .filter(|entry| entry.person_id == sign_in.person_id)
+            .find_map(|entry| entry.kept_space);
         saved.sign_ins = others;
         saved.current_server = Some(sign_in.bases.api.clone());
         saved.sign_ins.push(sign_in);

@@ -20,7 +20,7 @@ use crate::credentials::{Bases, CliSignIn, Store};
 use crate::error::{Failure, Result};
 use crate::http::{
     CLIENT_ID, Discovery, Http, Metadata, Tokens, decode, decode_body, invalid_response,
-    login_address, on_bases, retry_after, sign_in_from_tokens, tokens_from_value,
+    login_address, on_bases, required_text, retry_after, sign_in_from_tokens, tokens_from_value,
 };
 use crate::links::authority;
 use crate::login::open_browser;
@@ -71,60 +71,24 @@ pub(crate) async fn login(
         _ = ctrl_c() => return Err(Failure::local(CLI_CANCELLED, "Sign-in cancelled.")),
     };
     let mut sign_in = sign_in_from_tokens(bases, surfaces, metadata.token_endpoint, tokens)?;
-    sign_in.device = Some(recorded_device(device_name));
+    sign_in.device = Some(device_name.unwrap_or_else(|| DEFAULT_DEVICE_NAME.to_owned()));
     save_named(store, &http, sign_in).await
 }
 
-fn last_or_asked_server(store: &Store) -> Result<String> {
-    if let Some(server) = store.last_server()? {
-        return Ok(server);
-    }
-    output::hint("Server address:")?;
-    let mut answer = String::new();
-    io::stdin().read_line(&mut answer)?;
-    let address = answer.trim();
-    if address.is_empty() {
-        return Err(Failure::local(
-            CLI_USAGE,
-            "No server given. Run lorebay login --server <address>.",
-        ));
-    }
-    Ok(address.to_owned())
-}
-
-/// Saves only once the server has named the person and the namespace.
-async fn save_named(store: &Store, http: &Http, sign_in: CliSignIn) -> Result<Outcome> {
-    // A server can turn profiles off, so the person is named from the namespace's people.
-    let path = api_path(&[NAMESPACES, &sign_in.namespace])?;
-    let record = http.get_unsaved(&sign_in, &path).await?;
+/// Reads the namespace and the signed-in person's record in it, which a server without
+/// profiles still serves.
+pub(crate) async fn read_named(
+    namespace: &str,
+    get: impl AsyncFn(String) -> Result<Value>,
+) -> Result<(Value, Value)> {
+    let record = get(api_path(&[NAMESPACES, namespace])?).await?;
     let query = form_urlencoded::Serializer::new(String::new())
-        .append_pair("person_id", text(&record, "person_id")?)
+        .append_pair("person_id", required_text(&record, "person_id")?)
         .finish();
-    let path = api_path(&[NAMESPACES, &sign_in.namespace, "people"])?;
-    let people = http
-        .get_unsaved(&sign_in, &format!("{path}?{query}"))
-        .await?;
-    let person = output::safe(text(&people["items"][0], "name")?);
-    let namespace = output::safe(text(&record, "name")?);
-    let web = Url::parse(&sign_in.bases.web).map_err(|_| invalid_response())?;
-    let host = authority(&web);
-    let device = sign_in.device.clone().unwrap_or_default();
-    let detail = format!("Signed in to {host} as {person} in {namespace} · CLI sign-in {device}");
-    let body = json!({
-        "server": host, "person": person, "namespace": namespace, "device": device,
-        (DETAIL): detail,
-    });
-    let _lock = store.lock().await?;
-    store.save(sign_in)?;
-    Ok(Outcome::sentence(body, detail))
-}
-
-fn text<'a>(record: &'a Value, field: &str) -> Result<&'a str> {
-    record[field].as_str().ok_or_else(invalid_response)
-}
-
-fn recorded_device(sent: Option<String>) -> String {
-    sent.unwrap_or_else(|| DEFAULT_DEVICE_NAME.to_owned())
+    let path = api_path(&[NAMESPACES, namespace, "people"])?;
+    let mut people = get(format!("{path}?{query}")).await?;
+    let person = people["items"][0].take();
+    Ok((record, person))
 }
 
 pub(crate) fn current_device_name() -> Option<String> {
@@ -269,6 +233,45 @@ async fn poll(
     }
 }
 
+fn last_or_asked_server(store: &Store) -> Result<String> {
+    if let Some(server) = store.last_server()? {
+        return Ok(server);
+    }
+    output::hint("Server address:")?;
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    let address = answer.trim();
+    if address.is_empty() {
+        return Err(Failure::local(
+            CLI_USAGE,
+            "No server given. Run lorebay login --server <address>.",
+        ));
+    }
+    Ok(address.to_owned())
+}
+
+/// Saves only once the server has named the person and the namespace.
+async fn save_named(store: &Store, http: &Http, mut sign_in: CliSignIn) -> Result<Outcome> {
+    let (record, person) = read_named(&sign_in.namespace, async |path: String| {
+        http.get_unsaved(&sign_in, &path).await
+    })
+    .await?;
+    sign_in.person_id = Some(required_text(&record, "person_id")?.to_owned());
+    let person = required_text(&person, "name")?;
+    let namespace = required_text(&record, "name")?;
+    let web = Url::parse(&sign_in.bases.web).map_err(|_| invalid_response())?;
+    let host = authority(&web);
+    let device = sign_in.device.clone().unwrap_or_default();
+    let detail = format!("Signed in to {host} as {person} in {namespace} · CLI sign-in {device}");
+    let body = json!({
+        "server": host, "person": person, "namespace": namespace, "device": device,
+        (DETAIL): detail,
+    });
+    let _lock = store.lock().await?;
+    store.save(sign_in)?;
+    Ok(Outcome::sentence(body, detail))
+}
+
 fn default_interval() -> u64 {
     DEFAULT_INTERVAL_SECONDS
 }
@@ -286,14 +289,4 @@ fn invalid_request() -> Failure {
         CLI_CONNECTION,
         "The server returned an invalid device sign-in response.",
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::recorded_device;
-
-    #[test]
-    fn recorded_device_names_cli_when_no_name_was_sent() {
-        assert_eq!(recorded_device(None), "Lorebay CLI");
-    }
 }

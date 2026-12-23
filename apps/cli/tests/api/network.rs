@@ -1678,6 +1678,32 @@ async fn assert_space_write_keys(proxy: &Proxy) {
     }
 }
 
+#[tokio::test]
+async fn retry_key_stays_with_its_kept_space() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let first = create(&proxy.server, "First").await;
+    let second = create(&proxy.server, "Second").await;
+    let add = [
+        "member",
+        "add",
+        SECOND_USERNAME,
+        "--role",
+        "viewer",
+        "--json",
+    ];
+    assert_success(&proxy.server.run(&["space", "use", &first]).await);
+    proxy.fault.store(WRITE_UNAVAILABLE, Ordering::SeqCst);
+    assert_eq!(proxy.server.run(&add).await.status.code(), Some(8));
+
+    assert_success(&proxy.server.run(&["space", "use", &second]).await);
+    assert_success(&proxy.server.run(&add).await);
+    assert_eq!(pending_writes(&proxy).len(), 1);
+    assert_success(&proxy.server.run(&["space", "use", &first]).await);
+    assert_success(&proxy.server.run(&add).await);
+    assert!(pending_writes(&proxy).is_empty());
+}
+
 #[expect(
     clippy::unwrap_used,
     reason = "The scenario inspects its pending writes."

@@ -91,7 +91,12 @@ async fn login_signs_in_to_last_server_or_asked_one_when_server_is_omitted() {
             .unwrap();
         assert_eq!(output.status.code(), Some(2), "{answer:?}");
         assert!(output.stdout.is_empty());
-        assert!(String::from_utf8_lossy(&output.stderr).starts_with("Server address:\n"));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let error = stderr.strip_prefix("Server address:\n").unwrap();
+        if answer.trim().is_empty() {
+            let error: Value = serde_json::from_str(error).unwrap();
+            assert_eq!(error["code"], "cli.usage");
+        }
     }
 
     let mut child = server

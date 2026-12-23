@@ -447,7 +447,7 @@ fn require_pins(space: &Space) -> Result<()> {
 fn address_path(space: &Space, section: &str, item: &str) -> Result<String> {
     let mut parts = vec![
         space.session.sign_in.namespace.as_str(),
-        &space.slug,
+        space.reference(),
         section,
     ];
     parts.extend(item.split('/'));
