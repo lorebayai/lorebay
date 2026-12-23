@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::num::NonZeroU32;
 use std::slice::from_ref;
 
 use lorebay_storage::{
@@ -50,14 +51,11 @@ pub enum TenantError {
     PersonalNamespace { name: String },
     #[error("{name}'s personal namespace is deleted only with its account.")]
     PersonalNamespaceDeletion { name: String },
-    #[error("{name} has changed its address {KEPT_SLUGS_MAX} times. Choose one it had before.")]
-    SlugLimit { name: String },
+    #[error("{name} has changed its address {max} times. Choose one it had before.")]
+    SlugLimit { max: NonZeroU32, name: String },
     #[error("Tenant slug is already in use; try {suggestion}")]
     SlugTaken { suggestion: String },
 }
-
-/// Old slugs a namespace keeps. Lowering it frees none: a namespace over it only can't add one.
-pub const KEPT_SLUGS_MAX: u64 = 10;
 
 impl TenantError {
     pub const fn code(&self) -> &'static str {
@@ -208,7 +206,8 @@ pub async fn change_tenant(
         return Ok(tenant.into());
     }
     if tenant.slug != input.slug.0 {
-        move_slug(write.transaction(), &tenant, &input.slug.0, kind).await?;
+        let max = write.state().settings().kept_slugs_max;
+        move_slug(write.transaction(), &tenant, &input.slug.0, kind, max).await?;
     }
     let mut model = tenant.into_active_model();
     model.name = Set(input.name);
@@ -227,6 +226,7 @@ async fn move_slug(
     tenant: &space_tenant::Model,
     slug: &str,
     kind: TenantKind,
+    max: NonZeroU32,
 ) -> Result<(), TenantError> {
     let slugs = TenantSlugRepository::builder()
         .connection(transaction)
@@ -239,8 +239,9 @@ async fn move_slug(
         .await?
         .iter()
         .any(|mapping| mapping.tenant_id == Some(tenant.id));
-    if !kept && slugs.count_old(tenant.id).await? >= KEPT_SLUGS_MAX {
+    if !kept && slugs.count_old(tenant.id).await? >= u64::from(max.get()) {
         return Err(TenantError::SlugLimit {
+            max,
             name: tenant.name.clone(),
         });
     }

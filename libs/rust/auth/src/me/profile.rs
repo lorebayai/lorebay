@@ -3,8 +3,8 @@ use axum::extract::{Request, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    AccountCall, ActorChannel, CallerError, KEPT_SLUGS_MAX, PersonError, TenantError,
-    TenantInputError, TenantSlug, WriteOperation,
+    AccountCall, ActorChannel, CallerError, PersonError, TenantError, TenantInputError, TenantSlug,
+    WriteOperation,
 };
 use lorebay_http::{
     ApiTime, IdempotencyCaller, IdempotencyKey, RouteCall, WriteResult, feature_unsupported,
@@ -354,10 +354,10 @@ pub(crate) fn profile_problem(
                 suggestion,
             )
         }
-        ProfileError::Tenant(TenantError::SlugLimit { .. }) => Problem::builder()
+        ProfileError::Tenant(TenantError::SlugLimit { max, .. }) => Problem::builder()
             .code(TENANT_SLUG_LIMIT)
             .detail(format!(
-                "You've changed your username {KEPT_SLUGS_MAX} times. Choose one you had before."
+                "You've changed your username {max} times. Choose one you had before."
             ))
             .build()
             .into(),

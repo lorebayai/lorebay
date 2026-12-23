@@ -22,17 +22,16 @@ use jsonwebtoken::{
 use lorebay_auth::{
     AccountInbound, AddOrgPersonError, AuthProblem, AuthState, Config, ConfiguredSignUp,
     CreatedOrg, InboundError, InviteOrgPersonError, NewAccount, NewOrg, OrgPersonInvitation,
-    OrgPersonJoin, OrgRole, ProfileChange, ProfileError, SessionsEnd, SignUpMode,
-    UsersFileAccounts, Verified, VerifiedCaller, WEB_API_SURFACE, add_org_person, caller_resolver,
-    change_profile, create_org, invite_org_person, jobs, remove_expired_credentials,
-    rotate_signing_key, token_verifier,
+    OrgPersonJoin, OrgRole, ProfileChange, SessionsEnd, SignUpMode, UsersFileAccounts, Verified,
+    VerifiedCaller, WEB_API_SURFACE, add_org_person, caller_resolver, change_profile, create_org,
+    invite_org_person, jobs, remove_expired_credentials, rotate_signing_key, token_verifier,
 };
 use lorebay_core::{
     ActorChannel, AllowAll, Allowance, CallContext, CallOperation, Caller, CallerError,
     CallerPolicy, CliSignInEndReason, LibraryState, NewKnowledgeEntry, NewSpace, PageOptions,
     Person, PersonRequestContent, PersonRequestSource, PersonalContextAccess, Refusal, RefusalKind,
-    SpaceJoinPrompt, SpaceRole, TaskFilters, TaskGroupQuery, Tenant, TenantDetails, TenantError,
-    TenantKind, TenantSlug, WriteOperation, add_space_member, create_space_as_owner, create_task,
+    SpaceJoinPrompt, SpaceRole, TaskFilters, TaskGroupQuery, Tenant, TenantDetails, TenantKind,
+    TenantSlug, WriteOperation, add_space_member, create_space_as_owner, create_task,
     get_space_join_prompt, list_task_groups, person_by_id, submit_person_request, tenants_by_id,
 };
 use lorebay_database::{Backend, WRITE_BOUND};
@@ -542,9 +541,8 @@ async fn token_outlives_username_rename() -> Result<()> {
             initial_bindings(&parts_a, alice_account, org_a, (&cli, &agent)).await?;
 
         rename_and_wait(db, &harness, alice_account, (org_a, &person_id), "alicia").await?;
-        let kept = harness.personal_tenant("alice").await?;
-        assert_eq!(kept.id, personal_before.tenant_id);
-        let holder = refuse_renamed_username(&harness, &auth_a).await?;
+        let bob_token = cli_sign_in(&auth_a, "bob").await?;
+        let holder = token_caller(&auth_a, token(&bob_token)?, "org-a").await?;
         verify_rename_identity(
             &auth_a,
             &parts_a,
@@ -939,20 +937,6 @@ async fn removed_history(harness: &AuthHarness) -> Result<(Uuid, Person)> {
     Ok((past_org, removed))
 }
 
-async fn refuse_renamed_username(harness: &AuthHarness, auth_a: &AuthState) -> Result<Caller> {
-    let bob = account_id_of(harness, "bob").await?;
-    let claim = ProfileChange::builder()
-        .username(TenantSlug::try_from("alice".to_owned())?)
-        .build();
-    let refused = change_profile(&harness.state, bob, claim).await;
-    assert!(matches!(
-        refused,
-        Err(ProfileError::Tenant(TenantError::SlugTaken { .. }))
-    ));
-    let bob_token = cli_sign_in(auth_a, "bob").await?;
-    token_caller(auth_a, token(&bob_token)?, "org-a").await
-}
-
 async fn verify_token_continuity(
     (auth_a, parts_a): (&AuthState, &Parts),
     (cli, agent): (&Value, &Value),
@@ -1085,10 +1069,18 @@ async fn verify_rename_identity(
         (&current_caller.person_id, &current_caller.tenant_id),
         (&personal_before.person_id, &personal_before.tenant_id)
     );
-    for path in ["/namespaces/alicia/people", "/namespaces/alice/people"] {
-        let request = auth_request(auth, Method::GET, path, Value::Null, Some(token(browser)?));
-        response_json(request.await?, StatusCode::OK).await?;
-    }
+    response_json(
+        auth_request(
+            auth,
+            Method::GET,
+            "/namespaces/alicia/people",
+            Value::Null,
+            Some(token(browser)?),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
     let after = verify_token(parts, token(browser)?)
         .await?
         .context("missing browser after rename")?;

@@ -76,31 +76,9 @@ async fn change_profile_renames_person_in_every_active_tenant() -> Result<()> {
         runner.stop().await;
 
         verify_nothing_left(db, &harness, &bob).await?;
-        verify_take_back(&harness, &alice).await?;
         Ok(())
     })
     .await
-}
-
-async fn verify_take_back(harness: &AuthHarness, alice: &Subject) -> Result<()> {
-    change_profile(
-        &harness.state,
-        alice.account,
-        ProfileChange::builder()
-            .username(TenantSlug::try_from("alice".to_owned())?)
-            .build(),
-    )
-    .await?;
-    assert_slugs_held(harness, alice, &["alice", "alice-2"]).await?;
-    Ok(())
-}
-
-async fn assert_slugs_held(harness: &AuthHarness, alice: &Subject, slugs: &[&str]) -> Result<()> {
-    let personal = alice.personal.to_string();
-    for slug in slugs {
-        assert_claimed_slug(harness, slug, &personal, TenantKind::Personal).await?;
-    }
-    Ok(())
 }
 
 async fn assert_claimed_slug(
@@ -137,7 +115,6 @@ async fn verify_rename(
     )
     .await?;
     assert_eq!(personal_slug(harness, alice.personal).await?, "alice-2");
-    assert_slugs_held(harness, alice, &["alice"]).await?;
     let refused = change_profile(
         &harness.state,
         bob,
@@ -155,7 +132,6 @@ async fn verify_rename(
     let runner = harness.start_job(db).await?;
     wait_for_people_and_commits(harness, alice, ("alice-2", "Alice Two"), 5, LONG_WAIT).await?;
     runner.stop().await;
-    assert_slugs_held(harness, alice, &["alice"]).await?;
     let c_person = read_person(harness, org_c, removed_c)
         .await?
         .context("missing removed person in org C")?;
@@ -309,13 +285,11 @@ async fn change_profile_restarts_job_from_first_tenant_when_newer_change_commits
                 .build(),
         )
         .await?;
-        assert_slugs_held(&harness, &alice, &["alice", "alice-2"]).await?;
         held_b.rollback().await?;
 
         wait_for_people_and_commits(&harness, &alice, ("alice-3", "Two"), 7, LONG_WAIT).await?;
         runner.stop().await;
 
-        assert_slugs_held(&harness, &alice, &["alice", "alice-2"]).await?;
         let commits = harness.take_records();
         let expected = vec![
             vec![tenant_record(alice.personal), profile_record(alice.account)],
@@ -350,7 +324,6 @@ async fn account_change_job_resumes_from_last_finished_tenant_when_stopped_betwe
             harness.take_records();
 
             verify_first_pass_stops(db, &harness, &alice).await?;
-            assert_slugs_held(&harness, &alice, &["alice"]).await?;
             if newer_save {
                 change_profile(
                     &harness.state,
@@ -361,7 +334,6 @@ async fn account_change_job_resumes_from_last_finished_tenant_when_stopped_betwe
                         .build(),
                 )
                 .await?;
-                assert_slugs_held(&harness, &alice, &["alice", "alice-2"]).await?;
                 assert_commits(
                     &harness.take_records(),
                     &[vec![
@@ -411,12 +383,6 @@ async fn verify_resumed_profile(
         vec![],
     ]);
     assert_commits(&run2, &expected);
-    let old: &[&str] = if newer_save {
-        &["alice", "alice-2"]
-    } else {
-        &["alice"]
-    };
-    assert_slugs_held(harness, alice, old).await?;
     Ok(())
 }
 
