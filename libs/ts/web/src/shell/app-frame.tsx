@@ -373,6 +373,11 @@ function waitingLabel(count: number) {
   return `${String(count)} waiting on you`;
 }
 
+// The rail has room for a first name only.
+function shortName(name: string) {
+  return name.split(" ")[0] ?? name;
+}
+
 function isPlainClick(event: MouseEvent) {
   return (
     !event.defaultPrevented &&
@@ -1027,19 +1032,29 @@ export function AppFrame({
     );
   }
 
-  function namespaceLabel() {
+  function namespaceLabel(rail = false) {
+    const { name, person } = namespace;
+    if (person === undefined) {
+      return (
+        <span className={css.namespaceName} title={name}>
+          {name}
+        </span>
+      );
+    }
     return (
-      <span
-        className={css.namespaceName}
-        data-person={namespace.person === undefined ? undefined : true}
-        // `auto` skips the name's `bdi`, so the parts run in the message's own direction.
-        dir={namespace.person === undefined ? undefined : "auto"}
-        title={namespace.name}
-      >
-        {namespace.person === undefined
-          ? namespace.name
-          : personOrgParts(t, namespace.person)}
-      </span>
+      <>
+        <span
+          className={css.namespaceName}
+          data-person={rail ? "rail" : "line"}
+          // `auto` skips the name's `bdi`, so the parts run in the message's own direction.
+          dir="auto"
+          title={name}
+          aria-hidden={rail || undefined}
+        >
+          {personOrgParts(t, rail ? shortName(person) : person)}
+        </span>
+        {rail && <VisuallyHidden>{name}</VisuallyHidden>}
+      </>
     );
   }
 
@@ -1059,8 +1074,8 @@ export function AppFrame({
           tone="inverse"
           variant="label"
         />
-        {/* Keeps the visible text "R Name", which the trigger's label starts with. */}{" "}
-        {namespaceLabel()}
+        {/* Keeps the letter and the name two words, as the trigger's label has them. */}{" "}
+        {namespaceLabel(!compact)}
       </>
     );
     const hasMenuEnd = filled(namespaceMenuEnd);
@@ -1143,7 +1158,7 @@ export function AppFrame({
         label={`${viewer.initial} ${viewer.name}: your account`}
         placement="rail"
         presentation={compact ? "auto" : undefined}
-        railLabel={compact ? undefined : viewer.name.split(" ")[0]}
+        railLabel={compact ? undefined : shortName(viewer.name)}
         appearance={customized ? undefined : theme}
         actions={{
           profile: { href: profileHref },

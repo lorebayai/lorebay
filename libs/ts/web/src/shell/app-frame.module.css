@@ -67,6 +67,21 @@
   text-overflow: ellipsis;
 }
 
+.namespaceName[data-person="rail"] {
+  display: block;
+  inline-size: 100%;
+  white-space: normal;
+  text-align: center;
+}
+
+/* Leaves room for the "'s" that follows, so only "org" wraps below a cut name. */
+.namespaceName[data-person="rail"] bdi {
+  display: inline-block;
+  max-inline-size: calc(100% - 1.1ch);
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+
 @media (hover: hover) and (pointer: fine) {
   .namespaceTrigger:hover > :first-child {
     outline: var(--space-focus-ring) solid var(--color-outline-strong);
