@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
+use lorebay_storage::{ScopeKind, non_removal_tombstones};
 use lorebay_types::{CursorBinding, SortKey};
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use sea_orm::sea_query::{Expr, ExprTrait, Query, SelectStatement};
 use sea_orm::{
     ColumnTrait, Condition, DatabaseTransaction, EntityTrait, JoinType, QueryFilter, QueryOrder,
     QuerySelect, RelationTrait,
@@ -11,9 +12,13 @@ use uuid::Uuid;
 
 use super::agent_names::{agent_name, agent_names};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
+use super::space_access::check_active_person;
 use super::task_result_sections::load_deliverables_for_results;
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
-use crate::entity::{member, space_task, space_task_result as result};
+use crate::entity::{
+    member, space_agent_file as file, space_agent_file_version as version, space_task,
+    space_task_result as result, space_task_result_deliverable as line,
+};
 use crate::repository::{PersonRequestRepository, SpaceRepository, TaskRepository};
 use crate::{
     AgentFileError, AgentFileRole, Allowance, CallContext, CallOperation, CallTarget, Caller,
@@ -52,6 +57,7 @@ pub async fn list_latest_results(
             let spaces = open_spaces(state, handle, caller, "list_files").await?;
             let mut rows = result_rows(
                 handle.transaction(),
+                require_stored_id(&caller.tenant_id)?,
                 spaces.keys().copied(),
                 after,
                 options.page_size + 1,
@@ -89,6 +95,7 @@ pub(super) async fn open_spaces(
     caller: &Caller,
     operation: &'static str,
 ) -> Result<HashMap<Uuid, SpaceIdentity>, AgentFileError> {
+    check_active_person(handle, caller).await?;
     let tx = handle.transaction();
     let joined: Vec<Uuid> = member::Entity::find()
         .select_only()
@@ -128,28 +135,28 @@ pub(super) async fn open_spaces(
     Ok(spaces.identities(&caller.tenant_id, &allowed).await?)
 }
 
+/// Each task's latest finished result that finished with a requested file or link.
 async fn result_rows(
     tx: &DatabaseTransaction,
+    tenant: Uuid,
     spaces: impl Iterator<Item = Uuid>,
     after: Option<(i64, Uuid)>,
     limit: u64,
 ) -> Result<Vec<result::Model>, AgentFileError> {
-    let newer = Alias::new("newer");
-    let column = |column| Expr::col((newer.clone(), column));
-    let superseded = Query::select()
-        .expr(Expr::val(1))
-        .from_as(result::Entity, newer.clone())
-        .and_where(column(result::Column::TaskId).equals((result::Entity, result::Column::TaskId)))
-        .and_where(
-            column(result::Column::Version)
-                .gt(Expr::col((result::Entity, result::Column::Version))),
-        )
-        .to_owned();
     let mut query = result::Entity::find()
         .join(JoinType::InnerJoin, result::Relation::SpaceTask.def())
+        .filter(space_task::Column::TenantId.eq(tenant))
         .filter(space_task::Column::SpaceId.is_in(spaces))
+        .filter(
+            Expr::col((result::Entity, result::Column::Version))
+                .equals((space_task::Entity, space_task::Column::ResultVersion)),
+        )
         .filter(result::Column::Version.gt(0))
-        .filter(Expr::exists(superseded).not());
+        .filter(Expr::not_exists(non_removal_tombstones(
+            ScopeKind::Record,
+            Expr::col((space_task::Entity, space_task::Column::Id)),
+        )))
+        .filter(Expr::exists(requested_files()));
     if let Some((at, id)) = after {
         let at = stored_time(at)?;
         query = query.filter(
@@ -166,6 +173,45 @@ async fn result_rows(
         .limit(limit)
         .all(tx)
         .await?)
+}
+
+/// What `requested` keeps, as a subquery on the outer result.
+fn requested_files() -> SelectStatement {
+    let version_of_line = Condition::all()
+        .add(
+            Expr::col((version::Entity, version::Column::FileId))
+                .equals((line::Entity, line::Column::FileId)),
+        )
+        .add(
+            Expr::col((version::Entity, version::Column::VersionNumber))
+                .equals((line::Entity, line::Column::FileVersionNumber)),
+        );
+    Query::select()
+        .expr(Expr::val(1))
+        .from(line::Entity)
+        .inner_join(
+            file::Entity,
+            Expr::col((file::Entity, file::Column::Id))
+                .equals((line::Entity, line::Column::FileId)),
+        )
+        .join(JoinType::LeftJoin, version::Entity, version_of_line)
+        .and_where(
+            Expr::col((line::Entity, line::Column::TaskResultId))
+                .equals((result::Entity, result::Column::Id)),
+        )
+        .cond_where(
+            Condition::any()
+                .add(Expr::col((file::Entity, file::Column::LinkAddress)).is_not_null())
+                .add(
+                    Condition::all()
+                        .add(
+                            Expr::col((version::Entity, version::Column::Role))
+                                .eq(AgentFileRole::Requested.as_str()),
+                        )
+                        .add(Expr::col((version::Entity, version::Column::ErasedAt)).is_null()),
+                ),
+        )
+        .to_owned()
 }
 
 async fn items(
@@ -185,7 +231,7 @@ async fn items(
         .map(|task| (task.id, task))
         .collect();
     let numbers = tasks.values().map(|task| (task.id, task.number)).collect();
-    let space_ids: Vec<_> = spaces.keys().copied().collect();
+    let space_ids: Vec<_> = tasks.values().map(|task| task.space_id).collect();
     let agents = agent_names(tx, &space_ids).await?;
     // Drafts alone read the space argument, and these rows are all finished results.
     let mut files = load_deliverables_for_results(

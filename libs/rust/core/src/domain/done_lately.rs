@@ -3,17 +3,18 @@ use std::collections::{BTreeMap, HashMap};
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
-use sea_orm::sea_query::Query;
+use lorebay_storage::{ScopeKind, non_removal_tombstones};
+use sea_orm::sea_query::{Alias, CaseStatement, Expr, Query};
 use sea_orm::{
     ColumnTrait, Condition, DatabaseTransaction, EntityTrait, JoinType, QueryFilter, QuerySelect,
-    RelationTrait, prelude::DateTimeWithTimeZone,
+    RelationTrait,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::latest_results::open_spaces;
-use super::space_access::{READ_ROLES, check_space};
-use crate::domain::stored::{require_stored_id, stored_time, wire_time};
+use super::space_access::{READ_ROLES, check_active_person, check_space};
+use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{space_goal as goal, space_task, space_task_result as result};
 use crate::operation::OperationAccess;
 use crate::{AgentFileError, CallTarget, Caller, LibraryState, OperationHandle, SpaceIdentity};
@@ -65,6 +66,7 @@ pub async fn read_done_lately(
         .run_read(caller, "get_figure", target, async |handle| {
             let (identity, spaces) = match space {
                 Some(space) => {
+                    check_active_person(handle, caller).await?;
                     let access = OperationAccess::Read(handle);
                     let found = check_space(access, caller, space, READ_ROLES).await?;
                     let identity = found.identity(handle.transaction()).await?;
@@ -92,19 +94,18 @@ async fn count(
     let starts: Vec<_> = weeks.iter().map(|(_, start)| *start).collect();
     let owner = match space {
         Some(_) => None,
-        None => Some((
-            require_stored_id(&caller.tenant_id)?,
-            require_stored_id(caller.person_id())?,
-        )),
+        None => Some(require_stored_id(caller.person_id())?),
     };
-    let rows = accepted(handle.transaction(), &spaces, owner, starts[0]).await?;
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let rows = accepted(handle.transaction(), (tenant, owner), &spaces, &starts).await?;
     let mut counts: BTreeMap<Uuid, Vec<u64>> = BTreeMap::new();
-    for (space_id, at) in rows {
-        let week = starts.partition_point(|start| *start <= at);
-        if let Some(index) = week.checked_sub(1) {
-            counts
-                .entry(space_id)
-                .or_insert_with(|| vec![0; starts.len()])[index] += 1;
+    for (space_id, week, total) in rows {
+        let week = usize::try_from(week).map_err(anyhow::Error::from)?;
+        let series = counts
+            .entry(space_id)
+            .or_insert_with(|| vec![0; starts.len()]);
+        if let Some(count) = series.get_mut(week) {
+            *count += u64::try_from(total).map_err(anyhow::Error::from)?;
         }
     }
     if let Some(identity) = &space {
@@ -160,27 +161,50 @@ fn week_starts(now: i64, zone: &TimeZone) -> Result<Vec<(Date, i64)>, AgentFileE
         .collect()
 }
 
-/// The space and acceptance time of each accepted result since `since`, each result once.
+/// Accepted results since the first week, counted by space and week, each result once.
 async fn accepted(
     tx: &DatabaseTransaction,
+    (tenant, owner): (Uuid, Option<Uuid>),
     spaces: &HashMap<Uuid, SpaceIdentity>,
-    owner: Option<(Uuid, Uuid)>,
-    since: i64,
-) -> Result<Vec<(Uuid, i64)>, AgentFileError> {
+    starts: &[i64],
+) -> Result<Vec<(Uuid, i64, i64)>, AgentFileError> {
+    let changed = result::Column::ReviewChangedAt;
+    let mut week = CaseStatement::new();
+    for (index, start) in (0_i64..)
+        .zip(starts)
+        .skip(1)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+    {
+        week = week.case(changed.gte(stored_time(*start)?), index);
+    }
+    let since = starts.first().copied().unwrap_or_default();
     let mut query = result::Entity::find()
         .select_only()
         .column(space_task::Column::SpaceId)
-        .column(result::Column::ReviewChangedAt)
+        .column_as(Into::<Expr>::into(week.finally(0_i64)), "week")
+        .column_as(result::Column::Id.count(), "total")
         .join(JoinType::InnerJoin, result::Relation::SpaceTask.def())
+        .filter(result::Column::TenantId.eq(tenant))
+        .filter(space_task::Column::TenantId.eq(tenant))
         .filter(space_task::Column::SpaceId.is_in(spaces.keys().copied()))
         .filter(result::Column::ReviewState.eq("accepted"))
-        .filter(result::Column::ReviewChangedAt.gte(stored_time(since)?));
-    if let Some((tenant, person)) = owner {
+        .filter(changed.gte(stored_time(since)?))
+        .filter(Expr::not_exists(non_removal_tombstones(
+            ScopeKind::Record,
+            Expr::col((space_task::Entity, space_task::Column::Id)),
+        )));
+    if let Some(person) = owner {
         let goals = Query::select()
             .column(goal::Column::Id)
             .from(goal::Entity)
             .and_where(goal::Column::TenantId.eq(tenant))
             .and_where(goal::Column::OwnerPersonId.eq(person))
+            .and_where(Expr::not_exists(non_removal_tombstones(
+                ScopeKind::Record,
+                Expr::col((goal::Entity, goal::Column::Id)),
+            )))
             .to_owned();
         query = query.filter(
             Condition::any()
@@ -188,9 +212,10 @@ async fn accepted(
                 .add(space_task::Column::GoalId.in_subquery(goals)),
         );
     }
-    let rows: Vec<(Uuid, DateTimeWithTimeZone)> = query.into_tuple().all(tx).await?;
-    Ok(rows
-        .into_iter()
-        .map(|(space, at)| (space, wire_time(at)))
-        .collect())
+    Ok(query
+        .group_by(space_task::Column::SpaceId)
+        .group_by(Expr::col(Alias::new("week")))
+        .into_tuple()
+        .all(tx)
+        .await?)
 }
