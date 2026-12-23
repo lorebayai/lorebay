@@ -22,6 +22,10 @@ import {
 
 const noop = () => {};
 
+const takeFocus = (node: HTMLElement | null) => {
+  node?.focus();
+};
+
 /** The props only the task page's result, review and history use. */
 const unused = {
   layout: "page",
@@ -54,22 +58,30 @@ export function LiveRequest({
 }: Omit<TaskPageViewProps, keyof typeof unused> & {
   variant: "dock" | "card";
   requestHref?: string;
-  /** Set once the open request stops waiting, or changes, under the reader. */
-  closed?: { id: string; title: string; asker: string; close: () => void };
+  /** Set once the open request stops waiting under the reader. */
+  closed?: {
+    id: string;
+    title: string;
+    asker: string;
+    outcome?: string;
+    close: () => void;
+  };
 }) {
   const view = useTask({ ...unused, ...props }, useDecisionCapture());
   const receipt = decisionReceipt(view);
-  // What the reader decided here stays theirs to read.
-  if (closed && !view.answerRecord && !receipt) {
+  // What the reader decided here stays theirs to read, and their own reply may
+  // still be on its way when the request leaves.
+  if (closed && !view.requestPending && !view.answerRecord && !receipt) {
+    const said = view.requestError ?? closed.outcome ?? "No longer waiting";
     const notice: WaitingAction = {
       id: closed.id,
       actor: <Mark name={closed.asker} size="md" />,
       title: closed.title,
       short: closed.title,
-      heading: "No longer waiting",
-      subtitle: "No longer waiting",
+      heading: said,
+      subtitle: said,
       // The sheet shows no heading, so it says it here too.
-      hint: variant === "dock" ? "No longer waiting" : undefined,
+      hint: variant === "dock" ? said : undefined,
       openLabel: "View",
       actions:
         variant === "dock" ? (
@@ -87,7 +99,10 @@ export function LiveRequest({
         }}
       />
     ) : (
-      <WaitingCard action={notice} />
+      // The control that had focus is gone with the request.
+      <div ref={takeFocus} tabIndex={-1} role="group" aria-label={said}>
+        <WaitingCard action={notice} />
+      </div>
     );
   }
   const action = currentAction(view);

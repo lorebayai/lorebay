@@ -382,8 +382,14 @@ function createSession(page: LiveOutlinePage, base: string) {
     },
     /** `follow` moves the selection on to each newer latest chapter. */
     select(number: number | undefined, follow = false) {
+      const turned = follow !== following;
       following = follow;
-      if (!attached() || number === state.selected) return;
+      if (!attached()) return;
+      if (number === state.selected) {
+        // A read under way still follows the old way; the pump reads again.
+        if (turned && !accessDeadline) abortWork();
+        return;
+      }
       abortWork();
       show({ selected: number, body: null, chapterUnavailable: false });
       enqueue({ chapter: true });

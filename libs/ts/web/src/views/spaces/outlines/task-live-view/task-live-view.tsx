@@ -524,7 +524,7 @@ export function TaskLiveView(props: TaskLiveViewProps) {
             base,
             navigation,
             candidate.handoffHref,
-            ["request_link", "step_up_link"],
+            ["request", "request_link", "step_up_link"],
             { spaceId },
           ),
         }

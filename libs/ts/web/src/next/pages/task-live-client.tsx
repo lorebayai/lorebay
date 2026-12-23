@@ -26,12 +26,13 @@ import { taskQuestionBinding } from "../../views/spaces/outlines/task-live-view/
 import { CurrentLiveView } from "../layouts/current-namespace";
 import { spaceFileHref } from "./files-data";
 import {
-  boundVersion,
   CHAPTER,
+  decided,
   isReview,
   liveTask,
   projectLiveScene,
   requestWording,
+  waitingItem,
 } from "./task-live-projection";
 import { LiveRequest } from "./task-live-request";
 import {
@@ -139,6 +140,13 @@ export function TaskLiveClient({
     if (number !== undefined) session?.select(number, at === undefined);
   }, [session, number, at]);
 
+  const checked = index?.header?.ended_at
+    ? index.objects
+        .flatMap((row) => (row.kind === "verification_outcome" ? [row.at] : []))
+        .sort()
+        .at(-1)
+    : undefined;
+  const [firstChecked] = useState(checked);
   // The header holds no result, verdict or reason: read the task again when they can change.
   const summary = index?.header?.summary;
   const moved =
@@ -148,12 +156,14 @@ export function TaskLiveClient({
       summary.attempt,
       summary.review,
       summary.review_revision,
+      checked,
     ].join();
   const read = [
     detail.state_changed_at,
     detail.attempt,
     detail.review,
     detail.review_revision,
+    firstChecked,
   ].join();
   const readNow = useEffectEvent(() => {
     if (moved !== read) router.refresh();
@@ -199,11 +209,10 @@ export function TaskLiveClient({
   const own = answerable.filter(({ waits_on }) => waits_on?.id === reader);
   const [chosen, setChosen] = useState<string>();
   const [sheet, setSheet] = useState<string>();
-  const openId = phone
-    ? sheet
-    : view.selection?.kind === "request"
-      ? view.selection.id
-      : undefined;
+  const selectedId =
+    view.selection?.kind === "request" ? view.selection.id : undefined;
+  // A screen narrowed to a phone keeps the request its panel had open.
+  const openId = phone ? (sheet ?? selectedId) : selectedId;
   // The request a person has open stays that one, whatever happens to it.
   const [held, setHeld] = useState<(typeof waits)[number]>();
   if (held?.id !== openId) {
@@ -211,9 +220,17 @@ export function TaskLiveClient({
     if (next || held) setHeld(next);
   }
   const current = held && waits.find(({ id }) => id === held.id);
-  const closed =
-    held && (!current || boundVersion(current) !== boundVersion(held));
+  // An index being read again says nothing about what still waits.
+  const closed = held && index && !current;
+  const outcome = closed
+    ? index.objects.find(
+        (row) => row.kind === "outcome" && row.record.id === held.id,
+      )
+    : undefined;
+  const settled = outcome?.kind === "outcome" ? outcome.record : undefined;
+  const settledBy = settled && decided(settled);
   const request =
+    current ??
     held ??
     answerable.find(({ id }) => id === chosen) ??
     own[0] ??
@@ -233,15 +250,24 @@ export function TaskLiveClient({
     reader,
   );
 
-  const taskHref = sceneRouteHref(webBase, scene, "task", detail.key) ?? "";
-  const requestHref = (key: string) => {
-    const target = URL.parse(taskHref, webBase);
-    target?.searchParams.set("request", key);
-    return target?.href;
-  };
+  const links = useMemo(() => {
+    const route = (name: "task" | "task_live" | "request", key: string) =>
+      sceneRouteHref(webBase, scene, name, key);
+    const task = route("task", detail.key) ?? "";
+    return {
+      route,
+      task,
+      live: route("task_live", detail.key) ?? "",
+      request: (key: string) => {
+        const target = URL.parse(task, webBase);
+        target?.searchParams.set("request", key);
+        return target?.href;
+      },
+      file: (name: string, version?: number) =>
+        spaceFileHref(webBase, scene, name, version),
+    };
+  }, [webBase, scene, detail.key]);
   const chapterQuery = at === undefined ? "" : `?at=${at}`;
-  const fileHref = (name: string, version?: number) =>
-    spaceFileHref(webBase, scene, name, version);
 
   const onLatest = number !== undefined && selected === number;
   const opened = onLatest && body?.chapters[0]?.number === number ? body : null;
@@ -255,10 +281,6 @@ export function TaskLiveClient({
           : "loading";
   const people = snapshot?.people;
   const live = useMemo(() => {
-    const href = (route: "task" | "task_live", key: string) =>
-      sceneRouteHref(webBase, scene, route, key);
-    const task = href("task", detail.key) ?? "";
-    const lives = href("task_live", detail.key) ?? "";
     return projectLiveScene({
       detail,
       index,
@@ -273,19 +295,15 @@ export function TaskLiveClient({
       people: people ?? [],
       reader,
       clock,
-      liveHref: lives,
-      taskHref: task,
-      chapterHref: (chapter) => `${lives}?at=${String(chapter)}`,
-      childHref: (key) => href("task_live", key),
+      liveHref: links.live,
+      taskHref: links.task,
+      chapterHref: (chapter) => `${links.live}?at=${String(chapter)}`,
+      childHref: (key) => links.route("task_live", key),
       knowledgeHref: routePath("knowledge", {
         namespace: scene.namespace,
         space: scene.spaceSlug,
       }),
-      requestHref: (key) => {
-        const target = URL.parse(task, webBase);
-        target?.searchParams.set("request", key);
-        return target?.href;
-      },
+      requestHref: (key) => links.route("request", key),
       download: (file, version) =>
         taskFileContentUrl(
           {
@@ -297,7 +315,7 @@ export function TaskLiveClient({
           file,
           version,
         ).href,
-      fileHref: (name, version) => spaceFileHref(webBase, scene, name, version),
+      fileHref: links.file,
     });
   }, [
     webBase,
@@ -311,6 +329,7 @@ export function TaskLiveClient({
     people,
     reader,
     clock,
+    links,
   ]);
   const offline = snapshot?.status === "offline";
   const shown = offline
@@ -352,13 +371,7 @@ export function TaskLiveClient({
     state: task.state === "working" ? ("waiting" as const) : task.state,
     waiting_requests: [
       ...task.waiting_requests.filter(({ id }) => id !== request.id),
-      {
-        id: request.id,
-        key: request.key ?? "",
-        kind: request.kind,
-        waits_on: request.waits_on,
-        asked_at: request.created_at,
-      },
+      waitingItem(request),
     ],
   };
   const projected = projectTask(asking ?? task, {
@@ -370,9 +383,9 @@ export function TaskLiveClient({
     result: task.result,
     files: [],
     waitingRequest: request,
-    taskHref,
-    requestHref,
-    fileHref,
+    taskHref: links.task,
+    requestHref: links.request,
+    fileHref: links.file,
   });
   const close = () => {
     setSheet(undefined);
@@ -383,13 +396,24 @@ export function TaskLiveClient({
       <LiveRequest
         key={request.id}
         variant={variant}
-        requestHref={requestHref(request.key ?? "")}
+        requestHref={links.request(request.key ?? "")}
         closed={
           closed
             ? {
                 id: request.id,
                 title: requestWording(request),
                 asker: request.requester_agent_name ?? live.agent,
+                outcome:
+                  settledBy &&
+                  [
+                    settledBy.mark,
+                    settled.resolution?.by?.id === reader
+                      ? "you"
+                      : settledBy.by,
+                    settledBy.answer,
+                  ]
+                    .filter(Boolean)
+                    .join(" · "),
                 close,
               }
             : undefined
@@ -400,7 +424,7 @@ export function TaskLiveClient({
         webBase={webBase}
         taskId={detail.task_id}
         taskKey={detail.key}
-        taskHref={taskHref}
+        taskHref={links.task}
         device={phone ? "phone" : "desktop"}
         availability={offline ? "read-only" : "ready"}
         decisionOpen={sheet === request.id}

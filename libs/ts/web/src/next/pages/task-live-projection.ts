@@ -43,13 +43,27 @@ export function liveTask(
     started_at: header.started_at ?? detail.started_at,
     ended_at: header.ended_at === undefined ? detail.ended_at : header.ended_at,
     result: header.draft ?? detail.result,
-    waiting_requests: (header.waits ?? []).map((request) => ({
-      id: request.id,
-      key: request.key ?? "",
-      kind: request.kind,
-      waits_on: request.waits_on,
-      asked_at: request.created_at,
-    })),
+    waiting_requests: (header.waits ?? []).map(waitingItem),
+  };
+}
+
+export function waitingItem(request: OutlineRequest) {
+  return {
+    id: request.id,
+    key: request.key ?? "",
+    kind: request.kind,
+    waits_on: request.waits_on,
+    asked_at: request.created_at,
+  };
+}
+
+export function decided({ resolution, decided_by }: OutlineRequest) {
+  const mark = (resolution && operationVerb(resolution.decision)) ?? "Resolved";
+  return {
+    mark,
+    by: resolution?.by?.name ?? decided_by,
+    // An approval's outcome only repeats its verb, so the action names it.
+    answer: resolution?.outcome === mark ? undefined : resolution?.outcome,
   };
 }
 
@@ -210,21 +224,16 @@ function record(
             : "Question asked",
       };
     case "outcome": {
-      const { resolution, decided_by } = row.record;
       const asked = requestWording(row.record);
-      const mark =
-        (resolution && operationVerb(resolution.decision)) ?? "Resolved";
-      // An approval's outcome only repeats its verb, so the action names it.
-      const answer =
-        resolution?.outcome === mark ? undefined : resolution?.outcome;
+      const { mark, by, answer } = decided(row.record);
       return {
         ...base,
         kind: "answer",
-        actor: resolution?.by?.name ?? decided_by ?? agent,
+        actor: by ?? agent,
         title: answer ?? asked,
         mark,
         detail:
-          [answer && `“${asked}”`, resolution?.channel]
+          [answer && `“${asked}”`, row.record.resolution?.channel]
             .filter(Boolean)
             .join(" · ") || undefined,
       };
@@ -290,6 +299,8 @@ function record(
       return {
         ...base,
         kind: "file",
+        // A file record opens the version it saved, not the result's.
+        revision: row.record.version ?? 1,
         actor: row.record.agent_name,
         title: row.record.title,
         fileId: row.record.id,
