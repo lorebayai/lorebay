@@ -1,11 +1,10 @@
 use std::fmt::Debug;
-use std::sync::Arc;
 
 use anyhow::Result;
 use futures_util::future::BoxFuture;
 use typed_builder::TypedBuilder;
 
-use crate::{Config, InProcessLeases, LeaseKey};
+use crate::LeaseKey;
 
 /// Grants each lease key to one session at a time.
 pub trait JobLeases: Debug + Send + Sync {
@@ -35,9 +34,4 @@ pub trait LeaseSession: Send {
 pub struct JobLeasesCapabilities {
     /// Whether leases hold across processes.
     pub multi_replica: bool,
-}
-
-/// Supplies in-process leases. A server using Postgres leases builds its adapter from the database URL.
-pub fn default_job_leases(_config: &Config) -> Arc<dyn JobLeases> {
-    Arc::new(InProcessLeases::default())
 }

@@ -47,8 +47,6 @@ pub struct ServerConfig {
     pub users_file: Option<PathBuf>,
     /// Users-file people each start joins or promotes as org admins.
     pub server_admins: Vec<ServerAdmin>,
-    #[builder(default = DEFAULT_CREDENTIAL_CLEANUP_INTERVAL_SECONDS)]
-    pub credential_cleanup_interval_seconds: u64,
     pub audit: bool,
     #[serde(deserialize_with = "release_overrides")]
     pub release: BTreeMap<String, bool>,
@@ -203,10 +201,6 @@ impl ServerConfig {
             (
                 "identity.refresh_token_lifetime_seconds",
                 self.identity.refresh_token_lifetime_seconds,
-            ),
-            (
-                "credential_cleanup_interval_seconds",
-                self.credential_cleanup_interval_seconds,
             ),
         ] {
             if !(1..=MAX_DURATION_SECONDS).contains(&value) {
@@ -475,8 +469,6 @@ fn process_roles<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Proce
         .map(|role| ProcessRole::deserialize(role.into_deserializer()))
         .collect()
 }
-
-const DEFAULT_CREDENTIAL_CLEANUP_INTERVAL_SECONDS: u64 = 300;
 
 fn invalid(key: impl Into<String>, reason: impl Into<String>) -> SectionsError {
     SectionsError::Invalid {

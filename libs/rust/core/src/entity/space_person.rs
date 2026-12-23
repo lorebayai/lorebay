@@ -34,6 +34,8 @@ pub struct Model {
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(has_many = "super::home_state::Entity")]
+    HomeState,
     #[sea_orm(has_many = "super::member::Entity")]
     Member,
     #[sea_orm(has_many = "super::space::Entity")]
@@ -68,6 +70,12 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     SpaceTenant,
+}
+
+impl Related<super::home_state::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::HomeState.def()
+    }
 }
 
 impl Related<super::member::Entity> for Entity {

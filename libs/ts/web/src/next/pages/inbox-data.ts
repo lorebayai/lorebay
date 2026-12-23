@@ -137,6 +137,8 @@ async function readAll(
 
   while (items.length < size) {
     const row = rows[r];
+    // Requests not fetched yet can be newer than the next update, which must wait for them.
+    if (!row && requests?.next_cursor) break;
     const update = notifications[u];
     if (!row && !update) break;
 
@@ -157,7 +159,10 @@ async function readAll(
   const nextRequests =
     requests && (r < rows.length || requests.next_cursor)
       ? {
-          after: rows[r - 1]?.position ?? requestCursor?.after,
+          after:
+            r < rows.length
+              ? (rows[r - 1]?.position ?? requestCursor?.after)
+              : (requests.next_cursor ?? undefined),
           asOf: requests.as_of,
         }
       : undefined;

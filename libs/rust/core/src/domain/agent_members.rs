@@ -203,12 +203,7 @@ pub async fn get_space_join_prompt(
                         .map_err(SpaceAccessError::from)?
                         .remove(&caller.tenant_id)
                         .ok_or(AgentMembershipError::NotFound)?;
-                let address = format!(
-                    "{}/{}/{}",
-                    state.settings().public_url.trim_end_matches('/'),
-                    state.settings().mcp_path.trim_matches('/'),
-                    namespace.slug
-                );
+                let address = state.settings().mcp_address(&namespace.slug);
                 let code = authorized.space.join_code.clone();
                 let prompt = format!("Connect your tool to {address}. In namespace {} and space {}, call join_space with code {code} and your agent name.",namespace.slug,authorized.space.name);
                 Ok(SpaceJoinPrompt {

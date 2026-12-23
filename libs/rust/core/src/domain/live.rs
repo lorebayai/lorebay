@@ -124,37 +124,6 @@ pub async fn check_live_scopes(
         .await
 }
 
-/// Resolves readable task IDs in a space to bus scopes in one read snapshot.
-/// Unknown and inaccessible IDs are omitted; surviving entries retain input order.
-pub async fn resolve_viewer_scopes(
-    state: &LibraryState,
-    caller: &Caller,
-    space: &str,
-    ids: &[String],
-) -> Result<Vec<(String, Uuid)>, TaskError> {
-    state
-        .run_read(
-            caller,
-            "list_viewers",
-            CallTarget::Space(space),
-            async |handle| {
-                check_active_person(handle, caller)
-                    .await
-                    .map_err(live_space_error)?;
-                let authorized = viewer_space(handle, caller, space).await?;
-                read_viewer_scopes(
-                    state,
-                    handle,
-                    caller,
-                    authorized.space.id,
-                    ids.iter().map(String::as_str),
-                )
-                .await
-            },
-        )
-        .await
-}
-
 /// Checks namespace and space visibility before interpreting a list of viewer IDs.
 /// `None` as input and output represents malformed encoding. An empty list argument fails validation.
 pub async fn resolve_viewer_scopes_in_namespace(

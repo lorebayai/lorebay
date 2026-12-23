@@ -26,6 +26,7 @@ mod commands;
 mod confirm_links;
 mod discovery;
 mod helpers;
+mod home;
 mod host_accounts;
 mod namespaces;
 mod notifications;

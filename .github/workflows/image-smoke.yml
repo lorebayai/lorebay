@@ -17,6 +17,7 @@ permissions:
 
 jobs:
   image-smoke:
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -62,3 +63,12 @@ jobs:
         run: moon run deploy:image-build
       - name: Smoke Server Image
         run: moon run deploy:image-smoke
+      - name: Free Rust Target Output
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: rm -rf target/x86_64-unknown-linux-musl
+      - name: Prepare Local Deploy Files
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: moon run tests/deploy:local-files
+      - name: Run Deploy Suite
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: moon run tests/deploy:deploy

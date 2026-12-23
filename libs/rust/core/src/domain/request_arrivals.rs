@@ -30,12 +30,13 @@ use super::agent_names::agent_names;
 use super::agent_waiting::{
     allow_waiting_space_policy, readable_waiting_spaces, waiting_words_input,
 };
+use super::live::readable_live_tasks;
 use super::people::people_names;
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::request_arrivals_format::{
     ArrivalLookups, format_acceptance, format_answer, format_cancellation, format_goal_changed,
     format_goal_dropped, format_handoff, format_pursuit_released, format_readable_request,
-    format_unreadable_request,
+    format_unreadable_request, format_upstream_canceled,
 };
 use super::request_decide::live_database_now;
 use super::request_not_me::apply_due_void;
@@ -159,6 +160,28 @@ impl NewArrival {
             source_id: None,
             actor_person_id,
             captured_target: target_session,
+            version: None,
+            created_at,
+        }
+    }
+
+    pub(super) fn upstream_canceled(
+        (space_id, agent_id): (Uuid, Uuid),
+        task_id: Uuid,
+        blocker_id: Uuid,
+        created_at: DateTimeWithTimeZone,
+    ) -> Self {
+        Self {
+            space_id: Some(space_id),
+            agent_id: Some(agent_id),
+            person_id: None,
+            kind: "upstream_canceled",
+            request_id: None,
+            // The write holds the blocker's row; the foreign key on the blocked one would deadlock.
+            task_id: Some(blocker_id),
+            source_id: Some(task_id),
+            actor_person_id: None,
+            captured_target: None,
             version: None,
             created_at,
         }
@@ -386,6 +409,8 @@ struct LoadedLookups {
     expired_picks: HashSet<Uuid>,
     pending_approvals: HashSet<Uuid>,
     projected_requests: HashMap<Uuid, PersonRequestListItem>,
+    /// The blocked tasks and blockers of `upstream_canceled` rows that the reader can read.
+    readable_links: HashSet<Uuid>,
 }
 
 async fn read_session_arrivals(
@@ -498,6 +523,7 @@ async fn render_rows(
     }
     let context = load_context(state, handle, caller, (agent_id, person_id), &rows).await?;
     let mut lookups = load_lookups(handle, caller, &context, &rows).await?;
+    lookups.readable_links = readable_links(state, handle, caller, (&rows, &lookups.tasks)).await?;
     let filtered = filter_rows(&context, &lookups, rows);
     if filtered.is_empty() {
         return Ok(RenderedArrivals {
@@ -514,6 +540,25 @@ async fn render_rows(
     )
     .await?;
     assemble_items(&context, &lookups, filtered)
+}
+
+async fn readable_links(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    (rows, tasks): (&[agent_arrival::Model], &HashMap<Uuid, space_task::Model>),
+) -> Result<HashSet<Uuid>, PersonRequestError> {
+    let linked: Vec<_> = rows
+        .iter()
+        .filter(|row| row.kind == "upstream_canceled")
+        .flat_map(|row| [row.task_id, row.source_id])
+        .flatten()
+        .filter_map(|id| tasks.get(&id).cloned())
+        .collect();
+    if linked.is_empty() {
+        return Ok(HashSet::new());
+    }
+    Ok(readable_live_tasks(state, handle.transaction(), Some(caller), &linked).await?)
 }
 
 async fn load_context(
@@ -653,6 +698,7 @@ async fn load_lookups(
         expired_picks,
         pending_approvals,
         projected_requests: HashMap::new(),
+        readable_links: HashSet::new(),
     })
 }
 
@@ -756,6 +802,11 @@ async fn load_tasks(
     let task_ids: Vec<Uuid> = rows
         .iter()
         .filter_map(|row| row.task_id)
+        .chain(
+            rows.iter()
+                .filter(|row| row.kind == "upstream_canceled")
+                .filter_map(|row| row.source_id),
+        )
         .chain(requests.values().filter_map(|row| row.from_task_id))
         .collect::<BTreeSet<_>>()
         .into_iter()
@@ -1058,12 +1109,22 @@ fn row_reaches_caller(
         "cancellation" | "acceptance" => row
             .task_id
             .is_some_and(|id| lookups.tasks.contains_key(&id)),
+        "upstream_canceled" => upstream_canceled_reaches_caller(lookups, row),
         "goal_changed" | "goal_dropped" | "pursuit_released" => {
             notice_goal_id(row, &lookups.tasks, &lookups.pursuits)
                 .is_some_and(|id| lookups.goals.contains_key(&id))
         }
         _ => false,
     }
+}
+
+fn upstream_canceled_reaches_caller(lookups: &LoadedLookups, row: &agent_arrival::Model) -> bool {
+    let readable = |id: Option<Uuid>| id.is_some_and(|id| lookups.readable_links.contains(&id));
+    let open = row
+        .source_id
+        .and_then(|id| lookups.tasks.get(&id))
+        .is_some_and(|task| matches!(task.state.as_str(), "planned" | "working" | "waiting"));
+    readable(row.task_id) && readable(row.source_id) && open
 }
 
 fn space_reaches_non_request(
@@ -1224,6 +1285,7 @@ fn render_agent_row(
         "answer" => Ok(format_answer(row, lookups)),
         "cancellation" => Ok(format_cancellation(row, lookups)),
         "acceptance" => Ok(format_acceptance(row, lookups)),
+        "upstream_canceled" => Ok(format_upstream_canceled(row, lookups)),
         "goal_changed" => Ok(format_goal_changed(row, lookups)),
         "goal_dropped" => Ok(format_goal_dropped(row, lookups)),
         "pursuit_released" => Ok(format_pursuit_released(row, lookups)),

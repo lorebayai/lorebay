@@ -2,6 +2,7 @@ use std::slice::from_ref;
 
 use sea_orm::{DatabaseTransaction, DbErr, sea_query::LockType};
 use thiserror::Error;
+use uuid::Uuid;
 
 use super::key::{ItemRef, KeyKind, format_key};
 use super::live::readable_live_tasks;
@@ -112,24 +113,27 @@ pub(super) async fn check_task(
     caller: &Caller,
     check: TaskCheck<'_>,
 ) -> Result<Model, TaskAccessError> {
-    Ok(checked_task(access, caller, check, false).await?.0)
+    Ok(checked_task(access, caller, check, None).await?.0)
 }
 
+/// Also locks `also_lock`, a planned child's blockers, when the action is `PlanChild`.
 pub(super) async fn check_task_with_goal(
     access: OperationAccess<'_>,
     caller: &Caller,
     check: TaskCheck<'_>,
+    also_lock: &[Uuid],
 ) -> Result<(Model, Option<space_goal::Model>), TaskAccessError> {
-    checked_task(access, caller, check, true).await
+    checked_task(access, caller, check, Some(also_lock)).await
 }
 
 async fn checked_task(
     access: OperationAccess<'_>,
     caller: &Caller,
     check: TaskCheck<'_>,
-    share_goal: bool,
+    planned_child: Option<&[Uuid]>,
 ) -> Result<(Model, Option<space_goal::Model>), TaskAccessError> {
-    let (task, role, goal) = check_task_party_with_goal(access, caller, check, share_goal).await?;
+    let (task, role, goal) =
+        check_task_party_with_goal(access, caller, check, planned_child).await?;
     if let OperationAccess::Write(write) = access {
         open_space(write, task.space_id, SpaceEntry::Target(role)).await?;
         if ended_refuses(&task, check.action) {
@@ -149,7 +153,7 @@ pub(super) async fn check_task_party(
     caller: &Caller,
     check: TaskCheck<'_>,
 ) -> Result<(Model, SpaceRole), TaskAccessError> {
-    let (task, role, _) = check_task_party_with_goal(access, caller, check, false).await?;
+    let (task, role, _) = check_task_party_with_goal(access, caller, check, None).await?;
     Ok((task, role))
 }
 
@@ -157,7 +161,7 @@ async fn check_task_party_with_goal(
     access: OperationAccess<'_>,
     caller: &Caller,
     check: TaskCheck<'_>,
-    share_goal: bool,
+    planned_child: Option<&[Uuid]>,
 ) -> Result<(Model, SpaceRole, Option<space_goal::Model>), TaskAccessError> {
     let handle = access.handle();
     handle
@@ -197,8 +201,9 @@ async fn check_task_party_with_goal(
             .ok_or(TaskAccessError::NotFound)?,
     };
     check_named_party(connection, &task, caller, role, check.action).await?;
-    let goal = share_task_goal(connection, access, &task, share_goal).await?;
-    let task = lock_task(handle, task, check.action).await?;
+    let goal = share_task_goal(connection, access, &task, planned_child.is_some()).await?;
+    let also_lock = planned_child.unwrap_or_default();
+    let task = lock_task(handle, task, (check.action, also_lock)).await?;
     let role = role_in_space(connection, caller, &task.space_id.to_string())
         .await?
         .ok_or(TaskAccessError::NotFound)?;
@@ -594,8 +599,19 @@ pub(super) fn invalid_state_hint(state: &str) -> &'static str {
 async fn lock_task(
     handle: OperationHandle<'_>,
     task: Model,
-    action: TaskAction,
+    (action, also_lock): (TaskAction, &[Uuid]),
 ) -> Result<Model, TaskAccessError> {
+    if let OperationHandle::Write(_) = handle
+        && !also_lock.is_empty()
+    {
+        // One ascending lock over the parent and the blockers can't deadlock with another writer's.
+        let ids: Vec<_> = also_lock.iter().copied().chain([task.id]).collect();
+        TaskRepository::builder()
+            .connection(handle.transaction())
+            .build()
+            .lock_ids(&ids)
+            .await?;
+    }
     let lock = match action {
         TaskAction::PlanChild | TaskAction::Review => LockType::NoKeyUpdate,
         _ => LockType::Update,
