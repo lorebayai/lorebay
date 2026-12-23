@@ -78,7 +78,8 @@ Sign in per server/namespace (`--namespace`) via device code; `login` alone uses
 A fresh sign-in opens the browser. In Claude Code and Codex shells, commands act as the agent (`--rationale` on `request create`/`change`/`delete`).
 `--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available. Multiple task continuations go to stderr.
 `member list` nests agents in its Agents column and JSON. `--space` takes a slug or `<namespace>/<space>`.
-`request approve`/`decline` decide Approvals or Knowledge proposals (`approve` opens browser for joins; `--no-wait` exits 5). `answer` uses `--proposal-id`.
+`request approve`/`decline` decide Approvals or Knowledge proposals (`approve`
+opens browser for joins; `--no-wait` exits 5). `answer` uses `--proposal-id`.
 Record targets take refs (`acme/team#T-1`) or URLs. Without `--space`, people act in the
 `space use` space and agents name keys in their session space; `request list` and `agent ok` cover the
 namespace, and request IDs need no space. `open` checks requests first.
@@ -91,9 +92,7 @@ Org spaces default to Open. `member add` uses the joining role unless you supply
 Downloads save in `--to`; `--replace` overwrites; no file upload/delete/trash. Knowledge targets also take paths. `--name` sets the name and `move --to` sets the path.
 Move and restore read the current revision. Edit, remove and Rule use `--version`. `--rule false` unmarks. Contributors propose and leads write.
 Rule approvals step up. `context` takes `--revision` and accepts text through `--body-file -`.
-
 ## Configuration
-
 | Environment variable | Default | Values |
 | --- | --- | --- |
 | `LOREBAY_HOME` | `$HOME/.lorebay` | Nonempty directory for `credentials.json`, `credentials.lock` and `agents/` |
