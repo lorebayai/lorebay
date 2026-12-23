@@ -2870,6 +2870,7 @@ pub enum WriteOperation {
     ChangeLapsedClaims,
     ChangeMember,
     ChangeNotificationSettings,
+    ChangePassword,
     ChangePerson,
     ChangePersonGrants,
     ChangeProfile,
