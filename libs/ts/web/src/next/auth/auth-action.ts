@@ -103,8 +103,14 @@ export function returnAddress(value: unknown): URL {
 export function localAuthDestination(
   answer: Exclude<AuthAnswer, { kind: "refused" }>,
 ): URL {
+  if (answer.kind === "signed_in") return returnAddress(answer.next);
+  // A next page's address may be absolute, which is followed on the web's own origin only.
+  const base = new URL(host.bases.web);
+  const target = URL.parse(answer.address, base);
   return returnAddress(
-    answer.kind === "signed_in" ? answer.next : answer.address,
+    target?.origin === base.origin
+      ? target.pathname + target.search + target.hash
+      : "/",
   );
 }
 
