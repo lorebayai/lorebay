@@ -243,11 +243,9 @@ function pickerRoles(
 ) {
   const cap = item.space_role_cap;
   const roleChoices = choicesUnderCap(choices, cap?.role);
-  const cut = cap && roleChoices && roleChoices.length < (choices?.length ?? 0);
   return {
     roleChoices,
-    // Someone already below the limit has no cap reason on their row.
-    ...(cut && cap.role !== authorizedRole(item)
+    ...(cap && roleChoices
       ? {
           capNote: `${viewRole(cap.role)} is the highest role available, set by ${cap.set_by}.`,
         }

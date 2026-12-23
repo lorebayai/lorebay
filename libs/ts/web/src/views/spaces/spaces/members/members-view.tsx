@@ -555,8 +555,8 @@ function Roster({
             name={record.name}
             phone={phone}
             note={
-              "lockReason" in record
-                ? (record.lockReason ?? record.capReason ?? record.capNote)
+              "agents" in record
+                ? (record.lockReason ?? record.capNote ?? record.capReason)
                 : undefined
             }
             onChange={(role) => {
