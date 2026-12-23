@@ -106,16 +106,114 @@ async fn list_inbox_new_work_holds_a_finished_task_until_its_results_are_marked_
     let new_work = "/v1/namespaces/team/inbox?new_work=true";
 
     let listed = get_inbox(&server, access, new_work).await?;
+    let counts = "/v1/namespaces/team/inbox/counts";
+    let counted = get_inbox(&server, access, counts).await?;
     let task = json!({"task": ready});
     let elsewhere = mark_read_ok(&server, access, TEST_USERNAME, None, &task).await?;
     let marked = mark_read_ok(&server, access, "team", None, &task).await?;
 
     assert_eq!(listed["total"], 1, "{listed}");
     assert_eq!(listed["items"][0]["record_id"], ready);
+    assert_eq!(counted["new_work"], 1, "{counted}");
     assert_eq!((elsewhere, marked), (0, 1));
     assert_eq!(get_inbox(&server, access, new_work).await?["total"], 0);
+    assert_eq!(get_inbox(&server, access, counts).await?["new_work"], 0);
     let unread = get_inbox(&server, access, &format!("{list}&unread=true")).await?;
     assert_eq!(unread["items"][0]["record_id"], waiting);
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_inbox_new_work_leaves_out_what_the_caller_cannot_open() -> Result<()> {
+    let server = two_people().await;
+    let mut sessions = Vec::new();
+    for (device, username) in [(3_u8, TEST_USERNAME), (4, "bob")] {
+        let device = URL_SAFE_NO_PAD.encode([device; 32]);
+        let body = json!({"method": "password", "login": username, "password": TEST_PASSWORD});
+        let response = server
+            .create_session("127.0.0.1", Some(&device), None, body)
+            .await;
+        sessions.push(response.json::<Value>().await?);
+    }
+    let access = sessions[0]["access_token"]
+        .as_str()
+        .context("access token")?;
+    let bob = sessions[1]["access_token"]
+        .as_str()
+        .context("access token")?;
+    let owner = login(&server, "bob").await;
+    let space = create_space(&server, &owner, "Bob's work").await;
+    let slug = space["slug"].as_str().context("slug")?;
+    add_member(&server, &owner, slug, TEST_USERNAME).await?;
+    let alice = login(&server, TEST_USERNAME).await;
+    let agent = authorize_agent_in_space(&server, &alice, slug, "leaving-agent").await;
+    let finished = finish_task_for(&server, &agent, &space, json!({})).await?;
+    let list = "/v1/namespaces/team/inbox?kind=results_and_tasks";
+    wait_for_inbox_update(&server, access, list, |item| item["record_id"] == *finished).await?;
+    let counts = "/v1/namespaces/team/inbox/counts";
+    let task = json!({"task": finished});
+
+    let by_bob = mark_read_ok(&server, bob, "team", None, &task).await?;
+    let before = get_inbox(&server, access, counts).await?;
+    let path = format!("/v1/namespaces/team/spaces/{slug}/members/{TEST_USERNAME}");
+    let body = json!({"confirm": true});
+    let removed = request(&server, &owner, Method::DELETE, &path, body).await;
+    let after = get_inbox(&server, access, counts).await?;
+    let by_alice = mark_read_ok(&server, access, "team", None, &task).await?;
+
+    assert_eq!(removed.status(), StatusCode::OK);
+    assert_eq!((by_bob, by_alice), (0, 0));
+    assert_eq!(before["new_work"], 1, "{before}");
+    assert_eq!(after["new_work"], 0, "{after}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn inbox_new_work_refuses_other_callers_and_shapes() -> Result<()> {
+    let server = two_people().await;
+    let device = URL_SAFE_NO_PAD.encode([5_u8; 32]);
+    let body = json!({"method": "password", "login": TEST_USERNAME, "password": TEST_PASSWORD});
+    let session: Value = server
+        .create_session("127.0.0.1", Some(&device), None, body)
+        .await
+        .json()
+        .await?;
+    let access = session["access_token"].as_str().context("access token")?;
+    let cli = server.tokens().await;
+    let cli = cli["access_token"].as_str().context("access token")?;
+    let new_work = "/v1/namespaces/team/inbox?new_work=true";
+
+    let by_cli = server
+        .internal(Method::GET, new_work, "127.0.0.1")
+        .bearer_auth(cli)
+        .send()
+        .await?;
+    assert_problem(by_cli, StatusCode::FORBIDDEN, "caller.browser_only").await;
+    let read_too = server
+        .internal(
+            Method::GET,
+            &format!("{new_work}&unread=false"),
+            "127.0.0.1",
+        )
+        .bearer_auth(access)
+        .send()
+        .await?;
+    assert_problem(
+        read_too,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    let id = "00000000000000000000000000";
+    for bad in [json!({"task": "T-1"}), json!({"task": id, "read": true})] {
+        let response = post_mark_read(&server, access, "team", None, &bad).await;
+        assert_problem(
+            response,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+    }
     Ok(())
 }
 
