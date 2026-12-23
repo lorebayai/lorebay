@@ -1,6 +1,6 @@
 use axum::routing::get;
 use axum::{Json, Router, extract::State};
-use lorebay_core::{DoneLately, SpaceIdentity, read_done_lately};
+use lorebay_core::{DoneLately, NamedSpace, SpaceIdentity, read_done_lately};
 use lorebay_http::{ApiTime, feature_unsupported};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Reference;
@@ -153,17 +153,17 @@ pub(crate) async fn read<S: WebApiState>(
              target-readings.",
         ));
     }
-    let spaces = named_spaces(&query)?;
+    let space = named_space(&query)?;
     let zone = state
         .caller_time_zone(caller.person_id())
         .await
         .map_err(|error| ApiProblem::internal(error.as_ref()))?;
-    let figure = read_done_lately(state.library(), &caller, &spaces, zone.as_deref()).await?;
+    let figure = read_done_lately(state.library(), &caller, space, zone.as_deref()).await?;
     Ok(Json(done_lately(figure)?))
 }
 
 /// The space as `space` and `space_id` name it, after refusing what the figure doesn't take.
-fn named_spaces(query: &FigureQuery) -> Result<Vec<&str>, ApiProblem> {
+fn named_space(query: &FigureQuery) -> Result<NamedSpace<'_>, ApiProblem> {
     let refused = |flag: &str| {
         let detail = format!("done-lately doesn't take {flag}.");
         ApiProblem::new(FIGURES_SUBJECT_NOT_OFFERED, detail)
@@ -182,7 +182,10 @@ fn named_spaces(query: &FigureQuery) -> Result<Vec<&str>, ApiProblem> {
             "Send a space's ID.",
         ));
     }
-    Ok(query.space.as_deref().into_iter().chain(id).collect())
+    Ok(NamedSpace {
+        slug_or_id: query.space.as_deref(),
+        id,
+    })
 }
 
 fn done_lately(figure: DoneLately) -> Result<FigureResponse, ApiProblem> {

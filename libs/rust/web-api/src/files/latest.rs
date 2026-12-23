@@ -17,9 +17,17 @@ use crate::times::api_time;
 #[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ViewQuery {
     /// Only `results`, the latest results with their requested files.
     view: Option<String>,
+    // `PageQuery` reads these two; naming them lets every other parameter be refused.
+    #[param(ignore)]
+    #[serde(rename = "limit")]
+    _limit: Option<String>,
+    #[param(ignore)]
+    #[serde(rename = "cursor")]
+    _cursor: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]

@@ -19,7 +19,10 @@ use crate::entity::{
     member, space_agent_file as file, space_agent_file_version as version, space_task,
     space_task_result as result, space_task_result_deliverable as line,
 };
-use crate::repository::{PersonRequestRepository, SpaceRepository, TaskRepository};
+use crate::repository::{
+    PersonRequestRepository, SpaceRepository, TaskRepository, listed_file_condition,
+    live_version_condition,
+};
 use crate::{
     AgentFileError, AgentFileRole, Allowance, CallContext, CallOperation, CallTarget, Caller,
     FileTaskIdentity, LibraryState, OperationHandle, Page, PageOptions, ResultDeliverable,
@@ -145,6 +148,7 @@ async fn result_rows(
 ) -> Result<Vec<result::Model>, AgentFileError> {
     let mut query = result::Entity::find()
         .join(JoinType::InnerJoin, result::Relation::SpaceTask.def())
+        .filter(result::Column::TenantId.eq(tenant))
         .filter(space_task::Column::TenantId.eq(tenant))
         .filter(space_task::Column::SpaceId.is_in(spaces))
         .filter(
@@ -199,6 +203,7 @@ fn requested_files() -> SelectStatement {
             Expr::col((line::Entity, line::Column::TaskResultId))
                 .equals((result::Entity, result::Column::Id)),
         )
+        .cond_where(listed_file_condition())
         .cond_where(
             Condition::any()
                 .add(Expr::col((file::Entity, file::Column::LinkAddress)).is_not_null())
@@ -208,7 +213,7 @@ fn requested_files() -> SelectStatement {
                             Expr::col((version::Entity, version::Column::Role))
                                 .eq(AgentFileRole::Requested.as_str()),
                         )
-                        .add(Expr::col((version::Entity, version::Column::ErasedAt)).is_null()),
+                        .add(live_version_condition()),
                 ),
         )
         .to_owned()

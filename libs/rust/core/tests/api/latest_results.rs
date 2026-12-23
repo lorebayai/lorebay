@@ -1,12 +1,19 @@
+use std::sync::Arc;
+
 use lorebay_core::{
-    AcceptTaskInput, Caller, DoneLatelySeries, LinkAddress, NewAgentFileLink, NewSpace, NewTask,
-    SpaceVisibility, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTarget,
-    TaskTitle, accept_task, archive_space, create_space, create_task, finish_task, link_agent_file,
-    list_latest_results, read_done_lately, set_goal,
+    AcceptTaskInput, Caller, DoneLatelySeries, LinkAddress, NamedSpace, NewAgentFileLink, NewSpace,
+    NewTask, ResultDeliverable, SpaceVisibility, TaskEnding, TaskFinishInput, TaskResultDraft,
+    TaskResultInput, TaskTarget, TaskTitle, accept_task, archive_space, create_space, create_task,
+    finish_task, link_agent_file, list_latest_results, read_done_lately, set_goal,
 };
+use lorebay_storage::{Scope, ScopeKind};
 
 use super::goals::input as goal_input;
-use super::helpers::{Fixture, TestCallerResolver, org_member, page, with_postgres, with_sqlite};
+use super::helpers::{
+    Fixture, Gates, RefuseRead, TestCallerResolver, finish_registration, org_member, page,
+    register, with_postgres, with_sqlite,
+};
+use super::pins::{space_id, tombstone};
 
 async fn databases(run: impl AsyncFn(&Fixture)) {
     with_postgres(async |fixture| run(fixture).await).await;
@@ -58,7 +65,7 @@ async fn get_figure_counts_accepted_results_by_week_for_reader_and_space() {
         let (bob, _) =
             org_member(&fixture.state, &resolver, &fixture.person, "bob", &["team"]).await;
         let read = async |caller, space: Option<&str>| {
-            let figure = read_done_lately(&fixture.state, caller, space.as_slice(), None)
+            let figure = read_done_lately(&fixture.state, caller, named(space, None), None)
                 .await
                 .unwrap();
             let counts = |series: &DoneLatelySeries| {
@@ -86,7 +93,8 @@ async fn list_latest_results_and_get_figure_refuse_an_agent() {
         fixture.space().await;
 
         let results = list_latest_results(&fixture.state, &fixture.agent, page()).await;
-        let figure = read_done_lately(&fixture.state, &fixture.agent, &[], None).await;
+        let figure =
+            read_done_lately(&fixture.state, &fixture.agent, named(None, None), None).await;
 
         assert!(results.is_err());
         assert!(figure.is_err());
@@ -111,10 +119,10 @@ async fn list_latest_results_leaves_out_a_private_space_the_person_is_not_in() {
         let results = list_latest_results(&fixture.state, &bob, page())
             .await
             .unwrap();
-        let own = read_done_lately(&fixture.state, &bob, &[], None)
+        let own = read_done_lately(&fixture.state, &bob, named(None, None), None)
             .await
             .unwrap();
-        let space = read_done_lately(&fixture.state, &bob, &["secret"], None).await;
+        let space = read_done_lately(&fixture.state, &bob, named(Some("secret"), None), None).await;
 
         assert!(results.items.is_empty());
         assert!(own.series.is_empty());
@@ -143,7 +151,7 @@ async fn get_figure_counts_another_persons_result_on_the_readers_goal() {
         let task = finished_by(fixture, &scout, "team", task).await;
         accept(fixture, &task).await;
 
-        let own = read_done_lately(&fixture.state, &fixture.person, &[], None)
+        let own = read_done_lately(&fixture.state, &fixture.person, named(None, None), None)
             .await
             .unwrap();
 
@@ -151,6 +159,91 @@ async fn get_figure_counts_another_persons_result_on_the_readers_goal() {
         assert_eq!(accepted, 1);
     })
     .await;
+}
+
+#[tokio::test]
+async fn get_figure_answers_a_space_the_policy_refuses_as_not_found() {
+    databases(async |fixture| {
+        fixture.space().await;
+        add_space(fixture, "Ops").await;
+        let ops = read_done_lately(
+            &fixture.state,
+            &fixture.person,
+            named(Some("ops"), None),
+            None,
+        )
+        .await
+        .unwrap()
+        .space
+        .unwrap()
+        .id;
+        let state = fixture.state_with(Gates {
+            caller_policy: Some(Arc::new(RefuseRead {
+                operation: "get_figure",
+                space_id: Some(ops.clone()),
+            })),
+            ..Gates::default()
+        });
+        let read = async |space, id| {
+            read_done_lately(&state, &fixture.person, named(space, id), None)
+                .await
+                .map_err(|error| error.code())
+                .map(|figure| figure.space.unwrap().slug)
+        };
+        let unknown = uuid::Uuid::now_v7().to_string();
+
+        let allowed = read(Some("team"), None).await;
+        let refused = read(Some("ops"), None).await;
+        let beside = read(Some("team"), Some(ops.as_str())).await;
+        let missing = read(Some("team"), Some(unknown.as_str())).await;
+
+        assert_eq!(allowed.unwrap(), "team");
+        assert_eq!(refused, read(Some("nowhere"), None).await);
+        assert_eq!(beside, missing);
+        assert_eq!(beside, refused);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn list_latest_results_leaves_out_a_result_whose_file_or_link_is_erased() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        finished(fixture, "team", "Notes").await;
+        let report = fixture.task("Report").await;
+        let store = register(&fixture.state, &fixture.streams, &fixture.agent, &report).await;
+        finish_registration(fixture, &report, store).await;
+        finish(fixture, &fixture.agent, report.task_id.expose()).await;
+        let space = space_id(fixture).await;
+        let before = list_latest_results(&fixture.state, &fixture.person, page())
+            .await
+            .unwrap();
+
+        for item in &before.items {
+            let ResultDeliverable::File(file) = &item.files[0] else {
+                panic!("expected a file");
+            };
+            let scope = Scope {
+                kind: ScopeKind::File,
+                id: file.file.id.parse().unwrap(),
+            };
+            tombstone(fixture, space, scope).await;
+        }
+        let after = list_latest_results(&fixture.state, &fixture.person, page())
+            .await
+            .unwrap();
+
+        assert_eq!(before.items.len(), 2);
+        assert!(after.items.is_empty());
+    })
+    .await;
+}
+
+fn named<'a>(slug_or_id: Option<&'a str>, id: Option<&'a str>) -> NamedSpace<'a> {
+    let mut space = NamedSpace::default();
+    space.slug_or_id = slug_or_id;
+    space.id = id;
+    space
 }
 
 async fn accept(fixture: &Fixture, task: &str) {
@@ -198,6 +291,23 @@ async fn finished_by(fixture: &Fixture, agent: &Caller, space: &str, task: NewTa
     let link = NewAgentFileLink::builder()
         .address(LinkAddress::try_from("https://example.com/notes".to_owned()).unwrap())
         .build();
+    fixture
+        .state
+        .run_write(async |write| {
+            link_agent_file(write, agent, target(), link).await?;
+            Ok::<_, lorebay_core::AgentFileError>(())
+        })
+        .await
+        .unwrap();
+    finish(fixture, agent, task.task_id.expose()).await;
+    task.task_id.expose().to_owned()
+}
+
+async fn finish(fixture: &Fixture, agent: &Caller, task: &str) {
+    let target = TaskTarget {
+        path_space: None,
+        task_id: task,
+    };
     let draft = TaskResultDraft::builder()
         .headline(Some("Done".to_owned()))
         .build();
@@ -210,16 +320,7 @@ async fn finished_by(fixture: &Fixture, agent: &Caller, space: &str, task: NewTa
     };
     fixture
         .state
-        .run_write(async |write| {
-            link_agent_file(write, agent, target(), link).await?;
-            Ok::<_, lorebay_core::AgentFileError>(())
-        })
+        .run_write(async |write| finish_task(write, agent, target, ending).await)
         .await
         .unwrap();
-    fixture
-        .state
-        .run_write(async |write| finish_task(write, agent, target(), ending).await)
-        .await
-        .unwrap();
-    task.task_id.expose().to_owned()
 }
