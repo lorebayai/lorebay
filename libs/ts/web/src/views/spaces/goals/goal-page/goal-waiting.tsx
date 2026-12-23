@@ -8,6 +8,7 @@ import {
 } from "../../requests/waiting-on-you/inline-decision";
 
 import type { RouteNavigation } from "../../../../shell/route-navigation";
+import { LtrValue } from "@lorebay/ui/ltr-value";
 
 interface WaitingRequestProps {
   navigation: RouteNavigation;
@@ -68,7 +69,7 @@ export function waitingRequest({
         {byline}
         {!goalChange && ` ${verb}`}
         <br />
-        {request.age} ago
+        <LtrValue>{request.age} ago</LtrValue>
       </>
     ),
     title: goalChange ? <>{byline} proposes a change</> : request.question,
@@ -151,7 +152,7 @@ export function waitingConfirmation({
         {age && (
           <>
             <br />
-            {age} ago
+            <LtrValue>{age} ago</LtrValue>
           </>
         )}
       </>
@@ -161,7 +162,9 @@ export function waitingConfirmation({
     figure: unconfirmed === 0 && (
       <>
         <strong>
-          {checkCount} of {checkCount}
+          <LtrValue>
+            {checkCount} of {checkCount}
+          </LtrValue>
         </strong>{" "}
         checks pass
       </>

@@ -132,6 +132,8 @@ export type Scenario = {
   state: InboxStoryState;
 
   phone?: boolean;
+  /** Replaces the subjects of the named updates. */
+  subjects?: Readonly<Record<string, string>>;
   /** Replaces parts of the state's own request, such as the review it carries. */
   request?: Partial<Request>;
   /** Opens the goal confirmation over the state's own request. */
@@ -345,6 +347,7 @@ export function InboxStory({
 
   phone: phoneStory,
   request: replacement,
+  subjects,
   confirmation,
   allTab,
   startOffline,
@@ -783,7 +786,12 @@ export function InboxStory({
       : older === "done" && state !== "all-server"
         ? [...sourceUpdates(state), ...updates.filter(({ earlier }) => earlier)]
         : sourceUpdates(state)
-  ).filter(({ space }) => visibleSpace(space));
+  )
+    .filter(({ space }) => visibleSpace(space))
+    .map((record) => ({
+      ...record,
+      object: subjects?.[record.id] ?? record.object,
+    }));
   const standaloneHistory = linkedQueue
     ? []
     : allRequests.flatMap((request) =>

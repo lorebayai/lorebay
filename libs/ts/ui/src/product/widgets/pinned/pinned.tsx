@@ -230,7 +230,7 @@ function PinTile({
         </span>
       )}
       <a ref={onLink} className={styles.name} href={pin.href}>
-        {pin.title}
+        <bdi>{pin.title}</bdi>
       </a>
       <span className={styles.meta}>
         {detailed && <Icon icon={icon} className={styles.kindIcon} />}
@@ -456,7 +456,7 @@ export function Pinned({
               <li key={pin.id} className={styles.unavailableRow}>
                 <StatusLabel object="file" state="cant-open" />
                 <span className={styles.unavailableTitle} title={pin.title}>
-                  {pin.title}
+                  <bdi>{pin.title}</bdi>
                 </span>
                 {onUnpin && (
                   <Button

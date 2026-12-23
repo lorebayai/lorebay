@@ -53,6 +53,7 @@ import {
 } from "react";
 import { useFeedArrivals } from "./feed-arrivals";
 import css from "./feed-view.module.css";
+import { LtrValue } from "@lorebay/ui/ltr-value";
 
 export type FeedItem = Omit<FeedEntryProps, "onOpen" | "actions"> & {
   id: string;
@@ -209,12 +210,14 @@ function Decision({
       <h3>{waitingLabel}</h3>
       <p className={css.asker}>
         <AgentMark name={request.asker} harness={undefined} nested />
-        <span>asks · {request.age}</span>
+        <span>
+          asks · <LtrValue>{request.age}</LtrValue>
+        </span>
       </p>
       <CardTitle level={3} variant="record">
         {request.question}
       </CardTitle>
-      {request.meanwhile && <p>{request.meanwhile}</p>}
+      {request.meanwhile && <p dir="auto">{request.meanwhile}</p>}
       {(decide || request.requiresStepUp || request.stepUpHref || outcome) && (
         <InlineDecision
           request={request}

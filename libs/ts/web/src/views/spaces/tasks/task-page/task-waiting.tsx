@@ -24,6 +24,7 @@ import { ChecksSummary } from "./tested-popover";
 import { ReadOnlyTaskRequestDetail } from "./task-request-controls";
 import type { SponsorQuestionTopic, TaskView } from "./use-task";
 import css from "./page.module.css";
+import { LtrValue } from "@lorebay/ui/ltr-value";
 
 function RequestKeyLink({
   ask,
@@ -264,7 +265,7 @@ export function readOnlyRequest(view: TaskView): WaitingAction | undefined {
         {!unavailableReason && (ask.requestKey || age) && (
           <small className={css.actionOrigin}>
             <RequestKeyLink ask={ask} view={view} hasTrailing={Boolean(age)} />
-            {age ? `${age} ago` : null}
+            {age ? <LtrValue>{age} ago</LtrValue> : null}
           </small>
         )}
       </>
@@ -366,7 +367,7 @@ export function currentAction(view: TaskView): WaitingAction | undefined {
           />
           {ask.from ? <Link href={ask.from.href}>{ask.from.title}</Link> : null}
           {ask.from && ask.age ? ", " : ""}
-          {age && `${age} ago`}
+          {age && <LtrValue>{age} ago</LtrValue>}
         </small>
       </>
     ),
@@ -433,7 +434,12 @@ function reviewBarAction(view: TaskView): WaitingAction | undefined {
     subtitle: (
       <>
         <Name name={ask.who} label={ask.name} /> {ask.verb}
-        {ask.age ? ` · ${ask.age} ago` : null}
+        {ask.age ? (
+          <>
+            {" "}
+            · <LtrValue>{ask.age} ago</LtrValue>
+          </>
+        ) : null}
       </>
     ),
     openLabel: "Review",

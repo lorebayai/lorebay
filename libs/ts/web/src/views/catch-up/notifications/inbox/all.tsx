@@ -32,7 +32,9 @@ function Sentence({ item }: { item: Activity }) {
   return (
     <>
       {before && `${before} `}
-      <strong>{item.object}</strong>
+      <strong>
+        <bdi>{item.object}</bdi>
+      </strong>
       {item.after && ` ${item.after}`}
     </>
   );
@@ -164,7 +166,9 @@ export function AllList({
                   )}
                   <span className={css.activitySentence} aria-hidden="true">
                     <strong>
-                      {item.title ?? item.text ?? capital(item.object ?? "")}
+                      <bdi>
+                        {item.title ?? item.text ?? capital(item.object ?? "")}
+                      </bdi>
                     </strong>
                   </span>
                   {error ? (

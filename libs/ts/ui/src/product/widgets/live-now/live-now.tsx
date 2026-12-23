@@ -239,7 +239,9 @@ function Update({ item, now }: { item: LiveNowItem; now: number | null }) {
       since={ageLabel(item.reportedAt, now)}
     />
   ) : (
-    <span className={styles.quote}>“{item.headline}”</span>
+    <span className={styles.quote} dir="auto">
+      “{item.headline}”
+    </span>
   );
 }
 
@@ -256,7 +258,7 @@ function FoldedTasks({
     <ul className={styles.tasks} role="list" aria-label="Live tasks">
       {tasks.map(({ key, title, reportedAt, waitingOn, headline }) => (
         <li key={key}>
-          <Tag>{key}</Tag> {title}
+          <Tag>{key}</Tag> <bdi>{title}</bdi>
           <Dot />
           {waitingOn ? (
             <StatusLabel
@@ -301,7 +303,7 @@ function CompactRun({
       />
       <div className={styles.compactText}>
         <p className={styles.compactTitle}>
-          <strong>{item.title}</strong>
+          <strong dir="auto">{item.title}</strong>
           <VisuallyHidden>, {agent.name}</VisuallyHidden>
           {request && (
             <>
@@ -343,7 +345,9 @@ function DetailedRun({
   return (
     <li className={styles.run}>
       <div className={styles.byline}>
-        <strong className={styles.title}>{item.title}</strong>
+        <strong className={styles.title} dir="auto">
+          {item.title}
+        </strong>
         <Tag>{item.key}</Tag>
         <AgentMark
           name={agent.name}
@@ -490,7 +494,7 @@ export function LiveNow({
       : state;
   const body = (
     <>
-      <p className={styles.lead}>
+      <p className={styles.lead} dir="auto">
         {rows.length} running.{" "}
         <span>
           {askCount

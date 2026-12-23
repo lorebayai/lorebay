@@ -9,6 +9,7 @@ import { cx } from "../../../styles/cx";
 import { HarnessLogo } from "../../agents/harness-logo";
 import { personInitials } from "../../shared/person-initials";
 import css from "./space-list.module.css";
+import { LtrValue } from "../../../primitives/ltr-value";
 
 export type Tone = "attention" | "risk" | "off" | "good" | "quiet";
 
@@ -63,7 +64,11 @@ export function Dot({
     <span className={css.mark} data-tone={tone}>
       <i aria-hidden="true" />
       <span>{word}</span>
-      {age && <span className={css.markAge}>{age}</span>}
+      {age && (
+        <span className={css.markAge}>
+          <LtrValue>{age}</LtrValue>
+        </span>
+      )}
     </span>
   );
 }
@@ -216,7 +221,11 @@ function RowRecord({
       )}
       <span className={css.rowText}>
         <span className={css.rowTitle}>{title}</span>
-        {hasReason && <span className={css.reason}>{reason}</span>}
+        {hasReason && (
+          <span className={css.reason} dir="auto">
+            {reason}
+          </span>
+        )}
       </span>
       {!role && marker}
       {figure && <span className={css.rowFigure}>{figure}</span>}

@@ -30,10 +30,12 @@ export const CaughtUpPhone: Story = {
   name: "Caught up · phone",
 };
 export const Default: Story = {
+  tags: ["rtl"],
   ...story("default"),
   name: "Unseen first",
 };
 export const DefaultPhone: Story = {
+  tags: ["rtl"],
   ...story("default", true),
   name: "Unseen first · phone",
 };

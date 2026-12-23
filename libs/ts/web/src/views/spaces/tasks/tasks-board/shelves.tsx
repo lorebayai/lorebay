@@ -22,6 +22,7 @@ import css from "./shelf-layout.module.css";
 import { TaskFold } from "../tasks-list/task-fold";
 import { CardAgent, type GroupBy } from "./kanban-board";
 import shelves from "./shelves.module.css";
+import { LtrValue } from "@lorebay/ui/ltr-value";
 
 function ShelfFold({
   initiallyOpen = false,
@@ -129,13 +130,19 @@ function ShelfGoal({
             <CheckPip key={check.key} state={check.state} size="md" />
           ))}
           <span>
-            {goal.passed} of {goal.total} checks
+            <LtrValue>
+              {goal.passed} of {goal.total}
+            </LtrValue>{" "}
+            checks
           </span>
         </span>
         {budget && (
           <div className={shelves.goalBudget}>
             <span>
-              Spend {money(budget.used)} of {money(budget.cap)}
+              Spend{" "}
+              <LtrValue>
+                {money(budget.used)} of {money(budget.cap)}
+              </LtrValue>
             </span>
             <div className={shelves.goalSpend}>
               <Meter
@@ -297,7 +304,11 @@ export function Shelves({
           }
           tone={tone(task)}
         />
-        {task.age && <small>{task.age}</small>}
+        {task.age && (
+          <small>
+            <LtrValue>{task.age}</LtrValue>
+          </small>
+        )}
       </span>
     );
   }
@@ -315,13 +326,15 @@ export function Shelves({
       >
         <span className={shelves.stripTitle}>
           <TaskMark task={task} />
-          <strong>{task.title}</strong>
+          <strong dir="auto">{task.title}</strong>
           {unseen?.has(task.key) && (
             <VisuallyHidden>Changed since you looked.</VisuallyHidden>
           )}
         </span>
         {task.status !== "quiet" && (
-          <span className={shelves.stripReason}>{task.reason}</span>
+          <span className={shelves.stripReason} dir="auto">
+            {task.reason}
+          </span>
         )}
         {!inRack && <CardAgent name={task.agent} info={task.agentInfo} />}
         {stateAndAge(task)}
@@ -392,7 +405,8 @@ export function Shelves({
                         <span title={latest.headline}>{latest.headline}</span>
                         <small title={latest.elapsed + " elapsed"}>
                           <VisuallyHidden>Elapsed </VisuallyHidden>
-                          {latest.elapsed} · {latest.updatedAge} ago
+                          <LtrValue>{latest.elapsed}</LtrValue> ·{" "}
+                          <LtrValue>{latest.updatedAge} ago</LtrValue>
                         </small>
                       </span>
                     )}

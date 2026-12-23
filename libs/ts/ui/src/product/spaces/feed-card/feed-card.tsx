@@ -22,6 +22,7 @@ import { InlineOverflow } from "../../../styles/inline-overflow";
 import { useOverflowProps } from "../../../styles/overflow";
 import { partClassName } from "../../../styles/part-class-name";
 import styles from "./feed-card.module.css";
+import { LtrValue } from "../../../primitives/ltr-value";
 
 type DivProps = Omit<PartProps<"div">, "children">;
 
@@ -119,7 +120,9 @@ function CompactCard({
                   {kind} · {space}
                 </div>
               )}
-              <div className={styles.headline}>{headline}</div>
+              <div className={styles.headline}>
+                <bdi>{headline}</bdi>
+              </div>
               {!showActor && meta}
             </div>
             {size === "lg" && figure && (
@@ -128,7 +131,9 @@ function CompactCard({
             {showActor && status && (
               <span className={styles.compactStatus}>{status}</span>
             )}
-            <span className={styles.compactTime}>{time}</span>
+            <span className={styles.compactTime}>
+              <LtrValue>{time}</LtrValue>
+            </span>
             {!seen && <UnseenDot compact />}
           </div>
         ),
@@ -177,10 +182,10 @@ function CardHeader({
             tabIndex={scrolling.tabIndex ?? -1}
           >
             {code && <span className={styles.code}>{code}</span>}
-            <strong>{title}</strong>
+            <strong dir="auto">{title}</strong>
             {!seen && <UnseenDot />}
             <span>
-              {context} · {time}
+              <bdi>{context}</bdi> · <LtrValue>{time}</LtrValue>
             </span>
           </h3>
         </div>

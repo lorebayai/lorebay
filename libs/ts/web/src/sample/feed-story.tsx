@@ -69,6 +69,7 @@ import {
   type StreamCard,
 } from "./spaces-shared";
 import css from "../views/spaces/spaces/space-content.module.css";
+import { LtrValue } from "@lorebay/ui/ltr-value";
 
 const fields = ["space", "goal", "agent", "kind", "people"] as const;
 type Field = (typeof fields)[number];
@@ -205,12 +206,12 @@ function driveCard(
                 knowTarget(card, href);
               }}
             >
-              {keepUnits(change.text)}
+              <bdi>{keepUnits(change.text)}</bdi>
             </Link>
           ) : (
-            keepUnits(change.text)
+            <bdi>{keepUnits(change.text)}</bdi>
           )}
-          {change.quote && <q>{keepUnits(change.quote)}</q>}
+          {change.quote && <q dir="auto">{keepUnits(change.quote)}</q>}
         </>
       ),
       figure: change.status ? (
@@ -256,8 +257,10 @@ function driveCard(
                 : state) as CheckPipState,
           }))}
         />
-        {checked(card.checks)} of {card.checks.length}
-        {!phone && " checked"}
+        <LtrValue>
+          {checked(card.checks)} of {card.checks.length}
+          {!phone && " checked"}
+        </LtrValue>
       </span>
     ),
     changes: card.changes
@@ -295,9 +298,11 @@ function driveCard(
               label: (
                 <>
                   <Actor name={folding.author} person={folding.person} />
-                  {foldedCounts(card.folded.changes)
-                    .map(({ count, label }) => `${String(count)} ${label}`)
-                    .join(", ")}
+                  <bdi>
+                    {foldedCounts(card.folded.changes)
+                      .map(({ count, label }) => `${String(count)} ${label}`)
+                      .join(", ")}
+                  </bdi>
                 </>
               ),
               changes: card.folded.changes.map(changePresentation),
@@ -310,10 +315,12 @@ function driveCard(
               id: "reading",
               label: (
                 <>
-                  {card.reading.label} · {card.reading.changes.length} readings
-                  · Latest{" "}
+                  <bdi>
+                    {card.reading.label} · {card.reading.changes.length}{" "}
+                    readings · Latest
+                  </bdi>{" "}
                   <Actor name={reading.author} person={reading.person} />{" "}
-                  {keepUnits(reading.text)}
+                  <bdi>{keepUnits(reading.text)}</bdi>
                 </>
               ),
               changes: card.reading.changes.map(changePresentation),

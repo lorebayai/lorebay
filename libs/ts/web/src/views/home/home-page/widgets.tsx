@@ -525,7 +525,7 @@ export function WaitingContents({
               />
               <time>{first.age}</time>
             </div>
-            <h3 tabIndex={-1} data-home-question>
+            <h3 tabIndex={-1} data-home-question dir="auto">
               {first.question}
             </h3>
           </div>
@@ -578,7 +578,7 @@ export function WaitingContents({
             }}
             aria-label={`${String(more)} more in the Inbox`}
           >
-            <span>{more} more</span>
+            <span dir="auto">{more} more</span>
             <Icon icon={ChevronRight} />
           </a>
         </footer>

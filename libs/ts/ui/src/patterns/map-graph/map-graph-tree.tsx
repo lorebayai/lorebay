@@ -86,7 +86,9 @@ function TreeNode({
               </strong>
             )}
             {node.quote && (
-              <small className={styles.quote}>“{node.quote}”</small>
+              <small className={styles.quote} dir="auto">
+                “{node.quote}”
+              </small>
             )}
             {node.links?.map((link) => (
               <small key={link.id} className={styles.linkLabel}>
@@ -129,7 +131,9 @@ function TreeNode({
               <span key={link.id} className={styles.link}>
                 {link.mark}
                 {link.detail && (
-                  <small className={styles.linkAge}>{link.detail}</small>
+                  <small className={styles.linkAge}>
+                    <bdi>{link.detail}</bdi>
+                  </small>
                 )}
               </span>
             ))}

@@ -17,6 +17,7 @@ import type { Ask, RequestPager } from "./model";
 import css from "./task-request-controls.module.css";
 import { isAskForReader } from "./model";
 import type { TaskView } from "./use-task";
+import { LtrValue } from "@lorebay/ui/ltr-value";
 
 export function TaskRequestPager({
   position,
@@ -37,7 +38,9 @@ export function TaskRequestPager({
         onClick={onPrevious}
       />
       <span className={css.pagerCount} aria-live="polite">
-        {position} of {total}
+        <LtrValue>
+          {position} of {total}
+        </LtrValue>
       </span>
       <IconButton
         size={size}
@@ -410,7 +413,11 @@ export function ReadOnlyTaskRequestDetail({
   if (unavailableReason) {
     return (
       <>
-        {age && <span>Asked {age} ago</span>}
+        {age && (
+          <span dir="auto">
+            Asked <LtrValue>{age} ago</LtrValue>
+          </span>
+        )}
         {availability === "read-only" ? (
           <CapabilityLine cause="read-only">{unavailableReason}</CapabilityLine>
         ) : (

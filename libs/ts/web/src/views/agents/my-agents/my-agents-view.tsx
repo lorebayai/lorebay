@@ -405,7 +405,11 @@ function AgentRequest({
   navigation: RouteNavigation;
 }) {
   if (!phone)
-    return <p className={styles.inlineQuestion}>{request.question}</p>;
+    return (
+      <p className={styles.inlineQuestion} dir="auto">
+        {request.question}
+      </p>
+    );
   const shown = shownTarget(request.target);
   const space = record.spaces.find(({ id }) => id === request.target.spaceId);
   return (
@@ -1361,6 +1365,7 @@ export function MyAgentsView({
                           >
                             <span
                               className={styles.countChip}
+                              dir="auto"
                               data-mark={value}
                             >
                               {count === undefined

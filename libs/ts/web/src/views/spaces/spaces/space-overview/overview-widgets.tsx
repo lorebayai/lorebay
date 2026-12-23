@@ -55,6 +55,7 @@ import {
 import type { useQuestionAcceptance } from "../../tasks/task-page/use-task";
 import { InlineDecision } from "../../requests/waiting-on-you/inline-decision";
 import css from "../space-content.module.css";
+import { LtrValue } from "@lorebay/ui/ltr-value";
 type SummaryRow = {
   id: string;
   title: string;
@@ -768,7 +769,13 @@ function WaitingOnPeople({
         <p className={css.actor}>
           {phone && <span>{waitCount} waiting · </span>}
           <span>
-            {blockingCount} blocking{oldestWait && ` · oldest ${oldestWait}`}
+            <LtrValue>{blockingCount} blocking</LtrValue>
+            {oldestWait && (
+              <>
+                {" "}
+                · <bdi>oldest {oldestWait}</bdi>
+              </>
+            )}
           </span>
           {!phone && size !== "S" && (
             <>
@@ -796,7 +803,9 @@ function WaitingOnPeople({
               <Identity actor={actors[question.asker]} name={question.asker} />{" "}
               asks
             </span>
-            <span>{question.age}</span>
+            <span>
+              <LtrValue>{question.age}</LtrValue>
+            </span>
           </p>
           <CardTitle level={3} variant="question">
             {question.question}
@@ -854,7 +863,8 @@ function WaitingOnPeople({
             actor={actors[reviewRequest.asker]}
             name={reviewRequest.asker}
           />{" "}
-          Review · {reviewRequest.target.title} · {reviewRequest.age}
+          Review · <bdi>{reviewRequest.target.title}</bdi> ·{" "}
+          <LtrValue>{reviewRequest.age}</LtrValue>
         </Button>
       )}
       {!phone &&
@@ -864,7 +874,9 @@ function WaitingOnPeople({
             <span className={css.actor}>
               <Identity actor={actors[agent]} name={agent} /> {q} · for {who}
             </span>
-            <span>{age}</span>
+            <span>
+              <LtrValue>{age}</LtrValue>
+            </span>
           </div>
         ))}
       {size === "L" && isReleased("figures", navigation.released) && (

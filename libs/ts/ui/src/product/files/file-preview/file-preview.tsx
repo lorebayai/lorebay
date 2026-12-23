@@ -48,6 +48,7 @@ import {
   TaskFilePreview,
   type TaskFilePreviewProps,
 } from "./task-file-preview";
+import { LtrValue } from "../../../primitives/ltr-value";
 
 export type FilePreviewSource =
   | {
@@ -185,7 +186,9 @@ function Attribution({
           </AvatarFallback>
         </Avatar>
         <strong>{source.name}</strong>
-        <span>· {source.age}</span>
+        <span>
+          · <LtrValue>{source.age}</LtrValue>
+        </span>
       </div>
     );
   }
@@ -200,7 +203,7 @@ function Attribution({
           · <span className={styles.mono}>{source.task.key}</span>{" "}
           {source.task.title}
         </span>{" "}
-        · {source.age}
+        · <LtrValue>{source.age}</LtrValue>
       </span>
     </div>
   );
@@ -221,16 +224,21 @@ function FileHeader({
 }) {
   return (
     <header className={styles.header}>
-      <h2 className={styles.title}>{file.title}</h2>
+      <h2 className={styles.title} dir="auto">
+        {file.title}
+      </h2>
       <p className={styles.fileKind}>
-        {file.kindLabel} · {file.name} ·{" "}
-        <span className={styles.mono}>{file.version}</span>
+        {file.kindLabel} · <LtrValue>{file.name}</LtrValue> ·{" "}
+        <LtrValue className={styles.mono}>{file.version}</LtrValue>
       </p>
       {smallDetails && <p className={styles.compactDetails}>{smallDetails}</p>}
       <Attribution source={file.source} copy={copy} />
       <p className={cx(styles.metadata, styles.storage)}>
         <span>
-          {copy.stored} · <Figures text={file.size} className={styles.figure} />
+          {copy.stored} ·{" "}
+          <LtrValue>
+            <Figures text={file.size} className={styles.figure} />
+          </LtrValue>
           {file.storedDetails && <> · {file.storedDetails}</>}
         </span>
       </p>
@@ -511,8 +519,8 @@ function PdfPreview({
         copy={copy}
         smallDetails={
           <>
-            {file.kindLabel} · {file.size} ·{" "}
-            {copy.pageCount(content.pages.length)}
+            {file.kindLabel} · <LtrValue>{file.size}</LtrValue> ·{" "}
+            <bdi>{copy.pageCount(content.pages.length)}</bdi>
           </>
         }
         actions={

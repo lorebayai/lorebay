@@ -264,7 +264,7 @@ export function Deadlines({
     if (size === "S") {
       body = (
         <>
-          <p className={styles.lead}>
+          <p className={styles.lead} dir="auto">
             {countLabel(rows.length)} <span>in 4 weeks.</span>
           </p>
           <TimelineChart

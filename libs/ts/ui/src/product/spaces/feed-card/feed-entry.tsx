@@ -14,6 +14,7 @@ import { InlineOverflow } from "../../../styles/inline-overflow";
 import { Tile, type TileProps } from "../../../primitives/tile";
 import type { FeedCardChange } from "./feed-card";
 import css from "./feed-entry.module.css";
+import { LtrValue } from "../../../primitives/ltr-value";
 
 export type FeedEntryContent = {
   quote?: string;
@@ -71,7 +72,7 @@ export function FeedEntryDetails({
       {quote && (
         <div className={css.quote}>
           <InlineOverflow as="div" className={css.quotation}>
-            <q>{quote}</q>
+            <q dir="auto">{quote}</q>
           </InlineOverflow>
           {byline}
         </div>
@@ -129,8 +130,15 @@ export function FeedEntry({
               onOpen(event.currentTarget);
             }}
           >
-            <span>{title}</span>
-            <small>{title === space ? time : `${space} · ${time}`}</small>
+            <span dir="auto">{title}</span>
+            <small>
+              {title !== space && (
+                <>
+                  <bdi>{space}</bdi> ·{" "}
+                </>
+              )}
+              <LtrValue>{time}</LtrValue>
+            </small>
           </Button>
         </h3>
         {unseen && (

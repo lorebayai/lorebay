@@ -38,6 +38,7 @@ import { FileShelf } from "../../files/file-shelf";
 import { AgentMark, type AgentMarkProps } from "../../shared/agent-mark";
 import { StatusLabel, type StatusState } from "../../shared/status-label";
 import styles from "./latest-results.module.css";
+import { LtrValue } from "../../../primitives/ltr-value";
 
 const title = "Latest results";
 const arrivalsTitle = "Results that arrived, last 30 days";
@@ -205,7 +206,9 @@ function ResultCard({ result }: { result: LatestResult }) {
         />
       </span>
       <VisuallyHidden>Open </VisuallyHidden>
-      <b className={styles.resultTitle}>{title}</b>
+      <b className={styles.resultTitle} dir="auto">
+        {title}
+      </b>
       <span className={styles.facts}>
         {file.kind} · {file.facts}
       </span>
@@ -216,7 +219,10 @@ function ResultCard({ result }: { result: LatestResult }) {
           title={agent.name}
           nested
         />
-        <span className={styles.resultAge}> · {age}</span>
+        <span className={styles.resultAge}>
+          {" "}
+          · <LtrValue>{age}</LtrValue>
+        </span>
       </span>
       <span className={styles.tags}>
         <StatusLabel className={styles.review} object="review" state={review} />
@@ -465,7 +471,7 @@ export function LatestResults({
       )}
       {ready && variant !== "cover-shelf" && (
         <>
-          <p className={styles.lead}>
+          <p className={styles.lead} dir="auto">
             {number.format(reviewCount)} to review.{" "}
             <span>
               {myCount === 0
