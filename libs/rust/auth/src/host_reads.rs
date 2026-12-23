@@ -123,6 +123,7 @@ pub async fn account_identities_in(
 }
 
 /// Whether the ID is the account's browser session, not ended and used within 400 days.
+/// Before writing on the answer, lock the account with `lock_notification_account_in`.
 pub async fn session_is_live_in(
     connection: &impl ConnectionTrait,
     account: Uuid,

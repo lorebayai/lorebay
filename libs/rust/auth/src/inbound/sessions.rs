@@ -39,7 +39,8 @@ pub enum SessionsEnd {
     PasswordChanged,
     PasswordRecovered,
     /// A new authenticator was set up: ends sessions whenever they signed in, whatever the cutoff,
-    /// and records no account event.
+    /// and records no account event. Pass the set-up's own time: the same cutoff replays the first
+    /// answer for 30 days.
     SecondStepSetUp,
     SignedOutElsewhere,
 }

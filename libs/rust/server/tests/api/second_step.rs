@@ -2,10 +2,10 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use axum::Router;
 use axum::routing::get;
-use futures_util::future::BoxFuture;
+use futures_util::future::{BoxFuture, ready};
 use lorebay_auth::{
     AccountChangeError, AccountFeature, AccountFlow, AccountInbound, AccountStore,
     AccountStoreCapabilities, AuthState, DatabaseAccounts, EmailChange, EmailChangeReason,
@@ -14,8 +14,10 @@ use lorebay_auth::{
 };
 use lorebay_http::IdempotencyKey;
 use lorebay_server::{AppState, HostRoute, Listener};
-use lorebay_types::{Secret, Surface};
+use lorebay_types::{Secret, Surface, Unsupported};
 use reqwest::{Client, Method, Response, StatusCode};
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::Value;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
@@ -78,6 +80,12 @@ async fn session_is_served_only_while_store_and_record_say_passed() {
     assert!(listed["items"][0]["second_step_passed_at"].is_string());
     store.answer(SecondStep::Required);
     assert_problem(ordinary().await, StatusCode::FORBIDDEN, HELD).await;
+    store.fail();
+    let failed = ordinary().await;
+    assert_problem(failed, StatusCode::INTERNAL_SERVER_ERROR, "server.internal").await;
+    store.answer(SecondStep::Required);
+    mark_passkey(&server.auth, session.id).await;
+    assert_eq!(ordinary().await.status(), StatusCode::OK);
     server.stop().await;
 }
 
@@ -174,11 +182,22 @@ fn probe(path: &'static str, surface: Option<Surface>, second_step: bool) -> Hos
         .build()
 }
 
+async fn mark_passkey(auth: &AuthState, session: Uuid) {
+    let write = auth.database.begin_write().await.unwrap();
+    let update = Query::update()
+        .table(Alias::new("session"))
+        .value(Alias::new("method"), "passkey")
+        .and_where(Expr::col(Alias::new("id")).eq(session))
+        .to_owned();
+    write.execute(&update).await.unwrap();
+    auth.database.commit_write(write).await.unwrap();
+}
+
 /// The database account store, offering the second step with a switchable answer.
 struct StepStore {
     inner: Mutex<Option<Arc<dyn AccountStore>>>,
     offered: bool,
-    answer: Mutex<SecondStep>,
+    answer: Mutex<Option<SecondStep>>,
     asked: AtomicUsize,
 }
 
@@ -187,13 +206,17 @@ impl StepStore {
         Self {
             inner: Mutex::new(None),
             offered,
-            answer: Mutex::new(SecondStep::Required),
+            answer: Mutex::new(Some(SecondStep::Required)),
             asked: AtomicUsize::new(0),
         }
     }
 
     fn answer(&self, answer: SecondStep) {
-        *self.answer.lock().unwrap() = answer;
+        *self.answer.lock().unwrap() = Some(answer);
+    }
+
+    fn fail(&self) {
+        *self.answer.lock().unwrap() = None;
     }
 
     fn inner(&self) -> Arc<dyn AccountStore> {
@@ -218,24 +241,19 @@ impl AccountStore for StepStore {
     ) -> BoxFuture<'a, Result<SecondStep>> {
         self.asked.fetch_add(1, Ordering::SeqCst);
         let answer = *self.answer.lock().unwrap();
-        Box::pin(async move { Ok(answer) })
+        Box::pin(async move { answer.context("the store failed") })
     }
 
     fn change_email<'a>(
         &'a self,
-        credential: Option<&'a Secret<String>>,
-        account_id: &'a str,
-        email: &'a str,
-        session_id: Option<&'a str>,
-        key: IdempotencyKey,
-        reason: EmailChangeReason,
+        _: Option<&'a Secret<String>>,
+        _: &'a str,
+        _: &'a str,
+        _: Option<&'a str>,
+        _: IdempotencyKey,
+        _: EmailChangeReason,
     ) -> BoxFuture<'a, Result<EmailChange, AccountChangeError>> {
-        let inner = self.inner();
-        Box::pin(async move {
-            inner
-                .change_email(credential, account_id, email, session_id, key, reason)
-                .await
-        })
+        Box::pin(ready(Err(AccountChangeError::Unsupported)))
     }
 
     fn check_password<'a>(
@@ -263,21 +281,19 @@ impl AccountStore for StepStore {
 
     fn delete<'a>(
         &'a self,
-        credential: Option<&'a Secret<String>>,
-        identity: &'a OutsideIdentity,
+        _: Option<&'a Secret<String>>,
+        _: &'a OutsideIdentity,
     ) -> BoxFuture<'a, Result<()>> {
-        let inner = self.inner();
-        Box::pin(async move { inner.delete(credential, identity).await })
+        Box::pin(ready(Err(Unsupported("account store").into())))
     }
 
     fn end_other_sessions<'a>(
         &'a self,
-        credential: Option<&'a Secret<String>>,
-        session_id: &'a str,
-        key: IdempotencyKey,
+        _: Option<&'a Secret<String>>,
+        _: &'a str,
+        _: IdempotencyKey,
     ) -> BoxFuture<'a, Result<(), AccountChangeError>> {
-        let inner = self.inner();
-        Box::pin(async move { inner.end_other_sessions(credential, session_id, key).await })
+        Box::pin(ready(Err(AccountChangeError::Unsupported)))
     }
 
     fn flow_mode(&self, flow: AccountFlow) -> Option<FlowMode> {
@@ -286,35 +302,28 @@ impl AccountStore for StepStore {
 
     fn set_password<'a>(
         &'a self,
-        credential: Option<&'a Secret<String>>,
-        account_id: &'a str,
-        password: Secret<String>,
-        session_id: Option<&'a str>,
-        key: IdempotencyKey,
-        reason: PasswordChangeReason,
+        _: Option<&'a Secret<String>>,
+        _: &'a str,
+        _: Secret<String>,
+        _: Option<&'a str>,
+        _: IdempotencyKey,
+        _: PasswordChangeReason,
     ) -> BoxFuture<'a, Result<EndedCounts, AccountChangeError>> {
-        let inner = self.inner();
-        Box::pin(async move {
-            inner
-                .set_password(credential, account_id, password, session_id, key, reason)
-                .await
-        })
+        Box::pin(ready(Err(AccountChangeError::Unsupported)))
     }
 
     fn start_recovery<'a>(
         &'a self,
-        credential: Option<&'a Secret<String>>,
-        email: &'a str,
+        _: Option<&'a Secret<String>>,
+        _: &'a str,
     ) -> BoxFuture<'a, Result<()>> {
-        let inner = self.inner();
-        Box::pin(async move { inner.start_recovery(credential, email).await })
+        Box::pin(ready(Err(Unsupported("account store").into())))
     }
 
     fn ways_to_sign_in<'a>(
         &'a self,
-        account_id: &'a str,
+        _: &'a str,
     ) -> BoxFuture<'a, Result<WaysToSignIn, AccountChangeError>> {
-        let inner = self.inner();
-        Box::pin(async move { inner.ways_to_sign_in(account_id).await })
+        Box::pin(ready(Err(AccountChangeError::Unsupported)))
     }
 }
