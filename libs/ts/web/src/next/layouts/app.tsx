@@ -30,9 +30,10 @@ import { slotContext } from "../../slots";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { saveSingleKeyShortcutsAction, signOutAction } from "../actions/shell";
 import NotFoundPage from "../not-found";
+import { withAreas } from "../messages";
 import FrameRoute from "./frame-route";
 
-export default async function AppLayout({
+async function AppLayout({
   children,
   panel,
 }: {
@@ -90,7 +91,7 @@ export default async function AppLayout({
     );
 
   const { frame, namespace, reader } = result;
-  const { id, slug, permissions } = namespace;
+  const { id, slug, kind, permissions } = namespace;
   const fill = host.slots.pageBanner;
   const discovery = fill ? await readDiscovery() : undefined;
   const locale = await getLocale();
@@ -98,7 +99,7 @@ export default async function AppLayout({
     <FrameRoute
       frame={frame}
       reader={reader}
-      namespace={{ id, slug, permissions }}
+      namespace={{ id, slug, kind, permissions }}
       namespaceBanner={
         fill && discovery
           ? fill(slotContext(discovery, namespace, null, locale))
@@ -149,3 +150,5 @@ async function readAppFrame(
   const [frame, namespace] = await Promise.all([readFrame(), pageNamespace()]);
   return { frame, namespace, reader: viewer.userId };
 }
+
+export default withAreas(["agents", "catchUp"], AppLayout);

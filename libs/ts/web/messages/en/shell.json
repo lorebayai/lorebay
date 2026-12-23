@@ -33,6 +33,23 @@
     "files": "Files",
     "space_feed": "Feed"
   },
+  "stateView": {
+    "offline": "You’re offline. Your last view is shown here.",
+    "noMatches": "No matches",
+    "clear": "Clear"
+  },
+  "dialogParts": {
+    "noMatches": "No matches",
+    "cancel": "Cancel"
+  },
+  "settingsSection": {
+    "failedTitle": "{section} didn't load",
+    "failedDetail": "The server couldn’t load {section} right now. Try again or reload the page.",
+    "tryAgain": "Try again"
+  },
+  "cachedAccount": {
+    "offline": "You’re offline. Changes are unavailable until you reconnect."
+  },
   "linkNotice": {
     "space": "A space",
     "goal": "A goal",
@@ -43,7 +60,7 @@
     "suggestion": "A suggestion",
     "unavailable": "This page isn’t on the web yet",
     "onHost": "On {host}",
-    "inSpace": "{kind} in {space}",
+    "inSpace": "{kind, select, space {A space in {space}} goal {A goal in {space}} task {A task in {space}} request {A request in {space}} knowledge {A Knowledge entry in {space}} file {A file in {space}} other {A suggestion in {space}}}",
     "notInSpace": "You’re not in this space yet.",
     "unsupported": "This isn’t on the web yet.",
     "ask": "Ask your agent:",

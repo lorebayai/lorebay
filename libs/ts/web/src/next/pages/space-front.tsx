@@ -6,6 +6,7 @@ import { gate } from "../../server/gate";
 import { redirectWithPageQuery } from "../../server/page-routes";
 import { readSpaceAddress } from "../../server/space";
 import { firstSpaceSection } from "../../shell/route-navigation";
+import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
 import type { Search } from "./query-values";
 import { guardedRead } from "./read-guard";
@@ -14,7 +15,7 @@ import { noteMovedSpace, readSpacePage } from "./space-page";
 type Params = { namespace: string; space: string };
 
 /** A space's bare address: a member goes on to its first section, anyone else gets the link notice. */
-export default async function SpaceFrontPage({
+async function SpaceFrontPage({
   params,
   searchParams,
 }: {
@@ -63,3 +64,5 @@ export default async function SpaceFrontPage({
   noteMovedSpace(target, space, record);
   redirectWithPageQuery(host.bases.web, target.href, address, ["request"]);
 }
+
+export default withAreas(["spaces"], SpaceFrontPage);

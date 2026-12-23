@@ -9,6 +9,7 @@ import { pageNamespace } from "../../server/namespace";
 import { requireViewer } from "../../server/session";
 import { SettingsReadFailure } from "../../shell/settings-section";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
 import { SettingsProfileClient } from "./settings-profile-client";
@@ -74,6 +75,8 @@ export async function renderProfileSettingsPage(
   );
 }
 
-export default function SettingsProfilePage() {
+function SettingsProfilePage() {
   return renderProfileSettingsPage("settings_profile");
 }
+
+export default withAreas(["account", "agents"], SettingsProfilePage);

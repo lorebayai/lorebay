@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -132,10 +133,11 @@ function GoalState({
   state: GoalStatusData["state"];
   className?: string;
 }) {
+  const t = useTranslations();
   if (state === "new") {
     return (
       <span className={partClassName(styles.newState, className)}>
-        {resolveStatusLabel({ object: "goal", state })?.label}
+        {resolveStatusLabel(t, { object: "goal", state })?.label}
       </span>
     );
   }
@@ -449,7 +451,8 @@ export function GoalStatusWords({
   render,
   ...props
 }: GoalStatusWordsProps) {
-  const state = resolveStatusLabel({ object: "goal", state: goal.state });
+  const t = useTranslations();
+  const state = resolveStatusLabel(t, { object: "goal", state: goal.state });
   const own = {
     className: partClassName(styles.words, className),
     "data-variant": "words",

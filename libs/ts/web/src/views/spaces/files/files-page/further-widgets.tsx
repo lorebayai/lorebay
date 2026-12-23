@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale, useTranslations } from "#translator";
 import { ActorMark, type ActorIdentity } from "@lorebay/ui/actor-mark";
 import { AgentMark, type AgentMarkProps } from "@lorebay/ui/agent-mark";
 import {
@@ -289,6 +290,7 @@ export function LargestFiles({
   cardClassName,
   ...frameProps
 }: LargestFilesProps) {
+  const locale = useLocale();
   const [localOrder, setLocalOrder] = useState<LargestFilesOrder>(defaultOrder);
   const boardOrder = largestOrders.find(
     ({ value }) => value === menu?.order?.value,
@@ -304,6 +306,7 @@ export function LargestFiles({
   });
   const maxBytes = Math.max(1, ...files.map(({ bytes }) => bytes));
   const reclaimable = formatStorage(
+    locale,
     files.reduce((total, file) => total + file.reclaimableBytes, 0) / gigabyte,
   );
   const emptyMessage = "No stored files";
@@ -339,7 +342,7 @@ export function LargestFiles({
               <span className={css.largestHead}>
                 <strong className={css.largestTitle}>{file.title}</strong>
                 <span className={css.largestSize}>
-                  {formatStorage(file.bytes / gigabyte)}
+                  {formatStorage(locale, file.bytes / gigabyte)}
                 </span>
               </span>
               <span className={css.largestBar} aria-hidden="true">
@@ -616,6 +619,7 @@ export function ByGoal({
   cardClassName,
   ...frameProps
 }: ByGoalProps) {
+  const t = useTranslations();
   const [localOrder, setLocalOrder] = useState<ByGoalOrder>(defaultOrder);
   const boardOrder = goalOrders.find(
     ({ value }) => value === menu?.order?.value,
@@ -689,7 +693,7 @@ export function ByGoal({
               name={`${row.name} checks`}
               items={checks.map((check) => ({
                 key: check.key,
-                label: `${check.key} ${check.text}: ${checkPipWords(check)}`,
+                label: `${check.key} ${check.text}: ${checkPipWords(t, check)}`,
                 state: check.state,
               }))}
             />
@@ -1120,6 +1124,7 @@ export function Kinds({
   cardClassName,
   ...frameProps
 }: KindsProps) {
+  const locale = useLocale();
   const [localOrder, setLocalOrder] = useState<KindOrder>(defaultOrder);
   const [mode, setMode] = useState<KindMode>("count");
   const boardOrder = kindOrders.find(
@@ -1182,7 +1187,7 @@ export function Kinds({
   const more = frameSize === "phone" ? sorted.length - shown.length : 0;
   const unit: "count" | ((value: number) => string) =
     mode === "size"
-      ? (value: number) => formatStorage(value / gigabyte)
+      ? (value: number) => formatStorage(locale, value / gigabyte)
       : "count";
   const barRows: BarListRow[] = shown.map((row) => ({
     id: row.id,

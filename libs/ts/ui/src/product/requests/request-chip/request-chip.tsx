@@ -1,3 +1,5 @@
+import { useTranslations } from "#translator";
+import type { Translate } from "../../../../messages";
 import {
   mergeProps,
   renderElement,
@@ -10,16 +12,22 @@ import { partClassName } from "../../../styles/part-class-name";
 import styles from "./request-chip.module.css";
 
 const kinds = {
-  Question: { icon: CircleHelp, phrase: "asks you" },
-  Approval: { icon: Stamp, phrase: "asks you to approve" },
-  Review: { icon: Eye, phrase: "has a change for you" },
-  "Goal decision": { icon: Target, phrase: "asks you to decide" },
-};
+  Question: {
+    icon: CircleHelp,
+    phrase: "ui.requests.kindPhrase.question",
+  },
+  Approval: { icon: Stamp, phrase: "ui.requests.kindPhrase.approval" },
+  Review: { icon: Eye, phrase: "ui.requests.kindPhrase.review" },
+  "Goal decision": {
+    icon: Target,
+    phrase: "ui.requests.kindPhrase.goalDecision",
+  },
+} as const;
 
 export type RequestKind = keyof typeof kinds;
 
-export function requestPhrase(kind: RequestKind) {
-  return kinds[kind].phrase;
+export function requestPhrase(t: Translate, kind: RequestKind) {
+  return t(kinds[kind].phrase);
 }
 
 export type RequestChipProps = Omit<PartProps<"span">, "children"> & {
@@ -38,6 +46,7 @@ export function RequestChip({
   render,
   ...props
 }: RequestChipProps) {
+  const t = useTranslations();
   const { icon, phrase } = kinds[kind];
   return renderElement(
     "span",
@@ -48,7 +57,7 @@ export function RequestChip({
         children: (
           <>
             {variant === "meta" ? (
-              phrase
+              t(phrase)
             ) : (
               <Tag className={styles.kind} icon={icon} truncate={false}>
                 {kind}

@@ -1,3 +1,4 @@
+import { englishTranslator } from "./translator";
 import { space, world } from "@lorebay/ui/story-data";
 import { ageText } from "../views/spaces/requests/request";
 import { countPeopleRequestVerbs } from "../views/spaces/requests/waiting-on-people/waiting-on-people-view";
@@ -44,7 +45,7 @@ export function waitingFigure(ages: readonly number[]): OverviewWidget {
     return {
       ...question,
       id: `${question.id}-${String(index + 1)}`,
-      age: ageText(minutes),
+      age: ageText(englishTranslator, minutes),
       minutes,
     };
   });
@@ -62,7 +63,9 @@ export function waitingFigure(ages: readonly number[]): OverviewWidget {
         count,
       })),
       blockingCount: requests.filter(({ blocking }) => blocking).length,
-      oldestWait: ages.length ? ageText(Math.max(...ages)) : undefined,
+      oldestWait: ages.length
+        ? ageText(englishTranslator, Math.max(...ages))
+        : undefined,
       others: requests.map(({ id, asker, question, who, age, minutes }) => ({
         id,
         preview: false,

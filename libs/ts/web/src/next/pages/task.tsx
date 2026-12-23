@@ -1,3 +1,4 @@
+import { getLocale, getTranslations } from "next-intl/server";
 import { host } from "@host";
 import { notFound, redirect } from "next/navigation";
 
@@ -15,6 +16,7 @@ import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { viewStateKey } from "../../shell/route-navigation";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
 import { inboxAddress } from "./notice-namespace";
 import { readKnowledgeBatch } from "./knowledge-batch";
@@ -133,10 +135,12 @@ async function readTaskPage(
     notFound();
   }
   const now = Date.now();
+  const [t, locale] = await Promise.all([getTranslations(), getLocale()]);
   const focusedRequest =
     focusedRaw && (isSupportedFocusedRequest(focusedRaw) || knowledgeProposal)
-      ? projectFocusedRequest(focusedRaw, {
+      ? projectFocusedRequest(t, focusedRaw, {
           webBase: host.bases.web,
+          locale,
           now,
           timeZone,
           namespace: page.namespace.slug,
@@ -152,11 +156,11 @@ async function readTaskPage(
     waitingRequest,
     waitingRequests,
     focusedRequest,
-    clock: { now, timeZone },
+    clock: { locale, now, timeZone },
   } as const;
 }
 
-export default function TaskPage({
+function TaskPage({
   params,
   searchParams,
 }: {
@@ -245,3 +249,17 @@ export async function TaskRoute({
     </>
   );
 }
+
+export default withAreas(
+  [
+    "agents",
+    "comments",
+    "files",
+    "goals",
+    "knowledge",
+    "requests",
+    "spaces",
+    "tasks",
+  ],
+  TaskPage,
+);

@@ -42,6 +42,7 @@ async fn request_revise_keeps_key_and_cli_requires_seen_revision_and_version() {
     assert!(text.contains("Revision: 2\n"));
     assert!(text.contains("Outdated: false\n"));
     assert!(!text.contains("Was outdated:"));
+    assert_revision_blocks(&server, &space, &first).await;
     require_seen_versions(&server, &space).await;
     let stale = server
         .run(&[
@@ -61,6 +62,33 @@ async fn request_revise_keeps_key_and_cli_requires_seen_revision_and_version() {
         "knowledge.proposal_changed"
     );
     assert_revised_approval(&server, &space, &key).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario assertions fail fast on a missing field"
+)]
+async fn assert_revision_blocks(server: &Server, space: &str, first: &Value) {
+    let output = server
+        .run(&[
+            "request",
+            "revisions",
+            first["id"].as_str().unwrap(),
+            "--proposal-id",
+            first["proposals"][0]["id"].as_str().unwrap(),
+            "--space",
+            space,
+        ])
+        .await;
+    assert_success(&output);
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.starts_with("Revision: 2 (current)\n"), "{text}");
+    assert!(text.contains("\n\nRevision: 1\n"), "{text}");
+    for absent in ["Agent:", "Proposed rule:", "Rationale:"] {
+        assert!(!text.contains(absent), "{text}");
+    }
+    let hints = String::from_utf8(output.stderr).unwrap();
+    assert!(!hints.contains("Next page"), "{hints}");
 }
 
 #[tokio::test]

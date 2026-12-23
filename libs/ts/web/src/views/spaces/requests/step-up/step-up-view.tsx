@@ -1,5 +1,7 @@
 "use client";
 
+import type { Translate } from "@lorebay/ui/messages";
+import { useTranslations } from "#translator";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { AnswerOptions } from "@lorebay/ui/answer-options";
 import { Button } from "@lorebay/ui/button";
@@ -248,7 +250,7 @@ function Receipt({
   );
 }
 
-function reasonFor(request: DecisionRequest): DecisionReason {
+function reasonFor(t: Translate, request: DecisionRequest): DecisionReason {
   const fallback: Omit<DecisionReason, "submit"> = {
     label: "Why decline?",
     variant: "optional",
@@ -268,7 +270,7 @@ function reasonFor(request: DecisionRequest): DecisionReason {
       return {
         label: "Note",
         variant: "optional",
-        options: declineKnowledge,
+        options: declineKnowledge(t),
         submit: "Decline Rule change",
       };
     case "gate":
@@ -321,6 +323,7 @@ function DecisionScreen({
   claimDecision: () => boolean;
   receipt?: StepUpReceipt;
 }) {
+  const t = useTranslations();
   const { subject } = request;
   const rule = ruleReviewFor(request);
   const goalChange = goalChangeFor(request);
@@ -462,7 +465,7 @@ function DecisionScreen({
     const intent: StepUpDecision = {
       requestId: request.id,
       action,
-      channel: stepUpChannel(request.openedFrom),
+      channel: stepUpChannel(t, request.openedFrom),
       version: decisionVersion(subject),
       knowledge: rule?.knowledge.binding,
       taskId: subject.kind === "result" ? subject.taskId : undefined,
@@ -611,7 +614,7 @@ function DecisionScreen({
             />
           ) : form ? (
             <ReasonForm
-              form={reasonFor(request)}
+              form={reasonFor(t, request)}
               phone={phone}
               stacked={phone}
               actionSize={size}
@@ -720,8 +723,9 @@ function OwnAgentScreen({
   decisionAccepted: boolean;
   claimDecision: () => boolean;
 }) {
+  const t = useTranslations();
   const page = useRef<HTMLElement>(null);
-  const channel = stepUpChannel(request.openedFrom);
+  const channel = stepUpChannel(t, request.openedFrom);
   const open = !receipt && !ownAgentApprovalSettled(approval);
   const disabled = !canDecide || !online || !open;
 
@@ -823,6 +827,7 @@ function RelayScreen({
   onAccept: (run: () => void) => void;
   submitted: boolean;
 }) {
+  const t = useTranslations();
   const { state, question, relay } = view;
   const action = useRef<HTMLButtonElement>(null);
   const acted = useRef(false);
@@ -946,7 +951,7 @@ function RelayScreen({
                 action: "answered",
                 version: question.version,
                 answer,
-                channel: stepUpChannel(question.openedFrom),
+                channel: stepUpChannel(t, question.openedFrom),
               });
             });
           }}

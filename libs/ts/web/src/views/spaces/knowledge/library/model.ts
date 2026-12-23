@@ -339,11 +339,11 @@ export function searchKnowledge(
   );
 }
 
-export function displayDate(date: string) {
-  return /^\d{4}-\d{2}-\d{2}/.test(date) ? dateLabel(date) : date;
+export function displayDate(locale: string, date: string) {
+  return /^\d{4}-\d{2}-\d{2}/.test(date) ? dateLabel(locale, date) : date;
 }
 
-export function provenanceFor(entry: Entry) {
+export function provenanceFor(locale: string, entry: Entry) {
   const entries = [
     ["Written by", entry.writtenBy],
     ["Approved by", entry.approver],
@@ -351,7 +351,13 @@ export function provenanceFor(entry: Entry) {
   ] as const;
   return entries.flatMap(([label, fact]) =>
     fact
-      ? [{ ...fact, label, date: displayDate(fact.isoDate ?? fact.date) }]
+      ? [
+          {
+            ...fact,
+            label,
+            date: displayDate(locale, fact.isoDate ?? fact.date),
+          },
+        ]
       : [],
   );
 }

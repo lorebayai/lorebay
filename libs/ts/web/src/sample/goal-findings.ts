@@ -155,7 +155,7 @@ export function goalWithRecordAction(
       )
     )
       return goal;
-    const observedOn = dateLabel(new Date(goalNow).toISOString());
+    const observedOn = dateLabel("en", new Date(goalNow).toISOString());
     return {
       ...goal,
       finished: "Achieved",
@@ -450,7 +450,7 @@ export function applyCheckFinding(
       kind: "action",
       actor: reader,
       action: "Checked",
-      date: dateLabel(at),
+      date: dateLabel("en", at),
     },
   };
 }

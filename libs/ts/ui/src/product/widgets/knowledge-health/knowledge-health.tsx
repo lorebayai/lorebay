@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { BookOpen, Flag } from "lucide-react";
 import { useState } from "react";
 import { Icon } from "../../../icon";
@@ -204,6 +205,7 @@ function FolderFlags({
   changesWaiting: number;
   oldest?: string;
 }) {
+  const t = useTranslations();
   const name = "Flags by top-level folder";
   const rows = folders
     .map(
@@ -226,7 +228,7 @@ function FolderFlags({
         : b.value - a.value,
     );
 
-  const table = barListTable(rows, {
+  const table = barListTable(t, rows, {
     caption: name,
     rowColumn: "Folder",
     valueColumn: "Flags",
@@ -326,6 +328,7 @@ export function KnowledgeHealth({
   cardClassName,
   ...frameProps
 }: KnowledgeHealthProps) {
+  const t = useTranslations();
   const [localOrder, setLocalOrder] = useState(defaultOrder);
   const boardOrder = orders.find(({ value }) => value === menu?.order?.value);
   const activeOrder = boardOrder?.value ?? order ?? localOrder;
@@ -404,8 +407,8 @@ export function KnowledgeHealth({
                 <Figure
                   className={styles.waits}
                   name="Changes waiting, by how long"
-                  takeaway={ageHistogramWords(waits, oldest)}
-                  table={ageHistogramTable(waits, "Changes")}
+                  takeaway={ageHistogramWords(t, waits, oldest)}
+                  table={ageHistogramTable(t, waits, "Changes")}
                 >
                   <AgeHistogram
                     name="Changes waiting, by wait"

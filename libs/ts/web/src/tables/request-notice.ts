@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import type { z } from "zod";
 
 import type { getRequest } from "../api/objects";
@@ -19,15 +20,21 @@ export function isKnowledgeProposal(read: {
   return read.kind === "proposal" && read.target?.kind !== "goal";
 }
 
-function requestTitle(read: RequestRead): string {
-  if (isKnowledgeProposal(read)) return knowledgeProposalName(read);
+function requestTitle(t: Translate, read: RequestRead): string {
+  if (isKnowledgeProposal(read)) return knowledgeProposalName(t, read);
   if (isAgentJoinRequest(read))
-    return read.words?.action ?? agentJoinName(read);
-  return read.target?.title ?? askedName(read) ?? read.key ?? "Request";
+    return read.words?.action ?? agentJoinName(t, read);
+  return (
+    read.target?.title ??
+    askedName(t, read) ??
+    read.key ??
+    t("web.requests.name.request")
+  );
 }
 
 /** The notice's header for a request. */
 export function requestNotice(
+  t: Translate,
   read: RequestRead,
   readerPersonId: string | undefined,
 ): Pick<LinkNoticeViewProps, "object"> {
@@ -35,7 +42,7 @@ export function requestNotice(
     object: {
       kind: "request",
       key: read.key ?? undefined,
-      title: requestTitle(read),
+      title: requestTitle(t, read),
       space: read.space?.name,
       waitsOn:
         read.status === "pending" && read.waits_on

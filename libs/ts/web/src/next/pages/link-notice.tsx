@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import type { ReactNode } from "react";
 import { getLocale, getTranslations } from "next-intl/server";
 
@@ -179,8 +180,9 @@ async function requestNotice(
       ? page.person_id
       : call(getNamespace, { namespace }).then((read) => read.person_id),
   ]);
+  const t = await getTranslations();
   return {
-    ...noticeForRequest(request, readerPersonId),
+    ...noticeForRequest(t, request, readerPersonId),
     within: { namespace, space: request.space ?? undefined },
   };
 }
@@ -198,9 +200,12 @@ async function knowledgeNotice(
   ]);
   const current = newest ?? entry;
   const opened = entry.version ?? r;
+  const t = await getTranslations();
   const change =
     current.kind === "deletion" && current.applied_by && current.applied_at
       ? removedChange(
+          t,
+          await getLocale(),
           current.applied_by,
           current.applied_at,
           await readFrameTimeZone(),
@@ -208,7 +213,7 @@ async function knowledgeNotice(
       : opened !== undefined &&
           current.version != null &&
           current.version > opened
-        ? newerChange(current.version, opened)
+        ? newerChange(t, current.version, opened)
         : undefined;
   return {
     object: {
@@ -288,13 +293,14 @@ function spaceNotice(
 
 /** The server's sentence wins, then a removal, then a newer version than the link names. */
 function shortChange(
+  t: Translate,
   link: { notice?: string | null; version?: number; latest_version?: number },
   own: Found["change"],
 ): Found["change"] {
   if (link.notice) return serverChange(link.notice);
   if (own?.kind === "removed") return own;
   if (link.version && link.latest_version && link.version < link.latest_version)
-    return newerChange(link.latest_version, link.version);
+    return newerChange(t, link.latest_version, link.version);
   return own;
 }
 
@@ -384,7 +390,7 @@ async function shortNotice(
       link.key ?? link.id,
       fileQuery,
     );
-    const change = notice.change ?? shortChange(link, undefined);
+    const change = notice.change ?? shortChange(t, link, undefined);
     return { ...notice, change, within };
   }
   // Other explained links may name a version that's gone.
@@ -399,7 +405,7 @@ async function shortNotice(
           link.key ?? link.id,
           read,
         );
-  return { ...notice, change: shortChange(link, notice.change), within };
+  return { ...notice, change: shortChange(t, link, notice.change), within };
 }
 
 async function readScopedNotice(

@@ -1,1 +1,15 @@
-{}
+{
+  "checkPipWords": {
+    "passed": "Passed",
+    "passedBy": "Passed · checked by {name}",
+    "claimedPass": "Claimed pass",
+    "claimedPassBy": "Claimed pass · {name} says it passes",
+    "failed": "Failed",
+    "failedBy": "Failed · reported by {name}",
+    "proposed": "Proposed · not yet in the goal",
+    "cleared": "Cleared",
+    "frozen": "Frozen",
+    "notChecked": "Not checked",
+    "detailed": "{state} · {detail}"
+  }
+}

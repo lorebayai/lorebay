@@ -186,7 +186,7 @@ export function GoalDecisionStory({
     nested: true,
   };
   const finalSpend = sample.spend
-    ? `Final spend · ${money(sample.spend.used)} of ${money(sample.spend.limit)} · Reported by agents`
+    ? `Final spend · ${money("en", sample.spend.used)} of ${money("en", sample.spend.limit)} · Reported by agents`
     : undefined;
   const effects = [
     `Takes ${sample.agent} off this goal · cancels 1 planned task · tells 1 working task’s agent`,

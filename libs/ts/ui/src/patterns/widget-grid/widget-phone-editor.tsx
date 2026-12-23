@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   ArrowLeft,
   ChevronDown,
@@ -79,7 +80,8 @@ export function WidgetPhoneEditor<
   addRef,
   saveRef,
 }: WidgetPhoneEditorProps<T>) {
-  const labels = widgetGridLabels("overview");
+  const t = useTranslations();
+  const labels = widgetGridLabels(t, "overview");
   const instructions = useId();
   const [announcement, say] = useState("");
   const ownSave = useRef<HTMLButtonElement>(null);

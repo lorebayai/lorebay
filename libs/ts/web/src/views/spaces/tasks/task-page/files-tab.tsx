@@ -1,5 +1,7 @@
 "use client";
 
+import { useLocale, useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
 import { FileListRow } from "@lorebay/ui/file-list-row";
 import { ArrowUpRight, ChevronDown, Download } from "lucide-react";
@@ -38,13 +40,18 @@ const groups = [
   { id: "links", label: "Links" },
 ] as const;
 
-function fileLine(file: FileRecord, groupVersion: number | undefined) {
+function fileLine(
+  t: Translate,
+  locale: string,
+  file: FileRecord,
+  groupVersion: number | undefined,
+) {
   return [
     file.preview === "none" ? "No preview" : undefined,
     file.draft || (file.version !== undefined && file.version !== groupVersion)
-      ? versionText(file)
+      ? versionText(t, file)
       : undefined,
-    file.size === undefined ? undefined : sizeText(file.size),
+    file.size === undefined ? undefined : sizeText(locale, file.size),
     file.summary,
   ]
     .filter(Boolean)
@@ -66,6 +73,8 @@ function Group({
   openable: (file: FileRecord) => boolean;
   onOpen: (file: FileRecord) => void;
 }) {
+  const t = useTranslations();
+  const locale = useLocale();
   const [expanded, setExpanded] = useState(false);
   const listId = useId();
   if (!files.length) return null;
@@ -101,11 +110,13 @@ function Group({
               file.kind === "link" ? (
                 <span className={css.linkLine}>
                   {file.host && <HostText host={file.host} />}
-                  {file.host && fileLine(file, groupVersion) && " · "}
-                  {fileLine(file, groupVersion)}
+                  {file.host &&
+                    fileLine(t, locale, file, groupVersion) &&
+                    " · "}
+                  {fileLine(t, locale, file, groupVersion)}
                 </span>
               ) : (
-                fileLine(file, groupVersion)
+                fileLine(t, locale, file, groupVersion)
               )
             }
             cover={{

@@ -1,10 +1,8 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { createContext, useContext, type RefObject } from "react";
 import { OfflineNotice } from "./state-view";
-
-const offlineCopy =
-  "You’re offline. Changes are unavailable until you reconnect.";
 
 export const CachedAccountContext = createContext<{
   offline: boolean;
@@ -13,6 +11,7 @@ export const CachedAccountContext = createContext<{
 
 export function CachedAccountNotice({ onRetry }: { onRetry: () => void }) {
   const account = useContext(CachedAccountContext);
+  const offlineCopy = useTranslations()("web.shell.cachedAccount.offline");
   return (
     <div
       ref={account?.notice}

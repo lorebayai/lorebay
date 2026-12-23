@@ -77,6 +77,8 @@ interface CallOptions {
   token?: string | null;
   range?: string;
   timeoutMs?: number;
+  /** Ends the call early, such as when the browser drops its own request. */
+  signal?: AbortSignal;
 }
 
 type ReadEndpoint<In extends z.ZodType, Out extends z.ZodType> = Endpoint<
@@ -381,7 +383,10 @@ async function readResponse<In extends z.ZodType, Out extends z.ZodType>(
   options: CallOptions,
   proxy?: ProxyCall,
 ): Promise<{ status: number; answer: z.output<Out> }> {
-  const signal = AbortSignal.timeout(options.timeoutMs ?? 10_000);
+  const timeout = AbortSignal.timeout(options.timeoutMs ?? 10_000);
+  const signal = options.signal
+    ? AbortSignal.any([options.signal, timeout])
+    : timeout;
   const response = await send(
     endpoint,
     input,

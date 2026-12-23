@@ -84,11 +84,12 @@ function correctedStory(phone = false): Story {
           record.getByText("Elena Ortiz", { exact: true }),
         ).toBeVisible();
         await expect(record.getByText("Harbor", { exact: true })).toBeVisible();
-        await expect(
-          record.getByText(
-            "“Compare the public Plans page with the signed plan sheet before sending.”",
-          ),
-        ).toBeVisible();
+        const asked =
+          "Compare the public Plans page with the signed plan sheet before sending.";
+        // The words sit in their own <bdi>, between the quotation marks.
+        const quoted = record.getByText(asked);
+        await expect(quoted).toBeVisible();
+        await expect(quoted.parentElement).toHaveTextContent(`“${asked}”`);
         await expect(
           record.getByText("Check plan limits again · Revision 3", {
             exact: true,

@@ -1,3 +1,4 @@
+import { getLocale, getTranslations } from "next-intl/server";
 import { host } from "@host";
 import { notFound } from "next/navigation";
 
@@ -14,6 +15,7 @@ import { isAgentJoinRequest } from "../../tables/request-name";
 import { isKnowledgeProposal } from "../../tables/request-notice";
 import { basedRouteHref, viewStateKey } from "../../shell/route-navigation";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
 import { FocusedRequestClient } from "./focused-request-client";
 import LinkNoticePage from "./link-notice";
 import { inboxAddress } from "./notice-namespace";
@@ -50,11 +52,7 @@ async function readRequestPage({ namespace, space, key }: Params) {
   return { kind: "open", page, req, now: Date.now(), timeZone } as const;
 }
 
-export default async function RequestPage({
-  params,
-}: {
-  params: Promise<Params>;
-}) {
+async function RequestPage({ params }: { params: Promise<Params> }) {
   const address = await requestAddress();
   const { namespace, space, key } = await params;
   const result = await guardedRead(address, () =>
@@ -143,8 +141,9 @@ export default async function RequestPage({
     noteMovedSpace(canonical, space, page.space);
     redirectWithPageQuery(host.bases.web, canonical.href, address);
   }
-  const model = projectFocusedRequest(req, {
+  const model = projectFocusedRequest(await getTranslations(), req, {
     webBase: host.bases.web,
+    locale: await getLocale(),
     now,
     timeZone,
     namespace: page.namespace.slug,
@@ -165,3 +164,5 @@ export default async function RequestPage({
     </>
   );
 }
+
+export default withAreas(["agents", "files", "goals", "requests"], RequestPage);

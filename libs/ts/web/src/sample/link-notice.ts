@@ -1,3 +1,4 @@
+import { englishTranslator } from "./translator";
 import { world } from "@lorebay/ui/story-data";
 import { routePath } from "../routes";
 import type { AppFrameProps } from "../shell/app-frame";
@@ -144,7 +145,7 @@ function proposalNotice(
   namespace = world.org.slug,
 ): LinkNoticeSample {
   return {
-    ...requestNotice(read, readerId),
+    ...requestNotice(englishTranslator, read, readerId),
     back: openSpace(namespace, read.space),
     address:
       sampleBases.web +
@@ -428,7 +429,14 @@ export const removedEntry = {
     title: vendorList.title,
     space: opsRead.name,
   },
-  change: removedChange(dana.name, "2026-11-19T10:00:00Z", "UTC", goalNow),
+  change: removedChange(
+    englishTranslator,
+    "en",
+    dana.name,
+    "2026-11-19T10:00:00Z",
+    "UTC",
+    goalNow,
+  ),
   address: knowledgeAddress(world.org.slug, opsRead.slug, vendorList.path),
   frame: "shell",
   back: openSpace(world.org.slug, opsRead),
@@ -443,6 +451,8 @@ export const longRemovedEntry = {
     space: longSpaceRead.name,
   },
   change: removedChange(
+    englishTranslator,
+    "en",
     world.worstCase.long.name,
     "2025-12-19T10:00:00Z",
     "UTC",
@@ -465,7 +475,7 @@ export const earlierVersion = {
     title: refundPolicy.title,
     space: opsRead.name,
   },
-  change: newerChange(5, 2),
+  change: newerChange(englishTranslator, 5, 2),
   address: knowledgeAddress(
     world.org.slug,
     opsRead.slug,

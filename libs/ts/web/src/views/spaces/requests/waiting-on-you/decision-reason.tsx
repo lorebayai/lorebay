@@ -1,5 +1,6 @@
 "use client";
 
+import type { Translate } from "@lorebay/ui/messages";
 import { isOtherTaskKey } from "../../tasks/task-page/task-verdict-reason";
 import { Button, type ButtonProps } from "@lorebay/ui/button";
 import { DialogFooter } from "@lorebay/ui/dialog";
@@ -54,22 +55,48 @@ export type ReasonDraft = {
 
 export const emptyReason: ReasonFieldValue = { selectedId: null, text: "" };
 
-export const declineKnowledge: readonly ReasonFieldOption[] = [
-  { id: "duplicate", label: "Duplicate of…" },
-  { id: "untrue", label: "Not true", value: "Not true" },
-  { id: "place", label: "Wrong place", value: "Wrong place" },
-  { id: "unneeded", label: "Not needed", value: "Not needed" },
-];
-export const declineResult: readonly ReasonFieldOption[] = [
-  { id: "duplicate", label: "Duplicate of…" },
-  { id: "unneeded", label: "Not needed", value: "Not needed" },
-  { id: "approach", label: "Wrong approach", value: "Wrong approach" },
-];
-export const changeTags: readonly ReasonFieldOption[] = [
-  { id: "incomplete", label: "Incomplete" },
-  { id: "evidence", label: "Needs evidence" },
-  { id: "errors", label: "Has errors" },
-];
+export function declineKnowledge(t: Translate): readonly ReasonFieldOption[] {
+  return [
+    { id: "duplicate", label: t("web.requests.decline.duplicateOf") },
+    {
+      id: "untrue",
+      label: t("web.requests.decline.notTrue"),
+      value: "Not true",
+    },
+    {
+      id: "place",
+      label: t("web.requests.decline.wrongPlace"),
+      value: "Wrong place",
+    },
+    {
+      id: "unneeded",
+      label: t("web.requests.decline.notNeeded"),
+      value: "Not needed",
+    },
+  ];
+}
+export function declineResult(t: Translate): readonly ReasonFieldOption[] {
+  return [
+    { id: "duplicate", label: t("web.requests.decline.duplicateOf") },
+    {
+      id: "unneeded",
+      label: t("web.requests.decline.notNeeded"),
+      value: "Not needed",
+    },
+    {
+      id: "approach",
+      label: t("web.requests.decline.wrongApproach"),
+      value: "Wrong approach",
+    },
+  ];
+}
+export function changeTags(t: Translate): readonly ReasonFieldOption[] {
+  return [
+    { id: "incomplete", label: t("web.requests.changeTag.incomplete") },
+    { id: "evidence", label: t("web.requests.changeTag.needsEvidence") },
+    { id: "errors", label: t("web.requests.changeTag.hasErrors") },
+  ];
+}
 
 function FocusedReasonFields({
   form,

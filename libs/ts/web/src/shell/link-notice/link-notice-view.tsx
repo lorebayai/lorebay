@@ -139,7 +139,7 @@ export function LinkNoticeView({
       : kind &&
         (record.space
           ? t("web.shell.linkNotice.inSpace", {
-              kind: t(kind.label),
+              kind: record.kind,
               space: record.space,
             })
           : t(kind.label));
