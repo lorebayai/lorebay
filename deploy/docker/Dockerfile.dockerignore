@@ -6,6 +6,7 @@
 !pnpm-lock.yaml
 !pnpm-workspace.yaml
 !tsconfig.base.json
+!locales.json
 !apps/app/**
 !libs/ts/ui/**
 !libs/ts/web/**

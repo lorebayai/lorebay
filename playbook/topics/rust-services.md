@@ -54,14 +54,14 @@ clients:
   request shares, such as checking the caller's user record, may run first
   as a domain function of its own, in an extractor.
 - Domain functions must not use transport types: no axum, utoipa or HTTP
-  types, and no request or response structs. They take typed inputs and the
-  caller's user ID, never a `Principal`.
+  types, and no request or response structs. They take typed inputs and
+  lorebay-core's `Caller`.
 - A domain function that writes opens one transaction, passes it to every
   repository and helper it calls, and commits once. A helper that joins a
   caller's transaction takes it as a parameter and never commits or rolls
   back.
-- Domain functions decide authorization from the service's own data,
-  and deny with lorebay-problem's `PERMISSION_DENIED`.
+- Domain functions decide authorization from the service's own data, and
+  deny with a code of their area.
 
 ## Errors
 
@@ -72,22 +72,22 @@ clients:
 - A service's own codes are `ErrorCode` constants in the domain module that
   returns them, under that area's category. Codes several services share
   come from lorebay-problem's catalog.
-- Database, I/O and other internal failures convert with
-  `Problem::internal`, so their cause reaches the logs and never the caller.
+- Database, I/O and other internal failures log their cause and convert with
+  lorebay-http's `server_internal`, so the caller never sees it.
 - Transports define no codes of their own. Protocol-level rejections come
   from the transport libs, such as lorebay-http's `validation.*` codes.
 
 ## Configuration
 
 - `src/config.rs` holds one `Config` struct, which `main` loads with
-  lorebay-config's `load`. Its env prefix is its Host's prefix when the
-  service is a Host's server, such as `LOREBAY` for `lorebayd` in
+  lorebay-config's `load_sections`. Its env prefix is its Host's prefix when
+  the service is a Host's server, such as `LOREBAY` for `lorebayd` in
   `services/daemon`, and otherwise its folder name in upper snake case:
   `services/media-api` reads `MEDIA_API__<SECTION>__<FIELD>`.
-- `Config` holds `profile: EnvProfile`, each lib's settings under the section
-  name its README uses (`telemetry`, `http`, `auth`), the `database` section
-  of [seaorm.md](seaorm.md#dependencies) when the service stores data, and
-  the service's own keys.
+- In a service that isn't a Host's server, `Config` holds each lib's settings
+  under the section name `ServerConfig` gives it, such as `telemetry`, `http`
+  and `identity`, `database_url` when the service stores data, and the
+  service's own keys. A Host's server takes lorebay-server's `ServerConfig`.
 - A service that isn't a Host's server binds `listen_address`, which
   defaults to `0.0.0.0:8080`. One that serves BFF-only routes beside public
   ones also binds `internal_listen_address`, which defaults to
@@ -112,16 +112,17 @@ clients:
 
 1. `main` loads `Config`, starts telemetry with lorebay-telemetry's `init`
    and holds its guard until it returns, binds the listeners its roles
-   serve, and calls `run` with them and lorebay-http's `shutdown_signal()`.
+   serve, and calls `run` with them and a future that resolves on SIGINT or
+   SIGTERM.
 2. `run` connects to the service's stores and applies pending migrations
    ([seaorm.md](seaorm.md#migrations)).
 3. `run` builds `ServiceState`, and Core's state in a service that embeds
    the Core library. It builds the routers its listeners serve, starts the
-   workers of the roles it runs, marks `Readiness` ready, and serves until
-   the shutdown future resolves.
+   workers of the roles it runs, marks itself ready, and serves until the
+   shutdown future resolves.
 4. One shutdown signal stops `serve`, every worker and every open stream, so
-   draining never waits on a stream. lorebay-http's `serve` marks readiness
-   draining and waits for in-flight requests; workers stop taking work and
+   draining never waits on a stream. `run` turns readiness off, lorebay-http's
+   `serve` waits for in-flight requests, and workers stop taking work and
    finish what they hold. `run` then closes its store connections and
    returns, and `main` drops the telemetry guard, which flushes spans and
    metrics.
@@ -133,7 +134,7 @@ clients:
   `init`
   ([lorebay-telemetry](../../libs/rust/telemetry/README.md#invariants)).
 - `ServiceState` holds the long-lived resources, such as the database
-  connection, the `AuthGuard` and provider clients. `run` builds it once and
+  connection and provider clients. `run` builds it once and
   passes it to handlers, which pass what they need to domain functions.
   Nothing opens a connection per request.
 

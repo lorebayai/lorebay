@@ -24,8 +24,8 @@ export const notificationExample: NotificationExample = {
   request,
   digest: {
     titles: {
-      daily: "Your Rowanfield digest for Nov 20",
-      weekly: "Your weekly Rowanfield digest for Nov 23",
+      daily: "What’s new in Rowanfield · Nov 20",
+      weekly: "What’s new in Rowanfield · Nov 23",
     },
     row: {
       title: "T-41 Refunds batch 3",

@@ -42,6 +42,7 @@ import {
   type ReviewOpening,
   type ReviewProposal,
 } from "./review-model";
+import { thrownWrite } from "../../../../shell/action-result";
 import css from "./review-view.module.css";
 
 const groups = [
@@ -101,10 +102,11 @@ export function ReviewView(props: ReviewViewProps) {
           if (answer.kind === "refused")
             for (const key of keys) claimed.current.delete(key);
           setResults((current) => new Map(current).set(target, answer));
-        } catch {
-          setResults((current) =>
-            new Map(current).set(target, { kind: "unknown" }),
-          );
+        } catch (error) {
+          const answer = thrownWrite(error);
+          if (answer.kind === "refused")
+            for (const key of keys) claimed.current.delete(key);
+          setResults((current) => new Map(current).set(target, answer));
         }
       }
       void run();

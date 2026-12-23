@@ -5,6 +5,6 @@
     "types": ["node"],
     "jsx": "react-jsx"
   },
-  "include": ["src/**/*", "scripts/**/*", ".storybook/**/*"],
+  "include": ["src/**/*", "messages/**/*", "scripts/**/*", ".storybook/**/*"],
   "exclude": ["node_modules", "storybook-static"]
 }

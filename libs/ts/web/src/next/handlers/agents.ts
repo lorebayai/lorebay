@@ -11,6 +11,7 @@ import {
 } from "../../server/frame-counts";
 import { readAllPeople } from "../../server/people-data";
 import { getViewer } from "../../server/session";
+import { requestLocale } from "../../server/request-locale";
 import {
   agentsQuery,
   apiInput,
@@ -55,10 +56,11 @@ export async function GET(request: Request): Promise<Response> {
     if (!isReleased(requiredSurface, new Set(discovery.surfaces)))
       return emptyResponse(404);
     const record = await call(getNamespace, { namespace: namespace.data });
-    const mode = personalFrameMode(discovery, {
-      ...record,
-      permissions: new Set(record.permissions),
-    });
+    const mode = personalFrameMode(
+      discovery,
+      { ...record, permissions: new Set(record.permissions) },
+      (await requestLocale(request.headers)) ?? "en",
+    );
     const visible = visibleModeEntries(mode);
     if (visible && !visible.includes(requiredSurface))
       return emptyResponse(404);

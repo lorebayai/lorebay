@@ -5,21 +5,17 @@ import {
   renderElement,
   type PartProps,
 } from "@ui-sdk/react/primitive";
-import { assetUrl } from "../../../brand/asset-url";
-import type { ImportedAsset } from "../../../imported-asset";
+import { VendorMark } from "../../../brand/vendor-mark";
+import { findProvider } from "../../../brand/vendor-mark/vendors";
 import { Button, type ButtonProps } from "../../../primitives/button";
 import { cx } from "../../../styles/cx";
 import { partClassName } from "../../../styles/part-class-name";
 import styles from "./oauth-buttons.module.css";
 
-export type SignInProviderLogo =
-  ImportedAsset | { light: ImportedAsset; dark: ImportedAsset };
-
 /** One OIDC provider from the server's sign-in methods. */
 export type SignInProvider = {
   id: string;
   name: string;
-  logo: SignInProviderLogo;
 };
 
 export type OAuthButtonsProps = PartProps<"div">;
@@ -27,8 +23,8 @@ export type OAuthButtonProps = Omit<
   ButtonProps,
   "variant" | "size" | "leadingIcon" | "trailingIcon"
 > & {
-  /** Without a logo, the button carries the provider's name alone. */
-  provider: Omit<SignInProvider, "logo"> & { logo?: SignInProviderLogo };
+  /** A provider with no known mark shows its name alone. */
+  provider: SignInProvider;
 };
 
 export function OAuthButtons({
@@ -77,51 +73,14 @@ function centerProviderLabel(label: HTMLSpanElement | null) {
   };
 }
 
-export function SignInProviderMark({
-  logo,
-  className,
-}: {
-  logo: SignInProviderLogo;
-  className?: string;
-}) {
-  if (typeof logo !== "string" && "light" in logo) {
-    return (
-      <>
-        <img
-          className={cx(styles.mark, styles.light, className)}
-          src={assetUrl(logo.light)}
-          alt=""
-          width={20}
-          height={20}
-        />
-        <img
-          className={cx(styles.mark, styles.dark, className)}
-          src={assetUrl(logo.dark)}
-          alt=""
-          width={20}
-          height={20}
-        />
-      </>
-    );
-  }
-
-  return (
-    <img
-      className={cx(styles.mark, className)}
-      src={assetUrl(logo)}
-      alt=""
-      width={20}
-      height={20}
-    />
-  );
-}
-
 export function OAuthButton({
   provider,
   className,
   children,
   ...props
 }: OAuthButtonProps) {
+  const marked = findProvider(provider.id) !== undefined;
+
   return (
     <Button
       {...props}
@@ -131,8 +90,14 @@ export function OAuthButton({
     >
       {(state) => (
         <span className={styles.label}>
-          {provider.logo && <SignInProviderMark logo={provider.logo} />}
-          <span ref={provider.logo ? centerProviderLabel : undefined}>
+          {marked && (
+            <VendorMark
+              vendor={provider.id}
+              kind="provider"
+              className={styles.mark}
+            />
+          )}
+          <span ref={marked ? centerProviderLabel : undefined}>
             {typeof children === "function" ? children(state) : children}
           </span>
         </span>

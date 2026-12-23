@@ -1,4 +1,5 @@
-import { matchRoute, routePath, routes } from "../routes";
+import { webMessages } from "../../messages";
+import { matchRoute, routePath } from "../routes";
 
 import {
   SettingsFrame,
@@ -134,7 +135,9 @@ export function SettingsStoryDestination({
 
 function routeTitle(href: string) {
   const target = matchRoute(new URL(href, sampleBases.web).pathname);
-  return target && routes[target.id].searchName;
+  const names: Readonly<Record<string, string>> =
+    webMessages("en").shell.pageNames;
+  return target && names[target.id];
 }
 
 export function settingsStoryData(

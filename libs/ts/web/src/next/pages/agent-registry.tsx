@@ -1,5 +1,6 @@
 import { host } from "@host";
 import { notFound } from "next/navigation";
+import { getLocale } from "next-intl/server";
 
 import { listAgents } from "../../api/agents";
 import { requestAddress } from "../../server/address";
@@ -59,8 +60,13 @@ async function loadRegistry(address: string, search: Search) {
       page,
       isRegistryQueryNarrowed(query),
     );
-    const { released, restrictedTo } = frameAvailability(discovery, namespace);
-    const ctx = slotContext(discovery, namespace, null);
+    const locale = await getLocale();
+    const { released, restrictedTo } = frameAvailability(
+      discovery,
+      namespace,
+      locale,
+    );
+    const ctx = slotContext(discovery, namespace, null, locale);
     const top = host.slots.agentRegistryTop?.(ctx);
     const agentRegistryRowEnd = Object.fromEntries(
       page.items.flatMap(({ id, name }) => {

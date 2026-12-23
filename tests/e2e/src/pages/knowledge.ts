@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 import { at } from "../address";
 
@@ -75,22 +75,40 @@ export class KnowledgePage {
     submitLabel: "Publish" | "Ask for approval",
   ): Promise<void> {
     await this.openEntryAction(entryName, "Edit entry");
-    await this.page.getByRole("radio", { name: "Write", exact: true }).click();
-    const field = this.page.getByRole("textbox", { name: "Body", exact: true });
+    const field = await this.write();
     await field.fill(body);
+    await this.submit(submitLabel);
+  }
+
+  /** Shows the open editor's Write tab and returns its body field. */
+  async write(): Promise<Locator> {
+    await this.page.getByRole("radio", { name: "Write", exact: true }).click();
+    return this.page.getByRole("textbox", { name: "Body", exact: true });
+  }
+
+  /** Starts a new entry from the landing page and returns its body field. */
+  async startEntry(title: string, body: string): Promise<Locator> {
     await this.page
-      .getByRole("button", { name: submitLabel, exact: true })
+      .getByRole("button", { name: "New entry", exact: true })
       .click();
-    const confirmName =
-      submitLabel === "Publish" ? "Publish this change?" : "Ask for approval?";
+    await this.page.getByRole("textbox", { name: "Title" }).fill(title);
+    await this.page.getByRole("textbox", { name: "Summary" }).fill(title);
+    const field = await this.write();
+    await field.fill(body);
+    return field;
+  }
+
+  /** Submits the open editor and returns its confirmation, which stays open when the write fails. */
+  async submit(label: "Publish" | "Ask for approval"): Promise<Locator> {
+    await this.page.getByRole("button", { name: label, exact: true }).click();
+    const name =
+      label === "Publish" ? "Publish this change?" : "Ask for approval?";
     const confirm = this.page
-      .getByRole("region", { name: confirmName, exact: true })
-      .or(
-        this.page.getByRole("alertdialog", { name: confirmName, exact: true }),
-      );
-    await confirm
-      .getByRole("button", { name: submitLabel, exact: true })
-      .click();
+      .getByRole("region", { name, exact: true })
+      .or(this.page.getByRole("alertdialog", { name, exact: true }))
+      .or(this.page.getByRole("dialog", { name, exact: true }));
+    await confirm.getByRole("button", { name: label, exact: true }).click();
+    return confirm;
   }
 
   async openHistory(entryName: string): Promise<void> {

@@ -83,15 +83,6 @@ impl<'a, C: ConnectionTrait> DigestSettingRows<'a, C> {
         Ok(existing)
     }
 
-    pub(crate) async fn skip_quiet(&self, account_id: Uuid) -> Result<Option<bool>, DbErr> {
-        Entity::find_by_id(account_id)
-            .select_only()
-            .column(Column::SkipQuiet)
-            .into_tuple()
-            .one(self.connection)
-            .await
-    }
-
     pub(crate) async fn find(&self, account_id: Uuid) -> Result<Option<Model>, DbErr> {
         Entity::find_by_id(account_id).one(self.connection).await
     }

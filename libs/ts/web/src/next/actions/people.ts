@@ -3,6 +3,7 @@
 import { host } from "@host";
 import { redirect, RedirectType } from "next/navigation";
 import { z } from "zod";
+import { getLocale } from "next-intl/server";
 
 import { changePerson, removePerson } from "../../api/people";
 import { isReleased } from "../../capabilities";
@@ -89,7 +90,11 @@ export async function changeHostRoleAction(
         "This page is unavailable.",
       );
     }
-    if (!releasedRoles(host.roles, released).some(({ id }) => id === role)) {
+    if (
+      !releasedRoles(host.roles(await getLocale()), released).some(
+        ({ id }) => id === role,
+      )
+    ) {
       throw new WebApiError(
         422,
         "validation.failed",

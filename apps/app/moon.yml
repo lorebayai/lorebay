@@ -20,7 +20,7 @@ tasks:
     inputs:
       - "@group(typescript)"
       - project: "^"
-        filter: ["src/**/*", "package.json"]
+        filter: ["src/**/*", "messages/**/*", "package.json"]
       - project: "@lorebay/ui"
         filter: ["design/DESIGN.md", "scripts/tokens.ts"]
     outputs: [".next/types", "next-env.d.ts"]
@@ -50,7 +50,7 @@ tasks:
       - "@group(typescript)"
       - "public/**/*"
       - project: "^"
-        filter: ["src/**/*", "package.json"]
+        filter: ["src/**/*", "messages/**/*", "package.json"]
       - project: "@lorebay/ui"
         filter: ["design/DESIGN.md", "scripts/tokens.ts", "design/brand/**/*"]
     outputs:
@@ -67,6 +67,6 @@ tasks:
       - "@group(typescript)"
       - "public/**/*"
       - project: "^"
-        filter: ["src/**/*", "package.json"]
+        filter: ["src/**/*", "messages/**/*", "package.json"]
       - project: "@lorebay/ui"
         filter: ["design/DESIGN.md", "scripts/tokens.ts", "design/brand/**/*"]
