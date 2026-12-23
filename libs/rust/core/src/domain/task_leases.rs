@@ -539,14 +539,14 @@ pub(super) async fn reconcile_wait(
     {
         *row = settled;
     }
-    apply_wait(write, row, at).await
+    Box::pin(apply_wait(write, row, at)).await
 }
 
 async fn apply_wait(write: &mut Write<'_>, row: &mut task::Model, at: i64) -> anyhow::Result<()> {
     if !matches!(row.state.as_str(), "working" | "waiting") {
         return Ok(());
     }
-    let next = wait_snapshot(write, row.id).await?;
+    let next = Box::pin(wait_snapshot(write, row.id)).await?;
     if !matches!(next.state.as_str(), "working" | "waiting") {
         return Ok(());
     }
@@ -562,11 +562,13 @@ async fn apply_wait(write: &mut Write<'_>, row: &mut task::Model, at: i64) -> an
         }
     }
     if *row != before {
-        row.clone()
-            .into_active_model()
-            .reset_all()
-            .update(write.transaction())
-            .await?;
+        Box::pin(
+            row.clone()
+                .into_active_model()
+                .reset_all()
+                .update(write.transaction()),
+        )
+        .await?;
         let tenant = task_tenant(write, row).await?;
         if before.state != row.state {
             task_event(
@@ -577,13 +579,13 @@ async fn apply_wait(write: &mut Write<'_>, row: &mut task::Model, at: i64) -> an
                 wire_time(row.state_changed_at),
             )?;
         }
-        let before_flags = current_flags(write, &before, write.now_millis()?).await?;
+        let before_flags = Box::pin(current_flags(write, &before, write.now_millis()?)).await?;
         let flag_at = if before.state == "waiting" && row.state == "working" {
             row.claim_lease_started_at.map_or(at, wire_time)
         } else {
             at
         };
-        flag_event(write, &tenant, row, &before_flags, flag_at).await?;
+        Box::pin(flag_event(write, &tenant, row, &before_flags, flag_at)).await?;
     }
     Ok(())
 }
@@ -610,7 +612,7 @@ pub(super) async fn reconcile_request(
         .decided_at
         .map(wire_time)
         .unwrap_or(wire_time(row.created_at));
-    reconcile_request_at(write, row, at, DueVoids::Settle).await
+    Box::pin(reconcile_request_at(write, row, at, DueVoids::Settle)).await
 }
 
 /// Takes the time from the caller: a reopened request keeps no decision time to read it from.
@@ -634,16 +636,18 @@ pub(super) async fn reconcile_request_at(
     };
     let before = task.state.clone();
     match due {
-        DueVoids::Leave => apply_wait(write, &mut task, at).await?,
-        DueVoids::Settle => reconcile_wait(write, &mut task, at).await?,
+        DueVoids::Leave => Box::pin(apply_wait(write, &mut task, at)).await?,
+        DueVoids::Settle => Box::pin(reconcile_wait(write, &mut task, at)).await?,
     }
     if row.blocking && task.state == "waiting" && row.created_at > task.last_activity_at {
         task.last_activity_at = row.created_at;
-        task.clone()
-            .into_active_model()
-            .reset_all()
-            .update(write.transaction())
-            .await?;
+        Box::pin(
+            task.clone()
+                .into_active_model()
+                .reset_all()
+                .update(write.transaction()),
+        )
+        .await?;
     }
     Ok((before != task.state).then(|| object_refs("task", task.id, Some(task.space_id))))
 }

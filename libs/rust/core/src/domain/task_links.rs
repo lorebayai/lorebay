@@ -86,7 +86,7 @@ pub(super) async fn add_task_links(
 ) -> Result<(), TaskError> {
     let tenant = require_stored_id(&caller.tenant_id)?;
     let reader = (state, Some(caller));
-    if let Some(links) = load_task_links(reader, tx, (tenant, &[id]), timing)
+    if let Some(links) = Box::pin(load_task_links(reader, tx, (tenant, &[id]), timing))
         .await?
         .remove(&id)
     {
@@ -105,8 +105,9 @@ pub(super) async fn load_task_links(
         .connection(tx)
         .tenant_id(tenant)
         .build();
-    let blockers = repository.blocking(ids).await?;
-    let blocked = repository.blocked_by(ids).await?;
+    // Boxed awaits keep a debug build's frames small enough for a 2 MiB stack.
+    let blockers = Box::pin(repository.blocking(ids)).await?;
+    let blocked = Box::pin(repository.blocked_by(ids)).await?;
     let linked: Vec<_> = blockers
         .iter()
         .map(|row| row.blocked_by_id)
@@ -114,7 +115,7 @@ pub(super) async fn load_task_links(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let references = linked_tasks((state, caller), tx, &linked, (db_now, lease)).await?;
+    let references = Box::pin(linked_tasks((state, caller), tx, &linked, (db_now, lease))).await?;
     let mut links: HashMap<Uuid, TaskLinks> = HashMap::new();
     for (link, owner) in ordered(&references, &blockers, |row| {
         (row.blocked_by_id, row.task_id)
@@ -136,7 +137,7 @@ pub(super) async fn load_task_links(
             entry.blocks.push(link.clone());
         }
     }
-    for (task, link) in knowledge_links((state, caller), tx, (tenant, ids)).await? {
+    for (task, link) in Box::pin(knowledge_links((state, caller), tx, (tenant, ids))).await? {
         links.entry(task).or_default().knowledge.push(link);
     }
     Ok(links)
@@ -295,15 +296,17 @@ pub(super) async fn checked_links(
     space_id: Uuid,
     (blockers, paths): (&[Option<Uuid>], &[String]),
 ) -> Result<(Vec<task::Model>, Vec<Uuid>), TaskError> {
-    let blockers = checked_blockers(reader, tx, space_id, blockers).await?;
-    let entries = checked_knowledge(reader, tx, space_id, paths).await?;
+    let blockers = Box::pin(checked_blockers(reader, tx, space_id, blockers)).await?;
+    let entries = Box::pin(checked_knowledge(reader, tx, space_id, paths)).await?;
     if !entries.is_empty() {
         // Entry before space is the lock order, and a proposal holds the entry to take a number.
-        let locked = KnowledgeRepository::builder()
-            .connection(tx)
-            .build()
-            .lock_key_share_ids(require_stored_id(&reader.1.tenant_id)?, &entries)
-            .await?;
+        let locked = Box::pin(
+            KnowledgeRepository::builder()
+                .connection(tx)
+                .build()
+                .lock_key_share_ids(require_stored_id(&reader.1.tenant_id)?, &entries),
+        )
+        .await?;
         if locked != entries.len() {
             return Err(knowledge_refusal());
         }
@@ -317,48 +320,57 @@ pub(super) async fn insert_links(
     (blockers, entries): (&[task::Model], &[Uuid]),
 ) -> Result<(), TaskError> {
     let tx = write.transaction();
-    TaskBlockerRepository::builder()
-        .connection(tx)
-        .tenant_id(task.tenant_id)
-        .build()
-        .insert_many(
-            blockers
-                .iter()
-                .map(|row| blocker::ActiveModel {
-                    tenant_id: Set(task.tenant_id),
-                    space_id: Set(task.space_id),
-                    task_id: Set(task.id),
-                    blocked_by_id: Set(row.id),
-                    created_at: Set(task.created_at),
-                })
-                .collect(),
-        )
-        .await?;
-    TaskKnowledgeRepository::builder()
-        .connection(tx)
-        .tenant_id(task.tenant_id)
-        .build()
-        .insert_many(
-            (0_i64..)
-                .zip(entries)
-                .map(|(position, id)| space_task_knowledge::ActiveModel {
-                    tenant_id: Set(task.tenant_id),
-                    space_id: Set(task.space_id),
-                    task_id: Set(task.id),
-                    knowledge_id: Set(*id),
-                    position: Set(position),
-                    created_at: Set(task.created_at),
-                })
-                .collect(),
-        )
-        .await?;
+    Box::pin(
+        TaskBlockerRepository::builder()
+            .connection(tx)
+            .tenant_id(task.tenant_id)
+            .build()
+            .insert_many(
+                blockers
+                    .iter()
+                    .map(|row| blocker::ActiveModel {
+                        tenant_id: Set(task.tenant_id),
+                        space_id: Set(task.space_id),
+                        task_id: Set(task.id),
+                        blocked_by_id: Set(row.id),
+                        created_at: Set(task.created_at),
+                    })
+                    .collect(),
+            ),
+    )
+    .await?;
+    Box::pin(
+        TaskKnowledgeRepository::builder()
+            .connection(tx)
+            .tenant_id(task.tenant_id)
+            .build()
+            .insert_many(
+                (0_i64..)
+                    .zip(entries)
+                    .map(|(position, id)| space_task_knowledge::ActiveModel {
+                        tenant_id: Set(task.tenant_id),
+                        space_id: Set(task.space_id),
+                        task_id: Set(task.id),
+                        knowledge_id: Set(*id),
+                        position: Set(position),
+                        created_at: Set(task.created_at),
+                    })
+                    .collect(),
+            ),
+    )
+    .await?;
     // The create answer carries no flags, so the planner hears of a canceled blocker.
     let canceled: Vec<_> = blockers
         .iter()
         .filter(|blocker| blocker.state == "canceled")
         .map(|blocker| (task, blocker.id))
         .collect();
-    queue_new_plan_notices(write, &task.tenant_id.to_string(), &canceled).await?;
+    Box::pin(queue_new_plan_notices(
+        write,
+        &task.tenant_id.to_string(),
+        &canceled,
+    ))
+    .await?;
     Ok(())
 }
 
@@ -439,21 +451,23 @@ async fn linked_tasks(
         return Ok(HashMap::new());
     }
     // Waiting is derived from open requests, so a stored state can't be shown.
-    let snapshot = TaskSnapshot::for_tasks(tx, ids, db_now, lease).await?;
-    let rows = TaskRepository::builder()
-        .connection(tx)
-        .snapshot(Some(snapshot))
-        .build()
-        .by_ids(ids)
-        .await?;
-    let readable = readable_live_tasks(state, tx, caller, &rows).await?;
+    let snapshot = Box::pin(TaskSnapshot::for_tasks(tx, ids, db_now, lease)).await?;
+    let rows = Box::pin(
+        TaskRepository::builder()
+            .connection(tx)
+            .snapshot(Some(snapshot))
+            .build()
+            .by_ids(ids),
+    )
+    .await?;
+    let readable = Box::pin(readable_live_tasks(state, tx, caller, &rows)).await?;
     let spaces: Vec<_> = rows
         .iter()
         .map(|row| row.space_id)
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let names = agent_names(tx, &spaces).await?;
+    let names = Box::pin(agent_names(tx, &spaces)).await?;
     rows.into_iter()
         .filter(|row| readable.contains(&row.id))
         .map(|row| {
@@ -478,12 +492,14 @@ async fn knowledge_links(
     tx: &DatabaseTransaction,
     (tenant, ids): (Uuid, &[Uuid]),
 ) -> Result<Vec<(Uuid, TaskKnowledgeLink)>, TaskError> {
-    let rows = TaskKnowledgeRepository::builder()
-        .connection(tx)
-        .tenant_id(tenant)
-        .build()
-        .for_tasks(ids)
-        .await?;
+    let rows = Box::pin(
+        TaskKnowledgeRepository::builder()
+            .connection(tx)
+            .tenant_id(tenant)
+            .build()
+            .for_tasks(ids),
+    )
+    .await?;
     if rows.is_empty() {
         return Ok(Vec::new());
     }
@@ -493,12 +509,14 @@ async fn knowledge_links(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let entries = KnowledgeRepository::builder()
-        .connection(tx)
-        .build()
-        .by_ids(&entry_ids)
-        .await?;
-    let entries: HashMap<_, _> = readable_entries(state, tx, caller, entries)
+    let entries = Box::pin(
+        KnowledgeRepository::builder()
+            .connection(tx)
+            .build()
+            .by_ids(&entry_ids),
+    )
+    .await?;
+    let entries: HashMap<_, _> = Box::pin(readable_entries(state, tx, caller, entries))
         .await?
         .into_iter()
         .map(|entry| (entry.id, entry))
@@ -524,12 +542,14 @@ async fn checked_blockers(
     resolved: &[Option<Uuid>],
 ) -> Result<Vec<task::Model>, TaskError> {
     let ids: Vec<_> = resolved.iter().flatten().copied().collect();
-    let rows = TaskRepository::builder()
-        .connection(tx)
-        .build()
-        .by_ids(&ids)
-        .await?;
-    let readable = readable_live_tasks(state, tx, Some(caller), &rows).await?;
+    let rows = Box::pin(
+        TaskRepository::builder()
+            .connection(tx)
+            .build()
+            .by_ids(&ids),
+    )
+    .await?;
+    let readable = Box::pin(readable_live_tasks(state, tx, Some(caller), &rows)).await?;
     let found: HashSet<_> = rows
         .iter()
         .filter(|row| row.space_id == space && readable.contains(&row.id))
@@ -571,11 +591,13 @@ async fn checked_knowledge(
             Ok(path.to_lowercase())
         })
         .collect::<Result<Vec<_>, TaskError>>()?;
-    let rows = KnowledgeRepository::builder()
-        .connection(tx)
-        .build()
-        .by_path_keys(&space.to_string(), &keys)
-        .await?;
+    let rows = Box::pin(
+        KnowledgeRepository::builder()
+            .connection(tx)
+            .build()
+            .by_path_keys(&space.to_string(), &keys),
+    )
+    .await?;
     let entries = keys
         .iter()
         .map(|key| {
@@ -586,7 +608,7 @@ async fn checked_knowledge(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let mut ids: Vec<_> = entries.iter().map(|entry| entry.id).collect();
-    let readable: HashSet<_> = readable_entries(state, tx, Some(caller), entries)
+    let readable: HashSet<_> = Box::pin(readable_entries(state, tx, Some(caller), entries))
         .await?
         .into_iter()
         .map(|entry| entry.id)
