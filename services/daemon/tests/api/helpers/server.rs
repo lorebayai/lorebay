@@ -43,7 +43,7 @@ pub use start::{TestIssuer, link_org, start};
 pub struct Settings {
     #[builder(default = 900)]
     pub access_seconds: u64,
-    #[builder(default, setter(strip_option))]
+    #[builder(default = None, setter(strip_option))]
     pub refresh_seconds: Option<u64>,
 }
 

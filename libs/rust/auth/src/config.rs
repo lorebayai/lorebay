@@ -162,15 +162,7 @@ impl Config {
                 reason: "a shared key of 64 lowercase hexadecimal characters is required".into(),
             });
         }
-        FRESH_SIGN_IN_FOR.check(Some(self.fresh_sign_in_for))?;
-        CLI_CODE_SIGN_IN_WITHIN.check(Some(self.cli_code_sign_in_within))?;
-        AGENT_USE_SAVED_EVERY.check(Some(self.agent_use_saved_every))?;
-        if !(1..=MAX_SIGN_IN_USE_SAVED_WITHIN_MS).contains(&self.sign_in_use_saved_within_ms) {
-            return Err(SectionsError::Invalid {
-                key: "identity.sign_in_use_saved_within_ms".into(),
-                reason: format!("must be between 1 and {MAX_SIGN_IN_USE_SAVED_WITHIN_MS}"),
-            });
-        }
+        self.validate_durations()?;
 
         let mut issuers = HashSet::new();
         for (index, issuer) in self.issuers.iter().enumerate() {
@@ -242,6 +234,19 @@ impl Config {
                 DEFAULT_AGENT_SIGN_IN_RATE_LIMIT,
             ));
         }
+    }
+
+    fn validate_durations(&self) -> Result<(), SectionsError> {
+        FRESH_SIGN_IN_FOR.check(Some(self.fresh_sign_in_for))?;
+        CLI_CODE_SIGN_IN_WITHIN.check(Some(self.cli_code_sign_in_within))?;
+        AGENT_USE_SAVED_EVERY.check(Some(self.agent_use_saved_every))?;
+        if !(1..=MAX_SIGN_IN_USE_SAVED_WITHIN_MS).contains(&self.sign_in_use_saved_within_ms) {
+            return Err(SectionsError::Invalid {
+                key: "identity.sign_in_use_saved_within_ms".into(),
+                reason: format!("must be between 1 and {MAX_SIGN_IN_USE_SAVED_WITHIN_MS}"),
+            });
+        }
+        Ok(())
     }
 }
 

@@ -4,9 +4,11 @@ use std::sync::Arc;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
+use lorebay_database::Database;
 use lorebay_types::{Clock, Parts, Secret, unix_millis};
 use sea_orm::{DatabaseConnection, TransactionTrait};
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use crate::caller_resolver::{VerifierParts, map_verification_refusal};
 use crate::domain::access::{AgentVerifyContext, PersonSignIn, save_use, verify_agent};
@@ -165,17 +167,8 @@ async fn verify_outside_session(
     }
     let current_hour = truncate_hour(now);
     if truncate_hour(wire_time(session.last_used_at)) != current_hour {
-        save_use(parts.identity.use_saved_within, async {
-            let write = parts.database.begin_write().await?;
-            SessionRepository::builder()
-                .connection(&write)
-                .build()
-                .touch(session.id, stored_time(current_hour)?)
-                .await?;
-            parts.database.commit_write(write).await?;
-            Ok(())
-        })
-        .await;
+        let save = save_session_use(&parts.database, session.id, current_hour);
+        save_use(parts.identity.use_saved_within, save).await;
     }
     Ok(Some(
         Verified::builder()
@@ -188,6 +181,17 @@ async fn verify_outside_session(
             .tenant(None)
             .build(),
     ))
+}
+
+async fn save_session_use(database: &Database, id: Uuid, hour: i64) -> Result<()> {
+    let write = database.begin_write().await?;
+    SessionRepository::builder()
+        .connection(&write)
+        .build()
+        .touch(id, stored_time(hour)?)
+        .await?;
+    database.commit_write(write).await?;
+    Ok(())
 }
 
 async fn verify_person_token(parts: &VerifierParts, claims: Claims) -> Result<Option<Verified>> {
