@@ -219,6 +219,14 @@ async fn create_space_fails_when_name_is_empty() {
         (json!({"name": "Name", "summary": "Summary"}), malformed),
         (json!({}), malformed),
         (json!({"name": "a".repeat(101)}), failed),
+        (
+            json!({"name": "Name", "slug": "0190a7c4-7e1a-7c3a-9b1e-3f2a5d6c8e90"}),
+            failed,
+        ),
+        (
+            json!({"name": "Name", "slug": "0190a7c47e1a7c3a9b1e3f2a5d6c8e90"}),
+            failed,
+        ),
     ] {
         assert_problem(
             request(&server, &person, Method::POST, &path, body).await,
@@ -249,6 +257,11 @@ async fn create_space_fails_when_name_is_empty() {
         (json!({"name": null}), malformed),
         (json!({"about": "a".repeat(121)}), failed),
         (json!({"name": "a".repeat(101)}), failed),
+        (
+            json!({"slug": "0190a7c4-7e1a-7c3a-9b1e-3f2a5d6c8e90"}),
+            failed,
+        ),
+        (json!({"slug": "0190a7c47e1a7c3a9b1e3f2a5d6c8e90"}), failed),
     ] {
         assert_problem(
             request(&server, &person, Method::PATCH, &space, body).await,
@@ -697,32 +710,6 @@ async fn change_space_updates_name_and_about_when_caller_is_owner() {
     )
     .await;
     assert_eq!(accepted.status(), StatusCode::CREATED);
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn save_space_refuses_id_shaped_slug() {
-    let server = Server::start().await;
-    let person = server.tokens().await;
-    let team = create_space(&server, &person, "Team").await;
-    let path = namespace_space_path(team["id"].as_str().unwrap());
-    let id = Uuid::now_v7();
-    for slug in [id.to_string(), id.simple().to_string()] {
-        for (method, path) in [
-            (Method::POST, &namespace_path("/spaces")),
-            (Method::PATCH, &path),
-        ] {
-            let body = json!({"name":"Research", "slug":slug});
-            let response = request(&server, &person, method, path, body).await;
-            let problem = assert_problem(
-                response,
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "validation.failed",
-            )
-            .await;
-            assert_eq!(problem["errors"][0]["field"], "slug");
-        }
-    }
     server.stop().await;
 }
 

@@ -349,10 +349,6 @@ fn reserved_list_pinned() {
         );
     }
     assert!(TenantSlug::try_from("a".repeat(63)).is_ok());
-}
-
-#[test]
-fn tenant_slug_refuses_id_shape() {
     let id = "0190a7c4-7e1a-7c3a-9b1e-3f2a5d6c8e90";
     for slug in [id.to_owned(), id.replace('-', "")] {
         assert!(

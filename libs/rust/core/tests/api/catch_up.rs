@@ -1749,18 +1749,10 @@ async fn ask_and_answer(fixture: &Fixture, task: &lorebay_core::CreatedTask) -> 
 }
 
 async fn seed_feed_space(fixture: &Fixture) -> Event {
-    let (other, _) = fixture
-        .state
-        .run_write(async |write| {
-            super::helpers::new_space(write, &fixture.person, "research").await
-        })
-        .await
-        .unwrap();
     fixture
         .state
         .run_write(async |write| {
-            let changes = SpaceChanges::new(None, None, Some(other.id), None, None)?;
-            change_space(write, &fixture.person, SPACE, changes).await
+            super::helpers::new_space(write, &fixture.person, "research").await
         })
         .await
         .unwrap();
