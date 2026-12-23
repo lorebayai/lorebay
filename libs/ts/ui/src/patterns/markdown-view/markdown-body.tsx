@@ -34,7 +34,7 @@ function externalHref(href: string): string | undefined {
 
 /** A bare web address, without the punctuation that ends its sentence. */
 const address = /https?:\/\/(?:[^\s<>()]|\([^\s<>()]*\))+/.source;
-const trailing = /[.,;:!?'"\]}。，、；：！？）」』】]+$/u;
+const punctuation = /[.,;:!?'"\]}。，、；：！？）」』】]/u;
 
 function link(text: string, target: string, entries: Entries | undefined) {
   if (target.startsWith("entry:")) {
@@ -133,7 +133,10 @@ export function renderMarkdownInline(
         <Fragment key={index}>{link(label, href, entries)}</Fragment>
       );
     } else if (bare !== undefined) {
-      const url = bare.replace(trailing, "");
+      // Trimmed one by one: a `+$` pattern takes quadratic time on a long run.
+      let length = bare.length;
+      while (punctuation.test(bare.charAt(length - 1))) length--;
+      const url = bare.slice(0, length);
       end = index + url.length;
       marks.lastIndex = end;
       node = <Fragment key={index}>{link(url, url, entries)}</Fragment>;
