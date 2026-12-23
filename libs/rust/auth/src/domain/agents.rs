@@ -17,8 +17,8 @@ use lorebay_core::{
 use lorebay_database::cursor_timestamp;
 use lorebay_http::ApiTime;
 use lorebay_types::{
-    CursorBinding, KeysetPosition, SortKey, decode_keyset_cursor, encode_keyset_cursor, sha256_hex,
-    unix_millis,
+    CursorBinding, KeysetPosition, Reference, SortKey, decode_keyset_cursor, encode_keyset_cursor,
+    sha256_hex, unix_millis,
 };
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, TransactionTrait};
 use serde::Serialize;
@@ -27,7 +27,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::authorization::{AuthorizationError, validate_agent_name};
+use super::authorization::{AuthorizationError, refuse_id_shaped_agent_name, validate_agent_name};
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::encode_random_id;
 use super::personal_context::is_personal_tool;
@@ -1208,7 +1208,7 @@ pub(crate) async fn find_agent_id(
     (agent_ref, sponsor): (&str, Option<&str>),
     (can_manage, tenant_name): (bool, &str),
 ) -> Result<String, AgentError> {
-    if stored_id(agent_ref).is_some() {
+    if matches!(Reference::parse(agent_ref), Reference::Id(_)) {
         return Ok(agent_ref.to_owned());
     }
     // Refused before any lookup, so that the answer doesn't tell whether the agent exists.
@@ -1540,7 +1540,7 @@ fn parse_prompt_name(raw_name: Option<String>) -> Result<String, AgentError> {
             detail: "Give the agent's new name.".to_owned(),
         });
     }
-    match validate_agent_name(&name) {
+    match validate_agent_name(&name).and_then(|()| refuse_id_shaped_agent_name(&name)) {
         Ok(()) => Ok(name),
         Err(AuthorizationError::AgentNameTooLong) => Err(AgentError::InvalidInput {
             field: "name",

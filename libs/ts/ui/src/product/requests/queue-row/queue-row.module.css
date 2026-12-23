@@ -57,6 +57,9 @@
   -webkit-line-clamp: 2;
   font-weight: 600;
   overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .indexMeta {
@@ -84,6 +87,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .indexTarget[data-has-suffix] {
@@ -94,6 +100,9 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .indexTarget[data-error] {

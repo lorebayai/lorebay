@@ -105,7 +105,7 @@ export function PaymentReview({
           <p>
             <strong>{request.question}</strong>
           </p>
-          <p>{request.meanwhile}</p>
+          <p dir="auto">{request.meanwhile}</p>
         </div>
         {declining && (
           <div

@@ -50,8 +50,8 @@ Fragments:
 - [topics/seaorm.md](topics/seaorm.md): storing data in SQLite or Postgres
   through SeaORM: migrations, generated entities, repositories, schema
   types, queries and transactions.
-- [topics/testing.md](topics/testing.md): the integration, E2E and unit test
-  levels, and where each one's tests live.
+- [topics/testing.md](topics/testing.md): when code gets a test, the three
+  test levels, and when a test is deleted.
 - [topics/ui-workflow.md](topics/ui-workflow.md): planning UI from frames and
   references, building it on ui-sdk, and the polish pass before review.
 

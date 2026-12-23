@@ -102,8 +102,9 @@ impl TypeHandler for TaskNotice {
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
         let task = fields.text(TASK_KEY)?;
+        let space_id = fields.uuid(SPACE_ID)?;
         let space = context
-            .name(Some(fields.uuid(SPACE_ID)?))
+            .name(Some(space_id))
             .unwrap_or("a space you were in");
         let agent = context
             .name(Some(fields.uuid(AGENT_ID)?))
@@ -120,11 +121,13 @@ impl TypeHandler for TaskNotice {
                     .unwrap_or("someone");
                 format!("{actor} canceled {agent}'s {task} · {space}")
             }
-            Self::Verdict => format!("{} · {space}", verdict_words(fields, context, task)?),
+            Self::Verdict => {
+                format!("{} · {space}", verdict_words(fields, context, agent, task)?)
+            }
         };
         let action = Action {
             sentence: format!("Open {task} in Lorebay."),
-            link: None,
+            link: context.space_page(space_id, &format!("/tasks/{task}"), format!("Open {task}")),
         };
         Some(RenderedText::sentence(words, Some(action)))
     }
@@ -145,20 +148,32 @@ fn verdict_fields(event: &Event) -> Option<[(String, Value); 3]> {
     ])
 }
 
-fn verdict_words(fields: &Fields, context: &RenderContext, task: &str) -> Option<String> {
+fn verdict_words(
+    fields: &Fields,
+    context: &RenderContext,
+    agent: &str,
+    task: &str,
+) -> Option<String> {
     let version = fields.0.get(VERSION)?.as_i64().filter(|v| *v >= 1)?;
     let decider = context
         .name(fields.optional_uuid(ACTOR_PERSON_ID)?)
         .unwrap_or("Someone");
     let own_party = fields.0.get(OWN_PARTY).and_then(Value::as_bool) == Some(true);
-    let (did, mark) = match TaskReviewState::try_from(fields.text(VERDICT)?).ok()? {
-        TaskReviewState::Accepted if own_party => {
-            ("accepted", format!(" · {decider}'s own agent's work"))
-        }
-        TaskReviewState::Accepted => ("accepted", String::new()),
-        TaskReviewState::ChangesRequested => ("requested changes on", String::new()),
-        TaskReviewState::Declined => ("declined", String::new()),
-        TaskReviewState::Unreviewed => return None,
-    };
-    Some(format!("{decider} {did} {task}'s result v{version}{mark}"))
+    Some(
+        match TaskReviewState::try_from(fields.text(VERDICT)?).ok()? {
+            TaskReviewState::Accepted if own_party => format!(
+                "{decider} accepted {agent}'s result v{version} on {task} · {decider}'s own agent's work"
+            ),
+            TaskReviewState::Accepted => {
+                format!("{decider} accepted {agent}'s result v{version} on {task}")
+            }
+            TaskReviewState::ChangesRequested => {
+                format!("{decider} requested changes on {agent}'s result v{version} on {task}")
+            }
+            TaskReviewState::Declined => {
+                format!("{decider} declined {agent}'s result v{version} on {task}")
+            }
+            TaskReviewState::Unreviewed => return None,
+        },
+    )
 }

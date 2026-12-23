@@ -534,6 +534,9 @@
   min-block-size: 1.25em;
   line-clamp: 2;
   overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 .nowPosition[data-overview] {
   display: grid;
@@ -780,6 +783,9 @@
   -webkit-line-clamp: 2;
   line-clamp: 2;
   overflow: hidden;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 .now[data-canvas] .nowLabel:focus-visible + h2 {
   display: block;
@@ -1287,6 +1293,9 @@
   -webkit-line-clamp: 3;
   line-clamp: 3;
   overflow-wrap: normal;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .station[data-caption-hidden] .stationCaption {

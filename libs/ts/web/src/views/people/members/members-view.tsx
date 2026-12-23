@@ -15,7 +15,9 @@ import { SearchField } from "@lorebay/ui/search-field";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useContext, useLayoutEffect, useRef, type ReactNode } from "react";
-import { coreRoles, releasedRoles, type HostRole } from "../../../host";
+import { useTranslations } from "#translator";
+import { coreRoleList } from "../../../core-roles";
+import { releasedRoles, type HostRole } from "../../../host";
 import { FrameWebBase } from "../../../shell/app-frame";
 import { Choice } from "../../../shell/dialog-parts";
 import {
@@ -119,6 +121,7 @@ export function MembersView({
   webBase,
   ...navigation
 }: MembersViewProps) {
+  const t = useTranslations();
   const frameBase = useContext(FrameWebBase);
   const content = useRef<HTMLDivElement>(null);
   const roster = useRef<HTMLElement>(null);
@@ -134,7 +137,7 @@ export function MembersView({
           value: `role:${role}`,
           label: peopleText(
             roles.find(({ id }) => id === role)?.label ??
-              coreRoles.find(({ id }) => id === role)?.label ??
+              coreRoleList(t).find(({ id }) => id === role)?.label ??
               "Current role",
           ),
         }

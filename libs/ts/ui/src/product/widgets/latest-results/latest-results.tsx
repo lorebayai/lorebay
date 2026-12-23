@@ -205,7 +205,9 @@ function ResultCard({ result }: { result: LatestResult }) {
         />
       </span>
       <VisuallyHidden>Open </VisuallyHidden>
-      <b className={styles.resultTitle}>{title}</b>
+      <b className={styles.resultTitle} dir="auto">
+        {title}
+      </b>
       <span className={styles.facts}>
         {file.kind} · {file.facts}
       </span>
@@ -216,7 +218,10 @@ function ResultCard({ result }: { result: LatestResult }) {
           title={agent.name}
           nested
         />
-        <span className={styles.resultAge}> · {age}</span>
+        <span className={styles.resultAge}>
+          {" "}
+          · <bdi>{age}</bdi>
+        </span>
       </span>
       <span className={styles.tags}>
         <StatusLabel className={styles.review} object="review" state={review} />
@@ -465,7 +470,7 @@ export function LatestResults({
       )}
       {ready && variant !== "cover-shelf" && (
         <>
-          <p className={styles.lead}>
+          <p className={styles.lead} dir="auto">
             {number.format(reviewCount)} to review.{" "}
             <span>
               {myCount === 0

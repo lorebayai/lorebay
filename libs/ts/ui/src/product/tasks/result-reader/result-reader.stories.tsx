@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Tile } from "../../../primitives/tile";
 import { HarnessLogo } from "../../agents/harness-logo";
+import { rightToLeftResult } from "../../story-data/right-to-left";
 import { agent, person, world } from "../../story-data/world";
 import { type Doc } from "./document";
 import { ResultReader, type ResultReaderProps } from "./result-reader";
@@ -248,4 +249,16 @@ export const HiddenText: Story = {
       </details>
     ),
   },
+};
+
+export const RightToLeft: Story = {
+  tags: ["rtl"],
+  args: { documents: [rightToLeftResult], version: 1, reading: undefined },
+};
+
+export const RightToLeftPhone: Story = {
+  ...RightToLeft,
+  tags: ["rtl"],
+  args: { ...RightToLeft.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };

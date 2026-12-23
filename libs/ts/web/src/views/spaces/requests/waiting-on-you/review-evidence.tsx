@@ -254,7 +254,7 @@ function VerifiedItem({
                     )}
                     <RelativeTime dateTime={outcome.at} />
                   </p>
-                  {outcome.note && <p>{outcome.note}</p>}
+                  {outcome.note && <p dir="auto">{outcome.note}</p>}
                   {outcome.evidence && (
                     <Evidence {...context} fact={outcome.evidence} />
                   )}
@@ -394,7 +394,7 @@ export function ResultReview({
             <ul className={css.items} role="list">
               {result.decisions.map(({ text, checkpoint }, index) => (
                 <li key={index}>
-                  <p>{text}</p>
+                  <p dir="auto">{text}</p>
                   {checkpoint && renderCheckpoint?.(checkpoint)}
                 </li>
               ))}
@@ -440,7 +440,7 @@ export function ResultReview({
             <ul className={css.items} role="list">
               {notes.map(({ text, checkpoint }, index) => (
                 <li key={index}>
-                  <p>{text}</p>
+                  <p dir="auto">{text}</p>
                   {checkpoint && renderCheckpoint?.(checkpoint)}
                 </li>
               ))}
@@ -701,7 +701,7 @@ export function KnowledgeProposal({
                   <p>
                     <strong>{entry.name}</strong>
                   </p>
-                  <p>{entry.summary}</p>
+                  <p dir="auto">{entry.summary}</p>
                   {typeof entry.body === "string" ? (
                     <MarkdownView
                       markdown={entry.body}

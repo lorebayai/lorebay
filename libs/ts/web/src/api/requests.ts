@@ -478,7 +478,7 @@ export const requestDetail = z.object({
   waits_on: personRef.nullable(),
   created_at: time,
   target: requestTarget.nullable(),
-  words: requestWords.nullable(),
+  words: detailWords,
   hold: requestHold.nullable(),
   receipts: z
     .object({

@@ -36,7 +36,7 @@ export function ResultCard({
           <Icon icon={FileText} />
           <div>
             <h2>{name}</h2>
-            <p>{summary}</p>
+            <p dir="auto">{summary}</p>
           </div>
         </div>
         <blockquote className={css.excerpt}>{excerpt}</blockquote>

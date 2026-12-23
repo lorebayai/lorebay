@@ -333,7 +333,7 @@ async fn limit_sign_up(state: &AuthState, address: IpAddr) -> Result<(), AuthPro
     match check_rate_limit(
         state.identity.rate_limits.as_ref(),
         &state.identity.address_limit_key(SIGN_UP_PREFIX, address),
-        &state.identity.registration_window,
+        &state.identity.sign_up_window,
     )
     .await
     {

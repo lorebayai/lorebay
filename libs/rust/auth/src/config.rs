@@ -21,12 +21,18 @@ pub struct Config {
     /// Required shared HMAC key: 64 lowercase hexadecimal characters.
     #[builder(default = None)]
     pub hash_key: Option<Secret<String>>,
-    /// Maximum client-registration attempts per client address in each window; must be positive.
+    /// Clients stored, and requests refused as invalid counted apart, per client address in each window; must be positive.
     #[builder(default = DEFAULT_REGISTRATION_RATE_LIMIT)]
     pub registration_rate_limit: u32,
     /// Client-registration rate window in seconds; must be positive.
     #[builder(default = DEFAULT_REGISTRATION_RATE_WINDOW_SECONDS)]
     pub registration_rate_window_seconds: u64,
+    /// Sign-ups with a setup link per client address, and confirm-link requests per account and per link, in each window; must be positive.
+    #[builder(default = DEFAULT_SIGN_UP_RATE_LIMIT)]
+    pub sign_up_rate_limit: u32,
+    /// Sign-up rate window in seconds; must be positive.
+    #[builder(default = DEFAULT_SIGN_UP_RATE_WINDOW_SECONDS)]
+    pub sign_up_rate_window_seconds: u64,
     /// Access-token lifetime in seconds.
     #[builder(default = DEFAULT_ACCESS_TOKEN_LIFETIME_SECONDS)]
     pub access_token_lifetime_seconds: u64,
@@ -253,7 +259,7 @@ const DEFAULT_ACCESS_TOKEN_LIFETIME_SECONDS: u64 = 900;
 const DEFAULT_AGENT_SIGN_IN_LIMIT: u32 = 25;
 const DEFAULT_AGENT_SIGN_IN_RATE_LIMIT: u32 = 20;
 const DEFAULT_REFRESH_TOKEN_LIFETIME_SECONDS: u64 = 2_592_000;
-const DEFAULT_REGISTRATION_RATE_LIMIT: u32 = 10;
+const DEFAULT_REGISTRATION_RATE_LIMIT: u32 = 200;
 const DEFAULT_REGISTRATION_RATE_WINDOW_SECONDS: u64 = 3600;
 const DEFAULT_REGISTRATION_CLIENT_NAME_MAX_BYTES: usize = 256;
 const DEFAULT_REGISTRATION_REDIRECT_URI_LIMIT: usize = 4;
@@ -265,6 +271,8 @@ const DEFAULT_DEVICE_RATE_LIMIT: u32 = 10;
 const DEFAULT_DEVICE_RATE_WINDOW_SECONDS: u64 = 60;
 const DEFAULT_DEVICE_VERIFICATION_RATE_LIMIT: u32 = 10;
 const DEFAULT_DEVICE_VERIFICATION_RATE_WINDOW_SECONDS: u64 = 60;
+const DEFAULT_SIGN_UP_RATE_LIMIT: u32 = 10;
+const DEFAULT_SIGN_UP_RATE_WINDOW_SECONDS: u64 = 3600;
 const DEFAULT_CLI_CODE_SIGN_IN_WITHIN: Duration = Duration::from_secs(12 * 3600);
 const MAX_SIGN_IN_WINDOW: Duration = Duration::from_secs(3650 * 86400);
 const NONQUALIFYING_METHODS: &[&str] = &[
@@ -334,6 +342,8 @@ struct RawConfig {
     hash_key: Option<Secret<String>>,
     registration_rate_limit: u32,
     registration_rate_window_seconds: u64,
+    sign_up_rate_limit: u32,
+    sign_up_rate_window_seconds: u64,
     access_token_lifetime_seconds: u64,
     refresh_token_lifetime_seconds: u64,
     registration_client_name_max_bytes: usize,
@@ -361,6 +371,8 @@ impl Default for RawConfig {
             hash_key: base.hash_key,
             registration_rate_limit: base.registration_rate_limit,
             registration_rate_window_seconds: base.registration_rate_window_seconds,
+            sign_up_rate_limit: base.sign_up_rate_limit,
+            sign_up_rate_window_seconds: base.sign_up_rate_window_seconds,
             access_token_lifetime_seconds: base.access_token_lifetime_seconds,
             refresh_token_lifetime_seconds: base.refresh_token_lifetime_seconds,
             registration_client_name_max_bytes: base.registration_client_name_max_bytes,
@@ -404,6 +416,8 @@ impl TryFrom<RawConfig> for Config {
             hash_key: raw.hash_key,
             registration_rate_limit: raw.registration_rate_limit,
             registration_rate_window_seconds: raw.registration_rate_window_seconds,
+            sign_up_rate_limit: raw.sign_up_rate_limit,
+            sign_up_rate_window_seconds: raw.sign_up_rate_window_seconds,
             access_token_lifetime_seconds: raw.access_token_lifetime_seconds,
             refresh_token_lifetime_seconds: raw.refresh_token_lifetime_seconds,
             registration_client_name_max_bytes: raw.registration_client_name_max_bytes,

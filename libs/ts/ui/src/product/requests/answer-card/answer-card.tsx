@@ -162,7 +162,9 @@ function Fact({
         {label}
       </dt>
       {quote ? (
-        <dd dir="auto">“{isolateValues(quote)}”</dd>
+        <dd dir="auto">
+          “<bdi>{isolateValues(quote)}</bdi>”
+        </dd>
       ) : (
         <dd>{children}</dd>
       )}
@@ -267,10 +269,10 @@ function Details({
           <dl className={styles.facts}>
             <Fact label={labels.deadline}>
               <s>
-                <LtrValue>{previousDeadline}</LtrValue>
+                <bdi>{previousDeadline}</bdi>
               </s>{" "}
               <strong>
-                <LtrValue>{newDeadline}</LtrValue>
+                <bdi>{newDeadline}</bdi>
               </strong>
             </Fact>
             {check && (
@@ -360,7 +362,7 @@ export function AnswerCardContent({
       id={heading}
       dir="auto"
     >
-      “{isolateValues(request.question)}”
+      “<bdi>{isolateValues(request.question)}</bdi>”
     </h2>
   );
   const actionContent = actions != null && (
@@ -378,7 +380,7 @@ export function AnswerCardContent({
             <header className={styles.header}>
               <RequestChip kind={request.kind} blocking={request.blocking} />
               <span className={styles.age}>
-                <LtrValue>{request.age}</LtrValue>
+                <bdi>{request.age}</bdi>
               </span>
             </header>
             <div className={styles.attribution}>

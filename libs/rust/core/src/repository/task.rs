@@ -52,6 +52,9 @@ pub(crate) struct NamespaceTaskQuery<'a> {
     pub agent_id: Option<Uuid>,
     #[builder(default = None)]
     pub holder: Option<Uuid>,
+    /// Also lists these tasks while their result stays returned or declined.
+    #[builder(default = &[])]
+    pub sent_back: &'a [Uuid],
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -1230,18 +1233,28 @@ fn newest_first(
 const NAMESPACE_SPACE_BATCH: usize = 500;
 
 fn namespace_query(select: Select<Entity>, query: &NamespaceTaskQuery<'_>) -> Select<Entity> {
-    let mut select = select
+    let select = select
         .join(JoinType::InnerJoin, Relation::Space.def())
         .filter(space::Column::TenantId.eq(stored_id(query.tenant_id)))
         .filter(
             Column::SpaceId.in_subquery(readable_spaces_subquery(query.person_id, query.agent_id)),
         )
-        .filter(Column::PersonId.eq(stored_id(query.person_id)))
-        .filter(Column::State.is_in(["working", "waiting"]));
+        .filter(Column::PersonId.eq(stored_id(query.person_id)));
+    let mut open = Condition::all().add(Column::State.is_in(["working", "waiting"]));
     if let Some(holder) = query.holder {
-        select = select.filter(Column::Holder.eq(holder));
+        open = open.add(Column::Holder.eq(holder));
     }
-    select
+    let mut listed = Condition::any().add(open);
+    if !query.sent_back.is_empty() {
+        let standing = task_result::Column::ReviewState.is_in(["changes_requested", "declined"]);
+        listed = listed.add(
+            Condition::all()
+                .add(Column::Id.is_in(query.sent_back.iter().copied()))
+                .add(Column::State.eq("done"))
+                .add(result_state_exists(standing)),
+        );
+    }
+    select.filter(listed)
 }
 
 fn keyword_match(backend: DbBackend, keyword: &str) -> Condition {

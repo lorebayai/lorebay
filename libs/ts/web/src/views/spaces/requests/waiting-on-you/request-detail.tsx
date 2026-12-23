@@ -370,7 +370,9 @@ export function RequestDetail({
         {request.person ? (
           isolateValues(request.question)
         ) : (
-          <>“{isolateValues(request.question)}”</>
+          <>
+            “<bdi>{isolateValues(request.question)}</bdi>”
+          </>
         )}
       </h2>
       {request.why && (
@@ -483,7 +485,10 @@ export function RequestDetail({
       )}
       {!receipt && request.meanwhile && (
         <p className={css.subdued} dir="auto">
-          Meanwhile · <bdi>“{isolateValues(request.meanwhile)}”</bdi>
+          Meanwhile ·{" "}
+          <bdi>
+            “<bdi>{isolateValues(request.meanwhile)}</bdi>”
+          </bdi>
         </p>
       )}
     </RequestPane>

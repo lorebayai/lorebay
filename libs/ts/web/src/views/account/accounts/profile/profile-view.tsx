@@ -1,6 +1,7 @@
 "use client";
 
 import { isReleased } from "../../../../capabilities";
+import { connectionMissing } from "../../../../shell/action-result";
 import { routePath } from "../../../../routes";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence";
@@ -47,6 +48,11 @@ import styles from "./profile-view.module.css";
 export type { ProfileViewProps } from "./model";
 
 const detailFields = ["username", "email", "zone"] as const;
+const offlinePhotoSave = {
+  field: "photo",
+  state: "error",
+  message: connectionMissing,
+} as const;
 
 type PhotoLayout = { compact: boolean; container: HTMLElement };
 
@@ -217,8 +223,8 @@ function ProfileContent({
     props.onDelete &&
     matchesDeletion(account, deletion),
   );
+  // An open edit stays through a drop, so what is typed or chosen isn't lost.
   const active =
-    offline ||
     (props.panel === "photo" && !props.onSavePhoto) ||
     (props.panel === "delete" && !canDelete) ||
     (props.panel !== null &&
@@ -229,7 +235,8 @@ function ProfileContent({
       ? null
       : props.panel;
   const previousPanel = useRef<ProfilePanel | null>(null);
-  const blocked = offline || save?.state === "saving" || deleting;
+  const busy = save?.state === "saving" || deleting;
+  const blocked = offline || busy;
 
   useLayoutEffect(() => {
     // The main landmark survives account and availability changes within Profile.
@@ -247,7 +254,7 @@ function ProfileContent({
   }, [active, profile]);
 
   const close = () => {
-    if (!blocked) props.onPanelChange(null);
+    if (!busy) props.onPanelChange(null);
   };
 
   function follow(event: MouseEvent<HTMLAnchorElement>, href: string) {
@@ -325,7 +332,7 @@ function ProfileContent({
         hasWebhooks={hasWebhooks}
         confirmBoth={props.confirmBoth}
         onSave={(value) => {
-          if (!blocked) props.onSaveField(field, value);
+          if (!busy) props.onSaveField(field, value);
         }}
         onCancel={close}
       />
@@ -513,11 +520,11 @@ function ProfileContent({
             exportHref={exportHref}
             onFollow={follow}
             compact={compact}
-            error={props.deleteError}
+            error={offline ? connectionMissing : props.deleteError}
             deleting={deleting}
             onClose={close}
             onDelete={(action) => {
-              props.onDelete?.(action);
+              if (!offline) props.onDelete?.(action);
             }}
             finalFocus={() =>
               profile.current?.querySelector("[data-profile-edit=delete]") ??
@@ -612,7 +619,9 @@ export function ProfileView(props: ProfileViewProps) {
 
   const ready = "account" in props;
   const photo =
-    state === "ready" && props.onSavePhoto && props.panel === "photo"
+    (state === "ready" || state === "offline-cached") &&
+    props.onSavePhoto &&
+    props.panel === "photo"
       ? props
       : undefined;
   const settings = (() => {
@@ -662,7 +671,12 @@ export function ProfileView(props: ProfileViewProps) {
                 name: photo.account.name,
                 photo: photo.account.photo,
                 compact: photoLayout?.compact ?? false,
-                save: photo.save?.field === "photo" ? photo.save : undefined,
+                save:
+                  photo.state === "offline-cached"
+                    ? offlinePhotoSave
+                    : photo.save?.field === "photo"
+                      ? photo.save
+                      : undefined,
               }
             : undefined
         }
@@ -676,7 +690,8 @@ export function ProfileView(props: ProfileViewProps) {
               container={photoLayout.container}
               lifecycle={lifecycle}
               onSave={(file) => {
-                if (lifecycle.open) photo?.onSavePhoto?.(file);
+                if (lifecycle.open && photo?.state === "ready")
+                  photo.onSavePhoto?.(file);
               }}
               onClose={() => {
                 if (

@@ -1,4 +1,5 @@
 import { host } from "@host";
+import { getLocale } from "next-intl/server";
 
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
@@ -83,6 +84,7 @@ export default withAuthPageRetry(async function UnsubscribePage({
         capabilities: (await readDiscovery()).capabilities,
         namespace: context.namespace,
         space: null,
+        locale: await getLocale(),
       })
     : null;
   const navigation = {

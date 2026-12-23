@@ -45,6 +45,27 @@ impl<C: ConnectionTrait> TaskVerdictRepository<'_, C> {
         Ok(rows)
     }
 
+    /// The rows of `ids` no "Not me" has voided.
+    pub async fn standing_by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        let ids: Vec<_> = ids
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let mut rows = Vec::new();
+        for chunk in ids.chunks(500) {
+            rows.extend(
+                Entity::find()
+                    .filter(Column::Id.is_in(chunk.iter().copied()))
+                    .filter(standing_verdict())
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.insert(self.connection).await
     }

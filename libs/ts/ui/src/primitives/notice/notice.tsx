@@ -54,7 +54,7 @@ export function Notice({
         typeof children === "function" ? children(state) : children;
       const message = (
         <>
-          {content}
+          <bdi>{content}</bdi>
           {action && (
             <>
               {" "}
@@ -77,7 +77,11 @@ export function Notice({
             className={styles.icon}
           />
           <div className={styles.content}>
-            {title ? <p className={styles.title}>{title}</p> : null}
+            {title ? (
+              <p className={styles.title} dir="auto">
+                {title}
+              </p>
+            ) : null}
             {tinted ? <div>{message}</div> : message}
           </div>
         </>

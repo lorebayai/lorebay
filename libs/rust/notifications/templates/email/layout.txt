@@ -1,19 +1,24 @@
-{{ data.rendered.subject }}
-{% for line in data.rendered.lines %}
+{{ data.title }}
+{% for line in data.rendered.body_lines() %}
 {{ line }}{%- endfor %}
-{% for row in data.digest_rows %}
+{% for section in data.sections %}{% if let Some(heading) = section.heading %}
+{{ heading }}
+{%- endif %}{% for row in section.rows %}
 {{ row.title }}{% for detail in row.details %}
 {{ detail }}{%- endfor %}{% if let Some(url) = row.url %}
 {{ url }}{%- endif %}
 {%- endfor %}
-{% if let Some(action) = data.rendered.action %}
-{{ action.sentence }}{% if let Some(link) = action.link %}
+{% endfor %}
+{%- if let Some(action) = data.rendered.action %}
+{%- if !action.sentence.is_empty() %}
+{{ action.sentence }}{%- endif %}{% if let Some(link) = action.link %}
 {{ link.label }}: {{ link.url }}{% endif %}
 {%- endif %}
 {% for entry in data.entries %}
-{{ entry.subject }}{% for line in entry.lines %}
+{{ entry.subject }}{% for line in entry.body_lines() %}
 {{ line }}{%- endfor %}{% if let Some(action) = entry.action %}
-{{ action.sentence }}{% if let Some(link) = action.link %}
+{%- if !action.sentence.is_empty() %}
+{{ action.sentence }}{%- endif %}{% if let Some(link) = action.link %}
 {{ link.label }}: {{ link.url }}{% endif %}
 {%- endif %}
 {%- endfor %}

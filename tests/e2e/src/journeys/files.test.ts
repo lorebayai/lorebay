@@ -30,6 +30,8 @@ interface Shown extends TaskRecord {
   }[];
 }
 
+const fileName = "bugs résumé.txt";
+
 test("core/spaces/files: Attach the files my work made to my task", async ({
   target,
   discovery,
@@ -78,7 +80,7 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
       toolRecord(
         await toolWrite(agent, "upload_file", {
           task_id: task.task_id,
-          name: "bugs.txt",
+          name: fileName,
           description: "Bugs closed each week",
           size: Buffer.byteLength(report),
           content: report,
@@ -91,7 +93,7 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
             task_id: task.task_id,
             result: {
               headline: "Closed 21 bugs in two weeks.",
-              next: "See bugs.txt for the weekly counts.",
+              next: `See ${fileName} for the weekly counts.`,
             },
             state: "done",
           }),
@@ -121,7 +123,7 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
     expect(shown).toMatchObject({ state: "done", agent_name: "Recorder" });
     expect(
       shown.files.map(({ file_name, agent_name }) => [file_name, agent_name]),
-    ).toEqual([["bugs.txt", "Recorder"]]);
+    ).toEqual([[fileName, "Recorder"]]);
     const [file] = shown.files;
     if (!file) throw new Error("The task shows no file");
     await expectAgentOutline(agent, task_id, [
@@ -147,9 +149,7 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
       folder,
     );
     expect(downloaded.exitCode).toBe(0);
-    expect(await readFile(join(folder, "bugs.txt"))).toEqual(
-      Buffer.from(report),
-    );
+    expect(await readFile(join(folder, fileName))).toEqual(Buffer.from(report));
 
     const web = org.web ?? discovery.bases.web;
     const filesAddress = at(
@@ -158,7 +158,7 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
     );
     const fileAddress = at(
       web,
-      `${encodeURIComponent(org.slug)}/${encodeURIComponent(space.slug)}/files/${encodeURIComponent(key)}/bugs.txt`,
+      `${encodeURIComponent(org.slug)}/${encodeURIComponent(space.slug)}/files/${encodeURIComponent(key)}/${encodeURIComponent(fileName)}`,
     );
     const filesReleased = test.needs("surface.files_page");
     const spacePagesReleased = test.needs("surface.space_pages");
@@ -197,7 +197,7 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
           session.page.getByText(`${key} · Write the bug report`),
         ).toBeVisible();
         await expect(
-          session.page.getByText("bugs.txt", { exact: true }),
+          session.page.getByText(fileName, { exact: true }),
         ).toBeVisible();
       }
     }
@@ -207,18 +207,20 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
       await expectLinkNotice(session.page);
     } else {
       const filePanel = session.page.getByRole("complementary", {
-        name: "File bugs.txt",
+        name: `File ${fileName}`,
         exact: true,
       });
       if (filesReleased) {
         await session.page
-          .getByRole("button", { name: /^bugs\.txt\b/ })
+          .getByRole("button", {
+            name: new RegExp(`^${fileName.replace(".", "\\.")}\\b`),
+          })
           .click();
         await expect(filePanel).toBeVisible();
         await expect(
           filePanel.getByRole("heading", {
             level: 2,
-            name: "bugs.txt",
+            name: fileName,
             exact: true,
           }),
         ).toBeVisible();
@@ -241,7 +243,7 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
       await expect(
         session.page.getByRole("heading", {
           level: 1,
-          name: "bugs.txt",
+          name: fileName,
           exact: true,
         }),
       ).toBeVisible();
@@ -252,7 +254,7 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
           .first()
           .click(),
       ]);
-      expect(download.suggestedFilename()).toBe("bugs.txt");
+      expect(download.suggestedFilename()).toBe(fileName);
       const downloadPath = await download.path();
       if (!downloadPath) throw new Error("Download produced no local file");
       expect(await readFile(downloadPath)).toEqual(Buffer.from(report));

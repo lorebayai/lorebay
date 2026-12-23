@@ -1,5 +1,6 @@
 import type { Decorator } from "@storybook/react-vite";
 import { useLayoutEffect, type ReactNode } from "react";
+import { storyLocale } from "./locale";
 
 export const directionGlobalType = {
   description: "Reading direction",
@@ -15,9 +16,11 @@ export const directionGlobalType = {
 
 function DocumentDirection({
   direction,
+  locale,
   children,
 }: {
   direction: "ltr" | "rtl";
+  locale: string;
   children: ReactNode;
 }) {
   useLayoutEffect(() => {
@@ -25,17 +28,17 @@ function DocumentDirection({
     const previousDir = root.getAttribute("dir");
     const previousLang = root.getAttribute("lang");
     root.setAttribute("dir", direction);
-    root.setAttribute("lang", "en");
+    root.setAttribute("lang", locale);
     return () => {
       if (previousDir === null) root.removeAttribute("dir");
       else root.setAttribute("dir", previousDir);
       if (previousLang === null) root.removeAttribute("lang");
       else root.setAttribute("lang", previousLang);
     };
-  }, [direction]);
+  }, [direction, locale]);
 
   return (
-    <div dir={direction} lang="en" style={{ display: "contents" }}>
+    <div dir={direction} lang={locale} style={{ display: "contents" }}>
       {children}
     </div>
   );
@@ -43,12 +46,13 @@ function DocumentDirection({
 
 export const withDirection: Decorator = (Story, context) => {
   const direction = context.globals.direction === "rtl" ? "rtl" : "ltr";
+  const locale = storyLocale(context.globals);
   return context.viewMode === "docs" ? (
-    <div dir={direction} lang="en" style={{ display: "contents" }}>
+    <div dir={direction} lang={locale} style={{ display: "contents" }}>
       <Story />
     </div>
   ) : (
-    <DocumentDirection key={direction} direction={direction}>
+    <DocumentDirection key={direction} direction={direction} locale={locale}>
       <Story />
     </DocumentDirection>
   );

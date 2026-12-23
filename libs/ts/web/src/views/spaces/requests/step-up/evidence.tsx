@@ -6,7 +6,7 @@ import { CheckPip } from "@lorebay/ui/check-pips";
 import { Checkbox, CheckboxIndicator } from "@lorebay/ui/checkbox";
 import { DiffView } from "@lorebay/ui/diff-view";
 import { Link } from "@lorebay/ui/link";
-import { isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
+import { isolateValues } from "@lorebay/ui/ltr-value";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useId } from "react";
 import { PaymentEvidence } from "../waiting-on-you/decision-view";
@@ -108,7 +108,7 @@ export function Provenance({
         </span>
         {age && (
           <span className={css.age}>
-            · <LtrValue>{age}</LtrValue>
+            · <bdi>{age}</bdi>
           </span>
         )}
       </div>

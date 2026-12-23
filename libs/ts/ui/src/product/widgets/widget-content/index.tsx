@@ -300,8 +300,12 @@ export function Rows({
           <>
             {icon && <span className={css.rowIcon}>{icon}</span>}
             <span className={css.rowWords}>
-              <strong>{title}</strong>
-              {note && <span className={css.note}>{note}</span>}
+              <strong dir="auto">{title}</strong>
+              {note && (
+                <span className={css.note} dir="auto">
+                  {note}
+                </span>
+              )}
             </span>
             {mark && <span className={css.rowMark}>{mark}</span>}
           </>

@@ -97,6 +97,7 @@
 }
 
 .text {
+  unicode-bidi: plaintext;
   margin-block: var(--space-3xs) 0;
   font: var(--type-body-md);
   line-height: 1.45;

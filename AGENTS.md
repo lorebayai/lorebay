@@ -19,7 +19,7 @@ Repository orientation:
   the UI folders.
 - Issue, pull request and commit text is public: state the full behavior and
   link nothing a reader without access can't open.
-- `moon run root:lint` must pass. It runs `prettier --check .`,
+- `moon run root:lint` must pass in CI. It runs `prettier --check .`,
   `eslint --max-warnings 0 .` and `lychee --offline '**/*.md'` from the repo
   root, which covers the YAML, JSON and scripts outside the projects and
   the local links in Markdown files. The root `.prettierignore` skips only
@@ -54,11 +54,14 @@ Repository orientation:
 - The release PR sets the workspace version, README and skill tags, every
   version-bound deployment reference; it merges last.
 - A maintainer runs `moon run services/daemon:deny apps/cli:deny` on
-  `main`'s head, then tags and pushes `v<version>`. The workflow checks
-  dependencies, smokes both images before any push, attests downloads and
-  the manifest, and drafts a release. Each pre-release image push needs the
-  user's word; a failure after any image push burns the version. The user
-  names the next version; never move or reuse tags.
+  `main`'s head, checks that Nightly passed on that commit, then tags and
+  pushes `v<version>`. The workflow checks dependencies, smokes both images,
+  and runs the nightly suite on the tagged commit and the deployment suite on
+  the release's files before any push. It then pushes both images, attests
+  downloads and the manifest, and drafts a release. After a flaky failure
+  before push, use **Re-run failed jobs**, which keeps the built files. Each
+  pre-release image push needs the user's word; a failure after any image push
+  burns the version. The user names the next version; never move or reuse tags.
 - A release's notes are the notes GitHub generates from the pull request
   titles since the last tag.
 
@@ -67,10 +70,11 @@ Repository orientation:
 A milestone's acceptance checks stay in the repository, so later changes
 and releases can rerun them.
 
-- Each deterministic acceptance check must become an automated check before
-  the milestone closes: an integration scenario for a contract, an E2E
-  journey for a team's workflow, or a deployment check for a release's
-  installation and operation.
+- Each deterministic acceptance check that
+  [testing.md](playbook/topics/testing.md#when-a-change-needs-a-test) requires
+  a test for must become an automated check before the milestone closes: an
+  integration scenario for a contract, an E2E journey for a team's workflow, or
+  a deployment check for a release's installation and operation.
 - A check that depends on a real agent harness and model must live in the
   skill acceptance suite, with its evidence on the acceptance issue. Only
   checks explicitly excluded by that suite stay entirely by hand.
