@@ -355,7 +355,7 @@ export const CreatePersonalSpace: Story = {
       await canvas.findByRole("heading", { name: "Field draft" }),
     ).toBeVisible();
     await expect(
-      canvas.getByText(/Join Field draft in your personal namespace/),
+      canvas.getByText(/join my Lorebay space field-draft/),
     ).toHaveTextContent("/dana");
   },
 };
@@ -544,8 +544,8 @@ export const JoinPromptCopyRefused: Story = {
       await canvas.findByText(/Copy the selected prompt/),
     ).toBeVisible();
     await waitFor(() =>
-      expect(canvasElement.ownerDocument.getSelection()?.toString()).toContain(
-        "Join Launch notes",
+      expect(canvasElement.ownerDocument.getSelection()?.toString()).toMatch(
+        /join my Lorebay space/u,
       ),
     );
   },
@@ -556,88 +556,72 @@ function toolCopy(
   tool: RegExp,
   label: string,
   value: RegExp,
-  options: { connect?: boolean; admin?: boolean; counted?: boolean } = {},
+  options: { more?: boolean; admin?: boolean } = {},
 ): Story {
   return {
     ...story("home-setup", name),
     beforeEach: refuseClipboard,
-    play: async ({ canvas, userEvent }) => {
-      if (options.connect) {
-        await userEvent.click(
-          canvas.getByRole("button", { name: /^Claude Code/i }),
-        );
-        await userEvent.click(
-          canvas.getByRole("button", { name: "Copy the command" }),
-        );
-        await userEvent.click(
-          await canvas.findByRole("button", { name: "I copied it" }),
-        );
-        await userEvent.click(
-          await canvas.findByRole("button", { name: "Check connection" }),
-        );
-        await userEvent.click(
-          await canvas.findByRole("button", { name: "Connect another tool" }),
-        );
-      }
-      await userEvent.click(canvas.getByRole("button", { name: tool }));
+    play: async ({ canvas, canvasElement, userEvent }) => {
+      if (options.more)
+        await userEvent.click(canvas.getByRole("button", { name: "More" }));
+      await userEvent.click(await canvas.findByRole("button", { name: tool }));
       if (options.admin)
         await userEvent.click(
-          canvas.getByRole("button", { name: /Can’t add connectors/ }),
+          canvas.getByRole("button", { name: "My company manages Claude" }),
         );
       await userEvent.click(canvas.getByRole("button", { name: label }));
-      await expect(
-        await canvas.findByLabelText("Text to copy by hand"),
-      ).toHaveTextContent(value);
-      if (options.counted) {
-        await userEvent.click(
-          canvas.getByRole("button", { name: "I copied it" }),
+      // The admin link is the one value the page doesn't already show.
+      if (options.admin)
+        await expect(
+          await canvas.findByLabelText("Text to copy by hand"),
+        ).toHaveTextContent(value);
+      else
+        await waitFor(() =>
+          expect(
+            canvasElement.ownerDocument.getSelection()?.toString(),
+          ).toMatch(value),
         );
-        await expect(await canvas.findByText(/Waiting for/)).toBeVisible();
-      }
     },
   };
 }
 
 export const ConnectorNameCopyRefused = toolCopy(
   "Connector name copy refused",
-  /Claude/i,
+  /^Claude$/u,
   "Copy name",
-  /Lorebay/,
+  /Lorebay/u,
 );
 export const ConnectorAddressCopyRefused = toolCopy(
   "Connector address copy refused",
-  /Claude/i,
+  /^Claude$/u,
   "Copy address",
-  /lorebay\.example\.com/,
-  { counted: true },
+  /lorebay\.example\.com/u,
 );
 export const AdminLinkCopyRefused = toolCopy(
   "Connector admin link copy refused",
-  /Claude/i,
+  /^Claude$/u,
   "Copy admin link",
-  /namespace=/,
+  /namespace=/u,
   { admin: true },
 );
 export const ToolAddressCopyRefused = toolCopy(
   "Tool address copy refused",
-  /Other compatible tool/i,
-  "Copy the address",
-  /lorebay\.example\.com/,
-  { counted: true },
+  /^Other compatible tool$/u,
+  "Copy address",
+  /lorebay\.example\.com/u,
+  { more: true },
 );
-export const SetupCommandCopyRefused = toolCopy(
-  "Setup command copy refused",
-  /^Claude Code/i,
-  "Copy the command",
-  /claude plugin install lorebay/,
-  { counted: true },
+export const SetupMessageCopyRefused = toolCopy(
+  "Setup message copy refused",
+  /^Claude Code$/u,
+  "Copy the message",
+  /claude plugin install lorebay/u,
 );
-export const ConnectionCommandCopyRefused = toolCopy(
-  "Connection command copy refused",
-  /^Codex/i,
-  "Copy the command",
-  /codex mcp add lorebay/,
-  { connect: true, counted: true },
+export const CodexMessageCopyRefused = toolCopy(
+  "Codex message copy refused",
+  /^Codex$/u,
+  "Copy the message",
+  /codex mcp add lorebay/u,
 );
 
 export const ScopedOfflineRetry: Story = {

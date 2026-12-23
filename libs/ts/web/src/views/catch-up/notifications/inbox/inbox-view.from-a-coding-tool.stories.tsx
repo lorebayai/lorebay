@@ -571,7 +571,7 @@ export const CreatesSpace: Story = {
       await canvas.findByRole("heading", { name: "Launch notes" }),
     ).toBeVisible();
     await expect(
-      canvas.getByText(/Join Launch notes in your personal namespace/),
+      canvas.getByText(/join my Lorebay space launch-notes/),
     ).toHaveTextContent("/elena. Join code launch-notes-48q.");
     const inbox = canvas.getByRole("link", { name: "Inbox" });
     await userEvent.click(inbox);
