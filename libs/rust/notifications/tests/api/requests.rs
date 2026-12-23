@@ -36,6 +36,7 @@ const LATER_DAY: &str =
     "Still waiting on you since Monday: Harbor's question on Refunds batch 3 · Annual plans";
 const AFTER_MIDNIGHT_IN_BERLIN: &str = "Still waiting on you since 00:30 Berlin time: Harbor's question on Refunds batch 3 · Annual plans";
 const MULTI_LINE: &str = "Can the batch\n  go out\ttoday? The bank closes at five and the run takes an hour, so say which.";
+const MULTI_LINE_SUBJECT: &str = "Harbor asks you: \"Can the batch go out today? The bank closes at five and the run takes an hour, s…\" · Refunds batch 3 · Annual plans";
 const HOST_KEY: &str = "test.host_request";
 const GENERIC_WHY: &str = "because of your Waiting on you setting";
 
@@ -118,8 +119,7 @@ async fn requests_waiting_titles_email_by_trigger() -> Result<()> {
             format!("Harbor asks you: \"{cut}\" · Refunds batch 3 · Annual plans"),
             "Harbor asks you: \"Anything for Acme?\" · Refunds batch 3 · Acme".to_owned(),
             "Harbor asks you: \"Where should it go?\" · Refunds batch 3 · Annual plans".to_owned(),
-            "Harbor asks you: \"Can the batch go out today?\" · Refunds batch 3 · Annual plans"
-                .to_owned(),
+            MULTI_LINE_SUBJECT.to_owned(),
             format!(
                 "Harbor asks you: \"{}…\" · Refunds batch 3 · Annual plans",
                 "a".repeat(79)
@@ -874,10 +874,7 @@ fn assert_quote_details(emails: &[RenderedEmail]) -> Result<()> {
             && !long.text.contains(&"x".repeat(301)),
         "the body quote is cut at 300 characters"
     );
-    let multi_line = by_subject(
-        emails,
-        "Harbor asks you: \"Can the batch go out today? The bank closes at five and the run takes an hour, s…\" · Refunds batch 3 · Annual plans",
-    )?;
+    let multi_line = by_subject(emails, MULTI_LINE_SUBJECT)?;
     assert!(
         multi_line.text.contains(&format!("\"{MULTI_LINE}\"")),
         "the body quotes the words as the asker wrote them"
