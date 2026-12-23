@@ -123,7 +123,18 @@ pub(super) async fn check_task_with_goal(
     check: TaskCheck<'_>,
     also_lock: &[Uuid],
 ) -> Result<(Model, Option<space_goal::Model>), TaskAccessError> {
-    checked_task(access, caller, check, Some(also_lock)).await
+    let (task, goal, _) = checked_task(access, caller, check, Some(also_lock)).await?;
+    Ok((task, goal))
+}
+
+/// Locks open descendants together with the root in ascending ID order for `TaskAction::Cancel`.
+pub(super) async fn check_cancel_task(
+    access: OperationAccess<'_>,
+    caller: &Caller,
+    check: TaskCheck<'_>,
+) -> Result<(Model, Vec<Model>), TaskAccessError> {
+    let (task, _, descendants) = checked_task(access, caller, check, None).await?;
+    Ok((task, descendants))
 }
 
 async fn checked_task(
@@ -131,8 +142,8 @@ async fn checked_task(
     caller: &Caller,
     check: TaskCheck<'_>,
     planned_child: Option<&[Uuid]>,
-) -> Result<(Model, Option<space_goal::Model>), TaskAccessError> {
-    let (task, role, goal) =
+) -> Result<(Model, Option<space_goal::Model>, Vec<Model>), TaskAccessError> {
+    let (task, role, goal, descendants) =
         check_task_party_with_goal(access, caller, check, planned_child).await?;
     if let OperationAccess::Write(write) = access {
         open_space(write, task.space_id, SpaceEntry::Target(role)).await?;
@@ -145,7 +156,7 @@ async fn checked_task(
     if let Err(error) = check_task_state(&task, caller, check.action) {
         return Err(display_error(access.handle().transaction(), &task, error).await?);
     }
-    Ok((task, goal))
+    Ok((task, goal, descendants))
 }
 
 pub(super) async fn check_task_party(
@@ -153,7 +164,7 @@ pub(super) async fn check_task_party(
     caller: &Caller,
     check: TaskCheck<'_>,
 ) -> Result<(Model, SpaceRole), TaskAccessError> {
-    let (task, role, _) = check_task_party_with_goal(access, caller, check, None).await?;
+    let (task, role, _, _) = check_task_party_with_goal(access, caller, check, None).await?;
     Ok((task, role))
 }
 
@@ -162,7 +173,7 @@ async fn check_task_party_with_goal(
     caller: &Caller,
     check: TaskCheck<'_>,
     planned_child: Option<&[Uuid]>,
-) -> Result<(Model, SpaceRole, Option<space_goal::Model>), TaskAccessError> {
+) -> Result<(Model, SpaceRole, Option<space_goal::Model>, Vec<Model>), TaskAccessError> {
     let handle = access.handle();
     handle
         .check_live_tenant(&caller.tenant_id)
@@ -203,7 +214,7 @@ async fn check_task_party_with_goal(
     check_named_party(connection, &task, caller, role, check.action).await?;
     let goal = share_task_goal(connection, access, &task, planned_child.is_some()).await?;
     let also_lock = planned_child.unwrap_or_default();
-    let task = lock_task(handle, task, (check.action, also_lock)).await?;
+    let (task, descendants) = lock_task(handle, task, (check.action, also_lock)).await?;
     let role = role_in_space(connection, caller, &task.space_id.to_string())
         .await?
         .ok_or(TaskAccessError::NotFound)?;
@@ -211,7 +222,7 @@ async fn check_task_party_with_goal(
     if check.action == TaskAction::Change && !caller.is_agent() {
         return Err(TaskAccessError::PermissionRequired);
     }
-    Ok((task, role, goal))
+    Ok((task, role, goal, descendants))
 }
 
 async fn share_task_goal(
@@ -600,7 +611,26 @@ async fn lock_task(
     handle: OperationHandle<'_>,
     task: Model,
     (action, also_lock): (TaskAction, &[Uuid]),
-) -> Result<Model, TaskAccessError> {
+) -> Result<(Model, Vec<Model>), TaskAccessError> {
+    if let OperationHandle::Write(_) = handle
+        && action == TaskAction::Cancel
+    {
+        // Lock open descendants and root together in ID order before any request lock.
+        let mut ids =
+            super::task_leases::open_descendant_ids(handle.transaction(), task.id).await?;
+        ids.push(task.id);
+        let mut rows = TaskRepository::builder()
+            .connection(handle.transaction())
+            .build()
+            .lock_no_key_update(&ids)
+            .await?;
+        let pos = rows
+            .iter()
+            .position(|row| row.id == task.id)
+            .ok_or(TaskAccessError::NotFound)?;
+        let root = rows.remove(pos);
+        return Ok((root, rows));
+    }
     if let OperationHandle::Write(_) = handle
         && !also_lock.is_empty()
     {
@@ -618,12 +648,13 @@ async fn lock_task(
     };
     match (handle, action) {
         (OperationHandle::Write(_), TaskAction::DeleteAgentFile)
-        | (OperationHandle::Read(_), _) => Ok(task),
+        | (OperationHandle::Read(_), _) => Ok((task, Vec::new())),
         (OperationHandle::Write(_), _) => TaskRepository::builder()
             .connection(handle.transaction())
             .build()
             .lock_by_id_with(&task.id.to_string(), lock)
             .await?
+            .map(|row| (row, Vec::new()))
             .ok_or(TaskAccessError::NotFound),
     }
 }

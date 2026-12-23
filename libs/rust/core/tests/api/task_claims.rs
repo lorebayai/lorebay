@@ -3,15 +3,17 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use lorebay_core::{
-    Caller, CancelTaskInput, CreatedTask, NewCheckpoint, NewSpace, PersonDetails,
-    PersonRequestStatus, SpaceRole, TaskAccessError, TaskCancelCode, TaskCancelReason, TaskChanges,
+    ActorChannel, Caller, CancelTaskInput, CreatedTask, NewCheckpoint, NewSpace, NotMeRequestInput,
+    PersonDetails, PersonRequestStatus, PersonRequestTarget, RelaySignIn, RelayVendor,
+    RequestAnswer, SpaceRole, TaskAccessError, TaskCancelCode, TaskCancelReason, TaskChanges,
     TaskEnding, TaskError, TaskFailure, TaskFailureInput, TaskFailureSource, TaskFinishInput,
     TaskFlag, TaskFlagKind, TaskReason, TaskResultDraft, TaskResultInput, TaskState, TenantKind,
-    add_checkpoint, add_person, add_space_member, ask_question, cancel_task, change_task,
-    claim_task, create_space_as_owner, decode_task_id, delete_task, finish_task, plan_task,
-    read_person_request, read_task_results, remove_agent, renew_task_claim,
+    add_checkpoint, add_person, add_space_member, answer_request, ask_question, cancel_task,
+    change_task, claim_task, create_space_as_owner, decode_task_id, delete_task, finish_task,
+    not_me_request, plan_task, read_person_request, read_task_results, remove_agent,
+    renew_task_claim,
 };
-use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, LockType, Query};
+use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, LockType, Query, SelectStatement};
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -19,8 +21,8 @@ use uuid::Uuid;
 use super::add_space_admin;
 use super::declined_duplicates::refused_state;
 use super::helpers::{
-    Fixture, Gates, Pause, SPACE, change_space_member_role, new_task, next_pid, target,
-    wait_for_database_lock_waiters, with_postgres,
+    Fixture, Gates, Pause, SPACE, TestCallerResolver, change_space_member_role, new_task, next_pid,
+    target, wait_for_database_lock_waiters, wait_for_events, with_postgres,
 };
 
 #[tokio::test]
@@ -857,10 +859,101 @@ async fn assert_cancel_lock_order(f: &Fixture) {
             .await;
         row.unwrap().unwrap().try_get_by_index(0).unwrap()
     };
+    let blocked_req = seed_held_blocking_request(f, &p).await;
     let (g1_id, c2_id) = (task_uuid(&g1).await, task_uuid(&c2).await);
     assert!(g1_id < c2_id);
-    let ids = (g1_id, c2_id, req.request.details.id.as_str());
+    let ids = (
+        g1_id,
+        c2_id,
+        req.request.details.id.as_str(),
+        blocked_req.as_str(),
+    );
     verify_cancel_lock_order(f, &p, (&c1, &c2, &g1), ids).await;
+}
+
+fn relay_state(f: &Fixture) -> (lorebay_core::LibraryState, Caller) {
+    let (resolver, id) = (
+        Arc::new(TestCallerResolver::default()),
+        Uuid::now_v7().to_string(),
+    );
+    resolver.set_relay_sign_in(
+        &id,
+        RelaySignIn {
+            posts: false,
+            tool_name: "Juno".into(),
+            tool_version: None,
+            vendor: RelayVendor {
+                code: None,
+                name: "Juno".into(),
+                strength: "self_described".into(),
+            },
+        },
+    );
+    let state = f.state_with(Gates {
+        caller: Some(resolver),
+        ..Default::default()
+    });
+    let agent = Caller {
+        agent_sign_in_id: Some(id),
+        channel: Some(ActorChannel::Mcp),
+        ..f.agent.clone()
+    };
+    (state, agent)
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "lock-order setup panics on unexpected request or hold failure"
+)]
+async fn seed_held_blocking_request(f: &Fixture, p: &CreatedTask) -> String {
+    let body = serde_json::json!({
+        "to": f.person.person_id, "task_id": p.task_id, "question": "Hold?", "wait": true
+    });
+    let ask = f.state.run_write(async |w| {
+        ask_question(w, &f.agent, SPACE, serde_json::from_value(body).unwrap()).await
+    });
+    let blocked = ask.await.unwrap().request.details.id;
+    let (relay_state, relay_agent) = relay_state(f);
+    let answer = RequestAnswer {
+        text: Some("Ok".into()),
+        quote: Some("Ok".into()),
+        ..Default::default()
+    };
+    relay_state
+        .run_write(async |w| answer_request(w, &relay_agent, SPACE, &blocked, answer).await)
+        .await
+        .unwrap();
+    let req_uuid = Uuid::parse_str(&blocked).unwrap();
+    let is_resolved = |e: &lorebay_core::Event| {
+        e.kind == "request.resolved" && e.refs.record.as_ref().is_some_and(|r| r.id == req_uuid)
+    };
+    let events = wait_for_events(&f.database, 1, is_resolved).await.unwrap();
+    let decision: Uuid = events
+        .into_iter()
+        .rev()
+        .find(is_resolved)
+        .map(|e| serde_json::from_value(e.metadata["decision"].clone()).unwrap())
+        .unwrap();
+    let web = Caller {
+        channel: Some(ActorChannel::Web),
+        ..f.person.clone()
+    };
+    let hold: NotMeRequestInput =
+        serde_json::from_value(serde_json::json!({"decision": decision, "hold": true})).unwrap();
+    f.state
+        .run_write(async |w| not_me_request(w, &web, PersonRequestTarget::Id(&blocked), hold).await)
+        .await
+        .unwrap();
+    blocked
+}
+
+fn lock_row_query(table: &'static str, id: Uuid) -> SelectStatement {
+    Query::select()
+        .column(Asterisk)
+        .from(Alias::new(table))
+        .and_where(Expr::col(Alias::new("id")).eq(id))
+        .lock(LockType::Update)
+        .to_owned()
 }
 
 #[expect(
@@ -871,19 +964,11 @@ async fn verify_cancel_lock_order(
     f: &Fixture,
     p: &CreatedTask,
     (c1, c2, g1): (&CreatedTask, &CreatedTask, &CreatedTask),
-    (g1_id, c2_id, req_id): (Uuid, Uuid, &str),
+    (g1_id, c2_id, req_id, blocked_id): (Uuid, Uuid, &str, &str),
 ) {
     let held = f.database.begin().await.unwrap();
-    let lock_row = |table: &'static str, id: Uuid| {
-        Query::select()
-            .column(Asterisk)
-            .from(Alias::new(table))
-            .and_where(Expr::col(Alias::new("id")).eq(id))
-            .lock(LockType::Update)
-            .to_owned()
-    };
     assert!(
-        held.query_one(&lock_row("space_task", g1_id))
+        held.query_one(&lock_row_query("space_task", g1_id))
             .await
             .unwrap()
             .is_some()
@@ -909,22 +994,25 @@ async fn verify_cancel_lock_order(
     .await
     .unwrap();
     assert!(
-        held.query_one(&lock_row("space_task", c2_id))
+        held.query_one(&lock_row_query("space_task", c2_id))
             .await
             .unwrap()
             .is_some()
     );
-    let req_uuid = Uuid::parse_str(req_id).unwrap();
-    assert!(
-        held.query_one(&lock_row("space_person_request", req_uuid))
-            .await
-            .unwrap()
-            .is_some()
-    );
+    for id in [req_id, blocked_id] {
+        let req_uuid = Uuid::parse_str(id).unwrap();
+        assert!(
+            held.query_one(&lock_row_query("space_person_request", req_uuid))
+                .await
+                .unwrap()
+                .is_some()
+        );
+    }
     held.rollback().await.unwrap();
     canceling.await.unwrap().unwrap();
-    assert_eq!(f.read(c1).await.task.state, TaskState::Canceled);
-    assert_eq!(f.read(c2).await.task.state, TaskState::Canceled);
+    for t in [c1, c2] {
+        assert_eq!(f.read(t).await.task.state, TaskState::Canceled);
+    }
     assert_eq!(f.read(g1).await.task.state, TaskState::Working);
     let r = read_person_request(&f.state, &f.person, SPACE, req_id)
         .await

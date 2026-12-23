@@ -21,7 +21,7 @@ use super::request_arrivals::NewArrival;
 use super::request_decide::{live_database_now, withdraw_task_requests, withdraw_tasks_requests};
 use super::space_hold::{EffectiveClaim, HoldEpisodes, effective_claim};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
-use super::task_access::{TaskAction, check_task, ended_refusal};
+use super::task_access::{TaskAction, check_cancel_task, ended_refusal};
 use super::task_links::queue_upstream_canceled;
 use super::task_state::change_state;
 use super::tasks::{TaskError, TaskTarget, TaskWrite};
@@ -163,7 +163,8 @@ pub async fn cancel_task(
     write
         .begin_operation(caller, WriteOperation::CancelTask, target.into())
         .await??;
-    let mut row = check_task(write.access(), caller, target.check(TaskAction::Cancel)).await?;
+    let (mut row, descendants) =
+        check_cancel_task(write.access(), caller, target.check(TaskAction::Cancel)).await?;
     let now = write.now_millis()?;
     reconcile_wait(write, &mut row, now).await?;
     require_live_claim(write, caller, &row, now).await?;
@@ -202,7 +203,14 @@ pub async fn cancel_task(
         now,
     )?;
     let at = (now, row.ended_at.unwrap_or(stored_time(now)?));
-    finish_canceled_task(write, &caller.tenant_id, Some(caller), &row, at).await?;
+    finish_canceled_task(
+        write,
+        &caller.tenant_id,
+        Some(caller),
+        (&row, descendants),
+        at,
+    )
+    .await?;
     super::tasks::task_write_response(write, caller, row, cleaner.into_removals()).await
 }
 
@@ -670,11 +678,19 @@ pub async fn change_lapsed_claims(
             .remove(&row.space_id)
             .unwrap_or_default();
         if !episodes.is_held() {
+            let observed = stored_time(now)?.to_utc();
+            let claim = task_claim(&row, now, &episodes, write.task_timers().lapse)?;
+            let descendants =
+                if will_lapse_cancel(&row, claim, observed, (goal.as_ref(), parent.as_ref())) {
+                    lock_open_descendants(write.transaction(), row.id).await?
+                } else {
+                    Vec::new()
+                };
             reconcile_wait(write, &mut row, now).await?;
             if let Some(claim) = current_claim(write, &row, now).await?
-                && lapse_due(&row, claim, stored_time(now)?.to_utc())
+                && lapse_due(&row, claim, observed)
             {
-                apply_lapse(write, row, claim, now, (goal, parent)).await?;
+                apply_lapse(write, row, claim, now, (goal, parent, descendants)).await?;
             }
         }
     }
@@ -734,6 +750,21 @@ async fn next_lapse_candidate(
     Ok((None, cursor))
 }
 
+fn will_lapse_cancel(
+    row: &task::Model,
+    claim: Option<EffectiveClaim>,
+    now: DateTime<Utc>,
+    (goal, parent): (Option<&space_goal::Model>, Option<&task::Model>),
+) -> bool {
+    let upstream_canceled =
+        parent.is_some_and(|p| p.state == "canceled") || goal.is_some_and(|g| g.state != "active");
+    row.planner_person_id.is_some()
+        && upstream_canceled
+        && claim.is_some_and(|claim| {
+            lapse_due(row, claim, now) && claim.grace_ends_at.is_some_and(|end| end <= now)
+        })
+}
+
 fn lapse_due(row: &task::Model, claim: EffectiveClaim, now: DateTime<Utc>) -> bool {
     row.state == "working"
         && claim.is_lapsed
@@ -758,7 +789,11 @@ async fn apply_lapse(
     mut row: task::Model,
     claim: EffectiveClaim,
     now: i64,
-    (goal, parent): (Option<space_goal::Model>, Option<task::Model>),
+    (goal, parent, descendants): (
+        Option<space_goal::Model>,
+        Option<task::Model>,
+        Vec<task::Model>,
+    ),
 ) -> anyhow::Result<()> {
     let tenant = task_tenant(write, &row).await?;
     if row.claim_lapsed_at.is_none() {
@@ -787,7 +822,8 @@ async fn apply_lapse(
             .update(write.transaction())
             .await?;
         if kind == TASK_CANCELED {
-            finish_canceled_task(write, &tenant, None, &row, (end_ms, end_tz)).await?;
+            finish_canceled_task(write, &tenant, None, (&row, descendants), (end_ms, end_tz))
+                .await?;
         } else if kind == TASK_FINISHED {
             withdraw_task_requests(write, (&tenant, None), &row).await?;
         }
@@ -1249,10 +1285,9 @@ async fn finish_canceled_task(
     write: &mut Write<'_>,
     tenant: &str,
     caller: Option<&Caller>,
-    root: &task::Model,
+    (root, rows): (&task::Model, Vec<task::Model>),
     (now_ms, ended_at): (i64, DateTimeWithTimeZone),
 ) -> anyhow::Result<()> {
-    let rows = lock_open_descendants(write.transaction(), root.id).await?;
     let (planned_ids, held_ids) = cascade_walk(root.id, &rows);
     let (mut planned, mut held) = (Vec::new(), Vec::new());
     for row in rows {
@@ -1339,10 +1374,10 @@ async fn cancel_cascaded_planned(
     Ok(())
 }
 
-async fn lock_open_descendants(
+pub(super) async fn open_descendant_ids(
     tx: &DatabaseTransaction,
     root_id: Uuid,
-) -> Result<Vec<task::Model>, sea_orm::DbErr> {
+) -> Result<Vec<Uuid>, sea_orm::DbErr> {
     let repo = TaskRepository::builder().connection(tx).build();
     let (mut frontier, mut seen) = (vec![root_id], BTreeSet::new());
     while !frontier.is_empty() {
@@ -1354,8 +1389,19 @@ async fn lock_open_descendants(
             }
         }
     }
-    let ids: Vec<_> = seen.into_iter().collect();
-    repo.lock_no_key_update(&ids).await
+    Ok(seen.into_iter().collect())
+}
+
+async fn lock_open_descendants(
+    tx: &DatabaseTransaction,
+    root_id: Uuid,
+) -> Result<Vec<task::Model>, sea_orm::DbErr> {
+    let ids = open_descendant_ids(tx, root_id).await?;
+    TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_no_key_update(&ids)
+        .await
 }
 
 fn cascade_walk(root_id: Uuid, rows: &[task::Model]) -> (BTreeSet<Uuid>, BTreeSet<Uuid>) {
