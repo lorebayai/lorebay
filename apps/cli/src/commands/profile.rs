@@ -115,31 +115,29 @@ async fn prepare_rename(http: &Http, session: &mut Session) -> Result<Uuid> {
         .await?;
     let account_id = parse_account_id(&current)?;
     let current_username = parse_username(&current)?;
-    let Credential::Person(sign_in) = &session.sign_in.credential else {
-        return Err(Failure::login_required());
-    };
-    if let Some(kept) = session
-        .store
-        .follow_username(sign_in, account_id, current_username, FollowPhase::Prepare)
-        .await
-        .map_err(|error| error.context("Nothing was sent to the server."))?
-    {
-        session.sign_in = SignIn::from(kept);
-    }
+    follow(session, account_id, current_username, FollowPhase::Prepare).await?;
     Ok(account_id)
 }
 
 async fn finish_rename(session: &mut Session, account_id: Uuid, profile: &Value) -> Result<()> {
     let returned_username =
         parse_username(profile).map_err(|error| error.context(RENAME_UNCERTAIN))?;
+    follow(session, account_id, returned_username, FollowPhase::Finish).await
+}
+
+async fn follow(session: &mut Session, id: Uuid, name: &str, phase: FollowPhase) -> Result<()> {
     let Credential::Person(sign_in) = &session.sign_in.credential else {
         return Err(Failure::login_required());
     };
+    let context = match phase {
+        FollowPhase::Finish => RENAME_UNCERTAIN,
+        FollowPhase::Prepare => "Nothing was sent to the server.",
+    };
     if let Some(kept) = session
         .store
-        .follow_username(sign_in, account_id, returned_username, FollowPhase::Finish)
+        .follow_username(sign_in, id, name, phase)
         .await
-        .map_err(|error| error.context(RENAME_UNCERTAIN))?
+        .map_err(|error| error.context(context))?
     {
         session.sign_in = SignIn::from(kept);
     }

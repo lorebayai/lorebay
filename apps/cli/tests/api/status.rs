@@ -14,8 +14,8 @@ use crate::helpers::{
     assert_signed_out, assert_success, body, expected_device_name,
 };
 use crate::network::{
-    CLOUD_EDITION, LOSE_PROFILE_WRITE, PROFILE_EMAIL_BROWSER_ONLY, PROFILE_EMAIL_LINKS_SENT, Proxy,
-    SELF_HOSTED_EDITION,
+    CLOUD_EDITION, LOSE_PROFILE_EMAIL, LOSE_PROFILE_WRITE, PROFILE_EMAIL_BROWSER_ONLY,
+    PROFILE_EMAIL_INVALID, Proxy, SELF_HOSTED_EDITION,
 };
 
 #[tokio::test]
@@ -274,11 +274,14 @@ async fn profile_change_keeps_omitted_values() {
 async fn profile_change_sends_email_in_its_own_call() {
     let proxy = Proxy::start().await;
     proxy.login().await;
-    proxy
-        .fault
-        .store(PROFILE_EMAIL_LINKS_SENT, Ordering::SeqCst);
+    proxy.fault.store(LOSE_PROFILE_EMAIL, Ordering::SeqCst);
     let change = "profile change --name Sam --email sam@example.com";
     let args: Vec<_> = change.split(' ').collect();
+    let lost = proxy.server.run(&args).await;
+    assert_eq!(lost.status.code(), Some(8));
+    assert!(lost.stdout.is_empty());
+    assert!(lost.stderr.ends_with(b"Your other changes are saved.\n"));
+    let lost_calls = mem::take(&mut *proxy.requests.lock().await);
     let text = proxy.server.run(&args).await;
     assert_success(&text);
     assert_eq!(
@@ -294,7 +297,8 @@ async fn profile_change_sends_email_in_its_own_call() {
         sent,
         [json!({"name": "Sam"}), json!({"email": "sam@example.com"})]
     );
-    assert_ne!(calls[0]["key"], calls[1]["key"]);
+    assert_ne!(calls[0]["key"], lost_calls[1]["key"]);
+    assert_eq!(calls[1]["key"], lost_calls[1]["key"]);
     let json = proxy.server.run(&[&args[..], &["--json"]].concat()).await;
     assert_success(&json);
     assert_eq!(body(&json)["name"], "Sam");
@@ -331,6 +335,17 @@ async fn profile_change_prints_profile_address_when_email_change_is_hosted() {
     let shown = profile_show(&proxy.server, "team").await;
     assert_eq!(shown["name"], "Sam");
     assert_eq!(shown["email"], before["email"]);
+
+    proxy.fault.store(PROFILE_EMAIL_INVALID, Ordering::SeqCst);
+    let invalid = proxy
+        .server
+        .run(&change.split(' ').collect::<Vec<_>>())
+        .await;
+    assert_eq!(invalid.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8_lossy(&invalid.stderr),
+        "Enter an email address such as maya@example.com. Your other changes are saved.\n"
+    );
 }
 
 #[tokio::test]

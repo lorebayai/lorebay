@@ -530,6 +530,8 @@ pub(super) const CLOUD_EDITION: u8 = 63;
 pub(super) const LOSE_PROFILE_WRITE: u8 = 64;
 pub(super) const PROFILE_EMAIL_LINKS_SENT: u8 = 65;
 pub(super) const PROFILE_EMAIL_BROWSER_ONLY: u8 = 66;
+pub(super) const LOSE_PROFILE_EMAIL: u8 = 67;
+pub(super) const PROFILE_EMAIL_INVALID: u8 = 68;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
@@ -1190,6 +1192,18 @@ fn profile_email_response(state: &ProxyState, headers: &str, body: &[u8]) -> Opt
     {
         return None;
     }
+    if state
+        .fault
+        .compare_exchange(
+            LOSE_PROFILE_EMAIL,
+            PROFILE_EMAIL_LINKS_SENT,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        )
+        .is_ok()
+    {
+        return Some(Vec::new());
+    }
     let (status, reply) = match state.fault.load(Ordering::SeqCst) {
         PROFILE_EMAIL_LINKS_SENT => (
             "200 OK",
@@ -1201,6 +1215,13 @@ fn profile_email_response(state: &ProxyState, headers: &str, body: &[u8]) -> Opt
             "403 Forbidden",
             json!({"code": "caller.browser_only", "status": 403, "exit_code": 1,
                 "detail": "This runs only in a browser signed in to lorebay.example.com."}),
+        ),
+        PROFILE_EMAIL_INVALID => (
+            "422 Unprocessable Entity",
+            json!({"code": "validation.failed", "status": 422, "exit_code": 2,
+                "detail": "Enter an email address such as maya@example.com.",
+                "errors": [{"field": "email",
+                    "detail": "Enter an email address such as maya@example.com."}]}),
         ),
         _ => return None,
     };
