@@ -85,6 +85,7 @@ function PlotLabel({
   return (
     <span
       className={cx(styles.label, className)}
+      dir="auto"
       data-chart-label=""
       data-secondary={secondary || undefined}
       data-end-placement={endPlacement}
@@ -310,7 +311,7 @@ function ReferencesOnly({
       aria-label={`${name}: nothing yet`}
       aria-description={references.map(({ label }) => label).join(". ")}
     >
-      <div className={styles.plot}>
+      <div className={styles.plot} dir="ltr">
         <svg
           className={styles.artwork}
           viewBox="0 0 100 100"
@@ -440,7 +441,7 @@ function LinePlot({
       aria-description={guideLabels.join(". ") || undefined}
     >
       <div ref={labelsRef}>
-        <div className={styles.plot}>
+        <div className={styles.plot} dir="ltr">
           <svg
             className={styles.artwork}
             viewBox="0 0 100 100"
@@ -576,7 +577,7 @@ function LinePlot({
             <ReferenceLabels references={references} y={y} />
           </div>
         </div>
-        <div className={styles.axis} aria-hidden="true">
+        <div className={styles.axis} dir="ltr" aria-hidden="true">
           <PlotLabel className={styles.firstTick}>{firstDate}</PlotLabel>
           {!atEnd && !compact && (
             <PlotLabel className={styles.nowTick} x={x(last)} secondary>

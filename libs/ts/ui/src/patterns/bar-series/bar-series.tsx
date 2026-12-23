@@ -243,7 +243,7 @@ export function BarSeries({
     reference === undefined ? undefined : `avg ${formatValue(unit, reference)}`;
 
   const chart = draft ? (
-    <div className={styles.columns}>
+    <div className={styles.columns} dir="ltr">
       {Array.from(
         { length: word ? 14 : Math.max(points.length, 7) },
         (_, index) => (
@@ -265,6 +265,7 @@ export function BarSeries({
     <>
       <FigureMarks
         className={styles.columns}
+        dir="ltr"
         name={name}
         initialMark={points[last]?.id}
         aria-description={averageText}
@@ -321,10 +322,10 @@ export function BarSeries({
         </div>
       )}
       {!word && ticks !== "none" && (
-        <div ref={axisRef} className={styles.axis} aria-hidden="true">
+        <div ref={axisRef} className={styles.axis} dir="ltr" aria-hidden="true">
           {points.map((point, index) => (
             <span key={point.id}>
-              <span>
+              <span dir="auto">
                 {index === last && latestLabel
                   ? latestLabel.charAt(0).toUpperCase() + latestLabel.slice(1)
                   : (point.tick ?? point.label)}

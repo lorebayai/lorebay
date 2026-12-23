@@ -303,8 +303,8 @@ export function FigureMarks({
     >
       {children}
       <div ref={tipRef} className={styles.tip} aria-hidden="true">
-        <b ref={detailRef} />
-        <span ref={labelRef} />
+        <b ref={detailRef} dir="auto" />
+        <span ref={labelRef} dir="auto" />
       </div>
     </parts.Root>
   );

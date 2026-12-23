@@ -334,13 +334,13 @@ function ChecksByWeek({ name, checks, weeks, renderCheck, text }: WeeksProps) {
             {week.state === "open" && (
               <span
                 className={styles.current}
-                style={{ gridColumn: column + 2 }}
+                style={{ "--period-column": column + 2 } as CSSProperties}
                 aria-hidden="true"
               />
             )}
             <span
               className={styles.date}
-              style={{ gridColumn: column + 2 }}
+              style={{ "--period-column": column + 2 } as CSSProperties}
               data-current={week.state === "open" || undefined}
               aria-hidden="true"
             >
@@ -369,7 +369,13 @@ function ChecksByWeek({ name, checks, weeks, renderCheck, text }: WeeksProps) {
                   detail={text.checks[state]}
                   aria-current={week.state === "open" ? "true" : undefined}
                   className={styles.cell}
-                  style={{ gridColumn: column + 2, gridRow: row + 2 }}
+                  dir="ltr"
+                  style={
+                    {
+                      "--period-column": column + 2,
+                      gridRow: row + 2,
+                    } as CSSProperties
+                  }
                 >
                   <span
                     className={styles.anchor}

@@ -298,7 +298,7 @@ function TimelineLane({
           </div>
         )}
       </div>
-      <div className={styles.track} ref={track} aria-hidden="true">
+      <div className={styles.track} ref={track} dir="ltr" aria-hidden="true">
         {item.kind === "span" && (
           <span
             className={styles.bar}
@@ -412,7 +412,7 @@ function RecurringMark({
       </div>
       <div className={styles.track} aria-hidden="true">
         {item.periods.length > 0 && (
-          <span className={styles.strip} data-figure-anchor="">
+          <span className={styles.strip} dir="ltr" data-figure-anchor="">
             {item.periods.map(({ id, appearance }) => (
               <DotStripGlyph key={id} appearance={appearance} />
             ))}
@@ -422,7 +422,7 @@ function RecurringMark({
           className={styles.cadence}
           data-figure-anchor={item.periods.length === 0 ? "" : undefined}
         >
-          {item.cadence}
+          <bdi>{item.cadence}</bdi>
         </span>
       </div>
     </FigureMark>
@@ -749,10 +749,12 @@ function TimelineAgenda({
                       ) : null,
                     )}
                     {isRecurring && item.periods.length > 0 && (
-                      <span className={styles.strip} aria-hidden="true">
-                        {item.periods.map(({ id, appearance }) => (
-                          <DotStripGlyph key={id} appearance={appearance} />
-                        ))}
+                      <span className={styles.agendaStrip} aria-hidden="true">
+                        <span className={styles.strip} dir="ltr">
+                          {item.periods.map(({ id, appearance }) => (
+                            <DotStripGlyph key={id} appearance={appearance} />
+                          ))}
+                        </span>
                       </span>
                     )}
                     {isRecurring && (item.summary || periodDescriptions) && (

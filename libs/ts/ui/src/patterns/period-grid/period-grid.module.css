@@ -10,6 +10,9 @@
 }
 
 .grid {
+  /* A cell runs left to right, which resets the sign; this keeps the grid's. */
+  --page-sign: var(--inline-direction-sign);
+
   display: grid;
   grid-template-rows: auto repeat(
       var(--period-rows),
@@ -32,6 +35,16 @@
 
 .grid[data-no-checks] {
   grid-template-rows: auto;
+}
+
+/* Weeks run oldest left to newest right beside row labels that mirror. */
+.date,
+.current,
+.cell {
+  grid-column: calc(
+    var(--period-column) * var(--page-sign) + (var(--period-columns) + 3) *
+      (1 - var(--page-sign)) / 2
+  );
 }
 
 .date {
