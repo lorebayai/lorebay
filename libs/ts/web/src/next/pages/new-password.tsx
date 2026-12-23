@@ -3,7 +3,6 @@ import { notFound } from "next/navigation";
 
 import { readDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
-import { newIdempotencyKey } from "../../shell/action-result";
 import { passwordRule } from "../../views/account/accounts/sign-up/account-validation";
 import { newPasswordAction } from "../actions/new-password";
 import { entryAddress } from "../auth/account-entry";
@@ -23,9 +22,8 @@ const Page = withAuthPageRetry(async function NewPasswordPage() {
       action={newPasswordAction}
       passwordRule={mode === "run" ? passwordRule : host.passwordRule?.sentence}
       recovery={{
-        initialKey: newIdempotencyKey(),
         forgotPasswordHref: entryAddress("forgot_password"),
-        inboxHref: entryAddress("inbox"),
+        startHref: entryAddress("start"),
       }}
     />
   );

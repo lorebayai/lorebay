@@ -5,18 +5,17 @@ const test = base.extend({ variant: "hosted" });
 const address = "elena@rowanfield.example";
 
 test("web/account/accounts: Reset a forgotten password through the account store", async ({
+  browser,
   page,
   discovery,
   hostRun,
 }) => {
   const { calls } = hostRun.backend;
   const web = discovery.bases.web;
-  const first = page.getByLabel("New password", { exact: true });
-  const second = page.getByLabel("Confirm new password", { exact: true });
-  const save = async (password: string, repeated = password) => {
-    await first.fill(password);
-    await second.fill(repeated);
-    await page.getByRole("button", { name: "Save password" }).click();
+  const save = async (password: string, repeated = password, on = page) => {
+    await on.getByLabel("New password", { exact: true }).fill(password);
+    await on.getByLabel("Confirm new password", { exact: true }).fill(repeated);
+    await on.getByRole("button", { name: "Save password" }).click();
   };
   await page.goto(web + "/forgot-password");
   await page.getByLabel("Email", { exact: true }).fill(address);
@@ -44,6 +43,30 @@ test("web/account/accounts: Reset a forgotten password through the account store
   await expect(
     page.getByText("Choose a password you don't use here already."),
   ).toBeVisible();
+
+  await save("held-at-second-step");
+  await expect(page).toHaveURL(
+    web + "/sign-in/second-step?next=%2Fforgot-password%2Fnew-password",
+  );
+  await page.goto(web + "/forgot-password/new-password");
+
+  // Without scripts, only the answer's own state can carry the key to the next press.
+  const bare = await browser.newContext({
+    javaScriptEnabled: false,
+    storageState: await page.context().storageState(),
+  });
+  const plain = await bare.newPage();
+  await plain.goto(web + "/forgot-password/new-password");
+  await save("answer-lost", "answer-lost", plain);
+  await expect(
+    plain.getByText("We don't know yet whether your password was saved."),
+  ).toBeVisible();
+  await save("answer-lost", "answer-lost", plain);
+  await expect(
+    plain.getByRole("heading", { name: "Your password is saved" }),
+  ).toBeVisible();
+  await bare.close();
+
   await save("orchard-lantern");
   await expect(
     page.getByRole("heading", { name: "Your password is saved" }),
@@ -51,10 +74,16 @@ test("web/account/accounts: Reset a forgotten password through the account store
   const changes = calls.filter(
     (call) => (call as { call: string }).call === "changePassword",
   ) as { body: unknown; key: string }[];
-  expect(changes.map(({ body }) => body)).toEqual([
-    { password: "used-already", recovery_reference: "reference-1" },
-    { password: "orchard-lantern", recovery_reference: "reference-1" },
-  ]);
-  // An edited form goes with its own key.
-  expect(changes[1]?.key).not.toBe(changes[0]?.key);
+  expect(changes.map(({ body }) => body)).toEqual(
+    [
+      "used-already",
+      "held-at-second-step",
+      "answer-lost",
+      "answer-lost",
+      "orchard-lantern",
+    ].map((password) => ({ password, recovery_reference: "reference-1" })),
+  );
+  // Only the press after an unsure answer repeats a key.
+  expect(changes[3]?.key).toBe(changes[2]?.key);
+  expect(new Set(changes.map(({ key }) => key)).size).toBe(4);
 });

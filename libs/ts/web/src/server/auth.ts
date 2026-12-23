@@ -95,7 +95,7 @@ export type RecoveryForm =
       step: "new_password";
       password: string;
       recoveryReference: string;
-      /** The form's idempotency key, the same only while its password is. */
+      /** The form's idempotency key, repeated while a save's outcome is unknown. */
       key?: string;
     }
   | { step: "setup_password"; code: string; password: string }
@@ -194,8 +194,15 @@ export interface WebAuth {
    *
    * Where recovery is `hosted`:
    * - `hosted_start` mails `/auth/confirm?code=…&kind=recovery` and answers `check_email` at `/forgot-password`, in the same words, time and limits for every address.
+   * - `hosted_start` checks `botCheck` before anything else.
+   * - `hosted_start` counts each try before it looks the account up.
    * - A recovery `confirm_link` answers `signed_in` with `next` at the new password page, and keeps the reference for `readRecoveryReference`.
+   * - A recovery `confirm_link` accepts only a recovery's code.
+   * - The session it opens ends when the link does, and nothing extends it.
+   * - The reference stays in an `HttpOnly` cookie named `recoveryCookie`, and out of addresses, logs, errors and HTML.
+   * - `new_password` forwards `key` as the write's idempotency key.
    * - `new_password` answers `password_saved`; its `session.fresh_sign_in_required` and `session.provider_sign_in_required` refusals offer a new link.
+   * - `new_password` refuses as `unavailable` where the password may yet be saved.
    *
    * For a hosted sign-up's `confirm_link`:
    * - A link without `email`, `name` and `password`, or breaking the adapter's own rules (`validation.failed` on `name` or `password`), is refused before it is used.
@@ -372,9 +379,12 @@ export const ossAuth: WebAuth = {
       if (!(error instanceof WebApiError) || error.kind !== "problem")
         throw error;
       const rule = error.fieldErrors?.find(({ field }) => field === "password");
+      // A server failure can follow the save; a capability it doesn't offer cannot.
+      const unsure =
+        error.status >= 500 && error.code !== "server.feature_unsupported";
       return {
         kind: "refused",
-        code: error.code,
+        code: unsure ? "unavailable" : error.code,
         sentence: rule?.detail ?? error.detail ?? "Your password wasn't saved.",
         field:
           rule || error.code === "password.unchanged" ? "password" : undefined,
@@ -386,7 +396,7 @@ export const ossAuth: WebAuth = {
     };
   },
   readRecoveryReference: (cookies) =>
-    Promise.resolve(cookies[recoveryCookie] || null),
+    Promise.resolve(cookies[recoveryCookie]?.trim() || null),
   resumeSecondStep: rejectUnsupported,
   verifySecondStep: refuseUnsupported,
   readSecondStep: rejectUnsupported,

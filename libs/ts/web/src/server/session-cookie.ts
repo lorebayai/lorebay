@@ -54,7 +54,7 @@ export interface WebSession {
   read(cookies: SessionCookies): Promise<SessionState>;
   /** Renews the session and leaves cookies intact if the store is unreachable. */
   refresh(cookies: SessionCookies): Promise<SessionRefresh>;
-  /** Expires the session cookies observed on the request. */
+  /** Expires the session, tenant and recovery cookies observed on the request. */
   clear(cookies: SessionCookies): CookieChanges;
 }
 

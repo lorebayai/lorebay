@@ -18,10 +18,12 @@ import { startDevice } from "../../server/device";
 import { clearFreshChallenge } from "../../server/fresh-challenge";
 import { gate } from "../../server/gate";
 import { safeNext } from "../../server/safe-next";
-import type {
-  CookieChange,
-  CookieChanges,
-  SessionCookies,
+import {
+  cookieChange,
+  recoveryCookie,
+  type CookieChange,
+  type CookieChanges,
+  type SessionCookies,
 } from "../../server/session-cookie";
 import {
   AccountStoreUnreachable,
@@ -271,12 +273,18 @@ function matchesEmailReceipt(
 export async function endReplacedSession(
   snapshot: SessionCookies,
 ): Promise<CookieChanges> {
+  let ended: CookieChanges;
   try {
-    return await host.auth.signOut(snapshot);
+    ended = await host.auth.signOut(snapshot);
   } catch {
     // The new session already exists even if the old one could not be ended.
-    return host.session.clear(snapshot);
+    ended = host.session.clear(snapshot);
   }
+  // The old session's recovery goes with it; a new recovery link's cookie is written over this.
+  return {
+    ...ended,
+    cookies: [...ended.cookies, cookieChange(recoveryCookie, "", 0)],
+  };
 }
 
 export function mergeCookieChanges(

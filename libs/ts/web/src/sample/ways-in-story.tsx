@@ -970,7 +970,7 @@ function WaysInScenario({
                   ? "Continue to the CLI"
                   : entry.returnTo
                     ? "Open the link"
-                    : "Go to the Inbox",
+                    : "Continue",
               onOpen: () => {
                 land(entry, "inbox");
               },

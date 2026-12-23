@@ -7,7 +7,7 @@
   },
   "newPassword": {
     "confirm": "Confirm new password",
-    "inbox": "Go to the Inbox",
+    "continue": "Continue",
     "mismatch": "Passwords don't match.",
     "unconfirmed": "We don't know yet whether your password was saved. Press Save password again in a moment."
   }

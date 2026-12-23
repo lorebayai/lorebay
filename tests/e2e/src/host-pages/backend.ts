@@ -234,21 +234,32 @@ export async function startBackend(
     if (path === "/v1/me/password") {
       void readBody(request).then((body) => {
         const key = request.headers["idempotency-key"];
+        const repeated = calls.some(
+          (call) => (call as { key?: unknown }).key === key,
+        );
         calls.push({ call: "changePassword", body, key });
-        if ((body as { password?: string }).password !== "used-already")
+        const { password } = body as { password?: string };
+        const refusal =
+          password === "used-already"
+            ? {
+                status: 422,
+                code: "password.unchanged",
+                detail: "Choose a password you don't use here already.",
+              }
+            : password === "held-at-second-step"
+              ? { status: 403, code: "session.second_step_required" }
+              : password === "answer-lost" && !repeated
+                ? { status: 500, code: "server.internal" }
+                : undefined;
+        if (!refusal)
           return json({
             outcome: "done",
             ended: { browsers: 1, cli_sign_ins: 1, tokens: 0 },
           });
-        response.writeHead(422, {
+        response.writeHead(refusal.status, {
           "Content-Type": "application/problem+json",
         });
-        response.end(
-          JSON.stringify({
-            code: "password.unchanged",
-            detail: "Choose a password you don't use here already.",
-          }),
-        );
+        response.end(JSON.stringify(refusal));
       });
       return;
     }

@@ -1,9 +1,8 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import { useTranslations } from "#translator";
 
-import { newIdempotencyKey } from "../../shell/action-result";
 import {
   SetupLinkView,
   type SetupLinkRefusal,
@@ -13,17 +12,24 @@ import {
   PasswordSavedView,
 } from "../../views/account/accounts/sign-in/new-password-view";
 import { ExpiredEmailLinkView } from "../../views/account/accounts/sign-up/email-link-view";
-import type { AuthFlow, AuthForm } from "../auth/auth-action";
-import { DocumentContinuation, refusalNotice } from "../auth/auth-forms";
+import type { NewPasswordResult } from "../actions/new-password";
+import {
+  DocumentContinuation,
+  refusalNotice,
+  useHydrated,
+} from "../auth/auth-forms";
+import { endedRecovery } from "../auth/recovery-refusals";
+import { submissionKey } from "../auth/setup-link-submission";
 import { useAuthSubmission, useStripCode } from "../auth/use-auth-submission";
+import { networkResult } from "./network-result";
 
 export const endedSetupLink =
   "This setup link was used or has expired. Ask for a new one.";
 
-const endedRecovery = new Set([
-  "session.fresh_sign_in_required",
-  "session.provider_sign_in_required",
-]);
+type NewPassword = (
+  previous: NewPasswordResult | null,
+  form: FormData,
+) => Promise<NewPasswordResult>;
 
 export function NewPasswordClient({
   action,
@@ -31,22 +37,45 @@ export function NewPasswordClient({
   signInHref,
   recovery,
 }: {
-  action: AuthForm<AuthFlow>;
+  action: NewPassword;
   passwordRule?: string;
   signInHref?: string;
   /** A recovery asks twice and ends on this page; a setup link does neither. */
   recovery?: {
-    initialKey: string;
     forgotPasswordHref: string;
-    inboxHref: string;
+    startHref: string;
   };
 }) {
   const t = useTranslations();
-  const { result, formAction, pending, onSubmit } = useAuthSubmission(action, {
-    stripCode: true,
-  });
-  const [key, setKey] = useState(recovery?.initialKey);
-  const sent = useRef(false);
+  const hydrated = useHydrated();
+  const edited = useRef(false);
+
+  async function submitRecovery(
+    previous: NewPasswordResult | null,
+    form: FormData,
+  ): Promise<NewPasswordResult> {
+    // The same key may only repeat the same form.
+    const key = submissionKey(form, edited.current ? undefined : previous?.key);
+    edited.current = false;
+    form.set("idempotencyKey", key);
+    const response = await networkResult(async () => ({
+      ok: true as const,
+      value: await action(previous, form),
+    }));
+    return response.ok
+      ? response.value
+      : {
+          ...response,
+          detail: t("web.account.newPassword.unconfirmed"),
+          key,
+        };
+  }
+
+  // Without scripts, the key travels in the action's own state.
+  const { result, formAction, pending, onSubmit } = useAuthSubmission(
+    hydrated && recovery ? submitRecovery : action,
+    { stripCode: true },
+  );
   if (result?.ok === false && result.code === "setup_link.ended")
     return (
       <SetupLinkRefused
@@ -59,8 +88,8 @@ export function NewPasswordClient({
     return (
       <PasswordSavedView
         action={{
-          label: t("web.account.newPassword.inbox"),
-          href: recovery.inboxHref,
+          label: t("web.account.newPassword.continue"),
+          href: recovery.startHref,
           onOpen: () => {},
         }}
       />
@@ -82,19 +111,9 @@ export function NewPasswordClient({
         confirm={recovery && { error: result?.fields?.confirm }}
         notice={refusalNotice(result)}
         busy={pending}
-        controls={{
-          action: formAction,
-          onSubmit: (event) => {
-            onSubmit(event);
-            sent.current ||= !event.defaultPrevented;
-          },
-          hidden: recovery && <input type="hidden" name="key" value={key} />,
-        }}
+        controls={{ action: formAction, onSubmit }}
         onEdit={() => {
-          // The same key may only repeat the same form.
-          if (!sent.current) return;
-          sent.current = false;
-          setKey(newIdempotencyKey());
+          edited.current = true;
         }}
         onSubmit={() => {}}
       />
