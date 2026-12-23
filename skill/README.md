@@ -2,10 +2,10 @@
 
 Lorebay's plugin and agent skill (`lorebay/`) teach coding agents to record
 work, files, evidence, reviews and proposals in a Lorebay space. It targets
-Claude Code 2.1.347 or Codex 0.177.4 (or newer), with Python 3.11+ on `PATH`
-for the plugin's `SessionStart`, `UserPromptSubmit` arrival/command,
-`PreToolUse` session-binding, `PostToolUse` lease-renewal/saved-choice and
-`Stop` checkpoint-reminder hooks.
+Claude Code 2.1.347 or Codex 0.177.4 (or newer), and
+[Antigravity](../docs/antigravity.md), with Python 3.11+ on `PATH`. In Claude
+Code and Codex its hooks are `SessionStart`, `UserPromptSubmit` (arrivals,
+commands), `PreToolUse`, `PostToolUse` (renewal, choices) and `Stop`.
 
 ## Usage
 
