@@ -138,6 +138,13 @@ export const hostedAccountAuth: WebAuth = {
   },
   async signIn(form) {
     await record("signIn", { form });
+    if (form.botCheck === "refused")
+      return {
+        kind: "refused",
+        code: "bot_check.failed",
+        sentence:
+          "We couldn't finish the security check. Your details are kept.",
+      };
     return {
       kind: "refused",
       code: "sign_in.email_unconfirmed",

@@ -76,7 +76,8 @@ check only its format; a sign-in failure report counts once per key in an hour.
 `claim_fresh_write` takes IDs from the authenticated caller and claims the account's key first. Return a committed receipt after route authorization, without one-time secrets.
 A first execution locks the live sign-in through the write. A stale refusal rolls back. At zero, a browser signs in with its challenge to take that action under the same key within 10 minutes. A CLI sign-in confirms the command in the browser at any window. A `FreshClaim::Run` that calls a provider records a pending operation in its transaction and settles it once on retry.
 Joins name agents per tenant/sponsor; more agents or connections need sponsor consent. Link and session bindings are independent
-of Core membership. Connections keep first/last use; `AgentSignInTimers`
+of Core membership. Connections keep first/last use, saved after the check at most
+every `agent_use_saved_every`; a failed save never fails a call. `AgentSignInTimers`
 defaults unused, disconnect and retention to 45/90/30 days. Activity resets
 inactivity; endings keep first reason/actor/time. Orgs retain departed sponsors'
 history; tenant deletion purges it. Past `retention`, reads and fresh

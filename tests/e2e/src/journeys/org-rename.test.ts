@@ -5,11 +5,10 @@ import {
   browserSignInNeeds,
   needsWithRefusals,
   openInbox,
-  openUnavailableInbox,
   personAt,
 } from "../flows";
 
-test("core/shell/addresses: Rename an org and find its old address gone", async ({
+test("core/shell/addresses: Rename an org and find its old address still opens it", async ({
   target,
   discovery,
   page,
@@ -40,7 +39,7 @@ test("core/shell/addresses: Rename an org and find its old address gone", async 
     await openInbox(reopened, web, renamed.slug, renamed.name);
   });
 
-  await test.step("the old slug opens the generic page", async () => {
-    await openUnavailableInbox(reopened, web, org.slug);
+  await test.step("the old slug still opens the org", async () => {
+    await openInbox(reopened, web, org.slug, renamed.name);
   });
 });

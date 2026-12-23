@@ -38,7 +38,7 @@ pub(crate) struct AcceptUsernameRequest {
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.browser_only", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "profile.username_fixed; tenant.slug_taken. tenant.slug_taken includes a suggestion.", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "profile.username_fixed; tenant.slug_limit; tenant.slug_taken. tenant.slug_taken includes a suggestion.", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),

@@ -37,6 +37,14 @@ impl<C: ConnectionTrait> AccountChangeRepository<'_, C> {
             .await
     }
 
+    pub async fn profile_by_account(&self, account_id: Uuid) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::Kind.eq(AccountChangeKind::Profile.to_value()))
+            .one(self.connection)
+            .await
+    }
+
     pub async fn by_finished_tenant(&self, tenant_id: Uuid) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::FinishedTenantId.eq(tenant_id))
@@ -95,7 +103,11 @@ impl<C: ConnectionTrait> AccountChangeRepository<'_, C> {
                         Column::Revision,
                         Expr::col((Entity, Column::Revision)).add(1),
                     )
-                    .update_columns([Column::FinishedTenantId, Column::UpdatedAt])
+                    .update_columns([
+                        Column::FinishedTenantId,
+                        Column::ReleaseSlug,
+                        Column::UpdatedAt,
+                    ])
                     .to_owned(),
             )
             .exec_without_returning(self.connection)

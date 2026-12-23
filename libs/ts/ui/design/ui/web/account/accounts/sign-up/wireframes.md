@@ -60,6 +60,8 @@ with the check in place. After a successful retry, the status reads
 
 The check guards every way to sign up: Create account, the email link and
 each provider button. These actions wait while the retry runs by itself.
+A press made while the check runs by itself waits for it, and goes ahead once
+it passes.
 
 - Security check failed
 - Checking

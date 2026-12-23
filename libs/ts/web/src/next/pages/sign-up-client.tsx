@@ -85,7 +85,7 @@ export function SignUpClient({
     />
   );
   function onCheckedSubmit(event: SubmitEvent<HTMLFormElement>) {
-    if (holdForChallenge(challenge)) event.preventDefault();
+    if (holdForChallenge(challenge, event)) event.preventDefault();
     else onSubmit(event);
   }
   const resend = {

@@ -16,9 +16,9 @@ use crate::entity::{
     agent_activity as activity, agent_arrival as arrival, agent_arrival_ack as ack,
     agent_arrival_counter as counter, space_hold as hold, space_person as person,
     space_person_request as request, space_request_assignment as assignment,
-    space_request_hold as request_hold, space_tenant as tenant, space_tenant_slug as tenant_slug,
+    space_request_hold as request_hold, space_tenant as tenant,
 };
-use crate::repository::SpaceRepository;
+use crate::repository::{SpaceRepository, TenantSlugRepository};
 
 /// Registers the purge of a deleted tenant's spaces and requests, then its people, slugs and row.
 /// A Host whose purge function reads `space_tenant` or `space_person` names it to sort before `tenant.`.
@@ -213,11 +213,11 @@ async fn remove_people_batch(
         2 => delete_batch(hold::Entity, hold::Column::TenantId.eq(id), limit),
         3 => delete_batch(activity::Entity, activity::Column::TenantId.eq(id), limit),
         4 => delete_batch(person::Entity, person::Column::TenantId.eq(id), limit),
-        5 => delete_batch(
-            tenant_slug::Entity,
-            tenant_slug::Column::TenantId.eq(id),
-            limit,
-        ),
+        // A handful of rows, kept so that no other namespace gets the slugs.
+        5 => {
+            let slugs = TenantSlugRepository::builder().connection(tx).build();
+            return Ok(slugs.forget_tenant(id).await.map_err(anyhow::Error::from)?);
+        }
         6 => delete_batch(tenant::Entity, tenant::Column::Id.eq(id), limit),
         _ => return Err(StorageError::Corrupt),
     };

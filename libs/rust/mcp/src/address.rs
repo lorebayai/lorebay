@@ -66,13 +66,7 @@ async fn wrong_address(state: &McpState, caller: &Caller, slug: &str) -> Result<
             .await?
             .remove(&caller.tenant_id)
             .ok_or(TenantError::NotFound)?;
-        Some(
-            CallerError::OtherNamespace {
-                own: own.name,
-                called: slug.to_owned(),
-            }
-            .to_string(),
-        )
+        Some(CallerError::OtherNamespace { own: own.name }.to_string())
     };
     transaction.commit().await?;
     Ok(detail)

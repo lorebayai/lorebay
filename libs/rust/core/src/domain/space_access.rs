@@ -275,7 +275,6 @@ async fn wrong_namespace_error(
     };
     Ok(CallerError::OtherNamespace {
         own: namespace_name(caller.tenant_kind, own.name).name,
-        called: slug.to_owned(),
     }
     .into())
 }
