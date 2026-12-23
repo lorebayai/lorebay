@@ -419,7 +419,7 @@ function doneWeeks(
 
 type Outcome<T> = { ok: true; value: T } | { ok: false };
 
-async function attempt<T>(
+export async function attempt<T>(
   address: string,
   needed: boolean,
   read: () => Promise<T>,

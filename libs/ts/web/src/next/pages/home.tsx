@@ -1,12 +1,16 @@
 import { host } from "@host";
 
 import { createHomeLayout, getHomeLayout } from "../../api/home";
+import { listPeople } from "../../api/people";
+import { isMemberSpace } from "../../api/spaces";
+import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
 import {
   readAllSpaces,
   readFrameProjection,
   readFrameTimeZone,
+  readSpaceDirectory,
 } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
@@ -15,6 +19,7 @@ import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { HomeClient } from "./home-client";
 import {
+  attempt,
   homeSources,
   readHome,
   readPersonalUpdates,
@@ -40,6 +45,20 @@ async function readLayout(namespace: string) {
   return { layout: made.layout, setupLine: made.setup_line, firstVisit: true };
 }
 
+const noLayout = {
+  layout: { revision: 0, template: "balanced", widgets: [], pins: [] },
+  setupLine: false,
+  firstVisit: false,
+};
+
+/** The admin a person in no space is told to ask. */
+async function readContact(address: string, namespace: string) {
+  const admins = await attempt(address, true, () =>
+    call(listPeople, { namespace, role: "admin", limit: 1 }),
+  );
+  return admins.ok ? admins.value?.items[0]?.name : undefined;
+}
+
 async function readPage(address: string) {
   const admission = await gate("home");
   if (admission.kind === "notice" || !admission.viewer) return null;
@@ -48,7 +67,11 @@ async function readPage(address: string) {
     readFrameProjection(),
     readFrameTimeZone(),
   ]);
-  const spaces = await readAllSpaces(namespace.slug);
+  const [directory, archived] = await Promise.all([
+    readSpaceDirectory(namespace.slug),
+    readAllSpaces(namespace.slug, "archived"),
+  ]);
+  const spaces = directory.filter(isMemberSpace);
   const context: HomeContext = {
     namespace: namespace.slug,
     namespaceId: namespace.id,
@@ -60,19 +83,32 @@ async function readPage(address: string) {
     webBase: host.bases.web,
     nowMs: Date.now(),
   };
-  const mode =
-    namespace.kind === "personal"
+  const mode = spaces.length
+    ? ("ready" as const)
+    : namespace.kind === "personal"
       ? ("personal" as const)
-      : spaces.length
-        ? ("ready" as const)
-        : ("no-space" as const);
-  const { layout, setupLine, firstVisit } = await readLayout(namespace.slug);
-  const sources =
-    mode === "ready" ? homeSources(frame.released) : new Set<never>();
+      : ("no-space" as const);
+  // A first Home takes its template from the person's spaces, so none is made without one.
+  const { layout, setupLine, firstVisit } =
+    mode === "ready" ? await readLayout(namespace.slug) : noLayout;
+  const inboxUpdates =
+    mode === "personal" &&
+    !isReleased("personal_spaces", frame.released) &&
+    isReleased("inbox", frame.released);
   const [reads, personalUpdates] = await Promise.all([
-    readHome(address, context, sources),
-    mode === "personal" ? readPersonalUpdates(context) : undefined,
+    readHome(
+      address,
+      context,
+      mode === "ready" ? homeSources(frame.released) : new Set(),
+    ),
+    inboxUpdates
+      ? attempt(address, true, () => readPersonalUpdates(context))
+      : undefined,
   ]);
+  const owner =
+    mode === "no-space" && !directory.length
+      ? await readContact(address, namespace.slug)
+      : undefined;
   return {
     namespace: {
       id: namespace.id,
@@ -85,7 +121,13 @@ async function readPage(address: string) {
     firstVisit,
     mode,
     reads,
-    personalUpdates,
+    personalUpdates: personalUpdates?.ok ? personalUpdates.value : undefined,
+    viewer:
+      spaces.length > 0 && spaces.every(({ role }) => role === "viewer"),
+    knownSpaces: [...spaces, ...archived].map(({ id }) => id),
+    canBrowseSpaces:
+      directory.length > 0 && isReleased("namespace_page", frame.released),
+    owner,
   };
 }
 
@@ -105,7 +147,7 @@ export default async function HomePage() {
     );
   }
   if (!result.value) return <LinkNoticePage />;
-  const { namespace, reads, mode, ...page } = result.value;
+  const { namespace, reads, mode, viewer, ...page } = result.value;
   return (
     <>
       <DrawnNamespace id={namespace.id} address={address} />
@@ -113,10 +155,8 @@ export default async function HomePage() {
         key={namespace.id}
         namespace={namespace}
         webBase={host.bases.web}
-        attention={
-          !reads.queue.length && reads.changes.length ? "changes" : "waiting"
-        }
-        canAnswer
+        attention={viewer ? "changes" : "waiting"}
+        canAnswer={!viewer}
         mode={mode}
         reads={reads}
         {...page}

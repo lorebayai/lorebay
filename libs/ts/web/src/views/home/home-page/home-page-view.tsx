@@ -179,6 +179,8 @@ export interface HomePageViewProps {
   onRetryWidget?: (kind: WidgetKind) => void;
   widgetStates?: Partial<Record<WidgetKind, HomeWidgetStatus>>;
   leftSpace?: { itemId: string; name: string };
+  /** Items limited only to spaces the person has left; each shrinks to one line. */
+  leftItems?: ReadonlySet<string>;
   notices?: {
     setup?: boolean;
     template?: "decide";
@@ -605,6 +607,7 @@ function HomePageContent({
   onRetryWidget,
   widgetStates,
   leftSpace,
+  leftItems,
   notices,
   onDismissNotice,
   spaces,
@@ -1275,6 +1278,7 @@ function HomePageContent({
           (!widgetKind(item.kind) || widgetAllowed(item.kind, item)) &&
           !(
             item.kind === "done" &&
+            !leftItems?.has(item.id) &&
             !loading &&
             secondaryHidden(
               widgets,
@@ -1400,21 +1404,14 @@ function HomePageContent({
     const savedScopes = item.scope ?? (item.space ? [item.space] : []);
     const preference = prefs[item.id] ?? defaultPreferences;
     const subjectSpaceId =
-      kind === "cant-open"
-        ? item.subjectSpaceId
-        : kind === "storage"
-          ? storageSubject(item)
-          : kind === "changes"
-            ? item.subjectSpaceId
-            : undefined;
-    const scopes =
-      (kind === "storage" || kind === "cant-open") && subjectSpaceId
-        ? [subjectSpaceId]
-        : preference.space === undefined
-          ? savedScopes
-          : preference.space
-            ? [preference.space]
-            : [];
+      kind === "storage" ? storageSubject(item) : item.subjectSpaceId;
+    const scopes = subjectSpaceId
+      ? [subjectSpaceId]
+      : preference.space === undefined
+        ? savedScopes
+        : preference.space
+          ? [preference.space]
+          : [];
     const scoped = (space: string) => !scopes.length || scopes.includes(space);
     const sortedGoals = rowsFor(kind, scopes)
       .filter((goal) => matchesGoal(goal, preference))
@@ -1437,13 +1434,15 @@ function HomePageContent({
       ? `Current goals in ${spaceName(current)}`
       : catalog[kind].title;
     const actionsUnavailable = widgetActionsUnavailable(kind);
-    const left = leftSpace?.itemId === item.id;
+    const leftName =
+      leftSpace?.itemId === item.id ? leftSpace.name : undefined;
+    const left = leftName !== undefined || Boolean(leftItems?.has(item.id));
     const availability = preview ? "ready" : reading(kind, null).state;
     const status = widgetStates?.[kind];
     const staleAge = !preview && status?.state === "stale" ? status.age : null;
     const body = left ? (
       <div className={css.widgetMessage}>
-        <span>You left {leftSpace.name}</span>
+        <span>{leftName ? `You left ${leftName}` : "You left this space"}</span>
         <Button
           variant="secondary"
           disabled={!ready || !onLayoutChange}
@@ -1658,8 +1657,8 @@ function HomePageContent({
           onNavigate={navigation.onNavigate}
           prefs={preference}
           {...widgetOptions(kind, optionData)}
-          showSpaceFilter={!subjectSpaceId}
-          savedScopes={savedScopes}
+          showSpaceFilter={!left && !subjectSpaceId}
+          savedScopes={left ? [] : savedScopes}
           onPrefs={
             left ||
             activeEdit ||
@@ -2313,6 +2312,7 @@ function HomePageContent({
                   items={editing.layout.items}
                   setItems={changeDraft}
                   spaces={spaces}
+                  leftItems={leftItems}
                   title={(kind) =>
                     spaceWidgets?.[kind]?.title ??
                     (widgetKind(kind) ? catalog[kind].title : kind)
@@ -2366,6 +2366,7 @@ function HomePageContent({
                   (widgetKind(kind) ? catalog[kind].title : kind)
                 }
                 spaces={spaces}
+                leftItems={leftItems}
                 pinned={pinsInOrder(
                   pinRecords,
                   editing.layout.pinIds ?? pinIds,

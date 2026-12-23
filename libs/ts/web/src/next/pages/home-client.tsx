@@ -21,6 +21,7 @@ import type {
   HomeWidgetStatus,
 } from "../../views/home/home-page/model";
 import type { PersonalUpdate } from "../../views/home/personal-namespace/personal-namespace-model";
+import { basedRouteHref } from "../../shell/route-navigation";
 import { requestHref } from "../../views/spaces/requests/request";
 import { homeWidgetCode, homeWidgetServed, homeWidgets } from "../../widgets";
 import {
@@ -78,6 +79,11 @@ export interface HomeClientProps {
   layout: HomeLayoutAnswer;
   reads: HomeReads;
   personalUpdates?: readonly PersonalUpdate[];
+  /** Every space the person is in, archived ones too. */
+  knownSpaces: readonly string[];
+  canBrowseSpaces: boolean;
+  /** The admin a person in no space is told to ask. */
+  owner?: string;
 }
 
 function same(a: HomeWidgetAnswer, b: HomeWidgetAnswer): boolean {
@@ -92,6 +98,7 @@ function viewItem(saved: HomeWidgetAnswer): LayoutItem {
     id: saved.id,
     kind: homeWidgets[saved.kind]?.view ?? saved.kind,
     size: sizes[saved.size],
+    subjectSpaceId: saved.from_space ?? undefined,
     ...(scope?.length ? { scope, space: scope[0] } : {}),
   };
 }
@@ -119,6 +126,9 @@ export function HomeClient({
   layout,
   reads,
   personalUpdates,
+  knownSpaces,
+  canBrowseSpaces,
+  owner,
 }: HomeClientProps) {
   const frameContext = useContext(FrameContext);
   if (!frameContext) {
@@ -284,6 +294,20 @@ export function HomeClient({
     },
   };
 
+  const known = new Set(knownSpaces);
+  /** Widgets limited only to spaces the person has left. */
+  const leftItems = new Set(
+    (editing?.draft ?? saved.widgets)
+      .filter(({ from_space, filters }) => {
+        const limited = from_space ? [from_space] : (filters.spaces ?? []);
+        return limited.length > 0 && !limited.some((id) => known.has(id));
+      })
+      .map(({ id }) => id),
+  );
+  const namespaceHref =
+    basedRouteHref(webBase, "namespace", { namespace: namespace.slug }) ??
+    webBase;
+
   const widgetStates: Partial<Record<WidgetKind, HomeWidgetStatus>> = {};
   for (const { view, source } of Object.values(homeWidgets))
     if (source && reads.failed.includes(source))
@@ -334,7 +358,16 @@ export function HomeClient({
       }}
       phone={phone}
       mode={mode}
-      personal={{ state: "ready", updates: personalUpdates }}
+      personal={{
+        state: "ready",
+        updates: personalUpdates,
+        onCreateSpace: () => {
+          router.push(namespaceHref);
+        },
+      }}
+      canBrowseSpaces={canBrowseSpaces}
+      spaceOwner={owner ? { name: owner, href: namespaceHref } : undefined}
+      leftItems={leftItems}
       firstName={firstName}
       firstVisit={firstVisit}
       attention={attention}
