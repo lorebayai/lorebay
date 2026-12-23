@@ -21,6 +21,7 @@ use url::Url;
 use super::access::{
     AccessError, active_account_namespaces, active_linked_person, linked_person, lock_account_link,
 };
+use super::account_change::read_personal_slug;
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::oauth_client::RegisteredClientMetadata;
 use super::resource::{ResourceError, resolve_resource};
@@ -30,6 +31,7 @@ use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::oauth_code::ActiveModel;
 use crate::rate_limit::AGENT_SIGN_IN_START_PREFIX;
 use crate::repository::OAuthClientRepository;
+use crate::repository::account::AccountRepository;
 use crate::repository::agent_sign_in::{AgentSignInRepository, PostsSetBy};
 use crate::repository::oauth_code::OauthCodeRepository;
 
@@ -59,6 +61,9 @@ pub(crate) enum AuthorizationError {
     InvalidParameter(&'static str),
     #[error("Invalid target resource")]
     InvalidTarget,
+    /// Names the signed-in account by its email, or its username where it has none.
+    #[error("You're signed in as {0}. This account can't use this connection.")]
+    WrongAccount(String),
     #[error("Sign-in request was not found")]
     NotFound,
     #[error("This tool already says whether it posts.")]
@@ -84,7 +89,7 @@ impl From<ResourceError> for AuthorizationError {
         match error {
             ResourceError::Database(error) => Self::Database(error),
             ResourceError::Internal(error) => Self::Internal(error),
-            ResourceError::InvalidTarget => Self::InvalidTarget,
+            ResourceError::InvalidTarget | ResourceError::UnknownTenant => Self::InvalidTarget,
         }
     }
 }
@@ -466,13 +471,51 @@ async fn resolve_authorized_tenant(
     resource: Option<&str>,
 ) -> Result<(String, Person), AuthorizationError> {
     let resource = resource.ok_or(AuthorizationError::InvalidTarget)?;
-    let tenant_id = resolve_resource(transaction, &state.bases, resource).await?;
+    // An unknown organization and another's are refused alike, so the answer tells nothing about either.
+    let tenant_id = match resolve_resource(transaction, &state.bases, resource).await {
+        Ok(tenant_id) => tenant_id,
+        Err(ResourceError::UnknownTenant) => {
+            return Err(wrong_account(transaction, account_id).await?);
+        }
+        Err(error) => return Err(error.into()),
+    };
     let person = match linked_person(transaction, account_id, &tenant_id).await {
-        Ok(person) => person.ok_or(AuthorizationError::InvalidTarget)?,
-        Err(TenantError::NotFound) => return Err(AuthorizationError::InvalidTarget),
+        Ok(Some(person)) => person,
+        Ok(None) | Err(TenantError::NotFound) => {
+            return Err(wrong_account(transaction, account_id).await?);
+        }
         Err(error) => return Err(error.into()),
     };
     Ok((tenant_id, person))
+}
+
+async fn wrong_account(
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+) -> Result<AuthorizationError, AuthorizationError> {
+    let account = AccountRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_id(account_id)
+        .await?
+        .ok_or(AuthorizationError::Unauthorized)?;
+    let name = match account.email {
+        Some(email) => email,
+        None => read_personal_slug(transaction, account.namespace_tenant_id).await?,
+    };
+    Ok(AuthorizationError::WrongAccount(name))
+}
+
+/// Refuses a resource outside the account, for a decision sent to a namespace the account can't read.
+pub(crate) async fn check_resource_account(
+    state: &AuthState,
+    account_id: Uuid,
+    resource: &str,
+) -> Result<(), AuthorizationError> {
+    let transaction = state.database.connection().begin().await?;
+    resolve_authorized_tenant(state, &transaction, account_id, Some(resource)).await?;
+    transaction.commit().await?;
+    Ok(())
 }
 
 pub(crate) fn validate_agent_name(name: &str) -> Result<(), AuthorizationError> {

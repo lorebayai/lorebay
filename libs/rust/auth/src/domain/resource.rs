@@ -13,6 +13,9 @@ pub(crate) enum ResourceError {
     Internal(#[from] anyhow::Error),
     #[error("Invalid target resource")]
     InvalidTarget,
+    /// A well-formed MCP address whose slug names no organization or person.
+    #[error("Invalid target resource")]
+    UnknownTenant,
 }
 
 impl From<TenantError> for ResourceError {
@@ -20,7 +23,7 @@ impl From<TenantError> for ResourceError {
         match error {
             TenantError::Database(error) => Self::Database(error),
             TenantError::Internal(error) => Self::Internal(error),
-            TenantError::NotFound => Self::InvalidTarget,
+            TenantError::NotFound => Self::UnknownTenant,
             error => Self::Internal(error.into()),
         }
     }

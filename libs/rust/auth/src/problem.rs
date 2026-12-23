@@ -333,6 +333,11 @@ impl From<AuthorizationError> for AuthProblem {
                 field_problem(field, "invalid", "Invalid authorization parameter.").into()
             }
             AuthorizationError::NotFound => not_found_problem().into(),
+            AuthorizationError::WrongAccount(_) => Problem::builder()
+                .code(SIGN_IN_WRONG_ACCOUNT)
+                .detail(error.to_string())
+                .build()
+                .into(),
             AuthorizationError::PostsFixed => {
                 field_problem("posts", "fixed", error.to_string()).into()
             }
@@ -678,6 +683,12 @@ const SIGN_IN_LOCKED: ErrorCode = ErrorCode {
     code: "sign_in.locked",
     status: 429,
     title: "Too many tries",
+    exit_code: 1,
+};
+const SIGN_IN_WRONG_ACCOUNT: ErrorCode = ErrorCode {
+    code: "sign_in.wrong_account",
+    status: 403,
+    title: "Wrong account",
     exit_code: 1,
 };
 pub(crate) const SIGN_UP_NOT_ALLOWED: ErrorCode = ErrorCode {
