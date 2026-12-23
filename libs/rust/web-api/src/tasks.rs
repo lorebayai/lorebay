@@ -16,16 +16,16 @@ use lorebay_core::{
     TaskChanges, TaskClaim, TaskDeclineReason, TaskEnding, TaskFailure, TaskFailureInput,
     TaskFailureSource, TaskFilters, TaskFinishInput, TaskFlag, TaskGoal, TaskGroup, TaskGroupPage,
     TaskGroupQuery, TaskGroups, TaskHistory, TaskInclude, TaskIncludeRequest, TaskKeyword,
-    TaskNote, TaskOutlineInput, TaskRead, TaskReason, TaskResult, TaskResultDraft, TaskResultInput,
-    TaskResultVersion, TaskReturnTag, TaskReviewState, TaskState, TaskSummary, TaskTarget,
-    TaskTextError, TaskTitle, TaskVerdict, TaskVerdictOutcome, TaskVerdictPerson, TaskWrite,
-    TombstoneDeliverableRole, VerifiedActorKind, VerifiedAgentOutcome, VerifiedItem,
-    VerifiedItemInput, VerifiedItemState, VerifiedOutcome, VerifyTaskInput, VerifyTaskResult,
-    accept_task, add_checkpoint, cancel_task, change_task, claim_task, create_task, decline_task,
-    decode_task_id, encode_task_id, finish_task, list_namespace_tasks, list_task_groups, plan_task,
-    read_checkpoint, read_review_outcome, read_task, read_task_by_id, read_task_history,
-    read_task_outline, read_task_verdict, read_verified_item, return_task as core_return_task,
-    review_task, verify_task,
+    TaskKnowledgeLink, TaskLink, TaskNote, TaskOutlineInput, TaskRead, TaskReason, TaskResult,
+    TaskResultDraft, TaskResultInput, TaskResultVersion, TaskReturnTag, TaskReviewState, TaskState,
+    TaskSummary, TaskTarget, TaskTextError, TaskTitle, TaskVerdict, TaskVerdictOutcome,
+    TaskVerdictPerson, TaskWrite, TombstoneDeliverableRole, VerifiedActorKind,
+    VerifiedAgentOutcome, VerifiedItem, VerifiedItemInput, VerifiedItemState, VerifiedOutcome,
+    VerifyTaskInput, VerifyTaskResult, accept_task, add_checkpoint, cancel_task, change_task,
+    claim_task, create_task, decline_task, decode_task_id, encode_task_id, finish_task,
+    list_namespace_tasks, list_task_groups, plan_task, read_checkpoint, read_review_outcome,
+    read_task, read_task_by_id, read_task_history, read_task_outline, read_task_verdict,
+    read_verified_item, return_task as core_return_task, review_task, verify_task,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::WriteOutcome;
@@ -83,6 +83,41 @@ pub(crate) struct CreateTaskRequest {
     )]
     #[schema(nullable = false)]
     goal: Option<String>,
+    /// One line saying what a planned task is for, at most 4,000 characters. Only with `parent`.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    brief: Option<String>,
+    /// Keys or IDs, in this space, of up to 100 tasks a planned task is blocked by. Only with `parent`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    blocked_by: Vec<String>,
+    /// Paths of up to 100 Knowledge entries a planned task links. Only with `parent`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    knowledge: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskLinkResponse {
+    #[schema(value_type = String)]
+    task_id: Secret<String>,
+    key: String,
+    title: String,
+    state: ApiTaskState,
+    /// The holder's name, or else the planner's.
+    #[schema(required = true)]
+    agent_name: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskKnowledgeResponse {
+    path: String,
+    /// Whether the entry was removed; only a person is given a removed entry.
+    removed: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -974,6 +1009,11 @@ pub(crate) struct TaskResponse {
     started_at: Option<ApiTime>,
     #[schema(required = true)]
     ended_at: Option<ApiTime>,
+    #[schema(required = true)]
+    brief: Option<String>,
+    blocked_by: Vec<TaskLinkResponse>,
+    blocks: Vec<TaskLinkResponse>,
+    knowledge: Vec<TaskKnowledgeResponse>,
     files: Vec<AgentFileResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -1974,6 +2014,29 @@ impl From<lorebay_core::TaskWaitingRequest> for TaskWaitingRequestResponse {
     }
 }
 
+fn link_responses(links: Vec<TaskLink>) -> Vec<TaskLinkResponse> {
+    links
+        .into_iter()
+        .map(|link| TaskLinkResponse {
+            task_id: link.task_id,
+            key: link.key,
+            title: link.title,
+            state: link.state.into(),
+            agent_name: link.agent_name,
+        })
+        .collect()
+}
+
+fn knowledge_responses(links: Vec<TaskKnowledgeLink>) -> Vec<TaskKnowledgeResponse> {
+    links
+        .into_iter()
+        .map(|link| TaskKnowledgeResponse {
+            path: link.path,
+            removed: link.removed,
+        })
+        .collect()
+}
+
 impl TryFrom<TaskRead> for TaskResponse {
     type Error = ApiProblem;
 
@@ -2017,6 +2080,10 @@ impl TryFrom<TaskRead> for TaskResponse {
             .created_at(api_time(task.created_at)?)
             .started_at(optional_time(task.started_at)?)
             .ended_at(optional_time(task.ended_at)?)
+            .brief(task.brief.clone())
+            .blocked_by(link_responses(task.blocked_by))
+            .blocks(link_responses(task.blocks))
+            .knowledge(knowledge_responses(task.knowledge))
             .summary(SpaceTaskSummaryResponse::try_from(summary)?)
             .files(
                 read.files
@@ -2284,8 +2351,8 @@ pub(crate) async fn create<S: WebApiState>(
         operation,
         target: CallTarget::Space(&space),
     };
+    let new_task = requested_task(&request, title, goal);
     let task = match write_once(state.library(), call, async |write| {
-        let new_task = NewTask::builder().title(title).goal(goal).build();
         let task = if let Some(parent) = parent.as_deref() {
             plan_task(write, &caller, &space, parent, new_task).await?
         } else {
@@ -2306,6 +2373,16 @@ pub(crate) async fn create<S: WebApiState>(
         }
     };
     Ok((StatusCode::CREATED, Json(task.try_into()?)))
+}
+
+fn requested_task(request: &CreateTaskRequest, title: TaskTitle, goal: Option<String>) -> NewTask {
+    NewTask::builder()
+        .title(title)
+        .goal(goal)
+        .brief(request.brief.clone())
+        .blocked_by(request.blocked_by.clone())
+        .knowledge(request.knowledge.clone())
+        .build()
 }
 
 async fn repeat_created_task(

@@ -641,6 +641,16 @@ impl Arguments {
             .map(str::to_owned)
     }
 
+    pub(crate) fn optional_strings(&self, name: &str) -> Vec<String> {
+        self.values
+            .get(name)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|value| value.as_str().map(str::to_owned))
+            .collect()
+    }
+
     pub(crate) fn optional_id(&self, name: &str) -> Option<String> {
         self.optional_string(name).map(id_only)
     }

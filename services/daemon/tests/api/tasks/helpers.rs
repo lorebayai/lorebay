@@ -282,7 +282,14 @@ fn assert_task_flag_schema(document: &Value, summary: &Value) {
         .unwrap();
     assert_eq!(
         kind["enum"],
-        json!(["agent_silent", "claim_lapsed", "not_started", "quiet"])
+        json!([
+            "agent_silent",
+            "blocked",
+            "claim_lapsed",
+            "not_started",
+            "quiet",
+            "upstream_canceled"
+        ])
     );
 }
 
