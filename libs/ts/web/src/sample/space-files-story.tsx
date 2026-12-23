@@ -602,6 +602,7 @@ function SpaceFilesStory({
       .map(({ number, bytes }) => ({ id: item.record.id, number, bytes })),
   );
   const trimSize = formatStorage(
+    "en",
     eligible.reduce((sum, copy) => sum + copy.bytes, 0) / gigabyte,
   );
   const protectedCopies = raw.flatMap((item) =>

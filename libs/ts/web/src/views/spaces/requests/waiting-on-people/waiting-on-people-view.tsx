@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { ageHistogramLabels, countWaitAges } from "@lorebay/ui/age-histogram";
 import { isolateValues } from "@lorebay/ui/ltr-value";
 import { FilterBar, type FilterSelections } from "@lorebay/ui/filter-bar";
@@ -117,6 +118,7 @@ export function PeoplePanel({
   spaceId,
   view,
 }: PeoplePanelProps) {
+  const t = useTranslations();
   const inheritedBase = useContext(FrameWebBase);
   const base = webBase ?? inheritedBase;
   const isSpace = mode === "waiting-on-people";
@@ -249,7 +251,7 @@ export function PeoplePanel({
             <span className={css.summary}>
               {rows.length} waiting
               {isSpace && ` · ${String(blocking)} blocking`}
-              {oldest && ` · ${ageHistogramLabels.oldest(oldest)}`}
+              {oldest && ` · ${ageHistogramLabels(t).oldest(oldest)}`}
             </span>
             <VerbCounts phone={phone} counts={counts} />
           </div>
@@ -304,7 +306,7 @@ export function PeoplePanel({
         ))}
       {sections.map(({ key, name, items }) => {
         const ages = countWaitAges(items.map(({ request }) => request.minutes));
-        const parts = Object.entries(ageHistogramLabels.buckets).flatMap(
+        const parts = Object.entries(ageHistogramLabels(t).buckets).flatMap(
           ([id, { tick, label }]) => {
             const count = ages[id as keyof typeof ages];
             return count
@@ -313,7 +315,7 @@ export function PeoplePanel({
           },
         );
         const spread = [
-          ageHistogramLabels.oldest(items[0]?.request.age ?? ""),
+          ageHistogramLabels(t).oldest(items[0]?.request.age ?? ""),
           ...parts.map(({ tick, count }) => `${tick} ${String(count)}`),
         ].join(" · ");
         return (

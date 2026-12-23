@@ -1,14 +1,17 @@
 use crate::knowledge::helpers::mark;
 
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
     DEVICE_A, Server, assert_problem, authorize_for, call, call_error, create_password_session_ok,
-    knowledge_key, list_page, login, millis, request, request_key, with_millis,
+    knowledge_key, list_page, login, millis, named_agent_id, namespace_space_path, request,
+    request_key, with_millis,
 };
 use crate::tasks::helpers::{create as create_task, space_member};
 
+use super::arrivals::{connect_shared_agent, pending_second_join};
 use super::helpers::*;
 use crate::idempotency;
 
@@ -94,6 +97,7 @@ async fn assert_final_revision(
     let web_record = read(server, person, &request_key(1)).await;
     assert_mcp_revision_record(server, &web_record, third, false, &first["from_task_id"]);
     assert_list_attribution(server, peer, third).await;
+    let (bot, kept) = assert_kept_revisions(server, person, third).await;
     refuse_other_decisions(server, person, &web_record).await;
     let approved = approve_revision(server, person, &request_key(1), 3).await;
     assert_eq!(approved["proposals"][0]["status"], "approved");
@@ -104,6 +108,87 @@ async fn assert_final_revision(
 
     refuse_decided_revision(server, peer, first).await;
     assert_clear_and_keep_name_preview(server, person).await;
+    assert_disconnected_bot_learns_nothing(server, person, &bot, &kept).await;
+}
+
+// Still active elsewhere, the bot passes the server's caller check and reaches the read's own.
+async fn assert_disconnected_bot_learns_nothing(
+    server: &Server,
+    person: &Value,
+    bot: &Value,
+    path: &str,
+) {
+    pending_second_join(server, person, (bot, "Shared bot")).await;
+    let agent = named_agent_id(server, bot).await;
+    let member = format!("{}/agents/{agent}", namespace_space_path("team"));
+    let removed = request(
+        server,
+        person,
+        Method::DELETE,
+        &member,
+        json!({"confirm":true}),
+    )
+    .await;
+    assert_eq!(removed.status(), StatusCode::OK);
+    let response = request(server, bot, Method::GET, path, Value::Null).await;
+    assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+}
+
+// Returns a team bot and the path it may not read, to ask again once it is disconnected.
+async fn assert_kept_revisions(server: &Server, person: &Value, third: &Value) -> (Value, String) {
+    let path = format!("{}/revisions", by_key(&request_key(1)));
+    let proposal = third["proposals"][0]["id"].as_str().unwrap();
+    let kept = list_page(server, person, &path, &[("proposal_id", proposal)]).await;
+    let items = kept["items"].as_array().unwrap();
+    let revisions: Vec<_> = items.iter().map(|item| &item["revision"]).collect();
+    assert_eq!(revisions, [3, 2, 1]);
+    assert_eq!(items[0]["author"]["name"], "alice");
+    assert_eq!(items[0]["agent"]["name"], "Submitting agent");
+    assert_eq!(millis(&items[0]["at"]), third["proposals"][0]["revised_at"]);
+    assert_eq!(items[2]["content"], "[secret removed by Lorebay]");
+
+    let outsider = login(server, "bob").await;
+    let bot = connect_shared_agent(server, person).await;
+    let blank = format!("{path}?proposal_id=%20");
+    for missing in [&path, &blank] {
+        let response = request(server, person, Method::GET, missing, Value::Null).await;
+        assert_problem(
+            response,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        let response = request(server, &outsider, Method::GET, missing, Value::Null).await;
+        assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+    }
+    let page = list_page(
+        server,
+        person,
+        &path,
+        &[("proposal_id", proposal), ("limit", "1")],
+    )
+    .await;
+    let cursor = URL_SAFE_NO_PAD
+        .decode(page["next_cursor"].as_str().unwrap())
+        .unwrap();
+    let cursor = String::from_utf8(cursor).unwrap();
+    let (position, _) = cursor.rsplit_once('\n').unwrap();
+    let forged = URL_SAFE_NO_PAD.encode(format!("{position}\ni0"));
+    let forged = format!("{path}?proposal_id={proposal}&cursor={forged}");
+    let response = request(server, person, Method::GET, &forged, Value::Null).await;
+    assert_problem(
+        response,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+
+    let path = format!("{path}?proposal_id={proposal}");
+    for caller in [&outsider, &bot] {
+        let response = request(server, caller, Method::GET, &path, Value::Null).await;
+        assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+    }
+    (bot, path)
 }
 
 async fn assert_clear_and_keep_name_preview(server: &Server, person: &Value) {

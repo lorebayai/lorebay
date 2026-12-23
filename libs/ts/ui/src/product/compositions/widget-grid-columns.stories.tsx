@@ -1,3 +1,4 @@
+import { englishTranslator } from "../story-data/translator";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { GripVertical } from "lucide-react";
 import { useState } from "react";
@@ -21,7 +22,7 @@ const layout: readonly Item[] = [
   { id: "week", key: "week", kind: "This week", size: "L" },
 ];
 const sizes = ["S", "M", "L"] as const;
-const labels = widgetGridLabels("home");
+const labels = widgetGridLabels(englishTranslator, "home");
 const columns = (items: readonly Item[]) => [
   items.filter((_, index) => index % 2 === 0),
   items.filter((_, index) => index % 2 === 1),

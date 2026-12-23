@@ -158,6 +158,41 @@ else:
                         elif not os.access(target, os.X_OK):
                             errors.append(f"{hooks_path}: {target} is not executable")
 
+antigravity_path = "skill/.antigravity-plugin/plugin.json"
+antigravity = load(antigravity_path)
+for field in shared_fields:
+    if field not in ("skills", "hooks") and antigravity.get(field) != claude.get(field):
+        errors.append(f"{claude_path} and {antigravity_path} differ on {field}")
+if antigravity.get("skills") != ["./lorebay"]:
+    errors.append(f"{antigravity_path}: skills is not [./lorebay]")
+for key in ("hooks", "mcpServers", "userConfig", "version"):
+    if key in antigravity:
+        errors.append(f"{antigravity_path}: has {key}")
+
+
+def commands(node):
+    if isinstance(node, dict):
+        if "command" in node:
+            yield node["command"]
+        for value in node.values():
+            yield from commands(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from commands(value)
+
+
+root_hooks_path = Path("skill/hooks.json")
+root_commands = list(commands(load(root_hooks_path)))
+if not root_commands:
+    errors.append(f"{root_hooks_path}: has no command")
+for cmd in root_commands:
+    tokens = shlex.split(cmd) if isinstance(cmd, str) else []
+    target = Path("skill") / tokens[0] if tokens and tokens[0].startswith("./") else None
+    if target is None or not target.is_file() or not os.access(target, os.X_OK):
+        errors.append(f"{root_hooks_path}: {cmd!r} does not start with an executable ./ file")
+    if tokens[-1:] != ["antigravity"]:
+        errors.append(f"{root_hooks_path}: {cmd!r} does not end in antigravity")
+
 for script in (Path("skill/hooks/run.sh"), Path("skill/hooks/lorebay_hook.py")):
     if not script.is_file():
         errors.append(f"{script}: missing")

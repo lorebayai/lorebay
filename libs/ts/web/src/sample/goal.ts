@@ -644,7 +644,7 @@ export function sampleDetails(
         ? [
             {
               label: "Due",
-              value: dateLabel(due.date),
+              value: dateLabel("en", due.date),
               inferred,
               narrow: !inferred,
             },
@@ -691,7 +691,7 @@ export function sampleDetails(
         ? []
         : paceDays.map((id, index) => ({
             id,
-            label: dateLabel(id),
+            label: dateLabel("en", id),
             value: Math.round(
               spend.used * ([0, 0.16, 0.48, 0.87, 1][index] ?? 0),
             ),

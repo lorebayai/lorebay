@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { Figure, type FigureState } from "@lorebay/ui/figure";
 import {
   LineChart,
@@ -116,6 +117,7 @@ function Budget({
   continuation?: string;
   title?: string;
 }) {
+  const t = useTranslations();
   return (
     <FigureTray title={title} icon={Coins}>
       <Figure
@@ -126,7 +128,7 @@ function Budget({
         }
         takeaway={takeaway}
         continuation={continuation}
-        table={lineChartTable(chart, { valueColumn: "Spent" })}
+        table={lineChartTable(t, chart, { valueColumn: "Spent" })}
         state={state}
       >
         <LineChart {...chart} />
@@ -136,13 +138,14 @@ function Budget({
 }
 
 function Storage({ chart }: { chart: LineChartProps }) {
+  const t = useTranslations();
   return (
     <FigureTray title="Storage · Customer research" icon={HardDrive}>
       <Figure
         name="Storage in Ops, 12 weeks back and 12 ahead"
         takeaway="42 GB stored."
         continuation="At 1.5 GB a week, 60 GB around Feb 13."
-        table={lineChartTable(chart, {
+        table={lineChartTable(t, chart, {
           dateColumn: "Week",
           valueColumn: "Stored",
         })}

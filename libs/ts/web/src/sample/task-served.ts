@@ -1,3 +1,4 @@
+import { englishTranslator } from "./translator";
 import type { TaskDetail, TaskResult } from "../api/tasks";
 import type { TaskPageViewProps } from "../views/spaces/tasks/task-page/task-page-view";
 import type { FileRecord } from "../views/spaces/tasks/task-page/files-model";
@@ -627,7 +628,12 @@ const servedPassagesProps = projectTask(servedPassagesTask, {
   reader: "elena",
   space: { role: "owner" },
   writable: true,
-  clock: { now: Date.parse("2026-11-25T10:15:00Z"), timeZone: "UTC" },
+  clock: {
+    locale: "en",
+    now: Date.parse("2026-11-25T10:15:00Z"),
+    timeZone: "UTC",
+    t: englishTranslator,
+  },
   checkpoints: [],
   result: servedPassagesResult,
   placedNotes: servedPassagesReading.placed,
@@ -724,7 +730,12 @@ const servedFilesProps = projectTask(servedFilesTask, {
   reader: "elena",
   space: { role: "owner" },
   writable: true,
-  clock: { now: Date.parse("2026-11-25T10:15:00Z"), timeZone: "UTC" },
+  clock: {
+    locale: "en",
+    now: Date.parse("2026-11-25T10:15:00Z"),
+    timeZone: "UTC",
+    t: englishTranslator,
+  },
   checkpoints: [],
   result: servedFilesResult,
   placedNotes: servedFilesReading.placed,
@@ -830,7 +841,12 @@ const servedPreProps = projectTask(servedPreTask, {
   reader: "elena",
   space: { role: "owner" },
   writable: true,
-  clock: { now: Date.parse("2026-11-25T10:15:00Z"), timeZone: "UTC" },
+  clock: {
+    locale: "en",
+    now: Date.parse("2026-11-25T10:15:00Z"),
+    timeZone: "UTC",
+    t: englishTranslator,
+  },
   checkpoints: [],
   result: servedPreResult,
   placedNotes: servedPreReading.placed,
@@ -920,7 +936,12 @@ const servedJsonProps = projectTask(servedJsonTask, {
   reader: "elena",
   space: { role: "owner" },
   writable: true,
-  clock: { now: Date.parse("2026-11-25T10:15:00Z"), timeZone: "UTC" },
+  clock: {
+    locale: "en",
+    now: Date.parse("2026-11-25T10:15:00Z"),
+    timeZone: "UTC",
+    t: englishTranslator,
+  },
   checkpoints: [],
   result: servedJsonResult,
   placedNotes: servedJsonReading.placed,

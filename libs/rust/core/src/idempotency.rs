@@ -115,22 +115,25 @@ async fn claim_and_write<T, E>(
 where
     E: From<IdempotencyError> + From<anyhow::Error>,
 {
-    let Some(keyed) = keyed else {
-        return Ok(write(context).await.map_err(Exit::Failed)?.0);
+    let run = match keyed {
+        Some(keyed) => match claim_write(context.transaction(), keyed)
+            .await
+            .map_err(E::from)
+            .map_err(Exit::Failed)?
+        {
+            Claim::Fresh(run) => Some(run),
+            Claim::Recorded(outcome) => return Err(Exit::Repeated(outcome)),
+        },
+        None => None,
     };
-    let run = match claim_write(context.transaction(), keyed)
-        .await
-        .map_err(E::from)
-        .map_err(Exit::Failed)?
-    {
-        Claim::Fresh(run) => run,
-        Claim::Recorded(outcome) => return Err(Exit::Repeated(outcome)),
-    };
-    let (value, outcome) = write(context).await.map_err(Exit::Failed)?;
-    run.record(context.transaction(), &outcome)
-        .await
-        .map_err(E::from)
-        .map_err(Exit::Failed)?;
+    // Boxed once: inline, a large write overflows a debug worker's stack.
+    let (value, outcome) = Box::pin(write(context)).await.map_err(Exit::Failed)?;
+    if let Some(run) = run {
+        run.record(context.transaction(), &outcome)
+            .await
+            .map_err(E::from)
+            .map_err(Exit::Failed)?;
+    }
     Ok(value)
 }
 

@@ -5,6 +5,7 @@ import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { viewStateKey } from "../../shell/route-navigation";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
 import { FilesClient } from "./files-client";
 import { parseFilesQuery, type FilesSearch } from "./files-data";
 import LinkNoticePage from "./link-notice";
@@ -32,7 +33,7 @@ async function readFilesRoute(scope: Params, search: FilesSearch) {
   } as const;
 }
 
-export default async function FilesPage({
+async function FilesPage({
   params,
   searchParams,
 }: {
@@ -75,3 +76,18 @@ export default async function FilesPage({
     </>
   );
 }
+
+export default withAreas(
+  [
+    "agents",
+    "comments",
+    "files",
+    "goals",
+    "knowledge",
+    "requests",
+    "spaces",
+    "tasks",
+    "widgets",
+  ],
+  FilesPage,
+);

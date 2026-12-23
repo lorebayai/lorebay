@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   Accordion,
   AccordionHeader,
@@ -55,6 +56,7 @@ export function KnowledgeReview({
   setDeclining: (id: string) => void;
   locked: boolean;
 }) {
+  const t = useTranslations();
   const body = useRef<HTMLDivElement>(null);
   const startOfDiff = useRef<HTMLSpanElement>(null);
   const endOfDiff = useRef<HTMLSpanElement>(null);
@@ -143,7 +145,7 @@ export function KnowledgeReview({
                       form={{
                         label: "Why decline?",
                         variant: "optional",
-                        options: declineKnowledge,
+                        options: declineKnowledge(t),
                         placeholder: `Goes back to ${asker}`,
                         submit: "Decline change",
                       }}

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button, type ButtonProps } from "@lorebay/ui/button";
 import { useRef, useState, type ReactNode } from "react";
 import {
@@ -88,6 +89,7 @@ export function ResultVerdictActions({
   children,
   onDecide,
 }: ResultVerdictProps) {
+  const t = useTranslations();
   const [draft, setDraft] = useState<ResultVerdictForm | null>(
     initialMode ?? null,
   );
@@ -120,7 +122,7 @@ export function ResultVerdictActions({
             ? "Why are you requesting changes?"
             : "What should change?",
           variant: "required",
-          options: changeTags,
+          options: changeTags(t),
           placeholder: "Say it in your own words",
           hint: `${asker} gets your words at its next call.`,
           submit: compactTaskKey ? "Request changes" : "Send changes",
@@ -168,7 +170,7 @@ export function ResultVerdictActions({
             ? "Why are you declining this result?"
             : "Why decline?",
           variant: "required",
-          options: declineResult,
+          options: declineResult(t),
           choiceRequired: boundDecline,
           placeholder: boundDecline ? undefined : "Say it in your own words",
           duplicatePlaceholder: "Which task? Enter its task key",

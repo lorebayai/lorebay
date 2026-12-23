@@ -11,4 +11,7 @@ export const englishTranslator = createTranslator({
     ui: uiMessages("en"),
     web: webMessages("en"),
   },
+  onError(error) {
+    throw error;
+  },
 });

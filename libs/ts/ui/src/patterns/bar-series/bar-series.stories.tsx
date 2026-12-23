@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { CheckCheck, Coins, type LucideIcon } from "lucide-react";
 import { Figure, type FigureState } from "../figure";
@@ -99,6 +100,7 @@ function Chart({
   valueColumn = "Agent spend",
   state,
 }: ChartProps) {
+  const t = useTranslations();
   return (
     <FigureTray title={title} icon={icon}>
       <Figure
@@ -106,7 +108,7 @@ function Chart({
         name={figure}
         takeaway={takeaway}
         continuation={continuation}
-        table={barSeriesTable(chart.points, {
+        table={barSeriesTable(t, chart.points, {
           caption: chart.name,
           unit: chart.unit,
           latestLabel: chart.latestLabel,

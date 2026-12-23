@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import {
   Drawer,
@@ -59,7 +60,6 @@ export type GalleryOption = {
 
 type Space = { id: string; name: string };
 type Panel = "gallery" | "templates";
-const labels = widgetGridLabels("home");
 const sizes = ["S", "M", "L"] as const;
 const questions = new Map([
   ["Attention", "What is waiting on me?"],
@@ -73,6 +73,10 @@ const questions = new Map([
 const categoryNames = new Map(
   [...questions].map(([name, question]) => [question, name]),
 );
+
+function useHomeLabels() {
+  return widgetGridLabels(useTranslations(), "home");
+}
 
 export function EditBar({
   layoutChanged,
@@ -92,6 +96,7 @@ export function EditBar({
   onTemplates: () => void;
   onGallery: () => void;
 }) {
+  const labels = useHomeLabels();
   return (
     <div className={css.editBar} aria-label={labels.edit} role="region">
       <strong>{labels.editing}</strong>
@@ -250,6 +255,7 @@ function Gallery({
   spaces: readonly Space[];
   homeUpkeep?: ReactNode;
 }) {
+  const labels = useHomeLabels();
   const id = useId();
   const limitId = useId();
   const groups = [...new Set(gallery.map(({ group }) => group))];
@@ -371,6 +377,7 @@ export function EditPanels({
   homeUpkeep?: ReactNode;
   phone?: boolean;
 }) {
+  const labels = useHomeLabels();
   const [lastPanel, setLastPanel] = useState<Panel>(panel ?? "gallery");
   if (panel && panel !== lastPanel) setLastPanel(panel);
   const showGallery = lastPanel === "gallery";
@@ -493,6 +500,7 @@ export function EditableWidgets({
     items: readonly LayoutItem[],
   ) => ReactNode;
 }) {
+  const labels = useHomeLabels();
   const instructions = useId();
   const [announcement, say] = useState("");
   const {
@@ -665,6 +673,7 @@ export function PhoneEditLayout({
   onTemplates: () => void;
   onGallery: () => void;
 }) {
+  const labels = useHomeLabels();
   const add = useRef<HTMLButtonElement>(null);
   const rows = editing.layout.items.map((item) => ({
     ...item,

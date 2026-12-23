@@ -14,10 +14,9 @@ use lorebay_auth::{
 };
 use lorebay_http::IdempotencyKey;
 use lorebay_server::{AppState, HostRoute, Listener};
+use lorebay_testkit::mark_passkey_session;
 use lorebay_types::{Secret, Surface, Unsupported};
 use reqwest::{Client, Method, Response, StatusCode};
-use sea_orm::ConnectionTrait;
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::Value;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
@@ -184,12 +183,7 @@ fn probe(path: &'static str, surface: Option<Surface>, second_step: bool) -> Hos
 
 async fn mark_passkey(auth: &AuthState, session: Uuid) {
     let write = auth.database.begin_write().await.unwrap();
-    let update = Query::update()
-        .table(Alias::new("session"))
-        .value(Alias::new("method"), "passkey")
-        .and_where(Expr::col(Alias::new("id")).eq(session))
-        .to_owned();
-    write.execute(&update).await.unwrap();
+    mark_passkey_session(&write, session).await.unwrap();
     auth.database.commit_write(write).await.unwrap();
 }
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -257,12 +258,12 @@ function TimelineLane({
       ? `${context} · ${text.ends(upcoming.map(formatDay).join(", "))}`
       : context
     : `${context} · ${owner}`;
-  const period = isWeekly
-    ? upcoming.length
-      ? `${text.nextPeriodEnds} `
-      : `${text.lastPeriodEnded} `
-    : "";
-  const detail = `${period}${date} · ${relative}`;
+  const dated = !isWeekly
+    ? date
+    : upcoming.length
+      ? text.nextPeriodEnds(date)
+      : text.lastPeriodEnded(date);
+  const detail = `${dated} · ${relative}`;
   const state = item.state?.label;
 
   return (
@@ -687,8 +688,12 @@ function TimelineAgenda({
             const when = isRecurring
               ? item.cadence
               : item.kind === "point"
-                ? text.by(due === today ? relative : formatDay(due), item.time)
-                : `${relative}${isWeekly ? `, ${text.thenWeekly}` : ""}`;
+                ? due === today
+                  ? text.todayBy(item.time)
+                  : text.by(formatDay(due), item.time)
+                : isWeekly
+                  ? text.thenWeekly(due - today)
+                  : relative;
             return (
               <li className={styles.agendaRow} key={item.id}>
                 {isRecurring && !item.next ? (
@@ -794,7 +799,8 @@ export function TimelineChart({
   render,
   ...props
 }: TimelineChartProps) {
-  const text = { ...timelineChartLabels, ...labels };
+  const t = useTranslations();
+  const text = { ...timelineChartLabels(t), ...labels };
   const day = calendarDay(today);
   const entries = items.map((item) => resolveItem(item, day, text));
   return renderElement(
