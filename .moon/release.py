@@ -132,8 +132,8 @@ def assets():
     with tarfile.open(directory / "lorebay-deploy.tar.gz", "w:gz") as archive:
         archive.add(ROOT / "deploy", arcname="deploy", filter=deployment_metadata)
     downloads = sorted(directory.glob("*.tar.gz"))
-    if len(downloads) != 5:
-        raise SystemExit("Expected four executable archives and the deployment bundle")
+    if len(downloads) != 6:
+        raise SystemExit("Expected four executable archives, the web archive and the deployment bundle")
     checksums = []
     for archive in downloads:
         with archive.open("rb") as source:
@@ -144,7 +144,10 @@ def assets():
 def publish():
     number = version()
     directory = ROOT / "target" / "release-archives"
-    expected = sorted([f"{name}-{target}.tar.gz" for name in EXECUTABLES.values() for target in TARGETS] + ["lorebay-deploy.tar.gz"])
+    expected = sorted(
+        [f"{name}-{target}.tar.gz" for name in EXECUTABLES.values() for target in TARGETS]
+        + ["lorebay-web-x86_64-unknown-linux-gnu.tar.gz", "lorebay-deploy.tar.gz"]
+    )
     archives = sorted(directory.glob("*.tar.gz"))
     if [a.name for a in archives] != expected:
         raise SystemExit(f"Unexpected release downloads; expected: {expected}")
