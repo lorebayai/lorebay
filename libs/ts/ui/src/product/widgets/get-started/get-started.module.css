@@ -57,11 +57,11 @@
 
 .chevron {
   color: var(--color-on-surface-muted);
-  transition: rotate var(--duration-popover) var(--easing-out);
+  transition: transform var(--duration-popover) var(--easing-out);
 }
 
 details[open] > .go .chevron {
-  rotate: 90deg;
+  transform: rotate(90deg);
 }
 
 .substeps {

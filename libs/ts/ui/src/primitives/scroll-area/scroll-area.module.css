@@ -1,11 +1,9 @@
 :global([dir="ltr"]) {
   --shelf-fade-direction: to right;
-  --shelf-chevron-direction: 1;
 }
 
 :global([dir="rtl"]) {
   --shelf-fade-direction: to left;
-  --shelf-chevron-direction: -1;
 }
 
 .root {
@@ -137,10 +135,6 @@
 
 .paddle[data-direction="next"] {
   inset-inline-end: calc(var(--shelf-inline-padding) - var(--space-xs));
-}
-
-.paddle > svg {
-  scale: var(--shelf-chevron-direction, 1) 1;
 }
 
 .root > .paddle:active:not([aria-disabled]) {

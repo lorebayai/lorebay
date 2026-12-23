@@ -145,7 +145,7 @@
 }
 
 .outlineRow[aria-expanded="true"] svg {
-  rotate: 90deg;
+  transform: rotate(90deg);
 }
 
 .outlineRow:focus-visible {

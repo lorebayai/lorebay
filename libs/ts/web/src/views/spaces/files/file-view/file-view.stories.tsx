@@ -39,10 +39,15 @@ function story(state: string, phone = false): Story {
       : undefined,
   };
 }
-export const Default: Story = { ...story("default"), name: "File view" };
+export const Default: Story = {
+  ...story("default"),
+  name: "File view",
+  tags: ["rtl"],
+};
 export const DefaultPhone: Story = {
   ...story("default", true),
   name: "Crew FAQ on a phone",
+  tags: ["rtl"],
 };
 export const Hidden: Story = {
   ...story("hidden"),

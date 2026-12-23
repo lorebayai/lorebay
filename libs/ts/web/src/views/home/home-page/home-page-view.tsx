@@ -37,6 +37,7 @@ import {
   DrawerContent,
   DrawerTitle,
 } from "@lorebay/ui/drawer";
+import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { HomeGoals as GoalList } from "@lorebay/ui/goals";
 import { Link } from "@lorebay/ui/link";
@@ -2135,8 +2136,7 @@ function HomePageContent({
                     isReleased("template_suggestions", navigation.released) ? (
                       <>
                         <span className={css.withArrow}>
-                          Switch Home to Decide{" "}
-                          <ChevronRight size={16} aria-hidden="true" />
+                          Switch Home to Decide <Icon icon={ChevronRight} />
                         </span>
                       </>
                     ) : (

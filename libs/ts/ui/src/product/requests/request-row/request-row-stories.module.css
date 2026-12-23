@@ -109,11 +109,11 @@
 .resolved summary svg {
   inline-size: var(--request-chip-icon-size);
   block-size: var(--request-chip-icon-size);
-  transition: rotate var(--duration-fast) var(--easing-out);
+  transition: transform var(--duration-fast) var(--easing-out);
 }
 
 .resolved[open] summary svg {
-  rotate: 90deg;
+  transform: rotate(90deg);
 }
 
 .resolved b {

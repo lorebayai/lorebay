@@ -16,13 +16,14 @@ type Story = StoryObj<typeof meta>;
 export const Push: Story = {};
 export const WorstCase: Story = { args: { initial: "worst" } };
 export const Loading: Story = { args: { initial: "loading" } };
-export const Back: Story = { args: { initial: "back" } };
+export const Back: Story = { tags: ["rtl"], args: { initial: "back" } };
 export const Expanded: Story = { args: { initial: "expanded" } };
 export const PhoneList: Story = {
   args: { initial: "back" },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 export const PhoneDetail: Story = {
+  tags: ["rtl"],
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 export const Pinned: Story = { render: () => <PinnedExample /> };
