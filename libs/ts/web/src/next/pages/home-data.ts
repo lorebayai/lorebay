@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import "server-only";
 
 import type { ConnectedToolRecord } from "@lorebay/ui/connected-tools";
@@ -46,6 +47,7 @@ export type HomeContext = {
   timeZone: string;
   webBase: string;
   nowMs: number;
+  t: Translate;
 };
 
 export type HomeReads = {
@@ -113,6 +115,7 @@ function requestPage(row: InboxRequest, context: HomeContext) {
 
 function waitingRequest(row: InboxRequest, context: HomeContext): Request {
   const view = requestView(
+    context.t,
     row,
     {
       namespace: context.namespace,
@@ -123,7 +126,12 @@ function waitingRequest(row: InboxRequest, context: HomeContext): Request {
   );
   const href = requestPage(row, context);
   const target = view.target.spaceOnly
-    ? spaceOnlyTarget(view.target.spaceId, row.asker.name ?? "", view.kind)
+    ? spaceOnlyTarget(
+        context.t,
+        view.target.spaceId,
+        row.asker.name ?? "",
+        view.kind,
+      )
     : view.target;
   return { ...view, target: { ...target, href } };
 }
@@ -392,7 +400,7 @@ function resultCard(
       ? "to-review"
       : (reviews[result.review] ?? "delivered"),
     ageMinutes: minutes,
-    age: ageText(minutes),
+    age: ageText(context.t, minutes),
     file: file.title,
     version: file.version ? `v${String(file.version)}` : undefined,
   };

@@ -1,4 +1,5 @@
 import { host } from "@host";
+import { getTranslations } from "next-intl/server";
 
 import { createHomeLayout, getHomeLayout } from "../../api/home";
 import { listPeople } from "../../api/people";
@@ -79,6 +80,7 @@ async function readPage(address: string) {
     readAllSpaces(namespace.slug, "archived"),
   ]);
   const spaces = directory.filter(isMemberSpace);
+  const t = await getTranslations();
   const context: HomeContext = {
     namespace: namespace.slug,
     namespaceId: namespace.id,
@@ -89,6 +91,7 @@ async function readPage(address: string) {
     timeZone,
     webBase: host.bases.web,
     nowMs: Date.now(),
+    t,
   };
   const mode = spaces.length
     ? ("ready" as const)
