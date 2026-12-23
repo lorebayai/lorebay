@@ -1,8 +1,6 @@
-{% macro show_action(action) %}
-{% if !action.sentence.is_empty() %}
+{% macro show_action(action) %} {% if !action.sentence.is_empty() %}
 <p style="margin: 16px 0 0">{{ action.sentence }}</p>
-{% endif %}
-{% if let Some(link) = action.link %}
+{% endif %} {% if let Some(link) = action.link %}
 <table
   role="presentation"
   cellpadding="0"
@@ -81,23 +79,27 @@
           >
             <tr>
               <td style="padding: 0 0 24px">
-                {% if let Some(url) = data.home %}<a href="{{ url }}" style="color: #1f6f78; text-decoration: none">{% endif %}
-                <img
-                  src="cid:{{ data.logo }}"
-                  width="99"
-                  height="32"
-                  alt="Lorebay"
-                  style="
-                    display: block;
-                    border: 0;
-                    color: #1f6f78;
-                    font:
-                      600 22px/32px Fraunces,
-                      Georgia,
-                      serif;
-                  "
-                />
-                {% if data.home.is_some() %}</a>{% endif %}
+                {% if let Some(url) = data.home %}<a
+                  href="{{ url }}"
+                  style="color: #1f6f78; text-decoration: none"
+                  >{% endif %}
+                  <img
+                    src="cid:{{ data.logo }}"
+                    width="99"
+                    height="32"
+                    alt="Lorebay"
+                    style="
+                      display: block;
+                      border: 0;
+                      color: #1f6f78;
+                      font:
+                        600 22px/32px Fraunces,
+                        Georgia,
+                        serif;
+                    "
+                  />
+                  {% if data.home.is_some() %}</a
+                >{% endif %}
               </td>
             </tr>
             <tr>
@@ -129,8 +131,8 @@
                 </h1>
                 {% for line in data.rendered.body_lines() %}
                 <p style="margin: 16px 0 0">{{ line }}</p>
-                {% endfor %} {% for section in data.sections %}
-                {% if let Some(heading) = section.heading %}
+                {% endfor %} {% for section in data.sections %} {% if let
+                Some(heading) = section.heading %}
                 <h2
                   style="
                     margin: 24px 0 0;
@@ -167,11 +169,9 @@
                 <p style="margin: 8px 0 0">{{ line }}</p>
                 {% endfor %} {% if let Some(action) = entry.action %} {% if
                 data.entries.len() == 1 %} {% call show_action(action) %}{%
-                endcall %} {% else %}
-                {% if !action.sentence.is_empty() %}
+                endcall %} {% else %} {% if !action.sentence.is_empty() %}
                 <p style="margin: 8px 0 0">{{ action.sentence }}</p>
-                {% endif %}
-                {% if let Some(link) = action.link %}
+                {% endif %} {% if let Some(link) = action.link %}
                 <p style="margin: 8px 0 0">
                   <a
                     href="{{ link.url }}"

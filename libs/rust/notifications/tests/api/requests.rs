@@ -35,7 +35,7 @@ const SAME_DAY: &str = "Still waiting on you since 10:02 Berlin time: Harbor's q
 const LATER_DAY: &str =
     "Still waiting on you since Monday: Harbor's question on Refunds batch 3 · Annual plans";
 const AFTER_MIDNIGHT_IN_BERLIN: &str = "Still waiting on you since 00:30 Berlin time: Harbor's question on Refunds batch 3 · Annual plans";
-const MULTI_LINE: &str = "Can the batch\n  go out\ttoday?";
+const MULTI_LINE: &str = "Can the batch\n  go out\ttoday? The bank closes at five and the run takes an hour, so say which.";
 const HOST_KEY: &str = "test.host_request";
 const GENERIC_WHY: &str = "because of your Waiting on you setting";
 
@@ -771,7 +771,7 @@ fn assert_question_email(emails: &[RenderedEmail]) -> Result<()> {
         email
             .text
             .contains("Sent because this question waits on you in Acme.")
-            && email.text.contains("Answer on the page.\n")
+            && !email.text.contains("Answer on the page")
             && !email.text.contains("agent's chat"),
         "the footer names the kind and namespace, and offers no chat when there is none"
     );
@@ -876,7 +876,7 @@ fn assert_quote_details(emails: &[RenderedEmail]) -> Result<()> {
     );
     let multi_line = by_subject(
         emails,
-        "Harbor asks you: \"Can the batch go out today?\" · Refunds batch 3 · Annual plans",
+        "Harbor asks you: \"Can the batch go out today? The bank closes at five and the run takes an hour, s…\" · Refunds batch 3 · Annual plans",
     )?;
     assert!(
         multi_line.text.contains(&format!("\"{MULTI_LINE}\"")),
