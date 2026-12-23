@@ -14,6 +14,7 @@ const STANDARD = {
 
 const JS_RE = /\.(?:m?js|cjs)$/;
 const readJson = (p) => JSON.parse(readFileSync(p, "utf8"));
+const readText = (p) => readFileSync(p, "utf8").trim();
 const need = (v, msg) => {
   if (!v || (Array.isArray(v) && !v.length) || (v instanceof Set && !v.size))
     throw new Error(msg);
@@ -48,7 +49,7 @@ export function loadAllowed(root) {
     allowed: new Set([...allow, "BlueOak-1.0.0", "CC0-1.0"]),
     standard: {
       ...STANDARD,
-      "Apache-2.0": readFileSync(join(root, "LICENSE"), "utf8").trim(),
+      "Apache-2.0": readText(join(root, "LICENSE")),
     },
   };
 }
@@ -68,7 +69,7 @@ export function checkPackage(
   const readBy = (re) =>
     dirFiles
       .filter((f) => re.test(f))
-      .map((f) => readFileSync(join(pkgDir, f), "utf8").trim());
+      .map((f) => need(readText(join(pkgDir, f)), `Empty ${f} for ${label}`));
   const lics = readBy(/^(licen[cs]e|copying|ofl)(\.|$)/i);
   const notices = readBy(/^notice(\.|$)/i);
   let resolved = lic;
@@ -141,17 +142,14 @@ export function generateWebNotices({
     for (const item of items) {
       if (!shipped.has(item.name)) continue;
       seen.add(item.name);
-      for (const pkgDir of need(item.paths, `Missing path for ${item.name}`)) {
-        const pj = join(pkgDir, "package.json");
-        const version = existsSync(pj) ? readJson(pj).version : "";
+      for (const pkgDir of need(item.paths, `Missing path for ${item.name}`))
         checkPackage(entries, policy, {
           label: item.name,
-          version: version || (item.versions || []).join(", "),
+          version: readJson(join(pkgDir, "package.json")).version || "",
           lic: lic === "Unknown" ? "" : item.license,
           author: item.author,
           pkgDir,
         });
-      }
     }
   }
   for (const name of shipped)
@@ -175,7 +173,7 @@ export function generateWebNotices({
   );
   for (const f of runtimes) {
     const mapPath = join(srcNextServer, `${f}.map`);
-    need(existsSync(mapPath), `Missing source map: ${mapPath}`);
+    let found = 0;
     for (const raw of need(
       readJson(mapPath).sources,
       `Empty map: ${mapPath}`,
@@ -183,8 +181,9 @@ export function generateWebNotices({
       const m = decodeURIComponent(raw).match(
         /(?:^|\/)dist\/compiled\/((?:@[^/]+\/)?[^/]+)/,
       );
-      if (m) compiled.add(m[1]);
+      if (m && ++found) compiled.add(m[1]);
     }
+    need(found, `No compiled modules in ${mapPath}`);
   }
   for (const dir of [serverDir, staticDir]) {
     const js = need(
@@ -193,17 +192,22 @@ export function generateWebNotices({
       ),
       `No JS files in ${dir}`,
     );
+    let found = 0;
     for (const f of js)
       for (const m of readFileSync(join(dir, String(f)), "utf8").matchAll(
         /next\/dist\/compiled\/((?:@[^/"'` )\\]+\/)?[^/"'` )\\]+)/g,
       ))
-        compiled.add(m[1]);
+        if (++found) compiled.add(m[1]);
+    need(found, `No compiled refs in ${dir}`);
   }
-  if (existsSync(join(serverDir, "app"))) compiled.add("scheduler");
+  compiled.add(needDir(join(serverDir, "app")) && "scheduler");
   const nextNotice = [...entries.values()].find((e) => e.label === "next");
   for (const sub of [...compiled].sort()) {
     const subDir = needDir(join(srcComp, sub));
-    const pj = readdirSync(subDir, { recursive: true }).find(
+    const pj = need(
+      readdirSync(subDir, { recursive: true }),
+      `Empty directory: ${subDir}`,
+    ).find(
       (f) =>
         String(f) === "package.json" || String(f).endsWith("/package.json"),
     );
