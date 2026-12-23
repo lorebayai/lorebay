@@ -3282,6 +3282,7 @@ dependencies = [
  "url",
  "utoipa",
  "uuid",
+ "wiremock",
  "zip",
 ]
 

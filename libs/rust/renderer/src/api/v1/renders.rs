@@ -34,7 +34,7 @@ use crate::{Extract, Facts, FileKind, PreviewKind, RenderRequest, RenditionKind,
     (status = 422, description = "validation.failed or render.unrenderable", body = UnrenderableProblem, content_type = "application/problem+json"),
     (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
     (status = 502, description = "render.source_failed", body = ProblemDocument, content_type = "application/problem+json"),
-    (status = 503, description = "render.busy", body = ProblemDocument, content_type = "application/problem+json"),
+    (status = 503, description = "render.busy or render.unavailable", body = ProblemDocument, content_type = "application/problem+json"),
 ))]
 pub(crate) async fn post_render(State(state): State<ServiceState>, request: Request) -> Response {
     let budget = CallBudget::new(state.shutdown);

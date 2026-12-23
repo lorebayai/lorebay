@@ -64,6 +64,7 @@ lorebay-testkit.workspace = true
 opentelemetry.workspace = true
 opentelemetry_sdk.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
+wiremock.workspace = true
 lorebay-core = { path = ".", features = ["postgres", "sqlite"] }
 
 [[test]]
