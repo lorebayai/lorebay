@@ -4,7 +4,6 @@
   min-block-size: var(--space-target-touch);
   min-inline-size: var(--space-target-touch);
   color: var(--color-on-surface);
-  scale: var(--inline-direction-sign) 1;
   transition: opacity var(--duration-settings-row-press);
 }
 

@@ -138,6 +138,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const QuestionPage: Story = {
+  tags: ["rtl"],
   name: "Standalone request page · pending Question",
   args: {
     variant: "page",
@@ -164,6 +165,7 @@ export const QuestionPage: Story = {
 };
 
 export const QuestionPagePhone: Story = {
+  tags: ["rtl"],
   name: "Phone · standalone Question page",
   args: {
     ...QuestionPage.args,

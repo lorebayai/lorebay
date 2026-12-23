@@ -152,7 +152,10 @@ const meta = {
   args: withAverage,
   decorators: [
     (Story, { id }) => (
-      <div className={styles.stage} data-frame={id.split("--").at(-1)}>
+      <div
+        className={styles.stage}
+        data-frame={id.split("--").at(-1)?.replace("arabic-", "")}
+      >
         <Story />
       </div>
     ),
@@ -281,6 +284,21 @@ export const Phone: Story = {
       <Chart chart={chart} />
     </>
   ),
+};
+
+export const ArabicPhone: Story = {
+  render: Weekly.render,
+  globals: { viewport: { value: "phone", isRotated: false }, direction: "rtl" },
+  args: {
+    ...Weekly.args,
+    name: "سياسة الاسترداد",
+    latestLabel: "هذا الأسبوع",
+    points: weeks.map((week, index) => ({
+      ...week,
+      tick: `${String(index + 1)} نوفمبر`,
+      label: `أسبوع ${String(index + 1)} نوفمبر`,
+    })),
+  },
 };
 
 export const IncompletePeriods: Story = {

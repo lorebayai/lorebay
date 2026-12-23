@@ -528,7 +528,7 @@
 }
 
 .surface[data-compact] .pictures[data-second] {
-  transform: translateX(-100%);
+  transform: translateX(calc(-100% * var(--inline-direction-sign)));
 }
 
 .surface[data-compact] .pictures > .picture {

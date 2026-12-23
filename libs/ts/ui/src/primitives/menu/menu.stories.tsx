@@ -11,7 +11,10 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const RowActions: Story = { render: () => <RowActionsExample /> };
+export const RowActions: Story = {
+  tags: ["rtl"],
+  render: () => <RowActionsExample />,
+};
 export const ViewOptions: Story = { render: () => <ViewOptionsExample /> };
 export const OpenOnPhone: Story = {
   render: () => <RowActionsExample presentation="sheet" />,

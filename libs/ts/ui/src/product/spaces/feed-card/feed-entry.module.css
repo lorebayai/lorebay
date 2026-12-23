@@ -145,7 +145,7 @@
 }
 
 .fold[open] summary svg {
-  rotate: 90deg;
+  transform: rotate(90deg);
 }
 
 @container (inline-size < 32rem) {

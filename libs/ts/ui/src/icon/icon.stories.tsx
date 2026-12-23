@@ -16,22 +16,41 @@ export const Small: Story = {};
 export const Medium: Story = { args: { size: "md" } };
 export const Labelled: Story = { args: { label: "Deploy checklist approved" } };
 
+function Arrows() {
+  return (
+    <>
+      <Icon icon={ArrowLeft} /> <Icon icon={ChevronRight} />
+    </>
+  );
+}
+
 export const Mirrored: Story = {
   tags: ["rtl"],
   render: () => (
     <>
       <p>
-        Following the page: <Icon icon={ArrowLeft} mirrored />{" "}
-        <Icon icon={ChevronRight} mirrored />
+        Following the page: <Arrows />
       </p>
-      <p dir="ltr">
-        Left to right: <Icon icon={ArrowLeft} mirrored />{" "}
-        <Icon icon={ChevronRight} mirrored />
+      <p>
+        Kept as drawn: <Icon icon={ArrowLeft} mirrored={false} />{" "}
+        <Icon icon={ChevronRight} mirrored={false} />
       </p>
-      <p dir="rtl">
-        Right to left: <Icon icon={ArrowLeft} mirrored />{" "}
-        <Icon icon={ChevronRight} mirrored />
-      </p>
+      <div dir="rtl">
+        <p>
+          Right to left: <Arrows />
+        </p>
+        <p dir="ltr">
+          Left to right inside it: <Arrows />
+        </p>
+      </div>
+      <div dir="ltr">
+        <p>
+          Left to right: <Arrows />
+        </p>
+        <p dir="rtl">
+          Right to left inside it: <Arrows />
+        </p>
+      </div>
     </>
   ),
 };

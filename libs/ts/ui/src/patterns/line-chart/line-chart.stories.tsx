@@ -165,7 +165,7 @@ const meta = {
         data-size={
           id.endsWith("--wide")
             ? "wide"
-            : id.endsWith("--phone")
+            : id.endsWith("phone")
               ? "phone"
               : id.endsWith("--meter")
                 ? "meter"
@@ -240,6 +240,22 @@ export const Phone: Story = {
       <Storage chart={{ ...storage, variant: "compact" }} />
     </>
   ),
+};
+
+export const ArabicPhone: Story = {
+  globals: { viewport: { value: "phone" }, direction: "rtl" },
+  args: {
+    ...budget,
+    name: "سياسة الاسترداد",
+    points: budget.points.map((point, index) => ({
+      ...point,
+      label: index === 0 ? "31 أكتوبر" : `${String(index)} نوفمبر`,
+    })),
+    endDate: "5 ديسمبر",
+    pace: { value: 400, label: "الميزانية" },
+    end: { value: "$310", label: "تجاوز الوتيرة" },
+  },
+  render: (chart) => <Budget chart={chart} />,
 };
 
 export const WorstCase: Story = {

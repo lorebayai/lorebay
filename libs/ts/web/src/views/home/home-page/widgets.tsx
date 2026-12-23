@@ -579,7 +579,7 @@ export function WaitingContents({
             aria-label={`${String(more)} more in the Inbox`}
           >
             <span>{more} more</span>
-            <ChevronRight size={16} aria-hidden="true" />
+            <Icon icon={ChevronRight} />
           </a>
         </footer>
       )}

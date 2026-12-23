@@ -502,11 +502,13 @@ controls.
   with `LtrValue` before they go into a sentence. Stored and copied values
   never change; no directional mark is inserted or stripped.
 - **Icons.** Back, forward, breadcrumb and navigation chevrons and flow
-  progress mirror with `Icon`'s `mirrored` treatment. Play and media progress,
-  checkmarks, brand marks, clocks, vertical sort arrows and fixed compass
-  directions never mirror. A glyph is flipped once, by its role. A mirrored
-  glyph that also turns uses `transform: rotate()`, since the `rotate`
-  property applies after the flip and turns it the other way.
+  progress mirror with `Icon`'s `mirrored` treatment, which left and right
+  chevrons and arrows get by default; `mirrored={false}` keeps one that shows
+  a fixed direction. Play and media progress, checkmarks, brand marks, clocks,
+  vertical sort arrows and fixed compass directions never mirror. A glyph is
+  flipped once, by its role. A mirrored glyph that also turns uses `transform:
+  rotate()`, since the `rotate` property applies after the flip and turns it
+  the other way.
 - **Layout and scrolling.** Gutters, anchors, snapping, masks and scroll edges
   use logical directions. Grid children may shrink to their space, and
   excerpts wrap or end in an ellipsis inside their box. "Next" moves toward

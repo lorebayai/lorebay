@@ -184,3 +184,9 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.coverRow {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(0, 88px));
+  gap: var(--space-sm);
+}

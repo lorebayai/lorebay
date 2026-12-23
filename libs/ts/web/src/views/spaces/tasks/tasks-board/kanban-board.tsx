@@ -2,6 +2,7 @@
 
 import { Card } from "@lorebay/ui/card";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
+import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { Tile } from "@lorebay/ui/tile";
@@ -30,6 +31,7 @@ import {
   type DragPreview,
   type ReviewMove,
 } from "@lorebay/ui/review-drag";
+import { showScrollEdges } from "@lorebay/ui/scroll-edges";
 import css from "./kanban.module.css";
 
 export type GroupBy = "status" | "agent" | "goal";
@@ -541,7 +543,7 @@ function Lane({
               {column.label}
             </span>
             <span className={css.count}>{column.tasks.length}</span>
-            <ChevronRight size={16} aria-hidden="true" />
+            <Icon icon={ChevronRight} />
           </button>
         </h2>
       ) : (
@@ -573,7 +575,7 @@ function Lane({
                   aria-expanded="true"
                   onClick={onFold}
                 >
-                  <ChevronLeft size={16} aria-hidden="true" />
+                  <Icon icon={ChevronLeft} />
                 </button>
               )}
             </div>
@@ -607,7 +609,7 @@ function Lane({
                 }}
               >
                 {moreDone} more
-                <ChevronRight size={14} aria-hidden="true" />
+                <Icon icon={ChevronRight} />
               </button>
             )}
           </div>
@@ -623,10 +625,15 @@ function lanesIn(scroller: HTMLDivElement) {
   );
 }
 
+function isRightToLeft(element: HTMLElement) {
+  return getComputedStyle(element).direction === "rtl";
+}
+
 function laneStart(scroller: HTMLDivElement, lane: HTMLElement) {
+  const edge = isRightToLeft(scroller) ? "right" : "left";
   return (
-    lane.getBoundingClientRect().left -
-    scroller.getBoundingClientRect().left +
+    lane.getBoundingClientRect()[edge] -
+    scroller.getBoundingClientRect()[edge] +
     scroller.scrollLeft
   );
 }
@@ -718,7 +725,6 @@ export function KanbanBoard({
     {},
   );
   const [focusKey, setFocusKey] = useState<string>();
-  const [edges, setEdges] = useState({ left: false, right: false });
   const status = groupBy === "status";
   const firstNonempty = columns.findIndex((column) => column.tasks.length > 0);
   const selectedIndex = selectedId
@@ -800,14 +806,6 @@ export function KanbanBoard({
     },
     [dragScrollRef],
   );
-
-  const readEdges = useCallback((node: HTMLDivElement) => {
-    const left = node.scrollLeft > 1;
-    const right = node.scrollLeft < node.scrollWidth - node.clientWidth - 1;
-    setEdges((prior) =>
-      prior.left === left && prior.right === right ? prior : { left, right },
-    );
-  }, []);
 
   useLayoutEffect(() => {
     const region =
@@ -910,7 +908,7 @@ export function KanbanBoard({
   const onScroll = (event: UIEvent<HTMLDivElement>) => {
     const scroller = event.currentTarget;
     if (!selectedId) closedScroll.current = scroller.scrollLeft;
-    readEdges(scroller);
+    showScrollEdges(scroller);
   };
 
   const navigate = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -934,7 +932,8 @@ export function KanbanBoard({
       lane &&
       (event.key === "ArrowLeft" || event.key === "ArrowRight")
     ) {
-      const delta = event.key === "ArrowLeft" ? -1 : 1;
+      const delta =
+        (event.key === "ArrowLeft") === isRightToLeft(node) ? 1 : -1;
       for (
         let at = lanes.indexOf(lane) + delta;
         at >= 0 && at < lanes.length;
@@ -1014,14 +1013,13 @@ export function KanbanBoard({
       openScroll.current = false;
       node.scrollLeft = closedScroll.current;
     }
-    readEdges(node);
+    showScrollEdges(node);
   }, [
     fitStart,
     fitWidth,
     firstNonempty,
     groupBy,
     previewsDrag,
-    readEdges,
     initialFolded,
     selectedId,
     size,
@@ -1039,11 +1037,7 @@ export function KanbanBoard({
           <span key={drag.blocked.taskKey}>{drag.blocked.message}</span>
         )}
       </VisuallyHidden>
-      <div
-        className={css.surface}
-        data-cut-start={edges.left || undefined}
-        data-cut-end={edges.right || undefined}
-      >
+      <div className={css.surface}>
         <div
           {...drag.scrollProps}
           onPointerDownCapture={(event) => {
@@ -1105,7 +1099,7 @@ export function KanbanBoard({
                 onClick={onShowCanceled}
               >
                 {canceledCount} canceled
-                <ChevronRight size={14} aria-hidden="true" />
+                <Icon icon={ChevronRight} />
               </button>
             </div>
           )}

@@ -434,7 +434,7 @@
   white-space: nowrap;
 }
 .taskOutlineChapter[open] summary > svg {
-  rotate: 90deg;
+  transform: rotate(90deg);
 }
 .taskOutline[data-phone] {
   grid-template-columns: minmax(0, 1fr);

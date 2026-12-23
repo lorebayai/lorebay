@@ -1,6 +1,7 @@
 import { ChevronRight } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import type { BarSeriesPoint } from "../../../patterns/bar-series";
+import { Icon } from "../../../icon";
 import { IconButton } from "../../../primitives/icon-button";
 import { Tile, type TileProps } from "../../../primitives/tile";
 import { HarnessLogo } from "../../agents/harness-logo";
@@ -195,11 +196,7 @@ export function AgentRow(props: AgentRowProps) {
       {meta && <span className={styles.rosterMeta}>{meta}</span>}
       {activity && <Writes {...activity} />}
       {onOpen && !onDetails && (
-        <ChevronRight
-          className={styles.rosterChevron}
-          size={16}
-          aria-hidden="true"
-        />
+        <Icon icon={ChevronRight} className={styles.rosterChevron} />
       )}
     </>
   );

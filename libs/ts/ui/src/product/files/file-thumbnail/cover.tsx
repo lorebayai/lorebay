@@ -74,7 +74,9 @@ function ObjectView({ file }: { file: FileCoverPreview }) {
           {file.excerpt?.length ? (
             <span className={styles.mailExcerpt}>
               {file.excerpt.map((line, index) => (
-                <span key={index}>{line}</span>
+                <span key={index} dir="auto">
+                  {line}
+                </span>
               ))}
             </span>
           ) : (
@@ -155,7 +157,9 @@ export function FileCover({
       file.excerpt?.length ? (
         <span className={styles.excerpt}>
           {file.excerpt.map((line, index) => (
-            <span key={index}>{line}</span>
+            <span key={index} dir="auto">
+              {line}
+            </span>
           ))}
         </span>
       ) : null}

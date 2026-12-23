@@ -181,6 +181,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Lanes: Story = {
+  tags: ["rtl"],
   render: (args) => <TimelineChartExample chart={args} />,
 };
 
@@ -201,10 +202,29 @@ export const Empty: Story = {
 
 export const Phone: Story = {
   ...Agenda,
+  tags: ["rtl"],
   globals: { viewport: { value: "phone", isRotated: false } },
   render: (args) => (
     <TimelineChartExample chart={args} size="phone" title="Deadlines" />
   ),
+};
+
+export const ArabicPhone: Story = {
+  ...Phone,
+  tags: [],
+  globals: { ...Phone.globals, direction: "rtl" },
+  args: {
+    ...Agenda.args,
+    items: items.map((item, index) => ({
+      ...item,
+      label:
+        [
+          'مراجعة "Refund policy" مع الفريق قبل اعتماد التغييرات النهائية',
+          "مراجعة سياسة الاسترداد للطلبات الكبيرة قبل إغلاق الحسابات",
+          "سياسة الاسترداد",
+        ][index] ?? item.label,
+    })),
+  },
 };
 
 export const Ongoing: Story = {

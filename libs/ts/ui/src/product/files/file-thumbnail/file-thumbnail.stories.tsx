@@ -31,6 +31,7 @@ import {
   phoneViewport,
 } from "../../shared/shared-parts.story-harness";
 import { PhoneStoryShell } from "../../story-data/phone-story-shell";
+import { rightToLeft } from "../../story-data/right-to-left";
 import { world } from "../../story-data/world";
 import { FileThumbnail, type FileThumbnailPreview } from "./file-thumbnail";
 import styles from "./file-thumbnail.stories.module.css";
@@ -469,6 +470,7 @@ const phoneFiles = [
 ] satisfies readonly { name: string; preview: FileThumbnailPreview }[];
 
 export const OnPhone: Story = {
+  tags: ["rtl"],
   globals: { viewport: { value: "phone", isRotated: false } },
   parameters: { layout: "fullscreen" },
   render: () => (
@@ -531,8 +533,9 @@ export const CompactCoverEnlarged: Story = {
 };
 
 export const CoversWithExcerpts: Story = {
+  tags: ["rtl"],
   render: () => (
-    <main className={styles.compactCover}>
+    <main className={styles.coverRow}>
       <FileThumbnail
         preview={{
           kind: "cover",
@@ -557,15 +560,33 @@ export const CoversWithExcerpts: Story = {
         }}
         aria-label="Launch email cover"
       />
+      <FileThumbnail
+        preview={{
+          kind: "cover",
+          file: {
+            kind: "document",
+            excerpt: ["Vendor payments reconciliation and handover checklist"],
+          },
+        }}
+        aria-label="Vendor payments cover"
+      />
+      <FileThumbnail
+        preview={{
+          kind: "cover",
+          file: { kind: "document", excerpt: [rightToLeft.titles.long] },
+        }}
+        aria-label="Refund policy review cover"
+      />
     </main>
   ),
 };
 
 export const CoverExcerptEnlarged: Story = {
+  tags: ["rtl"],
   globals: phoneViewport,
   decorators: [enlargedFrame],
   render: () => (
-    <main className={styles.compactCover}>
+    <main className={styles.coverRow}>
       <FileThumbnail
         preview={{
           kind: "cover",

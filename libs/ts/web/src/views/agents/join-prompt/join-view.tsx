@@ -9,6 +9,7 @@ import {
   type CopyButtonProps,
 } from "@lorebay/ui/copy-button";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
+import { Icon } from "@lorebay/ui/icon";
 import { Input } from "@lorebay/ui/input";
 import { SetupIllustration } from "@lorebay/ui/setup-picture";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
@@ -253,11 +254,7 @@ function ConnectAnother({
       onClick={onClick}
     >
       Connect another tool
-      <ChevronRight
-        className={styles.quietChevron}
-        size={16}
-        aria-hidden="true"
-      />
+      <Icon icon={ChevronRight} className={styles.quietChevron} />
     </Button>
   );
 }

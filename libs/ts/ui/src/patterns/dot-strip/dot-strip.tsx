@@ -154,7 +154,7 @@ export function DotStrip({
               </p>
             )}
             {showCells && (
-              <div className={styles.strip}>
+              <div className={styles.strip} dir="ltr">
                 <FigureMarks
                   name={name}
                   initialMark={cells.at(-1)?.id}

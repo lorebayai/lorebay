@@ -47,10 +47,15 @@ function story(state: State, phone = false, name?: string): Story {
   };
 }
 
-export const Balanced: Story = { ...story("default"), name: "Balanced" };
+export const Balanced: Story = {
+  ...story("default"),
+  name: "Balanced",
+  tags: ["rtl"],
+};
 export const BalancedPhone: Story = {
   ...story("default", true),
   name: "Balanced on a phone",
+  tags: ["rtl"],
 };
 export const Empty: Story = { ...story("empty"), name: "Nothing waits" };
 export const EmptyPhone: Story = {

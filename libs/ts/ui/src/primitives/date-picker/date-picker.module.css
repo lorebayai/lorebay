@@ -156,11 +156,11 @@
 }
 
 .previous {
-  left: 0;
+  inset-inline-start: 0;
 }
 
 .next {
-  right: 0;
+  inset-inline-end: 0;
 }
 
 .weekdays th {

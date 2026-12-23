@@ -445,6 +445,9 @@
 
 .tip b {
   display: block;
+  /* The line takes its own direction from its text but keeps the tip's edge. */
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
   color: var(--color-inverse-on-surface);
   font: 500 var(--figure-tip-value-size) / 1.2 var(--font-ibm-plex-mono);
   font-variant-numeric: tabular-nums;

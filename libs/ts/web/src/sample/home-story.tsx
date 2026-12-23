@@ -29,6 +29,7 @@ import type {
 } from "../views/spaces/requests/request";
 import { mountedStoryFrame, withStorySearch } from "./frame-search";
 import { Button } from "@lorebay/ui/button";
+import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
 import { world } from "@lorebay/ui/story-data";
 import { ChevronRight } from "lucide-react";
@@ -651,7 +652,7 @@ function HomeScenario({
               navigate(addressedHref);
             }}
           >
-            Addressed <ChevronRight size={16} aria-hidden="true" />
+            Addressed <Icon icon={ChevronRight} />
           </Link>
           <span>{focusedQuestion.asker} · 10:29</span>
         </li>

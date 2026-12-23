@@ -4,6 +4,9 @@
   --bar-earlier: var(--figure-mark-soft, var(--color-bar-soft));
   --bar-word-incomplete-strength: 68%;
 
+  /* The columns run left to right, which resets the sign; this keeps the page's. */
+  --bar-page-sign: var(--inline-direction-sign);
+
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-inline-size: 0;
@@ -109,7 +112,8 @@
   position: absolute;
   z-index: 1;
   inset-block-end: var(--bar-average);
-  inset-inline: 0 -6px;
+  right: calc(-3px - 3px * var(--bar-page-sign));
+  left: calc(-3px + 3px * var(--bar-page-sign));
   border-block-start: var(--space-border) solid var(--color-outline-strong);
   pointer-events: none;
 }
@@ -169,7 +173,7 @@
 
 @container bar-series (inline-size < 15rem) {
   .averageLine {
-    inset-inline-end: 0;
+    inset-inline: 0;
   }
 
   .gutter {
