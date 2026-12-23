@@ -1260,7 +1260,9 @@ fn arrival_checks(table: &mut TableCreateStatement) {
             "agent_arrival_acknowledged_check",
             Expr::col(AgentArrival::Acknowledged)
                 .eq(false)
-                .or(Expr::col(AgentArrival::Route).eq("session")),
+                .or(Expr::col(AgentArrival::Route).eq("session"))
+                // A session start flags the returns and declines it has named.
+                .or(Expr::col(AgentArrival::Kind).is_in(["return", "decline"])),
         ));
 }
 

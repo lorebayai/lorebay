@@ -24,7 +24,8 @@ use crate::repository::{
     WaitingRequestRepository, unique_uuids,
 };
 use crate::{
-    CallContext, CallOperation, CallTarget, Caller, LibraryState, RequestAudience, ServerWordsInput,
+    CallContext, CallOperation, CallTarget, Caller, LibraryState, NamespaceTaskSummary,
+    RequestAudience, ServerWordsInput, TaskState,
 };
 
 use super::agent_names::agent_names;
@@ -339,17 +340,19 @@ pub async fn open_session_cursor(
         .await
 }
 
-/// Records the request floor of the Part 4 snapshot without advancing the seen position.
+/// Records the request floor of the Part 4 snapshot without advancing the seen position, and
+/// flags the returned and declined tasks in `shown` so no later session start names them.
 pub async fn record_session_start_floor(
     state: &LibraryState,
     caller: &Caller,
     floor_seq: i64,
+    shown: &[NamespaceTaskSummary],
 ) -> Result<(), PersonRequestError> {
     state
         .run_write(async |write| {
             write.begin_server_operation()?;
             super::space_access::check_active_person(write.handle(), caller).await?;
-            record_session_start_floor_in(write, caller, floor_seq).await?;
+            record_session_start_floor_in(write, caller, floor_seq, shown).await?;
             write.finish_without_record();
             Ok::<_, PersonRequestError>(())
         })
@@ -360,6 +363,7 @@ pub(super) async fn record_session_start_floor_in(
     write: &mut crate::Write<'_>,
     caller: &Caller,
     floor_seq: i64,
+    shown: &[NamespaceTaskSummary],
 ) -> Result<(), PersonRequestError> {
     open_session_cursor(write, caller).await?;
     let key = session_key_of(caller, require_stored_id(caller.agent()?)?)?;
@@ -369,7 +373,12 @@ pub(super) async fn record_session_start_floor_in(
     let ack = required_ack(&repo, key).await?;
     repo.advance_request_floor(ack, floor_seq, stored_time(write.now_millis()?)?)
         .await?;
-    repo.mark_sent_back_named(key.tenant_id, key.agent_id, floor_seq)
+    let sent_back = shown
+        .iter()
+        .filter(|item| item.summary.state == TaskState::Done)
+        .map(|item| require_stored_id(item.summary.task_id.expose()))
+        .collect::<Result<Vec<_>, _>>()?;
+    repo.mark_sent_back_named(key.tenant_id, key.agent_id, floor_seq, &sent_back)
         .await?;
     Ok(())
 }

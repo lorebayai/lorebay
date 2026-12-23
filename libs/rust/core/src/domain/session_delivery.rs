@@ -255,8 +255,13 @@ pub async fn deliver_session(
     let plan = match snapshot {
         SnapshotOutcome::FastPath(delivery) => {
             if let Some(SessionDelivery::Start(ref start)) = delivery {
-                record_session_start_floor(state, &selected_caller, start.arrival_floor_seq)
-                    .await?;
+                record_session_start_floor(
+                    state,
+                    &selected_caller,
+                    start.arrival_floor_seq,
+                    &start.tasks,
+                )
+                .await?;
             }
             return Ok(delivery);
         }
@@ -728,7 +733,7 @@ async fn build_delivery_result(
     let start =
         assemble_session_start_in(state, read_handle, caller, (agent, sponsor, posts), part5)
             .await?;
-    record_session_start_floor_in(write, caller, start.arrival_floor_seq).await?;
+    record_session_start_floor_in(write, caller, start.arrival_floor_seq, &start.tasks).await?;
     Ok(SessionDelivery::Start(Box::new(start)))
 }
 

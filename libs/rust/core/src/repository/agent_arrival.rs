@@ -120,12 +120,17 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         tenant_id: Uuid,
         agent_id: Uuid,
         floor_seq: i64,
+        task_ids: &[Uuid],
     ) -> Result<(), DbErr> {
+        if task_ids.is_empty() {
+            return Ok(());
+        }
         // Delivery never acknowledges agent-route rows, so the flag is free to record the naming.
         Entity::update_many()
             .col_expr(Column::Acknowledged, Expr::value(true))
             .filter(sent_back_scope(tenant_id, agent_id))
             .filter(Column::Route.eq("agent"))
+            .filter(Column::TaskId.is_in(task_ids.iter().copied()))
             .filter(Column::Seq.lte(floor_seq))
             .exec(self.connection)
             .await?;

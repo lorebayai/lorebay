@@ -237,6 +237,23 @@ async fn get_session_start_names_returned_and_declined_tasks_once() {
 }
 
 #[tokio::test]
+async fn get_session_start_names_cut_returned_tasks_at_next_start() {
+    let (server, owner, agent) = fixture().await;
+    for number in 0..10 {
+        let title = format!("{number} {}", "long ".repeat(39));
+        let task = create_task(&server, &agent, "team", title.trim_end()).await;
+        finish_result(&server, &agent, &task).await;
+        return_result(&server, &owner, &task).await;
+    }
+    let first = session_start(&server, &agent, "sess-b").await;
+    let next = session_start(&server, &agent, "sess-c").await;
+    let named = |start: &Value| start["tasks"].as_array().unwrap().len();
+    assert!(named(&first) < 10, "{first}");
+    assert_eq!(named(&first) + named(&next), 10, "{next}");
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn list_arrivals_gives_cancellation_when_sponsor_becomes_viewer() {
     let (server, owner, _) = fixture().await;
     space_member(&server, &owner, Method::POST, "contributor").await;
