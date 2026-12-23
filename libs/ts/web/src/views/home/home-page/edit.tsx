@@ -33,6 +33,7 @@ import { useId, useRef, useState, type ReactNode } from "react";
 import css from "./edit.module.css";
 import { balance, widgetLanes } from "./layout";
 import { homeWidgetLimit, type HomeEdit } from "./model";
+import { takesSpaces } from "./catalog";
 
 type Size = "S" | "M" | "L";
 export type LayoutItem = {
@@ -533,7 +534,9 @@ export function EditableWidgets({
     const name = named(item.kind, item.id);
     const active = lift?.id === item.id;
     const frozenSubject =
-      !!item.subjectSpaceId || !!leftItems?.has(item.id);
+      !!item.subjectSpaceId ||
+      !!leftItems?.has(item.id) ||
+      !takesSpaces(item.kind);
     const patch = (changes: Partial<LayoutItem>) => {
       setItems(
         items.map((other) =>
@@ -696,7 +699,9 @@ export function PhoneEditLayout({
       removable
       spacesFor={(item) => {
         const frozenSubject =
-          !!item.subjectSpaceId || !!leftItems?.has(item.id);
+          !!item.subjectSpaceId ||
+          !!leftItems?.has(item.id) ||
+          !takesSpaces(item.kind);
         return frozenSubject
           ? []
           : spaces.map(({ id, name }) => ({ id, label: name }));

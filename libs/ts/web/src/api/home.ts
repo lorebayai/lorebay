@@ -88,6 +88,7 @@ export const saveHomeLayout = endpoint({
     revision: z.number().int().nonnegative(),
     widgets: z.array(savedWidget),
     pins: z.array(z.uuid()),
+    template: z.string().optional(),
   }),
 });
 

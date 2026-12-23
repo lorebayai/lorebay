@@ -72,6 +72,7 @@ import {
   widget,
   widgetKind,
   type WidgetKind,
+  takesSpaces,
 } from "./catalog";
 import {
   EditablePins,
@@ -1434,8 +1435,7 @@ function HomePageContent({
       ? `Current goals in ${spaceName(current)}`
       : catalog[kind].title;
     const actionsUnavailable = widgetActionsUnavailable(kind);
-    const leftName =
-      leftSpace?.itemId === item.id ? leftSpace.name : undefined;
+    const leftName = leftSpace?.itemId === item.id ? leftSpace.name : undefined;
     const left = leftName !== undefined || Boolean(leftItems?.has(item.id));
     const availability = preview ? "ready" : reading(kind, null).state;
     const status = widgetStates?.[kind];
@@ -1657,7 +1657,7 @@ function HomePageContent({
           onNavigate={navigation.onNavigate}
           prefs={preference}
           {...widgetOptions(kind, optionData)}
-          showSpaceFilter={!left && !subjectSpaceId}
+          showSpaceFilter={!left && !subjectSpaceId && takesSpaces(kind)}
           savedScopes={left ? [] : savedScopes}
           onPrefs={
             left ||
@@ -2399,7 +2399,7 @@ function HomePageContent({
                   onTemplateChange?.(id, actionScope());
                 }}
                 gallery={galleryOptions}
-                itemCount={editing.layout.items.length}
+                itemCount={editing.itemCount ?? editing.layout.items.length}
                 onAdd={editing.onAdd}
                 spaces={spaces}
                 homeUpkeep={homeUpkeep}

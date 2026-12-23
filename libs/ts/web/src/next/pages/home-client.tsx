@@ -3,11 +3,12 @@
 import { useRouter } from "next/navigation";
 import { useContext, useState, useTransition } from "react";
 
-import type { HomeLayoutAnswer, HomeWidgetAnswer } from "../../api/home";
+import type { Home, HomeLayoutAnswer, HomeWidgetAnswer } from "../../api/home";
 import { matchRoute } from "../../routes";
 import { FrameContext } from "../../shell/frame-context";
 import { rebase } from "../../shell/layout-rebase";
 import {
+  takesSpaces,
   widgetKind,
   type WidgetKind,
 } from "../../views/home/home-page/catalog";
@@ -27,7 +28,6 @@ import { homeWidgetCode, homeWidgetServed, homeWidgets } from "../../widgets";
 import {
   changeHomeTemplateAction,
   dismissHomeSetupAction,
-  restoreHomeAction,
   saveHomeAction,
   type HomeWriteResult,
 } from "../actions/home";
@@ -59,9 +59,12 @@ const openKinds: Readonly<Record<string, string>> = {
   space: "space",
 };
 const saveFailed = "The Home layout was not saved.";
+const tooMany = "Home holds at most 50 widgets. Remove some, then save.";
 
 type Editing = {
   base: HomeLayoutAnswer;
+  /** The template the draft came from, saved with it. */
+  template: string;
   draft: HomeWidgetAnswer[];
   panel: HomePanel;
   layoutChanged: boolean;
@@ -77,6 +80,7 @@ export interface HomeClientProps {
   canAnswer: boolean;
   mode: HomeMode;
   layout: HomeLayoutAnswer;
+  templates: Home["templates"];
   reads: HomeReads;
   personalUpdates?: readonly PersonalUpdate[];
   /** Every space the person is in, archived ones too. */
@@ -124,6 +128,7 @@ export function HomeClient({
   canAnswer,
   mode,
   layout,
+  templates,
   reads,
   personalUpdates,
   knownSpaces,
@@ -184,53 +189,63 @@ export function HomeClient({
     };
   }
 
+  /** Keeps the newer layout, so a late answer never replaces what a later write made. */
+  function keep(current: HomeLayoutAnswer) {
+    setSaved((old) => (current.revision >= old.revision ? current : old));
+  }
+
   function adopt(current: HomeLayoutAnswer) {
-    setSaved(current);
+    keep(current);
     setEditing(
       (old) =>
         old && {
           ...old,
           base: current,
+          template:
+            old.template === old.base.template
+              ? current.template
+              : old.template,
           draft: rebase(old.base.widgets, old.draft, current.widgets, same),
         },
     );
   }
 
-  /** Takes an answer that replaced the whole layout, such as a template's. */
-  function replace(current: HomeLayoutAnswer) {
-    setSaved(current);
+  function added(
+    code: string,
+    size: HomeWidgetAnswer["size"],
+    index: number,
+    filters: HomeWidgetAnswer["filters"] = {},
+  ): HomeWidgetAnswer {
+    const id = `${addedPrefix}${String(index)}-${String(Date.now())}`;
+    return { id, kind: code, size, from_space: null, filters };
+  }
+
+  /** Puts a template's widgets in the draft; nothing is written until Save. */
+  function applyTemplate(key: string) {
+    const chosen = templates.find((template) => template.key === key);
+    if (!chosen) return;
     setEditing(
       (old) =>
         old && {
           ...old,
-          base: current,
-          draft: [...current.widgets],
+          template: key,
+          draft: chosen.widgets.map(({ kind, size }, index) =>
+            added(kind, size, index),
+          ),
           panel: null,
-          layoutChanged: false,
         },
     );
   }
 
-  function settle(
-    result: HomeWriteResult,
-    apply: (current: HomeLayoutAnswer) => void,
-  ) {
-    const current = "home" in result ? result.home.layout : null;
-    if (result.ok && current) {
-      apply(current);
-    } else if (!result.ok && current) {
-      adopt(current);
-      setEditing((old) => old && { ...old, layoutChanged: true });
-    } else router.refresh();
-  }
-
   async function save(
-    revision: number,
+    base: HomeLayoutAnswer,
     widgets: readonly HomeWidgetAnswer[],
+    template?: string,
   ): Promise<HomeWriteResult> {
     return saveHomeAction({
       namespace: namespace.slug,
-      revision,
+      revision: base.revision,
+      template: template === base.template ? undefined : template,
       // A widget added in this edit has no ID until the save creates it.
       widgets: widgets.map(({ id, kind, size, from_space, filters }) => ({
         ...(id.startsWith(addedPrefix) ? { kind } : { id }),
@@ -238,13 +253,17 @@ export function HomeClient({
         from_space,
         filters,
       })),
-      pins: saved.pins.map(({ id }) => id),
+      pins: base.pins.map(({ id }) => id),
     });
   }
 
   const edit: HomeEdit | undefined = editing && {
-    layout: viewLayout(editing.base, editing.draft),
+    layout: viewLayout(
+      { ...editing.base, template: editing.template },
+      editing.draft,
+    ),
     panel: editing.panel,
+    itemCount: editing.draft.length,
     layoutChanged: editing.layoutChanged,
     onItemsChange: (items) => {
       setEditing((old) => old && { ...old, draft: merge(old.draft, items) });
@@ -252,26 +271,31 @@ export function HomeClient({
     },
     onSave: async (next) => {
       const result = await save(
-        editing.base.revision,
+        editing.base,
         merge(editing.draft, next.items),
+        editing.template,
       );
       const current = "home" in result ? result.home.layout : null;
       if (result.ok && current) {
-        setSaved(current);
+        keep(current);
         setEditing(undefined);
+        retry();
         return { current: viewLayout(current) };
       }
-      if (!current) throw new Error(saveFailed);
-      settle(result, adopt);
-      return false;
+      if (!result.ok && result.code === "changed") {
+        adopt(result.home.layout ?? editing.base);
+        setEditing((old) => old && { ...old, layoutChanged: true });
+        return false;
+      }
+      throw new Error(
+        !result.ok && result.code === "limit" ? tooMany : saveFailed,
+      );
     },
     onCancel: () => {
       setEditing(undefined);
     },
     onReset: () => {
-      void restoreHomeAction({ namespace: namespace.slug }).then((result) => {
-        settle(result, replace);
-      });
+      applyTemplate(editing.template);
     },
     onPanelChange: (panel) => {
       setEditing((old) => old && { ...old, panel });
@@ -281,14 +305,13 @@ export function HomeClient({
       if (!code || !widgetKind(kind)) return false;
       setEditing((old) => {
         if (!old) return old;
-        const added: HomeWidgetAnswer = {
-          id: `${addedPrefix}${String(old.draft.length)}-${String(Date.now())}`,
-          kind: code,
-          size: "s",
-          from_space: null,
-          filters: spaceId ? { spaces: [spaceId] } : {},
-        };
-        return { ...old, draft: [...old.draft, added] };
+        const widget = added(
+          code,
+          "s",
+          old.draft.length,
+          spaceId && takesSpaces(kind) ? { spaces: [spaceId] } : {},
+        );
+        return { ...old, draft: [...old.draft, widget] };
       });
       return true;
     },
@@ -379,6 +402,7 @@ export function HomeClient({
       onStartEdit={(panel) => {
         setEditing({
           base: saved,
+          template: saved.template,
           draft: [...saved.widgets],
           panel,
           layoutChanged: false,
@@ -387,21 +411,23 @@ export function HomeClient({
       onTemplateChange={(id) => {
         const template = templateKeys[id];
         if (!template) return;
+        if (editing) {
+          applyTemplate(template);
+          return;
+        }
         void changeHomeTemplateAction({
           namespace: namespace.slug,
           template,
         }).then((result) => {
-          settle(result, replace);
+          if (result.ok && result.home.layout) keep(result.home.layout);
+          else router.refresh();
         });
       }}
       onLayoutChange={async (next) => {
-        const result = await save(
-          saved.revision,
-          merge(saved.widgets, next.items),
-        );
+        const result = await save(saved, merge(saved.widgets, next.items));
         const current = "home" in result ? result.home.layout : null;
-        if (!current) return false;
-        setSaved(current);
+        if (!current) throw new Error(saveFailed);
+        keep(current);
         // A thrown refusal is what tells the person to try again.
         if (!result.ok) throw new Error(saveFailed);
         return { current: viewLayout(current) };

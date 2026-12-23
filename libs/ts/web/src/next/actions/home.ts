@@ -6,7 +6,6 @@ import {
   changeHomeTemplate,
   getHomeLayout,
   hideHomeSuggestion,
-  restoreHomeLayout,
   savedWidget,
   saveHomeLayout,
   type Home,
@@ -29,6 +28,7 @@ const saveSchema = scope.extend({
   revision: z.number().int().nonnegative(),
   widgets: z.array(savedWidget),
   pins: z.array(z.uuid()),
+  template: z.string().optional(),
 });
 const templateSchema = scope.extend({ template: z.string() });
 
@@ -79,16 +79,6 @@ export async function changeHomeTemplateAction(
   if (!checked.success) return { ok: false, code: "failed" };
   return write(checked.data.namespace, () =>
     call(changeHomeTemplate, checked.data, key()),
-  );
-}
-
-export async function restoreHomeAction(
-  input: z.input<typeof scope>,
-): Promise<HomeWriteResult> {
-  const checked = scope.safeParse(input);
-  if (!checked.success) return { ok: false, code: "failed" };
-  return write(checked.data.namespace, () =>
-    call(restoreHomeLayout, checked.data, key()),
   );
 }
 

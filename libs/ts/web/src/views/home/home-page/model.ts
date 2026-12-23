@@ -69,6 +69,8 @@ export type HomeLayoutChange =
 export type HomeEdit = {
   layout: HomeLayout;
   panel: HomePanel;
+  /** Every widget the save would write, drawn or not, for the gallery's limit. */
+  itemCount?: number;
   /** Return true to accept these exact items before the controlled layout renders. */
   onItemsChange: HomeDraftChange<LayoutItem[]>;
   /** Return true to accept this exact order before the controlled layout renders. */

@@ -34,6 +34,7 @@ async function readLayout(namespace: string) {
     return {
       layout: home.layout,
       setupLine: home.setup_line,
+      templates: home.templates,
       firstVisit: false,
     };
   const made = await call(
@@ -42,12 +43,18 @@ async function readLayout(namespace: string) {
     { idempotencyKey: newIdempotencyKey() },
   );
   if (!made.layout) throw new Error("Home answered no layout.");
-  return { layout: made.layout, setupLine: made.setup_line, firstVisit: true };
+  return {
+    layout: made.layout,
+    setupLine: made.setup_line,
+    templates: made.templates,
+    firstVisit: true,
+  };
 }
 
 const noLayout = {
   layout: { revision: 0, template: "balanced", widgets: [], pins: [] },
   setupLine: false,
+  templates: [],
   firstVisit: false,
 };
 
@@ -89,7 +96,7 @@ async function readPage(address: string) {
       ? ("personal" as const)
       : ("no-space" as const);
   // A first Home takes its template from the person's spaces, so none is made without one.
-  const { layout, setupLine, firstVisit } =
+  const { layout, setupLine, templates, firstVisit } =
     mode === "ready" ? await readLayout(namespace.slug) : noLayout;
   const inboxUpdates =
     mode === "personal" &&
@@ -118,6 +125,7 @@ async function readPage(address: string) {
     firstName: frame.viewer.name.trim().split(/\s+/u)[0] ?? frame.viewer.name,
     layout,
     setupLine,
+    templates,
     firstVisit,
     mode,
     reads,
