@@ -1,4 +1,4 @@
-use lorebay_types::is_id_shaped;
+use lorebay_types::{Reference, is_id_shaped};
 use thiserror::Error;
 
 use super::key::{ItemRef, KeyKind, is_key_shaped};
@@ -77,7 +77,7 @@ pub struct KnowledgeTarget {
 
 impl KnowledgeTarget {
     pub fn from_reference(reference: String) -> Result<Self, KnowledgeInputError> {
-        if is_id_shaped(&reference) {
+        if matches!(Reference::parse(&reference), Reference::Id(_)) {
             Ok(Self {
                 path: None,
                 key: Some(reference),
@@ -136,7 +136,7 @@ impl NewKnowledgeEntry {
         summary: String,
         content: String,
     ) -> Result<Self, KnowledgeInputError> {
-        validate_knowledge_path(&path)?;
+        validate_new_knowledge_path(&path)?;
         if let Some(name) = &display_name {
             validate_display_name(name)?;
         }
@@ -177,7 +177,7 @@ impl KnowledgeChanges {
             return Err(KnowledgeInputError::NoChanges);
         }
         if let Some(path) = &path {
-            validate_knowledge_path(path)?;
+            validate_new_knowledge_path(path)?;
         }
         if let DisplayNameChange::Set(name) = &display_name {
             validate_display_name(name)?;
@@ -209,13 +209,21 @@ pub(super) fn validate_knowledge_path(path: &str) -> Result<(), KnowledgeInputEr
         return Err(KnowledgeInputError::Name);
     }
     if path.split('/').next().is_some_and(|level| {
-        is_id_shaped(level)
-            || is_key_shaped(KeyKind::Knowledge, level)
+        is_key_shaped(KeyKind::Knowledge, level)
             || matches!(
                 level.to_ascii_lowercase().as_str(),
                 "health" | "proposals" | "propose" | "rules"
             )
     }) {
+        return Err(KnowledgeInputError::KeyShapedName);
+    }
+    Ok(())
+}
+
+/// Only for a path being set: a stored one may have an ID's shape and is still read and reused.
+pub(super) fn validate_new_knowledge_path(path: &str) -> Result<(), KnowledgeInputError> {
+    validate_knowledge_path(path)?;
+    if path.split('/').next().is_some_and(is_id_shaped) {
         return Err(KnowledgeInputError::KeyShapedName);
     }
     Ok(())

@@ -15,7 +15,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::SpaceError;
-use super::knowledge_input::{derive_knowledge_display_name, validate_knowledge_path};
+use super::knowledge_input::{derive_knowledge_display_name, validate_new_knowledge_path};
 use super::personal_context_erasure::{
     PersonalContextScope, delete_proposal_row, erase_personal_context,
 };
@@ -2189,7 +2189,7 @@ fn validate_share_path(path: Option<String>) -> Result<String, PersonalContextEr
     let Some(path) = path else {
         return Err(validation_error("path", "required", msg.to_owned()));
     };
-    if validate_knowledge_path(&path).is_err() {
+    if validate_new_knowledge_path(&path).is_err() {
         return Err(validation_error("path", "invalid", msg.to_owned()));
     }
     Ok(path)

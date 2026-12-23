@@ -382,7 +382,7 @@ pub async fn move_knowledge_entry(
     target: VersionedKnowledgeTarget,
     to: String,
 ) -> Result<KnowledgeWriteOutcome<KnowledgeEntry>, KnowledgeError> {
-    super::knowledge_input::validate_knowledge_path(&to)?;
+    super::knowledge_input::validate_new_knowledge_path(&to)?;
     write
         .begin_operation(
             caller,
