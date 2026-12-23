@@ -6,6 +6,7 @@ use crate::helpers::{
     Server, add_namespace, assert_json_error, assert_success, body, create, create_entry,
     next_command, space_path, terminal_answer,
 };
+use crate::network::Proxy;
 
 #[tokio::test]
 async fn comment_write_confirms_number_and_record() {
@@ -123,6 +124,28 @@ async fn comment_remove_removes_text_when_confirmed() {
     assert!(String::from_utf8_lossy(&removed.stderr).contains("can't be brought back"));
     let listed = comment(&server, &space, &["list", "K-1"]).await;
     assert!(listed.contains(&format!("removed by {}", server.username)));
+}
+
+#[tokio::test]
+async fn comment_remove_addresses_space_by_id_when_space_named_by_slug() {
+    let proxy = Proxy::configured(json!({"release": {"comments": true}})).await;
+    proxy.login().await;
+    let space = create(&proxy.server, "Team").await;
+    create_entry(&proxy.server, &space, "page.md", "Page", "Content").await;
+    comment(&proxy.server, &space, &["add", "K-1", "--body", "First"]).await;
+    let shown = ["space", "show", &space, "--json"];
+    let id = body(&proxy.server.run(&shown).await)["id"].clone();
+    proxy.requests.lock().await.clear();
+
+    comment(&proxy.server, &space, &["remove", "K-1", "1", "--yes"]).await;
+
+    let requests = proxy.requests.lock().await;
+    let by_id = format!("/spaces/{}/", id.as_str().unwrap_or_default());
+    assert_eq!(requests.len(), 2);
+    for request in requests.iter() {
+        let path = request["path"].as_str().unwrap_or_default();
+        assert!(path.contains(&by_id), "{path}");
+    }
 }
 
 #[tokio::test]

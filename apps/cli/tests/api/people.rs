@@ -92,7 +92,9 @@ async fn person_remove_keeps_to_confirmed_person_when_name_passes_on_after_lost_
     let again = proxy.server.run(&remove).await;
 
     assert_success(&again);
-    assert!(String::from_utf8_lossy(&again.stdout).contains("Someone else is now named anna"));
+    assert!(
+        String::from_utf8_lossy(&again.stdout).contains("That finishes the removal sent before.")
+    );
     assert_eq!(person_id(&proxy.server, "bobby").await, bobby);
 }
 

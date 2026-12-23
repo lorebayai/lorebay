@@ -5,7 +5,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::addressing::{Space, is_knowledge_key};
+use crate::addressing::Space;
 use crate::agent_shell;
 use crate::args::{CommentCommand, OutputMode, Page};
 use crate::commands::unsupported;
@@ -13,29 +13,58 @@ use crate::constants::{
     CLI_CANCELLED, CLI_CONNECTION, CLI_USAGE, COMMENT_GROUP, COMMENTS_SURFACE, FILE_GROUP,
     KNOWLEDGE_GROUP, TASK_GROUP, VALIDATION_FAILED,
 };
-use crate::credentials::Store;
+use crate::credentials::{Session, Store, WriteTarget};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response, required_text};
 use crate::links::{self, Given, Link};
 use crate::output::{self, Outcome, Render};
+use crate::writes::WriteKey;
 
 use super::records::{self, RecordKind, Target};
-use super::{Listing, agent_files, knowledge_proposals, next_page, read_page, space_members};
+use super::{Listing, agent_files, next_page, read_page, space_members};
 
 const COMMENTS: &str = "comments";
 
 struct Record {
     space: Space,
-    collection: Vec<String>,
+    path: String,
     label: String,
+    kept: bool,
 }
 
 impl Record {
-    fn path(&self, tail: &[&str]) -> Result<String> {
-        let mut segments: Vec<&str> = self.collection.iter().map(String::as_str).collect();
-        segments.push(COMMENTS);
-        segments.extend(tail);
-        self.space.path(&segments)
+    // The read names the space, whose slug another space can take before the next request.
+    fn read(mut space: Space, collection: &[&str], body: &Value, label: String) -> Result<Self> {
+        let kept = space.id.is_some();
+        space.id = Some(required_text(&body["space"], "id")?.to_owned());
+        let path = space.path(collection)?;
+        Ok(Self {
+            space,
+            path,
+            label,
+            kept,
+        })
+    }
+
+    fn path(&self, tail: &str) -> String {
+        format!("{}/{COMMENTS}{tail}", self.path)
+    }
+
+    /// The record this write was first sent for, so a resend can't reach another.
+    async fn bound(self, write: &WriteKey) -> Result<Self> {
+        let space = self.space.id.as_deref().unwrap_or_default();
+        let target = WriteTarget::builder()
+            .id(Uuid::parse_str(space).map_err(|_| invalid_response())?)
+            .path(Some(self.path.clone()))
+            .label(Some(self.label.clone()))
+            .build();
+        let kept = write.bind_target(&self.space.session.store, target).await?;
+        Ok(Self {
+            path: kept.path.unwrap_or(self.path),
+            label: kept.label.unwrap_or(self.label),
+            space: self.space,
+            kept: self.kept,
+        })
     }
 }
 
@@ -64,8 +93,8 @@ pub(super) async fn run(
             if let Some(reply_to) = reply_to {
                 request["reply_to"] = json!(reply_to);
             }
-            let call = (Method::POST, record.path(&[])?);
-            write(&record, call, Some(&request), ("Added", None)).await
+            let call = (Method::POST, String::new());
+            write(record, call, Some(&request), ("Added", None)).await
         }
         CommentCommand::Edit {
             space,
@@ -74,9 +103,9 @@ pub(super) async fn run(
             body,
         } => {
             let record = resolve(store, space.as_deref(), &record).await?;
-            let call = (Method::PATCH, record.path(&[&comment.to_string()])?);
+            let call = (Method::PATCH, format!("/{comment}"));
             let request = json!({"body": body});
-            write(&record, call, Some(&request), ("Edited", Some(comment))).await
+            write(record, call, Some(&request), ("Edited", Some(comment))).await
         }
         CommentCommand::Delete {
             space,
@@ -84,8 +113,8 @@ pub(super) async fn run(
             comment,
         } => {
             let record = resolve(store, space.as_deref(), &record).await?;
-            let call = (Method::DELETE, record.path(&[&comment.to_string()])?);
-            write(&record, call, None, ("Deleted", Some(comment))).await
+            let call = (Method::DELETE, format!("/{comment}"));
+            write(record, call, None, ("Deleted", Some(comment))).await
         }
         CommentCommand::Remove {
             space,
@@ -97,19 +126,29 @@ pub(super) async fn run(
 }
 
 async fn write(
-    record: &Record,
-    (method, path): (Method, String),
+    record: Record,
+    (method, tail): (Method, String),
     request: Option<&Value>,
     (done, number): (&str, Option<i64>),
 ) -> Result<Outcome> {
-    let body = Http::new()?
-        .authorized(&record.space.session, method, &path, request)
-        .await?;
-    let number = number
-        .or_else(|| body["comment"]["number"].as_i64())
-        .ok_or_else(invalid_response)?;
-    let sentence = format!("{done} comment {number} on {}.", record.label);
-    Ok(Outcome::sentence(body, sentence))
+    let session = record.space.session.clone();
+    let key = WriteKey::begin_with_target(&session.store, &session.sign_in).await?;
+    let result = async {
+        let record = record.bound(&key).await?;
+        let call = (method, &*record.path(&tail));
+        let body = Http::new()?
+            .authorized_keyed(&session, call, request, &key)
+            .await?;
+        let number = number
+            .or_else(|| body["comment"]["number"].as_i64())
+            .ok_or_else(invalid_response)?;
+        let sentence = format!("{done} comment {number} on {}.", record.label);
+        Ok(Outcome::sentence(body, sentence))
+    }
+    .await;
+    let exit = result.as_ref().err().map_or(0, Failure::exit_code);
+    key.finish(&session.store, exit).await?;
+    result
 }
 
 async fn list(store: &Store, supplied: Option<&str>, input: &str, page: Page) -> Result<Outcome> {
@@ -117,12 +156,12 @@ async fn list(store: &Store, supplied: Option<&str>, input: &str, page: Page) ->
     let mut command = format!("comment list {}", output::shell_word(input));
     if let Some(space) = supplied {
         command.push_str(&format!(" --space {}", output::shell_word(space)));
-    } else if record.space.id.is_some() {
+    } else if record.kept {
         // The kept space can change before the next page is read.
         command.push_str(&format!(" --space {}", record.space.argument()));
     }
     let listing = Listing::builder()
-        .path(record.path(&[])?)
+        .path(record.path(""))
         .command(command)
         .columns(Vec::new())
         .fields(Vec::new())
@@ -153,12 +192,37 @@ async fn remove(
         ));
     }
     let record = resolve(store, supplied, input).await?;
-    let path = record.path(&[&comment.to_string(), "text"])?;
-    let http = Http::new()?;
-    let session = &record.space.session;
+    let session = record.space.session.clone();
+    let key = WriteKey::begin_with_target(&session.store, &session.sign_in).await?;
+    let result = async {
+        let path = record.path(&format!("/{comment}/text"));
+        if key.target(&session.store).await?.is_none() {
+            confirm_removal(&session, &path, (yes, mode)).await?;
+        }
+        let record = record.bound(&key).await?;
+        let path = record.path(&format!("/{comment}/text"));
+        let confirmed = json!({"confirm": true});
+        let call = (Method::DELETE, path.as_str());
+        let body = Http::new()?
+            .authorized_keyed(&session, call, Some(&confirmed), &key)
+            .await?;
+        let sentence = format!("Removed the text of comment {comment} on {}.", record.label);
+        Ok(Outcome::sentence(body, sentence))
+    }
+    .await;
+    let exit = result.as_ref().err().map_or(0, Failure::exit_code);
+    key.finish(&session.store, exit).await?;
+    result
+}
+
+async fn confirm_removal(
+    session: &Session,
+    path: &str,
+    (yes, mode): (bool, OutputMode),
+) -> Result<()> {
     let unconfirmed = json!({"confirm": false});
-    let preview = match http
-        .authorized_without_key(session, Method::DELETE, &path, Some(&unconfirmed))
+    let preview = match Http::new()?
+        .authorized_without_key(session, Method::DELETE, path, Some(&unconfirmed))
         .await
     {
         Err(Failure::Server { body, .. })
@@ -184,25 +248,19 @@ async fn remove(
             }
         })?;
     }
-    let confirmed = json!({"confirm": true});
-    let body = http
-        .authorized(session, Method::DELETE, &path, Some(&confirmed))
-        .await?;
-    let sentence = format!("Removed the text of comment {comment} on {}.", record.label);
-    Ok(Outcome::sentence(body, sentence))
+    Ok(())
 }
 
 async fn resolve(store: &Store, supplied: Option<&str>, input: &str) -> Result<Record> {
     // A Knowledge address also ends in `/K-n`, so the suffix counts only after a request.
     let kind = match input.rsplit_once('/') {
         Some((request, key))
-            if key.starts_with("K-")
-                && is_knowledge_key(key)
-                && matches!(kind_of(store, request), Ok(RecordKind::Request)) =>
+            if records::canonical_key(key, 'K').is_some()
+                && matches!(kind_of(store, request, false), Ok(RecordKind::Request)) =>
         {
             RecordKind::Request
         }
-        _ => kind_of(store, input)?,
+        _ => kind_of(store, input, supplied.is_some())?,
     };
     if kind == RecordKind::Request {
         return proposal(store, supplied, input).await;
@@ -225,14 +283,58 @@ fn require_comments(space: &Space) -> Result<()> {
 }
 
 async fn proposal(store: &Store, supplied: Option<&str>, input: &str) -> Result<Record> {
-    let (space, id, key) = knowledge_proposals::named(store, supplied, input).await?;
+    let (request, entry) = match input.rsplit_once('/') {
+        Some((request, key)) => match records::canonical_key(key, 'K') {
+            Some(key) => (request, Some(key)),
+            None => (input, None),
+        },
+        None => (input, None),
+    };
+    let named = records::named(store, supplied, request, RecordKind::Request).await?;
+    // A request outside every space proposes no Knowledge.
+    if named.space.is_none() && Uuid::parse_str(&named.item).is_ok() {
+        return Err(not_offered());
+    }
+    let (space, key) = Space::item(store, named.space.as_deref(), &named.item, KNOWLEDGE_GROUP)?;
     require_comments(&space)?;
-    let key = key.ok_or_else(invalid_response)?;
-    Ok(Record {
-        space,
-        collection: segments(&[KNOWLEDGE_GROUP, "proposals", &id]),
-        label: format!("the change to {}", output::safe(&key)),
-    })
+    let body = read(&space, &space.path(&["requests", &key])?).await?;
+    let proposal = one_proposal(&body, entry.as_deref())?;
+    let id = required_text(proposal, "id")?;
+    let label = format!(
+        "the change to {}",
+        output::safe(required_text(&proposal["target"], "key")?)
+    );
+    Record::read(space, &[KNOWLEDGE_GROUP, "proposals", id], &body, label)
+}
+
+fn one_proposal<'a>(request: &'a Value, entry: Option<&str>) -> Result<&'a Value> {
+    let proposals = request["proposals"]
+        .as_array()
+        .ok_or_else(invalid_response)?;
+    if proposals.is_empty() {
+        return Err(not_offered());
+    }
+    let matching: Vec<_> = proposals
+        .iter()
+        .filter(|proposal| entry.is_none_or(|key| proposal["target"]["key"] == key))
+        .collect();
+    match matching.as_slice() {
+        [] => Err(Failure::not_found()),
+        [only] => Ok(only),
+        several => {
+            let request = request["key"].as_str().unwrap_or_default();
+            let choices: Vec<_> = several
+                .iter()
+                .filter_map(|proposal| proposal["target"]["key"].as_str())
+                .map(|key| output::safe(&format!("{request}/{key}")))
+                .collect();
+            let detail = format!(
+                "The request holds several changes; name one: {}.",
+                choices.join(", ")
+            );
+            Err(Failure::local(CLI_USAGE, detail))
+        }
+    }
 }
 
 async fn read(space: &Space, path: &str) -> Result<Value> {
@@ -244,18 +346,11 @@ async fn read(space: &Space, path: &str) -> Result<Value> {
 async fn task_result(store: &Store, supplied: Option<&str>, item: &str) -> Result<Record> {
     let (space, task) = Space::item(store, supplied, item, TASK_GROUP)?;
     require_comments(&space)?;
-    let key = match records::canonical_key(&task, 'T') {
-        Some(key) => key,
-        None => {
-            let body = read(&space, &space.path(&[TASKS_PATH, &task])?).await?;
-            required_text(&body, "key")?.to_owned()
-        }
-    };
-    Ok(Record {
-        space,
-        collection: segments(&[TASKS_PATH, &key]),
-        label: format!("{}'s result", output::safe(&key)),
-    })
+    let task = records::canonical_key(&task, 'T').unwrap_or(task);
+    let body = read(&space, &space.path(&[TASKS_PATH, &task])?).await?;
+    let key = required_text(&body, "key")?;
+    let label = format!("{}'s result", output::safe(key));
+    Record::read(space, &[TASKS_PATH, key], &body, label)
 }
 
 async fn file(store: &Store, supplied: Option<&str>, item: &str) -> Result<Record> {
@@ -268,7 +363,10 @@ async fn file(store: &Store, supplied: Option<&str>, item: &str) -> Result<Recor
     };
     require_comments(&space)?;
     let file = match item.split_once('/') {
-        Some((task, name)) => agent_files::file_id_on_task(&space, task, name).await?,
+        Some((task, name)) => {
+            let task = records::canonical_key(task, 'T').ok_or_else(Failure::not_found)?;
+            agent_files::only_file_id_on_task(&space, &task, name).await?
+        }
         None => item,
     };
     let body = read(&space, &space.path(&[FILES_PATH, &file])?).await?;
@@ -277,43 +375,38 @@ async fn file(store: &Store, supplied: Option<&str>, item: &str) -> Result<Recor
         .or_else(|| body["title"].as_str())
         .or_else(|| body["link"]["address"].as_str())
         .ok_or_else(invalid_response)?;
-    Ok(Record {
-        collection: segments(&[FILES_PATH, required_text(&body, "id")?]),
-        label: output::safe(label),
-        space,
-    })
+    let id = required_text(&body, "id")?;
+    Record::read(space, &[FILES_PATH, id], &body, output::safe(label))
 }
 
 async fn entry(store: &Store, supplied: Option<&str>, item: &str) -> Result<Record> {
-    let (space, entry) = Space::item(store, supplied, item, KNOWLEDGE_GROUP)?;
+    let (space, entry) = Space::knowledge(store, supplied, item, KNOWLEDGE_GROUP)?;
     require_comments(&space)?;
     let body = read(&space, &space.knowledge_path(&entry, None)?).await?;
+    // A folder lists its entries instead of being one.
+    if body["items"].is_array() {
+        return Err(Failure::not_found());
+    }
     let key = required_text(&body, "key")?;
-    Ok(Record {
-        collection: segments(&[KNOWLEDGE_GROUP, key]),
-        label: output::safe(key),
-        space,
-    })
+    Record::read(space, &[KNOWLEDGE_GROUP, key], &body, output::safe(key))
 }
 
 const FILES_PATH: &str = "files";
 const TASKS_PATH: &str = "tasks";
 
-fn segments(parts: &[&str]) -> Vec<String> {
-    parts.iter().map(|part| (*part).to_owned()).collect()
-}
-
 /// Reads which kind of record the argument names, without calling the server.
-fn kind_of(store: &Store, input: &str) -> Result<RecordKind> {
+fn kind_of(store: &Store, input: &str, in_space: bool) -> Result<RecordKind> {
     let given = if !input.contains("://")
-        && (!input.contains('/') || input.contains('#') && records::is_qualified_reference(input))
+        && (in_space
+            || !input.contains('/')
+            || input.contains('#') && records::is_qualified_reference(input))
     {
         Given::Reference(input)
     } else {
         links::given(input)?
     };
     let Given::Link { raw, url } = given else {
-        return reference_kind(input);
+        return reference_kind(input, in_space);
     };
     match links::on_server(store, raw, &url, None)?.1 {
         Link::Short(short) => match short.kind.as_str() {
@@ -339,7 +432,7 @@ fn kind_of(store: &Store, input: &str) -> Result<RecordKind> {
     }
 }
 
-fn reference_kind(input: &str) -> Result<RecordKind> {
+fn reference_kind(input: &str, in_space: bool) -> Result<RecordKind> {
     let key = input.rsplit_once('#').map_or(input, |(_, key)| key);
     if let Some((task, _)) = key.split_once('/')
         && records::canonical_key(task, 'T').is_some()
@@ -347,7 +440,7 @@ fn reference_kind(input: &str) -> Result<RecordKind> {
         return Ok(RecordKind::File);
     }
     let is = |letter| records::canonical_key(key, letter).is_some();
-    if is('T') {
+    if is('T') || records::is_task_id(key) {
         Ok(RecordKind::Task)
     } else if is('F') {
         Ok(RecordKind::File)
@@ -357,6 +450,9 @@ fn reference_kind(input: &str) -> Result<RecordKind> {
         Ok(RecordKind::Request)
     } else if is('G') || is('C') {
         Err(not_offered())
+    } else if in_space && Uuid::parse_str(key).is_err() {
+        // With a space named, anything else is an entry's path.
+        Ok(RecordKind::Entry)
     } else {
         let hint = if Uuid::parse_str(key).is_ok() {
             "An ID alone doesn't say what it names."

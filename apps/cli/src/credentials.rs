@@ -169,6 +169,13 @@ pub(crate) struct WriteTarget {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[builder(default = None)]
     pub hash: Option<String>,
+    /// The record's API path, by its space's ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub label: Option<String>,
     #[serde(default, skip_serializing_if = "is_default_target_kind")]
     #[builder(default = WriteTargetKind::Default)]
     pub kind: WriteTargetKind,
