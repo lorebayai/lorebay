@@ -91,7 +91,7 @@ function ExportDialog({
       targetId={me.personal}
       trigger={trigger}
       title="Export my spaces"
-      description="One ZIP file of your Personal namespace's spaces, with their Knowledge, goals, tasks and files."
+      description="One ZIP file of your own org's spaces, with their Knowledge, goals, tasks and files."
       confirmLabel="Start the export"
       cancelLabel="Cancel"
       pendingLabel="Starting"
@@ -117,7 +117,7 @@ const accountConsequences: DangerZoneConsequence[] = [
     label: "Goes",
     content: (
       <>
-        <p>Your Personal namespace, {me.personal}</p>
+        <p>{me.name}'s org</p>
         <DangerZoneCounts items={personalInventory} />
         <p>Your Inbox and account settings also go.</p>
       </>

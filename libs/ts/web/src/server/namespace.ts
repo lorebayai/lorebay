@@ -3,6 +3,7 @@ import "server-only";
 import { host } from "@host";
 import { cookies, headers } from "next/headers";
 import { notFound } from "next/navigation";
+import { getTranslations } from "next-intl/server";
 import { cache } from "react";
 import type { z } from "zod";
 
@@ -11,6 +12,7 @@ import { isReleased, releasedSurfaces } from "../capabilities";
 import type { Bases } from "../host";
 import { liveSlug } from "../live/scope";
 import { isReserved, routePath } from "../routes";
+import { namespaceName } from "../shell/namespace-name";
 import { namespaceHeader, requestAddress, webAddress } from "./address";
 import { redirectWithPageQuery } from "./page-routes";
 import { call, WebApiError } from "./caller";
@@ -23,8 +25,11 @@ type Namespace = z.output<typeof listNamespaces.answer>["items"][number];
 export interface PageNamespace {
   id: string;
   slug: string;
+  /** As the reader's language names it. */
   name: string;
   kind: "org" | "personal";
+  /** Whose own org a Personal namespace is. */
+  person_name?: string;
   permissions: ReadonlySet<string>;
   /** The viewer's person in this namespace, when the server answers it. */
   person_id?: string;
@@ -196,7 +201,13 @@ export const readNamespaceResolution = cache(async () => {
     },
     {
       list: readNamespaces,
-      read: (namespace) => call(getNamespace, { namespace }),
+      read: async (namespace) => {
+        const [t, record] = await Promise.all([
+          getTranslations(),
+          call(getNamespace, { namespace }),
+        ]);
+        return { ...record, name: namespaceName(t, record) };
+      },
       surfaces: namespaceSurfaces,
     },
   );

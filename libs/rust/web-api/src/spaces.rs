@@ -48,7 +48,7 @@ pub(crate) struct CreateSpaceRequest {
     #[serde(default, deserialize_with = "present_nullable_string")]
     #[schema(value_type = Option<String>)]
     agent_role: Option<Option<String>>,
-    /// Open or private. Omit in a Personal namespace.
+    /// Open or private. Omit in a person's own org.
     #[serde(
         default,
         deserialize_with = "present_string",
@@ -76,7 +76,7 @@ pub(crate) struct ChangeSpaceRequest {
     agent_ok: Option<bool>,
     #[serde(default)]
     agent_role: Option<String>,
-    /// Open or private. Omit in a Personal namespace.
+    /// Open or private. Omit in a person's own org.
     #[serde(
         default,
         deserialize_with = "present_string",
@@ -92,7 +92,7 @@ pub(crate) struct ChangeSpaceRequest {
     )]
     #[schema(nullable = false)]
     joining_role: Option<String>,
-    /// Leads or contributors. Omit in a Personal namespace.
+    /// Leads or contributors. Omit in a person's own org.
     #[serde(
         default,
         deserialize_with = "present_string",

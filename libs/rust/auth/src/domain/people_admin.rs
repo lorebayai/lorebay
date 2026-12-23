@@ -142,7 +142,7 @@ pub(crate) enum PeopleError {
     NotFound,
     #[error(transparent)]
     Person(#[from] PersonError),
-    #[error("No one can be removed from {name}'s personal namespace.")]
+    #[error("{name}'s org is only for {name}, so no one can be removed from it.")]
     PersonalNamespace { name: String },
     #[error("{name}'s people come from its Users file, so remove them there.")]
     UsersFile { name: String },
@@ -292,7 +292,7 @@ async fn preview_removal(
     let person = person_by_id(&tx, &caller.tenant_id, &context.target_id_str)
         .await?
         .ok_or(PeopleError::NotFound)?;
-    check_removal_source(state, context.namespace.kind, &namespace.name)?;
+    check_removal_source(state, &context.namespace)?;
     let (departure, cli_sign_ins) =
         removal_effects(state, &tx, context, &person, target_link.account_id).await?;
     let server = state
@@ -627,7 +627,7 @@ async fn run_person_removal(
 ) -> Result<(), PeopleError> {
     let (target_link, target_person) =
         lock_and_authorize(write, context, WriteMode::Remove).await?;
-    check_removal_source(state, context.namespace.kind, &context.namespace.name)?;
+    check_removal_source(state, &context.namespace)?;
     write
         .allow_person_removal(&context.library_caller, &context.target_id_str)
         .await??;
@@ -660,19 +660,13 @@ async fn run_person_removal(
     Ok(())
 }
 
-fn check_removal_source(
-    state: &AuthState,
-    kind: TenantKind,
-    name: &str,
-) -> Result<(), PeopleError> {
-    if kind == TenantKind::Personal {
-        return Err(PeopleError::PersonalNamespace {
-            name: name.to_owned(),
-        });
+fn check_removal_source(state: &AuthState, namespace: &Namespace) -> Result<(), PeopleError> {
+    if let Some(name) = namespace.person_name.clone() {
+        return Err(PeopleError::PersonalNamespace { name });
     }
-    if kind == TenantKind::Org && state.people_source == PeopleSource::UsersFile {
+    if state.people_source == PeopleSource::UsersFile {
         return Err(PeopleError::UsersFile {
-            name: name.to_owned(),
+            name: namespace.name.clone(),
         });
     }
     Ok(())

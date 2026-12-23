@@ -3,8 +3,8 @@ use std::cmp::Ordering;
 use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_core::{
     AgentIdentity, Caller, CallerError, OrgRole, Person, RequestAudience, ServerWords, Tenant,
-    TenantError, TenantKind, lock_tenant_for_write, person_by_id, person_matches_identity,
-    require_live_tenant, tenants_by_id,
+    TenantError, TenantKind, lock_tenant_for_write, namespace_name, person_by_id,
+    person_matches_identity, require_live_tenant, tenants_by_id,
 };
 use lorebay_types::{Clock, unix_millis};
 use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr};
@@ -756,6 +756,8 @@ pub(super) async fn departed_sponsor(
     .await?
     .ok_or(AccessError::Unauthorized)?;
     let subject = carried_agent_subject(transaction, sign_in).await?;
+    let kind = tenant_kind(transaction, &sign_in.tenant_id.to_string()).await?;
+    let namespace = namespace_name(kind, tenant.name).name;
     let action = if reason == "left" || sponsor.left {
         "left"
     } else {
@@ -765,7 +767,7 @@ pub(super) async fn departed_sponsor(
         lorebay_core::ServerWordPlace::DepartedSponsorBringBack,
         &lorebay_core::ServerWordsInput::builder()
             .sponsor(&sponsor.name)
-            .tenant(&tenant.name)
+            .tenant(&namespace)
             .build(),
     );
     let tail = if bring_back.is_empty() {
@@ -775,7 +777,7 @@ pub(super) async fn departed_sponsor(
     };
     Ok(AccessError::AgentSponsorDeparted(format!(
         "{} {action} {}. {subject} can't work there now{tail}",
-        sponsor.name, tenant.name
+        sponsor.name, namespace
     )))
 }
 
