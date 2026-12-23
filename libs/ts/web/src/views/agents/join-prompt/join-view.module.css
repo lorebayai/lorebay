@@ -110,19 +110,11 @@
 .toolOptions {
   display: grid;
   gap: var(--space-xs);
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
 }
 
 .illustration {
   --setup-picture-window-width: 100%;
-}
-
-.steps {
-  --setup-picture-window-width: 100%;
-
-  display: grid;
-  gap: var(--space-xs);
-  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .toolChoice {
@@ -149,15 +141,6 @@
   font: var(--type-label-md);
 }
 
-.copyField {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--space-xs);
-  min-inline-size: 0;
-}
-
 .manual {
   display: grid;
   gap: var(--space-xs);
@@ -175,20 +158,6 @@
   font: var(--type-body-md);
 }
 
-.command {
-  display: grid;
-  gap: var(--space-xs);
-  inline-size: 100%;
-  min-inline-size: 0;
-  overflow-wrap: anywhere;
-}
-
-.command code {
-  border-radius: var(--radius-md);
-  background: var(--color-surface-sunken);
-  padding: var(--space-sm);
-}
-
 .advanced summary {
   min-block-size: var(--space-control-lg);
   align-content: center;
@@ -198,42 +167,8 @@
   font: var(--type-body-sm);
 }
 
-.stack[data-phone] {
-  container: join-tools / inline-size;
-}
-
 .stack[data-phone] .toolOptions {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-@container join-tools (width < 11rem) {
-  .stack[data-phone] .toolOptions {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.stack[data-phone] .steps {
   grid-template-columns: minmax(0, 1fr);
-}
-
-.stack[data-phone] .toolChoice {
-  justify-items: center;
-  min-block-size: 72px;
-}
-
-.stack[data-phone] .toolIdentity {
-  display: grid;
-  justify-items: center;
-  gap: var(--space-2xs);
-  text-align: center;
-}
-
-.toolChoice[data-other] {
-  grid-column: 1 / -1;
-}
-
-.stack[data-phone] .toolOptions > :only-child {
-  grid-column: 1 / -1;
 }
 
 .prompt[data-variant="body"] {
@@ -249,4 +184,56 @@
 .prompt[data-variant="body"] summary {
   cursor: pointer;
   font: var(--type-label-md);
+}
+
+.message {
+  margin: 0;
+  max-block-size: 12rem;
+  overflow-y: auto;
+  padding: var(--space-sm);
+  border: var(--space-border) solid var(--color-outline);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
+  font: var(--type-body-sm);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.wide.wide {
+  inline-size: 100%;
+}
+
+.instructions {
+  display: grid;
+  gap: var(--space-sm);
+  margin: 0;
+  padding-inline-start: var(--space-lg);
+  min-inline-size: 0;
+}
+
+.instructions > li > * {
+  margin-block-start: var(--space-xs);
+}
+
+.value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-2xs);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+p > .value {
+  display: inline;
+}
+
+p > .value > :last-child {
+  vertical-align: middle;
+}
+
+.waiting {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
 }

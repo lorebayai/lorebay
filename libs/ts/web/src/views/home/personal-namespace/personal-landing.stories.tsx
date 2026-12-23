@@ -600,20 +600,20 @@ function toolCopy(
 
 export const ConnectorNameCopyRefused = toolCopy(
   "Connector name copy refused",
-  /Claude app/i,
+  /Claude/i,
   "Copy name",
   /Lorebay/,
 );
 export const ConnectorAddressCopyRefused = toolCopy(
   "Connector address copy refused",
-  /Claude app/i,
+  /Claude/i,
   "Copy address",
   /lorebay\.example\.com/,
   { counted: true },
 );
 export const AdminLinkCopyRefused = toolCopy(
   "Connector admin link copy refused",
-  /Claude app/i,
+  /Claude/i,
   "Copy admin link",
   /namespace=/,
   { admin: true },

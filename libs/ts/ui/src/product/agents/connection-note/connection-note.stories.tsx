@@ -44,7 +44,7 @@ const code = {
   lastUsed: "last used Nov 19",
 } as const;
 const app = {
-  name: "Claude app",
+  name: "Claude",
   since: "Sep 12",
   lastUsed: "last used Nov 20",
 } as const;

@@ -154,7 +154,8 @@ export type SpaceSettingsConfirmation =
       description: ReactNode;
       children?: ReactNode;
       label: string;
-      cancelLabel?: string;
+      /** `null` leaves the confirming button alone. */
+      cancelLabel?: string | null;
       onConfirm: () => void;
       pending?: boolean;
       error?: string;
@@ -1191,13 +1192,15 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
             }}
             actions={
               <>
-                <Button
-                  size="page-action"
-                  disabled={actionConfirmation.pending}
-                  onClick={props.onCloseConfirmation}
-                >
-                  {actionConfirmation.cancelLabel ?? "Keep it as it is"}
-                </Button>
+                {actionConfirmation.cancelLabel !== null && (
+                  <Button
+                    size="page-action"
+                    disabled={actionConfirmation.pending}
+                    onClick={props.onCloseConfirmation}
+                  >
+                    {actionConfirmation.cancelLabel ?? "Keep it as it is"}
+                  </Button>
+                )}
                 <Button
                   variant="primary"
                   size="page-action"

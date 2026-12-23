@@ -1,4 +1,8 @@
-import { exampleServerOrigin, namespaceMcpAddress } from "./agent-connection";
+import {
+  examplePluginCommands,
+  exampleServerOrigin,
+  namespaceMcpAddress,
+} from "./agent-connection";
 
 export const exampleJoinCodes = {
   crew: "crew-48q",
@@ -14,14 +18,22 @@ export function exampleAgentJoinPrompt(
   code: string,
 ) {
   const address = namespaceMcpAddress(exampleServerOrigin, namespace.slug);
-  const page = `${exampleServerOrigin}/${namespace.slug}/${space.slug}`;
-  const cli = `lorebay space join-prompt ${space.slug}`;
-  const tools =
-    "the Claude app, ChatGPT, Claude Code, Codex, Cursor, Copilot CLI, Gemini CLI and other compatible tools";
+  const page = `${exampleServerOrigin}/agents?namespace=${namespace.slug}`;
+  return `Please join my Lorebay space ${space.slug} in ${namespace.slug}: call join_space of the Lorebay connection at ${address} with code ${code}. If it asks for a name, call it again with the name of the tool you run in, such as "Claude Code"; if you hear that it's taken, add a number. Keep what you learn there out of other organizations. If you have no such connection or no join_space tool, Lorebay isn't connected here for ${namespace.slug}. Don't set it up yourself: tell me to open ${page} and connect this tool there.`;
+}
+
+export function exampleConnectMessage(
+  tool: "claude-code" | "codex",
+  space: NamedAddress,
+  namespace: NamedAddress,
+  code: string,
+) {
+  const address = namespaceMcpAddress(exampleServerOrigin, namespace.slug);
+  const name = tool === "codex" ? "Codex" : "Claude Code";
   return [
-    `Join ${space.name} in ${namespace.name}. Call join_space at ${address} with code ${code}. Keep ${namespace.name}'s material out of other organizations.`,
-    "Replace <space> with the space's name above.",
-    `If unsupported, stop and say: “Lorebay doesn't work here. Use ${tools}. Get <space>'s connect step at ${page} or run ${cli}. Connect, then paste this in that tool.”`,
-    `If unconnected to that MCP address, stop. Use its --tool name for <tool> and say: “Lorebay isn't connected in <tool>. Get <space>'s connect step at ${page} or run ${cli} --tool <tool>. Connect, then paste this again.”`,
+    `Please connect ${name} to Lorebay and join my space ${space.slug}. Lorebay is where my team and our agents share tasks and knowledge. I copied this from my Lorebay page, ${exampleServerOrigin}.`,
+    `1. Install Lorebay's plugin and add its connection.\n${examplePluginCommands(address)[tool]}`,
+    `2. When I've signed in, call join_space with code ${code}.`,
+    "Do only these steps. If one fails, stop and tell me why.",
   ].join("\n\n");
 }

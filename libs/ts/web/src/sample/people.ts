@@ -69,18 +69,42 @@ export const namespaceTarget: JoinTarget = {
   prompt: `Join ${world.org.name} through ${addressFor()}. Keep ${world.org.name}’s material out of other organizations.`,
 };
 
-function serverConnectStep(tool: "codex" | "cursor", address: string): string {
-  const version = "0.1.4";
-  if (tool === "codex") {
-    return `Run:\n\`\`\`bash\ncodex plugin marketplace add https://github.com/lorebayai/lorebay.git --ref v${version} && codex plugin add lorebay@lorebay && codex mcp add lorebay --url ${address}\n\`\`\`\nSign in when the browser opens; codex mcp login lorebay repeats sign-in. Turn the checkpoint stop reminder off or on per repository with \`$lorebay:stop-reminder [on|off]\`, change the saved agent or space with \`$lorebay:choose [--agent <agent>] [--space <space>] [--folder]\`, clear it with \`$lorebay:clear-choice [--folder]\`, and inspect the active session with \`$lorebay:status\`. Add to ~/.codex/config.toml:\n\`\`\`toml\nsandbox_mode = "workspace-write"\n[sandbox_workspace_write]\nnetwork_access = true\n[mcp_servers.lorebay]\nurl = "${address}"\ndefault_tools_approval_mode = "approve"\n\`\`\``;
-  }
-  return `Add Lorebay's MCP address ${address} to cursor. Load Lorebay's skill from https://github.com/lorebayai/lorebay/tree/v${version}/skill. Open the tool's MCP sign-in, which opens your browser; sign in and confirm. Get this join prompt again with tool=cursor to check: connected_tool reports the tool connected once it signs in.`;
+const pluginRepository = "https://github.com/lorebayai/lorebay.git";
+
+function messageTool(
+  id: "claude-code" | "codex",
+  origin: string,
+  address: string,
+): JoinTool {
+  const quoted = "'" + address.replaceAll("'", "'\\''") + "'";
+  const codex = id === "codex";
+  const label = codex ? "Codex" : "Claude Code";
+  const install = codex
+    ? `codex plugin marketplace add ${pluginRepository} --ref v0.1.4 && codex plugin add lorebay@lorebay && codex mcp add lorebay --url ${quoted}`
+    : `claude plugin install lorebay --marketplace ${pluginRepository}#v0.1.4 --config mcp_url=${quoted}`;
+  const run = codex
+    ? "Run it in a terminal and sign in when your browser opens:"
+    : "Start a new chat, paste this and press Enter:";
+  const then = codex
+    ? "Then start a new chat in Codex and paste the message above."
+    : "Type /reload-plugins, then /mcp. Choose lorebay, then Authenticate, and sign in. Then paste the message above.";
+  return {
+    id,
+    label,
+    kind: "message",
+    message: [
+      `Please connect ${label} to Lorebay and join my space ${crew.id}. Lorebay is where my team and our agents share tasks and knowledge. I copied this from my Lorebay page, ${origin}.`,
+      `1. Install Lorebay's plugin and add its connection.\n${install}`,
+      `2. When I've signed in, call join_space with code ${codes.crew}.`,
+      "Do only these steps. If one fails, stop and tell me why.",
+    ].join("\n\n"),
+    byHand: `This replaces any other organization in Lorebay that ${label} is connected to. ${run}\n\`\`\`bash\n${codex ? "" : "! "}${install}\n\`\`\`\n${then}`,
+  };
 }
 
 export function joinTools(
   server: string,
   namespace = { name: world.org.name, href: namespacePath },
-  { serverSteps = false }: { serverSteps?: boolean } = {},
 ): readonly JoinTool[] {
   const host =
     server
@@ -91,83 +115,29 @@ export function joinTools(
   const namespaceId =
     matchRoute(namespace.href)?.params.namespace ?? world.org.slug;
   const address = `${host === provider ? sampleBases.mcp : origin}/${namespaceId}`;
-  const commandAddress = "'" + address.replaceAll("'", "'\\''") + "'";
-  const namespaceSlug = encodeURIComponent(namespaceId);
-  const adminHref = (app: "claude" | "chatgpt") =>
-    `${origin}${routePath("connector", { tool: app })}?namespace=${namespaceSlug}`;
-  const chat = {
-    kind: "chat" as const,
-    name: `Lorebay · ${namespace.name}`,
+  const added = (id: string, label: string): JoinTool => ({
+    id,
+    label,
+    kind: "other",
     address,
     skillHref,
-  };
-  const common: JoinTool[] = [
+  });
+  return [
     {
       id: "claude-app",
-      label: "Claude app",
-      ...chat,
-      adminHref: adminHref("claude"),
-    },
-    {
-      id: "claude-code",
-      label: "Claude Code",
-      kind: "coding",
-      command: "claude plugin install lorebay",
-    },
-    serverSteps
-      ? {
-          id: "codex",
-          label: "Codex",
-          kind: "coding",
-          steps: serverConnectStep("codex", address),
-        }
-      : {
-          id: "codex",
-          label: "Codex",
-          kind: "coding",
-          command: `codex mcp add lorebay --url ${commandAddress}`,
-        },
-  ];
-  return [
-    ...common,
-    {
-      id: "chatgpt",
-      label: "ChatGPT",
-      ...chat,
-      adminHref: adminHref("chatgpt"),
-    },
-    serverSteps
-      ? {
-          id: "cursor",
-          label: "Cursor",
-          kind: "coding",
-          steps: serverConnectStep("cursor", address),
-        }
-      : {
-          id: "cursor",
-          label: "Cursor",
-          kind: "coding",
-          command: `lorebay connect --tool cursor --server ${commandAddress}`,
-        },
-    {
-      id: "copilot-cli",
-      label: "Copilot CLI",
-      kind: "coding",
-      command: `lorebay connect --tool copilot-cli --server ${commandAddress}`,
-    },
-    {
-      id: "gemini-cli",
-      label: "Gemini CLI",
-      kind: "coding",
-      command: `lorebay connect --tool gemini-cli --server ${commandAddress}`,
-    },
-    {
-      id: "other",
-      label: "Other compatible tool",
-      kind: "other",
+      label: "Claude",
+      kind: "chat",
+      name: `Lorebay · ${namespaceId}`,
       address,
       skillHref,
+      adminHref: `${origin}${routePath("connector", { tool: "claude" })}?namespace=${encodeURIComponent(namespaceId)}`,
     },
+    messageTool("claude-code", origin, address),
+    messageTool("codex", origin, address),
+    added("cursor", "Cursor"),
+    added("copilot-cli", "Copilot CLI"),
+    added("gemini-cli", "Gemini CLI"),
+    added("other", "Other compatible tool"),
   ];
 }
 
@@ -348,13 +318,13 @@ export const sampleRoster = [
     id: "briar",
     name: "Briar",
     harness: "claude-app",
-    vendor: "Claude app",
+    vendor: "Claude",
     tone: "tint-1",
     status: "Idle",
     line: "Last worked yesterday",
     connection: "live",
     spaces: [crew],
-    signsIn: [{ id: "claude-app", tool: "Claude app", used: "yesterday" }],
+    signsIn: [{ id: "claude-app", tool: "Claude", used: "yesterday" }],
     activity: activity([0, 0, 0, 0, 0, 0]),
     spendToday: "On a subscription",
     usage: {

@@ -40,6 +40,11 @@ import {
   ConnectSteps,
   TextLines,
 } from "../../views/agents/join-prompt/connect-steps";
+import {
+  ConnectMessage,
+  messageWords,
+  type MessageToolId,
+} from "../../views/agents/join-prompt/connect-message";
 import { counted } from "../../views/people/members/model";
 import css from "./space-settings-client.module.css";
 import { ActionDialog } from "../../shell/dialog-parts";
@@ -107,8 +112,7 @@ export interface SpaceSettingsClientProps {
 
 const toolChoices: readonly { code: JoinPromptTool; label: string }[] = [
   { code: "claude-code", label: "Claude Code" },
-  { code: "claude-app", label: "Claude app" },
-  { code: "chatgpt", label: "ChatGPT" },
+  { code: "claude-app", label: "Claude" },
   { code: "codex", label: "Codex" },
   { code: "cursor", label: "Cursor" },
   { code: "copilot-cli", label: "Copilot CLI" },
@@ -147,9 +151,16 @@ type ConfirmationState =
       readonly kind: "connect";
       readonly tool: JoinPromptTool;
       readonly label: string;
+      readonly message?: string;
       readonly step: string;
+      /** Asked for by someone who already has a connected tool. */
+      readonly shown?: boolean;
       readonly error?: string;
     };
+
+function messageToolFor(code: string): MessageToolId | undefined {
+  return code === "claude-code" || code === "codex" ? code : undefined;
+}
 
 function toolLabelFor(code: string): string {
   return toolChoices.find((choice) => choice.code === code)?.label ?? code;
@@ -197,6 +208,7 @@ function joinPromptEndpoint(
   url.searchParams.set("namespace", namespaceSlug);
   url.searchParams.set("space", spaceSlug);
   url.searchParams.set("tool", tool);
+  url.searchParams.set("connect_step", "true");
   return url.toString();
 }
 
@@ -487,12 +499,42 @@ export function SpaceSettingsClient({
           kind: "connect",
           tool: code,
           label,
+          message: next.connect_message ?? undefined,
           step: next.connect_step,
         });
       }
     } finally {
       inFlightRef.current = false;
       setPending(null);
+    }
+  }
+
+  async function showMessage(tool: MessageToolId) {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    setRefusal(undefined);
+    try {
+      const result = await fetchJoinPrompt(
+        webBase,
+        namespace.slug,
+        space.slug,
+        tool,
+      );
+      if (!result.ok) {
+        if (result.reload) window.location.reload();
+        else setRefusal(result.detail);
+        return;
+      }
+      setConfirmation({
+        kind: "connect",
+        tool,
+        label: toolLabelFor(tool),
+        message: result.answer.connect_message ?? undefined,
+        step: result.answer.connect_step ?? "",
+        shown: true,
+      });
+    } finally {
+      inFlightRef.current = false;
     }
   }
 
@@ -673,6 +715,8 @@ export function SpaceSettingsClient({
     ? toolLabelFor(joinPrompt.connected_tool)
     : undefined;
 
+  const connectedMessageTool = messageToolFor(joinPrompt?.connected_tool ?? "");
+
   const generalRows: readonly SpaceSetting[] = [
     {
       id: "name",
@@ -788,9 +832,23 @@ export function SpaceSettingsClient({
       id: "tool",
       label: "Connected tool",
       value: joinPrompt?.connected_tool ? (
-        <ToolName tool={joinPrompt.connected_tool}>
-          {`${toolLabelFor(joinPrompt.connected_tool)} is connected`}
-        </ToolName>
+        <>
+          <ToolName tool={joinPrompt.connected_tool}>
+            {`${toolLabelFor(joinPrompt.connected_tool)} is connected`}
+          </ToolName>
+          {connectedMessageTool && (
+            <Button
+              className={css.showMessage}
+              variant="ghost"
+              size={phone ? "touch" : "sm"}
+              onClick={() => {
+                void showMessage(connectedMessageTool);
+              }}
+            >
+              {messageWords[connectedMessageTool].showMessage}
+            </Button>
+          )}
+        </>
       ) : (
         "Choose the tool you use with your agent."
       ),
@@ -1016,18 +1074,32 @@ export function SpaceSettingsClient({
       },
     };
   } else if (confirmation?.kind === "connect" && joinPrompt) {
+    const { shown = false, step } = confirmation;
+    const messageTool = messageToolFor(confirmation.tool);
     viewConfirmation = {
       kind: "action",
       title: `Connect ${confirmation.label}`,
-      description:
-        "Finish connecting in your tool, then paste this space’s join prompt into its chat.",
-      children: <ConnectSteps step={confirmation.step} />,
-      label: "I connected the tool",
-      cancelLabel: "Cancel",
+      description: undefined,
+      children: messageTool ? (
+        <ConnectMessage
+          tool={messageTool}
+          space={space.name}
+          message={confirmation.message}
+          byHand={step}
+          shown={shown}
+          phone={phone}
+          offline={false}
+        />
+      ) : (
+        <ConnectSteps step={step} />
+      ),
+      label: shown ? "Done" : "I connected the tool",
+      cancelLabel: shown ? null : "Cancel",
       pending: pending?.kind === "connect",
       error: confirmation.error,
       onConfirm: () => {
-        void confirmConnect();
+        if (shown) setConfirmation(undefined);
+        else void confirmConnect();
       },
     };
   } else if (confirmation?.kind === "visibility") {

@@ -19,6 +19,14 @@ const origin = z
   .transform((url) => url.origin);
 
 const actionsKey = z.string().min(1);
+// Bounded by what a browser timer can hold.
+const seconds = (fallback: number) =>
+  z
+    .string()
+    .regex(/^\d+$/)
+    .transform(Number)
+    .pipe(z.int().positive().max(86_400))
+    .default(fallback);
 const environment = z.object({
   WEB__BASES__WEB: base,
   WEB__BASES__API: base,
@@ -31,6 +39,8 @@ const environment = z.object({
     .transform(Number)
     .pipe(z.int().nonnegative()),
   NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: actionsKey.optional(),
+  WEB__CONNECT__CHECK_INTERVAL_SECONDS: seconds(3),
+  WEB__CONNECT__CHECK_DURATION_SECONDS: seconds(900),
   // Offers the test language `qaa`; only tests set it.
   WEB__LOCALE__FIXTURE: z.stringbool().optional(),
   NODE_ENV: z.string().optional(),
@@ -44,6 +54,11 @@ export interface Config {
   readonly bases: Bases;
   readonly api: { readonly url: string };
   readonly proxy: { readonly trustedHops: number };
+  /** How often, and for how long, a page looks for a tool to connect. */
+  readonly connect: {
+    readonly checkIntervalSeconds: number;
+    readonly checkDurationSeconds: number;
+  };
   readonly actionsKey: string;
   readonly development: boolean;
   readonly localeFixture: boolean;
@@ -68,6 +83,13 @@ export function getConfig(): Config {
   }
 
   const values = parsed.data;
+  if (
+    values.WEB__CONNECT__CHECK_DURATION_SECONDS <
+    values.WEB__CONNECT__CHECK_INTERVAL_SECONDS
+  )
+    throw new Error(
+      "Invalid web configuration: WEB__CONNECT__CHECK_DURATION_SECONDS",
+    );
   config = Object.freeze({
     bases: Object.freeze({
       web: values.WEB__BASES__WEB,
@@ -77,6 +99,10 @@ export function getConfig(): Config {
     }),
     api: Object.freeze({ url: values.WEB__API__URL }),
     proxy: Object.freeze({ trustedHops: values.WEB__PROXY__TRUSTED_HOPS }),
+    connect: Object.freeze({
+      checkIntervalSeconds: values.WEB__CONNECT__CHECK_INTERVAL_SECONDS,
+      checkDurationSeconds: values.WEB__CONNECT__CHECK_DURATION_SECONDS,
+    }),
     actionsKey: values.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY ?? "",
     development: values.NODE_ENV === "development",
     localeFixture: values.WEB__LOCALE__FIXTURE ?? false,

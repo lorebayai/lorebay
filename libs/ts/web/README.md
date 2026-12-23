@@ -70,6 +70,8 @@ Hosts alias `next-intl/config` to `@lorebay/web/next/request-config` under `turb
 | `WEB__API__URL` | Origin of the Internal listener, with no path, query or credentials. |
 | `WEB__PROXY__TRUSTED_HOPS` | Number of entries trusted proxies append to `X-Forwarded-For`. Set `1` behind the Public listener's web proxy, which supplies one client address, or for direct local development. Set `0` to skip address forwarding. |
 | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Key for Next.js Server Action IDs and closures, shared by every instance. |
+| `WEB__CONNECT__CHECK_INTERVAL_SECONDS` | How often a page looks for the tool it's connecting. Default `3`. |
+| `WEB__CONNECT__CHECK_DURATION_SECONDS` | How long it keeps looking, at least the interval. Default `900`. |
 
 ## Invariants
 

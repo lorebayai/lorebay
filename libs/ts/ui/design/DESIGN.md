@@ -2448,7 +2448,6 @@ components:
   setup-picture-marker: {typography: "600 0.625rem/1 var(--font-ibm-plex-mono)"}
   setup-picture-step: {size: 22px}
   setup-picture-target: {size: 1.5px}
-  setup-picture-copy: {width: 180px}
   setup-picture-small-icon: {size: 14px}
   setup-picture-joined-delay: {size: 80ms}
   setup-picture-roster-fade: {size: 240ms}

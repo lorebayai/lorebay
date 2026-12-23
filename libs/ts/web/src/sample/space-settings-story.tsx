@@ -86,7 +86,7 @@ import { restoredSpace } from "./story-session";
 
 const tools = [
   "Claude Code",
-  "Claude app",
+  "Claude",
   "ChatGPT",
   "Codex",
   "Cursor",

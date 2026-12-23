@@ -71,6 +71,10 @@ function FirstSpaceContent({
             setView("connect");
           }}
           onToolChange={setToolId}
+          onShowMessage={(id) => {
+            setToolId(id);
+            setConnections((prior) => ({ ...prior, [id]: "shown" }));
+          }}
           onConnectStart={() => {
             connect("waiting");
           }}

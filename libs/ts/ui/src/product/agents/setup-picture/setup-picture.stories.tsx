@@ -7,12 +7,12 @@ import { useEffect, useRef, useState } from "react";
 import { Card } from "../../../primitives/card";
 import { Tray, TrayHeader } from "../../../primitives/tray";
 import {
-  examplePluginCommands,
   exampleServerOrigin,
   namespaceMcpAddress,
 } from "../../story-data/agent-connection";
 import {
   exampleAgentJoinPrompt,
+  exampleConnectMessage,
   exampleJoinCodes,
 } from "../../story-data/agent-join-prompt";
 import { agent, space, world } from "../../story-data/world";
@@ -34,13 +34,18 @@ const { name: harborName, harness: harborHarness } = harbor;
 const org = world.org.name;
 const crewAddress = { name: crew.name, slug: crew.id };
 
-function connectionExample({ name, slug }: { name: string; slug: string }) {
-  const connectorAddress = namespaceMcpAddress(exampleServerOrigin, slug);
+function connectionExample(namespace: { name: string; slug: string }) {
+  const { slug } = namespace;
+  const message = (tool: "claude-code" | "codex") =>
+    exampleConnectMessage(tool, crewAddress, namespace, exampleJoinCodes.crew);
   return {
-    connectorName: `Lorebay · ${name}`,
-    connectorAddress,
+    connectorName: `Lorebay · ${slug}`,
+    connectorAddress: namespaceMcpAddress(exampleServerOrigin, slug),
     adminLink: `${exampleServerOrigin}/auth/connector/claude-app?namespace=${slug}`,
-    commands: examplePluginCommands(connectorAddress),
+    messages: {
+      "claude-code": message("claude-code"),
+      codex: message("codex"),
+    },
   };
 }
 
@@ -54,7 +59,6 @@ const defaults = {
     exampleJoinCodes.crew,
   ),
   connectHref: "#connect-a-tool",
-  commandsHref: "#plugin-commands",
   skillHref: "#lorebay-skill",
   agentsHref: "#my-agents",
   defaultOpen: true,

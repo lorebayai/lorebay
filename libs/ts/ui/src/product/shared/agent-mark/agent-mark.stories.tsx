@@ -274,7 +274,7 @@ export const PlainOnPhone: Story = {
             ...harbor,
             name: `${harbor.name} · ${world.worstCase.longNonLatinName}`,
             variant: "plain",
-            description: "Claude app",
+            description: "Claude",
             nested: true,
           },
         },

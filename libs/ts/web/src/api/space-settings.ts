@@ -31,7 +31,6 @@ export const spaceAccessRecord = {
 
 export const joinPromptToolCodes = [
   "claude-app",
-  "chatgpt",
   "claude-code",
   "codex",
   "cursor",
@@ -52,6 +51,7 @@ export const joinPromptAnswer = z.object({
   join_code: z.string(),
   mcp_address: z.string(),
   prompt: z.string(),
+  connect_message: z.string().nullable(),
   connect_step: z.string().nullable(),
   connected_tool: z.string().nullable(),
 });
@@ -106,6 +106,7 @@ export const getJoinPrompt = endpoint({
   path: "/v1/namespaces/{namespace}/spaces/{space}/join-prompt",
   input: scope.extend({
     tool: joinPromptTool.optional(),
+    connect_step: z.boolean().optional(),
   }),
   answer: joinPromptAnswer,
   surface: "web_api",

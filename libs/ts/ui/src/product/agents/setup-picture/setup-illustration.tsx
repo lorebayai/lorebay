@@ -18,8 +18,7 @@ export type ConnectorTyping = Partial<Record<ConnectorField, Typing>>;
 const pictures = {
   connectors: {
     number: 1,
-    label:
-      "Claude app, Settings, Connectors. Marker 1 is on Add custom connector.",
+    label: "Claude, Settings, Connectors. Marker 1 is on Add custom connector.",
     caption: "In Settings › Connectors, choose Add custom connector",
   },
   add: {
@@ -31,13 +30,13 @@ const pictures = {
   admin: {
     number: 1,
     label:
-      "Claude app, Settings, Connectors, with Lorebay in the list. Marker 1 is on its Connect button.",
+      "Claude, Settings, Connectors, with Lorebay in the list. Marker 1 is on its Connect button.",
     caption: "In Settings › Connectors, choose Connect beside Lorebay",
   },
   skill: {
     number: 1,
     label:
-      "Claude app, Settings, Capabilities. Marker 1 is on Upload skill under Skills.",
+      "Claude, Settings, Capabilities. Marker 1 is on Upload skill under Skills.",
     caption: "In Settings › Capabilities, choose Upload skill",
   },
 } satisfies Record<Picture, { number: number; caption: string; label: string }>;
@@ -157,7 +156,7 @@ export function SetupIllustration({
           </span>
           <span className={styles.windowName}>
             <VendorMark vendor="claude-app" kind="tool" tone="brand" />
-            Claude app
+            Claude
           </span>
         </span>
         <span className={styles.windowBody}>

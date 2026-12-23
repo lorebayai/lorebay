@@ -58,7 +58,11 @@ import {
 } from "./request-projection";
 import { useAgentDisconnect } from "./use-agent-disconnect";
 import { useAgentRoster } from "./use-agent-roster";
-import { useJoinControl, type InitialJoin } from "./use-join-control";
+import {
+  useJoinControl,
+  type ConnectCheck,
+  type InitialJoin,
+} from "./use-join-control";
 import { usePhone } from "./use-phone";
 
 export type MyAgentsClientProps = {
@@ -72,6 +76,7 @@ export type MyAgentsClientProps = {
   username?: string;
   timeZone: string;
   webBase: string;
+  connectCheck: ConnectCheck;
   source: string;
   initialPage: AgentListPage;
   initialFacts?: AgentPageFacts;
@@ -112,6 +117,7 @@ function MyAgentsClientInNamespace({
   username,
   timeZone,
   webBase,
+  connectCheck,
   source,
   initialPage,
   initialFacts,
@@ -327,6 +333,7 @@ function MyAgentsClientInNamespace({
     initialJoin,
     webBase,
     flowOpen: selection?.kind === "join",
+    check: connectCheck,
     onReceipt: setReceipt,
   });
   const join = joinControl && {

@@ -28,13 +28,8 @@ interface Tool {
 }
 
 const tools: readonly Tool[] = [
-  {
-    id: "claude-code",
-    name: "Claude Code",
-    mark: "claude",
-    aliases: ["claude"],
-  },
-  { id: "claude-app", name: "Claude app", mark: "claude", aliases: [] },
+  { id: "claude-code", name: "Claude Code", mark: "claude", aliases: [] },
+  { id: "claude-app", name: "Claude", mark: "claude", aliases: [] },
   { id: "codex", name: "Codex", mark: "openai", aliases: ["codex cli"] },
   { id: "chatgpt", name: "ChatGPT", mark: "openai", aliases: [] },
   { id: "cursor", name: "Cursor", mark: "cursor", aliases: [] },

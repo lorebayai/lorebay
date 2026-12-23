@@ -213,8 +213,15 @@ export function ConsentStory(props: ConsentStoryProps) {
 
 export function ConnectorStory({ state }: { state: ConnectorStoryState }) {
   if (state === "loading") return <ConnectorView state="loading" />;
-  const { title, name, address, shortAddress, longAddress, diagrams } =
-    connectorFixture;
+  const {
+    title,
+    name,
+    address,
+    shortAddress,
+    longAddress,
+    settings,
+    diagrams,
+  } = connectorFixture;
   return (
     <div className={state === "narrow" ? styles.narrow : undefined}>
       <ConnectorView
@@ -232,6 +239,7 @@ export function ConnectorStory({ state }: { state: ConnectorStoryState }) {
                 ? longAddress
                 : address
         }
+        settings={settings}
         diagrams={diagrams}
         addressCopied={state === "copied"}
       />

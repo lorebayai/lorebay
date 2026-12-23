@@ -12,6 +12,7 @@ import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Icon } from "@lorebay/ui/icon";
 import { Input } from "@lorebay/ui/input";
 import { SetupIllustration } from "@lorebay/ui/setup-picture";
+import { Spinner } from "@lorebay/ui/spinner";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import {
   Disclosure,
@@ -29,14 +30,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@lorebay/ui/select";
-import {
-  Check,
-  Copy,
-  ChevronRight,
-  Link2,
-  Plug,
-  SquareTerminal,
-} from "lucide-react";
+import { Check, Copy, ChevronRight, Link2, Plug } from "lucide-react";
 import {
   useContext,
   useId,
@@ -56,24 +50,46 @@ import {
   type RouteNavigation,
 } from "../../../shell/route-navigation";
 import { AgentPane } from "../my-agents/agent-pane";
-import { ConnectSteps } from "./connect-steps";
+import {
+  ConnectMessage,
+  messageWords,
+  type MessageToolId,
+} from "./connect-message";
+import { CopyValue } from "./copy-value";
 import styles from "./join-view.module.css";
 
 export type JoinTarget = { id: string; name: string; prompt: string };
-type Tool = { id: string; label: string } & (
+type ChatTool = {
+  id: string;
+  label: string;
+  kind: "chat";
+  name: string;
+  address: string;
+  adminHref: string;
+  /** A server's own line under the app's steps. */
+  note?: string;
+  skillHref?: string;
+};
+type Tool =
+  | ChatTool
   | {
-      kind: "chat";
-      name: string;
-      address: string;
-      adminHref: string;
-      skillHref?: string;
+      id: MessageToolId;
+      label: string;
+      kind: "message";
+      message?: string;
+      byHand?: string;
     }
-  | { kind: "coding"; command?: string; steps?: string }
-  | { kind: "other"; address?: string; skillHref?: string; steps?: string }
-);
+  | {
+      id: string;
+      label: string;
+      kind: "other";
+      address: string;
+      skillHref?: string;
+    };
 export type JoinTool = Tool;
+/** `linked` was connected before the panel opened; `shown` then asked for the message. */
 export type ToolConnection =
-  "ready" | "admin" | "waiting" | "expired" | "connected";
+  "ready" | "admin" | "waiting" | "expired" | "connected" | "linked" | "shown";
 
 function connectedWords(label?: string): string {
   if (!label || label === "Other compatible tool") return "Connected";
@@ -82,15 +98,17 @@ function connectedWords(label?: string): string {
 
 function ConnectedLine({
   label,
+  words,
   status = false,
 }: {
   label?: string;
+  words?: string;
   status?: boolean;
 }) {
   return (
     <p className={styles.connected} role={status ? "status" : undefined}>
       <Check size={18} aria-hidden="true" />
-      {connectedWords(label)}
+      {words ?? connectedWords(label)}
     </p>
   );
 }
@@ -117,6 +135,7 @@ export interface JoinFlowProps extends JoinCardProps {
   tool?: Tool;
   connection: ToolConnection;
   onToolChange: (id?: string) => void;
+  onShowMessage: (id: string) => void;
   onConnectStart: () => void;
   onAdmin: () => void;
   onCheck: () => void;
@@ -362,14 +381,12 @@ function ConnectionCopy({
   size,
   offline,
   onCopied,
-  primary = true,
 }: {
   value: string;
   label: string;
   size: ButtonProps["size"];
   offline: boolean;
   onCopied: () => void;
-  primary?: boolean;
 }) {
   const [state, setState] = useState<CopyButtonState>("idle");
   const [manualAttempt, setManualAttempt] = useState(0);
@@ -407,7 +424,6 @@ function ConnectionCopy({
     <>
       <Button
         size={size}
-        variant={primary ? "primary" : "secondary"}
         leadingIcon={state === "copied" ? Check : Copy}
         disabled={offline || state === "copied"}
         onClick={() => void copy()}
@@ -456,14 +472,12 @@ function ToolList({
   phone,
   offline,
   onToolChange,
-  view,
 }: JoinFlowProps) {
   const choice = (item: Tool) => (
     <Button
       key={item.id}
-      size={phone ? "touch" : view === "connect" ? "md" : "lg"}
+      size={phone ? "touch" : "lg"}
       className={styles.toolChoice}
-      data-other={item.kind === "other" || undefined}
       aria-label={item.label}
       aria-pressed={tool?.id === item.id}
       disabled={offline}
@@ -472,7 +486,7 @@ function ToolList({
       }}
     >
       <span className={styles.toolIdentity}>
-        {item.kind === "other" ? (
+        {item.id === "other" ? (
           <Plug size={24} aria-hidden="true" />
         ) : (
           <HarnessLogo
@@ -486,24 +500,20 @@ function ToolList({
       </span>
     </Button>
   );
-  const kinds = [
-    { kind: "chat", label: "Chat app" },
-    { kind: "coding", label: "Coding tool" },
-    { kind: "other", label: "Other" },
-  ] as const;
+  const more = tools.filter((item) => item.kind === "other");
   return (
     <div className={styles.stack}>
-      {kinds.map(({ kind, label }) => {
-        const items = tools.filter((item) => item.kind === kind);
-        return (
-          items.length > 0 && (
-            <section className={styles.stack} key={kind} aria-label={label}>
-              <h3>{label}</h3>
-              <div className={styles.toolOptions}>{items.map(choice)}</div>
-            </section>
-          )
-        );
-      })}
+      <div className={styles.toolOptions}>
+        {tools.filter((item) => item.kind !== "other").map(choice)}
+      </div>
+      {more.length > 0 && (
+        <Disclosure defaultOpen={tool?.kind === "other"}>
+          <DisclosureTrigger variant="inline">More</DisclosureTrigger>
+          <DisclosurePanel>
+            <div className={styles.toolOptions}>{more.map(choice)}</div>
+          </DisclosurePanel>
+        </Disclosure>
+      )}
     </div>
   );
 }
@@ -538,199 +548,181 @@ function JoinSkillLink({
   );
 }
 
-function JoinToolInstructions({
+function ClaudeSteps({
   tool,
+  prompt,
   phone,
   offline,
   released,
   navigation,
   adminAddress,
   adminHref,
-  connectView,
   onConnectStart,
   onAdmin,
-  summary,
 }: {
-  tool: Tool;
+  tool: ChatTool;
+  prompt: string;
   phone: boolean;
   offline: boolean;
   released: ReadonlySet<string>;
   navigation: RouteNavigation;
   adminAddress?: string;
   adminHref?: string;
-  connectView: boolean;
   onConnectStart: () => void;
   onAdmin: () => void;
-  summary?: boolean;
 }) {
-  const [adminOpen, setAdminOpen] = useState(false);
+  const [managed, setManaged] = useState(false);
   const size = phone ? "touch" : "lg";
-  const copyConnection = (value: string, label: string) => (
-    <ConnectionCopy
-      key={value}
+  const promptLabel = useId();
+  const promptText = useRef<HTMLQuoteElement>(null);
+  const copy = (value: string, label: string) => (
+    <CopyValue
       value={value}
       label={label}
-      size={size}
+      phone={phone}
       offline={offline}
       onCopied={onConnectStart}
-      primary={!summary}
     />
   );
-  if (tool.kind === "chat")
-    return (
-      <section className={styles.stack}>
-        {summary ? (
-          <p>
-            Open Settings › Connectors › Add custom. Paste the name and address,
-            choose Add, then Connect.
-          </p>
-        ) : (
-          <div className={styles.steps}>
-            {tool.id === "claude-app" ? (
-              <>
-                <SetupIllustration picture="connectors" />
-                <SetupIllustration picture="add" />
-              </>
-            ) : (
-              <>
-                <div className={styles.picture}>
-                  <span>1 · Open settings</span>
-                  <p>Settings › Connectors › Add custom</p>
-                </div>
-                <div className={styles.picture}>
-                  <span>2 · Add Lorebay</span>
-                  <p>Paste the name and address. Choose Add, then Connect.</p>
-                </div>
-              </>
-            )}
-          </div>
-        )}
-        <div className={styles.copyField}>
-          <span>{tool.name}</span>
-          <AgentPromptCopy
-            text={tool.name}
-            label="Copy name"
-            failedLabel="Try again"
-            size={size}
-            disabled={offline}
-          />
-        </div>
-        <div className={styles.copyField}>
-          <span>{tool.address}</span>
-          {copyConnection(
-            tool.address,
-            summary ? "Copy connector address" : "Copy address",
-          )}
-        </div>
-        {isReleased("admin_links", released) && (
-          <Button
-            size={size}
-            variant="ghost"
-            onClick={() => {
-              setAdminOpen(!adminOpen);
-            }}
-            aria-expanded={adminOpen}
-          >
-            Can’t add connectors?
-          </Button>
-        )}
-        {isReleased("admin_links", released) && adminOpen && (
-          <>
-            <p>
-              Your workspace admin adds connectors in {tool.label}. Send them
-              this link.
-            </p>
-            <ConnectionCopy
-              key={adminAddress ?? tool.adminHref}
-              value={adminAddress ?? tool.adminHref}
-              label="Copy admin link"
-              size={size}
-              offline={offline}
-              onCopied={onAdmin}
-              primary={false}
-            />
-            {adminHref && (
-              <Link
-                href={adminHref}
-                onClick={(event) => {
-                  followRouteLink(event, adminHref, navigation.onNavigate);
-                }}
-              >
-                Open the admin instructions
-              </Link>
-            )}
-          </>
-        )}
-      </section>
-    );
-  if (tool.kind === "other")
-    return (
-      <section className={styles.stack}>
-        {tool.address && (
-          <>
-            <p>
-              Use this address in your tool’s settings. Sign-in opens in your
-              browser.
-            </p>
-            <code className={styles.prompt}>{tool.address}</code>
-            {copyConnection(tool.address, "Copy the address")}
-          </>
-        )}
-        {tool.steps && (
-          <ConnectSteps step={tool.steps} onCopy={onConnectStart} />
-        )}
-        {tool.skillHref && (
-          <JoinSkillLink href={tool.skillHref} navigation={navigation}>
-            Lorebay’s skill
-          </JoinSkillLink>
-        )}
-      </section>
-    );
-  const instruction =
-    "Paste this command into your terminal to install Lorebay’s plugin.";
   return (
     <section className={styles.stack}>
-      {tool.steps && <ConnectSteps step={tool.steps} onCopy={onConnectStart} />}
-      {tool.command && (
+      {phone && (
+        <p>
+          Set this up on a computer. After that it works in Claude on your phone
+          too.
+        </p>
+      )}
+      <ol className={styles.instructions}>
+        {managed ? (
+          <>
+            <li>
+              Ask an owner of your Claude organization to add this address at
+              claude.ai/admin-settings/connectors.
+              {copy(tool.address, "Copy address")}
+            </li>
+            <li>
+              Then open{" "}
+              <VendorLink href="https://claude.ai/customize/connectors/yours" />
+              , find Lorebay and choose Connect.
+            </li>
+          </>
+        ) : (
+          <>
+            <li>
+              On a computer, open{" "}
+              <VendorLink href="https://claude.ai/customize/connectors" />.
+              Choose Add, then Add custom connector.
+            </li>
+            <li>
+              Paste this name and address and choose Add. Then choose Connect
+              and sign in.
+              {copy(tool.name, "Copy name")}
+              {copy(tool.address, "Copy address")}
+            </li>
+          </>
+        )}
+        <li>
+          <span id={promptLabel}>
+            Start a new chat, turn Lorebay on under + and Connectors, and paste
+            this prompt.
+          </span>
+          <JoinPromptPreview previewRef={promptText} labelledBy={promptLabel}>
+            {prompt}
+          </JoinPromptPreview>
+          <CopyButton
+            className={styles.wide}
+            text={prompt}
+            selectionRef={promptText}
+            persistFailure
+            label="Copy the prompt"
+            variant="primary"
+            size={size}
+            disabled={offline}
+            onResult={(result) => {
+              if (result === "copied") onConnectStart();
+            }}
+          />
+        </li>
+      </ol>
+      <Button
+        className={styles.leftAction}
+        size={size}
+        variant="ghost"
+        onClick={() => {
+          setManaged(!managed);
+        }}
+      >
+        {managed ? "I add connectors myself" : "My company manages Claude"}
+      </Button>
+      {managed && isReleased("admin_links", released) && (
         <>
-          {connectView ? (
-            <>
-              {tool.steps ? null : <p>{instruction}</p>}
-              <div className={styles.command}>
-                <code>{tool.command}</code>
-                {copyConnection(
-                  tool.command,
-                  summary ? "Copy command" : "Copy the command",
-                )}
-              </div>
-            </>
-          ) : (
-            <>
-              <div className={styles.picture}>
-                <SquareTerminal size={24} aria-hidden="true" />
-                <p>{instruction}</p>
-                <code>{tool.command}</code>
-              </div>
-              {copyConnection(
-                tool.command,
-                summary ? "Copy command" : "Copy the command",
-              )}
-            </>
+          <ConnectionCopy
+            key={adminAddress ?? tool.adminHref}
+            value={adminAddress ?? tool.adminHref}
+            label="Copy admin link"
+            size={size}
+            offline={offline}
+            onCopied={onAdmin}
+          />
+          {adminHref && (
+            <Link
+              href={adminHref}
+              onClick={(event) => {
+                followRouteLink(event, adminHref, navigation.onNavigate);
+              }}
+            >
+              Open the admin instructions
+            </Link>
           )}
         </>
       )}
-      {(tool.command || tool.steps) && (
-        <Disclosure>
-          <DisclosureTrigger variant="line">Plugin commands</DisclosureTrigger>
-          <DisclosurePanel>
-            <ul>
-              <li>Show the agent, space and organization for this folder.</li>
-              <li>Change or clear the saved agent or space.</li>
-              <li>Set or clear the server for this repository.</li>
-              <li>Turn the stop reminder on or off.</li>
-            </ul>
-          </DisclosurePanel>
-        </Disclosure>
+      {tool.note && <p className={styles.hint}>{tool.note}</p>}
+    </section>
+  );
+}
+
+function VendorLink({ href }: { href: string }) {
+  return (
+    <Link href={href} target="_blank" rel="noreferrer">
+      {href.replace("https://", "")}
+    </Link>
+  );
+}
+
+function AddressStep({
+  tool,
+  phone,
+  offline,
+  navigation,
+  onConnectStart,
+}: {
+  tool: Extract<Tool, { kind: "other" }>;
+  phone: boolean;
+  offline: boolean;
+  navigation: RouteNavigation;
+  onConnectStart: () => void;
+}) {
+  return (
+    <section className={styles.stack}>
+      <p>
+        Add this address in your tool’s settings, where it adds connections:{" "}
+        <CopyValue
+          value={tool.address}
+          label="Copy address"
+          phone={phone}
+          offline={offline}
+          onCopied={onConnectStart}
+        />
+        . When your browser opens, sign in and press Connect.
+      </p>
+      {tool.skillHref && (
+        <p>
+          If your tool can use skills, also add{" "}
+          <JoinSkillLink href={tool.skillHref} navigation={navigation}>
+            Lorebay’s skill
+          </JoinSkillLink>
+          .
+        </p>
       )}
     </section>
   );
@@ -785,199 +777,338 @@ function SkillStep({
   );
 }
 
-export function JoinToolConnection({
-  tool,
+function WaitingStatus({
+  label,
   connection,
   phone,
   offline,
-  released,
-  navigation: navigationInput,
-  server,
-  ownServer = true,
-  connectView = false,
-  summary,
-  onConnectStart,
-  onAdmin,
   onCheck,
-  onContinue,
 }: {
-  tool?: JoinTool;
+  label: string;
   connection: ToolConnection;
   phone: boolean;
   offline: boolean;
-  released: ReadonlySet<string>;
-  navigation?: RouteNavigation;
-  server?: string;
-  ownServer?: boolean;
-  connectView?: boolean;
-  summary?: boolean;
-  onConnectStart: () => void;
-  onAdmin: () => void;
   onCheck: () => void;
-  onContinue?: () => void;
+}) {
+  if (connection === "waiting")
+    return (
+      <p className={styles.waiting} role="status">
+        <Spinner size="md" />
+        Waiting for {label}…
+      </p>
+    );
+  if (connection !== "expired") return null;
+  return (
+    <div className={styles.stack}>
+      <p role="status">{label} hasn’t connected yet.</p>
+      <Button
+        size={phone ? "touch" : "lg"}
+        disabled={offline}
+        onClick={onCheck}
+      >
+        Check connection
+      </Button>
+    </div>
+  );
+}
+
+/** A tool that's connected: the prompt to paste, and the way back to its message. */
+function ConnectedBlock({
+  label,
+  messageTool,
+  ...props
+}: JoinFlowProps & { label?: string; messageTool?: MessageToolId }) {
+  const { target, phone, offline, onShowMessage } = props;
+  return (
+    <div className={styles.stack}>
+      <ConnectedLine status label={label} />
+      <SpacePicker {...props} />
+      <JoinPrompt
+        key={target.prompt}
+        text={target.prompt}
+        phone={phone}
+        primary
+        offline={offline}
+      />
+      {messageTool && (
+        <Button
+          className={styles.leftAction}
+          size={phone ? "touch" : "lg"}
+          variant="ghost"
+          disabled={offline}
+          onClick={() => {
+            onShowMessage(messageTool);
+          }}
+        >
+          {messageWords[messageTool].showMessage}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function MessagePanel({
+  tool,
+  ...props
+}: JoinFlowProps & { tool: Extract<Tool, { kind: "message" }> }) {
+  const { target, connection, phone, offline, onCheck, onConnectStart } = props;
+  if (connection === "linked")
+    return (
+      <ConnectedBlock {...props} label={tool.label} messageTool={tool.id} />
+    );
+  const connected = connection === "connected";
+  return (
+    <div className={styles.stack}>
+      <SpacePicker {...props} />
+      <ConnectMessage
+        key={`${tool.id}:${target.id}`}
+        tool={tool.id}
+        space={target.name}
+        message={tool.message}
+        byHand={tool.byHand}
+        connected={connected}
+        shown={connection === "shown"}
+        phone={phone}
+        offline={offline}
+        onCopied={onConnectStart}
+        status={
+          connected ? (
+            <ConnectedLine status words={messageWords[tool.id].connected} />
+          ) : (
+            <WaitingStatus
+              label={tool.label}
+              connection={connection}
+              phone={phone}
+              offline={offline}
+              onCheck={onCheck}
+            />
+          )
+        }
+      />
+    </div>
+  );
+}
+
+function AdminAddress({
+  props,
+  tool,
+}: {
+  props: JoinFlowProps;
+  tool: ChatTool;
 }) {
   const base = useContext(FrameWebBase);
-  const navigation = { ...navigationInput, released };
-  let adminAddress: string | undefined;
-  if (tool?.kind === "chat") {
-    const options = {
-      params: { tool: tool.id === "claude-app" ? "claude" : tool.id },
-    };
-    const scope = { namespace: navigation.namespace, released };
-    adminAddress = allowedRouteHref(
-      base,
+  const navigation = { ...props.navigation, released: props.released };
+  const options = {
+    params: { tool: tool.id === "claude-app" ? "claude" : tool.id },
+  };
+  const scope = {
+    namespace: navigation.namespace,
+    released: props.released,
+  };
+  let address = allowedRouteHref(
+    base,
+    scope,
+    tool.adminHref,
+    "connector",
+    options,
+  );
+  const input = props.server.trim();
+  if (!address && input) {
+    const serverBase = /^https?:\/\//iu.test(input)
+      ? input
+      : `https://${input}`;
+    address = allowedRouteHref(
+      serverBase,
       scope,
       tool.adminHref,
       "connector",
       options,
     );
-    const input = server?.trim();
-    if (!adminAddress && input) {
-      const serverBase = /^https?:\/\//iu.test(input)
-        ? input
-        : `https://${input}`;
-      adminAddress = allowedRouteHref(
-        serverBase,
-        scope,
-        tool.adminHref,
-        "connector",
-        options,
-      );
-    }
   }
-  const adminHref = routeIsVisible(navigation, "connector")
-    ? adminAddress
-    : undefined;
-  const [completedSkills, setCompletedSkills] = useState(
-    () => new Set<string>(),
-  );
-  const size = phone && !summary ? "touch" : "lg";
-  const checkAction = tool ? (
-    ownServer ? (
-      <Button size={size} disabled={offline} onClick={onCheck}>
-        Check connection
-      </Button>
-    ) : (
-      <p className={styles.hint}>The connection is checked on that server.</p>
-    )
-  ) : null;
+  const { connection, phone, offline, onCheck } = props;
+  const size = phone ? "touch" : "lg";
+  if (connection === "admin" && isReleased("admin_links", props.released))
+    return (
+      <section className={styles.stack}>
+        <p role="status">
+          Waiting for your admin · when it’s added, choose Connect in{" "}
+          {tool.label}.
+        </p>
+        <Button size={size} disabled={offline} onClick={onCheck}>
+          Check connection
+        </Button>
+        <AgentPromptCopy
+          text={address ?? tool.adminHref}
+          label="Copy link again"
+          failedLabel="Try again"
+          size={size}
+          disabled={offline}
+        />
+      </section>
+    );
   return (
     <>
-      {tool &&
-        (connection === "ready" ||
-          connection === "waiting" ||
-          connection === "expired") && (
-          <JoinToolInstructions
-            key={tool.id}
-            tool={tool}
-            phone={phone}
-            offline={offline}
-            released={released}
-            navigation={navigation}
-            adminAddress={adminAddress}
-            adminHref={adminHref}
-            connectView={connectView}
-            onConnectStart={onConnectStart}
-            onAdmin={onAdmin}
-            summary={summary}
-          />
-        )}
-      {tool && connection === "ready" && checkAction}
-      {isReleased("admin_links", released) &&
-        tool?.kind === "chat" &&
-        connection === "admin" && (
-          <section className={styles.stack}>
-            <p role="status">
-              Waiting for your admin · when it’s added, choose Connect in{" "}
-              {tool.label}.
-            </p>
-            {checkAction}
-            {tool.id === "claude-app" ? (
-              <div className={styles.illustration}>
-                <SetupIllustration picture="admin" />
-              </div>
-            ) : (
-              <div className={styles.picture}>
-                <p>Settings › Connectors › Lorebay › Connect</p>
-              </div>
-            )}
-            <AgentPromptCopy
-              text={adminAddress ?? tool.adminHref}
-              label="Copy link again"
-              failedLabel="Try again"
-              size={size}
-              disabled={offline}
-            />
-          </section>
-        )}
-      {tool && (connection === "waiting" || connection === "expired") && (
-        <section className={styles.stack}>
-          <p role="status">
-            {connection === "waiting"
-              ? `Waiting for ${tool.label}…`
-              : `Connection expired for ${tool.label}.`}
-          </p>
-          {checkAction}
-        </section>
-      )}
-      {tool && connection === "connected" && (
-        <section className={styles.stack}>
-          <ConnectedLine
-            status
-            label={tool.kind === "other" ? undefined : tool.label}
-          />
-          {tool.kind === "chat" &&
-            tool.skillHref &&
-            !completedSkills.has(tool.id) && (
-              <SkillStep
-                key={tool.id}
-                tool={{ ...tool, skillHref: tool.skillHref }}
-                phone={phone}
-                offline={offline}
-                navigation={navigation}
-                onDone={() => {
-                  setCompletedSkills((current) =>
-                    new Set(current).add(tool.id),
-                  );
-                }}
-              />
-            )}
-          {onContinue && (
-            <Button
-              size={size}
-              variant="primary"
-              disabled={offline}
-              onClick={onContinue}
-            >
-              Continue to the join prompt
-            </Button>
-          )}
-        </section>
-      )}
+      <ClaudeSteps
+        tool={tool}
+        prompt={props.target.prompt}
+        phone={phone}
+        offline={offline}
+        released={props.released}
+        navigation={navigation}
+        adminAddress={address}
+        adminHref={
+          routeIsVisible(navigation, "connector") ? address : undefined
+        }
+        onConnectStart={props.onConnectStart}
+        onAdmin={props.onAdmin}
+      />
+      <WaitingStatus
+        label={tool.label}
+        connection={connection}
+        phone={phone}
+        offline={offline}
+        onCheck={onCheck}
+      />
     </>
   );
+}
+
+function ChatPanel({ tool, ...props }: JoinFlowProps & { tool: ChatTool }) {
+  const { connection, phone, offline } = props;
+  const [skillDone, setSkillDone] = useState(false);
+  const navigation = { ...props.navigation, released: props.released };
+  if (connection === "connected" || connection === "linked")
+    return (
+      <div className={styles.stack}>
+        <ConnectedBlock {...props} label={tool.label} />
+        {tool.skillHref && !skillDone && (
+          <SkillStep
+            tool={{ ...tool, skillHref: tool.skillHref }}
+            phone={phone}
+            offline={offline}
+            navigation={navigation}
+            onDone={() => {
+              setSkillDone(true);
+            }}
+          />
+        )}
+      </div>
+    );
+  return (
+    <div className={styles.stack}>
+      <SpacePicker {...props} />
+      <AdminAddress props={props} tool={tool} />
+    </div>
+  );
+}
+
+function AddressPanel({
+  tool,
+  ...props
+}: JoinFlowProps & { tool: Extract<Tool, { kind: "other" }> }) {
+  const { view, target, connection, phone, offline } = props;
+  const connected = connection === "connected" || connection === "linked";
+  const connectView = view === "connect";
+  return (
+    <Steps
+      className={styles.joinSteps}
+      steps={[
+        {
+          id: "connect",
+          state: connected ? "done" : "current",
+          title: "Connect your tool",
+          children: (
+            <div className={styles.stack}>
+              {connected ? (
+                <ConnectedLine
+                  status
+                  label={tool.id === "other" ? undefined : tool.label}
+                />
+              ) : (
+                <>
+                  <AddressStep
+                    tool={tool}
+                    phone={phone}
+                    offline={offline}
+                    navigation={{
+                      ...props.navigation,
+                      released: props.released,
+                    }}
+                    onConnectStart={props.onConnectStart}
+                  />
+                  <WaitingStatus
+                    label={tool.label}
+                    connection={connection}
+                    phone={phone}
+                    offline={offline}
+                    onCheck={props.onCheck}
+                  />
+                </>
+              )}
+              {connected && connectView && (
+                <Button
+                  size={phone ? "touch" : "lg"}
+                  variant="primary"
+                  disabled={offline}
+                  onClick={() => {
+                    props.onToolChange();
+                    props.onViewChange("prompt");
+                  }}
+                >
+                  Continue to the join prompt
+                </Button>
+              )}
+            </div>
+          ),
+        },
+        {
+          id: "join",
+          state: connected ? "current" : "pending",
+          title: "Paste the join prompt",
+          children: !connectView && (
+            <div className={styles.stack}>
+              <SpacePicker {...props} />
+              <JoinPrompt
+                key={target.prompt}
+                text={target.prompt}
+                phone={phone}
+                primary={connected}
+                offline={offline}
+              />
+            </div>
+          ),
+        },
+      ]}
+    />
+  );
+}
+
+function ToolPanel({ tool, ...props }: JoinFlowProps & { tool: Tool }) {
+  // The code and address on this page belong to this server alone.
+  if (!(props.ownServer ?? true))
+    return <p>Copy the address from that server’s own page.</p>;
+  if (tool.kind === "message") return <MessagePanel {...props} tool={tool} />;
+  if (tool.kind === "chat") return <ChatPanel {...props} tool={tool} />;
+  return <AddressPanel {...props} tool={tool} />;
 }
 
 export function JoinFlow(props: JoinFlowProps) {
   const {
     view,
-    target,
     namespace,
-    released,
     phone,
     offline,
     tool,
-    connection,
-    onConnectStart,
+    tools,
     onViewChange,
     onToolChange,
     onClose,
     lifecycle,
   } = props;
   const connectView = view === "connect";
-  const connectedPrompt =
-    !connectView && (props.connected || connection === "connected");
-  const connectedDone = connectedPrompt || connection === "connected";
+  // A person already connected gets the prompt until they pick a tool.
+  const connectedPrompt = !connectView && !tool && props.connected;
+  const linked = tools.find(({ label }) => label === props.connectedTool);
   return (
     <AgentPane
       title={
@@ -989,79 +1120,31 @@ export function JoinFlow(props: JoinFlowProps) {
       {...lifecycle}
     >
       <div className={styles.stack} data-phone={phone || undefined}>
-        <Steps
-          className={styles.joinSteps}
-          steps={[
-            {
-              id: "connect",
-              state: connectedDone ? "done" : "current",
-              title: "Connect your tool",
-              children: (
-                <div className={styles.stack}>
-                  {(connectView || !connectedPrompt) && <ToolList {...props} />}
-                  {connectedPrompt && !(tool && connection === "connected") ? (
-                    <ConnectedLine
-                      status
-                      label={tool?.label ?? props.connectedTool}
-                    />
-                  ) : (
-                    <JoinToolConnection
-                      tool={tool}
-                      connection={connection}
-                      phone={phone}
-                      offline={offline}
-                      released={released}
-                      navigation={props.navigation}
-                      server={props.server}
-                      ownServer={props.ownServer ?? true}
-                      connectView={connectView}
-                      onConnectStart={onConnectStart}
-                      onAdmin={props.onAdmin}
-                      onCheck={props.onCheck}
-                      onContinue={
-                        connectView
-                          ? () => {
-                              onViewChange("prompt");
-                            }
-                          : undefined
-                      }
-                    />
-                  )}
-                </div>
-              ),
-            },
-            {
-              id: "join",
-              state: connectedDone ? "current" : "pending",
-              title: "Paste the join prompt",
-              children: !connectView && (
-                <div className={styles.stack}>
-                  <SpacePicker {...props} />
-                  <JoinPrompt
-                    key={target.prompt}
-                    text={target.prompt}
-                    phone={phone}
-                    primary={connectedPrompt && connection !== "ready"}
-                    offline={offline}
-                  />
-                  {connectedPrompt && (
-                    <ConnectAnother
-                      phone={phone}
-                      offline={offline}
-                      onClick={() => {
-                        onToolChange();
-                        onViewChange("connect");
-                      }}
-                    />
-                  )}
-                </div>
-              ),
-            },
-          ]}
-        />
+        {connectedPrompt ? (
+          <>
+            <ConnectedBlock
+              {...props}
+              label={props.connectedTool}
+              messageTool={linked?.kind === "message" ? linked.id : undefined}
+            />
+            <ConnectAnother
+              phone={phone}
+              offline={offline}
+              onClick={() => {
+                onToolChange();
+                onViewChange("connect");
+              }}
+            />
+          </>
+        ) : (
+          <>
+            <ToolList {...props} />
+            {tool && <ToolPanel key={tool.id} {...props} tool={tool} />}
+          </>
+        )}
         {connectView && (
           <details className={styles.advanced}>
-            <summary>Advanced · Use another server</summary>
+            <summary>Use another server</summary>
             <label className={styles.field}>
               Server address
               <Input

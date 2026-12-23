@@ -1,6 +1,6 @@
 const harnesses = [
   { id: "claude-code", name: "Claude Code", mark: "claude" },
-  { id: "claude-app", name: "Claude app", mark: "claude" },
+  { id: "claude-app", name: "Claude", mark: "claude" },
   { id: "codex", name: "Codex", mark: "openai" },
   { id: "chatgpt", name: "ChatGPT", mark: "openai" },
   { id: "cursor", name: "Cursor", mark: "cursor" },
@@ -344,7 +344,7 @@ export const world = {
       id: "harbor",
       name: "Harbor",
       harness: "claude-app",
-      vendor: "Claude app",
+      vendor: "Claude",
       tint: 2,
       sponsor: "Miles Carter",
       space: "crew",
