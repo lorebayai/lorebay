@@ -1,6 +1,6 @@
 "use client";
 
-import type { WriteOutcome } from "@lorebay/ui/outcome-line";
+import { announce, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import type { DirectorySpace } from "@lorebay/ui/space-card";
 import { useRouter } from "next/navigation";
 import { startTransition, useRef, useState } from "react";
@@ -10,6 +10,9 @@ import { JoinSpaceView } from "../../views/spaces/spaces/join-space/join-space-v
 import { joinSpaceAction } from "../actions/space";
 import { networkResult } from "./network-result";
 import { usePhone } from "./use-phone";
+
+const unavailable =
+  "Lorebay couldn’t get the result of this change. Try again.";
 
 export function JoinSpaceClient({
   namespace,
@@ -29,26 +32,34 @@ export function JoinSpaceClient({
     pending.current = true;
     const key = (attempt.current ??= newIdempotencyKey());
     setOutcome({ kind: "pending" });
-    const result = await networkResult(
-      () =>
-        joinSpaceAction({ namespace, space: space.id, idempotencyKey: key }),
-      "Lorebay couldn’t get the result of this change. Try again.",
-    );
-    // The refresh replaces this page with the space, so Join stays pending until then.
-    if (result.ok) {
-      startTransition(() => {
-        router.refresh();
+    try {
+      const result = await networkResult(
+        () =>
+          joinSpaceAction({ namespace, space: space.id, idempotencyKey: key }),
+        unavailable,
+      );
+      // The refresh replaces this page with the space, so Join stays pending until then.
+      if (result.ok) {
+        announce(`You joined ${space.name}.`);
+        startTransition(() => {
+          router.refresh();
+        });
+        return;
+      }
+      pending.current = false;
+      const unresolved = result.code === "unavailable";
+      if (!unresolved) attempt.current = undefined;
+      setOutcome({
+        kind: unresolved ? "unknown" : "refused",
+        message: "detail" in result ? result.detail : undefined,
       });
-      return;
+      if (result.code === "not_found.generic") router.refresh();
+    } catch (error) {
+      // A gateway error page rejects the action, and the join may have landed.
+      pending.current = false;
+      setOutcome({ kind: "unknown", message: unavailable });
+      throw error;
     }
-    pending.current = false;
-    const unresolved = result.code === "unavailable";
-    if (!unresolved) attempt.current = undefined;
-    setOutcome({
-      kind: unresolved ? "unknown" : "refused",
-      message: "detail" in result ? result.detail : undefined,
-    });
-    if (result.code === "not_found.generic") router.refresh();
   }
 
   return (
