@@ -1,13 +1,15 @@
 # Native deployment
 
 Install one Lorebay server on x86_64 Debian 12 or Ubuntu 26.04 with systemd as
-PID 1. nginx serves HTTPS and caller limits; `lorebayd` listens on loopback.
-A native install requires a dedicated host whose local users are trusted: any
-local process can reach `lorebayd` on loopback without nginx's per-caller limits.
+PID 1. nginx serves HTTPS and caller limits; `lorebayd` and `lorebay-web`
+listen on loopback. Dedicated trusted-user hosts only: any local process can
+reach `lorebayd` on loopback without nginx's per-caller limits.
 
 ## Usage
 
-As root, use Python 3.11+ and supply `/srv/inputs/password.txt` with mode `0600`.
+As root, use Python 3.11+, install root-owned Node.js 26 on `PATH` (from
+nodejs.org with `tar --no-same-owner` and `libatomic1`; distro packages are
+older) for all users, and supply `/srv/inputs/password.txt` with mode `0600`.
 
 ```bash
 apt-get update
@@ -35,17 +37,18 @@ python3 -B deploy/native/install.py install --version "$VERSION" \
   --domain lorebay.example.com --org-slug team --org-name Team --users /srv/inputs/users.yaml \
   --certificate /srv/inputs/certificate.pem --key /srv/inputs/key.pem \
   --data /srv/lorebay-data --admin alice
-systemctl status lorebay nginx
-journalctl -u lorebay
+systemctl status lorebay lorebay-web nginx
+journalctl -u lorebay -u lorebay-web
 curl https://lorebay.example.com/readyz
 ```
 
-HTTPS downloads are checked against `SHA256SUMS`; the optional attestation check
-needs GitHub CLI. `--archives "$PWD"` reuses
-root-owned regular archives/sums files without group/other write access; the
-directory and ancestors must also be root-owned without group/other write.
-`--release-url` selects an HTTPS mirror. Identical repeats do nothing; changed
-inputs or versions are refused. nginx installs if absent without upgrades.
+HTTPS downloads check `SHA256SUMS`; optional attestation uses GitHub CLI.
+`--archives "$PWD"` reuses root-owned
+`lorebayd-x86_64-unknown-linux-musl.tar.gz`,
+`lorebay-web-x86_64-unknown-linux-gnu.tar.gz`, and `SHA256SUMS` (no group/other
+write on files or ancestors). `--release-url` picks an HTTPS mirror. Repeats do
+nothing; changes fail. nginx installs if absent without upgrades. Restart
+`lorebay-web` after patching Node.js.
 
 Use an empty root-owned data directory or a missing path on a writable local
 filesystem outside `/tmp` and `/var/tmp`. Every existing ancestor must be
@@ -78,23 +81,20 @@ For a container, use `--directory` for the host-mounted certificate directory,
 Uninstall retains nginx, transfers kept data and its contents to root, removes
 the service account, and reloads running nginx. Reinstall with a new empty path.
 
-For loopback access, set `bases.web` in `/etc/lorebay/lorebayd.json` to
-`http://127.0.0.1:8080` and restart `lorebay`; forward the same port over SSH.
-Origin changes invalidate tokens; restore HTTPS and restart for domain access.
-Web pages, agent consent and device sign-in need a web process, not run here.
-
-Run `moon run deploy:check` from the repo root with Docker, OpenSSL and Python 3.11+.
+For loopback access, set `bases.web` in `/etc/lorebay/lorebayd.json` and the
+three `WEB__BASES__*` keys in `/etc/lorebay/web.env` to `http://127.0.0.1:8080`
+(keep `/api` and `/mcp`), restart `lorebay` and `lorebay-web`, and forward 8080
+over SSH. Origin changes invalidate tokens; restore HTTPS and restart both.
 
 ## Configuration
 
-Paths use letters, digits, `/`, `.`, `_`, `-` and must be absolute. Required:
-`--domain` (lowercase DNS), `--users`, `--certificate`, `--key`, `--data`, `--admin` (Server admin's username);
-`--org-slug`/`--org-name` default to `team`/`Team`.
-Loopback ports 8080, 8081 and 8082 must be free; select `--version` explicitly.
-The installer generates `identity.hash_key` once in `/etc/lorebay/lorebayd.json`
-(`root:lorebay`, 0640); back it up. nginx forwards IPs; trust is 127.0.0.1.
-nginx uses default bases and one app budget of 1000. Custom API prefixes
-update the content upload location and device map in
-[nginx.conf.in](../common/nginx.conf.in). Keep its 9 MiB
-body limit for 8 MiB parts; run `nginx -t` before reload.
+Paths must be absolute (`[A-Za-z0-9_./-]`). Required: `--domain` (lowercase
+DNS), `--users`, `--certificate`, `--key`, `--data`, `--admin` (Server admin);
+`--org-slug`/`--org-name` default to `team`/`Team`. Loopback ports 8080–8083
+must be free; select `--version` explicitly. `/etc/lorebay/lorebayd.json`
+(`root:lorebay`, 0640) and `/etc/lorebay/web.env` (`root:root`, 0600) hold
+addresses and generated keys. nginx forwards IPs (trust 127.0.0.1) with default
+bases and one app budget of 1000. Custom API prefixes update the upload
+location and device map in [nginx.conf.in](../common/nginx.conf.in).
+Keep its 9 MiB body limit for 8 MiB parts; run `nginx -t` before reload.
 [All keys](../../services/daemon/README.md#configuration).

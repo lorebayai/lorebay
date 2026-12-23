@@ -71,18 +71,18 @@ export function slugifyKnowledgeSegment(value: string): string {
 export function customFolderPathSegments(folder: string): string[] | undefined {
   const trimmed = folder.trim();
   if (!trimmed || trimmed === "Knowledge") return [];
-  const rawParts = trimmed
+  // A folder's name is its path segment, so it stays as typed.
+  const parts = trimmed
     .split("/")
-    .map((part) => part.trim())
+    .map((part) => part.trim().replace(/\s+/gu, " "))
     .filter(Boolean);
-  const cleanParts = rawParts.map(slugifyKnowledgeSegment);
   if (
-    rawParts.length === 0 ||
-    cleanParts.some((part) => !part || part === "." || part === "..")
+    parts.length === 0 ||
+    parts.some((part) => part === "." || part === "..")
   ) {
     return undefined;
   }
-  return cleanParts;
+  return parts;
 }
 
 export function sameEntryPath(

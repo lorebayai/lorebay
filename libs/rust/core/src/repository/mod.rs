@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 
-use sea_orm::sea_query::{CaseStatement, Expr, IntoColumnRef};
+use lorebay_storage::{ScopeKind, scope_has_tombstone};
+use sea_orm::sea_query::{CaseStatement, Expr, ExprTrait, IntoColumnRef};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, Select,
@@ -46,7 +47,7 @@ pub(crate) use agent_file::{
     AgentFileRepository, SpaceFileAfter, SpaceFileListRequest, TaskFileAfter, task_file_rank,
     visible_files_query,
 };
-pub(crate) use agent_file_version::{AgentFileVersionRepository, live_versions};
+pub(crate) use agent_file_version::{AgentFileVersionRepository, NamedVersion, live_versions};
 pub(crate) use checkpoint::CheckpointRepository;
 pub(crate) use comment::{CommentRecordKey, CommentRepository, CommentThreadSize, CommentVersions};
 pub(crate) use comment_target::{CommentTargetRepository, lock_comments};
@@ -147,6 +148,25 @@ pub(crate) use request_rotation::RequestRotationRepository;
 
 mod waiting_request;
 pub(crate) use waiting_request::*;
+
+/// Leaves out rows under a tombstone of any scope they belong to; `columns` run tenant to version.
+pub(crate) fn outside_erased_scopes<E: EntityTrait>(
+    query: Select<E>,
+    columns: [E::Column; 5],
+) -> Select<E> {
+    [
+        ScopeKind::Tenant,
+        ScopeKind::Space,
+        ScopeKind::Record,
+        ScopeKind::File,
+        ScopeKind::Version,
+    ]
+    .into_iter()
+    .zip(columns)
+    .fold(query, |query, (kind, column)| {
+        query.filter(scope_has_tombstone(kind, column.into_expr()).not())
+    })
+}
 
 pub(crate) async fn count_by_space<E, C>(
     connection: &C,

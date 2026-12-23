@@ -17,6 +17,7 @@ import { readTask, type TaskDetail } from "../../api/tasks";
 import { routePath } from "../../routes";
 import { call, WebApiError } from "../../server/caller";
 import { readSpace } from "../../server/space";
+import { isKnowledgeProposal } from "../../tables/request-notice";
 import { duplicateStoredFileNames, fileVersionHref } from "./files-data";
 import { readKnowledgeBatch } from "./knowledge-batch";
 import { deliverableFiles } from "./task-projection";
@@ -262,6 +263,23 @@ export const requestAddress = z.object({
 });
 export type InboxRequestAddress = z.output<typeof requestAddress>;
 
+/** The request `?request=` names by ID, which the loaded rows may not hold. */
+export async function readLinkedRequest(namespace: string, address?: string) {
+  const request = z.uuidv7().safeParse(address).data;
+  if (!request) return;
+  return call(getInboxNamespaceRequest, { namespace, request }).catch(
+    (error: unknown) => {
+      // A stale link still opens the Inbox.
+      if (
+        error instanceof WebApiError &&
+        (error.code.startsWith("not_found.") || error.code === "access.denied")
+      )
+        return undefined;
+      throw error;
+    },
+  );
+}
+
 export async function readFocusedRequest(
   namespace: string,
   subject: InboxRequestAddress,
@@ -432,7 +450,7 @@ export async function readInboxReview(
 ): Promise<DecisionReview | undefined> {
   const { space, target, words } = row;
   if (!space || row.state !== "open") return;
-  if (row.kind === "proposal")
+  if (isKnowledgeProposal(row))
     return readKnowledgeBatch(namespace, space.slug, row.id);
   if (!target) return;
   const scope = { namespace, space: space.slug };

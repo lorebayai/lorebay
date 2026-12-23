@@ -1,14 +1,15 @@
-use lorebay_storage::{Scope, ScopeKind, scope_has_tombstone};
+use lorebay_storage::{Scope, ScopeKind};
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{Expr, ExprTrait, LockBehavior, LockType, OnConflict};
+use sea_orm::sea_query::{LockBehavior, LockType, OnConflict};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait, Order, QueryFilter,
-    QueryOrder, QuerySelect, QueryTrait, Set,
+    QueryOrder, QuerySelect, QueryTrait, Select, Set,
 };
 use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::outside_erased_scopes;
 use crate::entity::render_job::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -63,35 +64,13 @@ impl<C: ConnectionTrait> RenderJobRepository<'_, C> {
         skipped: &[Uuid],
         now: DateTimeWithTimeZone,
     ) -> Result<Option<Model>, DbErr> {
-        let converted = pairs
-            .iter()
-            .fold(Condition::any(), |any, &(file_kind, rendition_kind)| {
-                any.add(
-                    Condition::all()
-                        .add(Column::FileKind.eq(file_kind))
-                        .add(Column::RenditionKind.eq(rendition_kind)),
-                )
-            });
-        let mut query = Entity::find()
-            .filter(Column::State.eq("pending"))
-            .filter(converted)
+        let mut query = pending(pairs)
             .filter(
                 Condition::any()
                     .add(Column::ClaimedUntil.is_null())
                     .add(Column::ClaimedUntil.lt(now)),
             )
-            .filter(Column::Id.is_not_in(skipped.iter().copied()));
-        // An erased scope's jobs wait for their purge and must not hold back the others.
-        for (kind, column) in [
-            (ScopeKind::Tenant, Column::TenantId),
-            (ScopeKind::Space, Column::SpaceId),
-            (ScopeKind::Record, Column::TaskId),
-            (ScopeKind::File, Column::FileId),
-            (ScopeKind::Version, Column::VersionId),
-        ] {
-            query = query.filter(scope_has_tombstone(kind, Expr::col((Entity, column))).not());
-        }
-        let mut query = query
+            .filter(Column::Id.is_not_in(skipped.iter().copied()))
             .order_by(Column::RenditionKind.eq("still"), Order::Desc)
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::Id)
@@ -100,6 +79,29 @@ impl<C: ConnectionTrait> RenderJobRepository<'_, C> {
             query = query.lock_with_behavior(LockType::Update, LockBehavior::SkipLocked);
         }
         query.one(self.connection).await
+    }
+
+    /// How many jobs of the pairs are pending, claimed or not, counted up to `limit`.
+    pub async fn pending_count(&self, pairs: &[(&str, &str)], limit: u64) -> Result<usize, DbErr> {
+        let ids = pending(pairs)
+            .select_only()
+            .column(Column::Id)
+            .limit(limit)
+            .into_tuple::<Uuid>()
+            .all(self.connection)
+            .await?;
+        Ok(ids.len())
+    }
+
+    /// The `(version, rendition kind)` of every job of the versions, whatever its tenant.
+    pub async fn rendition_kinds(&self, versions: &[Uuid]) -> Result<Vec<(Uuid, String)>, DbErr> {
+        Entity::find()
+            .select_only()
+            .columns([Column::VersionId, Column::RenditionKind])
+            .filter(Column::VersionId.is_in(versions.iter().copied()))
+            .into_tuple()
+            .all(self.connection)
+            .await
     }
 
     pub async fn lock(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
@@ -313,4 +315,31 @@ impl<C: ConnectionTrait> RenderJobRepository<'_, C> {
             .await?;
         Ok(())
     }
+}
+
+/// The pending jobs of the `(file kind, rendition kind)` pairs.
+fn pending(pairs: &[(&str, &str)]) -> Select<Entity> {
+    let converted = pairs
+        .iter()
+        .fold(Condition::any(), |any, &(file_kind, rendition_kind)| {
+            any.add(
+                Condition::all()
+                    .add(Column::FileKind.eq(file_kind))
+                    .add(Column::RenditionKind.eq(rendition_kind)),
+            )
+        });
+    let query = Entity::find()
+        .filter(Column::State.eq("pending"))
+        .filter(converted);
+    // An erased scope's jobs wait for their purge and must not hold back the others.
+    outside_erased_scopes(
+        query,
+        [
+            Column::TenantId,
+            Column::SpaceId,
+            Column::TaskId,
+            Column::FileId,
+            Column::VersionId,
+        ],
+    )
 }
