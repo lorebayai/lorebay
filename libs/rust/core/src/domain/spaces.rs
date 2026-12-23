@@ -1727,11 +1727,11 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         AddPerson, AddPin, AddRenditions, AddRequestReminders, AnswerRequest, ApprovePersonRequest,
         ApprovePersonalContextProposal, ApproveRequest, ArchiveSpace, AskApproval, AskQuestion,
         BindAgentSession, CancelTask, ChangeKnowledgeEntry, ChangeLapsedClaims, ChangeMember,
-        ChangeNotificationSettings, ChangePerson, ChangePersonGrants, ChangeProfile,
-        ChangeQuietFlags, ChangeSession, ChangeSpace, ChangeSpaceHold, ChangeSpaceRoleCap,
-        ChangeTask, ChangeTenant, ClaimTask, CompleteAgentFile, CreateAccount, CreateAgentSignIn,
-        CreateCliSignIn, CreateConfirmLink, CreateExport, CreateKnowledgeEntry, CreateSession,
-        CreateSetupLink, CreateSpace, CreateTask, CreateTenant, DeclineAgent,
+        ChangeNotificationSettings, ChangePassword, ChangePerson, ChangePersonGrants,
+        ChangeProfile, ChangeQuietFlags, ChangeSession, ChangeSpace, ChangeSpaceHold,
+        ChangeSpaceRoleCap, ChangeTask, ChangeTenant, ClaimTask, CompleteAgentFile, CreateAccount,
+        CreateAgentSignIn, CreateCliSignIn, CreateConfirmLink, CreateExport, CreateKnowledgeEntry,
+        CreateSession, CreateSetupLink, CreateSpace, CreateTask, CreateTenant, DeclineAgent,
         DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
         DeleteAgentFile, DeleteComment, DeleteExpiredAuthorizationCodes,
         DeleteExpiredConsentHandOffs, DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns,
@@ -1822,6 +1822,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | ChangeNotificationSettings
         | ChangePerson
         | ChangePersonGrants
+        | ChangePassword
         | ChangeProfile
         | ChangeQuietFlags
         | ChangeSpaceHold

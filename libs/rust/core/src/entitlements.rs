@@ -456,6 +456,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::ChangeMember
         | WriteOperation::ChangePerson
         | WriteOperation::ChangePersonGrants
+        | WriteOperation::ChangePassword
         | WriteOperation::ChangeProfile
         | WriteOperation::ChangeNotificationSettings
         | WriteOperation::ChangeSpace
