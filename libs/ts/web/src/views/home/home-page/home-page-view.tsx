@@ -86,6 +86,7 @@ import {
 import css from "./home-page-view.module.css";
 import { KnowledgeFocus, type HomeKnowledgeReview } from "./knowledge-focus";
 import {
+  agentEntry,
   homeWidgetLimit,
   linkedRequests,
   type HomeActionScope,
@@ -1500,7 +1501,7 @@ function HomePageContent({
     ) : kind === "waiting" ? (
       <WaitingContents
         requests={waitingRequests}
-        actor={waitingLead && contributors[waitingLead.asker]}
+        actor={agentEntry(contributors, waitingLead?.askerId)}
         first={waitingLead}
         receipt={waitingLead && receiptFor(waitingLead)}
         statusReceipt={
@@ -1763,7 +1764,7 @@ function HomePageContent({
         <>
           <QuestionContext
             request={view.request}
-            actor={contributors[view.request.asker]}
+            actor={agentEntry(contributors, view.request.askerId)}
             space={spaceFor(view.request.target.spaceId)}
             href={permitted(
               requestHref(view.request),
@@ -1785,7 +1786,7 @@ function HomePageContent({
                   .map((value) => `${String(value.length)}:${value}`)
                   .join("")}
                 request={view.request}
-                actor={contributors[view.request.asker]}
+                actor={agentEntry(contributors, view.request.askerId)}
                 phone={phone}
                 navigation={navigation}
                 shortcuts={singleKeyShortcuts}
@@ -1872,7 +1873,7 @@ function HomePageContent({
                     <li key={request.id}>
                       <RequestLine
                         request={request}
-                        actor={contributors[request.asker]}
+                        actor={agentEntry(contributors, request.askerId)}
                         lead
                         receipt={receiptFor(request)}
                         onOpen={() => {
@@ -2482,7 +2483,11 @@ function HomePageContent({
                       <Tile
                         aria-hidden="true"
                         size="sm"
-                        tone={widgetTint[contributors[first.asker]?.tint ?? 1]}
+                        tone={
+                          widgetTint[
+                            agentEntry(contributors, first.askerId)?.tint ?? 1
+                          ]
+                        }
                         letter={Array.from(first.who ?? first.asker)[0] ?? ""}
                       />
                     ),
@@ -2557,7 +2562,7 @@ function HomePageContent({
             activeQuestion
               ? {
                   request: activeQuestion,
-                  actor: contributors[activeQuestion.asker],
+                  actor: agentEntry(contributors, activeQuestion.askerId),
                   space: spaceFor(activeQuestion.target.spaceId),
                   held: receiptFor(activeQuestion),
                   href: permitted(

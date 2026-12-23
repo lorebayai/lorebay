@@ -14,6 +14,7 @@ import {
   DisclosurePanel,
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
+import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Link } from "@lorebay/ui/link";
 import { MarkdownView } from "@lorebay/ui/markdown-view";
 import { Notice } from "@lorebay/ui/notice";
@@ -502,13 +503,19 @@ export function ResultReview({
   );
 }
 
+function AgentAuthor({ name, tool }: { name: string; tool: string }) {
+  return (
+    <>
+      {name} (
+      <HarnessLogo harness={tool} presentation="named" className={css.tool} />)
+    </>
+  );
+}
+
 function proposalAuthor(proposer: KnowledgeReview["proposed_by"]) {
   if (proposer.kind === "lorebay") return "Lorebay";
-  if (proposer.kind === "agent") {
-    return proposer.vendor
-      ? `${proposer.name} (${proposer.vendor.name})`
-      : proposer.name;
-  }
+  if (proposer.kind === "agent" && proposer.vendor)
+    return <AgentAuthor name={proposer.name} tool={proposer.vendor.name} />;
   return proposer.name;
 }
 
@@ -526,7 +533,7 @@ function ProposedBy({
   person,
   at,
 }: {
-  author: string;
+  author: ReactNode;
   person: string;
   at: string;
 }) {
@@ -1055,7 +1062,7 @@ export function GoalProposal({
         {keepTogether(`${change.title} · version ${String(change.version)}`)}
       </Title>
       <ProposedBy
-        author={`${agent.name} (${agent.vendor.name})`}
+        author={<AgentAuthor name={agent.name} tool={agent.vendor.name} />}
         person={person.name}
         at={at}
       />

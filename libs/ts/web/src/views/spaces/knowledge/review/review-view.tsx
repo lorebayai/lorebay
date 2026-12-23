@@ -391,11 +391,15 @@ function KnowledgeReview({
             ) : (
               <>
                 {proposal.agent}{" "}
-                <HarnessLogo
-                  className={css.harness}
-                  harness={proposal.harness}
-                  presentation="nested"
-                />{" "}
+                {proposal.harness && (
+                  <>
+                    <HarnessLogo
+                      className={css.harness}
+                      harness={proposal.harness}
+                      presentation="nested"
+                    />{" "}
+                  </>
+                )}
                 for {proposal.sponsor}
               </>
             )

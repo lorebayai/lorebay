@@ -364,7 +364,7 @@ export function provenanceFor(locale: string, entry: Entry) {
 
 export interface Waiting {
   actor: string;
-  harness: string;
+  harness?: string;
   title: string;
   age: string;
   forWhom?: ProvenanceActor;

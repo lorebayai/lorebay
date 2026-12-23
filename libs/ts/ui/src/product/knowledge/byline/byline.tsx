@@ -49,7 +49,7 @@ export interface BylineProps {
   provenance: readonly ProvenanceRow[];
   proposer?: {
     actor: string;
-    harness: string;
+    harness?: string;
     age: string;
     forWhom?: ProvenanceActor;
   };

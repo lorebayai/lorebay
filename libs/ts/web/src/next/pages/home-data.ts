@@ -16,6 +16,7 @@ import { call } from "../../server/caller";
 import { endSessionOnRefusal } from "../../server/session";
 import { routePath } from "../../routes";
 import type {
+  HomeFeedRow,
   HomeSecondaryData,
   ResultCard,
 } from "../../views/home/home-page/secondary";
@@ -64,7 +65,7 @@ type ProjectedAgent = HomeAgent &
   >;
 type ProjectedResult = ResultCard &
   Required<Pick<ResultCard, "deliveredOn" | "reviewer">>;
-type ProjectedRow = Activity &
+type ProjectedRow = HomeFeedRow &
   Required<Pick<Activity, "href" | "space" | "unread">>;
 
 export type HomeReads = {
@@ -165,6 +166,7 @@ function knowledgeBatch(
           kind: "agent" as const,
           id: row.asker.id,
           name: row.asker.name,
+          harness: row.asker.vendor?.name,
         }
       : {
           kind: "person" as const,
@@ -274,6 +276,8 @@ function feedRow(
     object: card.record.title,
     title: card.record.title,
     by: actor?.kind === "agent" ? actor.name : undefined,
+    byId: actor?.kind === "agent" ? actor.id : undefined,
+    byHarness: actor?.kind === "agent" ? actor.vendor?.name : undefined,
     actor: actor?.kind === "person" ? actor.name : undefined,
     note: line?.text ?? "",
     kind:
@@ -414,7 +418,14 @@ async function readAgents(context: HomeContext) {
       ),
     ),
     contributors: Object.fromEntries(
-      agents.map(({ name, harness, tint }) => [name, { name, harness, tint }]),
+      agents.flatMap(({ id, name, harness, tint }) => {
+        const entry = { name, harness, tint };
+        // Latest results passes only its agent's name.
+        return [
+          [id, entry],
+          [name, entry],
+        ] as const;
+      }),
     ),
   };
 }
