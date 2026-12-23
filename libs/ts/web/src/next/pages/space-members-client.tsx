@@ -344,7 +344,7 @@ export function SpaceMembersClient({
     }
   }
 
-  // A person is named by username; an agent by its ID under its sponsor's.
+  // A person is named by username; an agent by its ID and its sponsor's.
   function roleSubject(id: string) {
     for (const person of rows) {
       if (person.left || !person.username) continue;
@@ -354,7 +354,7 @@ export function SpaceMembersClient({
       if (agent)
         return {
           person: agentAsMember(agent),
-          member: { member: agent.id, sponsor: person.username },
+          member: { member: agent.id, sponsor: person.id },
         };
     }
     return undefined;

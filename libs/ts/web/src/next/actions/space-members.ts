@@ -42,8 +42,8 @@ const changeSchema = z.strictObject({
   namespace: liveSlug,
   space: liveSlug,
   member: usernameSegment,
-  /** The sponsor's username when `member` is an agent's ID. */
-  sponsor: usernameSegment.optional(),
+  /** The sponsor's ID when `member` is an agent's ID. */
+  sponsor: z.uuid().optional(),
   role: spaceRole,
   confirm: z.literal(true).optional(),
   idempotencyKey: z.uuidv7(),
