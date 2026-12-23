@@ -1042,6 +1042,12 @@ fn queue_verdict_arrival(
 ) -> Result<(), TaskError> {
     let kind = match verdict {
         TaskReviewState::Accepted => "acceptance",
+        // An agent that relayed a return or decline of its own result already knows of it.
+        TaskReviewState::ChangesRequested | TaskReviewState::Declined
+            if caller.agent_id() == Some(result_row.agent_id) =>
+        {
+            return Ok(());
+        }
         TaskReviewState::ChangesRequested => "return",
         TaskReviewState::Declined => "decline",
         TaskReviewState::Unreviewed => return Ok(()),

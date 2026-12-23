@@ -1537,6 +1537,10 @@ fn queue_departure_cancellations(
     rows: &DepartureRows,
     input: &AgentDepartureInput,
 ) -> Result<(), AgentMembershipError> {
+    // A removed agent cannot read the space, so a row for it would only surface if it rejoined.
+    if input.membership == AgentMembershipEffect::Remove {
+        return Ok(());
+    }
     let tenant = require_stored_id(tenant)?;
     let actor = input
         .actor_id
@@ -1544,19 +1548,10 @@ fn queue_departure_cancellations(
         .map(require_stored_id)
         .transpose()?;
     let now = stored_time(input.now)?;
-    // A removed agent cannot read the space, so a row for it would only surface if it rejoined.
-    let removed: BTreeSet<_> = rows
-        .members
+    let held = rows
+        .tasks
         .iter()
-        .filter(|_| input.membership == AgentMembershipEffect::Remove)
-        .filter_map(|member| Some((member.space_id, member.agent_id?)))
-        .collect();
-    let held = rows.tasks.iter().filter(|task| {
-        !rows.returns(task)
-            && task
-                .holder
-                .is_some_and(|agent| !removed.contains(&(task.space_id, agent)))
-    });
+        .filter(|task| !rows.returns(task) && task.holder.is_some());
     for task in held {
         let (Some(agent), session) = cancel_target(task) else {
             continue;
