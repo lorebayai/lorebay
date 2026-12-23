@@ -263,7 +263,7 @@ const sharedRoutes = {
   home: {
     path: "/home",
     surface: "home",
-    built: false,
+    built: true,
     audience: "signed_in",
     frame: "shell",
     nav: "rail",
