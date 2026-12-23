@@ -609,6 +609,22 @@ export const ReloadAfterUnansweredSend: Story = {
   name: "Reloading after an unanswered send clears the lock",
 };
 
+export const SendDropped: Story = {
+  ...story("dropped", async (panel) => {
+    await fillShare(panel, {
+      path: "sales/partner-discounts",
+      summary: "Require manager approval before offering partner discounts.",
+    });
+    await press(panel, "Preview");
+    await press(panel, "Send for review");
+    await panel.findByText(
+      "You appear to be offline. Reconnect and try again.",
+    );
+    await panel.findByRole("button", { name: "Try again" });
+  }),
+  name: "Send with the connection dropped",
+};
+
 export const ReadItAgainKeepsShareDraft: Story = {
   ...story("changed", async (panel) => {
     await fillShare(panel, {
