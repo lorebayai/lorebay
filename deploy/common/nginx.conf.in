@@ -15,11 +15,6 @@ map "$request_method:$uri" $lorebay_device {
     default "";
     "POST:/api/oauth/device" $lorebay_caller;
 }
-map "$request_method:$uri" $lorebay_verification {
-    default "";
-    "POST:/api/v1/device-sign-in-request" $lorebay_caller;
-    "POST:/api/v1/device-sign-in-decision" $lorebay_caller;
-}
 # A preview path holds a bearer token. The first matching pattern wins.
 map $uri $lorebay_logged_uri {
     default $uri;
@@ -33,7 +28,6 @@ limit_conn_zone $lorebay_caller zone=lorebay_connections:10m;
 # nginx's minimum rate is 1r/m; lorebayd's default registration budget is 10r/h.
 limit_req_zone $lorebay_registration zone=lorebay_registration:10m rate=1r/m;
 limit_req_zone $lorebay_device zone=lorebay_device:10m rate=10r/m;
-limit_req_zone $lorebay_verification zone=lorebay_verification:10m rate=10r/m;
 
 server {
     listen 443 ssl;
@@ -50,7 +44,6 @@ server {
     limit_req_status 429;
     limit_req zone=lorebay_registration burst=9 nodelay;
     limit_req zone=lorebay_device burst=9 nodelay;
-    limit_req zone=lorebay_verification burst=9 nodelay;
     @CONNECTION_LIMIT@
     client_body_timeout 60s;
 

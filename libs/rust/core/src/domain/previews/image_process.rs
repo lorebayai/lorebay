@@ -2,25 +2,27 @@
 //! executable, so a crafted file fails its own preview and nothing else.
 
 use std::env::{self, ArgsOs};
+use std::future::ready;
 use std::io::{self, Read, Write};
 use std::iter::Skip;
 use std::path::PathBuf;
 use std::process::Stdio;
 
-use anyhow::{Context, Result, anyhow};
-use futures_util::StreamExt;
+use anyhow::{Context, Result, anyhow, ensure};
+use bytes::BytesMut;
+use futures_util::{FutureExt, StreamExt, stream};
 use lorebay_renderer::{Facts, RenditionKind};
-use lorebay_storage::ByteStream;
+use lorebay_storage::{ByteStream, StorageError};
 use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{ChildStdin, ChildStdout, Command};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use typed_builder::TypedBuilder;
 
 use super::super::agent_file_stores::version_bytes;
 use super::dispatch::AttemptFailure;
 use super::kinds::{PREVIEW_SIZE_LIMIT, PreviewFileKind, rendition_name};
-use super::renditions::Rendition;
+use super::renditions::{Rendition, RenditionStream};
 use super::{image, svg, text_still};
 use crate::FileStreams;
 use crate::entity::space_agent_file_version as version;
@@ -36,12 +38,12 @@ pub fn run_image_child() -> Option<Result<()>> {
     (arguments.next()? == CHILD_ARGUMENT).then(|| run_child(arguments))
 }
 
-/// A `still` or `display` of a version, converted in a child that ends with this future.
+/// A `still` or `display` of a version, converted in a child that ends with the stream of its pack.
 pub(super) async fn convert(
     streams: &FileStreams,
     row: &version::Model,
     (kind, rendition): (PreviewFileKind, RenditionKind),
-) -> Result<Rendition, AttemptFailure> {
+) -> Result<RenditionStream, AttemptFailure> {
     let source = version_bytes(streams, row).await?;
     let mut child = Command::new(program().map_err(failed)?)
         .args([CHILD_ARGUMENT, kind.as_str(), rendition_name(rendition)])
@@ -57,15 +59,24 @@ pub(super) async fn convert(
         .take()
         .zip(child.stdout.take())
         .ok_or_else(|| failed(anyhow!("the image child has no pipes")))?;
+    let mut stdout = BufReader::new(stdout);
     // Only storage ends the exchange early: a broken answer waits for the exit status that explains it.
-    let ((), answer) = tokio::try_join!(send(source, stdin), async {
-        Ok(receive(stdout, rendition.bound_limit()).await)
+    let ((), head) = tokio::try_join!(send(source, stdin), async {
+        Ok(read_head(&mut stdout).await)
     })?;
-    let status = child.wait().await.map_err(failed)?;
-    if !status.success() {
-        return Err(failed(anyhow!("the image child ended with {status}")));
-    }
-    answer?.ok_or(AttemptFailure::OverBound)
+    let head = match head {
+        Ok(Some(head)) => head,
+        unanswered => {
+            exited(child).await.map_err(failed)?;
+            return Err(unanswered.err().unwrap_or(AttemptFailure::OverBound));
+        }
+    };
+    Ok(RenditionStream {
+        parts: head.parts,
+        size: head.size as u64,
+        bytes: output(stdout, child),
+        facts: ready(Ok(head.facts)).boxed(),
+    })
 }
 
 /// The child's first line, in JSON; the pack's `size` bytes follow it.
@@ -81,6 +92,7 @@ struct Head {
 const CHILD_ARGUMENT: &str = "--lorebay-image-child";
 const CPU_SECONDS: u64 = 50;
 const HEAD_LIMIT: u64 = 4_096;
+const OUTPUT_CHUNK: usize = 65_536;
 const STACK_LIMIT: u64 = 8 << 20;
 
 fn run_child(mut arguments: Skip<ArgsOs>) -> Result<()> {
@@ -174,27 +186,35 @@ async fn send(
     Ok(())
 }
 
-async fn receive(stdout: ChildStdout, bound: u64) -> Result<Option<Rendition>, AttemptFailure> {
-    let mut stdout = BufReader::new(stdout);
+/// `None` when no size of the rendition fits its bound.
+async fn read_head(stdout: &mut BufReader<ChildStdout>) -> Result<Option<Head>, AttemptFailure> {
     let mut line = Vec::new();
-    (&mut stdout)
+    stdout
         .take(HEAD_LIMIT)
         .read_until(b'\n', &mut line)
         .await
         .map_err(failed)?;
-    let Some(head) = serde_json::from_slice::<Option<Head>>(&line).map_err(failed)? else {
-        return Ok(None);
-    };
-    if head.size as u64 > bound {
-        return Err(failed(anyhow!("the image child's pack passes its bound")));
-    }
-    let mut bytes = vec![0; head.size];
-    stdout.read_exact(&mut bytes).await.map_err(failed)?;
-    Ok(Some(Rendition {
-        bytes,
-        parts: head.parts,
-        facts: head.facts,
-    }))
+    serde_json::from_slice(&line).map_err(failed)
+}
+
+/// The child's output, failing at its end unless the child exited cleanly; dropping it kills the child.
+fn output(stdout: BufReader<ChildStdout>, child: Child) -> ByteStream<'static> {
+    stream::try_unfold((stdout, child), |(mut stdout, child)| async move {
+        let mut chunk = BytesMut::with_capacity(OUTPUT_CHUNK);
+        let read = stdout.read_buf(&mut chunk).await;
+        if read.map_err(anyhow::Error::from)? == 0 {
+            exited(child).await?;
+            return Ok::<_, StorageError>(None);
+        }
+        Ok(Some((chunk.freeze(), (stdout, child))))
+    })
+    .boxed()
+}
+
+async fn exited(mut child: Child) -> Result<()> {
+    let status = child.wait().await?;
+    ensure!(status.success(), "the image child ended with {status}");
+    Ok(())
 }
 
 fn failed(error: impl Into<anyhow::Error>) -> AttemptFailure {

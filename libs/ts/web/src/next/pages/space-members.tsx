@@ -67,6 +67,7 @@ async function readSpaceMembers(
   const personal = page.namespace.kind === "personal";
   const availableRoles = addRolesFor(page.space.role, {
     personal,
+    adders: page.space.settings?.adders,
   });
   const spaceScope = {
     namespace: page.namespace.slug,

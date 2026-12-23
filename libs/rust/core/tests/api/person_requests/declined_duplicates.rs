@@ -1,15 +1,21 @@
 use std::sync::Arc;
 
+use chrono::{DateTime, Utc};
 use lorebay_core::{
-    ActorChannel, Caller, CreatedTask, DeclineReason, InboxPlace, InboxRequestFilters,
-    KnowledgeEntry, KnowledgeTarget, LibraryState, PersonRequestError, PersonRequestFilters,
-    PersonRequestListItem, PersonRequestRejection, PersonRequestSource, PersonRequestWrite,
-    SubmittedPersonRequest, TaskOutlineContent, TaskOutlineInput, VersionedKnowledgeTarget,
-    WaitingRequestFilters, create_knowledge_entry, delete_knowledge_entry,
-    list_agent_waiting_requests, list_inbox_requests, list_person_requests, list_waiting_requests,
-    read_person_request, read_task_outline, reject_person_request, submit_person_requests,
+    ActorChannel, Caller, CreatedTask, DeclineReason, FeedFilters, FeedPosition, InboxPlace,
+    InboxRequestFilters, KnowledgeEntry, KnowledgeTarget, LibraryState, PersonRequestError,
+    PersonRequestFilters, PersonRequestListItem, PersonRequestRejection, PersonRequestSource,
+    PersonRequestWrite, SubmittedPersonRequest, TaskOutlineContent, TaskOutlineInput,
+    VersionedKnowledgeTarget, WaitingRequestFilters, approve_person_request,
+    create_knowledge_entry, delete_knowledge_entry, list_agent_waiting_requests, list_feed,
+    list_inbox_requests, list_person_requests, list_waiting_requests, read_person_request,
+    read_task_outline, reject_person_request, submit_person_requests,
 };
 use lorebay_storage::{Scope, ScopeKind};
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+
+use super::super::catch_up::{index_change_at, request_event};
 
 use super::super::declined_duplicates::RefuseReadTarget;
 use super::super::helpers::{Fixture, Gates, SPACE, page, target, uid, with_postgres, with_sqlite};
@@ -295,4 +301,167 @@ fn assert_declined(item: &PersonRequestListItem, named: Option<&KnowledgeEntry>)
     if single {
         assert_eq!(item.resolution.as_ref().unwrap().outcome, words);
     }
+}
+
+#[tokio::test]
+async fn list_feed_words_decline_as_request_does() {
+    with_postgres(assert_feed_decline_wording).await;
+    with_sqlite(async |fixture, _| assert_feed_decline_wording(fixture).await).await;
+}
+
+async fn assert_feed_decline_wording(fixture: &Fixture) {
+    let declined = setup(fixture).await;
+    let task = fixture.task("Extra proposals").await;
+    checkpoint(fixture, &fixture.state, &task).await;
+    let plain = submit(fixture, &task, &["Plain"]).await;
+    decline(
+        &fixture.state,
+        &declined.owner,
+        (&plain, 0),
+        (DeclineReason::NotTrue, None, None),
+    )
+    .await
+    .unwrap();
+    let noted = submit(fixture, &task, &["Noted"]).await;
+    decline(
+        &fixture.state,
+        &declined.owner,
+        (&noted, 0),
+        (DeclineReason::NotTrue, None, Some("Already covered")),
+    )
+    .await
+    .unwrap();
+    let ids = [
+        plain.person_request.details.id.as_str(),
+        noted.person_request.details.id.as_str(),
+    ];
+    for id in ids {
+        index_resolved(fixture, id).await;
+    }
+    let dup_id = uid_str_of_r1(fixture, &declined.owner).await;
+    index_resolved(fixture, &dup_id).await;
+    assert_decline_feed_matches_request(
+        &fixture.state,
+        &declined.owner,
+        "R-1",
+        "Duplicate of Guide",
+    )
+    .await;
+    assert_decline_feed_matches_request(&fixture.state, &declined.owner, "R-3", "Not true").await;
+    assert_decline_feed_matches_request(
+        &fixture.state,
+        &declined.owner,
+        "R-4",
+        "Not true: Already covered",
+    )
+    .await;
+    let refused = refused_state(fixture, declined.entry.id.clone(), false);
+    assert_decline_feed_matches_request(&refused, &declined.owner, "R-1", "Duplicate").await;
+}
+
+async fn uid_str_of_r1(fixture: &Fixture, owner: &Caller) -> String {
+    read_person_request(&fixture.state, owner, SPACE, "R-1")
+        .await
+        .unwrap()
+        .details
+        .id
+}
+
+async fn assert_decline_feed_matches_request(
+    state: &LibraryState,
+    owner: &Caller,
+    key: &str,
+    expected: &str,
+) {
+    let request = read_person_request(state, owner, SPACE, key).await.unwrap();
+    let outcome = request
+        .details
+        .resolution
+        .as_ref()
+        .unwrap()
+        .outcome
+        .as_str();
+    assert_eq!(outcome, expected);
+    let page = list_feed(
+        state,
+        owner,
+        "team",
+        FeedFilters::default(),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    let text = page
+        .items
+        .iter()
+        .flat_map(|card| &card.lines)
+        .find(|line| {
+            line.records
+                .iter()
+                .any(|record| record.id == request.details.id)
+        })
+        .unwrap()
+        .text
+        .as_str();
+    assert_eq!(text, format!("answer: {outcome}"));
+}
+
+#[tokio::test]
+async fn list_feed_and_request_name_closing_decision_when_times_tie() {
+    with_postgres(assert_tied_closing_decision).await;
+    with_sqlite(async |fixture, _| assert_tied_closing_decision(fixture).await).await;
+}
+
+async fn index_resolved(fixture: &Fixture, request_id: &str) {
+    let resolved = request_event(fixture, request_id, "request.resolved").await;
+    index_change_at(fixture, &resolved, resolved.occurred_at)
+        .await
+        .unwrap();
+}
+
+async fn assert_tied_closing_decision(fixture: &Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Record guides").await;
+    checkpoint(fixture, &fixture.state, &task).await;
+    let batch = submit(fixture, &task, &["First", "Second"]).await;
+    let proposals = &batch.person_request.details.proposals;
+    let (first, second) = (&proposals[0], &proposals[1]);
+    let reason = DeclineReason::NotNeeded;
+    let rejection = PersonRequestRejection::new(second.hash.clone(), Some(reason), None, None);
+    let rejection = rejection.unwrap();
+    let run = &fixture.state;
+    run.run_write(async |w| {
+        reject_person_request(w, &fixture.person, SPACE, &second.id, rejection).await
+    })
+    .await
+    .unwrap();
+    let approval = (first.hash.clone(), None);
+    run.run_write(async |w| {
+        approve_person_request(w, &fixture.person, SPACE, &first.id, approval).await
+    })
+    .await
+    .unwrap();
+    let request_id = &batch.person_request.details.id;
+    let tied = DateTime::from_timestamp_millis(Utc::now().timestamp_millis()).unwrap();
+    fixture
+        .database
+        .execute(
+            &Query::update()
+                .table(Alias::new("space_knowledge_proposal"))
+                .value(Alias::new("decided_at"), tied)
+                .and_where(Expr::col(Alias::new("request_id")).eq(uid(request_id)))
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    index_resolved(fixture, request_id).await;
+    let request = read_person_request(run, &fixture.person, SPACE, request_id)
+        .await
+        .unwrap();
+    assert_eq!(request.details.resolution.unwrap().outcome, "Approved");
+    let feed = FeedPosition::default();
+    let page = list_feed(run, &fixture.person, "team", FeedFilters::default(), feed)
+        .await
+        .unwrap();
+    assert_eq!(page.items[0].lines[0].text, "answer: Approved");
 }

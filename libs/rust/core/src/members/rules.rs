@@ -1,4 +1,4 @@
-use crate::domain::pass_ineligible_goals;
+use crate::domain::{pass_ineligible_goals, preview_passing_goals};
 use lorebay_storage::{PurgeClass, Scope, ScopeKind};
 use lorebay_types::{CursorBinding, SortKey, now_millis, sha256_hex};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
@@ -20,8 +20,8 @@ use crate::domain::space_state::{open_spaces, space_hold_at};
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::domain::{
     PersonalContextScope, check_active_person, delete_revision_private_rows,
-    erase_personal_context, has_revision_private_rows, role_in_space, stored_joining_role,
-    stored_visibility, tenant_space, valid_host_reason_code,
+    erase_personal_context, has_revision_private_rows, role_in_space, stored_adders,
+    stored_joining_role, stored_visibility, tenant_space, valid_host_reason_code,
 };
 use crate::entity::{member, space, space_person};
 use crate::operation::object_refs;
@@ -34,9 +34,9 @@ use crate::{
     AgentDepartureInput, AgentMembershipEffect, AgentMembershipError, CallContext, CallTarget,
     Caller, CallerError, FactName, HOST_WORDS_FACT, HostReason, LibraryState, OperationHandle,
     PERSON_REQUEST_REASON_MAX_CHARACTERS, PageOptions, PageSizeError, Preview, Refs,
-    SpaceAccessError, SpaceEntry, SpaceReference, SpaceRole, SpaceRoleCap, SpaceVisibility,
-    TargetSpace, TaskKeyword, TenantError, TenantKind, TextSanitizer, Write, WriteAsk,
-    WriteOperation, WriteSubject, agent_work_reason, end_agent_work,
+    SpaceAccessError, SpaceAdders, SpaceEntry, SpaceReference, SpaceRole, SpaceRoleCap,
+    SpaceVisibility, TargetSpace, TaskKeyword, TenantError, TenantKind, TextSanitizer, Write,
+    WriteAsk, WriteOperation, WriteSubject, agent_work_reason, end_agent_work,
     end_locked_space_sponsored_agent_work, lock_tenant_for_person_change, lock_tenant_for_write,
     open_space, person_name_search_key, require_live_tenant, resolve_space, retry_stale_plan,
 };
@@ -58,12 +58,13 @@ pub enum RemovalConfirmation {
     Preview,
 }
 
-/// The current effects of removing one person from a space.
+/// The current effects of removing one person from a space, or of making them a Viewer.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct MemberRemovalPreview {
     pub person_name: String,
     pub space_name: String,
+    pub goals: Vec<PassingGoalPreview>,
     pub agents: Vec<AgentRemovalPreview>,
     pub requests: Vec<PassingRequestsPreview>,
 }
@@ -78,6 +79,16 @@ pub struct AgentRemovalPreview {
     pub planned_tasks_returned: u64,
     pub requests_withdrawn: u64,
     pub goals_released: u64,
+}
+
+/// One owned goal passing to a remaining person.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PassingGoalPreview {
+    pub goal_id: String,
+    pub key: String,
+    pub title: String,
+    pub recipient: PreviewPerson,
 }
 
 /// Open requests passing to one remaining person.
@@ -105,7 +116,9 @@ pub enum SpaceMemberError {
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error("Confirm this member removal.")]
-    ConfirmPreview(MemberRemovalPreview),
+    ConfirmPreview(Box<MemberRemovalPreview>),
+    #[error("Confirm making this person a Viewer.")]
+    ConfirmViewerPreview(Box<MemberRemovalPreview>),
     #[error(transparent)]
     Database(#[from] DbErr),
     #[error(transparent)]
@@ -126,6 +139,8 @@ pub enum SpaceMemberError {
     LastOwner,
     #[error("Space member not found")]
     NotFound,
+    #[error("Only an Owner or Admin can add {person} back to {space}.")]
+    RemovedByLead { person: String, space: String },
     #[error("User not found")]
     UserNotFound,
 }
@@ -293,14 +308,20 @@ pub async fn list_space_members(
         .await
 }
 
-/// Only Owners may grant Owner; space leads may grant every other role.
+/// Only Owners grant Owner, Admins every other role, and Contributors, where they may add, Contributor or Viewer.
 pub fn check_space_member_add_role(
     caller_role: SpaceRole,
+    adders: SpaceAdders,
     role: SpaceRole,
 ) -> Result<(), SpaceAccessError> {
-    match caller_role {
-        SpaceRole::Owner => Ok(()),
-        SpaceRole::Admin if role != SpaceRole::Owner => Ok(()),
+    match (caller_role, adders) {
+        (SpaceRole::Owner, _) => Ok(()),
+        (SpaceRole::Admin, _) if role != SpaceRole::Owner => Ok(()),
+        (SpaceRole::Contributor, SpaceAdders::Contributors)
+            if matches!(role, SpaceRole::Contributor | SpaceRole::Viewer) =>
+        {
+            Ok(())
+        }
         _ => Err(SpaceAccessError::PermissionRequired),
     }
 }
@@ -510,7 +531,7 @@ async fn member_add_space(
         return Err(hold.refusal().into());
     }
     let grant = role.map_or_else(|| stored_joining_role(&space.joining_role), Ok)?;
-    check_space_member_add_role(caller_role, grant)?;
+    check_space_member_add_role(caller_role, stored_adders(&space.adders)?, grant)?;
     Ok(MemberAddSpace {
         id: space.id,
         checked: TargetSpace {
@@ -574,6 +595,7 @@ async fn member_add_target(
         .build()
         .any_by_space_and_account(&space.checked.id, &person.id.to_string())
         .await?;
+    check_removed_by_lead(&space, &person.name, membership.as_ref())?;
     Ok(MemberAddTarget {
         space,
         person,
@@ -641,6 +663,22 @@ async fn add_member_in(
     finish_member_add(write, &caller, plan).await
 }
 
+fn check_removed_by_lead(
+    space: &MemberAddSpace,
+    person: &str,
+    membership: Option<&member::Model>,
+) -> Result<(), SpaceMemberError> {
+    let lead = matches!(space.caller_role, SpaceRole::Owner | SpaceRole::Admin);
+    let cause = membership.and_then(|row| row.removed_cause.as_deref());
+    if !lead && cause == Some("lead_removed") {
+        return Err(SpaceMemberError::RemovedByLead {
+            person: person.to_owned(),
+            space: space.checked.name.clone(),
+        });
+    }
+    Ok(())
+}
+
 fn admission_caller(result: anyhow::Result<Option<Caller>>) -> Result<Caller, SpaceMemberError> {
     let caller = result.map_err(|error| match error.downcast::<CallerError>() {
         Ok(error) => SpaceMemberError::from(error),
@@ -663,6 +701,7 @@ fn stale_if_changed(error: SpaceMemberError) -> SpaceMemberError {
     match error {
         SpaceMemberError::NotFound
         | SpaceMemberError::UserNotFound
+        | SpaceMemberError::RemovedByLead { .. }
         | SpaceMemberError::Caller(CallerError::AccountDeleted)
         | SpaceMemberError::Access(
             SpaceAccessError::NotFound
@@ -707,13 +746,16 @@ async fn finish_member_add(
     let reference = SpaceReference {
         id: plan.space.checked.id,
     };
-    let authorized = check_role(write.transaction(), caller, reference, MANAGE_ROLES)
-        .await
-        .map_err(SpaceMemberError::from)
-        .map_err(stale_if_changed)?;
-    if authorized.role != plan.space.caller_role {
-        return Err(SpaceAccessError::StalePlan.into());
-    }
+    // The planned role already passed the add rules, which admit a Contributor in some spaces.
+    let authorized = check_role(
+        write.transaction(),
+        caller,
+        reference,
+        &[plan.space.caller_role],
+    )
+    .await
+    .map_err(SpaceMemberError::from)
+    .map_err(stale_if_changed)?;
     let space = open_space(write, id, SpaceEntry::Target(authorized.role))
         .await
         .map_err(SpaceMemberError::from)
@@ -754,17 +796,18 @@ pub async fn change_space_member_role(
 ) -> Result<SpaceMember, SpaceMemberError> {
     state
         .run_retrying_write(async |write| {
-            change_space_member_role_in(write, caller, slug, (username, None), role).await
+            change_space_member_role_in(write, caller, slug, (username, None), (role, true)).await
         })
         .await
 }
 
+/// Making a person a Viewer needs `confirm`; without it, `ConfirmViewerPreview` lists the effects.
 pub async fn change_space_member_role_in(
     write: &mut Write<'_>,
     caller: &Caller,
     slug: &str,
     person: (&str, Option<Uuid>),
-    role: SpaceRole,
+    (role, confirm): (SpaceRole, bool),
 ) -> Result<SpaceMember, SpaceMemberError> {
     caller.person()?;
     write
@@ -774,11 +817,25 @@ pub async fn change_space_member_role_in(
             CallTarget::Space(slug),
         )
         .await??;
-    let (target, account, _) = mutation_target(write, caller, slug, person, Some(role)).await?;
-    let affected_space = target.space_id;
-    let changed_person = target.account_id;
-    let refs = object_refs("person", target.account_id, Some(target.space_id));
+    let (target, account, space_name) =
+        mutation_target(write, caller, slug, person, Some(role)).await?;
+    if role == SpaceRole::Viewer && parse_role(&target.own_role)? == SpaceRole::Viewer {
+        write.finish_without_record();
+        return Ok(person_member(account, role, target.through_reach));
+    }
     let roles = PersonMemberRoles::of(&account, role)?;
+    if role == SpaceRole::Viewer && !confirm {
+        let preview = removal_preview(
+            write,
+            caller,
+            &target,
+            (account.name, space_name),
+            (AgentMembershipEffect::Keep, None),
+        )
+        .await?;
+        return Err(SpaceMemberError::ConfirmViewerPreview(Box::new(preview)));
+    }
+    let changed = (target.space_id, target.account_id);
     let mut model = target.into_active_model();
     roles.set_on(&mut model);
     model.updated_at = Set(stored_time(now_millis().map_err(anyhow::Error::from)?)?);
@@ -787,22 +844,33 @@ pub async fn change_space_member_role_in(
         .build()
         .update(model)
         .await?;
-    if roles.authorized() != SpaceRole::Owner {
+    apply_role_effects(write, &caller.tenant_id, changed, roles.authorized()).await?;
+    Ok(person_member(account, role, roles.through_reach()))
+}
+
+async fn apply_role_effects(
+    write: &mut Write<'_>,
+    tenant: &str,
+    (affected_space, changed_person): (Uuid, Uuid),
+    authorized: SpaceRole,
+) -> Result<(), SpaceMemberError> {
+    let refs = object_refs("person", changed_person, Some(affected_space));
+    if authorized != SpaceRole::Owner {
         pass_ineligible_goals(
             write,
-            &caller.tenant_id,
+            tenant,
             &[affected_space],
             (changed_person, None),
             ("role_changed", None),
         )
         .await?;
     }
-    let effects = if roles.authorized() == SpaceRole::Viewer {
+    let effects = if authorized == SpaceRole::Viewer {
         end_locked_space_sponsored_agent_work(
             write,
-            &caller.tenant_id,
+            tenant,
             &changed_person.to_string(),
-            (affected_space, crate::AgentMembershipEffect::Keep),
+            (affected_space, AgentMembershipEffect::Keep),
             "sponsor_role_changed",
         )
         .await?
@@ -811,15 +879,15 @@ pub async fn change_space_member_role_in(
     };
     pass_ineligible_requests(
         write,
-        &caller.tenant_id,
+        tenant,
         &[affected_space],
         changed_person,
         ("role_changed", None),
     )
     .await?;
-    write.record(WriteOperation::ChangeMember, &caller.tenant_id, vec![refs]);
+    write.record(WriteOperation::ChangeMember, tenant, vec![refs]);
     write.record_departure(&effects)?;
-    Ok(person_member(account, role, roles.through_reach()))
+    Ok(())
 }
 
 /// Changes an active agent's space role within its sponsor's authorized role.
@@ -979,16 +1047,15 @@ pub async fn remove_space_member_in(
         .then(|| require_stored_id(&caller.person_id))
         .transpose()?;
     if confirmation == RemovalConfirmation::Preview {
-        return Err(SpaceMemberError::ConfirmPreview(
-            removal_preview(
-                write,
-                caller,
-                &target,
-                (account.name, space_name),
-                removing_lead,
-            )
-            .await?,
-        ));
+        let preview = removal_preview(
+            write,
+            caller,
+            &target,
+            (account.name, space_name),
+            (AgentMembershipEffect::Remove, removing_lead),
+        )
+        .await?;
+        return Err(SpaceMemberError::ConfirmPreview(Box::new(preview)));
     }
     let remover = removing_lead.map_or(Remover::Themself, Remover::Lead);
     apply_member_removal(write, &caller.tenant_id, target, remover).await
@@ -1887,14 +1954,17 @@ async fn removal_preview(
     caller: &Caller,
     target: &member::Model,
     names: (String, String),
-    removing_lead: Option<Uuid>,
+    (membership, removing_lead): (AgentMembershipEffect, Option<Uuid>),
 ) -> Result<MemberRemovalPreview, SpaceMemberError> {
+    // Goals come before agents' work, so a list takes its locks in the write's order.
+    let departing = (target.account_id, removing_lead);
+    let goals = preview_passing_goals(write, &caller.tenant_id, target.space_id, departing).await?;
     let now = write.pick_now().await?;
     let (agents, withdrawn) = crate::preview_sponsored_agent_departures(
         write,
         &caller.tenant_id,
         &target.account_id.to_string(),
-        (target.space_id, crate::AgentMembershipEffect::Remove),
+        (target.space_id, membership),
         now,
     )
     .await
@@ -1903,13 +1973,23 @@ async fn removal_preview(
         (write, now),
         &caller.tenant_id,
         target.space_id,
-        (target.account_id, removing_lead),
-        (&withdrawn, PlannedRoster::Departs),
+        departing,
+        (
+            &withdrawn,
+            match membership {
+                AgentMembershipEffect::Keep => PlannedRoster::Lowered {
+                    to: SpaceRole::Viewer,
+                    new_owners: &[],
+                },
+                AgentMembershipEffect::Remove => PlannedRoster::Departs,
+            },
+        ),
     )
     .await?;
     Ok(MemberRemovalPreview {
         person_name: names.0,
         space_name: names.1,
+        goals,
         agents,
         requests,
     })

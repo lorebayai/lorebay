@@ -9,12 +9,15 @@ for the plugin's `SessionStart`, `UserPromptSubmit` arrival/command,
 
 ## Usage
 
-Install the plugin from this repo's marketplace at the server's release tag
-(`v0.1.4`), or `main` for a server built from `main`. `<url>` is the server's
-HTTPS origin, such as `https://lorebay.example.com:8443` (OAuth rejects
-`http://` outside `localhost`, `127.0.0.1` and `::1`). `<mcp>` is your
-namespace's MCP address from Lorebay's connect step or `bases.mcp` in
-`curl <url>/v1/discovery` plus `/` and your namespace slug.
+Install the CLI and sign in with `lorebay login --device --server <url>`; see
+the [root README](../README.md#getting-started) and
+[apps/cli/README.md](../apps/cli/README.md). Install the plugin from this
+repo's marketplace at the server's release tag (`v0.1.4`), or `main` for a
+server built from `main`. `<url>` is the server's HTTPS origin, such as
+`https://lorebay.example.com:8443` (OAuth rejects `http://` outside
+`localhost`, `127.0.0.1` and `::1`). `<mcp>` is your namespace's MCP address
+from Lorebay's connect step or `bases.mcp` in `curl <url>/v1/discovery` plus
+`/` and your namespace slug (from `lorebay namespace list`).
 
 With a private CA, set up each machine before the commands below: add `<server
 address> lorebay.example.com` to hosts, keep `ca.crt` at a fixed path (e.g.
@@ -85,11 +88,8 @@ disconnected or unauthorized, reconnect via Claude Code's MCP menu or
 `codex mcp login lorebay` and complete consent. After a new connection, the
 agent calls `join_space` again and its sponsor adds the tool.
 
-Install the CLI and sign in with `lorebay login --device --server <url>`; see
-the [root README](../README.md#getting-started) and
-[apps/cli/README.md](../apps/cli/README.md). In Claude Code and Codex shells,
-`SessionStart` hands the CLI the agent's sign-in so it runs as the agent; in
-Codex the hand-off begins at the first prompt.
+In Claude Code and Codex shells, `SessionStart` hands the CLI the agent's
+sign-in so it runs as the agent (in Codex from the first prompt).
 
 ## Configuration
 

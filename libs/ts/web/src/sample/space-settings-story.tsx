@@ -221,7 +221,7 @@ function seed(
     color: "Teal",
     visibility: state === "private" ? "Private" : "Open",
     personRole: "Contributor",
-    invites: "Owners and admins",
+    invites: "Owners and Admins",
     agentRole: "Contributor",
     approval: state === "new-agent" ? "Waits for a lead’s OK" : "Joins at once",
     tool: state === "agents" ? "" : "Claude Code",
@@ -563,18 +563,26 @@ function SpaceSettingsScenario({
     label: string,
     values: readonly string[],
     hint?: string,
+    defaultValue?: string,
   ): SpaceSetting {
     return {
       id: key,
       label,
       value: space[key],
+      defaultValue,
+      reset:
+        writable && defaultValue
+          ? () => {
+              reset(key, defaultValue);
+            }
+          : undefined,
       hint,
       saved: saved === key,
       edit: writable
         ? {
             label: "Edit " + label,
             field: {
-              kind: "radio",
+              kind: defaultValue ? "select" : "radio",
               label,
               initial: space[key],
               choices: choices(values),
@@ -668,10 +676,13 @@ function SpaceSettingsScenario({
           ["Contributor", "Viewer"],
           "Space roles set what people can do here.",
         ),
-        choice("invites", "Who adds people", [
-          "Owners and admins",
-          "Contributors too",
-        ]),
+        choice(
+          "invites",
+          "Who adds people",
+          ["Owners and Admins", "Contributors too"],
+          "Contributors add people as Contributor or Viewer.",
+          "Owners and Admins",
+        ),
       ],
     },
     {

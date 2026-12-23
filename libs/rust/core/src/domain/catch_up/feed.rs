@@ -184,15 +184,28 @@ pub(super) const CHANGE_KINDS: [&str; 5] = [
     "people_and_live_views",
 ];
 
+#[derive(Deserialize, Serialize)]
+struct FeedCursor {
+    at: i64,
+    total: usize,
+}
+
 pub(super) struct FeedPageRequest {
     pub limit: usize,
     pub boundary: Option<FeedKey>,
+    pub total: Option<usize>,
     binding: CursorBinding,
 }
 
 impl FeedPageRequest {
     pub fn cursor(&self, (ms, id): FeedKey) -> String {
         encode_keyset(&self.binding, SortKey::Integer(ms), id)
+    }
+
+    pub fn feed_cursor(&self, (ms, id): FeedKey, total: usize) -> Result<String, FeedError> {
+        let position =
+            serde_json::to_string(&FeedCursor { at: ms, total }).map_err(anyhow::Error::from)?;
+        Ok(encode_keyset(&self.binding, SortKey::Text(position), id))
     }
 }
 
@@ -234,14 +247,19 @@ impl FeedPosition {
         let scope =
             serde_json::to_string(&(&caller.tenant_id, filters)).map_err(anyhow::Error::from)?;
         let binding = cursor_binding(format!("{name}:{}", sha256_hex(&scope)), 1, caller);
+        let (boundary, total) = self.boundary(&binding)?;
         Ok(FeedPageRequest {
             limit,
-            boundary: self.boundary(&binding)?,
+            boundary,
+            total,
             binding,
         })
     }
 
-    fn boundary(&self, binding: &CursorBinding) -> Result<Option<FeedKey>, FeedError> {
+    fn boundary(
+        &self,
+        binding: &CursorBinding,
+    ) -> Result<(Option<FeedKey>, Option<usize>), FeedError> {
         if self.before.is_none() && self.before_card.is_some() {
             return Err(FeedError::Invalid(
                 "before_card",
@@ -257,7 +275,12 @@ impl FeedPosition {
         }
         if let Some(position) = decode_keyset(binding, self.cursor.as_deref(), invalid)? {
             return match position.sort_key {
-                SortKey::Integer(ms) => Ok(Some((ms, position.id))),
+                SortKey::Integer(ms) => Ok((Some((ms, position.id)), None)),
+                SortKey::Text(value) => {
+                    let cursor = serde_json::from_str::<FeedCursor>(&value)
+                        .map_err(|_| FeedError::Invalid("cursor", "Give a Feed cursor."))?;
+                    Ok((Some((cursor.at, position.id)), Some(cursor.total)))
+                }
                 _ => Err(FeedError::Invalid("cursor", "Give a Feed cursor.")),
             };
         }
@@ -270,12 +293,15 @@ impl FeedPosition {
                 "Give a time to the millisecond or second.",
             ));
         }
-        Ok(self.before.map(|time| {
-            (
-                time.timestamp_millis(),
-                self.before_card.unwrap_or(Uuid::nil()),
-            )
-        }))
+        Ok((
+            self.before.map(|time| {
+                (
+                    time.timestamp_millis(),
+                    self.before_card.unwrap_or(Uuid::nil()),
+                )
+            }),
+            None,
+        ))
     }
 }
 
@@ -308,8 +334,7 @@ pub async fn list_feed(
                 .as_ref()
                 .and_then(|_| spaces.first())
                 .map(|space| space.identity.clone());
-            let mut selection =
-                Selection::read(&access, &spaces, &filters, page.boundary, page.limit + 1).await?;
+            let mut selection = Selection::read(&access, &spaces, &filters, &page).await?;
             let Hydrated { items, words } =
                 hydrate(&access, &mut selection, &spaces, &filters, page.limit).await?;
             let namespace = words.identity(namespace, [tenant_scope(access.tenant)]);
@@ -317,8 +342,9 @@ pub async fn list_feed(
                 let scopes = [tenant_scope(access.tenant), space_scope(space.id)];
                 words.identity(space, scopes)
             });
+            let total = page.total.unwrap_or(selection.total);
             let next = selection.next();
-            finish_page((namespace, space), items, selection.total, next, &page)
+            finish_page((namespace, space), items, total, next, &page)
         })
         .await
 }
@@ -397,7 +423,7 @@ fn finish_page(
             at,
             card: (ms == next_ms).then_some(id),
         };
-        Some((page.cursor((ms, id)), before))
+        Some((page.feed_cursor((ms, id), total)?, before))
     } else {
         None
     };

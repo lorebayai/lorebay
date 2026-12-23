@@ -32,8 +32,10 @@ assert rows == [
     ('"~^/previews/"', "unmatched"),
 ], rows
 assert re.search(r"log_format lorebay_redacted [^;]*\$lorebay_logged_uri\b", rendered), "log_format"
+for name in ("docker/lorebayd.json", "native/install.py"):
+    assert "device_verification_rate_limit" not in (HERE.parent / name).read_text(), name
 if "--no-docker" in sys.argv[1:]:
-    print("Deployment Python syntax and registration/device maps passed; Docker checks skipped")
+    print("Deployment Python syntax, registration/device maps and default wrong-code limit passed; Docker checks skipped")
     raise SystemExit(0)
 
 compose = run(
@@ -113,4 +115,4 @@ with tempfile.TemporaryDirectory(prefix="lorebay-nginx-") as temporary:
         if len(re.findall(header, locations.get(location, ""))) != 1:
             raise SystemExit(f"nginx must forward the client address in location {location}")
 run("sh", "-n", HERE.parent / "docker/start-nginx.sh")
-print("Deployment Python syntax, registration/device maps, trusted Compose subnet and nginx forwarded-header checks passed")
+print("Deployment Python syntax, registration/device maps, default wrong-code limit, trusted Compose subnet and nginx forwarded-header checks passed")

@@ -80,6 +80,12 @@ export function TaskPanel(props: PanelProps) {
   const view = { ...props, ...lookup, files };
   switch (target.kind) {
     case "request": {
+      if (props.requestCard)
+        return (
+          <PanelFrame view={view} title="Request" context={scene.title}>
+            {props.requestCard.card(target.id)}
+          </PanelFrame>
+        );
       const question = scene.requests.find(({ id }) => id === target.id);
       return (
         question && (

@@ -1,10 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbErr, EntityTrait, FromQueryResult, QueryFilter, QueryOrder,
-    QuerySelect,
-};
+use sea_orm::{ColumnTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use uuid::Uuid;
 
 use super::feed::{
@@ -17,8 +14,11 @@ use super::feed_query::{
 };
 use super::mapping::scopes;
 use crate::domain::key::{KeyKind, format_key};
+use crate::domain::live_database_now;
+use crate::domain::person_request_input::DeclineReason;
 use crate::domain::person_request_list::{
-    knowledge_decision_outcome, request_blocking, request_wire_kind,
+    duplicate_entries, effective_requests, format_decline_reason, knowledge_decision_outcome,
+    request_blocking, request_wire_kind,
 };
 use crate::domain::request_decide::{decision_outcome, option_label};
 use crate::domain::request_notifications::{QuestionKey, question_key};
@@ -33,9 +33,7 @@ use crate::entity::{
 use crate::repository::{RequestRelayRepository, TaskVerdictRepository};
 use crate::{LibrarySettings, LibraryState};
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
-use sea_orm::sea_query::{
-    Alias, Expr, ExprTrait, Func, NullOrdering, Order, Query, WindowStatement,
-};
+use sea_orm::sea_query::{Expr, ExprTrait};
 
 pub(super) struct Hydrated {
     pub items: Vec<(FeedKey, FeedCard)>,
@@ -158,7 +156,7 @@ struct Records {
     verdicts: HashMap<Uuid, Vec<verdict::Model>>,
     proposals_by_decision: HashMap<Uuid, ProposalDecision>,
     relays_by_decision: HashMap<Uuid, relay::Model>,
-    legacy_proposals: HashMap<Uuid, ProposalDecision>,
+    duplicates: HashMap<Uuid, String>,
     words: Words,
 }
 
@@ -211,6 +209,8 @@ struct ProposalDecision {
     request_id: Uuid,
     knowledge_id: Uuid,
     status: String,
+    decline_reason: Option<String>,
+    decline_duplicate_of: Option<Uuid>,
     reject_reason: Option<String>,
 }
 
@@ -282,7 +282,7 @@ impl Records {
                 version_identities
             )),
             results: by_id!(load!(tx, tenant, delivered, result, Id)),
-            requests: by_id!(load!(tx, tenant, ids("request"), request, Id)),
+            requests: load_requests(access, ids("request")).await?,
             people: by_id!(load!(tx, tenant, people, person, Id)),
             agents,
             verdicts: load_verdicts(access, rows.clone()).await?,
@@ -326,7 +326,6 @@ impl Records {
             .chain(
                 self.proposals_by_decision
                     .values()
-                    .chain(self.legacy_proposals.values())
                     .flat_map(proposal_scopes),
             )
             .collect()
@@ -356,7 +355,7 @@ impl Records {
         &mut self,
         access: &FeedAccess<'_>,
         rows: impl Iterator<Item = &'a change::Model>,
-    ) -> Result<(), DbErr> {
+    ) -> Result<(), FeedError> {
         let (rows, others): (Vec<_>, Vec<_>) =
             rows.filter(|row| row.subkind == "answer").partition(|row| {
                 self.requests
@@ -393,69 +392,20 @@ impl Records {
             .into_iter()
             .map(|row| (row.id, row))
             .collect();
-        self.legacy_proposals = self
-            .load_legacy_proposals(
-                access,
-                rows.into_iter()
-                    .filter(|row| row.values.get("decision").is_none()),
-            )
-            .await?;
-        Ok(())
-    }
-
-    async fn load_legacy_proposals<'a>(
-        &self,
-        access: &FeedAccess<'_>,
-        rows: impl Iterator<Item = &'a change::Model>,
-    ) -> Result<HashMap<Uuid, ProposalDecision>, DbErr> {
-        use proposal::Column as P;
-        let ids = rows
-            .filter(|row| row.subkind == "answer")
-            .filter_map(|row| self.requests.get(&row.record_id))
-            .filter(|request| request.kind == "knowledge")
-            .map(|request| request.id)
+        let duplicate_ids = self
+            .proposals_by_decision
+            .values()
+            .filter_map(|proposal| proposal.decline_duplicate_of)
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect::<Vec<_>>();
-        let mut proposals = HashMap::new();
-        let columns = [
-            P::Id,
-            P::DecisionId,
-            P::RequestId,
-            P::KnowledgeId,
-            P::Status,
-            P::RejectReason,
-        ];
-        let rank = Alias::new("decision_rank");
-        let order = WindowStatement::partition_by(P::RequestId)
-            .order_by_with_nulls(P::DecidedAt, Order::Desc, NullOrdering::Last)
-            .order_by(P::CreatedAt, Order::Desc)
-            .order_by(P::Id, Order::Desc)
-            .take();
-        for batch in ids.chunks(200) {
-            let decisions = Query::select()
-                .columns(columns)
-                .from(proposal::Entity)
-                .expr_window_as(
-                    Func::cust(Alias::new("row_number")),
-                    order.clone(),
-                    rank.clone(),
-                )
-                .and_where(P::TenantId.eq(access.tenant))
-                .and_where(P::RequestId.is_in(batch.iter().copied()))
-                .and_where(P::Status.is_in(["approved", "rejected"]))
-                .to_owned();
-            let query = Query::select()
-                .columns(columns)
-                .from_subquery(decisions, Alias::new("proposal_decisions"))
-                .and_where(Expr::col(rank.clone()).eq(1))
-                .to_owned();
-            for decision in access.tx.query_all(&query).await? {
-                let row = ProposalDecision::from_query_result(&decision, "")?;
-                proposals.insert(row.request_id, row);
-            }
-        }
-        Ok(proposals)
+        self.duplicates =
+            duplicate_entries(access.state, access.tx, Some(access.caller), &duplicate_ids)
+                .await?
+                .into_iter()
+                .map(|entry| (entry.id, entry.path))
+                .collect();
+        Ok(())
     }
 
     fn knowledge_version(
@@ -711,23 +661,26 @@ impl Records {
 
     fn answer(&self, row: &change::Model, request: &request::Model) -> String {
         let decision = stored_decision(row);
-        let proposal = if let Some(id) = decision {
+        let proposal = decision.and_then(|id| {
             self.proposals_by_decision
                 .get(&id)
                 .filter(|proposal| proposal.request_id == request.id)
-        } else if row.values.get("decision").is_none() {
-            self.legacy_proposals.get(&request.id)
-        } else {
-            None
-        };
+        });
         if let Some(proposal) = proposal {
             let reason = self
                 .words
                 .visible(proposal_scopes(proposal), || {
-                    proposal.reject_reason.as_deref()
+                    let code = proposal
+                        .decline_reason
+                        .as_deref()
+                        .and_then(|code| DeclineReason::try_from(code).ok());
+                    let path = proposal
+                        .decline_duplicate_of
+                        .and_then(|id| self.duplicates.get(&id).map(String::as_str));
+                    format_decline_reason(code, path, proposal.reject_reason.as_deref())
                 })
                 .flatten();
-            return knowledge_decision_outcome(&proposal.status, reason).1;
+            return knowledge_decision_outcome(&proposal.status, reason.as_deref()).1;
         }
         decision
             .and_then(|id| self.relays_by_decision.get(&id))
@@ -789,6 +742,8 @@ fn proposal_decisions(
             P::RequestId,
             P::KnowledgeId,
             P::Status,
+            P::DeclineReason,
+            P::DeclineDuplicateOf,
             P::RejectReason,
         ])
         .into_model()
@@ -799,6 +754,22 @@ fn version_identities(
 ) -> sea_orm::Selector<sea_orm::SelectModel<VersionIdentity>> {
     use version::Column as V;
     query.select_only().columns([V::Id, V::Kind]).into_model()
+}
+
+async fn load_requests(
+    access: &FeedAccess<'_>,
+    ids: impl Iterator<Item = Uuid>,
+) -> Result<HashMap<Uuid, request::Model>, FeedError> {
+    let requests = load!(access.tx, access.tenant, ids, request, Id);
+    if requests.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let now = live_database_now(access.tx).await?;
+    let mut effective = Vec::with_capacity(requests.len());
+    for chunk in requests.chunks(200) {
+        effective.extend(effective_requests(access.tx, chunk, now).await?);
+    }
+    Ok(by_id!(effective))
 }
 
 async fn load_agents(

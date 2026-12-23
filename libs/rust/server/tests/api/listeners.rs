@@ -29,6 +29,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 
 use tracing::instrument::WithSubscriber;
+use url::Url;
 
 use crate::helpers::{Fixture, ListenerAddresses, TEST_HASH_KEY, host_job, public_listener};
 use crate::{CONNECT_RETRY_DELAY, REQUEST_TIMEOUT, STARTUP_TIMEOUT};
@@ -117,6 +118,21 @@ async fn assert_listener_refusals(config: &ServerConfig) {
         assert!(error.to_string().contains(listener));
         assert!(!data.exists());
     }
+    let mut config = config.clone();
+    config.previews.renderer_url = Some(Url::parse("http://127.0.0.1:1").unwrap());
+    let mut listeners = bound_listeners().await;
+    listeners.render = Some(TcpListener::bind("0.0.0.0:0").await.unwrap());
+    let data = config.data_directory.clone();
+    let refused = Server::builder(config).serve(listeners, pending());
+    let error = timeout(STARTUP_TIMEOUT, refused)
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("previews.render_source_url"),
+        "{error}"
+    );
+    assert!(!data.exists());
 }
 
 async fn bound_listeners() -> ServerListeners {

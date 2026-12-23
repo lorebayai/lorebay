@@ -211,7 +211,7 @@ async fn build_results(
         let preview = if with_previews {
             let size = stored_size(&row)?;
             let jobs = jobs_by_version.remove(&row.id).unwrap_or_default();
-            Some(file_preview(row.id, &name, size, renderer, &jobs)?)
+            Some(file_preview(&row, &name, size, renderer, &jobs)?)
         } else {
             None
         };

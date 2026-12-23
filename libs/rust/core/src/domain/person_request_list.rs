@@ -1072,7 +1072,7 @@ impl RequestProjection<'_> {
         row: &space_person_request::Model,
         proposals: &[KnowledgeProposal],
     ) -> Result<Option<RequestResolution>, PersonRequestError> {
-        let knowledge = knowledge_resolution(row, proposals);
+        let knowledge = knowledge_resolution(row, self.children, proposals);
         let Some(decision) = row
             .resolution_decision
             .as_deref()
@@ -1710,23 +1710,28 @@ fn format_vendor_mark(mark: &AgentVendorMark) -> String {
 
 fn knowledge_resolution(
     row: &space_person_request::Model,
+    children: &[(proposal::Model, Option<entry::Model>)],
     proposals: &[KnowledgeProposal],
 ) -> Option<(&'static str, String)> {
-    let last = proposals
+    let decision = row
+        .decision_id
+        .filter(|_| row.kind == "knowledge" && row.status == "resolved")?;
+    let (child, _) = children
         .iter()
-        .filter(|_| row.kind == "knowledge")
-        .filter(|proposal| {
-            matches!(
+        .find(|(child, _)| child.request_id == row.id && child.decision_id == Some(decision))?;
+    let id = child.id.to_string();
+    let closing = proposals.iter().find(|proposal| {
+        proposal.id == id
+            && matches!(
                 proposal.status,
                 PersonRequestStatus::Approved
                     | PersonRequestStatus::Rejected
                     | PersonRequestStatus::Dismissed
             )
-        })
-        .max_by_key(|proposal| proposal.decided_at)?;
+    })?;
     Some(knowledge_decision_outcome(
-        last.status.as_str(),
-        last.reject_reason.as_deref(),
+        closing.status.as_str(),
+        closing.reject_reason.as_deref(),
     ))
 }
 
@@ -2038,6 +2043,19 @@ pub(super) fn approval_values(
     serde_json::from_value(row.values.clone().unwrap_or_else(|| json!([])))
 }
 
+pub(super) async fn effective_requests(
+    tx: &DatabaseTransaction,
+    rows: &[space_person_request::Model],
+    now: DateTime<Utc>,
+) -> Result<Vec<space_person_request::Model>, DbErr> {
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
+    let (holds, picks) = project_picks(tx, &ids, now).await?;
+    Ok(computed_requests(rows, &holds, &picks))
+}
+
 fn computed_requests(
     rows: &[space_person_request::Model],
     holds: &[space_request_hold::Model],
@@ -2209,14 +2227,28 @@ async fn projection_history(
     let ids = children
         .iter()
         .filter_map(|(child, _)| child.decline_duplicate_of)
-        .collect::<BTreeSet<_>>();
-    let duplicates = KnowledgeRepository::builder()
-        .connection(handle.transaction())
-        .build()
-        .by_ids(&ids.into_iter().collect::<Vec<_>>())
-        .await?;
-    let duplicates = readable_entries(state, handle.transaction(), reader, duplicates).await?;
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let duplicates = duplicate_entries(state, handle.transaction(), reader, &ids).await?;
     Ok((children, assignments, approvals, versions, duplicates))
+}
+
+pub(super) async fn duplicate_entries(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    reader: Option<&Caller>,
+    ids: &[Uuid],
+) -> anyhow::Result<Vec<entry::Model>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let duplicates = KnowledgeRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(ids)
+        .await?;
+    readable_entries(state, tx, reader, duplicates).await
 }
 
 pub(super) fn request_blocking(row: &space_person_request::Model) -> bool {
@@ -2306,7 +2338,7 @@ pub(super) fn proposal_decision(
     }
 }
 
-fn format_decline_reason(
+pub(super) fn format_decline_reason(
     reason: Option<DeclineReason>,
     path: Option<&str>,
     text: Option<&str>,

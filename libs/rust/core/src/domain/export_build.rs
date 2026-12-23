@@ -82,7 +82,7 @@ impl Job for BuildExportsJob {
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
         let tick = context.clone();
         let mut schedule = Schedule {
-            failed: HashMap::new(),
+            attempted: HashMap::new(),
             next_expiry: Instant::now(),
         };
         Box::pin(every(context, Duration::from_secs(1), async move || {
@@ -92,7 +92,7 @@ impl Job for BuildExportsJob {
 }
 
 struct Schedule {
-    failed: HashMap<Uuid, Instant>,
+    attempted: HashMap<Uuid, Instant>,
     next_expiry: Instant,
 }
 
@@ -121,8 +121,8 @@ impl Schedule {
                 };
                 self.next_expiry = Instant::now() + delay;
             }
-            self.failed.retain(|_, at| at.elapsed() < RETRY_DELAY);
-            let skipped = self.failed.keys().copied().collect();
+            self.attempted.retain(|_, at| at.elapsed() < RETRY_DELAY);
+            let skipped = self.attempted.keys().copied().collect();
             let next = context
                 .step(state.run_server_read(async |handle| {
                     let tx = handle.transaction();
@@ -136,11 +136,11 @@ impl Schedule {
                     )
                 }))
                 .await?;
-            if let Some(row) = next
-                && let Err(error) = build_export(context, &state, &streams, &row).await
-            {
-                tracing::warn!(export_id = %row.id, %error, "could not build export");
-                self.failed.insert(row.id, Instant::now());
+            if let Some(row) = next {
+                if let Err(error) = build_export(context, &state, &streams, &row).await {
+                    tracing::warn!(export_id = %row.id, %error, "could not build export");
+                }
+                self.attempted.insert(row.id, Instant::now());
             }
             Ok(())
         })

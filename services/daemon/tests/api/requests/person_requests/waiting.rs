@@ -653,7 +653,7 @@ async fn waiting_resolved_uses_profile_day_and_keeps_passed_on_requests() {
             &bob,
             Method::PATCH,
             &alice_member,
-            json!({"role":"viewer"}),
+            json!({"role":"viewer","confirm":true}),
         )
         .await,
         StatusCode::OK,

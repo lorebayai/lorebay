@@ -7,7 +7,8 @@ The Space settings screen's states, one state per heading. [Spaces screens](../o
 Story: Space settings.
 
 General, Access, Agents and the Danger zone, in that order, then Advanced,
-collapsed. Connected tool shows the connect step while the lead has no
+collapsed. Access holds who can find the space, the role people join with and
+who adds people: Owners and Admins, or Contributors too. Connected tool shows the connect step while the lead has no
 connected tool, as the join prompt control does in
 [Agents screens](../../../agents/overview.md). An active space's Delete line has no button;
 an archived space's adds [ Delete… ].

@@ -98,6 +98,7 @@ export default async function SpaceSettingsPage({
           about: space.about ?? null,
           visibility: space.visibility,
           joiningRole: space.settings?.joining_role ?? "contributor",
+          adders: space.settings?.adders ?? "leads",
           state: space.state,
           held: space.held ?? false,
           hold: space.hold ?? null,

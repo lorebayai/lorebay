@@ -818,6 +818,29 @@ def _choice_only_fields(fields: dict[str, str]) -> dict[str, str]:
     return {k: v for k, v in fields.items() if k in CHOICE_FIELDS}
 
 
+def _take_session_agent(paths: dict[str, Path], session_id: str, mcp_url: str) -> str | None:
+    taken: list[str] = []
+
+    def mutate(doc: dict[str, Any]) -> dict[str, Any]:
+        taken.clear()
+        current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
+        entry = current.get(session_id)
+        if not isinstance(entry, dict) or _normalize_url(entry.get("server")) != mcp_url:
+            return doc
+        bound_agent = _nonempty_str(entry.get("agent_id"))
+        if not bound_agent:
+            return doc
+        taken.append(bound_agent)
+        updated_sessions = dict(current)
+        updated_sessions[session_id] = {
+            k: v for k, v in entry.items() if k != "agent_id" and k not in AGENT_SCOPED_FIELDS
+        }
+        return _sessions_doc(doc, updated_sessions)
+
+    update_json_file(paths["sessions"], mutate)
+    return taken[0] if taken else None
+
+
 def _note_reached(sessions_path: Path, mcp_url: str) -> None:
     now = time.time()
 
@@ -1507,6 +1530,8 @@ def handle_session_start(payload: dict[str, Any]) -> int:
             f"Lorebay session_id: {session_id}\nLorebay sign-in expired or unauthorized; call get_session_start over MCP.",
         )
     if status in {403, 404}:
+        if status == 404:
+            _take_session_agent(paths, session_id, mcp_url)
         return _emit_hook_context(
             "SessionStart",
             f"Lorebay session_id: {session_id}\n{_problem_detail(status, body)}",
@@ -3543,13 +3568,19 @@ def handle_pre_tool_use(payload: dict[str, Any]) -> int:
         updated["session_id"] = session_id
     if not _nonempty_str(updated.get("agent_id")):
         paths = state_paths(harness)
-        sessions_doc = read_json(paths["sessions"])
-        sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
-        entry = sessions.get(session_id)
-        if isinstance(entry, dict) and _normalize_url(entry.get("server")) == mcp_url:
-            bound_agent = _nonempty_str(entry.get("agent_id"))
-            if bound_agent:
-                updated["agent_id"] = bound_agent
+        if tool_name.endswith("__get_session_start"):
+            bound_agent = _take_session_agent(paths, session_id, mcp_url)
+        else:
+            sessions_doc = read_json(paths["sessions"])
+            sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
+            entry = sessions.get(session_id)
+            bound_agent = (
+                _nonempty_str(entry.get("agent_id"))
+                if isinstance(entry, dict) and _normalize_url(entry.get("server")) == mcp_url
+                else None
+            )
+        if bound_agent:
+            updated["agent_id"] = bound_agent
     if updated == tool_input:
         return 0
     claude_auto = harness == "claude" and payload.get("permission_mode") == "auto"

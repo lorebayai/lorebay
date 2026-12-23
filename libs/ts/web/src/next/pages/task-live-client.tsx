@@ -1,0 +1,565 @@
+"use client";
+
+import { useRouter, useSearchParams } from "next/navigation";
+import {
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from "react";
+
+import type { TaskDetail } from "../../api/tasks";
+import type { Outline } from "../../live/live-outline";
+import { routePath } from "../../routes";
+import {
+  sceneRouteHref,
+  type SceneNavigation,
+} from "../../shell/route-navigation";
+import {
+  TaskLiveView,
+  type TaskLiveAddress,
+  type TaskLiveViewProps,
+} from "../../views/spaces/outlines/task-live-view/task-live-view";
+import { taskQuestionBinding } from "../../views/spaces/outlines/task-live-view/model";
+import { CurrentLiveView } from "../layouts/current-namespace";
+import { spaceFileHref } from "./files-data";
+import {
+  CHAPTER,
+  decided,
+  isReview,
+  liveTask,
+  projectLiveScene,
+  requestWording,
+  waitingItem,
+} from "./task-live-projection";
+import { LiveRequest } from "./task-live-request";
+import {
+  canActInSpace,
+  projectTask,
+  waitingHoldEntry,
+  type TaskClock,
+  type TaskSpaceAccess,
+} from "./task-projection";
+import { useTaskDecision } from "./task-session";
+import { taskFileContentUrl } from "./task-texts";
+import { useDevice } from "./use-phone";
+
+const noop = () => {};
+
+function useMinuteClock(clock: TaskClock, running: boolean): TaskClock {
+  const [now, setNow] = useState(clock.now);
+  useEffect(() => {
+    if (!running) return;
+    const timer = setInterval(() => {
+      setNow(Date.now());
+    }, 60_000);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [running]);
+  return useMemo(
+    () => ({ timeZone: clock.timeZone, now: Math.max(now, clock.now) }),
+    [clock, now],
+  );
+}
+
+export interface TaskLiveClientProps {
+  scene: SceneNavigation;
+  webBase: string;
+  namespaceId: string;
+  reader: string;
+  space: TaskSpaceAccess;
+  detail: TaskDetail;
+  index: Outline;
+  chapter: Outline | null;
+  clock: TaskClock;
+}
+
+export function TaskLiveClient({
+  scene,
+  webBase,
+  namespaceId,
+  reader,
+  space,
+  detail,
+  index: firstIndex,
+  chapter: firstChapter,
+  clock: pageClock,
+}: TaskLiveClientProps) {
+  const router = useRouter();
+  const context = useContext(CurrentLiveView);
+  const device = useDevice();
+  const phone = device === "phone";
+  const at = useSearchParams().get("at") ?? undefined;
+  const [first] = useState(() => ({
+    index: firstIndex,
+    chapter: firstChapter ?? undefined,
+    selected: firstChapter?.chapters[0]?.number,
+  }));
+  const account = context?.reader;
+  const { draw } = context ?? {};
+  useLayoutEffect(
+    () =>
+      account
+        ? draw?.({
+            reader: account,
+            namespaceId,
+            namespace: scene.namespace,
+            spaceId: scene.spaceId,
+            space: scene.spaceSlug,
+            task: detail.task_id,
+            key: detail.key,
+            ...first,
+          })
+        : undefined,
+    [
+      account,
+      draw,
+      namespaceId,
+      scene.namespace,
+      scene.spaceId,
+      scene.spaceSlug,
+      detail.task_id,
+      detail.key,
+      first,
+    ],
+  );
+  const registered = context?.page?.task === detail.task_id;
+  const session = registered ? context.outline.session : undefined;
+  const snapshot = session ? context?.outline.snapshot : undefined;
+  const index = snapshot ? snapshot.index : first.index;
+  const latest = index?.header?.latest_chapter ?? undefined;
+  const number =
+    at === undefined ? latest : CHAPTER.test(at) ? Number(at) : undefined;
+  const selected = snapshot ? snapshot.selected : first.selected;
+  const body = (snapshot ? snapshot.body : first.chapter) ?? null;
+
+  useEffect(() => {
+    if (number !== undefined) session?.select(number, at === undefined);
+  }, [session, number, at]);
+
+  const checked = index?.header?.ended_at
+    ? index.objects
+        .flatMap((row) => (row.kind === "verification_outcome" ? [row.at] : []))
+        .sort()
+        .at(-1)
+    : undefined;
+  const [firstChecked] = useState(checked);
+  // The header holds no result, verdict or reason: read the task again when they can change.
+  const summary = index?.header?.summary;
+  const moved =
+    summary &&
+    [
+      summary.state_changed_at,
+      summary.attempt,
+      summary.review,
+      summary.review_revision,
+      checked,
+    ].join();
+  const read = [
+    detail.state_changed_at,
+    detail.attempt,
+    detail.review,
+    detail.review_revision,
+    firstChecked,
+  ].join();
+  const readNow = useEffectEvent(() => {
+    if (moved !== read) router.refresh();
+  });
+  useEffect(() => {
+    if (moved) readNow();
+  }, [moved]);
+
+  const [view, setView] = useState<Omit<TaskLiveAddress, "chapterId">>(() => ({
+    mode: "canvas",
+    zoom: at === undefined ? 1 : 2,
+  }));
+  const address: TaskLiveAddress = {
+    ...view,
+    mode: device === "desktop" ? view.mode : "outline",
+    chapterId: at,
+  };
+  const canvas = device === "desktop" && view.mode === "canvas";
+  const more = index?.next_cursor != null;
+  const status = snapshot?.status;
+  useEffect(() => {
+    // The canvas draws the whole road; the outline pages as it is read.
+    if (canvas && more && status === "ready") session?.loadMore();
+  }, [canvas, more, status, session, index?.next_cursor]);
+
+  const [order, setOrder] = useState<"newest" | "oldest">("newest");
+  const clock = useMinuteClock(
+    pageClock,
+    !detail.ended_at && !index?.header?.ended_at,
+  );
+  const source = {
+    webBase,
+    namespace: scene.namespace,
+    space: scene.spaceSlug,
+    task: detail.task_id,
+  };
+  const permissions = scene.navigation.permissions;
+  const canAct =
+    (permissions?.has("write_content") ?? false) && canActInSpace(space);
+  const task = liveTask(detail, index);
+  const waits = index?.header?.waits ?? [];
+  const answerable = waits.filter((entry) => !isReview(entry));
+  const own = answerable.filter(({ waits_on }) => waits_on?.id === reader);
+  const [chosen, setChosen] = useState<string>();
+  const [sheet, setSheet] = useState<string>();
+  const selectedId =
+    view.selection?.kind === "request" ? view.selection.id : undefined;
+  // A screen narrowed to a phone keeps the request its panel had open.
+  const openId = phone ? (sheet ?? selectedId) : selectedId;
+  // The request a person has open stays that one, whatever happens to it.
+  const [held, setHeld] = useState<(typeof waits)[number]>();
+  if (held?.id !== openId) {
+    const next = waits.find(({ id }) => id === openId);
+    if (next || held) setHeld(next);
+  }
+  const current = held && waits.find(({ id }) => id === held.id);
+  // An index being read again says nothing about what still waits.
+  const closed = held && index && !current;
+  // Read oldest first, the newest rows may be in the open chapter only. A
+  // withdrawn request has an outcome nobody answered.
+  const settled = closed
+    ? [...index.objects, ...(body?.objects ?? [])].flatMap((row) =>
+        row.kind === "outcome" &&
+        row.record.id === held.id &&
+        row.record.resolution
+          ? [row.record]
+          : [],
+      )[0]
+    : undefined;
+  const settledBy = settled && decided(settled);
+  const request =
+    current ??
+    held ??
+    answerable.find(({ id }) => id === chosen) ??
+    own[0] ??
+    answerable[0];
+  const holds = own.flatMap(
+    (entry) => waitingHoldEntry(task, entry, clock) ?? [],
+  );
+  const decision = useTaskDecision(
+    source,
+    canAct,
+    request?.id,
+    holds,
+    () => {
+      session?.refresh();
+    },
+    clock.timeZone,
+    reader,
+  );
+
+  const links = useMemo(() => {
+    const route = (name: "task" | "task_live" | "request", key: string) =>
+      sceneRouteHref(webBase, scene, name, key);
+    const task = route("task", detail.key) ?? "";
+    return {
+      route,
+      task,
+      live: route("task_live", detail.key) ?? "",
+      request: (key: string) => {
+        const target = URL.parse(task, webBase);
+        target?.searchParams.set("request", key);
+        return target?.href;
+      },
+      file: (name: string, version?: number) =>
+        spaceFileHref(webBase, scene, name, version),
+    };
+  }, [webBase, scene, detail.key]);
+  const chapterQuery = at === undefined ? "" : `?at=${at}`;
+
+  const onLatest = number !== undefined && selected === number;
+  const opened = onLatest && body?.chapters[0]?.number === number ? body : null;
+  const chapterState =
+    opened || number === undefined
+      ? undefined
+      : onLatest && snapshot?.chapterUnavailable
+        ? "unavailable"
+        : snapshot?.status === "offline"
+          ? "offline"
+          : "loading";
+  const people = snapshot?.people;
+  const live = useMemo(() => {
+    return projectLiveScene({
+      detail,
+      index,
+      open: {
+        number,
+        body: opened,
+        state:
+          chapterState === "offline"
+            ? { retry: () => session?.retry() }
+            : chapterState,
+      },
+      people: people ?? [],
+      reader,
+      clock,
+      liveHref: links.live,
+      taskHref: links.task,
+      chapterHref: (chapter) => `${links.live}?at=${String(chapter)}`,
+      childHref: (key) => links.route("task_live", key),
+      knowledgeHref: routePath("knowledge", {
+        namespace: scene.namespace,
+        space: scene.spaceSlug,
+      }),
+      requestHref: (key) => links.route("request", key),
+      download: (file, version) =>
+        taskFileContentUrl(
+          {
+            webBase,
+            namespace: scene.namespace,
+            space: scene.spaceSlug,
+            task: detail.task_id,
+          },
+          file,
+          version,
+        ).href,
+      fileHref: links.file,
+    });
+  }, [
+    webBase,
+    scene,
+    detail,
+    index,
+    number,
+    opened,
+    chapterState,
+    session,
+    people,
+    reader,
+    clock,
+    links,
+  ]);
+  const offline = snapshot?.status === "offline";
+  const shown = offline
+    ? {
+        ...live,
+        notice: { kind: "offline" as const, text: "Can’t update this page." },
+      }
+    : live;
+
+  const answerRecord = decision.answerRecord;
+  const answered = live.requests.find(({ id }) => id === request?.id);
+  const subject = answered && taskQuestionBinding(scene.namespace, answered);
+  const answers: TaskLiveViewProps["answers"] =
+    answerRecord && subject
+      ? {
+          [subject.requestId]: {
+            subject,
+            optionId: answerRecord.optionId,
+            text: answerRecord.words,
+            status: answerRecord.due === undefined ? "recorded" : "held",
+            when: answerRecord.date,
+            channel: answerRecord.channel,
+          },
+        }
+      : {};
+
+  const position = own.findIndex(({ id }) => id === request?.id);
+  const step = (by: number) => {
+    const next = own[(position + own.length + by) % own.length]?.id;
+    setChosen(next);
+    if (phone) setSheet(next);
+    else if (next)
+      setView({ ...view, selection: { kind: "request", id: next } });
+  };
+  // A question asked without blocking waits on its reader just the same, and one
+  // this reader just settled has left the waits but still owes them its receipt.
+  const asking = request && {
+    ...task,
+    state: task.state === "working" ? ("waiting" as const) : task.state,
+    waiting_requests: [
+      ...task.waiting_requests.filter(({ id }) => id !== request.id),
+      waitingItem(request),
+    ],
+  };
+  const projected = projectTask(asking ?? task, {
+    reader,
+    space,
+    writable: canAct,
+    clock,
+    checkpoints: [],
+    result: task.result,
+    files: [],
+    waitingRequest: request,
+    taskHref: links.task,
+    requestHref: links.request,
+    fileHref: links.file,
+  });
+  const close = () => {
+    setSheet(undefined);
+    setView({ ...view, selection: undefined });
+  };
+  const card = (variant: "dock" | "card") =>
+    request && (
+      <LiveRequest
+        key={request.id}
+        variant={variant}
+        requestHref={links.request(request.key ?? "")}
+        closed={
+          closed
+            ? {
+                id: request.id,
+                title: requestWording(request),
+                asker: request.requester_agent_name ?? live.agent,
+                outcome:
+                  settledBy &&
+                  [
+                    settledBy.mark,
+                    settled.resolution?.by?.id === reader
+                      ? "you"
+                      : settledBy.by,
+                    settledBy.answer,
+                  ]
+                    .filter(Boolean)
+                    .join(" · "),
+                close,
+              }
+            : undefined
+        }
+        {...scene}
+        {...projected}
+        canAct={canAct}
+        webBase={webBase}
+        taskId={detail.task_id}
+        taskKey={detail.key}
+        taskHref={links.task}
+        device={phone ? "phone" : "desktop"}
+        availability={offline ? "read-only" : "ready"}
+        decisionOpen={sheet === request.id}
+        onDecisionOpenChange={(next) => {
+          setSheet(next ? request.id : undefined);
+        }}
+        navigate={(href) => {
+          router.push(href);
+        }}
+        onRetry={() => session?.retry()}
+        answerRecord={answerRecord}
+        requestPager={
+          position >= 0 && own.length > 1
+            ? {
+                position: position + 1,
+                total: own.length,
+                onPrevious: () => {
+                  step(-1);
+                },
+                onNext: () => {
+                  step(1);
+                },
+              }
+            : undefined
+        }
+        onAnswer={decision.onAnswer}
+        onApproval={decision.onApproval}
+        onUndoAnswer={decision.onUndoAnswer}
+      />
+    );
+
+  if (
+    context &&
+    (context.endingSession || (registered && status === "refused"))
+  )
+    return null;
+
+  return (
+    <TaskLiveView
+      {...scene}
+      webBase={webBase}
+      taskId={detail.task_id}
+      taskKey={detail.key}
+      readerId={reader}
+      scene={shown}
+      address={address}
+      phone={phone}
+      shortcuts
+      actors={Object.fromEntries(
+        [live.agent, ...live.children.map(({ actor }) => actor)].map((name) => [
+          name,
+          { name },
+        ]),
+      )}
+      availability={
+        at !== undefined &&
+        (number === undefined ||
+          (snapshot ? onLatest && snapshot.chapterUnavailable : !first.chapter))
+          ? "unavailable"
+          : undefined
+      }
+      answers={answers}
+      linkQuery={chapterQuery}
+      pause={
+        session && {
+          paused: snapshot?.paused ?? false,
+          arrivals: snapshot?.arrivals ?? 0,
+          onChange: (next) => {
+            session.setPaused(next);
+          },
+        }
+      }
+      chapterPage={
+        more
+          ? {
+              has: true,
+              loading: status === "reading",
+              load: () => session?.loadMore(),
+            }
+          : undefined
+      }
+      requestCard={{
+        select: (id, show) => {
+          setChosen(id);
+          if (show) setSheet(id);
+        },
+        card: () => card("card"),
+        dock: phone && request ? card("dock") : undefined,
+      }}
+      outlineOrder={order}
+      onOutlineOrderChange={(next) => {
+        setOrder(next);
+        session?.setOrder(next);
+      }}
+      onAddressChange={({ chapterId, mode, ...next }) => {
+        setView({
+          ...next,
+          mode: device === "desktop" ? mode : view.mode,
+        });
+        if (chapterId === at) return;
+        const url = new URL(window.location.href);
+        if (chapterId) url.searchParams.set("at", chapterId);
+        else url.searchParams.delete("at");
+        window.history.pushState(null, "", url);
+      }}
+      onBack={() => {
+        router.push(
+          routePath("tasks", {
+            namespace: scene.namespace,
+            space: scene.spaceSlug,
+          }),
+        );
+      }}
+      onRetry={() => session?.retry()}
+      onNavigate={(href) => {
+        router.push(href);
+      }}
+      onCopyLink={noop}
+      canAnswer={(id) => canAct && own.some((entry) => entry.id === id)}
+      canDecideProposal={false}
+      onAnswer={noop}
+      onUndo={(pick) => {
+        const ask = projected.scene.ask;
+        if (ask?.id === pick.subject.requestId && answerRecord)
+          void decision.onUndoAnswer(ask, answerRecord);
+      }}
+      onProposal={noop}
+      onVerdict={noop}
+      onSuggest={noop}
+      onWithdraw={noop}
+    />
+  );
+}
