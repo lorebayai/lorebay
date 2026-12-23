@@ -364,6 +364,8 @@ export function provenanceFor(locale: string, entry: Entry) {
 
 export interface Waiting {
   actor: string;
+  /** Set for an agent, whose tool may not be known. */
+  agent?: boolean;
   harness?: string;
   title: string;
   age: string;

@@ -311,6 +311,7 @@ export async function readKnowledgeReviewData({
     title: proposalTitle(waitingRow),
     age: ageAndHours(t, waitingRow.created_at, nowMs).age,
     actor: waitingRow.requester_agent_name ?? waitingRow.requested_by,
+    agent: Boolean(waitingRow.requester_agent_name),
     harness: waitingRow.asker?.vendor?.name,
   };
   const hiddenRules = proposalRows.filter(hidesRule).length;
