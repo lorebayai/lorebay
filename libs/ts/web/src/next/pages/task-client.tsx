@@ -147,6 +147,7 @@ export function TaskClient({
   );
   const finished = task.state === "done";
   // Opening a finished task reads its results, which New for you and the Tasks list go by.
+  // A result can reach the Inbox after the page opened; its hint rereads `first`.
   useEffect(() => {
     if (!finished) return;
     void markTaskOpenedAction({
@@ -155,7 +156,7 @@ export function TaskClient({
     }).then((marked) => {
       if (marked.ok && marked.value > 0) refresh();
     });
-  }, [finished, namespaceId, refresh, task.task_id]);
+  }, [finished, first, namespaceId, refresh, task.task_id]);
   const source = {
     webBase,
     namespace: scene.namespace,

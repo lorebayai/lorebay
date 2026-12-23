@@ -445,7 +445,7 @@ const sharedRoutes = {
     surface: "space_pages",
     audience: { permission: "read_content" },
     frame: "shell",
-    hints: ["tasks", "requests", "comments", "files"],
+    hints: ["tasks", "requests", "comments", "files", "inbox"],
   },
   task_live: {
     path: "/[namespace]/[space]/tasks/[key]/live",
