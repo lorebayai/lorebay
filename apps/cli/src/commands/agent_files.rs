@@ -141,17 +141,20 @@ fn storage_output(body: Value) -> Outcome {
         .into_iter()
         .map(|(label, field)| Field::SingleLine(label, display_field(&body, field)))
         .collect();
-    if let Some(limits) = body["limits"].as_array() {
+    if let Some(limits) = body["limits"]
+        .as_array()
+        .filter(|limits| !limits.is_empty())
+    {
         let limits = limits
             .iter()
             .map(|limit| {
-                format!(
+                output::safe(&format!(
                     "{} · {} of {} · set by {}",
                     display_field(limit, "kind"),
-                    limit["used"],
-                    limit["included"],
+                    display_field(limit, "used"),
+                    display_field(limit, "included"),
                     display_field(limit, "set_by")
-                )
+                ))
             })
             .collect::<Vec<_>>()
             .join("\n");

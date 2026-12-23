@@ -297,6 +297,55 @@ impl TryFrom<AgentFileRead> for FileDetailResponse {
     }
 }
 
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct FileStorageResponse {
+    space_id: String,
+    current: u64,
+    older: u64,
+    evidence: u64,
+    total: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    limits: Option<Vec<LimitResponse>>,
+}
+
+impl From<SpaceFileStorage> for FileStorageResponse {
+    fn from(storage: SpaceFileStorage) -> Self {
+        Self {
+            space_id: storage.space_id,
+            current: storage.current,
+            older: storage.older,
+            evidence: storage.evidence,
+            total: storage.total,
+            limits: storage
+                .limits
+                .map(|limits| limits.into_iter().map(Into::into).collect()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct LimitResponse {
+    kind: String,
+    used: u64,
+    included: u64,
+    stop: u64,
+    set_by: String,
+}
+
+impl From<Limit> for LimitResponse {
+    fn from(limit: Limit) -> Self {
+        Self {
+            kind: limit.kind,
+            used: limit.used,
+            included: limit.included,
+            stop: limit.stop,
+            set_by: limit.set_by,
+        }
+    }
+}
+
 #[utoipa::path(
     get,
     path = "/v1/namespaces/{namespace}/spaces/{space}/files",
@@ -386,53 +435,6 @@ pub(crate) async fn read<S: WebApiState>(
         .await?
         .try_into()?,
     ))
-}
-
-#[derive(Clone, Debug, Serialize, ToSchema)]
-struct LimitResponse {
-    kind: String,
-    used: u64,
-    included: u64,
-    stop: u64,
-    set_by: String,
-}
-
-impl From<Limit> for LimitResponse {
-    fn from(limit: Limit) -> Self {
-        Self {
-            kind: limit.kind,
-            used: limit.used,
-            included: limit.included,
-            stop: limit.stop,
-            set_by: limit.set_by,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, ToSchema)]
-pub(crate) struct FileStorageResponse {
-    space_id: String,
-    current: u64,
-    older: u64,
-    evidence: u64,
-    total: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    limits: Option<Vec<LimitResponse>>,
-}
-
-impl From<SpaceFileStorage> for FileStorageResponse {
-    fn from(storage: SpaceFileStorage) -> Self {
-        Self {
-            space_id: storage.space_id,
-            current: storage.current,
-            older: storage.older,
-            evidence: storage.evidence,
-            total: storage.total,
-            limits: storage
-                .limits
-                .map(|limits| limits.into_iter().map(Into::into).collect()),
-        }
-    }
 }
 
 #[utoipa::path(

@@ -3873,9 +3873,9 @@ async fn get_file_storage_admits_member_once_storage_limit_is_near() {
         let fixture = &store.fixture;
         fixture.space().await;
         let (contributor, _) = member(fixture, "writer", &[SPACE]).await;
-        let showing = |used| {
+        let showing = |used, included| {
             let entitlements = StoresRecorded {
-                storage_used: Some(used),
+                storage_limit: Some((used, included)),
                 ..Default::default()
             };
             fixture.state_with(Gates {
@@ -3884,10 +3884,12 @@ async fn get_file_storage_admits_member_once_storage_limit_is_near() {
             })
         };
 
-        let refused = get_file_storage(&showing(79), &contributor, SPACE).await;
-        let read = get_file_storage(&showing(80), &contributor, SPACE).await;
+        let refused = get_file_storage(&showing(79, 100), &contributor, SPACE).await;
+        let unused = get_file_storage(&showing(0, 0), &contributor, SPACE).await;
+        let read = get_file_storage(&showing(80, 100), &contributor, SPACE).await;
 
         assert_eq!(refused.unwrap_err().code(), "access.role_not_allowed");
+        assert_eq!(unused.unwrap_err().code(), "access.role_not_allowed");
         let limits = read.unwrap().limits.unwrap();
         assert_eq!((limits[0].kind.as_str(), limits[0].used), ("storage", 80));
     })

@@ -105,8 +105,56 @@ pub async fn get_file_storage(
         .await
 }
 
+/// Recounts held bytes for a live space in the host's transaction.
+pub async fn space_storage_in(
+    tx: &DatabaseTransaction,
+    tenant: &str,
+    space: &str,
+) -> Result<StorageTotals, SpaceAccessError> {
+    let ids = ScopeIds {
+        tenant: stored_id(tenant).ok_or(SpaceAccessError::NotFound)?,
+        space: Some(stored_id(space).ok_or(SpaceAccessError::NotFound)?),
+    };
+    Ok(read_storage(tx, ids).await?.totals)
+}
+
+/// Recounts held bytes and the committed event prefix in one statement in the host's transaction.
+///
+/// On `StalePlan`, roll back and use [crate::retry_stale_plan] around the whole write, run with
+/// `run_write` or your own transaction: `write_once` doesn't rerun this, but loops on others.
+/// If the attempts are exhausted, answer 503 with `Retry-After: 1`.
+pub async fn tenant_storage_in(
+    tx: &DatabaseTransaction,
+    tenant: &str,
+) -> Result<TenantStorage, SpaceAccessError> {
+    let ids = ScopeIds {
+        tenant: stored_id(tenant).ok_or(SpaceAccessError::NotFound)?,
+        space: None,
+    };
+    read_storage(tx, ids).await
+}
+
+const SCOPE: &str = "scope";
+const CUT: &str = "cut";
+const HELD: &str = "held";
+const EDGE: &str = "edge";
+const GAP: &str = "has_gap";
+const TOTAL: &str = "held_bytes";
+const MINIMUM: &str = "minimum_size";
+const OBJECTS: &str = "object_count";
+const SIZES: &str = "size_count";
+const IS_CURRENT: &str = "is_current";
+
+#[derive(Clone, Copy)]
+struct ScopeIds {
+    tenant: Uuid,
+    space: Option<Uuid>,
+}
+
 fn near_storage_limit(limit: &Limit) -> bool {
-    limit.kind == "storage" && u128::from(limit.used) * 5 >= u128::from(limit.included) * 4
+    limit.kind == "storage"
+        && limit.used > 0
+        && u128::from(limit.used) * 5 >= u128::from(limit.included) * 4
 }
 
 fn leads_only(space: String) -> Result<SpaceAccessError, SpaceAccessError> {
@@ -173,52 +221,6 @@ fn held_bytes(backend: DbBackend) -> Expr {
     } else {
         sum.into()
     }
-}
-
-/// Recounts held bytes for a live space in the host's transaction.
-pub async fn space_storage_in(
-    tx: &DatabaseTransaction,
-    tenant: &str,
-    space: &str,
-) -> Result<StorageTotals, SpaceAccessError> {
-    let ids = ScopeIds {
-        tenant: stored_id(tenant).ok_or(SpaceAccessError::NotFound)?,
-        space: Some(stored_id(space).ok_or(SpaceAccessError::NotFound)?),
-    };
-    Ok(read_storage(tx, ids).await?.totals)
-}
-
-/// Recounts held bytes and the committed event prefix in one statement in the host's transaction.
-///
-/// On `StalePlan`, roll back and use [crate::retry_stale_plan] around the whole write, run with
-/// `run_write` or your own transaction: `write_once` doesn't rerun this, but loops on others.
-/// If the attempts are exhausted, answer 503 with `Retry-After: 1`.
-pub async fn tenant_storage_in(
-    tx: &DatabaseTransaction,
-    tenant: &str,
-) -> Result<TenantStorage, SpaceAccessError> {
-    let ids = ScopeIds {
-        tenant: stored_id(tenant).ok_or(SpaceAccessError::NotFound)?,
-        space: None,
-    };
-    read_storage(tx, ids).await
-}
-
-const SCOPE: &str = "scope";
-const CUT: &str = "cut";
-const HELD: &str = "held";
-const EDGE: &str = "edge";
-const GAP: &str = "has_gap";
-const TOTAL: &str = "held_bytes";
-const MINIMUM: &str = "minimum_size";
-const OBJECTS: &str = "object_count";
-const SIZES: &str = "size_count";
-const IS_CURRENT: &str = "is_current";
-
-#[derive(Clone, Copy)]
-struct ScopeIds {
-    tenant: Uuid,
-    space: Option<Uuid>,
 }
 
 async fn read_storage(
