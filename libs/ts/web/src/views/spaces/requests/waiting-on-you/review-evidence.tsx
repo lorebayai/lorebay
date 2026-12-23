@@ -507,11 +507,12 @@ export function ResultReview({
 function AgentAuthor({ name, tool }: { name: string; tool: string }) {
   return (
     <>
-      {name} (
+      <bdi>{name}</bdi> (
       <span aria-hidden="true">
-        <HarnessLogo harness={tool} presentation="nested" />{" "}
+        <HarnessLogo harness={tool} presentation="nested" />
+        {"\u00A0"}
       </span>
-      {tool})
+      <bdi>{tool}</bdi>)
     </>
   );
 }
