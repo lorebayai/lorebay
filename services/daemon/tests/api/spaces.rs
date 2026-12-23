@@ -205,6 +205,9 @@ async fn create_space_fails_when_caller_is_agent() {
     server.stop().await;
 }
 
+const ID_SLUG: &str = "0190a7c4-7e1a-7c3a-9b1e-3f2a5d6c8e90";
+const SIMPLE_ID_SLUG: &str = "0190a7c47e1a7c3a9b1e3f2a5d6c8e90";
+
 #[tokio::test]
 async fn create_space_fails_when_name_is_empty() {
     let server = Server::start().await;
@@ -219,14 +222,8 @@ async fn create_space_fails_when_name_is_empty() {
         (json!({"name": "Name", "summary": "Summary"}), malformed),
         (json!({}), malformed),
         (json!({"name": "a".repeat(101)}), failed),
-        (
-            json!({"name": "Name", "slug": "0190a7c4-7e1a-7c3a-9b1e-3f2a5d6c8e90"}),
-            failed,
-        ),
-        (
-            json!({"name": "Name", "slug": "0190a7c47e1a7c3a9b1e3f2a5d6c8e90"}),
-            failed,
-        ),
+        (json!({"name": "Name", "slug": ID_SLUG}), failed),
+        (json!({"name": "Name", "slug": SIMPLE_ID_SLUG}), failed),
     ] {
         assert_problem(
             request(&server, &person, Method::POST, &path, body).await,
@@ -257,11 +254,8 @@ async fn create_space_fails_when_name_is_empty() {
         (json!({"name": null}), malformed),
         (json!({"about": "a".repeat(121)}), failed),
         (json!({"name": "a".repeat(101)}), failed),
-        (
-            json!({"slug": "0190a7c4-7e1a-7c3a-9b1e-3f2a5d6c8e90"}),
-            failed,
-        ),
-        (json!({"slug": "0190a7c47e1a7c3a9b1e3f2a5d6c8e90"}), failed),
+        (json!({"slug": ID_SLUG}), failed),
+        (json!({"slug": SIMPLE_ID_SLUG}), failed),
     ] {
         assert_problem(
             request(&server, &person, Method::PATCH, &space, body).await,
