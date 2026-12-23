@@ -661,6 +661,16 @@ async fn internal_get(server: &Server, caller: &Value, path: &str) -> Response {
 }
 
 pub(crate) async fn text_state(server: &Server, browser: &Value, file: &str, state: &str) -> Value {
+    rendition_state(server, browser, file, ("text", state)).await
+}
+
+/// Waits until the version's rendition of `kind` reads `state`.
+pub(crate) async fn rendition_state(
+    server: &Server,
+    browser: &Value,
+    file: &str,
+    (kind, state): (&str, &str),
+) -> Value {
     let _event_log_visibility = observe_postgres_event_log().await;
     timeout(TEST_TIMEOUT, async {
         loop {
@@ -668,7 +678,7 @@ pub(crate) async fn text_state(server: &Server, browser: &Value, file: &str, sta
             let body: Value = response.json().await.unwrap();
             let renditions = body["renditions"].as_array().unwrap().iter();
             if renditions
-                .filter(|rendition| rendition["kind"] == "text")
+                .filter(|rendition| rendition["kind"] == kind)
                 .any(|rendition| rendition["state"] == state)
             {
                 return body;

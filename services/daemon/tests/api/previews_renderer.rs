@@ -25,8 +25,9 @@ use crate::previews::{preview, preview_text, ready_state, store_inline};
 
 const PDF: &[u8] = include_bytes!("../../../../libs/rust/core/tests/fixtures/empty.pdf");
 const HTML: &[u8] = b"<p>Page</p>";
-const STILL: &[(&str, &[u8])] = &[("240", b"a"), ("480", b"b"), ("960", b"c")];
+pub(crate) const STILL: &[(&str, &[u8])] = &[("240", b"a"), ("480", b"b"), ("960", b"c")];
 const PAGES: &[(&str, &[u8])] = &[("1", b"page one"), ("2", b"page two")];
+const WEBP: &str = "image/webp";
 const DOWN_WARNING: &str = "the preview renderer is down; its files wait";
 
 #[tokio::test]
@@ -97,7 +98,7 @@ async fn backfill_makes_missing_previews_when_renderer_is_added() {
     for call in calls {
         let pages = call.request["rendition_kind"] == "pages";
         let parts = if pages { PAGES } else { STILL };
-        call.answer(rendered(pack(parts), json!({"pages":2})));
+        call.answer(rendered(pack(WEBP, parts), json!({"pages":2})));
     }
     let body = ready_state(&server, &browser, &ids[0]).await;
     assert_eq!(
@@ -156,7 +157,7 @@ async fn render_preview_reads_ready_when_renderer_was_busy() {
     renderer
         .call()
         .await
-        .answer(rendered(pack(STILL), json!({})));
+        .answer(rendered(pack(WEBP, STILL), json!({})));
     let body = ready_state(&server, &browser, file["id"].as_str().unwrap()).await;
     assert_eq!(body["state"], "ready");
     server.stop().await;
@@ -254,7 +255,7 @@ async fn read_render_source_refuses_grant_of_ended_attempt() {
     let response = read(&server, &source, Some(&grant)).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.bytes().await.unwrap(), HTML);
-    second.answer(rendered(pack(STILL), json!({})));
+    second.answer(rendered(pack(WEBP, STILL), json!({})));
     let body = ready_state(&server, &browser, file["id"].as_str().unwrap()).await;
     assert_eq!(body["state"], "ready");
     assert_refused(&server, &source, Some(&grant)).await;
@@ -268,18 +269,36 @@ async fn render_preview_reads_failed_when_rendition_is_too_long_or_short() {
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     // A still stops at 4 MB.
-    let long = pack(&[("240", &vec![0; 4_000_000])]);
-    let mut short = pack(STILL);
+    let long = pack(WEBP, &[("240", &vec![0; 4_000_000])]);
+    let mut short = pack(WEBP, STILL);
     short.pop();
-    for (name, bytes, attempts) in [("long.html", long, 1), ("short.html", short, 3)] {
-        let file = store_inline(&server, &agent, &task, name, HTML).await;
-        for _ in 0..attempts {
-            let call = renderer.call().await;
-            call.answer(rendered(bytes.clone(), json!({})));
-        }
+    let cases = [
+        ("long.html", long),
+        ("short.htm", short),
+        // No bytes, and no facts saying the source plays.
+        ("empty.mp3", Vec::new()),
+    ];
+    // The files go up together, so their attempts run at once.
+    let mut files = Vec::new();
+    for (name, _) in &cases {
+        files.push(store_inline(&server, &agent, &task, name, HTML).await);
+    }
+    // One attempt for the still past its bound, three for each of the others.
+    for _ in 0..7 {
+        let call = renderer.call().await;
+        let sent = &call.request["extension"];
+        let (_, bytes) = cases
+            .iter()
+            .find(|(name, _)| name.rsplit_once('.').unwrap().1 == sent)
+            .unwrap();
+        let bytes = bytes.clone();
+        call.answer(rendered(bytes, json!({})));
+    }
+    for ((name, _), file) in cases.iter().zip(files) {
         let body = ready_state(&server, &browser, file["id"].as_str().unwrap()).await;
         assert_eq!(body["state"], "failed", "{name}");
         assert_eq!(body["reason"], "failed", "{name}");
+        assert_eq!(body["detail"], "preview failed", "{name}");
     }
     server.stop().await;
 }
@@ -298,7 +317,7 @@ async fn office_preview_leaves_out_text_when_unscanned() {
         } else {
             PAGES
         };
-        call.answer(rendered(pack(parts), json!({"pages":2})));
+        call.answer(rendered(pack(WEBP, parts), json!({"pages":2})));
     }
     let id = document["id"].as_str().unwrap();
     let body = ready_state(&server, &browser, id).await;
@@ -319,18 +338,18 @@ async fn office_preview_leaves_out_text_when_unscanned() {
 }
 
 /// A renderer sidecar the test drives, one call at a time.
-struct Renderer {
+pub(crate) struct Renderer {
     url: String,
     calls: mpsc::UnboundedReceiver<Call>,
 }
 
-struct Call {
-    request: Value,
+pub(crate) struct Call {
+    pub(crate) request: Value,
     reply: oneshot::Sender<Response>,
 }
 
 impl Renderer {
-    async fn start() -> Self {
+    pub(crate) async fn start() -> Self {
         let (sender, calls) = mpsc::unbounded_channel();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -346,12 +365,12 @@ impl Renderer {
         Server::configured(|settings| self.configure(settings)).await
     }
 
-    fn configure(&self, settings: &mut Value) {
+    pub(crate) fn configure(&self, settings: &mut Value) {
         settings["release"]["previews"] = json!(true);
         settings["previews"]["renderer_url"] = json!(self.url);
     }
 
-    async fn call(&mut self) -> Call {
+    pub(crate) async fn call(&mut self) -> Call {
         timeout(TEST_TIMEOUT, self.calls.recv())
             .await
             .unwrap()
@@ -368,7 +387,7 @@ impl Call {
         self.request["grant"].as_str().unwrap()
     }
 
-    fn answer(self, response: Response) {
+    pub(crate) fn answer(self, response: Response) {
         self.reply.send(response).unwrap();
     }
 }
@@ -418,7 +437,7 @@ async fn answer_pdf_call(server: &Server, call: Call) {
         assert_eq!(response.headers()[header], value, "{header}");
     }
     assert_eq!(response.bytes().await.unwrap(), PDF);
-    call.answer(rendered(pack(parts), json!({"pages":2})));
+    call.answer(rendered(pack(WEBP, parts), json!({"pages":2})));
 }
 
 async fn read(server: &Server, source: &str, grant: Option<&str>) -> reqwest::Response {
@@ -441,13 +460,12 @@ async fn assert_refused(server: &Server, source: &str, grant: Option<&str>) {
 }
 
 /// A rendition's pack of `parts`, in the documented form.
-fn pack(parts: &[(&str, &[u8])]) -> Vec<u8> {
+pub(crate) fn pack(media_type: &str, parts: &[(&str, &[u8])]) -> Vec<u8> {
     let mut offset = 0;
     let index: Vec<Value> = parts
         .iter()
         .map(|(name, bytes)| {
-            let part =
-                json!({"name":name,"type":"image/webp","offset":offset,"length":bytes.len()});
+            let part = json!({"name":name,"type":media_type,"offset":offset,"length":bytes.len()});
             offset += bytes.len();
             part
         })
@@ -461,7 +479,7 @@ fn pack(parts: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 /// A finished render: the pack in chunks, then the facts trailer.
-fn rendered(pack: Vec<u8>, facts: Value) -> Response {
+pub(crate) fn rendered(pack: Vec<u8>, facts: Value) -> Response {
     let mut trailers = HeaderMap::new();
     let facts = BASE64_URL_SAFE_NO_PAD.encode(facts.to_string());
     trailers.insert("lorebay-facts", facts.parse().unwrap());
@@ -471,6 +489,6 @@ fn rendered(pack: Vec<u8>, facts: Value) -> Response {
     ([(TRAILER, "lorebay-facts")], Body::new(body)).into_response()
 }
 
-fn refusal(status: Answer, code: &str, reason: Option<&str>) -> Response {
+pub(crate) fn refusal(status: Answer, code: &str, reason: Option<&str>) -> Response {
     (status, Json(json!({"code":code,"reason":reason}))).into_response()
 }

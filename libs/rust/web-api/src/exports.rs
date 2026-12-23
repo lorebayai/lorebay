@@ -16,7 +16,8 @@ use uuid::Uuid;
 
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
-use crate::files::{content::range, headers::download_headers};
+use crate::files::content::range;
+use crate::files::headers::{download_headers, range_headers};
 use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::problems::ApiProblem;
 
@@ -268,7 +269,6 @@ pub(crate) async fn content<S: WebApiState>(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/zip"),
     );
-    headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     headers.insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static("private, no-store"),
@@ -281,21 +281,8 @@ pub(crate) async fn content<S: WebApiState>(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
-    let status = if let Some(range) = &file.range {
-        headers.insert(
-            header::CONTENT_RANGE,
-            HeaderValue::from_str(&format!(
-                "bytes {}-{}/{}",
-                range.start,
-                range.end - 1,
-                file.size
-            ))
-            .map_err(|error| ApiProblem::internal(&error))?,
-        );
-        StatusCode::PARTIAL_CONTENT
-    } else {
-        StatusCode::OK
-    };
+    let status = range_headers(&mut headers, file.range.as_ref(), file.size)
+        .map_err(|error| ApiProblem::internal(&error))?;
     Ok((status, headers, Body::from_stream(file.bytes)).into_response())
 }
 

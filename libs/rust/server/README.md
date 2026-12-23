@@ -59,7 +59,7 @@ moon run root:entities-check-server
 | `bases.web` | `http://127.0.0.1:8080` | Public web base; omission logs one notice |
 | `bases.api` | Web origin + `/api` | Web API `/v1`, OAuth protocol and issuer base |
 | `bases.mcp` | Web origin + `/mcp` | Base of each namespace's MCP address, `<base>/<namespace>`, and allowed Origin |
-| `bases.previews` | None | Base for `/previews/…` paths; omission uses the web base. `{token}/still/{width}` and `{token}/display` serve a grant's images (501 with `previews` off), other paths answer 501 |
+| `bases.previews` | None | Base for `/previews/…` paths; omission uses the web base. `{token}/still/{width}` and `{token}/display` serve a grant's images (501 with `previews` off) and `{token}/media` its video or audio (501 with `rich_previews` off), other paths answer 501 |
 | `users_file`, `server_admins` | None, `[]` | Optional YAML or JSON users file; without one, the default store keeps accounts in the database. With one, each start joins or promotes each `server_admins` username, which the file must hold, as an org admin, and demotes no one |
 | `org.name`, `org.slug` | `Team`, `team` | Name and slug of the bootstrap org |
 | `org.bootstrap` | `true` | Creates or renames the org at start; off refuses a users file |
