@@ -93,6 +93,61 @@ async fn change_home_layout_applies_add_and_remove_to_current_layout() -> Result
 }
 
 #[tokio::test]
+async fn change_home_layout_saves_widgets_and_pin_order_when_person_left_filtered_space()
+-> Result<()> {
+    let (server, tenants) = served().await?;
+    let (kept, slug) = shared_spaces(&server, &tenants).await?;
+    let path = layout(&tenants);
+    let created = send(&server, Method::POST, &path, &tenants.bob, json!({})).await?;
+    let created = body(created, StatusCode::CREATED).await?;
+    assert_eq!(kinds(&created)[0], "since_you_looked");
+    pin_entries(&server, &tenants, &kept).await?;
+    let add = json!({"add":{"kind":"live_now","size":"m","filters":{"spaces":[slug]}}});
+    let added = send(&server, Method::PATCH, &path, &tenants.bob, add).await?;
+    let added = body(added, StatusCode::OK).await?;
+    let org = &tenants.org_a.as_ref().unwrap().slug;
+    let member = format!(
+        "/v1/namespaces/{org}/spaces/{slug}/members/{}",
+        tenants.bob.username
+    );
+    let confirm = json!({"confirm":true});
+    let removed = send(&server, Method::DELETE, &member, &tenants.alice, confirm).await?;
+    anyhow::ensure!(removed.status().is_success(), "{}", removed.text().await?);
+
+    let layout = &added["layout"];
+    let mut widgets: Vec<Value> = layout["widgets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|widget| json!({"id":widget["id"],"size":widget["size"],"filters":widget["filters"]}))
+        .collect();
+    widgets.last_mut().unwrap()["size"] = json!("l");
+    widgets.rotate_right(1);
+    widgets.push(json!({"kind":"pinned","size":"s","filters":{}}));
+    let pins = [&layout["pins"][1]["id"], &layout["pins"][0]["id"]];
+    let save = json!({"revision":layout["revision"],"widgets":widgets,"pins":pins});
+    let saved = send(&server, Method::PATCH, &path, &tenants.bob, save).await?;
+    let saved = body(saved, StatusCode::OK).await?;
+
+    let mut expected = kinds(&added);
+    expected.rotate_right(1);
+    expected.push("pinned".into());
+    assert_eq!(kinds(&saved), expected);
+    assert_eq!(saved["layout"]["widgets"][0]["size"], "l");
+    assert_eq!(saved["layout"]["pins"][0]["id"], *pins[0]);
+    let twice = json!([widgets[0], widgets[0]]);
+    let twice = json!({"revision":saved["layout"]["revision"],"widgets":twice,"pins":pins});
+    let response = send(&server, Method::PATCH, &path, &tenants.bob, twice).await?;
+    problem(
+        response,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await?;
+    server.finish().await
+}
+
+#[tokio::test]
 async fn get_home_layout_returns_browser_only_when_caller_uses_cli_token() -> Result<()> {
     let (server, tenants) = served().await?;
     let org = tenants.org_a.as_ref().unwrap();
@@ -108,6 +163,45 @@ async fn get_home_layout_returns_browser_only_when_caller_uses_cli_token() -> Re
 
     problem(response, StatusCode::FORBIDDEN, "caller.browser_only").await?;
     server.finish().await
+}
+
+/// Two of Alice's spaces with Bob in both, the second joined last and holding a goal.
+async fn shared_spaces(server: &RunningServer, tenants: &TwoTenants) -> Result<(String, String)> {
+    let kept = space(server, tenants).await?;
+    let spaces = kept.rsplit_once('/').unwrap().0;
+    let left = json!({"name":"Leaving"});
+    let left = send(server, Method::POST, spaces, &tenants.alice, left).await?;
+    let left = body(left, StatusCode::CREATED).await?;
+    let slug = left["slug"].as_str().unwrap().to_owned();
+    let left = format!("{spaces}/{slug}");
+    let goal = json!({"title":"Ship", "outcome":"It ships",
+        "checks":[{"wording":"It works"}], "due":"2099-12-31"});
+    let goals = format!("{left}/goals");
+    let goal = send(server, Method::POST, &goals, &tenants.alice, goal).await?;
+    body(goal, StatusCode::CREATED).await?;
+    for space in [&kept, &left] {
+        let member = json!({"person":tenants.bob.username,"role":"contributor"});
+        let members = format!("{space}/members");
+        let added = send(server, Method::POST, &members, &tenants.alice, member).await?;
+        anyhow::ensure!(added.status().is_success(), "{}", added.text().await?);
+    }
+    Ok((kept, slug))
+}
+
+/// Bob pins two entries of the space.
+async fn pin_entries(server: &RunningServer, tenants: &TwoTenants, space: &str) -> Result<()> {
+    let path = layout(tenants);
+    let pins = format!("{}/pins", path.trim_end_matches("/layout"));
+    for name in ["one.md", "two.md"] {
+        let entry = json!({"path":name,"summary":"Guide","content":"Steps"});
+        let knowledge = format!("{space}/knowledge");
+        let entry = send(server, Method::POST, &knowledge, &tenants.alice, entry).await?;
+        let entry = body(entry, StatusCode::CREATED).await?;
+        let pin = json!({"add":{"kind":"entry","id":entry["id"]}});
+        let pinned = send(server, Method::PATCH, &pins, &tenants.bob, pin).await?;
+        body(pinned, StatusCode::OK).await?;
+    }
+    Ok(())
 }
 
 async fn served() -> Result<(RunningServer, TwoTenants)> {

@@ -49,6 +49,10 @@ pub enum ServerError {
     HostRouteOutsideReservedRoots { path: String },
     #[error("invalid host route path {path:?}")]
     InvalidRoutePath { path: String },
+    #[error(
+        "widget kind {kind} needs at most 100 letters, digits, `.`, `_` or `-`, and sizes among s, m and l"
+    )]
+    InvalidWidgetKind { kind: String },
     #[error("missing {listener} listener for role {role:?}")]
     MissingListener {
         listener: &'static str,
@@ -285,7 +289,15 @@ fn parameter(segment: &str) -> bool {
 
 pub(crate) fn check_widget_kinds(kinds: &[WidgetKindEntry]) -> Result<(), ServerError> {
     let mut names = HashSet::new();
-    for WidgetKindEntry { kind, .. } in kinds {
+    for WidgetKindEntry { kind, sizes, .. } in kinds {
+        // The kind is stored in a bounded column and named in a suggestion's path.
+        let fits = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
+        let sized = !sizes.is_empty() && sizes.iter().all(|size| ["s", "m", "l"].contains(size));
+        if kind.len() > 100 || !kind.chars().all(fits) || !sized {
+            return Err(ServerError::InvalidWidgetKind {
+                kind: (*kind).into(),
+            });
+        }
         if !kind
             .split_once('.')
             .is_some_and(|(prefix, name)| !prefix.is_empty() && !name.is_empty())

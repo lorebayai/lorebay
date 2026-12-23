@@ -1,5 +1,6 @@
+use lorebay_storage::{ScopeKind, non_removal_tombstones};
+use sea_orm::sea_query::{Expr, SimpleExpr};
 use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder};
-use uuid::Uuid;
 
 use super::templates::TEMPLATES;
 use super::{
@@ -9,7 +10,7 @@ use super::{
 use crate::domain::space_access::{check_active_person, check_caller_namespace};
 use crate::domain::stored::require_stored_id;
 use crate::entity::{home_pin as pin, home_state as home, home_widget as widget};
-use crate::{CallTarget, Caller, LibraryState, TenantError};
+use crate::{CallTarget, Caller, LibraryState};
 
 /// Reads the web session's Home in the namespace; `layout` is null before the first visit.
 pub async fn get_home_layout(
@@ -28,21 +29,12 @@ pub async fn get_home_layout(
                     .await
                     .map_err(HomeError::from)?;
                 let tx = handle.transaction();
-                check_caller_namespace(tx, caller, namespace)
-                    .await
-                    .map_err(namespace_refusal)?;
+                check_caller_namespace(tx, caller, namespace).await?;
                 let row = home_row(caller)?.one(tx).await?;
                 home_answer(tx, row.as_ref()).await
             },
         )
         .await
-}
-
-pub(super) fn namespace_refusal(error: TenantError) -> HomeError {
-    match error {
-        TenantError::NotFound => HomeError::NotFound,
-        error => error.into(),
-    }
 }
 
 fn home_row(caller: &Caller) -> Result<sea_orm::Select<home::Entity>, HomeError> {
@@ -58,6 +50,10 @@ pub(super) async fn widget_rows(
     Ok(widget::Entity::find()
         .filter(widget::Column::TenantId.eq(home.tenant_id))
         .filter(widget::Column::HomeId.eq(home.id))
+        .filter(kept(
+            ScopeKind::Space,
+            (widget::Entity, widget::Column::FromSpace),
+        ))
         .order_by_asc(widget::Column::Place)
         .all(tx)
         .await?)
@@ -65,13 +61,21 @@ pub(super) async fn widget_rows(
 
 pub(super) async fn pin_rows(
     tx: &DatabaseTransaction,
-    id: Uuid,
+    home: &home::Model,
 ) -> Result<Vec<pin::Model>, HomeError> {
     Ok(pin::Entity::find()
-        .filter(pin::Column::HomeId.eq(id))
+        .filter(pin::Column::TenantId.eq(home.tenant_id))
+        .filter(pin::Column::HomeId.eq(home.id))
+        .filter(kept(ScopeKind::Space, (pin::Entity, pin::Column::SpaceId)))
+        .filter(kept(ScopeKind::Record, (pin::Entity, pin::Column::OuterId)))
         .order_by_asc(pin::Column::Place)
         .all(tx)
         .await?)
+}
+
+// Rows of a deleted space or erased record are gone from the commit on, ahead of their purge.
+fn kept(kind: ScopeKind, column: (impl EntityTrait, impl ColumnTrait)) -> SimpleExpr {
+    Expr::not_exists(non_removal_tombstones(kind, Expr::col(column)))
 }
 
 pub(super) fn filters_of(row: &widget::Model) -> Result<HomeFilters, HomeError> {
@@ -109,7 +113,7 @@ async fn layout(tx: &DatabaseTransaction, row: &home::Model) -> Result<HomeLayou
             })
         })
         .collect::<Result<_, HomeError>>()?;
-    let pins = pin_rows(tx, row.id)
+    let pins = pin_rows(tx, row)
         .await?
         .into_iter()
         .map(|pin| {

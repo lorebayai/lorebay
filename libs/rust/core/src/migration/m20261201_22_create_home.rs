@@ -43,6 +43,11 @@ impl MigrationTrait for Migration {
                 HomeOpen::Table,
                 [HomeOpen::TenantId, HomeOpen::HomeId],
             ),
+            index(
+                "home_open_opened_at_idx",
+                HomeOpen::Table,
+                [HomeOpen::OpenedAt],
+            ),
         ] {
             manager.create_index(entry).await?;
         }

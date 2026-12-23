@@ -356,16 +356,13 @@ async fn mutate<S: WebApiState>(
         }
         Written::Repeated(outcome) => {
             let status = StatusCode::from_u16(outcome.status).map_err(anyhow::Error::from)?;
+            // The read also refuses another namespace and a person since removed.
+            let home = get_home_layout(library, caller, namespace).await?;
             let answers = !matches!(
                 operation,
                 WriteOperation::AddHomeOpen | WriteOperation::HideHomeSuggestion
             );
-            let home = if answers {
-                Some(get_home_layout(library, caller, namespace).await?)
-            } else {
-                None
-            };
-            (status, home)
+            (status, answers.then_some(home))
         }
     };
     Ok(match home {

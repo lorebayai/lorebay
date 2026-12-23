@@ -211,6 +211,10 @@ impl HomeError {
             Self::Access(error) => return error.problem(),
             Self::Caller(error) => error.problem(),
             Self::Tenant(TenantError::Caller(error)) => error.problem(),
+            Self::Tenant(TenantError::NotFound) => {
+                let detail = Self::NotFound.to_string();
+                refusal("not_found.generic", 404, "Not found", 4, detail)
+            }
             Self::Tenant(_) | Self::Database(_) | Self::Internal(_) => return None,
             Self::BrowserOnly(_) => Problem::builder()
                 .code(lorebay_http::CALLER_BROWSER_ONLY)

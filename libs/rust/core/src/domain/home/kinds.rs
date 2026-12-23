@@ -28,22 +28,22 @@ pub(super) const SIZES: &[&str] = &["s", "m", "l"];
 const MAX_FILTER_VALUES: usize = 50;
 const MAX_FILTER_LENGTH: usize = 100;
 
-// Each `space` filter of the product is the widget's `spaces`, which every kind takes.
+// The product's `space` filter is the widget's `spaces`.
 const HOME_KINDS: &[(&str, &[&str])] = &[
-    ("waiting_on_you", &["kind"]),
-    ("asked_by_you", &["agent"]),
-    ("this_week", &["goals_or_requests"]),
-    ("my_goals", &["health", "state"]),
-    ("done_lately", &["goals_or_results"]),
+    ("waiting_on_you", &["spaces", "kind"]),
+    ("asked_by_you", &["spaces", "agent"]),
+    ("this_week", &["spaces", "goals_or_requests"]),
+    ("my_goals", &["spaces", "health", "state"]),
+    ("done_lately", &["spaces", "goals_or_results"]),
     ("latest_results", &[]),
-    ("my_agents", &["status", "vendor", "connection"]),
-    ("live_now", &["agent", "goal"]),
+    ("my_agents", &["status", "spaces", "vendor", "connection"]),
+    ("live_now", &["spaces", "agent", "goal"]),
     ("agent_spend", &["goal", "vendor"]),
-    ("since_you_looked", &["kind"]),
-    ("feed", &["goal", "agent", "kind"]),
+    ("since_you_looked", &["spaces", "kind"]),
+    ("feed", &["spaces", "goal", "agent", "kind"]),
     (
         "knowledge_to_review",
-        &["waiting_on_you_or_you_can_also_decide", "flag"],
+        &["spaces", "waiting_on_you_or_you_can_also_decide", "flag"],
     ),
     ("pinned", &["kind"]),
     ("get_started", &[]),
@@ -77,26 +77,29 @@ pub(super) fn offers(
             .find(|(code, _)| *code == kind)
             .map(|(_, filters)| (SIZES, *filters))
     };
-    let (sizes, codes) = from_space
-        .then(|| find(OVERVIEW_KINDS))
-        .flatten()
-        .or_else(|| find(HOME_KINDS))
-        .or_else(|| {
-            host.0
-                .iter()
-                .find(|entry| entry.kind == kind)
-                .map(|entry| (entry.sizes, entry.filters))
-        })
-        .ok_or("kind")?;
+    let hosted = || {
+        host.0
+            .iter()
+            .find(|entry| entry.kind == kind)
+            .map(|entry| (entry.sizes, entry.filters))
+    };
+    let found = if from_space {
+        find(OVERVIEW_KINDS)
+    } else {
+        find(HOME_KINDS).or_else(hosted)
+    };
+    let (sizes, codes) = found.ok_or("kind")?;
     if !SIZES.contains(&size) || !sizes.contains(&size) {
         return Err("size");
     }
     let fits = |(code, values): (&String, &Vec<String>)| {
-        (code == "spaces" || codes.contains(&code.as_str()))
+        codes.contains(&code.as_str())
             && values.len() <= MAX_FILTER_VALUES
-            && values
-                .iter()
-                .all(|value| value.len() <= MAX_FILTER_LENGTH && !value.contains('\0'))
+            && values.iter().all(|value| {
+                !value.trim().is_empty()
+                    && value.chars().count() <= MAX_FILTER_LENGTH
+                    && !value.contains('\0')
+            })
     };
     filters.iter().all(fits).then_some(()).ok_or("filters")
 }

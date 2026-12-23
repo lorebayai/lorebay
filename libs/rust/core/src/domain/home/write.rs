@@ -1,7 +1,5 @@
 use std::collections::HashSet;
-use std::time::Duration;
 
-use lorebay_storage::{ErasureCause, Scope as ErasureScope, ScopeKind, covering_tombstones};
 use sea_orm::sea_query::{LockType, OnConflict};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, IntoActiveModel,
@@ -12,24 +10,24 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::read::{filters_of, home_answer, namespace_refusal, pin_rows, widget_rows};
+use super::read::{home_answer, pin_rows, widget_rows};
+use super::save::{new_widget, save};
+use super::target::Targets;
 use super::templates::{BALANCED, FOLLOW_ALONG, HomeTemplate, template};
 use super::{Home, HomeError, HomeFilters, HomePinKind, invalid, kinds, require_home};
+use crate::domain::display_caller::lock_display_caller;
 use crate::domain::id::primary_key;
-use crate::domain::space_access::{READ_ROLES, check_caller_namespace, check_space};
+use crate::domain::space_access::check_caller_namespace;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::domain::waiting_requests::count_waiting_requests_in_spaces;
 use crate::entity::{
     home_open as open, home_pin as pin, home_state as home, home_widget as widget, member,
     space_goal as goal,
 };
-use crate::repository::{GoalRepository, KnowledgeRepository, PersonRepository, SpaceRepository};
-use crate::{
-    CallTarget, Caller, CallerError, Hint, OperationAccess, Scope, Write, WriteOperation,
-    lock_tenant_for_write,
-};
+use crate::repository::SpaceRepository;
+use crate::{CallTarget, Caller, CallerError, Hint, Scope, Write, WriteOperation};
 
-const MAX_WIDGETS: usize = 50;
+pub(super) const MAX_WIDGETS: usize = 50;
 const MAX_PINS: usize = 100;
 const OPEN_KINDS: &[&str] = &[
     "request",
@@ -41,11 +39,11 @@ const OPEN_KINDS: &[&str] = &[
     "agent",
     "space",
 ];
-const OPEN_RETENTION: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 
 /// A widget to add; `from_space` is a space's ID or slug.
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct NewWidget {
     pub kind: String,
     pub size: String,
@@ -57,13 +55,13 @@ pub struct NewWidget {
 /// A widget in a whole save: a saved one by its `id`, or a new one with its `kind`.
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct SavedWidget {
     #[schema(value_type = Option<String>, format = "uuid")]
     pub id: Option<Uuid>,
     pub kind: Option<String>,
     pub size: String,
     pub from_space: Option<String>,
-    #[serde(default)]
     pub filters: HomeFilters,
 }
 
@@ -88,6 +86,7 @@ pub enum LayoutChange {
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct HomePinTarget {
     pub kind: String,
     #[schema(value_type = String, format = "uuid")]
@@ -145,6 +144,9 @@ pub async fn create_home_layout(
     let mut widgets = template_widgets(&actor, id, first);
     if lead {
         widgets.sort_by_key(|row| row.kind.as_ref() != "since_you_looked");
+        for (place, widget) in (0..).zip(&mut widgets) {
+            widget.place = Set(place);
+        }
     }
     insert_widgets(tx, widgets).await?;
     let row = actor.home(tx).await?;
@@ -161,27 +163,30 @@ pub async fn change_home_layout(
     let operation = WriteOperation::ChangeHomeLayout;
     let actor = Actor::begin(write, caller, namespace, operation).await?;
     let row = actor.existing(write.transaction()).await?;
-    let widgets = widget_rows(write.transaction(), &row).await?;
     match change {
         LayoutChange::Save {
             revision,
-            widgets: draft,
+            widgets,
             pins,
         } => {
             if revision != row.revision {
                 return Err(HomeError::LayoutChanged);
             }
-            save(write, caller, &actor, (&row, widgets), (draft, pins)).await?;
+            let mut targets = Targets::new(write, caller);
+            save(&mut targets, &row, (widgets, pins), actor.now).await?;
         }
         LayoutChange::Add { add } => {
+            let widgets = widget_rows(write.transaction(), &row).await?;
             if widgets.len() >= MAX_WIDGETS {
                 return Err(HomeError::TooManyWidgets);
             }
             let place = widgets.last().map_or(0, |widget| widget.place + 1);
-            let added = new_widget(write, caller, (&actor, row.id), add, place).await?;
+            let mut targets = Targets::new(write, caller);
+            let added = new_widget(&mut targets, &row, add, (place, actor.now)).await?;
             insert_widgets(write.transaction(), vec![added]).await?;
         }
         LayoutChange::Remove { remove } => {
+            let widgets = widget_rows(write.transaction(), &row).await?;
             if !widgets.iter().any(|widget| widget.id == remove) {
                 return Err(HomeError::NotFound);
             }
@@ -240,6 +245,7 @@ pub async fn hide_home_suggestion(
         Some(row) => {
             let mut row = row.into_active_model();
             row.setup_line_hidden = Set(true);
+            row.updated_at = Set(actor.now);
             row.update(write.transaction()).await?;
             actor.publish(write).await?;
         }
@@ -258,7 +264,7 @@ pub async fn change_home_pins(
     let operation = WriteOperation::ChangeHomePins;
     let actor = Actor::begin(write, caller, namespace, operation).await?;
     let row = actor.existing(write.transaction()).await?;
-    let pins = pin_rows(write.transaction(), row.id).await?;
+    let pins = pin_rows(write.transaction(), &row).await?;
     match change {
         PinChange::Add { add } => {
             let kind = match add.kind.as_str() {
@@ -280,7 +286,7 @@ pub async fn change_home_pins(
             if pins.len() >= MAX_PINS {
                 return Err(HomeError::TooManyPins);
             }
-            let space = pinnable_space(write, caller, kind, add.id).await?;
+            let space = Targets::new(write, caller).pinned(kind, add.id).await?;
             pin::ActiveModel {
                 id: Set(primary_key()),
                 tenant_id: Set(actor.tenant),
@@ -308,7 +314,7 @@ pub async fn change_home_pins(
     actor.saved(write, Some(&row)).await
 }
 
-/// Logs the kind of an item opened from Home, kept 14 days.
+/// Logs the kind of an item opened from Home, which retention keeps 14 days.
 pub async fn add_home_open(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -323,20 +329,12 @@ pub async fn add_home_open(
         write.finish_without_record();
         return Ok(());
     };
-    let now = write.now_millis()?;
-    let retention = i64::try_from(OPEN_RETENTION.as_millis()).map_err(anyhow::Error::from)?;
-    open::Entity::delete_many()
-        .filter(open::Column::TenantId.eq(actor.tenant))
-        .filter(open::Column::HomeId.eq(row.id))
-        .filter(open::Column::OpenedAt.lt(stored_time(now - retention)?))
-        .exec(write.transaction())
-        .await?;
     open::ActiveModel {
         id: Set(primary_key()),
         tenant_id: Set(actor.tenant),
         home_id: Set(row.id),
         kind: Set(kind.into()),
-        opened_at: Set(stored_time(now)?),
+        opened_at: Set(stored_time(write.now_millis()?)?),
     }
     .insert(write.transaction())
     .await?;
@@ -372,38 +370,12 @@ impl Actor {
             )?,
             now: stored_time(write.now_millis()?)?,
         };
-        actor.lock_caller(write, caller).await?;
-        check_caller_namespace(write.transaction(), caller, namespace)
-            .await
-            .map_err(namespace_refusal)?;
-        Ok(actor)
-    }
-
-    // The lock order every Display state write takes.
-    async fn lock_caller(&self, write: &Write<'_>, caller: &Caller) -> Result<(), HomeError> {
         let (state, tx) = (write.state(), write.transaction());
-        state
-            .display_accounts()
-            .lock_display_account_in_transaction(tx, self.account)
-            .await??;
-        lock_tenant_for_write(tx, &caller.tenant_id).await?;
-        if state.refresh_caller(tx, caller).await?.as_ref() != Some(caller) {
+        if !lock_display_caller::<HomeError>(state, tx, caller, actor.account).await? {
             return Err(HomeError::NotFound);
         }
-        let active = PersonRepository::builder()
-            .connection(tx)
-            .build()
-            .share_ids(&caller.tenant_id, &[caller.person_id().to_owned()])
-            .await?
-            .into_iter()
-            .any(|person| person.removed_at.is_none());
-        if !active {
-            return Err(HomeError::NotFound);
-        }
-        if deleted(tx, ScopeKind::Account, self.account).await? {
-            return Err(CallerError::AccountDeleted.into());
-        }
-        Ok(())
+        check_caller_namespace(tx, caller, namespace).await?;
+        Ok(actor)
     }
 
     async fn home(&self, tx: &DatabaseTransaction) -> Result<Option<home::Model>, HomeError> {
@@ -459,14 +431,6 @@ impl Actor {
         write.finish_without_record();
         Ok(())
     }
-}
-
-async fn deleted(tx: &DatabaseTransaction, kind: ScopeKind, id: Uuid) -> Result<bool, HomeError> {
-    Ok(covering_tombstones(tx, &[ErasureScope { kind, id }])
-        .await
-        .map_err(anyhow::Error::from)?
-        .iter()
-        .any(|row| row.cause != ErasureCause::Removal))
 }
 
 /// The template a first Home takes, and whether Since you looked leads it.
@@ -586,207 +550,4 @@ async fn apply(
     insert_widgets(write.transaction(), widgets).await?;
     let row = bump(write, row, Some(chosen.key)).await?;
     actor.saved(write, Some(&row)).await
-}
-
-async fn save(
-    write: &mut Write<'_>,
-    caller: &Caller,
-    actor: &Actor,
-    (row, mut current): (&home::Model, Vec<widget::Model>),
-    (draft, pins): (Vec<SavedWidget>, Vec<Uuid>),
-) -> Result<(), HomeError> {
-    if draft.len() > MAX_WIDGETS {
-        return Err(HomeError::TooManyWidgets);
-    }
-    let mut saved = Vec::with_capacity(draft.len());
-    for (place, item) in (0..).zip(draft) {
-        saved.push(match item.id {
-            Some(id) => {
-                let index = current
-                    .iter()
-                    .position(|widget| widget.id == id)
-                    .ok_or(HomeError::NotFound)?;
-                let old = current.swap_remove(index);
-                kept_widget(write, caller, old, (item.size, item.filters), place).await?
-            }
-            None => {
-                let new = NewWidget {
-                    kind: item
-                        .kind
-                        .ok_or_else(|| invalid("kind", "Choose a widget."))?,
-                    size: item.size,
-                    from_space: item.from_space,
-                    filters: item.filters,
-                };
-                new_widget(write, caller, (actor, row.id), new, place).await?
-            }
-        });
-    }
-    delete_widgets(write.transaction(), row).await?;
-    insert_widgets(write.transaction(), saved).await?;
-    reorder_pins(write.transaction(), row.id, &pins).await
-}
-
-/// Revalidates a saved widget only when it changes, so one whose kind is gone never blocks a save.
-async fn kept_widget(
-    write: &Write<'_>,
-    caller: &Caller,
-    old: widget::Model,
-    (size, mut filters): (String, HomeFilters),
-    place: i64,
-) -> Result<widget::ActiveModel, HomeError> {
-    if size != old.size || filters != filters_of(&old)? {
-        let shape = (old.kind.as_str(), size.as_str(), old.from_space.is_some());
-        offered(write, shape, &filters)?;
-        resolve_spaces(write, caller, &mut filters).await?;
-    }
-    Ok(widget::ActiveModel {
-        id: Set(old.id),
-        tenant_id: Set(old.tenant_id),
-        home_id: Set(old.home_id),
-        place: Set(place),
-        kind: Set(old.kind),
-        size: Set(size),
-        filters: Set(serde_json::to_value(filters).map_err(anyhow::Error::from)?),
-        from_space: Set(old.from_space),
-        created_at: Set(old.created_at),
-    })
-}
-
-async fn new_widget(
-    write: &Write<'_>,
-    caller: &Caller,
-    (actor, home): (&Actor, Uuid),
-    mut new: NewWidget,
-    place: i64,
-) -> Result<widget::ActiveModel, HomeError> {
-    let shape = (
-        new.kind.as_str(),
-        new.size.as_str(),
-        new.from_space.is_some(),
-    );
-    offered(write, shape, &new.filters)?;
-    let from_space = match &new.from_space {
-        Some(space) => Some(readable_space(write, caller, space).await?),
-        None => None,
-    };
-    resolve_spaces(write, caller, &mut new.filters).await?;
-    Ok(widget::ActiveModel {
-        id: Set(primary_key()),
-        tenant_id: Set(actor.tenant),
-        home_id: Set(home),
-        place: Set(place),
-        kind: Set(new.kind),
-        size: Set(new.size),
-        filters: Set(serde_json::to_value(new.filters).map_err(anyhow::Error::from)?),
-        from_space: Set(from_space),
-        created_at: Set(actor.now),
-    })
-}
-
-fn offered(
-    write: &Write<'_>,
-    shape: (&str, &str, bool),
-    filters: &HomeFilters,
-) -> Result<(), HomeError> {
-    kinds::offers(&write.state().settings().widget_kinds, shape, filters).map_err(|field| {
-        let message = match field {
-            "kind" => "Home doesn't offer this widget.",
-            "size" => "This widget doesn't come in that size.",
-            _ => "This widget doesn't take those filters.",
-        };
-        invalid(field, message)
-    })
-}
-
-async fn resolve_spaces(
-    write: &Write<'_>,
-    caller: &Caller,
-    filters: &mut HomeFilters,
-) -> Result<(), HomeError> {
-    // Access is checked one space at a time; a widget names at most 50.
-    for space in filters.get_mut("spaces").into_iter().flatten() {
-        *space = readable_space(write, caller, space).await?.to_string();
-    }
-    Ok(())
-}
-
-async fn readable_space(
-    write: &Write<'_>,
-    caller: &Caller,
-    reference: &str,
-) -> Result<Uuid, HomeError> {
-    let access = OperationAccess::Read(write.handle());
-    Ok(check_space(access, caller, reference, READ_ROLES)
-        .await?
-        .space
-        .id)
-}
-
-/// The space of a goal or published entry the person can read.
-async fn pinnable_space(
-    write: &Write<'_>,
-    caller: &Caller,
-    kind: HomePinKind,
-    id: Uuid,
-) -> Result<Uuid, HomeError> {
-    let tx = write.transaction();
-    let space = match kind {
-        HomePinKind::Goal => GoalRepository::builder()
-            .connection(tx)
-            .build()
-            .by_id(&id.to_string())
-            .await?
-            .map(|goal| goal.space_id),
-        HomePinKind::Entry => {
-            KnowledgeRepository::builder()
-                .connection(tx)
-                .build()
-                .space_of(&caller.tenant_id, &id.to_string(), true)
-                .await?
-        }
-    }
-    .ok_or(HomeError::NotFound)?;
-    if deleted(tx, ScopeKind::Record, id).await? {
-        return Err(HomeError::NotFound);
-    }
-    readable_space(write, caller, &space.to_string()).await
-}
-
-async fn reorder_pins(
-    tx: &DatabaseTransaction,
-    home: Uuid,
-    order: &[Uuid],
-) -> Result<(), HomeError> {
-    let rows = pin_rows(tx, home).await?;
-    let distinct: HashSet<_> = order.iter().collect();
-    if rows.len() != order.len()
-        || distinct.len() != order.len()
-        || !rows.iter().all(|row| distinct.contains(&row.id))
-    {
-        return Err(invalid("pins", "Send each of Home's pins once."));
-    }
-    let moved: Vec<_> = (0..)
-        .zip(order)
-        .filter_map(|(place, id)| {
-            let mut row = rows
-                .iter()
-                .find(|row| row.id == *id)?
-                .clone()
-                .into_active_model();
-            row.place = Set(place);
-            Some(row)
-        })
-        .collect();
-    if moved.is_empty() {
-        return Ok(());
-    }
-    pin::Entity::delete_many()
-        .filter(pin::Column::HomeId.eq(home))
-        .exec(tx)
-        .await?;
-    pin::Entity::insert_many(moved)
-        .exec_without_returning(tx)
-        .await?;
-    Ok(())
 }
