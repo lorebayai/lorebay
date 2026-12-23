@@ -217,7 +217,10 @@ async fn register_client_fails_when_client_name_is_too_long() {
 
 #[tokio::test]
 async fn register_client_fails_when_registration_metadata_exceeds_limits() {
-    let server = Server::start().await;
+    let server = Server::configured(|config| {
+        config["identity"]["registration_body_limit_bytes"] = json!(32_000);
+    })
+    .await;
     let mut body = registration("Codex", "http://127.0.0.1:46137/callback");
     body["redirect_uris"] = json!(vec!["https://client.example/callback"; 5]);
     assert_error(
@@ -237,7 +240,7 @@ async fn register_client_fails_when_registration_metadata_exceeds_limits() {
     )
     .await;
     body = registration("Codex", "http://127.0.0.1:46137/callback");
-    body["padding"] = json!("x".repeat(65_536));
+    body["padding"] = json!("x".repeat(32_000));
     assert_error(
         register(&server, &body).await,
         StatusCode::PAYLOAD_TOO_LARGE,

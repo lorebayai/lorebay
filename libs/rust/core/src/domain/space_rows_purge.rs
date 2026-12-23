@@ -28,7 +28,8 @@ use crate::entity::{
     space_request_assignment as assignment, space_request_attachment_span as span,
     space_request_hold as request_hold, space_request_relay as relay,
     space_request_rotation as rotation, space_search_name as search_name, space_slug as slug,
-    space_task as task, space_task_result as result, space_task_result_decision as decision,
+    space_task as task, space_task_blocker as blocker, space_task_knowledge as task_knowledge,
+    space_task_result as result, space_task_result_decision as decision,
     space_task_result_deliverable as deliverable, space_task_result_open_note as note,
     space_task_verdict as verdict, space_task_verified_item as item,
     space_task_verified_outcome as outcome,
@@ -272,7 +273,8 @@ pub(super) async fn purge_space_batch(
     // The purge cursor persists these step numbers across restarts.
     let delete = match step {
         0..=3 => request_relation_batch(id, step, limit),
-        4..=12 => request_and_knowledge_batch(id, step, limit),
+        4..=8 | 10..=12 => request_and_knowledge_batch(id, step, limit),
+        9 => return clear_knowledge_versions(tx, id, limit).await,
         13..=21 => task_child_batch(id, step, limit),
         22 => return clear_task_links(tx, id, limit).await,
         23 => delete_batch(task::Entity, task::Column::SpaceId.eq(id), limit),
@@ -356,15 +358,6 @@ fn request_and_knowledge_batch(id: Uuid, step: usize, limit: u64) -> DeleteState
         ),
         7 => delete_batch(notice::Entity, notice::Column::SpaceId.eq(id), limit),
         8 => delete_batch(proposal::Entity, proposal::Column::SpaceId.eq(id), limit),
-        9 => delete_batch(
-            knowledge_version::Entity,
-            knowledge_version::Column::KnowledgeId.in_subquery(ids(
-                knowledge::Entity,
-                knowledge::Column::Id,
-                knowledge::Column::SpaceId.eq(id),
-            )),
-            limit,
-        ),
         10 => delete_batch(knowledge::Entity, knowledge::Column::SpaceId.eq(id), limit),
         11 => delete_batch(
             context_proposal::Entity,
@@ -421,7 +414,39 @@ fn task_child_batch(id: Uuid, step: usize, limit: u64) -> DeleteStatement {
     }
 }
 
+// Tasks' Knowledge links go before the entries and tasks they name.
+async fn clear_knowledge_versions(
+    tx: &DatabaseTransaction,
+    id: Uuid,
+    limit: u64,
+) -> Result<u64, DbErr> {
+    let links = delete_batch(
+        task_knowledge::Entity,
+        task_knowledge::Column::SpaceId.eq(id),
+        limit,
+    );
+    let removed = tx.execute(&links).await?.rows_affected();
+    if removed != 0 {
+        return Ok(removed);
+    }
+    let versions = delete_batch(
+        knowledge_version::Entity,
+        knowledge_version::Column::KnowledgeId.in_subquery(ids(
+            knowledge::Entity,
+            knowledge::Column::Id,
+            knowledge::Column::SpaceId.eq(id),
+        )),
+        limit,
+    );
+    Ok(tx.execute(&versions).await?.rows_affected())
+}
+
 async fn clear_task_links(tx: &DatabaseTransaction, id: Uuid, limit: u64) -> Result<u64, DbErr> {
+    let blockers = delete_batch(blocker::Entity, blocker::Column::SpaceId.eq(id), limit);
+    let removed = tx.execute(&blockers).await?.rows_affected();
+    if removed != 0 {
+        return Ok(removed);
+    }
     let scope = task::Column::SpaceId.eq(id).and(
         task::Column::ParentId
             .is_not_null()

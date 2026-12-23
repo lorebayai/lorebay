@@ -11,10 +11,11 @@ use chrono::DateTime;
 use http::{HeaderMap, HeaderValue, Method, Request, StatusCode};
 use lorebay_database::{Backend, Database, DatabaseOptions, WriteError};
 use lorebay_http::{
-    ApiTime, Claim, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite, Page,
-    PageQuery, ProblemResponse, ProblemSettings, RecordedOutcome, RequestDigest, RouteCall,
-    RouteLimits, apply_limits, apply_problems, claim_write, idempotency_layer, malformed,
-    migrations as http_migrations, openapi_route, public_openapi, server_internal, server_timeout,
+    ApiTime, Claim, INTERNAL_EXTENSION, IdempotencyCaller, IdempotencyError, IdempotencyKey,
+    KeyedWrite, Page, PageQuery, ProblemResponse, ProblemSettings, RecordedOutcome, RequestDigest,
+    RouteCall, RouteLimits, apply_limits, apply_problems, claim_write, filter_openapi,
+    idempotency_layer, malformed, migrations as http_migrations, openapi_route, server_internal,
+    server_timeout,
 };
 use lorebay_jobs::migrations as jobs_migrations;
 use lorebay_problem::{ErrorCode, ExitCodes, Problem, ProblemDocument};
@@ -225,7 +226,13 @@ pub fn example_openapi_router() -> Router {
 }
 
 pub fn openapi_router(full: OpenApiDocument) -> Router {
-    let public = public_openapi(&full);
+    let public = filter_openapi(&full, |_, _, operation| {
+        operation
+            .extensions
+            .as_ref()
+            .and_then(|extensions| extensions.get(INTERNAL_EXTENSION))
+            != Some(&Value::Bool(true))
+    });
     Router::new()
         .route("/openapi.json", openapi_route(full))
         .route("/v1/openapi.json", openapi_route(public))

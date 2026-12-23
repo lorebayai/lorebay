@@ -47,8 +47,6 @@ pub struct ServerConfig {
     pub users_file: Option<PathBuf>,
     /// Users-file people each start joins or promotes as org admins.
     pub server_admins: Vec<ServerAdmin>,
-    #[builder(default = DEFAULT_CREDENTIAL_CLEANUP_INTERVAL_SECONDS)]
-    pub credential_cleanup_interval_seconds: u64,
     pub audit: bool,
     #[serde(deserialize_with = "release_overrides")]
     pub release: BTreeMap<String, bool>,
@@ -203,10 +201,6 @@ impl ServerConfig {
             (
                 "identity.refresh_token_lifetime_seconds",
                 self.identity.refresh_token_lifetime_seconds,
-            ),
-            (
-                "credential_cleanup_interval_seconds",
-                self.credential_cleanup_interval_seconds,
             ),
         ] {
             if !(1..=MAX_DURATION_SECONDS).contains(&value) {
@@ -401,6 +395,35 @@ impl ServerConfig {
                 ));
             }
         }
+        for (key, url) in [
+            ("previews.renderer_url", &self.previews.renderer_url),
+            (
+                "previews.render_source_url",
+                &self.previews.render_source_url,
+            ),
+        ] {
+            if let Some(url) = url {
+                Self::origin(url.as_str(), key)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Gives the sidecar the Render listener's address to read from when `previews.render_source_url` is unset.
+    pub(crate) fn fill_render_source(&mut self, render: SocketAddr) -> Result<(), SectionsError> {
+        let previews = &mut self.previews;
+        if previews.render_source_url.is_some() {
+            return Ok(());
+        }
+        let key = "previews.render_source_url";
+        // A wildcard names no host, so every render would fail against it.
+        if previews.renderer_url.is_some() && render.ip().is_unspecified() {
+            let reason = "required while the Render listener's address is a wildcard";
+            return Err(invalid(key, reason));
+        }
+        let url = Url::parse(&format!("http://{render}"))
+            .map_err(|error| invalid(key, error.to_string()))?;
+        previews.render_source_url = Some(url);
         Ok(())
     }
 
@@ -446,8 +469,6 @@ fn process_roles<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Proce
         .map(|role| ProcessRole::deserialize(role.into_deserializer()))
         .collect()
 }
-
-const DEFAULT_CREDENTIAL_CLEANUP_INTERVAL_SECONDS: u64 = 300;
 
 fn invalid(key: impl Into<String>, reason: impl Into<String>) -> SectionsError {
     SectionsError::Invalid {

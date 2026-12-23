@@ -140,6 +140,8 @@ export type Scenario = {
     "preview" | "error" | "handoff"
   >;
   allTab?: InboxViewProps["allTab"];
+  /** Rows the page projected from server answers, listed with the state's own. */
+  served?: readonly Activity[];
   startOffline?: boolean;
   refuseFirstApproval?: boolean;
   alsoQuestion?: boolean;
@@ -347,6 +349,7 @@ export function InboxStory({
   request: replacement,
   confirmation,
   allTab,
+  served = [],
   startOffline,
   refuseFirstApproval,
   alsoQuestion,
@@ -877,6 +880,7 @@ export function InboxStory({
             ),
           ),
         ...records,
+        ...served,
         ...assignmentHistory,
         ...standaloneHistory,
         ...resolved,

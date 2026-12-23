@@ -555,17 +555,51 @@ const failedPreview: FailedContent = {
   next: "Make the preview from the deck, then check it against the plan sheet",
 };
 
+function sampleTask(key: string) {
+  return routePath("task", { namespace: "rowanfield", space: "ops", key });
+}
+
+function sampleEntry(path: string) {
+  return routePath("knowledge", {
+    namespace: "rowanfield",
+    space: "ops",
+    path,
+  });
+}
+
 const plannedSuppliers: PlannedContent = {
   brief: "One list of every supplier we pay, with who approves each.",
   status: "Starts Monday",
-  knowledge: {
-    label: "Vendor list",
-    href: routePath("knowledge", {
-      namespace: "rowanfield",
-      space: "ops",
-      path: "vendor-list",
-    }),
-  },
+  blockedBy: [
+    {
+      label: "Close the September books",
+      href: sampleTask("T-31"),
+      agent: "Ledger",
+      state: "Working",
+    },
+    {
+      label: "Confirm who signs for Operations",
+      href: sampleTask("T-34"),
+      agent: "Quill",
+      state: "Planned",
+    },
+  ],
+  blocks: [
+    {
+      label: "Review supplier contracts before renewal",
+      href: sampleTask("T-52"),
+      agent: "Scout",
+      state: "Planned",
+    },
+  ],
+  knowledge: [
+    { label: "vendor-list", href: sampleEntry("vendor-list") },
+    {
+      label: "spending-approvals",
+      href: sampleEntry("spending-approvals"),
+      removed: true,
+    },
+  ],
 };
 
 const canceledOnePager: CanceledContent = {
@@ -800,16 +834,14 @@ const lifecycleSamples: Partial<Record<string, TaskPageViewProps["content"]>> =
       planned: {
         ...plannedSuppliers,
         status: "Planned",
-        blockedBy: {
-          label: "Tidewater invoice",
-          href: routePath("task", {
-            namespace: "rowanfield",
-            space: "ops",
-            key: "T-38",
-          }),
-          agent: "Scout",
-          state: "Canceled",
-        },
+        blockedBy: [
+          {
+            label: "Tidewater invoice",
+            href: sampleTask("T-38"),
+            agent: "Scout",
+            state: "Canceled",
+          },
+        ],
       },
     },
     "not-in-plan": { now: interviewEmails },

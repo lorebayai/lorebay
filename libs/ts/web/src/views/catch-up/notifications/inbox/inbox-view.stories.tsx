@@ -3,6 +3,10 @@ import { useState } from "react";
 import { expect, within } from "storybook/test";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { InboxStoryState } from "../../../../sample/inbox";
+import {
+  relayedAnswerActivity,
+  relayedAnswerId,
+} from "../../../../sample/inbox-served";
 import { InboxStory, OwnAgentInboxStory } from "../../../../sample/inbox-story";
 
 const meta = {
@@ -77,6 +81,27 @@ export const InYourName = {
 export const InYourNamePhone = {
   ...scenario("in-your-name", true),
   name: "All · In your name · phone",
+};
+
+export const ServedRelayedAnswer: Story = {
+  args: {
+    state: "all",
+    served: [relayedAnswerActivity()],
+    initialRequest: relayedAnswerId,
+  },
+  name: "All · a relayed answer, as served",
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getAllByText(/Send it Tuesday, before the webinar/),
+    ).not.toHaveLength(0);
+  },
+};
+
+export const ServedRelayedAnswerPhone: Story = {
+  ...ServedRelayedAnswer,
+  args: { ...ServedRelayedAnswer.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  name: "All · a relayed answer, as served · phone",
 };
 
 export const AllFiltered = {

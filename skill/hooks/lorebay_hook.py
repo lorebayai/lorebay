@@ -723,16 +723,6 @@ def resolve_saved_choice_entry(
     return None
 
 
-def resolve_saved_choice(
-    choices: dict[str, Any],
-    real_cwd: str,
-    mcp_url: str,
-    deadline: float | None = None,
-) -> dict[str, Any] | None:
-    found = resolve_saved_choice_entry(choices, real_cwd, mcp_url, deadline=deadline)
-    return found[2] if found is not None else None
-
-
 def _snapshot_of(entry: dict[str, Any]) -> dict[str, Any]:
     snap: dict[str, Any] = {}
     for field in CHOICE_SNAPSHOT_FIELDS:

@@ -28,6 +28,7 @@ use sea_orm::{DatabaseTransaction, TransactionTrait};
 use serde::Serialize;
 use tokio::sync::OnceCell;
 use typed_builder::TypedBuilder;
+use url::Url;
 use uuid::Uuid;
 
 use crate::FactName;
@@ -424,6 +425,7 @@ pub const INBOX_SURFACE: Surface = Surface("inbox");
 pub const SHORT_LINKS_SURFACE: Surface = Surface("short_links");
 pub const COMMENTS_SURFACE: Surface = Surface("comments");
 pub const PINS_SURFACE: Surface = Surface("pins");
+pub const HOME_SURFACE: Surface = Surface("home");
 pub const PREVIEWS_SURFACE: Surface = Surface("previews");
 pub const RICH_PREVIEWS_SURFACE: Surface = Surface("rich_previews");
 pub const UPLOADS_SURFACE: Surface = Surface("uploads");
@@ -434,6 +436,9 @@ pub const UPLOADS_SURFACE: Surface = Surface("uploads");
 pub struct LibrarySettings {
     #[builder(default = Vec::new())]
     pub preview_kinds: Vec<PreviewKind>,
+    /// The origin the renderer sidecar reads files from.
+    #[builder(default = None)]
+    pub render_source_url: Option<Url>,
     #[builder(default = crate::TaskTimers::default())]
     pub task_timers: crate::TaskTimers,
     #[builder(default = Duration::from_secs(14_400))]
@@ -442,6 +447,8 @@ pub struct LibrarySettings {
     pub server_words: ServerWords,
     #[builder(default = RequestKinds::default())]
     pub request_kinds: RequestKinds,
+    #[builder(default = crate::WidgetKinds::default())]
+    pub widget_kinds: crate::WidgetKinds,
     #[builder(default = Released::builder().surfaces(HashSet::from([SHORT_LINKS_SURFACE])).build())]
     pub released: Released,
     pub public_url: String,
@@ -450,6 +457,17 @@ pub struct LibrarySettings {
     pub server_name: String,
     pub server_version: String,
     pub authorization_server: String,
+}
+
+impl LibrarySettings {
+    /// The MCP address of the namespace `slug`, with one slash between parts.
+    pub fn mcp_address(&self, slug: &str) -> String {
+        let base = self.public_url.trim_end_matches('/');
+        match self.mcp_path.trim_matches('/') {
+            "" => format!("{base}/{slug}"),
+            path => format!("{base}/{path}/{slug}"),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -1394,6 +1412,10 @@ pub(crate) enum ArrivalRoute {
 pub(crate) fn route_arrival(task: Option<&space_task::Model>, item: &NewArrival) -> ArrivalRoute {
     if item.kind == "request" {
         return ArrivalRoute::Person;
+    }
+    // The planner plans the blocked task without holding it, so its next response must carry the notice.
+    if item.kind == "upstream_canceled" {
+        return ArrivalRoute::Agent;
     }
     if let Some((sign_in, session)) = &item.captured_target {
         return ArrivalRoute::Session(*sign_in, session.clone());
@@ -2765,6 +2787,7 @@ pub enum WriteOperation {
     AddCheckpoint,
     AddComment,
     AddExportContents,
+    AddHomeOpen,
     AddMember,
     AddPerson,
     AddPin,
@@ -2782,6 +2805,9 @@ pub enum WriteOperation {
     ChangeGoal,
     ChangeGoalGates,
     ChangeGoalHealth,
+    ChangeHomeLayout,
+    ChangeHomePins,
+    ChangeHomeTemplate,
     ChangeKnowledgeEntry,
     ChangeLapsedClaims,
     ChangeMember,
@@ -2803,6 +2829,7 @@ pub enum WriteOperation {
     CreateCliSignIn,
     CreateConfirmLink,
     CreateExport,
+    CreateHomeLayout,
     CreateKnowledgeEntry,
     CreateSession,
     CreateSetupLink,
@@ -2836,6 +2863,7 @@ pub enum WriteOperation {
     EditComment,
     EndAbandonedStores,
     FinishTask,
+    HideHomeSuggestion,
     JoinSpace,
     JoinSpaceAsOwner,
     LinkFile,
@@ -2861,6 +2889,7 @@ pub enum WriteOperation {
     RemovePerson,
     RemovePin,
     ReopenGoal,
+    RestoreHomeLayout,
     RestoreSpace,
     ReturnTask,
     ReviewTask,

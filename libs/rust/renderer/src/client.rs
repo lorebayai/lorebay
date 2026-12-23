@@ -23,7 +23,6 @@ use crate::{
     RenderStream, RenditionKind,
 };
 
-// TODO(#589): build from previews.renderer_url and hand to the preview dispatch.
 /// Calls a renderer sidecar over HTTP. An extract's answer ends with no facts trailer, so its facts resolve empty.
 #[derive(Clone, Debug)]
 pub struct RendererClient {

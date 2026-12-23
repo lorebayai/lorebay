@@ -5,10 +5,11 @@ import { cookies } from "next/headers";
 import { redirect, RedirectType } from "next/navigation";
 import { z } from "zod";
 
+import { getProfile } from "../../api/accounts";
 import { routePath, type RouteId } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
 import type { AuthAnswer } from "../../server/auth";
-import { WebApiError } from "../../server/caller";
+import { call, WebApiError } from "../../server/caller";
 import { startDevice } from "../../server/device";
 import { clearFreshChallenge } from "../../server/fresh-challenge";
 import { gate } from "../../server/gate";
@@ -44,6 +45,7 @@ export type AuthState<
   draft?: Draft;
   fields?: Readonly<Record<string, string>>;
   suggestion?: string;
+  retryAt?: string;
 };
 
 export type AuthForm<Value = undefined, Draft = undefined> = (
@@ -82,6 +84,7 @@ export function refused(error: unknown): AuthState<never, never> {
       code: error.code,
       detail: error.detail,
       suggestion: error.suggestion,
+      retryAt: error.retryAt,
     };
   return { ok: false, code: "unavailable" };
 }
@@ -101,9 +104,8 @@ export function returnAddress(value: unknown): URL {
 }
 
 export function localAuthDestination(
-  answer: Exclude<AuthAnswer, { kind: "refused" }>,
+  answer: Extract<AuthAnswer, { kind: "next_page" }>,
 ): URL {
-  if (answer.kind === "signed_in") return returnAddress(answer.next);
   // A next page's address may be absolute, which is followed on the web's own origin only.
   const base = new URL(host.bases.web);
   const target = URL.parse(answer.address, base);
@@ -116,6 +118,44 @@ export function localAuthDestination(
 
 export function redirectAfterAuth(value: unknown): never {
   redirect(returnAddress(value).href, RedirectType.replace);
+}
+
+/** The username page, which goes on to `next` once the username is confirmed. */
+export function usernameAddress(next: unknown): URL {
+  const address = webAddress(host.bases, routePath("sign_in_username"));
+  address.searchParams.set("next", returnPath(next));
+  return address;
+}
+
+/**
+ * Where a finished sign-in goes: `next`, behind the username page for an account that never confirmed one.
+ * `written` holds the sign-in's cookie changes where the request's cookie store lacks them.
+ */
+export async function signedInAddress(
+  next: unknown,
+  written: readonly CookieChange[] = [],
+): Promise<URL> {
+  const target = returnAddress(next);
+  // The second-step page can send the username page's own address round again.
+  if (target.pathname === usernameAddress(next).pathname) return target;
+  const held = new Map(
+    (await cookies()).getAll().map(({ name, value }) => [name, value]),
+  );
+  for (const { name, value } of written) held.set(name, value);
+  // An expired cookie stays in the store with an empty value.
+  const session = await host.session.read(
+    Object.fromEntries([...held].filter(([, value]) => value !== "")),
+  );
+  if (session.kind !== "signed_in") return target;
+  try {
+    const profile = await call(getProfile, {}, { token: session.accessToken });
+    if (profile.username_confirmed) return target;
+  } catch (error) {
+    // An unreadable profile must not stop a sign-in.
+    if (error instanceof WebApiError) return target;
+    throw error;
+  }
+  return usernameAddress(next);
 }
 
 export function signInAddress(next?: string): URL {
@@ -301,7 +341,10 @@ export async function localAuthAction(
   }
 
   if (answer.kind === "signed_in")
-    redirectAfterAuth(options.signedInNext ?? answer.next);
+    redirect(
+      (await signedInAddress(options.signedInNext ?? answer.next)).href,
+      RedirectType.replace,
+    );
   if (answer.page === "oidc" || answer.page === "hosted") {
     const href = documentAddress(answer.address);
     return href

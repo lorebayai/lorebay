@@ -88,11 +88,21 @@ impl OutsideToken {
                 .qualifying(qualifying)
                 .email(string("email").map(str::to_owned))
                 .email_verified(email_verified)
-                .name(string("name").map(str::to_owned))
-                .preferred_username(string("preferred_username").map(str::to_owned))
+                .name(text_at(claims, &names.name))
+                .preferred_username(text_at(claims, &names.username))
                 .build(),
         )
     }
+}
+
+/// The string at a path: a claim, then members of object claims.
+fn text_at(claims: &Map<String, Value>, path: &[String]) -> Option<String> {
+    let (claim, members) = path.split_first()?;
+    members
+        .iter()
+        .try_fold(claims.get(claim)?, |value, member| value.get(member))?
+        .as_str()
+        .map(str::to_owned)
 }
 
 const MAX_METHOD_BYTES: usize = 64;

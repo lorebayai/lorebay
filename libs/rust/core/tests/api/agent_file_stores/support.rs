@@ -22,6 +22,7 @@ use lorebay_core::{
     read_agent_file_content, report_agent_file, start_agent_file_store,
 };
 use lorebay_database::Database;
+use lorebay_renderer::PreviewKind;
 use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, Erasure, ErasureCause, ErasureParts,
     ErasureRegistry, JournalPage, Part, PurgeClass, Scope, StorageError, Upload, erase,
@@ -468,6 +469,15 @@ pub fn names_file(event: &Event, file: &AgentFileStore) -> bool {
 
 /// Applies the `previews` consumer to the file's upload, as a server's log consumer would.
 pub async fn make_render_jobs(store: &StoreFixture, file: &AgentFileStore) {
+    make_render_jobs_for(store, file, &[]).await;
+}
+
+/// [`make_render_jobs`] on a server whose renderer offers `kinds`.
+pub async fn make_render_jobs_for(
+    store: &StoreFixture,
+    file: &AgentFileStore,
+    kinds: &[PreviewKind],
+) {
     let database = &store.fixture.database;
     let uploaded = |event: &Event| event.kind == FILE_UPLOADED.name && names_file(event, file);
     // Postgres shows an event only once every older transaction has ended.
@@ -477,7 +487,7 @@ pub async fn make_render_jobs(store: &StoreFixture, file: &AgentFileStore) {
         .into_iter()
         .find(uploaded)
         .unwrap();
-    let consumers = consumers(&Default::default(), &[]);
+    let consumers = consumers(&Default::default(), kinds);
     let previews = consumers
         .iter()
         .find(|consumer| consumer.name() == "previews")

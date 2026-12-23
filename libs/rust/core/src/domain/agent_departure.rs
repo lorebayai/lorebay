@@ -19,6 +19,7 @@ use super::space_access::tenant_space;
 use super::space_hold::HoldEpisodes;
 use super::stored::{require_stored_id, stored_id, stored_time};
 use super::task_leases::{flags, record_flag_change, task_claim, task_episodes};
+use super::task_links::queue_upstream_canceled;
 use crate::entity::{
     member, space, space_agent_approval, space_goal, space_goal_pursuit, space_person,
     space_person_request, space_request_hold, space_task,
@@ -347,9 +348,13 @@ async fn apply_departure_with_reasons(
     }
     let mut counts = rows.counts();
     counts.work_transitions = rows.transitions(&input.cause);
-    end_tasks(write, tenant, &rows, input, space_reasons).await?;
+    let canceled = end_tasks(write, tenant, &rows, input, space_reasons).await?;
     let reasons = (input.reason.as_str(), space_reasons);
     end_departed_pursuits(write, tenant, &rows.pursuits, reasons).await?;
+    // An archived space tells no one of new work.
+    if input.cause != "space_archived" {
+        queue_upstream_canceled(write, tenant, &canceled).await?;
+    }
     let requests = rows.requests.iter().map(|row| row.id).collect::<Vec<_>>();
     let actor = input
         .actor_id
@@ -1474,7 +1479,7 @@ async fn end_tasks(
     rows: &DepartureRows,
     input: &AgentDepartureInput,
     space_reasons: &BTreeMap<Uuid, String>,
-) -> Result<(), AgentMembershipError> {
+) -> Result<Vec<Uuid>, AgentMembershipError> {
     let transaction = write.transaction();
     let now = stored_time(input.now)?;
     let mut model = space_task::ActiveModel {
@@ -1520,7 +1525,8 @@ async fn end_tasks(
     model.state = Set("planned".into());
     model.ended_at = Set(None);
     repo.end_departed_tasks(&returned, model, true).await?;
-    record_departure_flags(write, tenant, &rows.tasks, input.now).await
+    record_departure_flags(write, tenant, &rows.tasks, input.now).await?;
+    Ok(canceled.into_values().flatten().collect())
 }
 
 async fn record_departure_flags(

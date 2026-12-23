@@ -1723,29 +1723,31 @@ enum RepeatAccess {
 fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAccess, CallerError> {
     use super::personal_context::PersonalContextAction;
     use WriteOperation::{
-        AcceptTask, AddAccountEvent, AddCheckpoint, AddComment, AddExportContents, AddMember,
-        AddPerson, AddPin, AddRenditions, AddRequestReminders, AnswerRequest, ApprovePersonRequest,
-        ApprovePersonalContextProposal, ApproveRequest, ArchiveSpace, AskApproval, AskQuestion,
-        BindAgentSession, CancelTask, ChangeKnowledgeEntry, ChangeLapsedClaims, ChangeMember,
+        AcceptTask, AddAccountEvent, AddCheckpoint, AddComment, AddExportContents, AddHomeOpen,
+        AddMember, AddPerson, AddPin, AddRenditions, AddRequestReminders, AnswerRequest,
+        ApprovePersonRequest, ApprovePersonalContextProposal, ApproveRequest, ArchiveSpace,
+        AskApproval, AskQuestion, BindAgentSession, CancelTask, ChangeHomeLayout, ChangeHomePins,
+        ChangeHomeTemplate, ChangeKnowledgeEntry, ChangeLapsedClaims, ChangeMember,
         ChangeNotificationSettings, ChangePerson, ChangePersonGrants, ChangeProfile,
         ChangeQuietFlags, ChangeSession, ChangeSpace, ChangeSpaceHold, ChangeSpaceRoleCap,
         ChangeTask, ChangeTenant, ClaimTask, CompleteAgentFile, CreateAccount, CreateAgentSignIn,
-        CreateCliSignIn, CreateConfirmLink, CreateExport, CreateKnowledgeEntry, CreateSession,
-        CreateSetupLink, CreateSpace, CreateTask, CreateTenant, DeclineAgent,
+        CreateCliSignIn, CreateConfirmLink, CreateExport, CreateHomeLayout, CreateKnowledgeEntry,
+        CreateSession, CreateSetupLink, CreateSpace, CreateTask, CreateTenant, DeclineAgent,
         DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
         DeleteAgentFile, DeleteComment, DeleteExpiredAuthorizationCodes,
         DeleteExpiredConsentHandOffs, DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns,
         DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
         DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask, DeleteTenant,
         DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, EditComment,
-        EndAbandonedStores, FinishTask, JoinSpace, JoinSpaceAsOwner, LinkFile, MarkInboxRead,
-        MarkSeen, MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest, OkAgent,
-        PassPersonRequest, ProposePersonalContext, PursueGoal, RecordRequestPickup,
+        EndAbandonedStores, FinishTask, HideHomeSuggestion, JoinSpace, JoinSpaceAsOwner, LinkFile,
+        MarkInboxRead, MarkSeen, MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest,
+        OkAgent, PassPersonRequest, ProposePersonalContext, PursueGoal, RecordRequestPickup,
         RecordSpaceContextDelivery, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest,
         ReleaseGoal, RemoveAgent, RemoveComment, RemoveMember, RemovePerson, RemovePin,
-        RestoreSpace, ReturnTask, ReviewTask, RevisePersonRequest, RevokeExports,
-        RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal, SetPersonalContext,
-        StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest, WithdrawRequest,
+        RestoreHomeLayout, RestoreSpace, ReturnTask, ReviewTask, RevisePersonRequest,
+        RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal,
+        SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest,
+        WithdrawRequest,
     };
     match operation {
         WriteOperation::ChangeGoal
@@ -1790,7 +1792,9 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
             caller.agent()?;
             Ok(RepeatAccess::Roles(WRITE_ROLES))
         }
-        MarkInboxRead | MarkSeen | RemoveComment | SetGoal => {
+        MarkInboxRead | MarkSeen | RemoveComment | SetGoal | AddHomeOpen | ChangeHomeLayout
+        | ChangeHomePins | ChangeHomeTemplate | CreateHomeLayout | HideHomeSuggestion
+        | RestoreHomeLayout => {
             caller.person()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
         }

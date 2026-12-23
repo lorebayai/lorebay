@@ -35,8 +35,10 @@ use lorebay_core::{
     read_space, read_task, record_deletion_purge_functions, remove_person, remove_space_member_in,
     report_agent_file, set_personal_context, space_of_target, start_agent_file_store,
 };
+use lorebay_core::{SpaceMember, change_space_member_role_in};
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
 use lorebay_http::RateLimitStore;
+use lorebay_renderer::PreviewKind;
 use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, ErasureRecord, ErasureRegistry,
     JournalEntry, JournalPage, Part, StorageError, Upload, journal_entry, purge_functions,
@@ -51,6 +53,7 @@ use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use tokio::sync::{Notify, Semaphore, mpsc};
 use tokio::task::{JoinHandle, yield_now};
 use tokio::time::{sleep, timeout};
+use url::Url;
 use uuid::Uuid;
 
 use super::agent_file_stores::support::{StoreFixture, blob_streams};
@@ -504,6 +507,7 @@ pub struct Gates {
     pub seen_state: bool,
     pub personal_spaces: bool,
     pub previews: bool,
+    pub renderer_kinds: Vec<PreviewKind>,
     pub hash_key: Option<lorebay_types::HashKey>,
     pub request_kinds: lorebay_core::RequestKinds,
     pub clock: Option<Arc<dyn lorebay_types::Clock>>,
@@ -1480,6 +1484,8 @@ fn test_settings(gates: &mut Gates) -> LibrarySettings {
                 .surfaces(surfaces)
                 .build(),
         )
+        .preview_kinds(take(&mut gates.renderer_kinds))
+        .render_source_url(Url::parse("http://localhost:8082").unwrap())
         .request_kinds(request_kinds)
         .task_timers(task_timers)
         .request_reminder(request_reminder)
@@ -1691,4 +1697,18 @@ pub(super) async fn test_comment_count(fixture: &Fixture, to: CommentTarget<'_>)
         .await
         .unwrap()
         .count
+}
+
+pub async fn change_space_member_role(
+    state: &LibraryState,
+    caller: &Caller,
+    slug: &str,
+    username: &str,
+    role: SpaceRole,
+) -> Result<SpaceMember, SpaceMemberError> {
+    state
+        .run_retrying_write(async |write| {
+            change_space_member_role_in(write, caller, slug, (username, None), (role, true)).await
+        })
+        .await
 }

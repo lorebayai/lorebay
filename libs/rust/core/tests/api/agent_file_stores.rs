@@ -43,8 +43,8 @@ use uuid::Uuid;
 
 use super::helpers::{
     Fixture, Gates, Records, RefuseRead, SPACE, TENANT_ID, add_test_comment, assert_read_refusal,
-    new_task, new_task_in_space, page, target, test_comment_count, wait_for_events,
-    with_blob_stores, with_postgres, with_postgres_blob_store, with_sqlite,
+    change_space_member_role, new_task, new_task_in_space, page, target, test_comment_count,
+    wait_for_events, with_blob_stores, with_postgres, with_postgres_blob_store, with_sqlite,
 };
 use super::task_claims::StepClock;
 use support::{
@@ -588,9 +588,21 @@ pub(super) async fn run_jobs(
     state: &LibraryState,
     jobs: Vec<Arc<dyn Job>>,
 ) -> lorebay_jobs::RunningJobs {
+    run_jobs_with(store, job_parts(store, state), jobs).await
+}
+
+fn job_parts(store: &StoreFixture, state: &LibraryState) -> Parts {
     let mut parts = Parts::default();
     parts.insert(state.clone());
     parts.insert(store.streams.clone());
+    parts
+}
+
+async fn run_jobs_with(
+    store: &StoreFixture,
+    parts: Parts,
+    jobs: Vec<Arc<dyn Job>>,
+) -> lorebay_jobs::RunningJobs {
     JobRunner::start(
         RunnerSettings {
             database: store.runtime.clone(),
@@ -2970,7 +2982,7 @@ async fn archived_store(store: &StoreFixture) {
         &[SPACE],
     )
     .await;
-    lorebay_core::change_space_member_role(
+    change_space_member_role(
         &fixture.state,
         &fixture.person,
         SPACE,

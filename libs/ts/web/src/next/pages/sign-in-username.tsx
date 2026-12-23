@@ -1,7 +1,7 @@
 import { host } from "@host";
 
 import { getProfile } from "../../api/accounts";
-import { call } from "../../server/caller";
+import { call, WebApiError } from "../../server/caller";
 import { gate } from "../../server/gate";
 import { endSessionOnRefusal } from "../../server/session";
 import { acceptUsernameAction } from "../actions/sign-in-username";
@@ -18,17 +18,29 @@ export { generateMetadata } from "../auth/auth-page";
 
 export default withAuthPageRetry(async function SignInUsernamePage() {
   const access = await gate("sign_in_username");
-  if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   const { path, url } = await authRequest();
-  const next = returnPath(singleQuery(url.searchParams, "next"));
+  const supplied = singleQuery(url.searchParams, "next");
+  const next = returnPath(supplied);
+  if (access.kind === "notice") {
+    // A sign-in on its way to `next` must not stop on a page the server lacks.
+    if (supplied !== undefined) redirectAfterAuth(next);
+    return <AuthLinkNotice access={access} />;
+  }
   const profile = await call(getProfile, {}).catch((error: unknown) => {
     endSessionOnRefusal(error, path);
+    if (error instanceof WebApiError) return undefined;
     throw error;
   });
-  if (profile.username_confirmed) redirectAfterAuth(next);
+  // An unreadable profile must not stop a sign-in either.
+  if (!profile || profile.username_confirmed) redirectAfterAuth(next);
+  // The server numbers `person` where it could make no username, and the person types one.
+  const unnamed =
+    /^person(-\d+)?$/u.test(profile.username) &&
+    (profile.name === profile.username ||
+      !/[a-z0-9]/iu.test(profile.name.normalize("NFKD")));
   return (
     <SignInUsernameClient
-      suggestion={profile.username}
+      suggestion={unnamed ? "" : profile.username}
       webBase={host.bases.web}
       action={acceptUsernameAction.bind(null, next)}
     />

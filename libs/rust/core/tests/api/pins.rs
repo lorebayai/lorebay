@@ -9,11 +9,10 @@ use lorebay_core::{
     LibraryState, LinkAddress, NewAgentFileLink, NewKnowledgeEntry, PageOptions, Pin, PinCallIds,
     PinError, PinPage, PinTargetKind, Refusal, RefusalKind, RemovalConfirmation, SpaceHoldScope,
     SpaceRole, VersionedKnowledgeTarget, WriteCall, WriteOperation, Written, add_pin,
-    add_space_member, archive_space, change_space_hold, change_space_member_role,
-    create_knowledge_entry, delete_agent_file, delete_knowledge_entry, delete_task,
-    file_purge_functions, link_agent_file, list_pins, move_pin, pin_purge_functions,
-    prepare_pin_add, prepare_pin_record, read_space, remove_pin, remove_space_member, replay_pin,
-    replay_pin_remove, resolve_space, write_once,
+    add_space_member, archive_space, change_space_hold, create_knowledge_entry, delete_agent_file,
+    delete_knowledge_entry, delete_task, file_purge_functions, link_agent_file, list_pins,
+    move_pin, pin_purge_functions, prepare_pin_add, prepare_pin_record, read_space, remove_pin,
+    remove_space_member, replay_pin, replay_pin_remove, resolve_space, write_once,
 };
 use lorebay_http::{
     IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite, RecordedOutcome,
@@ -29,8 +28,9 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::helpers::{
-    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, finish_registration, new_space,
-    next_pid, org_member, page, register, target, uid, wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, change_space_member_role,
+    finish_registration, new_space, next_pid, org_member, page, register, target, uid,
+    wait_for_events, with_postgres, with_sqlite,
 };
 use super::space_hold::{hold_for_review, review_hold};
 
@@ -564,7 +564,7 @@ async fn assert_list_hydrates_entry(fixture: &Fixture, reader: &Caller) {
     assert_eq!(pin.target.name, "Restore");
 }
 
-async fn create_entry(fixture: &Fixture, path: &str) -> KnowledgeEntry {
+pub(super) async fn create_entry(fixture: &Fixture, path: &str) -> KnowledgeEntry {
     let outcome = fixture
         .state
         .run_write(async |write| {

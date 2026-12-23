@@ -5,7 +5,8 @@ import sys
 from pathlib import Path
 
 
-def snapshot():
+def snapshot(*flags):
+    exclude_db = "--exclude-db" in flags
     items = {}
     paths = (
         "/etc/lorebay",
@@ -19,6 +20,8 @@ def snapshot():
         path = Path(name)
         children = sorted(path.rglob("*")) if path.is_dir() else []
         for entry in [path, *children]:
+            if exclude_db and entry.parent == Path("/srv/data") and entry.name.startswith("lorebay.sqlite3"):
+                continue
             if not entry.exists() and not entry.is_symlink():
                 continue
             stat = entry.lstat()
