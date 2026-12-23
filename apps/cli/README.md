@@ -20,6 +20,7 @@ cargo run -p lorebay-cli -- agent ok Alpha --space acme/team --no-wait
 cargo run -p lorebay-cli -- goal set --outcome "Launch the partner program" --check "10 partners live" --due 2026-12-05 --space acme/team
 cargo run -p lorebay-cli -- goal list --space acme/team
 cargo run -p lorebay-cli -- goal drop G-1 --reason "Partner pulled out" --space acme/team --yes
+cargo run -p lorebay-cli -- goal check G-1 C-1 --reading '117 ms' --evidence https://ci.example.com/runs/4821 --wording-version 1 --space acme/team
 cargo run -p lorebay-cli -- goal release G-1 --reason "Wrong goal" --space acme/team
 cargo run -p lorebay-cli -- space list --visibility open --json
 cargo run -p lorebay-cli -- space create Team --visibility private
@@ -90,7 +91,6 @@ Downloads save in `--to`; `--replace` overwrites; no file upload/delete/trash. K
 Move and restore read the current revision. Edit, remove and Rule use `--version`. `--rule false` unmarks. Contributors propose and leads write. Rule approvals step up. `context` takes `--revision` and accepts text through `--body-file -`.
 
 ## Configuration
-
 | Environment variable | Default | Values |
 | --- | --- | --- |
 | `LOREBAY_HOME` | `$HOME/.lorebay` | Nonempty directory for `credentials.json`, `credentials.lock` and `agents/` |

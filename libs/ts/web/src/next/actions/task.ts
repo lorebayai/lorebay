@@ -2,11 +2,12 @@
 
 import { z } from "zod";
 
-import { cancelTask, taskRef, type TaskDetail } from "../../api/tasks";
+import { markInboxRead } from "../../api/notifications";
+import { cancelTask, taskId, taskRef, type TaskDetail } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
 import { requestAddress } from "../../server/address";
-import { call, WebApiError } from "../../server/caller";
+import { call, newIdempotencyKey, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { requireViewer } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
@@ -23,6 +24,8 @@ const cancelSchema = z.strictObject({
 });
 
 const cancelPreview = z.tuple([z.string().regex(/\S/u)]);
+
+const openedSchema = z.strictObject({ namespaceId: z.uuidv7(), task: taskId });
 
 /** The canceled task, or the server's sentence a person confirms first. */
 type TaskCancelAnswer =
@@ -118,4 +121,23 @@ export async function decideTaskApprovalAction(
   const checked = approvalSchema.safeParse(input);
   if (!checked.success) return { ok: false as const, code: "rejected" };
   return decideApprovalAction(checked.data);
+}
+
+/** Marks a finished task's results read for the reader who opened it; answers how many changed. */
+export async function markTaskOpenedAction(
+  input: z.input<typeof openedSchema>,
+): Promise<ActionResult<number>> {
+  const checked = openedSchema.safeParse(input);
+  if (!checked.success) return { ok: false, code: "rejected" };
+  const { namespaceId: namespace, task } = checked.data;
+  return answerAction(async () => {
+    await requireViewer(await requestAddress());
+    if (!isReleased("inbox", await readReleasedSurfaces())) return 0;
+    const answer = await call(
+      markInboxRead,
+      { namespace, task },
+      { idempotencyKey: newIdempotencyKey() },
+    );
+    return answer.marked;
+  }, "Lorebay couldn’t mark this result read.");
 }

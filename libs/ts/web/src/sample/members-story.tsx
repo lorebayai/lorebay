@@ -959,6 +959,7 @@ function MembersScenario({
 
               phone={phone}
               showLooks
+              showGoals
               origin={directoryOrigin}
               offline={false}
               canJoin={false}

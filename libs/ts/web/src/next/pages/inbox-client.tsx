@@ -23,7 +23,7 @@ import {
   type InboxRequest,
   type NotMe,
 } from "../../api/requests";
-import { matchRoute } from "../../routes";
+import { matchRoute, routePath } from "../../routes";
 import type { FrameData } from "../../server/frame";
 import {
   connectionMissing,
@@ -46,7 +46,6 @@ import type {
 import { InboxView } from "../../views/catch-up/notifications/inbox/inbox-view";
 import { TakeBackDialog } from "../../views/catch-up/notifications/inbox/take-back-dialog";
 import {
-  ageText,
   type DecisionDetails,
   type HeldPick,
   type Outcome,
@@ -64,6 +63,7 @@ import type {
   PrepareInboxSubmission,
 } from "../actions/inbox";
 import type {
+  InboxCursor,
   InboxData,
   InboxFilters,
   InboxItem,
@@ -181,6 +181,18 @@ function appendPage(base: InboxData, page: InboxPageData): InboxData {
   };
 }
 
+function appendNewWork(base: InboxData, page: InboxPageData): InboxData {
+  const ids = new Set(base.newWork?.map(({ id }) => id));
+  return {
+    ...base,
+    newWorkCursor: page.newWorkCursor,
+    newWork: [
+      ...(base.newWork ?? []),
+      ...(page.newWork ?? []).filter(({ id }) => !ids.has(id)),
+    ],
+  };
+}
+
 function deadlineOf(
   hold: { deadline: string; server_time: string },
   receivedAt = Date.now(),
@@ -262,9 +274,11 @@ function sameSubmission(left: InboxIntent, right: InboxIntent) {
         right.kind === left.kind &&
         ("through" in left.body
           ? "through" in right.body && left.body.through === right.body.through
-          : "update" in right.body &&
-            left.body.update === right.body.update &&
-            left.body.read === right.body.read)
+          : "task" in left.body
+            ? "task" in right.body && left.body.task === right.body.task
+            : "update" in right.body &&
+              left.body.update === right.body.update &&
+              left.body.read === right.body.read)
       );
     case "not-me":
       return (
@@ -299,6 +313,7 @@ const signInUnavailable = "Lorebay couldn't reach sign-in. Try again.";
 function writeWords(intent: InboxIntent) {
   if (intent.kind === "mark") {
     if ("through" in intent.body) return "Mark all read";
+    if ("task" in intent.body) return "Mark as read";
     return intent.body.read ? "Mark as read" : "Mark as unread";
   }
   if (
@@ -394,6 +409,7 @@ export function InboxClient({
   const [readError, setReadError] = useState<string>();
   const [loading, setLoading] = useState(false);
   const [older, setOlder] = useState<Older>(data.cursor ? "idle" : "done");
+  const [newOlder, setNewOlder] = useState<Older>("idle");
   const [failedWrites, setFailedWrites] = useState<
     { accepted: Accepted; detail: string }[]
   >([]);
@@ -578,6 +594,7 @@ export function InboxClient({
       setFocusError(undefined);
       setLoading(true);
       setOlder("idle");
+      setNewOlder("idle");
       publishWindow({
         ...latest.current,
         origin,
@@ -593,12 +610,14 @@ export function InboxClient({
     if (!result.ok) {
       setReadError(result.detail ?? listUnavailable);
       setOlder((before) => (before === "loading" ? "idle" : before));
+      setNewOlder((before) => (before === "loading" ? "idle" : before));
       return;
     }
     setFocusError(undefined);
     publishWindow({ origin, data: result.value, filters: next, matches: true });
     setReadOverrides({});
     setOlder(result.value.cursor ? "idle" : "done");
+    setNewOlder("idle");
   }
 
   const replaceOrigin = useEffectEvent(() => {
@@ -631,6 +650,7 @@ export function InboxClient({
     setReadError(undefined);
     setLoading(false);
     setOlder(data.cursor ? "idle" : "done");
+    setNewOlder("idle");
     publishWindow({ origin: data, data, filters: wanted, matches: true });
   });
   useLayoutEffect(() => {
@@ -806,31 +826,49 @@ export function InboxClient({
     void refresh(next, true);
   }
 
-  async function loadOlder() {
+  async function loadPage(
+    cursor: InboxCursor | undefined,
+    setState: (state: Older) => void,
+    merge: (base: InboxData, page: InboxPageData) => InboxData,
+  ) {
     const window = latest.current;
     if (
       !window.matches ||
       window.origin !== data ||
-      !window.data.cursor ||
+      !cursor ||
       windowRead.current
     )
       return;
     const generation = sequence.current;
     windowRead.current = "older";
-    setOlder("loading");
-    const cursor = window.data.cursor;
+    setState("loading");
     const result = await networkResult(() =>
       olderInbox(scope, window.filters, cursor),
     );
     if (generation !== sequence.current) return;
     windowRead.current = undefined;
     if (!result.ok) {
-      setOlder("error");
+      setState("error");
       return;
     }
     const current = latest.current;
-    publishWindow({ ...current, data: appendPage(current.data, result.value) });
-    setOlder(result.value.cursor ? "idle" : "done");
+    publishWindow({ ...current, data: merge(current.data, result.value) });
+    setState(
+      result.value.cursor || result.value.newWorkCursor ? "idle" : "done",
+    );
+  }
+
+  function loadOlder() {
+    void loadPage(latest.current.data.cursor, setOlder, appendPage);
+  }
+
+  function loadNewWork() {
+    const cursor = latest.current.data.newWorkCursor;
+    void loadPage(
+      cursor ? { tab: "new", cursor } : undefined,
+      setNewOlder,
+      appendNewWork,
+    );
   }
 
   function recordError(row: string, detail?: string) {
@@ -1364,19 +1402,26 @@ export function InboxClient({
 
   function mark(subject: InboxSubject, read?: boolean) {
     if (subject.namespaceId !== scope.namespaceId) return Promise.resolve();
+    // A New for you row stands for every unread result of its task.
+    const task = current.newWork?.find(
+      ({ id }) => id === subject.id,
+    )?.record_id;
     return accept(
       {
         kind: "mark",
         body:
           read === undefined
             ? { through: subject.id }
-            : { update: subject.id, read },
+            : read && task
+              ? { task }
+              : { update: subject.id, read },
       },
       read === undefined ? "mark-all" : subject.id,
       () => {
-        if (read !== undefined)
-          setReadOverrides((before) => ({ ...before, [subject.id]: read }));
-        else void refresh(latest.current.filters);
+        if (read === undefined) return void refresh(latest.current.filters);
+        setReadOverrides((before) => ({ ...before, [subject.id]: read }));
+        // The shell's Inbox dot counts finished tasks, which only the server knows.
+        if (read && task) refreshPage();
       },
     ).then((ok) => {
       if (!ok) throw new Error("Inbox write refused");
@@ -1452,8 +1497,9 @@ export function InboxClient({
     "update" in item ? [item.update] : [],
   );
   const newest = query.order === "oldest" ? updateRows.at(-1) : updateRows[0];
+  const newWork = current.newWork ?? [];
   const unread = new Set(
-    updateRows
+    [...updateRows, ...newWork]
       .filter(({ id, read }) => !(readOverrides[id] ?? read))
       .map(({ id }) => id),
   );
@@ -1512,6 +1558,17 @@ export function InboxClient({
   const updates = allRows.map((item) =>
     "update" in item ? showUpdate(item.update) : showRequest(item.row),
   );
+  const newWorkRows = newWork.map((update) => ({
+    ...showUpdate(update),
+    href:
+      update.space && update.record_key
+        ? routePath("task", {
+            namespace: scope.namespace,
+            space: update.space.slug,
+            key: update.record_key,
+          })
+        : undefined,
+  }));
   const resolvedRows = resolved.map((row) => {
     const actual = actualRow(row);
     outcomes[row.id] = resolutionOutcome(actual);
@@ -1669,18 +1726,6 @@ export function InboxClient({
   );
   const serverHead = waiting?.head;
   const head = serverHead && {
-    blocking: serverHead.blocking,
-    other: serverHead.total - serverHead.blocking,
-    oldest: serverHead.oldest_asked_at
-      ? ageText(
-          t,
-          Math.floor((time - Date.parse(serverHead.oldest_asked_at)) / 60_000),
-        )
-      : undefined,
-    verbs: (["answer", "approve", "review", "decide"] as const).map((verb) => ({
-      verb,
-      count: serverHead.by_verb[verb],
-    })),
     alsoDecide: waiting.also_decide_count,
     resolved: resolved.length,
   };
@@ -1862,6 +1907,7 @@ export function InboxClient({
       alsoDecide={windowState.matches ? also.map(viewRow) : []}
       resolved={windowState.matches ? resolvedRows : []}
       updates={windowState.matches ? updates : []}
+      newWork={windowState.matches ? newWorkRows : []}
       editor={editor || undefined}
       focusedActivity={focusedActivity}
       receiptTrails={receiptTrails}
@@ -2003,9 +2049,13 @@ export function InboxClient({
       }}
       onReadChange={mark}
       onMarkAllRead={mark}
-      onLoadOlder={() => {
-        void loadOlder();
-      }}
+      onLoadOlder={loadOlder}
+      newWorkOlder={
+        windowState.matches && (current.newWorkCursor || newOlder === "done")
+          ? newOlder
+          : undefined
+      }
+      onLoadNewWork={loadNewWork}
       onRetry={() => {
         if (
           readError ||

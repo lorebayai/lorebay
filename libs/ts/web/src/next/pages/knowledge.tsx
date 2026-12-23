@@ -3,6 +3,7 @@ import { host } from "@host";
 import { notFound } from "next/navigation";
 
 import { getKnowledgeRequest } from "../../api/knowledge";
+import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { decodeSegment } from "../../routes/web-address";
 import { requestAddress, webAddress } from "../../server/address";
@@ -82,7 +83,10 @@ async function readKnowledgePage(params: Params, search: Search) {
   ]);
   const requestedVersion = parseVersionQuery(search.r);
   const reviewView = singleQuery(search.view) === "review";
-  const requestKey = singleQuery(search.request);
+  // A request opens here only in the focused view.
+  const requestKey = isReleased("focused_view", page.navigation.released)
+    ? singleQuery(search.request)
+    : undefined;
   const scope = { namespace: page.namespace.slug, space: page.space.slug };
   const resolvedBase = await resolveKnowledgeAddress({
     ...scope,
@@ -174,10 +178,6 @@ async function KnowledgePage({
   const result = await guardedRead(address, async () => {
     const access = await gate("knowledge");
     if (access.kind === "notice") return { kind: "notice" } as const;
-    if (singleQuery(resolvedSearch.request)) {
-      const focused = await gate("request");
-      if (focused.kind === "notice") return { kind: "notice" } as const;
-    }
     return readKnowledgePage(resolvedParams, resolvedSearch);
   });
   if (result.kind === "failed") {

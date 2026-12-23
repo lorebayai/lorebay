@@ -23,6 +23,7 @@ export { AppNavigation, useAppNavigate } from "./navigation";
 export * from "./not-found/address-state-view";
 export * from "./overlay-presence";
 export * from "./pin-undo";
+export { drawUnbuiltPages } from "./route-navigation";
 export * from "./settings-frame";
 export * from "./settings-sheet";
 export * from "./shortcuts";

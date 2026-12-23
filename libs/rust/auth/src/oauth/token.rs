@@ -1,6 +1,6 @@
 use axum::extract::State;
 use axum::extract::rejection::FormRejection;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Form, Json};
 use lorebay_types::{Bases, Secret};
@@ -14,7 +14,7 @@ use crate::AuthState;
 use crate::domain::oauth_token::{CodeExchange, TokenGrant, TokenRefresh, grant_tokens};
 use crate::domain::person_sign_in::Tokens;
 use crate::domain::resource::resolve_resource;
-use crate::domain::{authorization_server_metadata, mcp_resource};
+use crate::domain::{authorization_server_metadata, mcp_resource, names_document};
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -27,9 +27,25 @@ pub(super) struct TokenRequest {
     refresh_token: Option<Secret<String>>,
     resource: Option<String>,
     device_code: Option<Secret<String>>,
+    client_secret: Option<Secret<String>>,
+    client_assertion: Option<Secret<String>>,
 }
 
 impl TokenRequest {
+    // Nothing checks a credential, so one from a document app is refused rather than passed unread.
+    fn refuse_credentials(&self, headers: &HeaderMap) -> Result<(), OAuthError> {
+        if !names_document(&self.client_id) {
+            return Ok(());
+        }
+        if headers.contains_key(header::AUTHORIZATION) {
+            return Err(OAuthError::InvalidClient(StatusCode::UNAUTHORIZED));
+        }
+        if self.client_secret.is_some() || self.client_assertion.is_some() {
+            return Err(OAuthError::InvalidClient(StatusCode::BAD_REQUEST));
+        }
+        Ok(())
+    }
+
     fn validate(self, bases: &Bases) -> Result<TokenGrant, OAuthError> {
         let mcp = mcp_resource(bases);
         if self.resource.as_deref().is_some_and(|resource| {
@@ -79,10 +95,12 @@ impl TokenRequest {
 
 pub(super) async fn token(
     State(state): State<AuthState>,
+    headers: HeaderMap,
     body: Result<Form<TokenRequest>, FormRejection>,
 ) -> Result<Response, OAuthError> {
     let Form(request) =
         body.map_err(|_| OAuthError::InvalidTokenRequest(StatusCode::BAD_REQUEST))?;
+    request.refuse_credentials(&headers)?;
     let resource = request.resource.clone();
     let mut grant = request.validate(&state.bases)?;
     if let Some(resource) = resource.as_deref()

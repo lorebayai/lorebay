@@ -22,12 +22,15 @@ export class ConsentPage {
       exact: true,
     });
     // Hydration replaces the native radios; a check made during the swap is lost.
-    await expect(this.page.locator('input[name="posting"]')).toHaveCount(0);
-    if (await posting.isVisible()) {
-      const label =
-        postingChoice === "team" ? "In a shared team channel" : "Only to you";
-      const radio = posting.getByRole("radio", { name: label, exact: true });
-      if (!(await radio.isChecked())) await radio.check();
+    await expect(
+      this.page.locator('input[type="radio"][name="posting"]'),
+    ).toHaveCount(0);
+    // "Only to you" is preselected, with the question folded behind one line.
+    if (postingChoice === "team") {
+      await this.page.getByText("Change this.", { exact: true }).click();
+      await posting
+        .getByRole("radio", { name: "In a shared team channel", exact: true })
+        .check();
     }
     await connect.click();
   }

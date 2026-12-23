@@ -9,11 +9,7 @@ pub fn words() -> ServerWords {
         })
         .entry(ServerWordPlace::AgentNoSpace, |input| Some(format!("{} needs a space. Ask {} for its join prompt.", input.agent, input.sponsor)))
         .entry(ServerWordPlace::InboxTail, |input| {
-            Some(if input.inbox_released {
-                format!("Open {}/inbox?namespace={} to read them.", input.host, input.namespace)
-            } else {
-                "Read them with lorebay request list.".into()
-            })
+            input.inbox_released.then(|| format!("Open {}/inbox?namespace={} to read them.", input.host, input.namespace))
         })
         .entry(ServerWordPlace::JoinPromptConnectLine, |input| Some(format!("{} connects from its vendor's network. {} must be reachable over public HTTPS, or use a coding tool on your network.", input.tool, input.host)))
         .entry(ServerWordPlace::SponsorOnlyAgentControl, |input| {

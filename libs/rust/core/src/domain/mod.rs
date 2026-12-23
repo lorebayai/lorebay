@@ -34,6 +34,7 @@ pub use export_storage::{export_location_owners, export_purge_functions};
 pub use exports::*;
 pub use id::{decode_task_id, encode_task_id};
 pub use inbox_requests::*;
+pub use inbox_tasks::*;
 pub use join_prompt_connect::JOIN_PROMPT_TOOLS;
 pub(crate) use knowledge::display_name_or_derived;
 pub use knowledge::*;
@@ -285,6 +286,7 @@ mod audit;
 pub(crate) mod file_scan;
 pub(crate) mod id;
 mod inbox_requests;
+mod inbox_tasks;
 pub(crate) mod key;
 mod knowledge;
 mod knowledge_error;
@@ -385,6 +387,8 @@ pub(super) fn format_count(count: usize) -> String {
 }
 
 mod request_not_me;
+mod request_openings;
 pub use request_not_me::*;
+pub use request_openings::*;
 mod request_relays;
 mod verdict_not_me;

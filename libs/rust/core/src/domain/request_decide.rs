@@ -124,6 +124,13 @@ type DecisionInput = (
     Option<RelayContext>,
 );
 
+/// A reader's side write. Only a pickup settles a due Not me, so only it locks Knowledge entries.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum ReaderWrite {
+    Opening,
+    Pickup,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(super) enum HoldAction {
     Keep,
@@ -550,7 +557,8 @@ pub async fn record_request_pickup(
         .read_in_tenant(&caller.tenant_id, request)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    let (mut row, role) = lock_pickup(write, caller, (&discovered, request)).await?;
+    let (mut row, role) =
+        lock_for_reader(write, caller, (&discovered, request), ReaderWrite::Pickup).await?;
     if row.requester_agent_id != caller.agent_id() || caller.agent_id().is_none() {
         write.finish_without_record();
         return Ok(row.picked_up_at.map(|at| ApiTime(at.with_timezone(&Utc))));
@@ -579,10 +587,11 @@ pub async fn record_request_pickup(
     Ok(row.picked_up_at.map(|at| ApiTime(at.with_timezone(&Utc))))
 }
 
-async fn lock_pickup(
+pub(super) async fn lock_for_reader(
     write: &Write<'_>,
     caller: &Caller,
     (discovered, request): (&space_person_request::Model, &str),
+    reader_write: ReaderWrite,
 ) -> Result<(space_person_request::Model, Option<SpaceRole>), PersonRequestError> {
     let Some(space_id) = discovered.space_id else {
         lock_tenant_for_write(write.transaction(), &caller.tenant_id)
@@ -594,7 +603,7 @@ async fn lock_pickup(
     };
     let authorized = lock_request_space(write, caller, &space_id.to_string(), READ_ROLES).await?;
     // A pickup settles a Knowledge batch's due Not me, which may write its entry.
-    let entries = if discovered.kind == "knowledge" {
+    let entries = if reader_write == ReaderWrite::Pickup && discovered.kind == "knowledge" {
         RequestHoldRepository::builder()
             .connection(write.transaction())
             .build()
@@ -1335,7 +1344,7 @@ async fn validate_decider(
             )));
         }
         return Err(PersonRequestError::NotDecider(format!(
-            "This request waits on {name}; {name} decides it from the request in Lorebay or the Lorebay CLI: lorebay request list."
+            "This request waits on {name}; {name} decides it from the request in Lorebay."
         )));
     }
     Ok(())

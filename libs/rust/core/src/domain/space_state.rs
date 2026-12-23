@@ -241,6 +241,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | ChangeNotificationSettings
         | ChangePerson
         | ChangePersonGrants
+        | ChangePassword
         | ChangeProfile
         | ChangeSpaceHold
         | ChangeTenant
@@ -299,6 +300,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | ChangeGoalGates
         | ChangeGoalHealth
         | DropGoal
+        | AddFinding
         | PursueGoal
         | ReleaseGoal
         | ReopenGoal
@@ -339,6 +341,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | OkAgent
         | PassPersonRequest
         | RecordRequestPickup
+        | MarkRequestOpened
         | RecordSpaceContextDelivery
         | RefuseAgentFile
         | RegisterAgentFile
@@ -392,6 +395,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | ChangeNotificationSettings
         | ChangePerson
         | ChangePersonGrants
+        | ChangePassword
         | ChangeProfile
         | ChangeSpaceHold
         | ChangeTenant
@@ -454,6 +458,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | ChangeGoalGates
         | ChangeGoalHealth
         | DropGoal
+        | AddFinding
         | PursueGoal
         | ReleaseGoal
         | ReopenGoal
@@ -491,6 +496,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | OkAgent
         | PassPersonRequest
         | RecordRequestPickup
+        | MarkRequestOpened
         | RefuseAgentFile
         | RegisterAgentFile
         | RejectPersonRequest

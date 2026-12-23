@@ -423,6 +423,7 @@ export function OrgSpacesView({
             origin={origin}
             offline={offline}
             showLooks={looks}
+            showGoals={routeIsVisible(navigation, "goals")}
             canJoin={mayJoin(shown.space)}
             canRestore={
               canRestore &&
@@ -761,6 +762,7 @@ export function OrgSpacesView({
             showOverview={!nameQuery && filter === "all"}
             showFilters={showVisibility}
             showPeopleFaces={showVisibility}
+            showGoals={routeIsVisible(navigation, "goals")}
             title={filter === "archived" ? "Archived spaces" : "Your spaces"}
             controls={controls}
             pager={

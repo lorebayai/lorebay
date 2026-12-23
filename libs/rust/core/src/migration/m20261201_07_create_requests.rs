@@ -820,6 +820,36 @@ fn request_columns(table: &mut TableCreateStatement) {
         ));
     request_text_columns(table);
     request_resolution_columns(table);
+    request_opening_columns(table);
+}
+
+fn request_opening_columns(table: &mut TableCreateStatement) {
+    table
+        .col(uuid_null(SpacePersonRequest::OpenedBy))
+        .col(timestamp_with_time_zone_null(SpacePersonRequest::OpenedAt))
+        .col(uuid_null(SpacePersonRequest::OpeningId))
+        .check((
+            "space_person_request_opened_check",
+            Cond::any()
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpacePersonRequest::OpenedBy).is_null())
+                        .add(Expr::col(SpacePersonRequest::OpenedAt).is_null())
+                        .add(Expr::col(SpacePersonRequest::OpeningId).is_null()),
+                )
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpacePersonRequest::OpenedBy).is_not_null())
+                        .add(Expr::col(SpacePersonRequest::OpenedAt).is_not_null()),
+                ),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_person_request_tenant_id_opened_by_fkey",
+            SpacePersonRequest::Table,
+            (SpacePersonRequest::TenantId, SpacePersonRequest::OpenedBy),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ));
 }
 
 fn request_resolution_columns(table: &mut TableCreateStatement) {
@@ -1307,6 +1337,7 @@ fn arrival_checks(table: &mut TableCreateStatement) {
                 "goal_dropped",
                 "pursuit_released",
                 "upstream_canceled",
+                "check_flipped",
             ]),
         ))
         .check((

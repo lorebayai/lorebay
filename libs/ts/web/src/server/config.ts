@@ -33,6 +33,12 @@ const environment = z.object({
   WEB__BASES__MCP: base,
   WEB__BASES__PREVIEWS: base.optional(),
   WEB__API__URL: origin,
+  WEB__API__PASSWORD_TIMEOUT_MS: z
+    .string()
+    .regex(/^\d+$/)
+    .transform(Number)
+    .pipe(z.int().positive())
+    .default(15_000),
   WEB__PROXY__TRUSTED_HOPS: z
     .string()
     .regex(/^\d+$/)
@@ -52,7 +58,10 @@ const production = environment.extend({
 /** Server configuration shared across requests in this process. */
 export interface Config {
   readonly bases: Bases;
-  readonly api: { readonly url: string };
+  readonly api: {
+    readonly url: string;
+    readonly passwordTimeoutMs: number;
+  };
   readonly proxy: { readonly trustedHops: number };
   /** How often, and for how long, a page looks for a tool to connect. */
   readonly connect: {
@@ -97,7 +106,10 @@ export function getConfig(): Config {
       mcp: values.WEB__BASES__MCP,
       previews: values.WEB__BASES__PREVIEWS,
     }),
-    api: Object.freeze({ url: values.WEB__API__URL }),
+    api: Object.freeze({
+      url: values.WEB__API__URL,
+      passwordTimeoutMs: values.WEB__API__PASSWORD_TIMEOUT_MS,
+    }),
     proxy: Object.freeze({ trustedHops: values.WEB__PROXY__TRUSTED_HOPS }),
     connect: Object.freeze({
       checkIntervalSeconds: values.WEB__CONNECT__CHECK_INTERVAL_SECONDS,

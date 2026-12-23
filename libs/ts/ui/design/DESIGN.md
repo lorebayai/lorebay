@@ -2269,18 +2269,19 @@ here.
   object was removed, the link names an earlier version, or the server says
   what happened, a neutral banner above the header states it: a short
   statement, then who did it and when, or the version the link names. A
-  CapabilityLine says the page isn't shown. An address with no object is
-  titled "This page isn’t available here". The read sentence names access
-  through an agent or the Lorebay CLI. The decision sentence uses the request
-  kind's verb and directs the reader to the Lorebay CLI. For a space the
-  reader is in, the join-prompt sentence and its command follow. Commands
-  break after a slash and never inside a flag. When the clipboard refuses
-  one, select it and show the copy keys under it until it's copied.
-  Outside the shell the notice is a FocusedPage card with one primary way
-  back, "Go back". The start page has no page to go back to, so it opens the
-  namespace by name, or offers Sign in when there is none. The binoculars
-  seal shows only when there is no object, and the CapabilityLine is then the
-  card's centered lead.
+  CapabilityLine says "This isn’t on the web yet.", and a block headed "Ask
+  your agent:" holds one sentence to copy, "Show me what’s at" and the
+  address. When the clipboard refuses it, select it and show the copy keys
+  under it until it's copied. Someone who isn't in the space reads "You’re
+  not in this space yet." in place of both. An address with no object is
+  titled "This page isn’t on the web yet", which is the whole message. A
+  notice never shows a command. Its one button is primary: "Open" and the
+  space's name, or "Open Inbox" outside a space, and none where that would
+  open the same notice. On a phone it spans the width. Outside the shell the
+  notice is a FocusedPage card, and a page with neither to open goes "Go
+  back". The start page has no page to go back to, so it opens the namespace
+  by name, or offers Sign in when there is none. The binoculars seal shows
+  only when there is no object.
 
 ```yaml
 components:

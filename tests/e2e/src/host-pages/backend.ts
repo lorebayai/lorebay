@@ -43,8 +43,13 @@ async function answerSignIn(
   response: ServerResponse,
   login: string,
 ): Promise<void> {
-  const body = (await readBody(request)) as { login?: string };
-  if (body.login !== login) {
+  const body = (await readBody(request)) as {
+    method?: string;
+    login?: string;
+    recovery_expires_at?: string;
+  };
+  const recovery = body.method === "hosted";
+  if (!recovery && body.login !== login) {
     response.writeHead(401, { "Content-Type": "application/problem+json" });
     response.end(JSON.stringify({ code: "sign_in.failed" }));
     return;
@@ -57,13 +62,20 @@ async function answerSignIn(
       outcome: "done",
       session: {
         id: "session",
-        method: "password",
+        method: recovery ? "recovery" : "password",
         signed_in_at: now,
         new_device: false,
       },
-      access_token: token,
-      refresh_token: "refresh",
-      expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+      ...(recovery
+        ? {
+            recovery_reference: "reference-1",
+            recovery_expires_at: body.recovery_expires_at,
+          }
+        : {
+            access_token: token,
+            refresh_token: "refresh",
+            expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+          }),
     }),
   );
 }
@@ -145,7 +157,7 @@ export async function startBackend(
             sign_up: variant === "hosted" ? "open" : null,
             flow_modes: {
               sign_up: variant === "hosted" ? state.signUpMode : "run",
-              recovery: "run",
+              recovery: variant === "hosted" ? "hosted" : "run",
               email_change: "run",
               social_sign_in: "run",
               session_token: "run",
@@ -228,6 +240,46 @@ export async function startBackend(
         const { step, answer } = answerSecondStep(state.secondStep, input, web);
         state.secondStep = step;
         json(answer);
+      });
+      return;
+    }
+    if (path === "/v1/me/password") {
+      void readBody(request).then((body) => {
+        const key = request.headers["idempotency-key"];
+        const repeated = calls.some(
+          (call) => (call as { key?: unknown }).key === key,
+        );
+        const { password } = body as { password?: string };
+        const lost = calls.some(
+          (call) =>
+            (call as { body?: { password?: string } }).body?.password ===
+            "answer-lost",
+        );
+        calls.push({ call: "changePassword", body, key });
+        const refusal =
+          password === "used-already"
+            ? {
+                status: 422,
+                code: "password.unchanged",
+                detail: "Choose a password you don't use here already.",
+              }
+            : password === "held-at-second-step"
+              ? { status: 403, code: "session.second_step_required" }
+              : password === "answer-lost" && !repeated
+                ? // The lost save went through, so a new key finds the proof spent.
+                  lost
+                  ? { status: 403, code: "session.fresh_sign_in_required" }
+                  : { status: 500, code: "server.internal" }
+                : undefined;
+        if (!refusal)
+          return json({
+            outcome: "done",
+            ended: { browsers: 1, cli_sign_ins: 1, tokens: 0 },
+          });
+        response.writeHead(refusal.status, {
+          "Content-Type": "application/problem+json",
+        });
+        response.end(JSON.stringify(refusal));
       });
       return;
     }

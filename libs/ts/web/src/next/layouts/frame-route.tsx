@@ -133,6 +133,7 @@ const structuralSwitcherHints: Partial<Record<RouteId, readonly HintKind[]>> = {
 
 const countsSchema = z.object({
   unread: z.number().int().nonnegative(),
+  newWork: z.number().int().nonnegative(),
   waiting: z.number().int().nonnegative(),
   spaces: z.record(z.string(), z.number().int().nonnegative()),
   changedSpaces: z.array(z.uuid()).optional(),

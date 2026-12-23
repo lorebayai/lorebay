@@ -57,6 +57,8 @@ export const taskRef = z
   .string()
   .regex(/^(?:T-[1-9][0-9]*|[0-7][0-9a-hjkmnp-tv-z]{25})$/u);
 
+export const taskId = z.string().regex(/^[0-7][0-9a-hjkmnp-tv-z]{25}$/u);
+
 export const verifiedItemKey = z.string().regex(/^V-[1-9][0-9]*$/u);
 
 const parentTask = z.object({ task_id: z.string(), key: z.string() });
@@ -397,6 +399,20 @@ export const readTask = {
     }),
   answer: taskDetail,
   surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+/** A read by ID alone that records the sponsor's opening of a failed task. */
+export const openTask = {
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/tasks/{task}",
+  input: z.object({
+    namespace: z.string(),
+    task: taskId,
+    opening: z.uuid(),
+  }),
+  answer: z.unknown(),
+  surface: "opened_signal",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 

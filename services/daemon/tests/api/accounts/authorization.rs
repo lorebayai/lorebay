@@ -176,7 +176,7 @@ async fn get_sign_in_request_fails_when_redirect_uri_is_not_registered() {
     for (registered, requested) in [
         (
             "http://localhost:46137/callback",
-            "http://localhost:46138/callback",
+            "http://localhost.example.com:46137/callback",
         ),
         (
             "https://127.0.0.1:46137/callback",
@@ -222,44 +222,12 @@ async fn create_sign_in_returns_redirect_with_code_when_loopback_port_differs() 
             "http://[0:0:0:0:0:0:0:1]:46137/callback",
             "http://[0:0:0:0:0:0:0:1]:46138/callback",
         ),
+        (
+            "http://localhost:46137/callback",
+            "http://localhost:46138/callback",
+        ),
     ] {
-        let response = server
-            .json(
-                Method::POST,
-                &oauth("/register"),
-                json!({"client_name": requested, "redirect_uris": [registered],
-                "token_endpoint_auth_method": "none"}),
-                None,
-            )
-            .await;
-        assert_eq!(response.status(), StatusCode::CREATED);
-        let client = response.json::<Value>().await.unwrap();
-        let client = client["client_id"].as_str().unwrap();
-        let mut input = authorization_request(client, requested, &server);
-        assert_eq!(
-            read_request(&server, input.clone(), Some(&person))
-                .await
-                .status(),
-            StatusCode::OK
-        );
-        input["decision"] = json!("connect");
-        input["posts"] = json!(false);
-        let query = decide(&server, "team", input, &person).await;
-        let mut form = vec![
-            ("grant_type", "authorization_code"),
-            ("client_id", client),
-            ("code", query["code"].as_str()),
-            ("redirect_uri", registered),
-            ("code_verifier", PKCE_VERIFIER),
-        ];
-        let response = server.token_request(&form).await;
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        assert_eq!(
-            response.json::<Value>().await.unwrap()["error"],
-            "invalid_grant"
-        );
-        form[3].1 = requested;
-        successful_tokens(server.token_request(&form).await).await;
+        assert_code_exchanged_on_port(&server, &person, registered, requested).await;
     }
     server.stop().await;
 }
@@ -285,7 +253,6 @@ async fn get_sign_in_request_fails_when_code_challenge_is_missing() {
         json!(""),
         json!(server.api_base()),
         json!(format!("http://{}{}/", server.address, mcp_path())),
-        json!(format!("{}/nobody", server.mcp_resource)),
         json!(server.mcp_resource),
     ] {
         let mut invalid = input.clone();
@@ -296,6 +263,80 @@ async fn get_sign_in_request_fails_when_code_challenge_is_missing() {
     missing.as_object_mut().unwrap().remove("code_challenge");
     assert_rejected_by_both(&server, missing, &tokens, "code_challenge").await;
     server.stop().await;
+}
+
+#[tokio::test]
+async fn get_sign_in_request_returns_wrong_account_when_resource_is_outside_account() {
+    let (server, input, bob) = server_with_outsider().await;
+    for slug in [TEST_USERNAME, "nobody"] {
+        let mut input = input.clone();
+        input["resource"] = json!(format!("{}/{slug}", server.mcp_resource));
+        let problem = assert_problem(
+            read_request(&server, input, Some(&bob)).await,
+            StatusCode::FORBIDDEN,
+            "sign_in.wrong_account",
+        )
+        .await;
+        assert_eq!(
+            problem["detail"],
+            "You're signed in as bob. This account can't use this connection."
+        );
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn create_sign_in_returns_wrong_account_when_resource_is_outside_account() {
+    let (server, input, bob) = server_with_outsider().await;
+    for (namespace, slug) in [
+        (TEST_USERNAME, TEST_USERNAME),
+        ("nobody", "nobody"),
+        ("team", TEST_USERNAME),
+    ] {
+        let mut input = input.clone();
+        input["resource"] = json!(format!("{}/{slug}", server.mcp_resource));
+        let body = json!({"request": input, "decision": "connect", "posts": false});
+        let problem = assert_problem(
+            decision(&server, namespace, body, Some(&bob)).await,
+            StatusCode::FORBIDDEN,
+            "sign_in.wrong_account",
+        )
+        .await;
+        assert_eq!(
+            problem["detail"],
+            "You're signed in as bob. This account can't use this connection."
+        );
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn create_sign_in_fails_when_outside_account_request_is_malformed() {
+    let (server, mut input, bob) = server_with_outsider().await;
+    input["resource"] = json!(format!("{}/{TEST_USERNAME}", server.mcp_resource));
+    input["response_type"] = json!("token");
+    let body = json!({"request": input, "decision": "connect", "posts": false});
+    assert_problem(
+        decision(&server, TEST_USERNAME, body, Some(&bob)).await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    server.stop().await;
+}
+
+/// A server, a tool's authorization request and the session of a second user.
+async fn server_with_outsider() -> (Server, Value, Value) {
+    let users = [(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)];
+    let server = Server::configured_with_users(&users, |_| {}).await;
+    let input = registered_request(&server).await;
+    let password = password_session("bob", TEST_PASSWORD);
+    let response = server
+        .create_session("127.0.0.1", Some(DEVICE_A), None, password)
+        .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let bob = response.json().await.unwrap();
+    (server, input, bob)
 }
 
 #[tokio::test]
@@ -375,6 +416,51 @@ async fn create_sign_in_returns_redirect_with_code_when_person_connects() {
     assert_eq!(server.agent_names(&cli).await, ["Example client"]);
     assert_posting_provenance_decisions(&server, &session, &cli).await;
     server.stop().await;
+}
+
+async fn assert_code_exchanged_on_port(
+    server: &Server,
+    person: &Value,
+    registered: &str,
+    requested: &str,
+) {
+    let response = server
+        .json(
+            Method::POST,
+            &oauth("/register"),
+            json!({"client_name": requested, "redirect_uris": [registered],
+            "token_endpoint_auth_method": "none"}),
+            None,
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let client = response.json::<Value>().await.unwrap();
+    let client = client["client_id"].as_str().unwrap();
+    let mut input = authorization_request(client, requested, server);
+    assert_eq!(
+        read_request(server, input.clone(), Some(person))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    input["decision"] = json!("connect");
+    input["posts"] = json!(false);
+    let query = decide(server, "team", input, person).await;
+    let mut form = vec![
+        ("grant_type", "authorization_code"),
+        ("client_id", client),
+        ("code", query["code"].as_str()),
+        ("redirect_uri", registered),
+        ("code_verifier", PKCE_VERIFIER),
+    ];
+    let response = server.token_request(&form).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        response.json::<Value>().await.unwrap()["error"],
+        "invalid_grant"
+    );
+    form[3].1 = requested;
+    successful_tokens(server.token_request(&form).await).await;
 }
 
 async fn assert_sign_in_request_metadata(server: &Server, session: &Value) {
@@ -913,7 +999,6 @@ async fn agent_token_binds_resource_tenant() {
     assert_agent_claims(&server, &b, &personal_id);
     assert_bound_org(&server, &a, "team", &org_id).await;
     assert_bound_personal(&server, &b, &personal_id).await;
-    assert_bob_refused_alice_resource(&server, &client_a).await;
     a = refresh_bound_agent(&server, &client_a, &a, &org_id).await;
     assert_bound_org(&server, &a, "team", &org_id).await;
     b = refresh_bound_agent(&server, &client_b, &b, &personal_id).await;
@@ -1003,36 +1088,6 @@ async fn assert_reassigned_org_slug(server: Server, a: &Value, org_id: &str) -> 
     assert_eq!(new_namespace["kind"], "personal");
     assert_stale_org_address(&server, a).await;
     server
-}
-
-async fn assert_bob_refused_alice_resource(server: &Server, client: &str) {
-    let response = server
-        .create_session(
-            "127.0.0.1",
-            Some(DEVICE_A),
-            None,
-            password_session("bob", TEST_PASSWORD),
-        )
-        .await;
-    assert_eq!(response.status(), StatusCode::CREATED);
-    let bob = response.json::<Value>().await.unwrap();
-    for choice in ["connect", "cancel"] {
-        let mut input = authorization_request(client, TOKEN_REDIRECT_URI, server);
-        input["resource"] = json!(format!("{}/{TEST_USERNAME}", server.mcp_resource));
-        input["decision"] = json!(choice);
-        assert_invalid_code(
-            decision(
-                server,
-                "team",
-                json!({"request": input, "decision": choice, "posts": false}),
-                Some(&bob),
-            )
-            .await,
-            "resource",
-            Some("invalid_target"),
-        )
-        .await;
-    }
 }
 
 async fn assert_removed_alice_binding(

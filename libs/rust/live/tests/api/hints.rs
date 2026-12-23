@@ -363,7 +363,7 @@ fn held_event(
     (held, Scope::Account { account_id })
 }
 
-fn scoped_events(tenant_id: Uuid, now: DateTime<Utc>) -> ([Event; 6], ScopeKinds) {
+fn scoped_events(tenant_id: Uuid, now: DateTime<Utc>) -> ([Event; 7], ScopeKinds) {
     let space_id = Uuid::now_v7();
     let goal_id = Uuid::now_v7();
     let task_id = Uuid::now_v7();
@@ -388,6 +388,8 @@ fn scoped_events(tenant_id: Uuid, now: DateTime<Utc>) -> ([Event; 6], ScopeKinds
     let account_id = Uuid::now_v7();
     let mut account = event("account.deleted", None, now);
     account.account_id = Some(account_id);
+    let mut opened = event("request.opened", Some(tenant_id), now);
+    opened.refs = Refs::builder().space_id(Some(space_id)).build();
     let (held, holder) = held_event(("request.held", tenant_id, space_id), now);
     let taken = ("request.hold_taken_back", tenant_id, space_id);
     let (taken_back, taker) = held_event(taken, now);
@@ -418,7 +420,10 @@ fn scoped_events(tenant_id: Uuid, now: DateTime<Utc>) -> ([Event; 6], ScopeKinds
         (Scope::Account { account_id }, ["account".into()].into()),
     ]
     .into();
-    ([comment, file, member, account, held, taken_back], expected)
+    (
+        [comment, file, member, account, opened, held, taken_back],
+        expected,
+    )
 }
 
 fn skipped_events(now: DateTime<Utc>) -> ([Event; 3], ScopeKinds) {

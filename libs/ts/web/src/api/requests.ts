@@ -427,6 +427,17 @@ export const getInboxNamespaceRequest = {
   input: getInboxRequest.input.omit({ space: true }),
 } as const;
 
+/** A link's read: a withdrawn or stale request answers as nothing, so the Inbox opens without it. */
+export const getLinkedInboxRequest = {
+  ...getInboxNamespaceRequest,
+  answer: z.union([
+    getInboxNamespaceRequest.answer,
+    z
+      .object({ state: z.enum(["stale", "withdrawn"]) })
+      .transform(() => undefined),
+  ]),
+} as const;
+
 export type InboxRequestDetail = z.output<typeof getInboxRequest.answer>;
 
 export type InboxRequest = InboxRequestDetail;
@@ -530,4 +541,12 @@ export const getNamespacePersonRequest = {
   ...getPersonRequest,
   path: "/v1/namespaces/{namespace}/requests/{request}",
   input: requestReadInput.omit({ space: true }),
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+/** A read that records its person's opening, once, under `opening`. */
+export const openPersonRequest = {
+  ...getNamespacePersonRequest,
+  input: z.object({ namespace: z.string(), request: id, opening: z.uuid() }),
+  answer: z.unknown(),
+  surface: "opened_signal",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;

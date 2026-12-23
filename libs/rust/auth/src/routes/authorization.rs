@@ -40,7 +40,7 @@ use crate::problem::{AuthProblem, field_problem, internal_problem, not_found_pro
 #[builder(field_defaults(setter(into)))]
 #[into_params(parameter_in = Query)]
 pub(crate) struct AuthorizationRequest {
-    /// The registered client ID.
+    /// The registered client ID, or the `https` address of the app's metadata document.
     client_id: String,
     /// A redirect URI registered for the client.
     redirect_uri: String,
@@ -110,8 +110,10 @@ impl AuthorizationRequest {
     responses(
         (status = 200, body = SignInRequestResponse),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = Object, content_type = "application/problem+json"),
-        (status = 403, description = "caller.browser_only", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.browser_only; sign_in.wrong_account", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic, including malformed or unresolvable authorization parameters", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "sign_in.app_refused, with its cause and the document's host", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "sign_in.too_many_app_checks. retry_at gives the time to try again.", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = Object, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout", body = Object, content_type = "application/problem+json"),
@@ -153,11 +155,11 @@ pub(crate) async fn get_sign_in_request(
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "agent_sign_in.too_many; a refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.browser_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.browser_only; sign_in.wrong_account; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; sign_in.app_refused; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "agent_sign_in.too_many_connects", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = Object, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
@@ -167,14 +169,20 @@ pub(crate) async fn get_sign_in_request(
 )]
 pub(crate) async fn create_sign_in(
     State(state): State<AuthState>,
-    _: SignedInAccount,
+    account: SignedInAccount,
     caller: VerifiedCaller,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Result<Response, AuthProblem> {
     let person = caller.person()?;
     let Path(namespace) = path.map_err(|_| not_found_problem())?;
-    let tenant = read_namespace(&state.library, &caller.library_caller(), &namespace).await?;
+    let tenant = match read_namespace(&state.library, &caller.library_caller(), &namespace).await {
+        Ok(tenant) => tenant,
+        Err(TenantError::NotFound) => {
+            return Err(refuse_namespace(&state, account.account_id, request).await);
+        }
+        Err(error) => return Err(error.into()),
+    };
     let key = request.extensions().get::<IdempotencyKey>().copied();
     let request: SignInDecisionRequest = read_json(request, &state).await?;
     let keyed =
@@ -213,6 +221,25 @@ pub(crate) async fn create_sign_in(
         ),
     )
         .into_response())
+}
+
+/// A first sign-in for another organization names the account, where any other request stays not found.
+async fn refuse_namespace(state: &AuthState, account_id: Uuid, request: Request) -> AuthProblem {
+    let Ok(SignInDecisionRequest {
+        request: SignInRequestInput::Authorization(input),
+        ..
+    }) = read_json(request, state).await
+    else {
+        return not_found_problem().into();
+    };
+    // A malformed request stays not found, as it is when read.
+    let Some(resource) = input.validate().ok().and_then(|input| input.resource) else {
+        return not_found_problem().into();
+    };
+    match authorization::check_resource_account(state, account_id, &resource).await {
+        Ok(()) | Err(AuthorizationError::InvalidTarget) => not_found_problem().into(),
+        Err(error) => error.into(),
+    }
 }
 
 fn sign_in_key(
@@ -367,6 +394,10 @@ struct ToolResponse {
     #[schema(required = true)]
     version: Option<String>,
     vendor: VendorResponse,
+    /// The host of the app's metadata document, when it describes itself in one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    document_host: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -436,6 +467,7 @@ impl From<SignInRequestDetails> for SignInRequestResponse {
                     .software_id(details.authorization.software_id)
                     .version(details.authorization.software_version)
                     .vendor(VendorResponse::from(details.authorization.vendor))
+                    .document_host(details.authorization.document_host)
                     .build(),
             )
             .person(
@@ -602,6 +634,7 @@ fn hand_off_details(
                 name: sign_in.vendor_name,
                 strength: sign_in.vendor_strength,
             },
+            document_host: None,
         },
         person: PersonResponse {
             id: person.id,

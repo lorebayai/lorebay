@@ -6,14 +6,16 @@ use sea_orm::prelude::DateTimeWithTimeZone;
 use uuid::Uuid;
 
 use crate::entity::{
-    agent_arrival, space_goal, space_goal_pursuit, space_knowledge_proposal, space_person_request,
-    space_request_assignment, space_request_relay, space_task, space_task_verdict,
+    agent_arrival, space_goal, space_goal_finding, space_goal_pursuit, space_knowledge_proposal,
+    space_person_request, space_request_assignment, space_request_relay, space_task,
+    space_task_verdict,
 };
 use crate::{RequestAudience, ServerWordsInput};
 
 use super::agent_waiting::worded_request;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
+use super::notification_reads::format_month_day;
 use super::person_request_list::person as named_person;
 use super::request_arrivals::ArrivalItem;
 use super::request_decide::{decision_channel, decision_outcome};
@@ -21,15 +23,23 @@ use super::request_relays::relay_channel;
 use super::spaces::space_address;
 use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson};
 
+/// A finding that changed its check's state, with the check's number.
+pub(super) struct FlippedCheck {
+    pub finding: space_goal_finding::Model,
+    pub number: i64,
+}
+
 pub(super) struct ArrivalLookups<'a> {
     pub names: &'a HashMap<String, String>,
     pub space_slugs: &'a HashMap<Uuid, String>,
     pub tasks: &'a HashMap<Uuid, space_task::Model>,
     pub goals: &'a HashMap<Uuid, space_goal::Model>,
     pub pursuits: &'a HashMap<Uuid, space_goal_pursuit::Model>,
+    pub flips: &'a HashMap<Uuid, FlippedCheck>,
     pub requests: &'a HashMap<Uuid, space_person_request::Model>,
     pub assignments: &'a HashMap<Uuid, space_request_assignment::Model>,
     pub proposals: &'a HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
+    pub duplicates: &'a HashMap<Uuid, String>,
     pub relays: &'a HashMap<Uuid, space_request_relay::Model>,
     pub verdicts: &'a HashMap<Uuid, space_task_verdict::Model>,
     pub agents: &'a HashMap<Uuid, String>,
@@ -182,11 +192,21 @@ pub(super) fn format_upstream_canceled(
     let key = format_key(KeyKind::Task, task.number);
     let address = task_web_address(lookups, task.space_id, &key);
     let shared = lookups.audience == RequestAudience::SharedChannel;
+    let is_parent = task.parent_id == Some(blocker.id);
     let words = if shared {
-        format!("A task needs a new plan · open in Lorebay: {address}")
+        let what = if is_parent {
+            "A task's parent was canceled"
+        } else {
+            "A task needs a new plan"
+        };
+        format!("{what} · open in Lorebay: {address}")
     } else {
-        let blocker = format_key(KeyKind::Task, blocker.number);
-        format!("{key} needs a new plan: {blocker}, which blocks it, was canceled.")
+        let blocker_key = format_key(KeyKind::Task, blocker.number);
+        if is_parent {
+            format!("{blocker_key}, {key}'s parent, was canceled. Finish or cancel {key}.")
+        } else {
+            format!("{key} needs a new plan: {blocker_key}, which blocks it, was canceled.")
+        }
     };
     Some(
         ArrivalItem::builder()
@@ -304,6 +324,37 @@ pub(super) fn format_goal_dropped(
     lookups: &ArrivalLookups<'_>,
 ) -> Option<ArrivalItem> {
     format_goal_notice(row, lookups, "goal_dropped")
+}
+
+pub(super) fn format_check_flipped(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    let FlippedCheck { finding, number } = lookups.flips.get(&row.source_id?)?;
+    let goal = lookups.goals.get(&finding.goal_id)?;
+    let goal_key = format_key(KeyKind::Goal, goal.number);
+    let address = goal_web_address(lookups, goal.space_id, &goal_key);
+    let words = if lookups.audience == RequestAudience::SharedChannel {
+        format!("A goal's check changed · open in Lorebay: {address}")
+    } else {
+        let actor = person_name(lookups.names, row.actor_person_id);
+        let change = if finding.state == "passed" {
+            format!("passed · {actor} checked this")
+        } else {
+            format!("failed · failure reported by {actor}")
+        };
+        format!(
+            "{} of {goal_key} {change} · {}",
+            format_key(KeyKind::Check, *number),
+            format_month_day(finding.created_at)
+        )
+    };
+    Some(goal_item(
+        row,
+        lookups,
+        ("check_flipped", None),
+        (goal_key, address, words),
+    ))
 }
 
 pub(super) fn format_pursuit_released(
@@ -570,13 +621,25 @@ fn knowledge_answer_words(
     if approved {
         return format!("{label} approved by {decider} at {hhmm}");
     }
-    let reason = proposal
-        .and_then(|item| item.reject_reason.as_deref())
-        .filter(|value| !value.is_empty());
-    match reason {
+    match proposal.and_then(|item| knowledge_decline_reason(item, lookups.duplicates)) {
         Some(reason) => format!("{label} declined by {decider} at {hhmm}: '{reason}'"),
         None => format!("{label} declined by {decider} at {hhmm}"),
     }
+}
+
+fn knowledge_decline_reason(
+    proposal: &space_knowledge_proposal::Model,
+    duplicates: &HashMap<Uuid, String>,
+) -> Option<String> {
+    let code = proposal
+        .decline_reason
+        .as_deref()
+        .and_then(|code| super::DeclineReason::try_from(code).ok());
+    let path = proposal
+        .decline_duplicate_of
+        .and_then(|id| duplicates.get(&id).map(String::as_str));
+    let text = proposal.reject_reason.as_deref().filter(|v| !v.is_empty());
+    super::person_request_list::format_decline_reason(code, path, text)
 }
 
 fn approval_answer_words(

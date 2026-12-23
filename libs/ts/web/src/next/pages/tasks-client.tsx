@@ -173,6 +173,8 @@ export function TasksClient({
   query,
   first,
   readAt,
+  unopened,
+  moreUnopened,
   people,
   canConnect,
 }: {
@@ -183,6 +185,9 @@ export function TasksClient({
   query: TasksQuery;
   first: TasksAnswer;
   readAt: number;
+  /** Finished tasks whose result the reader hasn't opened, newest first. */
+  unopened: readonly TaskSummary[];
+  moreUnopened: boolean;
   people: readonly Option[];
   canConnect: boolean;
 }) {
@@ -295,6 +300,26 @@ export function TasksClient({
   const loading = paging?.kind === "loading" ? paging.group : undefined;
   const state = paging?.kind === "offline" ? "offline" : "ready";
   const filtered = searchParams(query).size > 0;
+  const fresh = new Set(unopened.map(({ task_id }) => task_id));
+  const tasks = [
+    ...unopened.map((summary) => ({
+      ...taskRow(t, summary, scene.spaceId, now),
+      unopened: true,
+      pastDone: summary.group === null,
+    })),
+    ...rows
+      .filter(({ task_id }) => !fresh.has(task_id))
+      .map((summary) => taskRow(t, summary, scene.spaceId, now)),
+  ];
+  const inboxBase = moreUnopened && basedRouteHref(webBase, "inbox");
+  const inbox = inboxBase
+    ? allowedRouteHref(
+        webBase,
+        scene.navigation,
+        `${inboxBase}?namespace=${encodeURIComponent(scene.namespace)}`,
+        "inbox",
+      )
+    : undefined;
   const agents = canConnect
     ? allowedRouteHref(
         webBase,
@@ -305,12 +330,14 @@ export function TasksClient({
     : undefined;
   // Given to a list with tasks, the view would add the button to its header too.
   const prompt =
-    agents && !filtered && rows.length === 0
+    agents && !filtered && tasks.length === 0
       ? {
           kind: "connect" as const,
           onOpen: () => {
             const url = new URL(agents, window.location.origin);
             url.searchParams.set("namespace", scene.namespace);
+            // Not `space`, which filters the Agents list.
+            url.searchParams.set("connect", scene.spaceId);
             router.push(url.href);
           },
         }
@@ -329,9 +356,10 @@ export function TasksClient({
       onFolds={noop}
       onDecision={noop}
       prompt={prompt}
-      tasks={rows.map((summary) => taskRow(t, summary, scene.spaceId, now))}
+      tasks={tasks}
       served={{
         counts,
+        moreUnopened: inbox || undefined,
         more: new Set(
           taskGroupNames
             .map(viewGroup)

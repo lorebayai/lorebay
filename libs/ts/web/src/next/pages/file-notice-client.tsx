@@ -24,6 +24,7 @@ export function FileNoticeClient({
       {...props}
       {...notice}
       address={notice.address ?? props.address}
+      back={notice.back ?? props.back}
     />
   );
 }

@@ -82,6 +82,7 @@ export async function readFrameCounts(
   const spaces = requests?.counts ?? {};
   return {
     unread: inbox?.unread ?? 0,
+    newWork: inbox?.new_work ?? 0,
     waiting: availability.inbox
       ? (requests?.head?.total ??
         Object.values(spaces).reduce((total, count) => total + count, 0))

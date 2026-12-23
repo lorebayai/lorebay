@@ -174,15 +174,18 @@ export const consentStates = {
   canceled: "Canceled",
   "add-canceled": "Nothing was added",
   lapsed: "Link lapsed",
+  "wrong-account": "Signed in to another account",
   "expires-on-connect": "Link lapses when connecting",
   connected: "Connected",
   "connected-local": "Claude Code connected",
   "connected-unverified": "Unverified tool connected",
+  "from-document": "App from a document",
+  "from-document-local": "App from a document on this computer",
+  refused: "Refused app",
   "added-tool": "Tool added",
   "added-agent": "Agent added",
   "choose-org": "Choose the org",
   "choose-posting": "Where does this tool post?",
-  "posts-privately": "Only to you",
   "posts-shared": "In a shared team channel",
   "declared-shared": "Declared shared channel",
   "declared-private": "Verified personal tool",
@@ -241,11 +244,29 @@ export const consentTools = {
     verified: false,
     returnsTo: { kind: "web", domain: "ledger.example" },
   },
+  fromDocument: {
+    name: "Claude",
+    mark: "claude",
+    verified: true,
+    returnsTo: { kind: "web", domain: "claude.ai" },
+    documentHost: "claude.ai",
+    terms: {
+      vendor: "Claude",
+      href: "https://www.anthropic.com/legal/consumer-terms",
+    },
+  },
+  fromDocumentLocal: {
+    name: "Ledger Desktop",
+    verified: false,
+    returnsTo: { kind: "computer" },
+    documentHost: "desktop.ledger.example",
+  },
 } satisfies Record<string, ConsentTool>;
 
 export const consentFixture = {
   org: { name: world.org.name, initial: world.org.initial, tone: "inverse" },
   viewer: viewer.name,
+  wrongAccount: `You're signed in as ${person("jordan").email}. This account can't use this connection.`,
 
   connect: { kind: "connect", person: world.me.name },
   addTool: {

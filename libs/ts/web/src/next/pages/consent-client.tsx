@@ -25,13 +25,17 @@ export function ConsentClient({
   namespaces,
   readOnly,
   declaredPosting,
+  myAgents,
   action,
+  switchAccount,
 }: {
   request: ConsentRequest;
   tool: ConsentTool;
   namespaces: readonly Namespace[];
   readOnly: boolean;
   declaredPosting?: ConsentPostDestination;
+  myAgents: boolean;
+  switchAccount: (form: FormData) => Promise<void>;
   action: (
     previous: ConsentResult | null,
     form: FormData,
@@ -43,8 +47,8 @@ export function ConsentClient({
   const [chosenNamespace, setNamespace] = useState<string>();
   const initialNamespace =
     namespaces.length === 1 ? (namespaces[0]?.id ?? "") : "";
-  const [posting, setPosting] = useState<ConsentPostDestination | null>(
-    () => result?.draft?.posting ?? null,
+  const [posting, setPosting] = useState<ConsentPostDestination>(
+    () => result?.draft?.posting ?? "private",
   );
   const outcome = result?.ok ? result.value : undefined;
   const reviewedNamespace =
@@ -74,6 +78,20 @@ export function ConsentClient({
     );
   if (result?.ok === false && result.code === "not_found.generic")
     return <ConsentView state="lapsed" />;
+  if (
+    result?.ok === false &&
+    result.code === "sign_in.wrong_account" &&
+    result.detail
+  )
+    return (
+      <ConsentView
+        state="wrong_account"
+        message={result.detail}
+        action={switchAccount}
+      />
+    );
+  if (result?.ok === false && result.refusal)
+    return <ConsentView state="refused" {...result.refusal} />;
 
   const choices = {
     options: namespaces.map((option) => ({
@@ -92,6 +110,7 @@ export function ConsentClient({
       org={org}
       namespacePick={namespaces.length > 1 ? choices : undefined}
       readOnly={readOnly}
+      myAgents={myAgents}
       posting={
         declaredPosting
           ? { kind: "declared", value: declaredPosting }
@@ -113,7 +132,7 @@ export function ConsentClient({
           <HiddenFields
             values={{
               namespace: namespace || undefined,
-              posting: hydrated ? (posting ?? undefined) : undefined,
+              posting: hydrated ? posting : undefined,
             }}
           />
         ),

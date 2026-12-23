@@ -301,8 +301,10 @@ mod goal;
 pub(crate) use goal::{GoalPageQuery, GoalRepository, goal_rank};
 
 mod goal_check;
+mod goal_finding;
 mod goal_pursuit;
 pub(crate) use goal_check::GoalCheckRepository;
+pub(crate) use goal_finding::{CheckStanding, GoalFindingRepository};
 pub(crate) use goal_pursuit::GoalPursuitRepository;
 
 mod goal_terms;

@@ -7,7 +7,7 @@ use anyhow::Result;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_core::{
     Applied, ChangeConsumer, Event, EventScopes, HOLDER_ACCOUNT_ID, HandlerVersion, Hint, LiveBus,
-    LogHandler, REQUEST_HELD, REQUEST_HOLD_TAKEN_BACK, RESYNC_KIND, Scope, Start,
+    LogHandler, REQUEST_HELD, REQUEST_HOLD_TAKEN_BACK, REQUEST_OPENED, RESYNC_KIND, Scope, Start,
 };
 use lorebay_database::{Database, WriteError};
 use lorebay_jobs::LeaseKey;
@@ -195,6 +195,10 @@ fn targets(event: &Event) -> Vec<Scope> {
             .into_iter()
             .collect();
     };
+    // No read changes, and a hint would tell others when the person opened it.
+    if event.kind == REQUEST_OPENED.name {
+        return Vec::new();
+    }
     // A held decision is its holder's alone: no shared page changes until it settles.
     if [REQUEST_HELD.name, REQUEST_HOLD_TAKEN_BACK.name].contains(&event.kind.as_str()) {
         return event

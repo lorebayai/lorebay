@@ -7,8 +7,8 @@ use crate::inbox::{
     InboxRecordResponse, InboxSpaceResponse, InboxUpdateResponse,
 };
 use crate::routes::{
-    self, MarkInboxReadRequest, MarkInboxReadResponse, MarkInboxThroughRequest,
-    MarkInboxUpdateRequest,
+    self, MarkInboxReadRequest, MarkInboxReadResponse, MarkInboxTaskRequest,
+    MarkInboxThroughRequest, MarkInboxUpdateRequest,
 };
 use crate::settings::{
     ChangeDigestSettingsRequest, ChangeNotificationSettingsRequest, DigestSettingsResponse,
@@ -49,6 +49,7 @@ pub fn openapi() -> Document {
         InboxUpdateResponse,
         MarkInboxReadRequest,
         MarkInboxReadResponse,
+        MarkInboxTaskRequest,
         MarkInboxThroughRequest,
         MarkInboxUpdateRequest,
         NotificationSettingsResponse,
