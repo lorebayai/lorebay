@@ -1,0 +1,14 @@
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.base.json
+!libs/ts/ui/**
+!libs/ts/web/**
+!tests/e2e/**
+!skill/**
+!tests/deploy/client.py
+**/node_modules
+**/.next
+**/storybook-static
+**/.env*

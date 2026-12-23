@@ -142,18 +142,16 @@ impl Failure {
 
     pub fn human(&self) -> String {
         let body = self.body();
-        let mut parts = vec![
-            body[DETAIL]
-                .as_str()
-                .unwrap_or("The server refused the operation.")
-                .to_owned(),
-        ];
+        let detail = body[DETAIL]
+            .as_str()
+            .unwrap_or("The server refused the operation.");
+        let mut parts = vec![detail.to_owned()];
         if let Some(errors) = body["errors"].as_array() {
             parts.extend(
                 errors
                     .iter()
-                    .filter(|error| error[DETAIL] != body[DETAIL])
                     .filter_map(|error| error[DETAIL].as_str())
+                    .filter(|text| !detail.starts_with(text) && !detail.ends_with(text))
                     .map(str::to_owned),
             );
         }

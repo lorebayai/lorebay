@@ -10,8 +10,8 @@ use crate::output::Outcome;
 
 use super::{Listing, display_field, page_outcome, read_page};
 
-pub(super) async fn list(store: &Store, supplied: &str, page: Page) -> Result<Outcome> {
-    let space = Space::resolve(store, supplied, KNOWLEDGE_GROUP)?;
+pub(super) async fn list(store: &Store, supplied: Option<&str>, page: Page) -> Result<Outcome> {
+    let space = Space::required(store, supplied, KNOWLEDGE_GROUP)?;
     let listing = Listing::builder()
         .path(space.path(&[KNOWLEDGE_GROUP, "rules"])?)
         .command(format!("knowledge rules --space {}", space.argument()))

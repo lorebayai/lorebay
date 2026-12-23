@@ -946,7 +946,64 @@ async fn seed_account_marks(db: &TestDatabase, setup: &S1Setup) -> Result<()> {
             .to_owned();
         tx.execute(&row).await?;
     }
+    seed_home_rows(&tx, setup).await?;
     db.database.commit_write(tx).await?;
+    Ok(())
+}
+
+async fn seed_home_rows(tx: &DatabaseTransaction, setup: &S1Setup) -> Result<()> {
+    let now = Utc::now().fixed_offset();
+    let (home, space) = (Uuid::now_v7(), setup.alice_space_id);
+    let state = vec![
+        ("id", home.into()),
+        ("tenant_id", setup.org_a.into()),
+        ("person_id", setup.person_a.into()),
+        ("account_id", setup.alice.into()),
+        ("revision", 1.into()),
+        ("template", "balanced".into()),
+        ("setup_line_hidden", false.into()),
+        ("created_at", now.into()),
+        ("updated_at", now.into()),
+    ];
+    let child = |columns: Vec<(&'static str, sea_orm::Value)>| {
+        let mut row = vec![
+            ("id", Uuid::now_v7().into()),
+            ("tenant_id", setup.org_a.into()),
+            ("home_id", home.into()),
+        ];
+        row.extend(columns);
+        row
+    };
+    let widget = child(vec![
+        ("place", 0.into()),
+        ("kind", "feed".into()),
+        ("size", "m".into()),
+        ("filters", json!({}).into()),
+        ("created_at", now.into()),
+    ]);
+    let pin = child(vec![
+        ("place", 0.into()),
+        ("object_kind", "goal".into()),
+        ("object_id", home.into()),
+        ("space_id", space.into()),
+        ("outer_id", home.into()),
+        ("created_at", now.into()),
+    ]);
+    let open = child(vec![("kind", "task".into()), ("opened_at", now.into())]);
+    for (table, row) in [
+        ("home_state", state),
+        ("home_widget", widget),
+        ("home_pin", pin),
+        ("home_open", open),
+    ] {
+        let (columns, values): (Vec<_>, Vec<sea_orm::Value>) = row.into_iter().unzip();
+        let insert = Query::insert()
+            .into_table(Alias::new(table))
+            .columns(columns.into_iter().map(Alias::new))
+            .values(values.into_iter().map(Expr::val))?
+            .to_owned();
+        tx.execute(&insert).await?;
+    }
     Ok(())
 }
 
@@ -973,6 +1030,17 @@ async fn assert_account_marks_purged(
                 .expr(Expr::val(1))
                 .from(Alias::new(table))
                 .and_where(Expr::col(Alias::new("account_id")).eq(account))
+                .limit(1)
+                .to_owned();
+            if db.database.connection().query_one(&query).await?.is_some() {
+                return Ok(None);
+            }
+        }
+        // Only the deleted account has a Home, and its children name no account.
+        for table in ["home_state", "home_widget", "home_pin", "home_open"] {
+            let query = Query::select()
+                .expr(Expr::val(1))
+                .from(Alias::new(table))
                 .limit(1)
                 .to_owned();
             if db.database.connection().query_one(&query).await?.is_some() {

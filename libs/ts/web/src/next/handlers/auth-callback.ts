@@ -15,6 +15,7 @@ import {
   localAuthDestination,
   mergeCookieChanges,
   returnAddress,
+  signedInAddress,
 } from "../auth/auth-action";
 import { privateHeaders, readFailure } from "./response";
 
@@ -50,6 +51,7 @@ export async function GET(request: Request): Promise<Response> {
         ? await endReplacedSession(snapshot)
         : undefined;
 
+    const written = mergeCookieChanges(replaced, result.changes, change);
     const continuation =
       result.kind === "next_page" &&
       (result.page === "hosted" || result.page === "oidc");
@@ -58,12 +60,13 @@ export async function GET(request: Request): Promise<Response> {
       ? new URL(external)
       : continuation
         ? returnAddress(undefined)
-        : localAuthDestination(result);
+        : result.kind === "signed_in"
+          ? await signedInAddress(result.next, written)
+          : localAuthDestination(result);
     const response = NextResponse.redirect(target, { status: 303 });
     for (const [name, value] of Object.entries(result.changes?.headers ?? {}))
       response.headers.set(name, value);
-    for (const cookie of mergeCookieChanges(replaced, result.changes, change))
-      response.cookies.set(cookie);
+    for (const cookie of written) response.cookies.set(cookie);
     if (result.kind === "signed_in")
       response.cookies.set(clearFreshChallenge());
     response.headers.set("Location", target.href);

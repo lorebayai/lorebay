@@ -1,5 +1,6 @@
 import { host } from "@host";
 import { notFound } from "next/navigation";
+import { getLocale } from "next-intl/server";
 import { Suspense } from "react";
 
 import { getNamespacePersonRequest } from "../../api/requests";
@@ -8,7 +9,7 @@ import { routePath } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
 import { redirectWithPageQuery } from "../../server/page-routes";
 import { call, WebApiError } from "../../server/caller";
-import { readReleasedSurfaces } from "../../server/discovery";
+import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import {
   readSpaceDirectory,
   readFrameProjection,
@@ -18,6 +19,7 @@ import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
 import { readNamespaceNavigation } from "../../server/namespace-navigation";
 import { viewStateKey } from "../../shell/route-navigation";
+import { slotContext } from "../../slots";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { FocusedRequestClient } from "./focused-request-client";
 import LinkNoticePage from "./link-notice";
@@ -48,12 +50,20 @@ async function Spaces({
   focusedRequest?: FocusedRequestModel;
 }) {
   const result = await guardedRead(address, async () => {
-    const [listed, { frame }, { namespace, navigation }] = await Promise.all([
-      readSpaceDirectory(slug),
-      readFrameProjection(),
-      readNamespaceNavigation(),
-    ]);
-    return { listed, waiting: frame.counts.spaces, namespace, navigation };
+    const [listed, { frame }, { namespace, navigation }, discovery] =
+      await Promise.all([
+        readSpaceDirectory(slug),
+        readFrameProjection(),
+        readNamespaceNavigation(),
+        readDiscovery(),
+      ]);
+    return {
+      listed,
+      waiting: frame.counts.spaces,
+      namespace,
+      navigation,
+      discovery,
+    };
   });
   if (result.kind === "failed")
     return (
@@ -65,7 +75,8 @@ async function Spaces({
         }
       />
     );
-  const { listed, waiting, namespace, navigation } = result.value;
+  const { listed, waiting, namespace, navigation, discovery } = result.value;
+  const personal = namespace.kind === "personal";
   const spaces = listed.map((space) =>
     directorySpace(
       space,
@@ -86,6 +97,14 @@ async function Spaces({
       spaces={spaces}
       query={query}
       focusedRequest={focusedRequest}
+      personal={personal}
+      spacesTabEmpty={
+        personal && spaces.length === 0
+          ? host.slots.spacesTabEmpty?.(
+              slotContext(discovery, namespace, null, await getLocale()),
+            )
+          : undefined
+      }
     />
   );
 }
@@ -102,8 +121,9 @@ async function readNamespacePage(requestQuery: string | undefined) {
   if (access.kind === "notice" && !requestRef)
     return { kind: "notice" } as const;
   const namespace = await pageNamespace();
-  if (namespace.kind === "personal" && !requestRef)
-    return { kind: "notice" } as const;
+  const personalOff =
+    namespace.kind === "personal" && !isReleased("personal_spaces", released);
+  if (personalOff && !requestRef) return { kind: "notice" } as const;
   let focusedRequest: FocusedRequestModel | undefined;
   if (requestRef) {
     if (
@@ -162,7 +182,7 @@ async function readNamespacePage(requestQuery: string | undefined) {
     kind: "open",
     namespace,
     focusedRequest,
-    personalNotice: namespace.kind === "personal" || access.kind === "notice",
+    requestOnly: personalOff || access.kind === "notice",
     released,
   } as const;
 }
@@ -192,8 +212,8 @@ export default async function NamespacePage({
     redirectWithPageQuery(host.bases.web, result.value.href, address, [
       "request",
     ]);
-  const { namespace, focusedRequest, personalNotice, released } = result.value;
-  if (personalNotice) {
+  const { namespace, focusedRequest, requestOnly, released } = result.value;
+  if (requestOnly) {
     return (
       <>
         <DrawnNamespace id={namespace.id} address={address} />

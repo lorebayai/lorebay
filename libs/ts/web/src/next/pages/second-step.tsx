@@ -11,7 +11,12 @@ import {
   secondStepAction,
 } from "../actions/second-step";
 import { entryAddress, releasedEntryAddress } from "../auth/account-entry";
-import { returnAddress, returnPath, signInAddress } from "../auth/auth-action";
+import {
+  returnAddress,
+  returnPath,
+  signedInAddress,
+  signInAddress,
+} from "../auth/auth-action";
 import {
   AuthLinkNotice,
   authRequest,
@@ -32,9 +37,12 @@ export default withAuthPageRetry(async function SecondStepPage() {
   if (!(await readDiscovery()).capabilities.account.includes("second_step"))
     notFound();
   const step = await host.auth.resumeSecondStep();
+  // Only a passed session can read the profile that decides where it goes.
+  const onward =
+    step === "next" ? await signedInAddress(next) : returnAddress(next);
   // A finished setup renders here with its backup codes, which a redirect would lose.
   if (step === "next" && !(await answeredWithBackupCodes()))
-    redirect(returnAddress(next).href);
+    redirect(onward.href);
   if (step === "setup") {
     try {
       // The setup's own read: a session no longer admitted to it loads again and resumes.
@@ -68,7 +76,7 @@ export default withAuthPageRetry(async function SecondStepPage() {
         await readReleasedSurfaces(),
         next,
       )}
-      nextHref={returnAddress(next).href}
+      nextHref={onward.href}
       codeRules={host.secondStepCodeRules?.(await getLocale())}
     />
   );

@@ -2,9 +2,9 @@
 
 import { z } from "zod";
 
-import { acceptUsername } from "../../api/accounts";
+import { acceptUsername, changeProfile } from "../../api/accounts";
 import { requestAddress } from "../../server/address";
-import { call, newIdempotencyKey } from "../../server/caller";
+import { call, newIdempotencyKey, WebApiError } from "../../server/caller";
 import { endSessionOnRefusal } from "../../server/session";
 import {
   authAccess,
@@ -57,13 +57,28 @@ export async function acceptUsernameAction(
       detail: "Enter a username.",
       draft,
     };
+  let accepted;
   try {
-    await call(acceptUsername, input.data, {
+    accepted = await call(acceptUsername, input.data, {
       idempotencyKey: newIdempotencyKey(),
     });
   } catch (error) {
     endSessionOnRefusal(error, await requestAddress());
     return { ...refused(error), draft };
+  }
+  const zone = formText(form, "timeZone");
+  // `UTC` is the server's default for an account made from an issuer's token, not a choice.
+  if (zone && accepted.account.time_zone === "UTC") {
+    try {
+      await call(
+        changeProfile,
+        { time_zone: zone },
+        { idempotencyKey: newIdempotencyKey() },
+      );
+    } catch (error) {
+      // The zone is a convenience that the Profile page can set.
+      if (!(error instanceof WebApiError)) throw error;
+    }
   }
   redirectAfterAuth(next);
 }
