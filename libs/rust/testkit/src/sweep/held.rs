@@ -237,6 +237,7 @@ async fn refused_mcp(
     for (name, operation) in [
         ("join_space", "JoinSpace"),
         ("change_task", "ChangeTask"),
+        ("add_finding", "AddFinding"),
         ("pursue_goal", "PursueGoal"),
         ("release_goal", "ReleaseGoal"),
         ("decline_knowledge", "RejectPersonRequest"),

@@ -1,11 +1,12 @@
 use lorebay_core::{
-    CallTarget, Caller, Goal, GoalError, GoalQuery, LibraryState, PursuitTarget, TargetKind, Write,
-    WriteOperation, get_goal_by_id, list_goals, list_namespace_goals, pursue_goal, release_goal,
+    CallTarget, Caller, Goal, GoalError, GoalQuery, LibraryState, NewFinding, PursuitTarget,
+    TargetKind, Write, WriteOperation, get_goal_by_id, list_goals, list_namespace_goals,
+    pursue_goal, read_finding, release_goal,
 };
 use lorebay_http::WriteResult;
 use serde_json::Value;
 
-use super::{Arguments, ToolError, Written, recorded, value, write_once};
+use super::{Arguments, ToolError, Written, first_id, recorded, value, write_once};
 
 pub(super) async fn list(
     state: &LibraryState,
@@ -58,6 +59,36 @@ pub(super) async fn release(
         release_goal(write, caller, target, &reason).await
     })
     .await
+}
+
+pub(super) async fn add_finding(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let goal_id = args.id("goal_id")?;
+    let check_id = args.id("check_id")?;
+    let input = args.ask_input::<NewFinding>()?;
+    let target = CallTarget::Object(TargetKind::Goal, &goal_id);
+    let call = args.write_call(caller, WriteOperation::AddFinding, target);
+    let written = write_once(state, call, async |write| {
+        let goal = PursuitTarget {
+            path_space: None,
+            goal_id: &goal_id,
+        };
+        let recorded_finding =
+            lorebay_core::add_finding(write, caller, goal, &check_id, input.clone()).await?;
+        let outcome = recorded(recorded_finding.finding.id);
+        Ok::<_, ToolError>((recorded_finding, outcome))
+    })
+    .await?;
+    let finding = match written {
+        Written::First(finding) => finding,
+        Written::Repeated(outcome) => {
+            read_finding(state, caller, &goal_id, first_id(&outcome)?).await?
+        }
+    };
+    value(WriteResult::done(finding))
 }
 
 async fn write_goal(

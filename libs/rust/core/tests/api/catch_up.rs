@@ -2807,7 +2807,9 @@ async fn check_mark_retention(fixture: &Fixture) {
 
 async fn assert_display_retention(fixture: &Fixture, now: DateTime<Utc>, at_cutoff: DateTime<Utc>) {
     let retention = RetentionJob::new(Vec::new(), Arc::new(FixedClock(now.into())))
-        .with_precise_rules(lorebay_core::retention_rules(&lorebay_core::Config {}));
+        .with_precise_rules(lorebay_core::retention_rules(
+            &lorebay_core::Config::default(),
+        ));
     let settings = RunnerSettings::builder()
         .parts(Arc::default())
         .database(fixture.runtime.clone())
@@ -2926,9 +2928,9 @@ async fn check_bounded_later_parts(fixture: &Fixture) {
     let batch: Vec<_> = (0..1_000)
         .map(|offset| feed_event(finished, base - TimeDelta::hours(offset)))
         .collect();
-    apply_batch(&fixture.runtime, handler, &batch)
-        .await
-        .unwrap();
+    for part in batch.chunks(100) {
+        apply_batch(&fixture.runtime, handler, part).await.unwrap();
+    }
     let first = list_feed(
         &fixture.state,
         &fixture.person,

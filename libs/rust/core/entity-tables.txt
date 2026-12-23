@@ -67,3 +67,4 @@ home_state
 home_widget
 home_pin
 home_open
+space_goal_finding

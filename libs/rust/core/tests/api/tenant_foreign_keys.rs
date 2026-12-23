@@ -4,7 +4,7 @@ use std::fmt::Debug;
 use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_core::{
     ActorChannel, Caller, CreatedTask, DecisionInput, DeclineReason, DeclineTaskInput,
-    DisplayNameChange, FileAt, KnowledgeChanges, KnowledgeTarget, KnowledgeWriteOutcome,
+    DisplayNameChange, FileAt, Goal, KnowledgeChanges, KnowledgeTarget, KnowledgeWriteOutcome,
     LinkAddress, LinkText, NewAgentFileLink, NewKnowledgeEntry, NewSpace, OpenNoteInput,
     OpenNoteKind, PersonDetails, PersonRequestContent, PersonRequestRejection,
     PersonRequestRevision, PersonRequestSource, RequestAnswer, SpaceRole, StorePart, TaskChanges,
@@ -42,6 +42,24 @@ enum SpaceGoalPursuit {
     Table,
     TenantId,
     UpdatedAt,
+}
+
+#[derive(DeriveIden)]
+enum SpaceGoalFinding {
+    CheckId,
+    CreatedAt,
+    Failures,
+    GoalId,
+    Id,
+    Independent,
+    Number,
+    PersonId,
+    SetsState,
+    State,
+    Table,
+    TenantId,
+    Verdict,
+    WordingVersion,
 }
 
 #[derive(DeriveIden)]
@@ -489,6 +507,8 @@ struct Tenants {
 struct TaskFileRefs {
     agent_a: Uuid,
     cp_a: Uuid,
+    check_a: Uuid,
+    check_b: Uuid,
     cp_b: Uuid,
     file_a: Uuid,
     file_b: Uuid,
@@ -568,18 +588,20 @@ async fn seed_task_and_file_refs(fixture: &Fixture) -> TaskFileRefs {
     let cascade_cp = fixture.task("Cascade CP A").await;
     append(&fixture.state, &fixture.agent, &cascade_cp, "Cascade CP").await;
     let goal_a = seed_goal(fixture, &fixture.person, SPACE).await;
-    let goal_a2 = seed_goal(fixture, &fixture.person, "second").await;
+    let goal_a2 = seed_goal(fixture, &fixture.person, "second").await.id;
     let goal_b = seed_goal(fixture, &other, SPACE).await;
     TaskFileRefs {
         agent_a: fixture.agent.agent.as_ref().unwrap().id.parse().unwrap(),
+        check_a: goal_a.terms.checks[0].id,
+        check_b: goal_b.terms.checks[0].id,
         cp_a,
         cp_b,
         file_a: file_a.parse().unwrap(),
         file_b: file_b.parse().unwrap(),
         file_cascade,
-        goal_a,
+        goal_a: goal_a.id,
         goal_a2,
-        goal_b,
+        goal_b: goal_b.id,
         item_a,
         item_b,
         link_a: link_a.unwrap(),
@@ -594,13 +616,12 @@ async fn seed_task_and_file_refs(fixture: &Fixture) -> TaskFileRefs {
     }
 }
 
-async fn seed_goal(fixture: &Fixture, caller: &Caller, space: &str) -> Uuid {
+async fn seed_goal(fixture: &Fixture, caller: &Caller, space: &str) -> Goal {
     fixture
         .state
         .run_write(async |write| set_goal(write, caller, space, goals::input()).await)
         .await
         .unwrap()
-        .id
 }
 
 async fn seed_cascade_task(fixture: &Fixture) -> Uuid {
@@ -1087,6 +1108,61 @@ async fn verify_task_and_file_inserts(fixture: &Fixture, refs: &TaskFileRefs) {
     verify_agent_file_inserts(fixture, refs).await;
     verify_deliverable_inserts(fixture, refs).await;
     verify_pursuit_inserts(fixture, refs).await;
+    verify_finding_inserts(fixture, refs).await;
+}
+
+async fn verify_finding_inserts(fixture: &Fixture, refs: &TaskFileRefs) {
+    use SpaceGoalFinding::*;
+    let own = (refs.goal_a, refs.check_a, refs.person_a);
+    for (number, (label, (goal_id, check_id, person))) in [
+        ("cross-tenant goal_id", (refs.goal_b, own.1, own.2)),
+        ("cross-tenant check_id", (own.0, refs.check_b, own.2)),
+        ("cross-tenant person_id", (own.0, own.1, refs.person_b)),
+        ("own goal, check and person", own),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let statement = Query::insert()
+            .into_table(Table)
+            .columns([
+                Id,
+                TenantId,
+                GoalId,
+                CheckId,
+                Number,
+                WordingVersion,
+                PersonId,
+                Independent,
+                SetsState,
+                Verdict,
+                State,
+                Failures,
+                CreatedAt,
+            ])
+            .values_panic([
+                Uuid::now_v7().into(),
+                refs.tenant_a.into(),
+                goal_id.into(),
+                check_id.into(),
+                i64::try_from(number + 1).unwrap().into(),
+                1.into(),
+                person.into(),
+                true.into(),
+                true.into(),
+                "passed".into(),
+                "passed".into(),
+                0.into(),
+                refs.now.into(),
+            ])
+            .to_owned();
+        let result = fixture.database.execute(&statement).await;
+        if (goal_id, check_id, person) == own {
+            result.unwrap();
+        } else {
+            assert_fk_error(result, &format!("space_goal_finding {label} insert"));
+        }
+    }
 }
 
 async fn verify_pursuit_inserts(fixture: &Fixture, refs: &TaskFileRefs) {
