@@ -61,6 +61,12 @@ mod declined_duplicates;
     reason = "this integration target uses fixture assertions that must fail the scenario"
 )]
 mod events;
+#[expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "export scenario setup and outcome assertions must fail the test"
+)]
+mod exports;
 #[expect(clippy::unwrap_used, reason = "goal scenarios assert API outcomes")]
 mod goals;
 #[expect(
