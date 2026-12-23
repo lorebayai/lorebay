@@ -588,9 +588,21 @@ pub(super) async fn run_jobs(
     state: &LibraryState,
     jobs: Vec<Arc<dyn Job>>,
 ) -> lorebay_jobs::RunningJobs {
+    run_jobs_with(store, job_parts(store, state), jobs).await
+}
+
+fn job_parts(store: &StoreFixture, state: &LibraryState) -> Parts {
     let mut parts = Parts::default();
     parts.insert(state.clone());
     parts.insert(store.streams.clone());
+    parts
+}
+
+async fn run_jobs_with(
+    store: &StoreFixture,
+    parts: Parts,
+    jobs: Vec<Arc<dyn Job>>,
+) -> lorebay_jobs::RunningJobs {
     JobRunner::start(
         RunnerSettings {
             database: store.runtime.clone(),

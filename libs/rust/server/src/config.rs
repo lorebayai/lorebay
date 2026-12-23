@@ -401,6 +401,35 @@ impl ServerConfig {
                 ));
             }
         }
+        for (key, url) in [
+            ("previews.renderer_url", &self.previews.renderer_url),
+            (
+                "previews.render_source_url",
+                &self.previews.render_source_url,
+            ),
+        ] {
+            if let Some(url) = url {
+                Self::origin(url.as_str(), key)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Gives the sidecar the Render listener's address to read from when `previews.render_source_url` is unset.
+    pub(crate) fn fill_render_source(&mut self, render: SocketAddr) -> Result<(), SectionsError> {
+        let previews = &mut self.previews;
+        if previews.render_source_url.is_some() {
+            return Ok(());
+        }
+        let key = "previews.render_source_url";
+        // A wildcard names no host, so every render would fail against it.
+        if previews.renderer_url.is_some() && render.ip().is_unspecified() {
+            let reason = "required while the Render listener's address is a wildcard";
+            return Err(invalid(key, reason));
+        }
+        let url = Url::parse(&format!("http://{render}"))
+            .map_err(|error| invalid(key, error.to_string()))?;
+        previews.render_source_url = Some(url);
         Ok(())
     }
 

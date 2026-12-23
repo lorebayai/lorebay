@@ -4,8 +4,7 @@
   "http": { "trusted_proxies": ["10.203.47.0/24"] },
   "identity": {
     "registration_rate_limit": 1000,
-    "device_rate_limit": 1000,
-    "device_verification_rate_limit": 1000
+    "device_rate_limit": 1000
   },
   "database_url": "sqlite:/data/lorebay.sqlite3"
 }

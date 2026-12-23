@@ -1,6 +1,7 @@
 use lorebay_types::Secret;
 use serde::Deserialize;
 use typed_builder::TypedBuilder;
+use url::Url;
 
 #[cfg(feature = "sidecar")]
 pub use sidecar::*;
@@ -14,6 +15,10 @@ pub struct Config {
     pub grant_key: Option<Secret<String>>,
     /// Previous 64-character lowercase hexadecimal grant signing key accepted during rotation.
     pub grant_key_previous: Option<Secret<String>>,
+    /// The renderer sidecar's HTTP(S) origin. Without it no rich preview is made.
+    pub renderer_url: Option<Url>,
+    /// The HTTP(S) origin the sidecar reads files from; unset, the Render listener's own address.
+    pub render_source_url: Option<Url>,
 }
 
 #[cfg(feature = "sidecar")]
