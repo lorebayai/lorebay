@@ -15,6 +15,16 @@ impl<C: ConnectionTrait> GoalCheckRepository<'_, C> {
         super::insert_batched::<Entity, _>(self.connection, rows).await
     }
 
+    pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn for_goal(&self, goal: Uuid) -> Result<Vec<Model>, DbErr> {
         Entity::find()
             .filter(Column::GoalId.eq(goal))

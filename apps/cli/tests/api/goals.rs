@@ -625,6 +625,69 @@ async fn goal_release_takes_an_agent_off_from_the_terminal() {
 }
 
 #[tokio::test]
+async fn goal_check_records_findings_from_the_terminal() {
+    let (server, space) = knowledge_context().await;
+    let member = ["member", "add", SECOND_USERNAME, "--role", "contributor"];
+    assert_success(
+        &server
+            .run(&[&member[..], &["--space", &space]].concat())
+            .await,
+    );
+    let target = ["--target", "Load time at most 120 ms from 180 ms"];
+    let judgment = ["--check", "Reads right", "--decided-by", SECOND_USERNAME];
+    let checks = [&target[..], &judgment[..], &["--check", "Legal agrees"]].concat();
+    assert_success(&set(&server, &space, &checks).await);
+    let me = &server.username;
+    for (check, flags, start) in [
+        ("C-3", vec!["--pass"], format!("C-3 · {me} checked this · ")),
+        (
+            "C-3",
+            vec!["--fail"],
+            format!("C-3 · failure reported by {me}"),
+        ),
+        (
+            "C-1",
+            vec!["--reading", "117 ms"],
+            format!("C-1 · 117 ms · at most 120 ms · {me} checked this · "),
+        ),
+        (
+            "C-2",
+            vec!["--fail"],
+            format!("C-2 · {me} says it isn't ready · {SECOND_USERNAME} decides"),
+        ),
+    ] {
+        let output = check_goal(&server, &space, check, &flags).await;
+        assert_success(&output);
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(text.starts_with(&start), "{text}");
+    }
+    for (check, flags, exit, code) in [
+        ("C-1", vec!["--reading", "2 s"], 1, "goal.unit_mismatch"),
+        (
+            "C-3",
+            vec!["--reading", "117 ms"],
+            1,
+            "goal.not_target_check",
+        ),
+        ("C-1", vec!["--pass"], 2, "validation.failed"),
+    ] {
+        let flags = [flags, vec!["--json"]].concat();
+        assert_json_error(
+            &check_goal(&server, &space, check, &flags).await,
+            exit,
+            code,
+        );
+    }
+}
+
+async fn check_goal(server: &Server, space: &str, check: &str, flags: &[&str]) -> Output {
+    let mut args = vec!["goal", "check", "G-1", check, "--space", space];
+    args.extend_from_slice(flags);
+    args.extend(["--note", "Tried it", "--wording-version", "1"]);
+    server.run(&args).await
+}
+
+#[tokio::test]
 async fn open_goal_version_names_later_version() {
     let (server, space) = knowledge_context().await;
     assert_success(&set(&server, &space, &["--check", "Ready"]).await);

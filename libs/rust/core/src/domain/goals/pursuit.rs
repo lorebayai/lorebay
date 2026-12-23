@@ -26,10 +26,13 @@ use crate::domain::stored::{require_stored_id, stored_time};
 use crate::domain::task_input::{TASK_REASON_MAX_CHARACTERS, validate_one_line};
 use crate::entity::{space_goal, space_goal_pursuit};
 use crate::operation::object_refs;
-use crate::repository::{GoalPursuitRepository, GoalRepository, GoalTermsRepository, unique_uuids};
+use crate::repository::{
+    GoalFindingRepository, GoalPursuitRepository, GoalRepository, GoalTermsRepository,
+    MemberRepository, unique_uuids,
+};
 use crate::{
     CallTarget, Caller, GOAL_PURSUIT_RELEASED, LibraryState, PersonRef, SpaceAccessError,
-    SpaceEntry, TargetKind, TextSanitizer, Write, WriteOperation, open_space,
+    SpaceEntry, SpaceRole, TargetKind, TextSanitizer, Write, WriteOperation, open_space,
 };
 
 /// Names a goal by its ID, or by its key in a space.
@@ -135,11 +138,8 @@ async fn latest_pursuits(
         return Ok(HashMap::new());
     }
     let spaces: Vec<_> = rows.iter().map(|row| row.space_id).collect();
-    let agents = agent_names(tx, &unique_uuids(&spaces)).await?;
     let ids = unique_uuids(&rows.iter().map(|row| row.agent_id).collect::<Vec<_>>());
-    let marks = state
-        .agent_vendor_marks(tx, require_stored_id(tenant)?, &ids, state.read_time())
-        .await?;
+    let agents = named_agents((tx, state), tenant, &unique_uuids(&spaces), &ids).await?;
     let sponsors: Vec<_> = rows.iter().map(|row| row.sponsor_person_id).collect();
     let sponsors: Vec<_> = unique_uuids(&sponsors)
         .iter()
@@ -148,12 +148,12 @@ async fn latest_pursuits(
     let sponsors = people_names(tx, tenant, &sponsors).await?;
     rows.into_iter()
         .map(|row| {
+            let agent = agents
+                .get(&row.agent_id)
+                .ok_or_else(|| anyhow::anyhow!("Missing pursuit agent"))?;
             let pursuit = Pursuit {
-                agent: agent_name(&agents, row.agent_id)?,
-                vendor: marks
-                    .get(&row.agent_id)
-                    .map(|mark| mark.vendor_name.clone())
-                    .unwrap_or_default(),
+                agent: agent.name.clone(),
+                vendor: agent.vendor.clone(),
                 sponsor: sponsors
                     .get(&row.sponsor_person_id.to_string())
                     .cloned()
@@ -161,6 +161,36 @@ async fn latest_pursuits(
                 row,
             };
             Ok((pursuit.row.goal_id, pursuit))
+        })
+        .collect()
+}
+
+/// Each agent's name and vendor, for the words of pursuits and findings.
+pub(super) async fn named_agents(
+    (tx, state): (&DatabaseTransaction, &LibraryState),
+    tenant: &str,
+    spaces: &[Uuid],
+    agents: &[Uuid],
+) -> Result<HashMap<Uuid, GoalAgent>, GoalError> {
+    if agents.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let names = agent_names(tx, spaces).await?;
+    let marks = state
+        .agent_vendor_marks(tx, require_stored_id(tenant)?, agents, state.read_time())
+        .await?;
+    agents
+        .iter()
+        .map(|&id| {
+            let agent = GoalAgent {
+                id,
+                name: agent_name(&names, id)?,
+                vendor: marks
+                    .get(&id)
+                    .map(|mark| mark.vendor_name.clone())
+                    .unwrap_or_default(),
+            };
+            Ok((id, agent))
         })
         .collect()
 }
@@ -200,7 +230,7 @@ pub async fn pursue_goal(
     }
     let now = health::now(write)?;
     let started = insert_pursuit(write, caller, &row, (agent, now)).await?;
-    let updated = update_goal(write, &row, &started, now).await?;
+    let updated = update_goal(write, &row, Some(&started), now).await?;
     let mut metadata = BTreeMap::from([("agent_id".into(), json!(agent))]);
     if let Some(previous) = latest.filter(|latest| latest.agent_id != agent) {
         metadata.insert("took_over_from".into(), json!(previous.agent_id));
@@ -240,7 +270,7 @@ pub async fn release_goal(
         ended_at: Some(now.fixed_offset()),
         ..current.clone()
     };
-    let updated = update_goal(write, &row, &ended, now).await?;
+    let updated = update_goal(write, &row, Some(&ended), now).await?;
     if !caller.is_agent() {
         queue_pursuer_notice(write, caller, "pursuit_released", (&current, None), now)?;
     }
@@ -253,8 +283,8 @@ pub async fn release_goal(
     .await
 }
 
-/// Locks an agent's membership and the goal, then refuses callers who can't write here.
-async fn enter(
+/// Locks the caller's membership and the goal, then refuses callers who can't write here.
+pub(super) async fn enter(
     write: &mut Write<'_>,
     caller: &Caller,
     target: PursuitTarget<'_>,
@@ -276,6 +306,16 @@ async fn enter(
     };
     let mut authorized =
         check_space_membership(write.access(), caller, &space, READ_ROLES, true).await?;
+    // A person's role must outlast the goal lock, so their member row locks before the goal.
+    if !caller.is_agent() {
+        let member = MemberRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .share_person(authorized.space.id, caller.person_id())
+            .await?
+            .ok_or(GoalError::NotFound)?;
+        authorized.role = SpaceRole::try_from(member.role.as_str()).map_err(anyhow::Error::from)?;
+    }
     let row = GoalRepository::builder()
         .connection(write.transaction())
         .build()
@@ -403,10 +443,10 @@ async fn insert_pursuit(
 }
 
 /// Writes the goal's health and revision after its pursuit changed.
-async fn update_goal(
+pub(super) async fn update_goal(
     write: &mut Write<'_>,
     row: &space_goal::Model,
-    latest: &space_goal_pursuit::Model,
+    latest: Option<&space_goal_pursuit::Model>,
     now: DateTime<Utc>,
 ) -> Result<space_goal::Model, GoalError> {
     let terms = GoalTermsRepository::builder()
@@ -415,7 +455,12 @@ async fn update_goal(
         .at_version(row.id, row.terms_version)
         .await?
         .ok_or(GoalError::NotFound)?;
-    let derived = health::for_goal(row, &terms, Some(latest), now);
+    let standings = GoalFindingRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .states_at(&[(row.id, row.terms_version)])
+        .await?;
+    let derived = health::for_goal(row, &terms, latest, &standings, now);
     let mut active = row.clone().into_active_model();
     active.revision = Set(row.revision + 1);
     active.updated_at = Set(now.fixed_offset());
@@ -541,13 +586,23 @@ async fn refresh_released_goals(
         .into_iter()
         .map(|terms| (terms.goal_id, terms))
         .collect();
+    let mut standings = HashMap::<Uuid, Vec<_>>::new();
+    for check in GoalFindingRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .states_at(&pairs)
+        .await?
+    {
+        standings.entry(check.goal_id).or_default().push(check);
+    }
     let operation = release_operation(write);
     let mut updates: HashMap<health::Derived, Vec<Uuid>> = HashMap::new();
     for goal in &goals {
         let terms = terms
             .get(&goal.id)
             .ok_or_else(|| DbErr::RecordNotFound("Missing current goal terms".into()))?;
-        let derived = health::for_goal(goal, terms, ended.get(&goal.id), now);
+        let checks = standings.get(&goal.id).map_or(&[][..], Vec::as_slice);
+        let derived = health::for_goal(goal, terms, ended.get(&goal.id), checks, now);
         if goal.health != derived.health() {
             health::record_change(write, operation, goal, &derived);
         }

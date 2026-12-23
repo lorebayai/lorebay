@@ -10,6 +10,7 @@ use crate::output::Outcome;
 mod agent_files;
 mod agents;
 mod audit;
+mod comments;
 mod content;
 mod context;
 mod exports;
@@ -20,6 +21,7 @@ mod knowledge_rules;
 mod namespaces;
 mod open;
 mod pages;
+mod person_remove;
 mod person_requests;
 mod pins;
 mod profile;
@@ -54,6 +56,7 @@ pub(crate) async fn run(
     };
     match command {
         Command::Audit { command } => audit::run(command, &store, json).await,
+        Command::Comment { command } => comments::run(command, &store, mode).await,
         Command::AgentFile { command } => agent_files::run(command, &store).await,
         Command::Context { command } => context::run(command, &store, mode).await,
         Command::Export { space, to, .. } => {

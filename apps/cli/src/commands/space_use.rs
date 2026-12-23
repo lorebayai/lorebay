@@ -23,14 +23,21 @@ pub(super) async fn run(store: &Store, input: &str) -> Result<Outcome> {
     let cached = require_member_space(&body)?;
     let slug = cached.space_slug;
     let name = cached.space_name.unwrap_or_else(|| slug.clone());
+    let id = cached.space_id.to_string();
     let kept = KeptSpace::builder()
-        .id(cached.space_id.to_string())
+        .id(id.clone())
         .name(name.clone())
         .slug(slug.clone())
         .build();
     store.keep_space(space.session.sign_in.id, kept).await?;
     let detail = format!("Commands on this device act in {name} unless --space names another.");
     let namespace = &space.session.sign_in.namespace;
-    let body = json!({"namespace": namespace, "space": slug, "name": name, (DETAIL): detail});
+    let body = json!({
+        "namespace": namespace,
+        "id": id,
+        "space": slug,
+        "name": name,
+        (DETAIL): detail,
+    });
     Ok(Outcome::sentence(body, detail))
 }

@@ -7,9 +7,9 @@ use lorebay_core::{
     PersonRequestFilters, PersonRequestListItem, PersonRequestRejection, PersonRequestSource,
     PersonRequestWrite, SubmittedPersonRequest, TaskOutlineContent, TaskOutlineInput,
     VersionedKnowledgeTarget, WaitingRequestFilters, approve_person_request,
-    create_knowledge_entry, delete_knowledge_entry, list_agent_waiting_requests, list_feed,
-    list_inbox_requests, list_person_requests, list_waiting_requests, read_person_request,
-    read_task_outline, reject_person_request, submit_person_requests,
+    create_knowledge_entry, delete_knowledge_entry, list_agent_waiting_requests, list_arrivals,
+    list_feed, list_inbox_requests, list_person_requests, list_waiting_requests,
+    read_person_request, read_task_outline, reject_person_request, submit_person_requests,
 };
 use lorebay_storage::{Scope, ScopeKind};
 use sea_orm::ConnectionTrait;
@@ -81,9 +81,11 @@ async fn assert_each_reader(fixture: &Fixture) {
     let declined = setup(fixture).await;
     let (owner, entry) = (&declined.owner, &declined.entry);
     assert_reads(&fixture.state, &fixture.agent, &declined, (Some(entry), 2)).await;
+    assert_decline_arrivals(&fixture.state, &fixture.agent, &declined, Some("Guide")).await;
 
     let narrowed = refused_state(fixture, entry.id.clone(), true);
     assert_reads(&narrowed, &fixture.agent, &declined, (None, 2)).await;
+    assert_decline_arrivals(&narrowed, &fixture.agent, &declined, None).await;
     assert_reads(&narrowed, owner, &declined, (Some(entry), 2)).await;
 
     let target = KnowledgeTarget::from_reference(entry.id.clone()).unwrap();
@@ -96,7 +98,48 @@ async fn assert_each_reader(fixture: &Fixture) {
         .await
         .unwrap();
     assert_reads(&fixture.state, &fixture.agent, &declined, (None, 2)).await;
+    assert_decline_arrivals(&fixture.state, &fixture.agent, &declined, None).await;
     assert_reads(&fixture.state, owner, &declined, (Some(entry), 2)).await;
+}
+
+async fn assert_decline_arrivals(
+    state: &LibraryState,
+    agent: &Caller,
+    declined: &Declined,
+    duplicate_path: Option<&str>,
+) {
+    let label = duplicate_path.map_or_else(
+        || "Duplicate".to_owned(),
+        |path| format!("Duplicate of {path}"),
+    );
+    let r2_id = &declined.batch.person_request.details.id;
+    let items = list_arrivals(state, agent, None).await.unwrap().items;
+    let single = items
+        .iter()
+        .find(|item| item.kind == "answer" && item.request_id.as_deref() != Some(r2_id.as_str()))
+        .unwrap();
+    let batch = items
+        .iter()
+        .find(|item| item.kind == "answer" && item.request_id.as_deref() == Some(r2_id.as_str()))
+        .unwrap();
+    assert!(
+        single
+            .words
+            .as_deref()
+            .unwrap()
+            .contains(&format!("'{label}'")),
+        "{:?}",
+        single.words
+    );
+    assert!(
+        batch
+            .words
+            .as_deref()
+            .unwrap()
+            .contains(&format!("'{label}: {NOTE}'")),
+        "{:?}",
+        batch.words
+    );
 }
 
 async fn assert_refused_names(fixture: &Fixture) {
@@ -133,6 +176,9 @@ async fn assert_refused_names(fixture: &Fixture) {
 /// R-1 has one proposal declined as a duplicate; R-2 has one declined with a note and one open.
 async fn setup(fixture: &Fixture) -> Declined {
     fixture.space().await;
+    list_arrivals(&fixture.state, &fixture.agent, None)
+        .await
+        .unwrap();
     let owner = Caller {
         channel: Some(ActorChannel::Web),
         ..fixture.person.clone()

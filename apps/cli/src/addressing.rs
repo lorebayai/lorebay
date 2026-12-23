@@ -156,11 +156,6 @@ impl Space {
         self.id.as_deref().unwrap_or(&self.slug)
     }
 
-    /// Whether a space cached under this slug is this one.
-    pub fn is_cached_as(&self, cached: Uuid) -> bool {
-        self.id.as_ref().is_none_or(|id| *id == cached.to_string())
-    }
-
     pub fn path(&self, tail: &[&str]) -> Result<String> {
         let mut segments = vec![
             NAMESPACES,

@@ -8,6 +8,7 @@ mod helpers;
 mod agents;
 mod audit;
 mod cli_sign_in;
+mod comments;
 mod context;
 mod device;
 mod exports;
@@ -15,6 +16,7 @@ mod goals;
 mod login;
 mod namespaces;
 mod network;
+mod people;
 mod space_use;
 mod spaces;
 #[expect(

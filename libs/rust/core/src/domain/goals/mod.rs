@@ -11,6 +11,7 @@ use crate::{CallerError, SpaceAccessError, TenantError};
 pub(crate) use change::authorize_owner_repeat;
 pub use change::{change_goal, change_goal_gates};
 pub(crate) use departure::{goal_successor, pass_ineligible_goals, preview_passing_goals};
+pub use findings::{add_finding, goal_check_id, read_finding};
 pub use finish::{drop_goal, reopen_goal};
 pub use health_job::{CHANGE_GOAL_HEALTH_LEASE, ChangeGoalHealthJob, change_goal_health};
 pub(super) use pursuit::end_departed_pursuits;
@@ -20,7 +21,9 @@ pub(super) use words::goal_dropped_reason;
 pub use write::set_goal;
 
 mod change;
+mod check_state;
 mod departure;
+mod findings;
 mod finish;
 mod health;
 mod health_job;
@@ -172,9 +175,9 @@ pub struct GoalCheck {
     /// The finite numeric threshold and its measurement details, or null.
     #[schema(required = true)]
     pub target: Option<GoalTarget>,
-    /// The judgment check's deciding person; defaults to the caller when setting it.
+    /// A judgment check's named decider, or null on other checks.
     #[schema(required = true)]
-    pub decider: Option<PersonRef>,
+    pub decider: Option<GoalDecider>,
     /// The lifecycle or evidence state of this record.
     pub state: String,
     /// The check's state in words; Not checked before any finding.
@@ -214,6 +217,78 @@ pub struct GoalFinding {
     pub evidence: Option<GoalEvidence>,
     /// When this evidence was recorded, in RFC 3339 UTC.
     pub recorded_at: ApiTime,
+    /// The display line, or the line for the whole run when this ends a run of failures.
+    pub words: String,
+}
+
+/// A judgment check's named decider.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalDecider {
+    /// The stable identifier of the named person.
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    /// The named person's current display name.
+    pub name: String,
+    /// Who decides while the named person can't, or null.
+    #[schema(required = true)]
+    pub in_place: Option<GoalInPlace>,
+}
+
+/// Who decides a judgment check in its named decider's place.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalInPlace {
+    /// The person deciding now.
+    pub by: PersonRef,
+    /// Who decides and why.
+    pub words: String,
+}
+
+/// What one author records on a check: a verdict, or a reading on a target check.
+#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NewFinding {
+    /// A pass or a fail, on a pass/fail or judgment check.
+    #[builder(default = None)]
+    pub verdict: Option<GoalVerdict>,
+    /// A measurement, on a target check.
+    #[builder(default = None)]
+    pub reading: Option<NewGoalReading>,
+    /// An `http` or `https` link of at most 2,048 bytes.
+    #[builder(default = None)]
+    pub evidence: Option<String>,
+    /// At most 2,000 characters, from a person only.
+    #[builder(default = None)]
+    pub note: Option<String>,
+    /// The terms version the author read; required from a person.
+    #[builder(default = None)]
+    pub wording_version: Option<i64>,
+}
+
+/// A measurement in the check's own unit.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub struct NewGoalReading {
+    /// A finite number.
+    #[builder(default = None)]
+    pub value: Option<f64>,
+    /// The check's unit, at most 32 characters; nothing is converted.
+    #[builder(default = None)]
+    pub unit: Option<String>,
+}
+
+/// A recorded finding with its check as it stands now.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RecordedFinding {
+    /// The finding as recorded.
+    pub finding: GoalFinding,
+    /// The check as it stands now.
+    pub check: GoalCheck,
+    /// What the finding means, in a sentence for this caller.
+    pub say: String,
 }
 
 /// A finding author and sponsor.
@@ -925,6 +1000,14 @@ pub enum GoalKind {
     Standing,
 }
 
+/// The pass or failure an author records.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalVerdict {
+    Fail,
+    Pass,
+}
+
 /// How the evidence for a check is evaluated.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -961,6 +1044,8 @@ pub enum GoalError {
     Access(#[from] SpaceAccessError),
     #[error(transparent)]
     Caller(#[from] CallerError),
+    #[error("{0}")]
+    CheckChanged(String),
     #[error(transparent)]
     Database(#[from] sea_orm::DbErr),
     #[error("{0}")]
@@ -972,9 +1057,19 @@ pub enum GoalError {
     #[error("Record not found.")]
     NotFound,
     #[error("{0}")]
+    NotJoined(String),
+    #[error("{0}")]
     NotPursuer(String),
+    #[error("Not recorded: C-{check} takes a pass or a fail, not a reading.")]
+    NotTargetCheck { check: i64 },
     #[error("{0}")]
     Pursued(String),
+    #[error("Not recorded: C-{check} takes readings in {expected}, not {given}.")]
+    ReadingUnit {
+        check: i64,
+        given: String,
+        expected: String,
+    },
     #[error("{0}")]
     RoleNotAllowed(String),
     #[error("{0}")]
