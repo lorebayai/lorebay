@@ -3,7 +3,7 @@
 import { Button } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
 import { Notice } from "@lorebay/ui/notice";
-import { Seal } from "@lorebay/ui/seal";
+import { PageHeader } from "@lorebay/ui/page-header";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useContext } from "react";
@@ -14,7 +14,7 @@ import {
   allowedRouteHref,
   routeIsVisible,
 } from "../../../shell/route-navigation";
-import { OfflineNotice } from "../../../shell/state-view";
+import { OfflineNotice, PageListState } from "../../../shell/state-view";
 import type {
   PersonalLandingProps,
   PersonalUpdate,
@@ -82,16 +82,25 @@ function PersonalContent(props: PersonalLandingProps) {
   const personalSpaces = isReleased("personal_spaces", navigation.released);
   return (
     <section className={css.landing} data-phone={phone || undefined}>
-      <h1 className={css.homeHeading}>You’re in no spaces yet</h1>
+      {personalSpaces ? (
+        <PageHeader
+          className={css.header}
+          title={location === "home" ? "Home" : "All spaces"}
+        />
+      ) : (
+        <h1 className={css.homeHeading}>You’re in no spaces yet</h1>
+      )}
       {offline && <OfflineNotice onRetry={props.onRetry} />}
       {personalSpaces ? (
-        <Card className={css.startSpace}>
-          <div className={css.setupSummary}>
-            <Seal pose="welcome" className={css.setupScene} />
-            <p>Create a space to bring in an agent or set a goal.</p>
-          </div>
-          {props.onCreateSpace && (
-            <div className={css.setupActions}>
+        <PageListState
+          title="You’re in no spaces yet"
+          line={
+            isReleased("goal_page", navigation.released)
+              ? "Create a space to bring in an agent or set a goal."
+              : "Create a space to bring in an agent."
+          }
+          actionContent={
+            props.onCreateSpace && (
               <Button
                 size={phone ? "touch" : "lg"}
                 variant="primary"
@@ -100,9 +109,9 @@ function PersonalContent(props: PersonalLandingProps) {
               >
                 Create a space
               </Button>
-            </div>
-          )}
-        </Card>
+            )
+          }
+        />
       ) : (
         <InboxUpdates updates={props.updates ?? []} />
       )}

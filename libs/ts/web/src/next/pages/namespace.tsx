@@ -98,7 +98,7 @@ async function Spaces({
       focusedRequest={focusedRequest}
       personal={personal}
       spacesTabEmpty={
-        personal
+        personal && spaces.length === 0
           ? host.slots.spacesTabEmpty?.(slotContext(discovery, namespace, null))
           : undefined
       }
