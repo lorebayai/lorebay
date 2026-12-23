@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 
 import { fileVersionParam } from "../../api/files";
 import { routePath } from "../../routes";
-import { decodeSegment } from "../../routes/web-address";
+import { decodePath } from "../../routes/web-address";
 import { requestAddress, webAddress } from "../../server/address";
 import { redirectWithPageQuery } from "../../server/page-routes";
 import { readFrameTimeZone } from "../../server/frame";
@@ -28,7 +28,7 @@ async function readFileRoute(
   search: URLSearchParams,
 ) {
   // Route params arrive percent-encoded, and every reader of this path encodes it again.
-  const filePath = path.map(decodeSegment).join("/");
+  const filePath = decodePath(path)?.join("/");
   if (!filePath) notFound();
   const selector = fileVersionParam(search);
   if (!selector?.success) notFound();

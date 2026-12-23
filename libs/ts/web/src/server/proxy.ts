@@ -310,6 +310,13 @@ function notFoundPage(request: NextRequest, headers: Headers): NextResponse {
   return NextResponse.rewrite(target, { status: 404, request: { headers } });
 }
 
+function emptyNotFound(): NextResponse {
+  return new NextResponse(null, {
+    status: 404,
+    headers: { "Cache-Control": "private, no-store" },
+  });
+}
+
 /** Applies request context, the document policy and any refresh cookie changes. */
 export function createProxy(
   host: Host,
@@ -340,11 +347,19 @@ export function createProxy(
     const accountRoute = accountDocumentRoute(
       mountedRoute && isRouteId(mountedRoute) ? mountedRoute : undefined,
     );
+    const isData =
+      path.startsWith("/web/") ||
+      documentPath === "/web" ||
+      path.startsWith("/_next/");
+    const malformed = isMalformed(path);
+    const isPageRequest =
+      !isData &&
+      !request.headers.has("next-action") &&
+      (request.method === "GET" || request.method === "HEAD");
     const isDocument =
-      !path.startsWith("/web/") &&
-      documentPath !== "/web" &&
+      !isData &&
+      !(malformed && !isPageRequest) &&
       documentPath !== "/auth/callback" &&
-      !path.startsWith("/_next/") &&
       !staticPaths.has(documentPath) &&
       !request.headers.has("rsc") &&
       !request.headers.has("next-action") &&
@@ -423,8 +438,10 @@ export function createProxy(
     const response =
       preflight?.kind === "redirect"
         ? NextResponse.redirect(preflight.address)
-        : isMalformed(path)
-          ? notFoundPage(request, headers)
+        : malformed
+          ? isPageRequest
+            ? notFoundPage(request, headers)
+            : emptyNotFound()
           : NextResponse.next({
               status:
                 preflight?.kind === "denied" ||

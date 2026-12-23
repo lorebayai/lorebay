@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 
 import { getKnowledgeRequest } from "../../api/knowledge";
 import { routePath } from "../../routes";
-import { decodeSegment } from "../../routes/web-address";
+import { decodePath, decodeSegment } from "../../routes/web-address";
 import { requestAddress, webAddress } from "../../server/address";
 import { redirectWithPageQuery } from "../../server/page-routes";
 import { call, WebApiError } from "../../server/caller";
@@ -73,6 +73,9 @@ async function redirectUnpublishedProposal(
 }
 
 async function readKnowledgePage(params: Params, search: Search) {
+  // Route params arrive percent-encoded, and the API client encodes them again.
+  const segments = decodePath(params.path ?? []);
+  if (!segments) notFound();
   const [{ frame }, page, timeZone] = await Promise.all([
     readFrameProjection(),
     readSpacePage({ namespace: params.namespace, space: params.space }),
@@ -84,8 +87,7 @@ async function readKnowledgePage(params: Params, search: Search) {
   const scope = { namespace: page.namespace.slug, space: page.space.slug };
   const resolvedBase = await resolveKnowledgeAddress({
     ...scope,
-    // Route params arrive percent-encoded, and the API client encodes them again.
-    segments: params.path?.map(decodeSegment) ?? [],
+    segments,
     requestedVersion,
     timeZone,
   });
