@@ -1,26 +1,141 @@
-import { readFileSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { gzipSync } from "node:zlib";
 
 import {
   checkCatalogs,
   readCatalog,
 } from "../libs/ts/web/src/catalog-check.ts";
+import { baseAreas } from "../libs/ts/web/src/next/base-areas.ts";
 
-// Every page sends the browser every message; past this size, split them by route.
+// The browser gets the base areas and a route's own; past this size, a route draws too much.
 const limit = 40 * 1024;
 const roots = ["libs/ts/ui/messages", "libs/ts/web/messages"];
 const locales = JSON.parse(readFileSync("locales.json", "utf8"));
+const read = (file) => readFileSync(file, "utf8");
 
-const problems = checkCatalogs(roots, locales);
-for (const locale of locales) {
-  const messages = roots.map((root) => [...readCatalog(root, locale)]);
-  const size = gzipSync(JSON.stringify(messages)).length;
-  console.log(`${locale}: ${size} bytes of messages, compressed`);
-  if (size > limit)
-    problems.push(
-      `${locale}: over ${limit} bytes; split the messages by route`,
-    );
+// The README's table of folders and areas: the first rule that matches a path under `src/` wins.
+const byName = (names) =>
+  new RegExp(`^(next/(pages|actions)|tables|server)/(${names})`);
+const owners = [
+  [/^(primitives|patterns|blocks|brand|marketing)\//],
+  [/^product\/([a-z]+)\//],
+  [/^views\/agents\/joining\/(consent-view|org-pick)/, "account"],
+  [/^views\/people\/audit-log\//, "audit"],
+  [/^views\/(home|agents|people|account)\//],
+  [/^views\/catch-up\//, "catchUp"],
+  [/^views\/spaces\/([a-z]+)\//],
+  [/^(views\/spaces\/|widgets\.|next\/layouts\/space)/, "spaces"],
+  [/^core-roles\./, "people"],
+  [/^next\/auth\//, "account"],
+  [byName("audit"), "audit"],
+  [byName("agent|my-agents|connector|join-tools|use-agent|use-join"), "agents"],
+  [byName("space|join-space|namespace|notice-namespace"), "spaces"],
+  [byName("member|people"), "people"],
+  [byName("file|notice-files"), "files"],
+  [byName("task|use-task"), "tasks"],
+  [byName("request|focused-request|review-decision|answer-action"), "requests"],
+  [byName("knowledge"), "knowledge"],
+  [byName("start"), "home"],
+  [byName("inbox|feed"), "catchUp"],
+  [
+    byName(
+      "account|auth|cli-code|consent|forgot-password|new-password|second-step|" +
+        "settings|personal|sign-|setup-link|unsubscribe|link-notice|" +
+        "use-second-step|notice-change",
+    ),
+    "account",
+  ],
+];
+function areaOf(file) {
+  for (const [rule, area] of owners) {
+    const match = file.match(rule);
+    if (match) return area ?? match[1];
+  }
+  return "shell";
 }
+
+/** A locale's messages by the area name code uses: `catch-up.json` holds `catchUp`. */
+const catalog = (root, locale) =>
+  [...readCatalog(root, locale)].map(([key, message]) => [
+    key.replace(/^[^.]+/, (area) =>
+      area.replace(/-(\w)/g, (_, letter) => letter.toUpperCase()),
+    ),
+    message,
+  ]);
+
+// Read as whole objects, so no key of theirs is written out.
+const readWhole = ["web.shell.pageNames."];
+const problems = checkCatalogs(roots, locales);
+const keys = new Set(
+  roots.flatMap((root) =>
+    catalog(root, "en").map(
+      ([key]) => `${path.basename(path.dirname(root))}.${key}`,
+    ),
+  ),
+);
+const used = new Set();
+for (const root of ["libs/ts/ui/src", "libs/ts/web/src"])
+  for (const name of globSync("**/*.{ts,tsx}", { cwd: root })) {
+    if (/(^|\/)(sample|story-data)\/|\.stories\.tsx$/.test(name)) continue;
+    const literals = read(path.join(root, name)).matchAll(
+      /["'`]((?:ui|web)\.\w+(?:\.\w+)+)["'`]/g,
+    );
+    for (const [, key] of literals) {
+      const [from, area] = key.split(".");
+      used.add(key);
+      if (!keys.has(key)) problems.push(`${root}/${name}: no message ${key}`);
+      else if (area !== areaOf(name) && !baseAreas[from].includes(area))
+        problems.push(
+          `${root}/${name}: ${key} belongs to another area than ${areaOf(name)}`,
+        );
+    }
+  }
+for (const key of keys)
+  if (!used.has(key) && !readWhole.some((prefix) => key.startsWith(prefix)))
+    problems.push(`${key}: no source reads it`);
+
+/** The areas each page of the web app is sent: its own and those of the layouts above it. */
+function routeAreas() {
+  const app = "apps/app/src/app";
+  return globSync("**/page.tsx", { cwd: app }).map((page) => {
+    const segments = page.split("/").slice(0, -1);
+    const files = segments
+      .map((_, at) => path.join(...segments.slice(0, at + 1), "layout.tsx"))
+      .concat("layout.tsx", page);
+    const areas = globSync(files, { cwd: app }).flatMap((file) => {
+      const web = read(path.join(app, file)).match(
+        /@lorebay\/web\/next\/([\w/-]+)/,
+      );
+      const list = web && read(`libs/ts/web/src/next/${web[1]}.tsx`);
+      const given = list?.match(/withAreas\(\s*\[([^\]]*)\]/)?.[1] ?? "";
+      return [...given.matchAll(/"(\w+)"/g)].map(([, area]) => area);
+    });
+    return { page, areas };
+  });
+}
+
+const routes = routeAreas();
+for (const locale of locales) {
+  const catalogs = roots.map((root) => catalog(root, locale));
+  const sizes = routes.map(({ page, areas }) => {
+    const sent = catalogs.map((messages, at) => {
+      const base = Object.values(baseAreas)[at];
+      return messages.filter(([key]) =>
+        [...base, ...areas].includes(key.split(".")[0]),
+      );
+    });
+    return { page, size: gzipSync(JSON.stringify(sent)).length };
+  });
+  const [largest] = sizes.sort((a, b) => b.size - a.size);
+  console.log(
+    `${locale}: at most ${largest.size} bytes of messages, compressed`,
+  );
+  for (const { page, size } of sizes)
+    if (size > limit)
+      problems.push(`${locale}: ${page} is sent over ${limit} bytes`);
+}
+
 if (problems.length) {
   console.error(problems.join("\n"));
   process.exit(1);

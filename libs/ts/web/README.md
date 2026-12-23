@@ -9,25 +9,16 @@ Host pages call `gate(id)` with their own route ID before reading data. An admit
 
 ## Usage
 
-Run from the repository root:
-
 ```bash
+# from the repository root
 moon run libs/ts/web:format libs/ts/web:lint libs/ts/web:typecheck
-```
-
-The Storybook development server listens on port 6007. The static build writes
-to `storybook-static/`.
-
-```bash
-moon run libs/ts/web:storybook
-moon run libs/ts/web:build-storybook
+moon run libs/ts/web:storybook        # development server on port 6007
+moon run libs/ts/web:build-storybook  # static build in storybook-static/
 ```
 
 ### Account routes
 
-A host re-exports the account pages and their `generateMetadata` from
-`@lorebay/web/next/pages/*`. These pages draw outside the app shell and do
-not subscribe to its live stream.
+A host re-exports the account pages and their `generateMetadata` from `@lorebay/web/next/pages/*`. These pages draw outside the app shell and do not subscribe to its live stream.
 
 Standalone account and consent pages use `strict-origin` to keep codes out of referrers and preserve native Server Action origin validation. Fresh sign-in refusals redirect with `fresh=1`. The BFF carries a zero-window challenge in the 10-minute HttpOnly `__Host-lorebay-fresh` cookie and clears it after sign-in or sign-out. Host adapters forward it and use `reauthenticate` to ask the issuer for the credential again.
 
@@ -85,11 +76,28 @@ the adapter matches it to the receipt or the sign-in proof, and paces it. It bou
 
 ### Messages
 
-What people read comes from ICU MessageFormat catalogs, `messages/<locale>/<area>.json` here and in `@lorebay/ui`, for the languages the root `locales.json` lists. Root lint compares each with English and limits their compressed size.
+What people read comes from ICU MessageFormat catalogs, `messages/<locale>/<area>.json` here and in `@lorebay/ui`, for the languages the root `locales.json` lists. Root lint compares each with English, fails on a key that is missing, unused or read outside its area, and limits the compressed size a page is sent.
 
-- A key is `<package>.<area>.<component>.<name>` in camelCase. A file reads only its own area's keys and `brand`, as full literals, with no namespace. Words from another area come through a function its owner exports, which takes the translator.
+- A key is `<package>.<area>.<component>.<name>` in camelCase. A file reads only the keys of its own area (the table below) and of the base areas, and `brand`, as full literals, with no namespace. Words from another area come through a function its owner exports, which takes the translator.
+- The browser gets the base areas on every page: `primitives`, `patterns`, `blocks`, `brand` and `shared` from `@lorebay/ui`, and `shell` from here. A page or layout adds the areas it draws with `withAreas` from `@lorebay/web/next/messages`, a Host's own included. Outside production, a missing message throws.
 - Components import `useTranslations` from `#translator`; async server components use `getTranslations` from `next-intl/server`.
 - Counts are ICU plurals. Markup and links inside a sentence are tags, filled with `t.rich`. The product name is `{brand}`.
 - A person's word sits in `<bdi>`, so a label that holds one is typed `ReactNode`; a plain string such as `aria-label` or `title` wraps it in U+2068 and U+2069.
 - A Host gives its catalogs from `Host.messages` under its own top-level key, types them by adding its English to the global `LorebayMessages` interface, lays another language over English with `withEnglish` from `@lorebay/ui/messages`, and checks them in its lint with `checkCatalogs` from `@lorebay/web/catalog-check`.
 - A Host's tasks take its `messages/**/*` and the root `locales.json` as inputs, and it passes `frame.pageNames` to `createPageRoutes` where it lists pages.
+
+| Area | Its folders and files under `src/` |
+| --- | --- |
+| the folder's name | `views/{home,agents,people,account}/`, `views/spaces/<area>/`; in `@lorebay/ui`, `{primitives,patterns,blocks,brand,marketing}/`, `blocks/account/` included, and `product/<area>/` |
+| `account` | `views/agents/joining/{consent-view,org-pick}`, `next/auth/`, and by name `account*`, `auth*`, `cli-code*`, `consent*`, `forgot-password*`, `new-password*`, `second-step*`, `use-second-step*`, `settings*`, `personal*`, `sign-*`, `setup-link*`, `unsubscribe*`, `link-notice*`, `notice-change*` |
+| `agents` | by name `agent*`, `my-agents*`, `connector*`, `join-tools*`, `use-agent*`, `use-join*` |
+| `audit` | `views/people/audit-log/`, and by name `audit*` |
+| `catchUp` | `views/catch-up/`, and by name `inbox*`, `feed*` |
+| `files`, `tasks` | by name `file*`, `notice-files*`; and `task*`, `use-task*` |
+| `home`, `knowledge` | by name `start*`; and `knowledge*` |
+| `people` | `core-roles.ts`, and by name `member*`, `people*` |
+| `requests` | by name `request*`, `focused-request*`, `review-decision*`, `answer-action*` |
+| `spaces` | `widgets.ts`, `next/layouts/space*`, the rest of `views/spaces/`, and by name `space*`, `join-space*`, `namespace*`, `notice-namespace*` |
+| `shell` | everything else |
+
+“By name” means the files of `next/pages/`, `next/actions/`, `tables/` and `server/`. The most specific entry wins.

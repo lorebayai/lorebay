@@ -27,13 +27,14 @@ import {
   authRequest,
   withAuthPageRetry,
 } from "../auth/auth-page";
+import { withAreas } from "../messages";
 import { NewPasswordClient, SetupLinkRefused } from "./new-password-client";
 import { SetupLinkClient } from "./setup-link-client";
 import { SignUpPageContent } from "./sign-up";
 
 export { generateMetadata } from "../auth/auth-page";
 
-export default withAuthPageRetry(async function SetupLinkPage() {
+const Page = withAuthPageRetry(async function SetupLinkPage() {
   const access = await gate("setup_link");
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   const { path, url } = await authRequest();
@@ -126,3 +127,5 @@ async function signedInSetupLink(code: string, viewer: SetupLinkViewer) {
     />
   );
 }
+
+export default withAreas(["account"], Page);

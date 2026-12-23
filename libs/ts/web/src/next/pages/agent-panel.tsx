@@ -1,8 +1,9 @@
+import { withAreas } from "../messages";
 import type { AgentLayout, AgentParams } from "./agent";
 import { AgentRoute } from "./agent";
 import type { AgentsSearch } from "./agents-data";
 
-export default function AgentPanelPage({
+function AgentPanelPage({
   params,
   searchParams,
 }: {
@@ -17,3 +18,5 @@ export default function AgentPanelPage({
     />
   );
 }
+
+export default withAreas(["agents", "requests", "widgets"], AgentPanelPage);

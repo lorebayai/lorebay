@@ -12,6 +12,7 @@ import { isAgentJoinRequest } from "../../tables/request-name";
 import { isKnowledgeProposal } from "../../tables/request-notice";
 import { basedRouteHref, viewStateKey } from "../../shell/route-navigation";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
 import { FocusedRequestClient } from "./focused-request-client";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
@@ -37,11 +38,7 @@ async function readRequestPage({ namespace, space, key }: Params) {
   return { kind: "open", page, req, now: Date.now(), timeZone } as const;
 }
 
-export default async function RequestPage({
-  params,
-}: {
-  params: Promise<Params>;
-}) {
+async function RequestPage({ params }: { params: Promise<Params> }) {
   const address = await requestAddress();
   const { namespace, space, key } = await params;
   const result = await guardedRead(address, () =>
@@ -142,3 +139,5 @@ export default async function RequestPage({
     </>
   );
 }
+
+export default withAreas(["agents", "files", "goals", "requests"], RequestPage);

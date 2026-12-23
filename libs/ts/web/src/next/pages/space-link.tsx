@@ -10,10 +10,11 @@ import { pageNamespace } from "../../server/namespace";
 import { redirectWithPageQuery } from "../../server/page-routes";
 import { readSpaceAddress } from "../../server/space";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
+import { withAreas } from "../messages";
 import { guardedRead } from "./read-guard";
 import LinkNoticePage from "./link-notice";
 
-export default async function SpaceLinkPage({
+async function SpaceLinkPage({
   params,
 }: {
   params: Promise<{ token: string }>;
@@ -54,3 +55,5 @@ export default async function SpaceLinkPage({
     "namespace",
   ]);
 }
+
+export default withAreas(["spaces"], SpaceLinkPage);

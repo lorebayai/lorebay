@@ -14,6 +14,7 @@ import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { viewStateKey } from "../../shell/route-navigation";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
 import { readKnowledgeBatch } from "./knowledge-batch";
 import { words, type Search } from "./query-values";
@@ -150,7 +151,7 @@ async function readTaskPage(
   } as const;
 }
 
-export default function TaskPage({
+function TaskPage({
   params,
   searchParams,
 }: {
@@ -238,3 +239,17 @@ export async function TaskRoute({
     </>
   );
 }
+
+export default withAreas(
+  [
+    "agents",
+    "comments",
+    "files",
+    "goals",
+    "knowledge",
+    "requests",
+    "spaces",
+    "tasks",
+  ],
+  TaskPage,
+);

@@ -10,6 +10,7 @@ import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { viewStateKey } from "../../shell/route-navigation";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
 import { words, type Search } from "./query-values";
 import { guardedRead } from "./read-guard";
@@ -81,7 +82,7 @@ async function readTaskLivePage(
   } as const;
 }
 
-export default async function TaskLivePage({
+async function TaskLivePage({
   params,
   searchParams,
 }: {
@@ -145,3 +146,17 @@ export default async function TaskLivePage({
     </>
   );
 }
+
+export default withAreas(
+  [
+    "agents",
+    "catchUp",
+    "files",
+    "goals",
+    "outlines",
+    "requests",
+    "spaces",
+    "tasks",
+  ],
+  TaskLivePage,
+);

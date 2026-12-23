@@ -23,11 +23,12 @@ import {
   singleQuery,
   withAuthPageRetry,
 } from "../auth/auth-page";
+import { withAreas } from "../messages";
 import { SecondStepClient } from "./second-step-client";
 
 export { generateMetadata } from "../auth/auth-page";
 
-export default withAuthPageRetry(async function SecondStepPage() {
+const Page = withAuthPageRetry(async function SecondStepPage() {
   const access = await gate("second_step");
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   const { path, url } = await authRequest();
@@ -81,3 +82,5 @@ export default withAuthPageRetry(async function SecondStepPage() {
     />
   );
 });
+
+export default withAreas(["account"], Page);

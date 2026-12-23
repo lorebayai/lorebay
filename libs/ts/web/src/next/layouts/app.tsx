@@ -30,9 +30,10 @@ import { slotContext } from "../../slots";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { saveSingleKeyShortcutsAction, signOutAction } from "../actions/shell";
 import NotFoundPage from "../not-found";
+import { withAreas } from "../messages";
 import FrameRoute from "./frame-route";
 
-export default async function AppLayout({
+async function AppLayout({
   children,
   panel,
 }: {
@@ -149,3 +150,5 @@ async function readAppFrame(
   const [frame, namespace] = await Promise.all([readFrame(), pageNamespace()]);
   return { frame, namespace, reader: viewer.userId };
 }
+
+export default withAreas(["agents", "catchUp"], AppLayout);

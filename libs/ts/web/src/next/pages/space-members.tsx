@@ -13,6 +13,7 @@ import { endSessionOnRefusal } from "../../server/session";
 import { viewStateKey } from "../../shell/route-navigation";
 import { slotContext } from "../../slots";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
 import type { Search } from "./query-values";
 import { guardedRead } from "./read-guard";
@@ -102,7 +103,7 @@ async function readSpaceMembers(
   } as const;
 }
 
-export default async function SpaceMembersPage({
+async function SpaceMembersPage({
   params,
   searchParams,
 }: {
@@ -203,3 +204,5 @@ export default async function SpaceMembersPage({
     </>
   );
 }
+
+export default withAreas(["agents", "requests", "spaces"], SpaceMembersPage);

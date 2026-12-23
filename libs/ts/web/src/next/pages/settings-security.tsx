@@ -19,6 +19,7 @@ import type {
   SecurityMethod,
 } from "../../views/account/accounts/sign-in-and-security/security-model";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
 import { SettingsSecurityClient } from "./settings-security-client";
@@ -197,7 +198,7 @@ async function readTwoStep() {
   };
 }
 
-export default async function SettingsSecurityPage() {
+async function SettingsSecurityPage() {
   const address = await requestAddress();
   const result = await guardedRead(address, async () => {
     const access = await gate("settings_security");
@@ -273,3 +274,5 @@ export default async function SettingsSecurityPage() {
     </>
   );
 }
+
+export default withAreas(["account"], SettingsSecurityPage);

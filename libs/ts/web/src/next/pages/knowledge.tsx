@@ -19,6 +19,7 @@ import { viewStateKey } from "../../shell/route-navigation";
 import { noticeDate } from "../../tables/notice-change";
 import type { PersonalContextAccess } from "../../views/spaces/knowledge/personal-context/personal-context-model";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
 import { KnowledgeClient } from "./knowledge-client";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
@@ -152,7 +153,7 @@ async function readKnowledgePage(params: Params, search: Search) {
   } as const;
 }
 
-export default async function KnowledgePage({
+async function KnowledgePage({
   params,
   searchParams,
 }: {
@@ -259,3 +260,8 @@ export default async function KnowledgePage({
     </>
   );
 }
+
+export default withAreas(
+  ["agents", "comments", "knowledge", "requests", "spaces"],
+  KnowledgePage,
+);

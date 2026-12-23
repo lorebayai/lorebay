@@ -21,6 +21,7 @@ import { readNamespaceNavigation } from "../../server/namespace-navigation";
 import { viewStateKey } from "../../shell/route-navigation";
 import { slotContext } from "../../slots";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
 import { FocusedRequestClient } from "./focused-request-client";
 import LinkNoticePage from "./link-notice";
 import { NamespaceClient, NamespaceLoading } from "./namespace-client";
@@ -187,7 +188,7 @@ async function readNamespacePage(requestQuery: string | undefined) {
   } as const;
 }
 
-export default async function NamespacePage({
+async function NamespacePage({
   searchParams,
 }: {
   searchParams: Promise<Search>;
@@ -243,3 +244,8 @@ export default async function NamespacePage({
     </>
   );
 }
+
+export default withAreas(
+  ["agents", "files", "goals", "home", "requests", "spaces"],
+  NamespacePage,
+);
