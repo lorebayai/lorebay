@@ -90,7 +90,7 @@ export default async function AppLayout({
     );
 
   const { frame, namespace, reader } = result;
-  const { id, slug, permissions } = namespace;
+  const { id, slug, kind, permissions } = namespace;
   const fill = host.slots.pageBanner;
   const discovery = fill ? await readDiscovery() : undefined;
   const locale = await getLocale();
@@ -98,7 +98,7 @@ export default async function AppLayout({
     <FrameRoute
       frame={frame}
       reader={reader}
-      namespace={{ id, slug, permissions }}
+      namespace={{ id, slug, kind, permissions }}
       namespaceBanner={
         fill && discovery
           ? fill(slotContext(discovery, namespace, null, locale))

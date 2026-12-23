@@ -15,6 +15,7 @@ export * from "./outlines";
 export * from "./people";
 export * from "./personal-context";
 export * from "./requests";
+export * from "./search";
 export * from "./space-members";
 export * from "./space-settings";
 export * from "./spaces";

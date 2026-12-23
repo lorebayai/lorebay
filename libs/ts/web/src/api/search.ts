@@ -19,7 +19,7 @@ const searchHit = z.object({
   key: z.string().nullable(),
   path: z.string().nullable(),
   name: z.string(),
-  space: z.object({ slug: z.string(), name: z.string() }),
+  space: z.object({ id: z.string(), slug: z.string(), name: z.string() }),
   space_archived: z.boolean(),
 });
 

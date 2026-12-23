@@ -172,6 +172,8 @@ export interface AppFrameProps {
   pageRoutes?: PageRoutes;
   spacePageHrefs?: Readonly<Record<string, string | undefined>>;
   filteredPageSearch?: boolean;
+  /** Changes with the page shown; an open search closes then. */
+  pageKey?: string;
   /** The end of the namespace menu, where a host puts its switcher. */
   namespaceMenuEnd?: ReactNode;
   rail?: readonly Area[];
@@ -424,6 +426,7 @@ export function AppFrame({
   onInboxKey,
   initialPanel,
   initialSearch,
+  pageKey,
   singleKeyShortcuts,
   singleKeyShortcutsRefused,
   onSingleKeyShortcutsChange,
@@ -483,6 +486,11 @@ export function AppFrame({
     ) : undefined);
   const [searchOpen, setSearchOpen] = useState(initialPanel === "search");
   const [helpOpen, setHelpOpen] = useState(initialPanel === "shortcuts");
+  const [searchedPage, setSearchedPage] = useState(pageKey);
+  if (searchedPage !== pageKey) {
+    setSearchedPage(pageKey);
+    setSearchOpen(false);
+  }
   const [meOpen, setMeOpen] = useState(false);
   const meOrigin = useRef<HTMLElement | null>(null);
   const skipMeFocus = useRef(false);

@@ -9,8 +9,6 @@ import {
   ListChecks,
   Target,
 } from "lucide-react";
-import { useEffect } from "react";
-
 import {
   useAsyncOptions,
   type CommandPaletteGroup,
@@ -22,6 +20,7 @@ import {
   type SearchKind,
   type SearchResults,
 } from "../../api/search";
+import type { RouteId } from "../../routes";
 import { basedRouteHref } from "../../shell/route-navigation";
 
 const words = {
@@ -43,7 +42,23 @@ const icons = {
   request: Inbox,
 };
 
-type Answer = SearchResults & { q: string; space?: string };
+const moreRoutes = {
+  space: "namespace",
+  goal: "goals",
+  task: "tasks",
+  knowledge: "knowledge",
+  file: "files",
+  request: "space",
+} as const;
+
+type Named = { readonly id: string; readonly slug: string };
+type Scope = { readonly namespace: Named; readonly space?: Named };
+type Answer = SearchResults & {
+  namespaceId: string;
+  spaceId?: string;
+  q: string;
+  failed: boolean;
+};
 
 function hitHref(base: string, namespace: string, hit: SearchHit) {
   const scope = { namespace, space: hit.space.slug };
@@ -66,35 +81,32 @@ function hitHref(base: string, namespace: string, hit: SearchHit) {
 
 function moreHref(
   base: string,
-  namespace: string,
   kind: SearchKind,
-  { q, space }: Answer,
+  { namespace, space }: Scope,
+  q: string,
 ) {
-  if (kind === "space") return basedRouteHref(base, "namespace", { namespace });
+  const route = moreRoutes[kind];
+  if (route === "namespace")
+    return basedRouteHref(base, route, { namespace: namespace.slug });
   if (!space) return;
-  const scope = { namespace, space };
-  switch (kind) {
-    case "goal":
-      return basedRouteHref(base, "goals", scope);
-    case "task": {
-      const href = basedRouteHref(base, "tasks", scope);
-      return href && `${href}?${new URLSearchParams({ q }).toString()}`;
-    }
-    case "knowledge":
-      return basedRouteHref(base, "knowledge", scope);
-    case "file":
-      return basedRouteHref(base, "files", scope);
-    case "request":
-      return basedRouteHref(base, "space", scope);
-  }
+  const href = basedRouteHref(base, route, {
+    namespace: namespace.slug,
+    space: space.slug,
+  });
+  return route === "tasks" && href
+    ? `${href}?${new URLSearchParams({ q }).toString()}`
+    : href;
 }
 
 /** Finds the namespace's records for what is typed, the current space's first. */
 export function useRecordSearch(
   base: string,
-  namespace: string,
-  space: string | undefined,
+  { namespace, space }: Scope,
+  reaches: (route: RouteId) => boolean,
+  onRefused: (signal: AbortSignal) => void,
 ) {
+  const namespaceId = namespace.id;
+  const spaceId = space?.id;
   const { items, status, setQuery, reload } = useAsyncOptions<Answer>(
     async (typed, { signal }) => {
       // The server takes 200 characters; a cut never leaves half a surrogate pair.
@@ -102,59 +114,75 @@ export function useRecordSearch(
         .trim()
         .slice(0, 200)
         .replace(/[\uD800-\uDBFF]$/u, "");
+      if (!q) return [];
+      const asked = { namespaceId, spaceId, q };
+      // A failure is an answer, so an older one never comes back while it is retried.
+      const failure = [{ ...asked, failed: true, groups: [] }];
       const url = new URL(base + "/web/search");
-      url.searchParams.set("namespace", namespace);
-      if (space) url.searchParams.set("space", space);
+      url.searchParams.set("namespace", namespace.slug);
+      url.searchParams.set("namespace_id", namespaceId);
+      if (spaceId) url.searchParams.set("space", spaceId);
       url.searchParams.set("q", q);
-      const response = await fetch(url, { signal });
-      if (!response.ok)
-        throw new Error(`Search answered ${String(response.status)}.`);
-      const answer = searchResults.parse(await response.json());
-      return [{ ...answer, q, space }];
+      try {
+        const response = await fetch(url, { signal });
+        // A renamed or lost namespace or space, or an ended session.
+        if ([204, 401, 404].includes(response.status)) onRefused(signal);
+        if (response.status !== 200) return failure;
+        const { groups } = searchResults.parse(await response.json());
+        return [{ ...asked, failed: false, groups }];
+      } catch {
+        signal.throwIfAborted();
+        return failure;
+      }
     },
     { minLength: 1 },
   );
-  useEffect(() => {
-    setQuery("");
-  }, [namespace, setQuery]);
-
-  const failed = status === "error";
-  // The hook keeps the last answer, which belongs to other words once a search fails.
-  const answer = failed ? undefined : items[0];
+  const [latest] = items;
+  const answer =
+    latest?.namespaceId === namespaceId && latest.spaceId === spaceId
+      ? latest
+      : undefined;
+  const loading = status === "loading";
   const hrefs = new Map<string, string>();
-  const found: CommandPaletteGroup[] = (answer?.groups ?? []).map((group) => {
+  const found: CommandPaletteGroup[] = [];
+  for (const group of answer?.groups ?? []) {
     const label = words[group.kind];
-    const rows: CommandPaletteGroup["items"][number][] = group.items.map(
-      (hit) => {
-        const id = `record:${hit.kind}:${hit.id}`;
-        const href = hitHref(base, namespace, hit);
-        if (href) hrefs.set(id, href);
-        return {
-          id,
-          title: hit.name,
-          key: hit.key ?? undefined,
-          description: hit.kind === "space" ? undefined : hit.space.name,
-          current: hit.space.slug === answer?.space,
-          archived: hit.space_archived,
-          icon: icons[hit.kind],
-        };
-      },
-    );
+    const rows: CommandPaletteGroup["items"][number][] = [];
+    for (const hit of group.items) {
+      const id = `record:${hit.kind}:${hit.id}`;
+      const href = reaches(hit.kind)
+        ? hitHref(base, namespace.slug, hit)
+        : undefined;
+      if (!href) continue;
+      hrefs.set(id, href);
+      rows.push({
+        id,
+        title: hit.name,
+        key: hit.key ?? undefined,
+        description: hit.kind === "space" ? undefined : hit.space.name,
+        current: hit.space.id === spaceId,
+        archived: hit.space_archived,
+        icon: icons[hit.kind],
+      });
+    }
     const rest =
-      group.more && answer && moreHref(base, namespace, group.kind, answer);
+      group.more && answer && reaches(moreRoutes[group.kind])
+        ? moreHref(base, group.kind, { namespace, space }, answer.q)
+        : undefined;
     if (rest) {
       const id = `more:${group.kind}`;
       hrefs.set(id, rest);
       rows.push({ id, title: words.more(label), icon: ArrowRight, more: true });
     }
-    return { id: `record:${group.kind}`, label, items: rows };
-  });
+    if (rows.length)
+      found.push({ id: `record:${group.kind}`, label, items: rows });
+  }
 
   return {
     found,
     hrefs,
-    pending: status === "loading" && !answer,
-    failed,
+    pending: loading && !found.length,
+    failed: !loading && !!answer?.failed,
     onQueryChange: setQuery,
     retry: reload,
   };

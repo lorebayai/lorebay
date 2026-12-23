@@ -30,9 +30,10 @@ export async function browserRead<Schema extends z.ZodObject>(
         ? isReleased(surface, released)
         : surface.some((entry) => isReleased(entry, released));
     if (!available) return emptyResponse(404);
-    return Response.json(await read(query.data, viewer.userId), {
-      headers: privateHeaders,
-    });
+    const answer = await read(query.data, viewer.userId);
+    return answer instanceof Response
+      ? answer
+      : Response.json(answer, { headers: privateHeaders });
   } catch (error) {
     return readFailure(error, validationFields);
   }
