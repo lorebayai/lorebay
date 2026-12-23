@@ -1145,6 +1145,7 @@ export function PeopleAgentsStory({
               },
               onViewChange: setJoinView,
               server,
+              ownServer: [agentServer, ""].includes(server.trim()),
               onServerChange: setServer,
             }
           : undefined

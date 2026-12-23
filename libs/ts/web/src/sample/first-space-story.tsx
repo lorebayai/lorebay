@@ -65,6 +65,7 @@ function FirstSpaceContent({
           tool={tool}
           connection={connection}
           server={server}
+          ownServer={[agentServer, ""].includes(server.trim())}
           onServerChange={setServer}
           onTargetChange={() => undefined}
           onConnect={() => {

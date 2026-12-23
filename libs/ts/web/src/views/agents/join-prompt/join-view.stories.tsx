@@ -14,7 +14,7 @@ import {
 import { everySurface } from "../../../sample/frame";
 import { JoinFlow, type ToolConnection } from "./join-view";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, within } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import { PeopleAgentsStory } from "../../../sample/people-agents-story";
 import { personalSpaceNamespace } from "../../../sample/personal-space";
 import { sampleBases } from "../../../sample/ways-in";
@@ -108,11 +108,7 @@ export const DoItByHand: Story = {
     await userEvent.click(
       await page.findByRole("button", { name: "Do it by hand" }),
     );
-    await expect(
-      await page.findByText(/codex plugin marketplace add/u, {
-        selector: "span",
-      }),
-    ).toBeVisible();
+    await expect(await page.findByText(/Run it in a terminal/u)).toBeVisible();
   },
 };
 
@@ -169,7 +165,9 @@ export const WaitingForCodex: Story = {
   name: "Waiting for Codex",
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await expect(await page.findByText(/Waiting for Codex…/u)).toBeVisible();
+    const waiting = await page.findByText(/Waiting for Codex…/u);
+    // A phone's sheet fades in.
+    await waitFor(() => expect(waiting).toBeVisible());
   },
 };
 
@@ -333,6 +331,7 @@ function ThreeTools({
       offline={offline}
       connection={connection}
       server={server}
+      ownServer={[agentServer, ""].includes(server.trim())}
       onServerChange={setServer}
       onCheck={() => {
         setConnection("connected");
@@ -398,6 +397,7 @@ function CustomServerJoin() {
         offline={false}
         connection="ready"
         server={server}
+        ownServer={[agentServer, ""].includes(server.trim())}
         onServerChange={setServer}
         onCheck={action("Check connection")}
         onConnectStart={action("Start connection")}
