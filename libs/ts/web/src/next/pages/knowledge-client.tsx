@@ -140,6 +140,8 @@ type BannerReceipt = {
   backLabel?: string;
   /** Holds the page while its address is empty. */
   keeps?: boolean;
+  /** Goes when the editor closes or the next publish is answered. */
+  refusal?: boolean;
 };
 
 let receiptSeq = 0;
@@ -960,6 +962,8 @@ function KnowledgeWorkspace({
                   idempotencyKey,
                 });
 
+          setReceipt((shown) => (shown?.refusal ? undefined : shown));
+
           if (!result.ok) {
             if (!isSameSession(latestEditorRef.current, submitted)) {
               return undefined;
@@ -998,6 +1002,7 @@ function KnowledgeWorkspace({
                     targetPath: receiptPathKey(currentUrlPath),
                     tone: "warning",
                     title: error,
+                    refusal: true,
                   }
                 : undefined,
             );
@@ -1166,6 +1171,7 @@ function KnowledgeWorkspace({
   // Sticky: typing the text back must not drop the page.
   if (gone && unsaved && !kept) setKept(true);
   if (kept && !editor) setKept(false);
+  if (receipt?.refusal && !editor) setReceipt(undefined);
   if (leaving === "back" && !gone) setLeaving(undefined);
   const keep =
     leaving !== undefined ||
