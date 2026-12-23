@@ -149,8 +149,8 @@
 
 .dot {
   position: absolute;
-  top: 3px;
-  right: 7px;
+  inset-block-start: 3px;
+  inset-inline-end: 7px;
   width: var(--space-xs);
   height: var(--space-xs);
   border-radius: var(--radius-full);
@@ -158,9 +158,18 @@
   box-shadow: 0 0 0 2px var(--color-surface-sunken);
 }
 
-/* The rail's count badge sits on the dot's corner. */
+/* A count badge takes the icon's end side, where it would cover the dot. */
 .dot:has(~ [data-placement="rail"]) {
-  inset-inline: 7px auto;
+  inset-inline: var(--space-2xs) auto;
+}
+
+/* A tab's dot is placed from its middle, where the icon is at every tab width. */
+.tab .dot {
+  inset-inline: calc(50% + var(--space-2xs)) auto;
+}
+
+.tab .dot:has(~ * [data-placement="phone"]) {
+  inset-inline: auto calc(50% + var(--space-2xs));
 }
 
 .sidebar {
