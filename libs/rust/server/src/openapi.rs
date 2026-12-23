@@ -359,10 +359,8 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         "/v1/me/account" => &["sign_in", "sign_up"],
         "/v1/me/bot-checks" => &["sign_in", "sign_up", "recovery"],
         "/v1/me/identities" | "/v1/me/identities/{identity}" => identity_surfaces(path, method),
-        "/v1/me/sessions" if method == "get" => &["web_api", "sign_in_security"],
-        "/v1/me/sessions/{session}" => &["web_api", "sign_in", "sign_in_security"],
-        "/v1/me/sessions"
-        | "/v1/me/sessions/refresh"
+        "/v1/me/sessions" | "/v1/me/sessions/{session}" => session_surfaces(path, method),
+        "/v1/me/sessions/refresh"
         | "/v1/me/setup-links/by-code"
         | "/v1/me/setup-links/{link}/confirm-links"
         | "/v1/me/sign-in-attempts"
@@ -390,6 +388,16 @@ fn identity_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         &["web_api", "sign_in_security", "social_sign_in"]
     } else {
         &["web_api", "sign_in_security"]
+    }
+}
+
+fn session_surfaces(path: &str, method: &str) -> &'static [&'static str] {
+    if path == "/v1/me/sessions/{session}" {
+        &["web_api", "sign_in", "sign_in_security"]
+    } else if method == "get" {
+        &["web_api", "sign_in_security"]
+    } else {
+        &["sign_in"]
     }
 }
 
