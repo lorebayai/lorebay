@@ -84,7 +84,7 @@ pub(crate) async fn run(
         Command::Person { command } => users::run(command, &store).await,
         Command::Logout => {
             if let Some(agent) = &store.agent {
-                return agent_shell::refuse_person_only(&store, agent, "logout").await;
+                return agent_shell::refuse_person_only(&store, agent, "logout", None).await;
             }
             http::logout(&store).await?;
             Ok(Outcome::completion("Signed out."))

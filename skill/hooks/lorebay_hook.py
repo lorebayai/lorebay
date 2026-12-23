@@ -1193,7 +1193,7 @@ def _more_waiting(count: int, where: str = "") -> str:
     return f"{count} more request{' waits' if count == 1 else 's wait'} on you{where}."
 
 
-def _render_part4_requests(data: dict[str, Any], namespace: str, harness: str) -> str:
+def _render_part4_requests(data: dict[str, Any], harness: str) -> str:
     waiting = data.get("waiting") or {}
     lines = [_request_line(item) for item in waiting.get("items") or []]
     server_more = waiting.get("more") or 0
@@ -1209,8 +1209,7 @@ def _render_part4_requests(data: dict[str, Any], namespace: str, harness: str) -
         part = [heading, *kept] if kept else []
         part += [_more_waiting(count, where) for count, where in ((more, ""), (elsewhere, outside)) if count]
         if more or elsewhere:
-            command = f"lorebay request list --space {namespace}/<space>"
-            part.append(f"Your person can read them with the Lorebay CLI: {command}")
+            part.append("Your person can read them in their Lorebay Inbox.")
         return "\n".join(part)
 
     return _shorten_list(lines, SESSION_START_LIST_PART_LIMIT, harness, render)
@@ -1242,7 +1241,7 @@ def _render_session_start_output(session_id: str, data: dict[str, Any], namespac
         _safe_text(_render_part1_agent, data, namespace, harness),
         "" if named else "Your spaces couldn't be read here · call list_spaces",
         _safe_text(_render_part2_tasks, data, harness, unread="Your tasks couldn't be read here · ask for your tasks"),
-        _safe_text(_render_part4_requests, data, namespace, harness, unread="The requests waiting on you couldn't be read here · ask for your requests"),
+        _safe_text(_render_part4_requests, data, harness, unread="The requests waiting on you couldn't be read here · ask for your requests"),
         _render_part5({"space_instruction": _nonempty_str(data.get("space_instruction")), "rules": readable}),
         "" if readable == rules else "Some Rules couldn't be read here · call get_session_start",
         *(_safe_text(_render_part5, {key: data.get(key)}) for key in ("personal_context", "map")),

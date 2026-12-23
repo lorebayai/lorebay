@@ -29,13 +29,15 @@ pub(super) async fn run(command: ProfileCommand, store: &Store) -> Result<Outcom
 }
 
 const PROFILE_PATH: &str = "/v1/me/profile";
+const PROFILE_WEB_PAGE: &str = "/settings/profile";
 const RENAME_UNCERTAIN: &str = "Your username may have changed. Run the same command again.";
 const EMAIL_INPUT: &str = "email";
 
 async fn show(store: &Store) -> Result<Outcome> {
     let session = addressing::resolve_sign_in_for_surface(store, PROFILE_GROUP, PROFILE_SURFACE)?;
     if let Some(agent) = &store.agent {
-        return agent_shell::refuse_person_only(store, agent, PROFILE_GROUP).await;
+        let page = Some(PROFILE_WEB_PAGE);
+        return agent_shell::refuse_person_only(store, agent, PROFILE_GROUP, page).await;
     }
     let profile = Http::new()?
         .authorized(&session, Method::GET, PROFILE_PATH, None)
@@ -53,7 +55,8 @@ async fn change(
     let mut session =
         addressing::resolve_sign_in_for_surface(store, PROFILE_GROUP, PROFILE_SURFACE)?;
     if let Some(agent) = &store.agent {
-        return agent_shell::refuse_person_only(store, agent, PROFILE_GROUP).await;
+        let page = Some(PROFILE_WEB_PAGE);
+        return agent_shell::refuse_person_only(store, agent, PROFILE_GROUP, page).await;
     }
     let http = Http::new()?;
     let others = name.is_some() || username.is_some() || time_zone.is_some();
@@ -80,7 +83,7 @@ async fn change(
         }
         if error.body()[CODE] == CALLER_BROWSER_ONLY {
             let web = session.sign_in.bases.web.trim_end_matches('/');
-            error = error.context(&format!("Open: {web}/settings/profile"));
+            error = error.context(&format!("Open: {web}{PROFILE_WEB_PAGE}"));
         }
         error
     })

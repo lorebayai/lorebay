@@ -1335,7 +1335,7 @@ async fn validate_decider(
             )));
         }
         return Err(PersonRequestError::NotDecider(format!(
-            "This request waits on {name}; {name} decides it from the request in Lorebay or the Lorebay CLI: lorebay request list."
+            "This request waits on {name}; {name} decides it from the request in Lorebay."
         )));
     }
     Ok(())
