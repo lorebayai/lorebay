@@ -76,6 +76,8 @@ export {
   type ConfirmEmailLinkViewProps,
   type EmailChangeConfirmedViewProps,
   type ExpiredEmailLinkViewProps,
+  SignUpUnfinishedView,
+  type SignUpUnfinishedViewProps,
   type ResendEmail,
 } from "./account/accounts/sign-up/email-link-view";
 export {
