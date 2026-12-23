@@ -12,6 +12,7 @@ import { fileDownload } from "../../tasks/task-page/file-download";
 import { FileWarning } from "../../tasks/task-page/files-tab";
 import { fileKindName, versionText } from "../../tasks/task-page/files-model";
 import type { TaskLiveFile } from "./model";
+import { isStopped } from "./model";
 import type { TaskPanelContext } from "./panel-context";
 import { PageLink, PanelFrame } from "./panel-frame";
 import { TaskFileCover } from "./task-now";
@@ -79,7 +80,11 @@ export function FilesPanel({ view }: { view: TaskPanelContext }) {
   return (
     <PanelFrame view={view} title="Latest files" context={scene.title}>
       {!scene.files.length && (
-        <p>Files will appear here as {scene.agent} makes them.</p>
+        <p>
+          {isStopped(scene)
+            ? "No files were added."
+            : `Files will appear here as ${scene.agent} makes them.`}
+        </p>
       )}
       {requested.length > 0 && <FileRows files={requested} view={view} />}
       {supporting.length > 0 && (

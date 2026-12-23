@@ -15,11 +15,12 @@ import {
 } from "@lorebay/ui/goal-live-road";
 import { ChevronRight } from "lucide-react";
 import { recordSelection } from "./chapter-body";
-import type {
-  TaskLiveChapter,
-  TaskLiveFile,
-  TaskLiveScene,
-  TaskLiveSelection,
+import {
+  isStopped,
+  type TaskLiveChapter,
+  type TaskLiveFile,
+  type TaskLiveScene,
+  type TaskLiveSelection,
 } from "./model";
 import css from "./task-live-view.module.css";
 
@@ -57,12 +58,16 @@ export function TaskShelf({
       files={files.map((file) => ({ ...file, preview: previewOf(file) }))}
       supporting={scene.files.length - files.length}
       empty={
-        <>
-          {actor.name}
-          {actor.harness && " "}
-          <RecordHarness actor={actor} />
-          ’s files will appear here.
-        </>
+        isStopped(scene) ? (
+          "No files were added."
+        ) : (
+          <>
+            {actor.name}
+            {actor.harness && " "}
+            <RecordHarness actor={actor} />
+            ’s files will appear here.
+          </>
+        )
       }
       proposal={scene.proposal}
       outline={outline}
@@ -109,7 +114,7 @@ export function TaskNow({
     <NowChapterCard
       title={chapter.title}
       label={
-        scene.terminal
+        isStopped(scene)
           ? "Last checkpoint"
           : scene.status === "To review"
             ? "Latest checkpoint"
@@ -120,7 +125,7 @@ export function TaskNow({
       taskCheckpoint={{ incoming }}
     >
       <p className={css.nowMeta}>
-        {scene.terminal ? (
+        {isStopped(scene) ? (
           chapter.time
         ) : (
           <>
@@ -129,7 +134,7 @@ export function TaskNow({
           </>
         )}
       </p>
-      {scene.steps && !scene.terminal && (
+      {scene.steps && !isStopped(scene) && (
         <div className={css.nowRow}>
           <span>
             {scene.agent} <RecordHarness actor={actor(scene.agent)} />
@@ -192,7 +197,7 @@ export function TaskNow({
           Suggest…
         </Button>
       )}
-      {scene.terminal && scene.reason && (
+      {isStopped(scene) && scene.reason && (
         <p className={css.muted}>{scene.reason}</p>
       )}
       {visibleRecords.map((record) => (

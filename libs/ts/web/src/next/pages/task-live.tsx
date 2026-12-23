@@ -20,8 +20,7 @@ import {
 } from "./space-page";
 import type { TaskParams } from "./task";
 import { TaskLiveClient } from "./task-live-client";
-
-const CHAPTER = /^[1-9]\\d{0,8}$/u;
+import { CHAPTER } from "./task-live-projection";
 
 /** A whole chapter, or null when the task has none by that number. */
 async function readChapter(

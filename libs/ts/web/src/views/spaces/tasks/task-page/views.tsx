@@ -549,8 +549,12 @@ function Drafts({
 
 export function outlineChapter(view: TaskView) {
   const chapters = view.content.history;
-  if (!chapters?.length || isReleased("live_view", view.navigation.released))
-    return undefined;
+  // Panels keep their outline button: only the full page links to the live view.
+  const linked =
+    view.layout === "page" &&
+    !view.embedded &&
+    isReleased("live_view", view.navigation.released);
+  if (!chapters?.length || linked) return undefined;
   return Math.max(...chapters.map(({ number }) => number));
 }
 

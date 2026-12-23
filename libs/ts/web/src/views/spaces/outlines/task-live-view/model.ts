@@ -88,6 +88,8 @@ export interface TaskLiveQuestion {
   chatHint?: string;
   options: readonly { id: string; label: string; recommended?: boolean }[];
   amount?: string;
+  /** Set for a request this view can't decide: where to decide it. */
+  reviewHref?: string;
 }
 
 interface TaskLiveProposal {
@@ -110,7 +112,7 @@ export interface TaskLiveChild {
   spaceId: string;
   title: string;
   headline: string;
-  status: "Done" | "Waiting" | "Failed" | "Working";
+  status: "Done" | "Waiting" | "Failed" | "Canceled" | "Planned" | "Working";
   chapter: string;
   actor: string;
   waitingOn?: string;
@@ -189,6 +191,7 @@ export interface TaskLiveScene {
   href: string;
   liveHref: string;
   status:
+    | "Planned"
     | "Working"
     | "Waiting on a person"
     | "To review"
@@ -312,6 +315,11 @@ export interface TaskLiveViewProps extends SceneNavigation {
   onSuggest: (id: string, revision: number, text: string) => void;
   onWithdraw: (suggestion: SuggestionWithdrawal) => void;
   onMarkSeen?: (throughChapterId?: string) => void;
+}
+
+/** Nothing is running: the run ended, or no one holds the task. */
+export function isStopped({ terminal, status }: TaskLiveScene) {
+  return Boolean(terminal) || status === "Planned";
 }
 
 export const lanes = [

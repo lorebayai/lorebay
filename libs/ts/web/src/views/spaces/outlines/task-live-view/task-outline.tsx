@@ -12,6 +12,7 @@ import { useState } from "react";
 import { ChapterBody } from "./chapter-body";
 import {
   checkpointTally,
+  isStopped,
   type TaskLiveChapter,
   type TaskLiveScene,
 } from "./model";
@@ -80,14 +81,16 @@ export function TaskOutline({
               actor={actor}
               open={open}
               onDetail={() => {
-                if (active === latest.id) onChapter(undefined);
+                // On a phone, opening the latest closes the earlier one.
+                if (active === latest.id || (phone && !latestOpen))
+                  onChapter(undefined);
                 setExpanded(!latestOpen);
               }}
               incoming={false}
               outline
             />
             {latestOpen && chapterBody(latest)}
-            {scene.canSuggest && !scene.terminal && anchor && (
+            {scene.canSuggest && !isStopped(scene) && anchor && (
               <Button
                 className={css.outlineSuggest}
                 size="page-action"

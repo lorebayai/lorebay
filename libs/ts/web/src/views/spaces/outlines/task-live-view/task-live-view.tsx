@@ -56,6 +56,7 @@ import { Pips } from "../../tasks/task-page/frame";
 import { ChapterBody } from "./chapter-body";
 import {
   checkpointTally,
+  isStopped,
   type TaskLiveScene,
   type TaskLiveSelection,
   type TaskLiveViewProps,
@@ -95,19 +96,30 @@ function heldPresentation({ scene }: HeldPresentation) {
   return { scene };
 }
 
-function arrivalItems(
-  scene: TaskLiveScene,
-): { key: string; text: string; chapter?: string }[] {
+type Arrival = {
+  key: string;
+  text: string;
+  /** The chapter a heading or record belongs to. */
+  in?: { chapter: string; heading?: boolean };
+  notes?: boolean;
+};
+
+function arrivalItems(scene: TaskLiveScene): Arrival[] {
   const linkedFiles = new Set<string>();
   const chapters = scene.chapters.flatMap((chapter) => {
     const notes = new Map<string, number>();
     return [
-      { key: `chapter:${chapter.id}`, text: chapter.title },
+      {
+        key: `chapter:${chapter.id}`,
+        text: chapter.title,
+        in: { chapter: chapter.id, heading: true },
+      },
       ...chapter.records.map(({ id, revision, title, kind, actor, fileId }) => {
         if (fileId) linkedFiles.add(fileId);
         return {
           key: `record:${id}:${String(revision)}:${kind}`,
           text: kind === "answer" ? `${actor} answered · ${title}` : title,
+          in: { chapter: chapter.id },
         };
       }),
       ...chapter.notes.map((note) => {
@@ -116,7 +128,8 @@ function arrivalItems(
         return {
           key: `note:${chapter.id}:${note}:${String(occurrence)}`,
           text: chapter.title,
-          chapter: chapter.id,
+          in: { chapter: chapter.id },
+          notes: true,
         };
       }),
     ];
@@ -154,6 +167,7 @@ function ArrivalLog({
 }) {
   const [log, setLog] = useState(() => ({
     scene,
+    latest: Number(scene.chapters.at(-1)?.id ?? 0),
     seen: new Set(arrivalItems(scene).map(({ key }) => key)),
     items: [] as Announcement[],
     alert: "",
@@ -168,10 +182,14 @@ function ArrivalLog({
     for (const item of arrivalItems(scene)) {
       if (seen.has(item.key)) continue;
       seen.add(item.key);
-      if (item.chapter) {
-        const group = notes.get(item.chapter);
+      // Older chapters read late are history, not news.
+      const chapter = Number(item.in?.chapter);
+      if (item.in?.heading ? chapter <= log.latest : chapter < log.latest)
+        continue;
+      if (item.notes && item.in) {
+        const group = notes.get(item.in.chapter);
         if (group) group.count += 1;
-        else notes.set(item.chapter, { ...item, count: 1 });
+        else notes.set(item.in.chapter, { ...item, count: 1 });
       } else next.push(item);
     }
     for (const { key, text, count } of notes.values()) {
@@ -187,8 +205,9 @@ function ArrivalLog({
     );
     setLog({
       scene,
+      latest: Math.max(log.latest, Number(scene.chapters.at(-1)?.id ?? 0)),
       seen,
-      items: [...log.items, ...next],
+      items: [...log.items, ...next].slice(-8),
       alert: asked && readerId ? `Waiting on you: ${asked.title}` : log.alert,
     });
   }
@@ -245,9 +264,14 @@ function SoFar({
   questions: number;
   open: (target: TaskLiveSelection) => void;
 }) {
+  const ran = isStopped(scene);
+  if (ran && !scene.tested.length && !questions && !scene.proposal) return null;
   return (
-    <div className={css.soFar} aria-label="So far">
-      <strong>So far</strong>
+    <div
+      className={css.soFar}
+      aria-label={ran ? "What this run checked" : "So far"}
+    >
+      {!ran && <strong>So far</strong>}
       {scene.tested.length > 0 ? (
         <SummaryAction
           onClick={() => {
@@ -264,7 +288,7 @@ function SoFar({
           </span>
         </SummaryAction>
       ) : (
-        <span>No items checked yet</span>
+        !ran && <span>No items checked yet</span>
       )}
       {questions > 0 && (
         <SummaryAction
@@ -877,9 +901,9 @@ function ScopedTaskLive(
         things: [],
         notes: chapter.notes.length,
         tasksDone: 0,
-        live: !displayed.terminal && index === displayed.chapters.length - 1,
+        live: !isStopped(displayed) && index === displayed.chapters.length - 1,
       })),
-    [displayed.chapters, displayed.terminal],
+    [displayed],
   );
   const byId = useMemo(
     () => new Map(displayed.chapters.map((chapter) => [chapter.id, chapter])),
@@ -923,7 +947,7 @@ function ScopedTaskLive(
   }
   const content = {
     ...displayed,
-    canSuggest: scene.canSuggest && !scene.terminal,
+    canSuggest: scene.canSuggest && !isStopped(scene),
     proposal: props.proposalOutcome ? undefined : displayed.proposal,
   };
   const heldRequests =
@@ -970,7 +994,11 @@ function ScopedTaskLive(
             ),
         );
       case "request":
-        return scene.requests.some(({ id }) => id === selection.id);
+        // The caller's card stays open to say when its request closes.
+        return (
+          !!props.requestCard ||
+          scene.requests.some(({ id }) => id === selection.id)
+        );
       case "proposal":
         return !!scene.proposal;
       default:
@@ -980,6 +1008,13 @@ function ScopedTaskLive(
 
   function open(selection: TaskLiveSelection, fromLiveTour = false) {
     if (!canOpen(selection, fromLiveTour)) return;
+    const review =
+      selection.kind === "request" &&
+      scene.requests.find(({ id }) => id === selection.id)?.reviewHref;
+    if (review) {
+      props.onNavigate(review);
+      return;
+    }
     if (selection.kind === "request" && props.requestCard) {
       props.requestCard.select(selection.id);
       // The phone's dock is already on screen with the selected request.
