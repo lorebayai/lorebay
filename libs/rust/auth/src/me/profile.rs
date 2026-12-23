@@ -1,31 +1,49 @@
 use axum::Json;
 use axum::extract::{Request, State};
+use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     AccountCall, ActorChannel, CallerError, PersonError, TenantError, TenantInputError, TenantSlug,
     WriteOperation,
 };
-use lorebay_http::{ApiTime, IdempotencyCaller, IdempotencyKey, RouteCall, WriteResult};
+use lorebay_http::{
+    ApiTime, IdempotencyCaller, IdempotencyKey, RouteCall, WriteResult, feature_unsupported,
+};
 use lorebay_problem::{Problem, ProblemDocument};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use typed_builder::TypedBuilder;
 use url::Position;
 use utoipa::ToSchema;
+use uuid::Uuid;
 
 use crate::AuthState;
-use crate::caller::PersonAccount;
+use crate::account_store::{AccountFeature, AccountFlow, FlowMode};
+use crate::caller::{PersonAccount, bearer};
+use crate::domain::email_change::{EmailChangeInput, request_email_change};
 use crate::domain::named_agents::build_keyed_write;
 use crate::domain::profile::{
-    ProfileChange, ProfileError, change_profile_keyed, read_profile, validate_name,
-    validate_time_zone,
+    ProfileChange, ProfileError, ProfileSnapshot, change_profile_keyed, read_profile,
+    validate_name, validate_time_zone,
 };
-use crate::entity::account;
 use crate::oauth::no_store_headers;
 use crate::problem::{
     AuthProblem, PROFILE_USERNAME_FIXED, field_problem, idempotency_problem, internal_problem,
     not_found_problem, read_json,
 };
+use crate::sign_up_policy::address::normalized_address;
+
+/// A pending email change on an account's profile.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct EmailChangeRecord {
+    new_address: String,
+    confirmed: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    #[builder(default = None)]
+    links_sent: Option<Vec<String>>,
+}
 
 /// An account's profile, with its Personal namespace slug as the username.
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -37,9 +55,8 @@ pub(crate) struct AccountRecord {
     username_confirmed: bool,
     #[schema(required = true)]
     email: Option<String>,
-    /// Always null.
     #[schema(required = true)]
-    email_change: Option<Value>,
+    email_change: Option<EmailChangeRecord>,
     time_zone: String,
     #[schema(required = true)]
     photo: Option<String>,
@@ -64,24 +81,30 @@ pub(crate) async fn read(
     State(state): State<AuthState>,
     caller: PersonAccount,
 ) -> Result<Json<AccountRecord>, AuthProblem> {
-    let (account, username) = read_profile(&state, caller.account_id)
+    let profile = read_profile(&state, caller.account_id)
         .await
         .map_err(|error| profile_problem(error, &state, ""))?;
-    Ok(Json(AccountRecord::from_parts(account, username)))
+    Ok(Json(AccountRecord::from_parts(profile)))
 }
 
 impl AccountRecord {
-    pub(crate) fn from_parts(account: account::Model, username: String) -> Self {
+    pub(crate) fn from_parts(profile: ProfileSnapshot) -> Self {
+        let email_change = profile.email_change.map(|row| {
+            EmailChangeRecord::builder()
+                .new_address(row.new_address)
+                .confirmed(Vec::new())
+                .build()
+        });
         Self::builder()
-            .id(account.id.to_string())
-            .name(account.name)
-            .username(username)
-            .username_confirmed(account.username_confirmed_at.is_some())
-            .email(account.email)
-            .email_change(None)
-            .time_zone(account.time_zone)
+            .id(profile.account.id.to_string())
+            .name(profile.account.name)
+            .username(profile.username)
+            .username_confirmed(profile.account.username_confirmed_at.is_some())
+            .email(profile.account.email)
+            .email_change(email_change)
+            .time_zone(profile.account.time_zone)
             .photo(None)
-            .updated_at(ApiTime(account.updated_at.to_utc()))
+            .updated_at(ApiTime(profile.account.updated_at.to_utc()))
             .build()
     }
 }
@@ -96,6 +119,9 @@ pub(crate) struct ChangeProfileRequest {
     username: Option<String>,
     #[schema(nullable = false)]
     time_zone: Option<String>,
+    #[expect(dead_code, reason = "utoipa request body schema for email changes")]
+    #[schema(nullable = false)]
+    email: Option<String>,
 }
 
 #[utoipa::path(
@@ -106,9 +132,9 @@ pub(crate) struct ChangeProfileRequest {
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; session.ended; cli_sign_in.ended; caller.account_deleted", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 402, description = "Host Entitlements refusal", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only; Host caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; caller.browser_only; session.provider_sign_in_required; Host caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "profile.username_fixed; tenant.slug_taken", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "profile.email_unavailable; profile.username_fixed; tenant.slug_taken", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -121,9 +147,14 @@ pub(crate) async fn change(
     State(state): State<AuthState>,
     caller: PersonAccount,
     key: Option<IdempotencyKey>,
+    headers: HeaderMap,
     request: Request,
 ) -> Result<Response, AuthProblem> {
     let body: Map<String, Value> = read_json(request, &state).await?;
+    if body.contains_key("email") {
+        let record = change_email(&state, &caller, key, &headers, &body).await?;
+        return Ok((no_store_headers(), Json(WriteResult::done(record))).into_response());
+    }
     let change = parse_change(&body)?;
     let username = change
         .username
@@ -132,22 +163,120 @@ pub(crate) async fn change(
         .to_owned();
     let payload = json!({"name": change.name, "username": change.username.as_ref().map(TenantSlug::as_str), "time_zone": change.time_zone});
     let keyed = key
-        .map(|key| {
-            build_keyed_write(
-                IdempotencyCaller::Account(caller.account_id),
-                &payload,
-                key,
-                RouteCall::builder()
-                    .method("PATCH")
-                    .route("/v1/me/profile")
-                    .object_ids([caller.account_id])
-                    .build(),
-                state.clock.now(),
-            )
-        })
+        .map(|key| keyed_write(&state, caller.account_id, &payload, key))
         .transpose()
         .map_err(|error| internal_problem(error.as_ref(), "profile claim"))?;
-    let call = AccountCall {
+    change_profile_keyed(
+        &state,
+        caller.account_id,
+        change,
+        keyed.as_ref(),
+        Some(account_call(&caller)),
+    )
+    .await
+    .map_err(|error| profile_problem(error, &state, &username))?;
+    let profile = read_profile(&state, caller.account_id)
+        .await
+        .map_err(|error| profile_problem(error, &state, &username))?;
+    Ok((
+        no_store_headers(),
+        Json(WriteResult::done(AccountRecord::from_parts(profile))),
+    )
+        .into_response())
+}
+
+async fn change_email(
+    state: &AuthState,
+    caller: &PersonAccount,
+    key: Option<IdempotencyKey>,
+    headers: &HeaderMap,
+    body: &Map<String, Value>,
+) -> Result<AccountRecord, AuthProblem> {
+    let store = &state.identity.account_store;
+    let Some(mode) = store.flow_mode(AccountFlow::EmailChange).filter(|_| {
+        store
+            .capabilities()
+            .features
+            .contains(&AccountFeature::EmailChange)
+    }) else {
+        return Err(feature_unsupported("email_change").into());
+    };
+    if mode == FlowMode::Hosted && caller.cli_tenant_id.is_some() {
+        return Err(AuthProblem::browser_only(state));
+    }
+    let address = parse_email_address(body)?;
+    let payload = json!({"email": address});
+    let keyed = key
+        .map(|key| keyed_write(state, caller.account_id, &payload, key))
+        .transpose()
+        .map_err(|error| internal_problem(error.as_ref(), "profile email claim"))?;
+    let input = EmailChangeInput::builder()
+        .account_id(caller.account_id)
+        .session_id(caller.cli_tenant_id.is_none().then_some(caller.session_id))
+        .credential(bearer(headers))
+        .address(address)
+        .key(key.unwrap_or_else(IdempotencyKey::mint))
+        .keyed(keyed)
+        .call(account_call(caller))
+        .build();
+    let pending_id = request_email_change(state, input).await?;
+    let profile = read_profile(state, caller.account_id)
+        .await
+        .map_err(|error| profile_problem(error, state, ""))?;
+    let links_sent = profile
+        .email_change
+        .as_ref()
+        .filter(|row| Some(row.id) == pending_id)
+        .map(|row| serde_json::from_value::<Vec<String>>(row.addresses.clone()))
+        .transpose()
+        .map_err(|error| internal_problem(&error, "profile email links"))?;
+    let mut record = AccountRecord::from_parts(profile);
+    if let Some(email_change) = &mut record.email_change {
+        email_change.links_sent = links_sent;
+    }
+    Ok(record)
+}
+
+fn parse_email_address(body: &Map<String, Value>) -> Result<String, AuthProblem> {
+    if body.len() > 1 {
+        return Err(
+            field_problem("email", "invalid", "Change the email in a call of its own.").into(),
+        );
+    }
+    let Some(raw) = body.get("email").and_then(Value::as_str) else {
+        return Err(field_problem("email", "invalid", "Send a string.").into());
+    };
+    normalized_address(raw).ok_or_else(|| {
+        field_problem(
+            "email",
+            "invalid",
+            "Enter an email address such as maya@example.com.",
+        )
+        .into()
+    })
+}
+
+fn keyed_write(
+    state: &AuthState,
+    account_id: Uuid,
+    payload: &Value,
+    key: IdempotencyKey,
+) -> Result<lorebay_http::KeyedWrite, anyhow::Error> {
+    build_keyed_write(
+        IdempotencyCaller::Account(account_id),
+        payload,
+        key,
+        RouteCall::builder()
+            .method("PATCH")
+            .route("/v1/me/profile")
+            .object_ids([account_id])
+            .build(),
+        state.clock.now(),
+    )
+}
+
+fn account_call(caller: &PersonAccount) -> AccountCall {
+    AccountCall {
         account_id: caller.account_id,
         operation: WriteOperation::ChangeProfile.into(),
         channel: if caller.cli_tenant_id.is_some() {
@@ -155,26 +284,7 @@ pub(crate) async fn change(
         } else {
             ActorChannel::Web
         },
-    };
-    change_profile_keyed(
-        &state,
-        caller.account_id,
-        change,
-        keyed.as_ref(),
-        Some(call),
-    )
-    .await
-    .map_err(|error| profile_problem(error, &state, &username))?;
-    let (account, username) = read_profile(&state, caller.account_id)
-        .await
-        .map_err(|error| profile_problem(error, &state, &username))?;
-    Ok((
-        no_store_headers(),
-        Json(WriteResult::done(AccountRecord::from_parts(
-            account, username,
-        ))),
-    )
-        .into_response())
+    }
 }
 
 fn parse_change(body: &Map<String, Value>) -> Result<ProfileChange, AuthProblem> {

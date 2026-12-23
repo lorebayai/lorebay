@@ -13,19 +13,21 @@ use lorebay_database::is_database_timeout;
 use lorebay_http::{
     AUTH_UNAUTHORIZED, ApiTime, CALLER_BROWSER_ONLY, CLI_SIGN_IN_ENDED, DEFAULT_BODY_LIMIT,
     IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError,
-    NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, SESSION_ENDED, invalid_cursor,
-    invalid_limit, malformed, payload_too_large, prepend_problem_notice, server_internal,
-    server_timeout, unsupported_media_type, validation_failed,
+    NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, SESSION_ENDED, feature_unsupported,
+    invalid_cursor, invalid_limit, malformed, payload_too_large, prepend_problem_notice,
+    server_internal, server_timeout, unsupported_media_type, validation_failed,
 };
 use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem};
 use serde::de::DeserializeOwned;
 use typed_builder::TypedBuilder;
 use url::Position;
 
+use crate::account_store::AccountChangeError;
 use crate::domain::access::AccessError;
 use crate::domain::authorization::AuthorizationError;
 use crate::domain::caller::{BrowserCallerError, PersonCallerError};
 use crate::domain::device_sign_in::DeviceError;
+use crate::domain::email_change::EmailChangeError;
 use crate::domain::person_sign_in::LoginError;
 use crate::domain::session::SessionError;
 use crate::{AuthState, InboundError};
@@ -190,6 +192,47 @@ impl From<PersonCallerError> for AuthProblem {
         match error {
             PersonCallerError::PersonRequired => person_only_problem().into(),
         }
+    }
+}
+
+impl From<EmailChangeError> for AuthProblem {
+    fn from(error: EmailChangeError) -> Self {
+        match error {
+            EmailChangeError::AccountDeleted => account_deleted().into(),
+            EmailChangeError::Caller(error) => error.into(),
+            EmailChangeError::Idempotency(error) => idempotency_problem(error),
+            EmailChangeError::NotFound => not_found_problem().into(),
+            EmailChangeError::Store(error) => account_change_problem(error),
+            EmailChangeError::Unavailable(error) => {
+                internal_problem(error.as_ref(), "email change").into()
+            }
+        }
+    }
+}
+
+fn account_change_problem(error: AccountChangeError) -> AuthProblem {
+    match error {
+        AccountChangeError::AccountDeleted => account_deleted().into(),
+        AccountChangeError::EmailUnavailable => Problem::builder()
+            .code(PROFILE_EMAIL_UNAVAILABLE)
+            .detail(error.to_string())
+            .build()
+            .into(),
+        AccountChangeError::KeyExpired => idempotency_problem(IdempotencyError::KeyExpired),
+        AccountChangeError::KeyReused => idempotency_problem(IdempotencyError::KeyReused),
+        AccountChangeError::NotFound => not_found_problem().into(),
+        AccountChangeError::PasswordRule { .. }
+        | AccountChangeError::PasswordUnchanged
+        | AccountChangeError::PlatformFailure => {
+            internal_problem(&AccountChangeError::PlatformFailure, "email change").into()
+        }
+        AccountChangeError::ProviderSignInRequired => Problem::builder()
+            .code(SESSION_PROVIDER_SIGN_IN_REQUIRED)
+            .detail(error.to_string())
+            .build()
+            .into(),
+        AccountChangeError::Unsettled => idempotency_problem(IdempotencyError::InProgress),
+        AccountChangeError::Unsupported => feature_unsupported("email_change").into(),
     }
 }
 
@@ -610,6 +653,12 @@ pub(crate) const PROFILE_USERNAME_FIXED: ErrorCode = ErrorCode {
     code: "profile.username_fixed",
     status: 409,
     title: "Username fixed",
+    exit_code: 1,
+};
+pub(crate) const SESSION_PROVIDER_SIGN_IN_REQUIRED: ErrorCode = ErrorCode {
+    code: "session.provider_sign_in_required",
+    status: 403,
+    title: "Provider sign-in required",
     exit_code: 1,
 };
 const SECOND: Duration = Duration::from_secs(1);

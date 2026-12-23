@@ -16,6 +16,8 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable, unique)]
     pub email_key: Option<String>,
     pub email_verified_at: Option<DateTimeWithTimeZone>,
+    pub hosted_change_claim_id: Option<Uuid>,
+    pub hosted_change_claim_expires_at: Option<DateTimeWithTimeZone>,
     pub username_confirmed_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text")]
     pub time_zone: String,
@@ -29,6 +31,8 @@ pub struct Model {
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(has_one = "super::account_email_change::Entity")]
+    AccountEmailChange,
     #[sea_orm(has_many = "super::account_identity::Entity")]
     AccountIdentity,
     #[sea_orm(has_one = "super::account_password::Entity")]
@@ -49,6 +53,12 @@ pub enum Relation {
     Session,
     #[sea_orm(has_many = "super::setup_link_confirm::Entity")]
     SetupLinkConfirm,
+}
+
+impl Related<super::account_email_change::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::AccountEmailChange.def()
+    }
 }
 
 impl Related<super::account_identity::Entity> for Entity {

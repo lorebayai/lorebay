@@ -5,6 +5,7 @@ use super::helpers::with_database;
 use driver::IdentityDriver;
 
 mod driver;
+mod email_change;
 pub(crate) mod keys;
 mod setup_links;
 

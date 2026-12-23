@@ -4,7 +4,6 @@ import { expect, test } from "../fixtures";
 import {
   changeProfile,
   expectProfileUnreleased,
-  httpRefusal,
   needsAll,
   needsWithRefusals,
   personAt,
@@ -41,7 +40,7 @@ test("core/account/accounts: Change my email only where the account store offers
 
   if (!needsAll("account.email_change")) {
     await test.step("an email change is refused and starts nothing", async () => {
-      httpRefusal(await changeProfile(discovery, session, { email }));
+      expect(await changeProfile(discovery, session, { email })).toBe(501);
       expect(await readProfile(discovery, session)).toEqual(before);
     });
     return;

@@ -12,6 +12,7 @@ use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::account;
 use crate::previous_email::keep_previous_account_address;
 use crate::repository::account::AccountRepository;
+use crate::repository::account_email_change::AccountEmailChangeRepository;
 use crate::sign_up_policy::address::{address_key, normalized_address};
 use crate::{AuthState, EMAIL_HAD_PREVIOUS_ADDRESS};
 
@@ -52,6 +53,24 @@ impl AccountInbound {
     }
 
     async fn prepare_email_change(
+        &self,
+        transaction: &DatabaseTransaction,
+        account_id: Uuid,
+        email: String,
+        verified_at: DateTime<Utc>,
+    ) -> Result<PreparedWrite<()>, InboundError> {
+        let prepared = self
+            .apply_email_change(transaction, account_id, email, verified_at)
+            .await?;
+        AccountEmailChangeRepository::builder()
+            .connection(transaction)
+            .build()
+            .delete_started_before(account_id, verified_at.fixed_offset())
+            .await?;
+        Ok(prepared)
+    }
+
+    async fn apply_email_change(
         &self,
         transaction: &DatabaseTransaction,
         account_id: Uuid,

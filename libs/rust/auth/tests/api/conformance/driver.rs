@@ -27,8 +27,8 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::super::helpers::{
-    AuthHarness, InMemoryAccountMap, KeySource, TestDatabase, agent_sign_in, auth_router,
-    cli_sign_in, default_bases, load_users_into, token,
+    AuthHarness, InMemoryAccountMap, KeySource, RecordingAccountStore, TestDatabase, agent_sign_in,
+    auth_router, cli_sign_in, default_bases, load_users_into, token,
 };
 use super::identity_fixture::{FakeHostedStore, FakeIssuer, IssuerGuard, TestSigningKey};
 use super::keys::CapturingKeys;
@@ -225,12 +225,19 @@ impl IdentityDriver {
             let parts = Arc::get_mut(&mut harness.parts).context("harness parts already shared")?;
             parts.insert(callback);
         }
+        let recording = Arc::new(
+            RecordingAccountStore::builder()
+                .inner(store)
+                .delegate_delete(true)
+                .build(),
+        );
+        harness.store = recording.clone();
         harness
-            .configure(config, store.clone(), vec![Arc::new(events.clone())])
+            .configure(config, recording.clone(), vec![Arc::new(events.clone())])
             .await?;
         Ok(Self {
             harness,
-            store,
+            store: recording,
             events,
             captured_keys,
             hosted: None,
@@ -259,6 +266,10 @@ impl IdentityDriver {
 
     pub fn account_store(&self) -> Arc<dyn AccountStore> {
         self.store.clone()
+    }
+
+    pub fn recording_store(&self) -> &RecordingAccountStore {
+        &self.harness.store
     }
 
     pub fn set_time(&self, time: SystemTime) {
