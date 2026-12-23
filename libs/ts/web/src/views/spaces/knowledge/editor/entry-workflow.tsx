@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { isReleased } from "../../../../capabilities";
 import {
   FrameWebBase,
@@ -585,6 +586,7 @@ export function EntryEditorActions({
   conflict,
   onClose,
 }: EntryEditorActionsProps) {
+  const t = useTranslations();
   const dirty = hasDraftChanges(draft, base);
   const size = "lg";
   const cancel = (
@@ -609,6 +611,14 @@ export function EntryEditorActions({
       {contributor ? "Ask for approval" : "Publish"}
     </Button>
   );
+  const contributorNote = contributor && (
+    <p className={css.approvalNote}>{t("web.knowledge.contributorApproval")}</p>
+  );
+  const ruleNote = contributor && Boolean(draft.rule || base.rule) && (
+    <p role="status" className={css.approvalNote}>
+      {t("web.knowledge.ruleEditorUnapprovable")}
+    </p>
+  );
   const reason = restriction && (
     <p role="status" className={css.restriction}>
       {restriction}
@@ -617,6 +627,8 @@ export function EntryEditorActions({
   if (phone) {
     return (
       <>
+        {contributorNote}
+        {ruleNote}
         {reason}
         {publish}
         {cancel}
@@ -627,6 +639,8 @@ export function EntryEditorActions({
     <footer className={css.actions}>
       {publish}
       {cancel}
+      {contributorNote}
+      {ruleNote}
       {reason}
     </footer>
   );

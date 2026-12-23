@@ -1067,17 +1067,32 @@ function KnowledgeLibrary(
                       variant="entry"
                     >
                       {!entry.removed && !props.entryHistory && (
-                        <EntryMenu
-                          name={entry.name}
-                          proposed={entry.proposed}
-                          activity={activity}
-                          canEdit={canEdit && canWrite}
-                          disabled={!canWrite}
-                          actions={entryActions}
-                          pin={pin}
-                          onAction={handleEntryAction}
-                          cover
-                        />
+                        <div className={styles.coverTools}>
+                          {canEdit && canWrite && !entry.proposed && (
+                            <Button
+                              size="lg"
+                              variant="ghost"
+                              className={styles.coverEdit}
+                              disabled={!canWrite}
+                              onClick={() => {
+                                handleEntryAction("/edit");
+                              }}
+                            >
+                              {t("web.knowledge.edit")}
+                            </Button>
+                          )}
+                          <EntryMenu
+                            name={entry.name}
+                            proposed={entry.proposed}
+                            activity={activity}
+                            canEdit={canEdit && canWrite}
+                            disabled={!canWrite}
+                            actions={entryActions}
+                            pin={pin}
+                            onAction={handleEntryAction}
+                            cover
+                          />
+                        </div>
                       )}
                     </Cover>
                     {reading}
@@ -1097,9 +1112,15 @@ function KnowledgeLibrary(
                         onEntry={onEntry}
                       />
                     )}
-                    {!entryCount(at) && !at.folders.length && (
+                    {!entryCount(at) && !at.folders.length ? (
                       <p className={styles.note}>This folder is empty.</p>
-                    )}
+                    ) : !activity ? (
+                      <p className={styles.note}>
+                        {at.folders.length > 0
+                          ? t("web.knowledge.pickFolder")
+                          : t("web.knowledge.pickEntry")}
+                      </p>
+                    ) : null}
                   </>
                 )}
               </div>

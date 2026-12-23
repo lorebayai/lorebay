@@ -20,5 +20,10 @@
   "writtenFor": "Written for version {version}.",
   "topLevel": "Top level",
   "position": "{position} of {total}",
-  "ruleUnapprovable": "Rule changes can't be approved here yet. You can still decline this one."
+  "ruleUnapprovable": "Rule changes can't be approved here yet. You can still decline this one.",
+  "edit": "Edit",
+  "pickFolder": "Pick a folder to see its entries.",
+  "pickEntry": "Pick an entry to read it.",
+  "contributorApproval": "You’re a Contributor here, so a space lead approves your change.",
+  "ruleEditorUnapprovable": "Rule changes can’t be approved here yet."
 }
