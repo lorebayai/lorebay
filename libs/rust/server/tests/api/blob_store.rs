@@ -121,6 +121,9 @@ async fn server_starts_and_refuses_store_calls_when_static_s3_key_is_incomplete(
         let s3 = &mut fixture.config.storage.s3;
         s3.region = Some("us-east-1".to_owned());
         s3.bucket = Some("lorebay".to_owned());
+        s3.journal_bucket = Some("journal".to_owned());
+        // A lock check would fail on this closed port and stop the start.
+        s3.endpoint = Some("http://127.0.0.1:1".to_owned());
         s3.access_key_id = id.map(|id: &str| id.to_owned().into());
         s3.secret_access_key = secret.map(|secret: &str| secret.to_owned().into());
         let errors = Arc::new(AtomicUsize::new(0));
@@ -132,12 +135,17 @@ async fn server_starts_and_refuses_store_calls_when_static_s3_key_is_incomplete(
             .unwrap();
         assert_eq!(errors.load(Ordering::SeqCst), 1);
         let store = default_blob_store(&fixture.config.storage).await.unwrap();
-        let written = store.create("lorebay/refused", Bytes::from_static(b"x"));
-        let error = written.await.unwrap_err();
-        assert!(
-            matches!(error, StorageError::NotConfigured(key) if key == missing),
-            "{error}"
-        );
+        assert!(!store.capabilities().erasure_journal);
+        for call in [
+            store.create("lorebay/refused", Bytes::from_static(b"x")),
+            store.append_journal("refused", Bytes::from_static(b"x")),
+        ] {
+            let error = call.await.unwrap_err();
+            assert!(
+                matches!(error, StorageError::NotConfigured(key) if key == missing),
+                "{error}"
+            );
+        }
         drop(router);
         fixture.close().await;
     }
