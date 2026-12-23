@@ -6,7 +6,8 @@ use crate::helpers::{
     Server, add_namespace, assert_json_error, assert_success, body, create, create_entry,
     next_command, space_path, terminal_answer,
 };
-use crate::network::Proxy;
+use crate::network::{LOSE_COMMENT_ADD, Proxy};
+use std::sync::atomic::Ordering;
 
 #[tokio::test]
 async fn comment_write_confirms_number_and_record() {
@@ -29,6 +30,12 @@ async fn comment_list_prints_replies_under_comment_with_version() {
     let reply = ["add", "K-1", "--body", "Reply", "--reply-to", "1"];
     comment(&server, &space, &reply).await;
     change_entry(&server, &space).await;
+    let shown = ["knowledge", "show", "K-1", "--space", &space, "--json"];
+    let entry = body(&server.run(&shown).await)["id"].clone();
+    let id = entry.as_str().unwrap_or_default();
+    let first_version = format!("{}/team/{space}/knowledge/{id}?r=1", server.url);
+    let late = ["comment", "add", &first_version, "--body", "Late"];
+    assert_success(&server.run(&late).await);
 
     let listed = comment(&server, &space, &["list", "K-1"]).await;
 
@@ -36,6 +43,7 @@ async fn comment_list_prints_replies_under_comment_with_version() {
     assert!(lines[0].starts_with(&format!("1 · {} · ", server.username)));
     assert!(lines[0].ends_with(" · on v1 · First"), "{listed}");
     assert!(lines[1].starts_with("  2 · ") && lines[1].ends_with(" · on v1 · Reply"));
+    assert!(lines[2].ends_with(" · on v1 · Late"), "{listed}");
 }
 
 #[tokio::test]
@@ -93,7 +101,9 @@ async fn comment_list_next_page_names_kept_space_by_id() {
     assert_success(&server.run(&["space", "use", &space]).await);
 
     let listed = server.run(&["comment", "list", "K-1", "--json"]).await;
+    let text = server.run(&["comment", "list", "K-1"]).await;
 
+    assert!(String::from_utf8_lossy(&text.stdout).contains("25 of 26 shown."));
     let id = server.credentials()["kept_space"]["id"].clone();
     let by_id = format!("--space 'team/{}'", id.as_str().unwrap_or_default());
     assert!(next_command(&listed).unwrap_or_default().contains(&by_id));
@@ -146,6 +156,27 @@ async fn comment_remove_addresses_space_by_id_when_space_named_by_slug() {
         let path = request["path"].as_str().unwrap_or_default();
         assert!(path.contains(&by_id), "{path}");
     }
+}
+
+#[tokio::test]
+async fn comment_add_resends_to_entry_when_moved_after_lost_reply() {
+    let proxy = Proxy::configured(json!({"release": {"comments": true}})).await;
+    proxy.login().await;
+    let space = create(&proxy.server, "Team").await;
+    create_entry(&proxy.server, &space, "page.md", "Page", "Content").await;
+    let add = [
+        "comment", "add", "page.md", "--body", "Once", "--space", &space,
+    ];
+    proxy.fault.store(LOSE_COMMENT_ADD, Ordering::SeqCst);
+    assert_eq!(proxy.server.run(&add).await.status.code(), Some(8));
+    let to = ["move", "K-1", "--space", &space, "--to", "moved.md"];
+    assert_success(&proxy.server.run(&[&["knowledge"], &to[..]].concat()).await);
+
+    let again = proxy.server.run(&add).await;
+
+    assert_success(&again);
+    let added = String::from_utf8_lossy(&again.stdout).into_owned();
+    assert_eq!(added, "Added comment 1 on K-1.\n");
 }
 
 #[tokio::test]

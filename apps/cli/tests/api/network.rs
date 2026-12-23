@@ -540,6 +540,7 @@ const AGENT_MISSING_TOTAL: u8 = 73;
 pub(super) const LOSE_PERSON_REMOVE: u8 = 74;
 pub(super) const REFUSE_SIGN_IN_END: u8 = 75;
 pub(super) const HOLD_SIGN_IN_END: u8 = 76;
+pub(super) const LOSE_COMMENT_ADD: u8 = 77;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
@@ -808,6 +809,9 @@ fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
                 || (path.contains("/people/") && take_fault(&state.fault, LOSE_PERSON_REMOVE))
                 || (headers.contains("/personal-context")
                     && take_fault(&state.fault, LOSE_CONTEXT_DELETE))))
+        || (headers.starts_with("POST ")
+            && path.contains("/comments ")
+            && take_fault(&state.fault, LOSE_COMMENT_ADD))
         || (headers.starts_with("PATCH ")
             && headers.contains("/me/profile")
             && take_fault(&state.fault, LOSE_PROFILE_WRITE))

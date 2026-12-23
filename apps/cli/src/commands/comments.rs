@@ -21,7 +21,7 @@ use crate::output::{self, Outcome, Render};
 use crate::writes::WriteKey;
 
 use super::records::{self, RecordKind, Target};
-use super::{Listing, agent_files, next_page, read_page, space_members};
+use super::{Listing, agent_files, next_page, read_page, shown_of_total, space_members};
 
 const COMMENTS: &str = "comments";
 
@@ -30,6 +30,8 @@ struct Record {
     path: String,
     label: String,
     kept: bool,
+    /// The entry revision an address names, for a new comment.
+    version: Option<i64>,
 }
 
 impl Record {
@@ -43,6 +45,7 @@ impl Record {
             path,
             label,
             kept,
+            version: None,
         })
     }
 
@@ -64,6 +67,7 @@ impl Record {
             label: kept.label.unwrap_or(self.label),
             space: self.space,
             kept: self.kept,
+            version: self.version,
         })
     }
 }
@@ -92,6 +96,9 @@ pub(super) async fn run(
             let mut request = json!({"body": body});
             if let Some(reply_to) = reply_to {
                 request["reply_to"] = json!(reply_to);
+            }
+            if let Some(version) = record.version {
+                request["version"] = json!(version);
             }
             let call = (Method::POST, String::new());
             write(record, call, Some(&request), ("Added", None)).await
@@ -171,11 +178,16 @@ async fn list(store: &Store, supplied: Option<&str>, input: &str, page: Page) ->
         .as_array()
         .ok_or_else(invalid_response)?
         .clone();
+    let shown = items.len();
     let mut outcome = Outcome::list(items.clone(), Thread(items));
     outcome.next = body["next_cursor"]
         .as_str()
         .filter(|cursor| !cursor.is_empty())
         .map(|cursor| next_page(&listing.command, cursor));
+    let total = body["count"].as_u64().filter(|total| *total > shown as u64);
+    if let (Some(total), true) = (total, outcome.next.is_some()) {
+        outcome = outcome.with_human_footer(shown_of_total(None, shown, total));
+    }
     Ok(outcome)
 }
 
@@ -267,11 +279,32 @@ async fn resolve(store: &Store, supplied: Option<&str>, input: &str) -> Result<R
     }
     let named = records::named(store, supplied, input, kind).await?;
     let space = named.space.as_deref();
-    match kind {
+    let record = match kind {
         RecordKind::Task => task_result(store, space, &named.item).await,
         RecordKind::File => file(store, space, &named.item).await,
         _ => entry(store, space, &named.item).await,
-    }
+    }?;
+    Ok(Record {
+        version: named.revision,
+        ..record
+    })
+}
+
+// A resend keeps its first record, which may since have moved from where it was named.
+async fn saved(space: &Space) -> Result<Option<Record>> {
+    let session = &space.session;
+    let target = WriteKey::saved_target(&session.store, &session.sign_in).await?;
+    Ok(target.and_then(|target| {
+        let mut space = space.clone();
+        space.id = Some(target.id.to_string());
+        Some(Record {
+            space,
+            path: target.path?,
+            label: target.label?,
+            kept: false,
+            version: None,
+        })
+    }))
 }
 
 // Checked on the record's own sign-in: the device may hold sign-ins for several namespaces.
@@ -297,6 +330,9 @@ async fn proposal(store: &Store, supplied: Option<&str>, input: &str) -> Result<
     }
     let (space, key) = Space::item(store, named.space.as_deref(), &named.item, KNOWLEDGE_GROUP)?;
     require_comments(&space)?;
+    if let Some(record) = saved(&space).await? {
+        return Ok(record);
+    }
     let body = read(&space, &space.path(&["requests", &key])?).await?;
     let proposal = one_proposal(&body, entry.as_deref())?;
     let id = required_text(proposal, "id")?;
@@ -346,6 +382,9 @@ async fn read(space: &Space, path: &str) -> Result<Value> {
 async fn task_result(store: &Store, supplied: Option<&str>, item: &str) -> Result<Record> {
     let (space, task) = Space::item(store, supplied, item, TASK_GROUP)?;
     require_comments(&space)?;
+    if let Some(record) = saved(&space).await? {
+        return Ok(record);
+    }
     let task = records::canonical_key(&task, 'T').unwrap_or(task);
     let body = read(&space, &space.path(&[TASKS_PATH, &task])?).await?;
     let key = required_text(&body, "key")?;
@@ -362,6 +401,9 @@ async fn file(store: &Store, supplied: Option<&str>, item: &str) -> Result<Recor
         _ => Space::item(store, supplied, item, FILE_GROUP)?,
     };
     require_comments(&space)?;
+    if let Some(record) = saved(&space).await? {
+        return Ok(record);
+    }
     let file = match item.split_once('/') {
         Some((task, name)) => {
             let task = records::canonical_key(task, 'T').ok_or_else(Failure::not_found)?;
@@ -382,6 +424,9 @@ async fn file(store: &Store, supplied: Option<&str>, item: &str) -> Result<Recor
 async fn entry(store: &Store, supplied: Option<&str>, item: &str) -> Result<Record> {
     let (space, entry) = Space::knowledge(store, supplied, item, KNOWLEDGE_GROUP)?;
     require_comments(&space)?;
+    if let Some(record) = saved(&space).await? {
+        return Ok(record);
+    }
     let body = read(&space, &space.knowledge_path(&entry, None)?).await?;
     // A folder lists its entries instead of being one.
     if body["items"].is_array() {
