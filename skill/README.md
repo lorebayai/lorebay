@@ -89,8 +89,7 @@ disconnected or unauthorized, reconnect via Claude Code's MCP menu or
 agent calls `join_space` again and its sponsor adds the tool.
 
 In Claude Code and Codex shells, `SessionStart` hands the CLI the agent's
-sign-in so it runs as the agent; in Codex the hand-off begins at the first
-prompt.
+sign-in so it runs as the agent (in Codex from the first prompt).
 
 ## Configuration
 
