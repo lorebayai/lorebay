@@ -19,12 +19,33 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Board: Story = { name: "Tasks board", args: { state: "board" } };
+export const Board: Story = {
+  name: "Tasks board",
+  tags: ["rtl"],
+  args: { state: "board" },
+};
 
 export const BoardPhone: Story = {
   name: "Tasks board on a phone",
+  tags: ["rtl"],
   args: { state: "board", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const BoardRightToLeft: Story = {
+  name: "Board · Right to left",
+  globals: { direction: "rtl" },
+  args: { state: "board-busy" },
+  play: async ({ canvas, userEvent }) => {
+    const card = await canvas.findByRole("button", {
+      name: /Help center publication order/,
+    });
+    card.focus();
+    await userEvent.keyboard("{ArrowLeft}");
+    await expect(
+      canvas.getByRole("button", { name: /Crew launch macros/ }),
+    ).toHaveFocus();
+  },
 };
 
 export const BoardPanel: Story = {

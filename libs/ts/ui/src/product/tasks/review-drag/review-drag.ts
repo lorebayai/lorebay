@@ -71,8 +71,9 @@ function revealPreviewTargets(scroller: HTMLElement, target: HTMLElement) {
   const first = scroller.querySelector('[data-kanban-drop="agents"]');
   const last = scroller.querySelector<HTMLElement>('[data-kanban-drop="done"]');
   if (first && last) {
-    const span =
-      last.getBoundingClientRect().right - first.getBoundingClientRect().left;
+    const from = first.getBoundingClientRect();
+    const to = last.getBoundingClientRect();
+    const span = Math.max(from.right, to.right) - Math.min(from.left, to.left);
     if (span <= scroller.clientWidth) {
       reveal(scroller, last, Math.min(8, scroller.clientWidth - span));
       return;

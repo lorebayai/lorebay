@@ -30,16 +30,24 @@
 
 .surface::before {
   inset-inline-start: 0;
-  background: linear-gradient(to right, var(--color-surface), transparent);
+  background: linear-gradient(
+    calc(90deg * var(--inline-direction-sign)),
+    var(--color-surface),
+    transparent
+  );
 }
 
 .surface::after {
   inset-inline-end: 0;
-  background: linear-gradient(to left, var(--color-surface), transparent);
+  background: linear-gradient(
+    calc(-90deg * var(--inline-direction-sign)),
+    var(--color-surface),
+    transparent
+  );
 }
 
-.board:not([data-panel-open]) .surface[data-cut-start]::before,
-.board:not([data-panel-open]) .surface[data-cut-end]::after {
+.board:not([data-panel-open]) .surface:has(> [data-fade-start])::before,
+.board:not([data-panel-open]) .surface:has(> [data-fade-end])::after {
   opacity: 1;
 }
 
@@ -512,8 +520,9 @@
   text-align: start;
 }
 
-.more svg {
-  flex: none;
+.more svg[data-size] {
+  inline-size: 14px;
+  block-size: 14px;
 }
 
 .canceled {
