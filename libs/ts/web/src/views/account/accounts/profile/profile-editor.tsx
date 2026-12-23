@@ -81,7 +81,7 @@ export function ProfileEditor({
   const connections = new Intl.ListFormat("en").format([
     ...(hasTokens ? ["tokens"] : []),
     ...(hasWebhooks ? ["webhooks"] : []),
-    "agents at the new address",
+    "agents",
   ]);
 
   const inputProps = {
@@ -202,9 +202,8 @@ export function ProfileEditor({
           )}
           {field === "username" && (
             <FieldDescription>
-              Old links stop working once it changes, and someone else can take
-              the old username only once the change finishes. Your {connections}{" "}
-              keep working.
+              Old links keep working, and nobody else can take the old username.
+              Your {connections} keep working.
             </FieldDescription>
           )}
           {field === "email" && (

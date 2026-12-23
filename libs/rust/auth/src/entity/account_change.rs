@@ -16,6 +16,8 @@ pub struct Model {
     pub kind: String,
     pub revision: i64,
     pub finished_tenant_id: Option<Uuid>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub release_slug: Option<String>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

@@ -4,8 +4,8 @@ use std::slice::from_ref;
 use chrono::{DateTime, FixedOffset};
 use jiff::tz::TimeZone;
 use lorebay_core::{
-    AccountCall, CallerError, PersonDetails, PersonError, TenantDetails, TenantError, TenantKind,
-    TenantSlug, WriteOperation, change_tenant, lock_tenant_for_rename, tenants_by_id,
+    AccountCall, CallerError, PersonDetails, PersonError, Tenant, TenantDetails, TenantError,
+    TenantKind, TenantSlug, WriteOperation, change_tenant, lock_tenant_for_rename, tenants_by_id,
 };
 use lorebay_database::begin_read;
 use lorebay_types::unix_millis;
@@ -201,29 +201,28 @@ async fn write_profile_change(
     }
     let target_name = change.name.as_deref().unwrap_or(&account.name);
     let name_changed = target_name != account.name;
-    let confirming = change.confirm_username && account.username_confirmed_at.is_none();
+    let unconfirmed = account.username_confirmed_at.is_none();
+    let accepting = change.confirm_username && unconfirmed;
     let personal_id = account.namespace_tenant_id.to_string();
     let new_username =
         resolve_new_username(transaction, account_id, &personal_id, change.username).await?;
     let username_changed = new_username.is_some();
-    require_username_change(state, username_changed && !confirming)?;
+    require_username_change(state, username_changed && !accepting)?;
+    // A name the person chooses is theirs to keep, so only an untouched suggestion is ever freed.
+    let confirming = accepting || (username_changed && unconfirmed);
     let propagate = name_changed || username_changed;
     if !propagate && !time_zone_changed && !confirming {
         return Ok(PreparedWrite::empty(false));
     }
-    let locked_name = if username_changed {
-        let tenant = lock_tenant_for_rename(transaction, &personal_id).await?;
-        Some(tenant.name)
+    let locked = if username_changed {
+        Some(lock_tenant_for_rename(transaction, &personal_id).await?)
     } else {
         None
     };
     let now = stored_time(unix_millis(state.clock.now()).map_err(anyhow::Error::from)?)?;
     if propagate {
-        AccountChangeRepository::builder()
-            .connection(transaction)
-            .build()
-            .upsert_or_restart(profile_change_model(account_id, now))
-            .await?;
+        let rename = locked.as_ref().zip(new_username.as_ref());
+        schedule_propagation(transaction, &account, rename, now).await?;
     }
     accounts
         .update(account_profile_update(
@@ -239,10 +238,37 @@ async fn write_profile_change(
         transaction,
         account_id,
         &personal_id,
-        locked_name.zip(new_username),
+        locked.map(|tenant| tenant.name).zip(new_username),
     )
     .await?;
     Ok(prepared.with_value(propagate))
+}
+
+async fn schedule_propagation(
+    transaction: &DatabaseTransaction,
+    account: &account::Model,
+    rename: Option<(&Tenant, &TenantSlug)>,
+    now: DateTime<FixedOffset>,
+) -> Result<(), ProfileError> {
+    let changes = AccountChangeRepository::builder()
+        .connection(transaction)
+        .build();
+    let pending = changes
+        .profile_by_account(account.id)
+        .await?
+        .and_then(|change| change.release_slug);
+    // Only a suggestion the person never confirmed is given up.
+    let suggestion = rename
+        .filter(|_| account.username_confirmed_at.is_none())
+        .map(|(tenant, _)| tenant.slug.clone());
+    // Taking the suggestion back keeps it.
+    let release_slug = pending
+        .or(suggestion)
+        .filter(|slug| rename.is_none_or(|(_, new)| new.as_str() != slug));
+    changes
+        .upsert_or_restart(profile_change_model(account.id, release_slug, now))
+        .await?;
+    Ok(())
 }
 
 pub(crate) fn validate_name(name: &str) -> Result<(), PersonError> {
@@ -299,6 +325,7 @@ async fn commit_profile_change(
 
 fn profile_change_model(
     account_id: Uuid,
+    release_slug: Option<String>,
     now: DateTime<FixedOffset>,
 ) -> account_change::ActiveModel {
     account_change::Model {
@@ -307,6 +334,7 @@ fn profile_change_model(
         kind: AccountChangeKind::Profile.to_value(),
         revision: 1,
         finished_tenant_id: None,
+        release_slug,
         created_at: now,
         updated_at: now,
     }

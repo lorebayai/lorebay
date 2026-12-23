@@ -287,6 +287,7 @@ async fn record_deletion_start(
                 kind: AccountChangeKind::Deletion.to_value(),
                 revision: 1,
                 finished_tenant_id: None,
+                release_slug: None,
                 created_at: now,
                 updated_at: now,
             }

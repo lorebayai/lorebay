@@ -330,5 +330,5 @@ async fn assert_foreign_mcp_namespace(server: &Server, agent: &Value, namespace:
     let refused: Value = response.json().await.unwrap();
     assert_eq!(refused["code"], "auth.unauthorized");
     let detail = refused["detail"].as_str().unwrap();
-    assert!(detail.contains("only. Connect it to"), "{refused}");
+    assert!(detail.ends_with(" only."), "{refused}");
 }
