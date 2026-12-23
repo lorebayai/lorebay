@@ -517,6 +517,25 @@ function KnowledgeWorkspace({
     return key;
   }
 
+  // Going back cancels a navigation, so a clean editor's history step leaves first.
+  function leaveEditorFor(go: () => void) {
+    if (!editor) {
+      go();
+      return;
+    }
+    void leaveBackStep().then(() => {
+      setEditor(undefined);
+      setConflict(undefined);
+      go();
+    });
+  }
+
+  function openReview() {
+    leaveEditorFor(() => {
+      navigate(`${knowledgeBase}?view=review`);
+    });
+  }
+
   function navigateToLocation(next: Location) {
     pendingReceipt = undefined;
     const sameTarget =
@@ -537,16 +556,18 @@ function KnowledgeWorkspace({
     const target = next.entryId
       ? allEntries.find((item) => item.id === next.entryId)
       : undefined;
-    setLeaving("away");
-    navigate(
-      target
-        ? knowledgeHref(
-            knowledgeBase,
-            levelsAt(resolved.root, target.canonicalPath ?? next.path),
-            target,
-          )
-        : knowledgeHref(knowledgeBase, levelsAt(resolved.root, next.path)),
-    );
+    leaveEditorFor(() => {
+      setLeaving("away");
+      navigate(
+        target
+          ? knowledgeHref(
+              knowledgeBase,
+              levelsAt(resolved.root, target.canonicalPath ?? next.path),
+              target,
+            )
+          : knowledgeHref(knowledgeBase, levelsAt(resolved.root, next.path)),
+      );
+    });
   }
 
   function handleLocation(next: Location) {
@@ -578,7 +599,7 @@ function KnowledgeWorkspace({
       return;
     }
     if (action === "/review") {
-      navigate(`${knowledgeBase}?view=review`);
+      openReview();
       return;
     }
     if (action === "/history" && entryHref) {
@@ -1578,9 +1599,7 @@ function KnowledgeWorkspace({
         onLocation={handleLocation}
         onQuery={setQuery}
         onAction={handleAction}
-        onReview={() => {
-          navigate(`${knowledgeBase}?view=review`);
-        }}
+        onReview={openReview}
         onHealth={() => {}}
         onFix={() => {}}
       />
