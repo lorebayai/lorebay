@@ -61,3 +61,8 @@
 .posting:has(input[value="shared"]:checked) .question {
   display: block;
 }
+
+/* An address has no spaces to wrap at; with enlarged text the shared title would cut it off. */
+.account {
+  overflow-wrap: anywhere;
+}

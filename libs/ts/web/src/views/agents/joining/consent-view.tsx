@@ -577,7 +577,11 @@ function WrongAccount({
       fullScreen
       titleSize="section"
       brand={<Logo />}
-      title={<h1 tabIndex={-1}>{message}</h1>}
+      title={
+        <h1 className={styles.account} tabIndex={-1}>
+          {message}
+        </h1>
+      }
       primaryAction={
         <Button type="submit" form={form} variant="primary" size="lg">
           {consentWords.wrong_account.switch}
