@@ -382,6 +382,12 @@ fn account_change() -> TableCreateStatement {
         .col(big_integer(AccountChange::Revision))
         .col(uuid_null(AccountChange::FinishedTenantId))
         .col(text_null(AccountChange::ReleaseSlug))
+        .check((
+            "account_change_release_slug_check",
+            Expr::col(AccountChange::ReleaseSlug)
+                .is_null()
+                .or(length(AccountChange::ReleaseSlug).between(1, 63)),
+        ))
         .col(timestamp_with_time_zone(AccountChange::CreatedAt))
         .col(timestamp_with_time_zone(AccountChange::UpdatedAt))
         .index(
