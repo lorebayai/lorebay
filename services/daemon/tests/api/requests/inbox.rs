@@ -97,8 +97,8 @@ async fn list_inbox_new_work_holds_a_finished_task_until_its_results_are_marked_
     let slug = space["slug"].as_str().context("slug")?;
     let agent = authorize_agent_in_space(&server, &alice, slug, "new-work-agent").await;
     let ready = finish_task_for(&server, &agent, &space, json!({})).await?;
-    let waiting =
-        finish_task_for(&server, &agent, &space, json!({"reviewer": TEST_USERNAME})).await?;
+    let review = json!({"reviewer": space["member_preview"][0]["id"]});
+    let waiting = finish_task_for(&server, &agent, &space, review).await?;
     let list = "/v1/namespaces/team/inbox?kind=results_and_tasks";
     for task in [&ready, &waiting] {
         wait_for_inbox_update(&server, access, list, |item| item["record_id"] == *task).await?;
