@@ -476,11 +476,19 @@ async fn resolve_authorized_tenant(
 }
 
 pub(crate) fn validate_agent_name(name: &str) -> Result<(), AuthorizationError> {
-    if name.trim().is_empty() || matches!(name, "." | "..") || is_id_shaped(name.trim()) {
+    if name.trim().is_empty() || matches!(name, "." | "..") {
         return Err(AuthorizationError::InvalidParameter("agent_name"));
     }
     if name.chars().count() > AGENT_NAME_MAX_CHARACTERS {
         return Err(AuthorizationError::AgentNameTooLong);
+    }
+    Ok(())
+}
+
+/// Only for a name being set: a stored agent keeps one with an ID's shape.
+pub(crate) fn refuse_id_shaped_agent_name(name: &str) -> Result<(), AuthorizationError> {
+    if is_id_shaped(name.trim()) {
+        return Err(AuthorizationError::InvalidParameter("agent_name"));
     }
     Ok(())
 }

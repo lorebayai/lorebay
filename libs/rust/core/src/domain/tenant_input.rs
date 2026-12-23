@@ -49,6 +49,14 @@ impl TenantSlug {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// A slug being read, not set: one stored before IDs were refused may have an ID's shape.
+    pub fn stored(value: String) -> Result<Self, TenantInputError> {
+        match Self::try_from(value.clone()) {
+            Err(TenantInputError::IdShapedSlug) => Ok(Self(value)),
+            parsed => parsed,
+        }
+    }
 }
 
 impl TryFrom<String> for TenantSlug {

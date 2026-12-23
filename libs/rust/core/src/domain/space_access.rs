@@ -261,7 +261,7 @@ async fn wrong_namespace_error(
     caller: &Caller,
     slug: &str,
 ) -> Result<TenantError, TenantError> {
-    if !caller.is_agent() || TenantSlug::try_from(slug.to_owned()).is_err() {
+    if !caller.is_agent() || TenantSlug::stored(slug.to_owned()).is_err() {
         return Ok(TenantError::NotFound);
     }
     let Some(own) = tenants_by_id(transaction, from_ref(&caller.tenant_id))

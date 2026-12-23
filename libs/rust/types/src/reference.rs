@@ -31,7 +31,8 @@ impl<'a> Reference<'a> {
 
 /// True for every text form of a UUID; no slug, username or name may have it.
 pub fn is_id_shaped(value: &str) -> bool {
-    Uuid::try_parse(value).is_ok()
+    // `try_parse` knows the `urn:uuid:` prefix only in lowercase.
+    Uuid::try_parse(&value.to_ascii_lowercase()).is_ok()
 }
 
 /// The one record that an ID and a name both name. Look each up only among what the caller may

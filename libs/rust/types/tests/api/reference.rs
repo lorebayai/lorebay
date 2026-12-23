@@ -32,6 +32,7 @@ fn is_id_shaped_matches_every_written_form() {
         &ID.replace('-', ""),
         &format!("{{{ID}}}"),
         &format!("urn:uuid:{ID}"),
+        &format!("urn:uuid:{ID}").to_uppercase(),
     ] {
         assert!(is_id_shaped(value), "{value}");
     }
