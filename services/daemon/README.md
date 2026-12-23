@@ -21,8 +21,7 @@ optional. Startup runs OSS (`lorebay_migration`) and Host (`lorebayd_migration`)
 migrations under one lock; earlier schemas refuse, and an empty database with
 the users file recreates accounts. Absent `server_setting` rows start with
 unlimited quotas, everyone as creator and admins as ownerless takers (persisted;
-no editor). `readiness` probes `/readyz` on `internal_listen_address` (0/1).
-See [the deployment guide](../../deploy/README.md#usage) for hashing/users-file.
+no editor). `readiness` probes `/readyz` on `internal_listen_address` (0/1). See [the deployment guide](../../deploy/README.md#usage) for hashing/users-file.
 
 Regenerate `lorebayd_users_file_account` from disposable Postgres 18:
 
@@ -82,7 +81,7 @@ changes no process environment. Relative paths use the working directory. The de
 | `storage.key_file` | `<data_directory>/keys` | Private master-key JSON file |
 | `storage.root`, `storage.s3.*` | `lorebay`, unset | [Storage configuration](../../libs/rust/storage/README.md#configuration) |
 | `http.trusted_proxies` | `[]` | Trusted proxy addresses and CIDRs |
-| `live.bus` | `in_process` | `in_process` or `postgres`; share `postgres` across processes on one Postgres database; single-role Postgres with `in_process` refuses start, naming `live.bus` ([live](../../libs/rust/live/README.md)) |
+| `live.bus`, `live.replay_seconds`, `live.replay_margin_ms` | `in_process`, `30`, `2000` | `in_process` or `postgres`; share `postgres` across processes on one Postgres database; single-role Postgres with `in_process` refuses start, naming `live.bus`. The `replay_*` keys bound what a page's stream is sent from before it opened ([live](../../libs/rust/live/README.md#configuration)) |
 | `jobs.leases` | `in_process` | `in_process` or `postgres`; use `postgres` across several processes |
 | `telemetry.log_filter`, `telemetry.log_format` | `info`, `json` | Tracing filter and `json` or `text` stdout logs |
 | `telemetry.otlp_endpoint`, `telemetry.export_interval_ms` | Unset, `10000` | Optional collector URL and positive export interval |

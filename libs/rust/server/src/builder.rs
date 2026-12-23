@@ -761,8 +761,9 @@ impl ServerBuilder {
             .context("missing ErasureRegistry")?;
         self.build_jobs(blobs, &erasure, root.clone(), (&bus, &directory))?;
         let wake = self.parts.get::<EventWake>().context("missing EventWake")?;
+        let revisions = Arc::new(database.clone());
         self.parts.insert(
-            Hub::start_with_revisions(bus, wake, hub_stop.clone(), Arc::new(database.clone()))
+            Hub::start_with_revisions(bus, wake, hub_stop.clone(), revisions, &self.config.live)
                 .await?,
         );
         Ok(erasure)

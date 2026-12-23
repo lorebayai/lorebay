@@ -145,6 +145,7 @@ impl ServerConfig {
     pub fn validate(&self) -> Result<(), SectionsError> {
         let backend = self.validate_database_url()?;
         self.identity.validate()?;
+        self.live.validate()?;
         self.validate_org()?;
         if self.roles.is_empty() {
             return Err(invalid("roles", "must contain serve, work, or both"));

@@ -3416,6 +3416,7 @@ dependencies = [
  "chrono",
  "futures-util",
  "lorebay-auth",
+ "lorebay-config",
  "lorebay-core",
  "lorebay-database",
  "lorebay-http",

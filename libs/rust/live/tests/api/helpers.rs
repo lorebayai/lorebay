@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::body::{Body, HttpBody};
-use futures_util::StreamExt;
 use futures_util::future::{BoxFuture, ready};
 use futures_util::stream::BoxStream;
+use futures_util::{FutureExt, StreamExt};
 use lorebay_core::{Hint, LiveBus, LiveMessage, Scope};
 use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, migrate};
 use lorebay_jobs::{InProcessLeases, JobLeases, PostgresLeases, ProcessRole, RunnerSettings};
@@ -21,6 +21,7 @@ use lorebay_types::Secret;
 use sea_orm::DatabaseConnection;
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use thiserror::Error;
+use tokio::task::yield_now;
 use tokio::time::timeout;
 
 pub const WAIT: Duration = Duration::from_secs(60);
@@ -98,6 +99,13 @@ pub async fn message(stream: &mut BoxStream<'static, LiveMessage>) -> Result<Liv
     timeout(WAIT, stream.next())
         .await?
         .context("the live subscription closed before the next message")
+}
+
+/// Asserts that no frame waits, including one held for a fresh access check.
+pub async fn assert_no_frame(stream: &mut LiveStream) {
+    assert!(stream.next().now_or_never().is_none());
+    yield_now().await;
+    assert!(stream.next().now_or_never().is_none());
 }
 
 #[expect(

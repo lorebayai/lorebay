@@ -42,11 +42,14 @@ second. `announce` and `wake` deliver presence and wake messages directly.
 Start one `Hub` per serving process with the bus and local `EventWake`.
 Startup waits for the subscription and returns an error if stopped first.
 Open streams with the page's scopes and a `ScopeCheck`. For a live view,
-supply the object ID and the viewer's person ID. Use `LiveStream::into_sse`
-to serve authorized hints and resync events as server-sent events. A hint
-names one scope and includes the zero-based `at` for a switcher space.
-A resync lists unique authorized scope names, with one `switcher` entry
-for any number of switcher spaces in the resync.
+supply the object ID and the viewer's person ID. Set `StreamScopes::read_age`
+to the age of the page's read, and the stream first sends what the hub heard
+since then, or one resync when the read is older than what the hub remembers.
+`Hub::start_with_revisions` takes `Config`; `Hub::start` uses its defaults.
+Use `LiveStream::into_sse` to serve authorized hints and resync events as
+server-sent events. A hint names one scope and includes the zero-based `at`
+for a switcher space. A resync lists unique authorized scope names, with one
+`switcher` entry for any number of switcher spaces in the resync.
 
 To turn Core events into scoped hints, construct `LiveHintConsumer` with the
 bus and the event kinds and schema versions it reads. Register its position
@@ -65,3 +68,11 @@ unreadable IDs. `state` requires `Hub` and `Released` in `Parts`. Hosts mount
 streams behind `live` and viewer reads behind `presence`, with `web_api`
 required for both. `StreamPresence::Withheld` keeps ordinary live-view hints
 while suppressing presence announcements and delivery.
+
+## Configuration
+
+| Key | Default | Values |
+| --- | --- | --- |
+| `live.bus` | `in_process` | `in_process` or `postgres`; processes on one database share `postgres` |
+| `live.replay_seconds` | `30` | How long a process remembers what it heard, for a stream that opens late; at least 1 |
+| `live.replay_margin_ms` | `2000` | Added to a page's read age to cover its stream's request; below `live.replay_seconds` |
