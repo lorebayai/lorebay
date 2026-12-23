@@ -55,10 +55,11 @@ test("core/spaces/tasks: Cancel an abandoned task from its page", async ({
   const old = `${org.slug}/${space.slug}`;
   const now = `${org.slug}/${renamed}`;
   const moved = session.page.getByText("This space moved.", { exact: true });
-  await view.openAt(old, now);
+  await view.openAt(old, `${now}/tasks`);
   await expect(moved).toBeVisible();
-  await expectLinkNotice(session.page);
-  await expect(session.page.getByText(/notice=moved/u)).toHaveCount(0);
+  await expect(
+    session.page.getByRole("link", { name: new RegExp(title) }),
+  ).toBeVisible();
   const countPageLoads = (taskKey: string) => {
     const requests: Request[] = [];
     const record = (request: Request) => {
