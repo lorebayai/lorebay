@@ -815,11 +815,18 @@ async fn load_vendor_marks<'a>(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
-    access
-        .state
-        .agent_vendor_marks(access.tx, access.tenant, &ids, access.state.read_time())
-        .await
-        .map_err(FeedError::Internal)
+    let now = access.state.read_time();
+    let mut marks = HashMap::new();
+    for batch in ids.chunks(200) {
+        marks.extend(
+            access
+                .state
+                .agent_vendor_marks(access.tx, access.tenant, batch, now)
+                .await
+                .map_err(FeedError::Internal)?,
+        );
+    }
+    Ok(marks)
 }
 
 async fn load_verdicts<'a>(

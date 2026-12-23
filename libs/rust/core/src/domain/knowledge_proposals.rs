@@ -166,13 +166,14 @@ pub struct KnowledgeProposalActor {
 #[builder(field_defaults(setter(into)))]
 pub struct KnowledgeProposalVendor {
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     pub code: Option<String>,
     pub name: String,
     #[serde(
         skip_serializing_if = "Option::is_none",
         serialize_with = "serialize_optional_strength"
     )]
-    #[schema(value_type = Option<String>)]
+    #[schema(value_type = Option<String>, nullable = false)]
     pub strength: Option<VendorStrength>,
 }
 

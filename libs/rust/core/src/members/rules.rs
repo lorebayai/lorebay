@@ -301,7 +301,10 @@ async fn add_vendor_marks(
         .map_err(SpaceMemberError::Internal)?;
     let agents = page.items.iter_mut().flat_map(|group| &mut group.agents);
     for (agent, id) in agents.zip(agent_ids) {
-        agent.agent.vendor = marks.get(&id).map(KnowledgeProposalVendor::from);
+        agent.agent.vendor = marks
+            .get(&id)
+            .filter(|_| !agent.agent.name.is_empty())
+            .map(KnowledgeProposalVendor::from);
     }
     Ok(())
 }
