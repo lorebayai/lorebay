@@ -81,6 +81,8 @@ export type MyAgentsClientProps = {
   preservedNamespace?: string;
   memberSpaces: readonly AgentMemberSpace[];
   initialJoin?: InitialJoin;
+  /** Opens the connect steps on arrival, for the space `initialJoin` holds. */
+  openConnect?: boolean;
   otherNamespaces: readonly { slug: string; name: string; count: number }[];
   permissions: readonly string[];
   myAgentsBand?: ReactNode;
@@ -121,6 +123,7 @@ function MyAgentsClientInNamespace({
   preservedNamespace,
   memberSpaces,
   initialJoin,
+  openConnect = false,
   otherNamespaces,
   permissions,
   myAgentsBand,
@@ -191,8 +194,9 @@ function MyAgentsClientInNamespace({
   }
   const shownQuery = queryState.shown;
   const [receipt, setReceipt] = useState<string>();
-  const [selection, setSelection] =
-    useState<MyAgentsViewProps["selection"]>(null);
+  const [selection, setSelection] = useState<MyAgentsViewProps["selection"]>(
+    openConnect ? { kind: "join" } : null,
+  );
   const [decisions, setDecisions] = useState<Record<string, AgentDecision>>({});
   const holdTimers = useRef(new Map<string, number>());
   const seededDecisions = useRef(new Set<string>());
@@ -328,6 +332,7 @@ function MyAgentsClientInNamespace({
     namespace: { slug: namespace.slug, name: namespace.name },
     memberSpaces,
     initialJoin,
+    initialView: openConnect ? "connect" : "prompt",
     webBase,
     flowOpen: selection?.kind === "join",
     onReceipt: setReceipt,
@@ -746,7 +751,7 @@ function MyAgentsClientInNamespace({
       }}
       receipt={receipt}
       onBack={() => {
-        const href = basedRouteHref(webBase, "home") ?? routePath("home");
+        const href = basedRouteHref(webBase, "start") ?? routePath("start");
         frameContext.frame.onNavigate(href);
       }}
       onRefresh={() => {

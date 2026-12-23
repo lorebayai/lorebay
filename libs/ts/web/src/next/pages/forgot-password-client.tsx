@@ -26,7 +26,6 @@ import { useAuthSubmission } from "../auth/use-auth-submission";
 export function ForgotPasswordClient({
   action,
   entry,
-  hosted,
   signInHref,
   botCheck,
   delivery,
@@ -36,7 +35,6 @@ export function ForgotPasswordClient({
     form: FormData,
   ) => Promise<RecoveryResult>;
   entry: AccountEntry;
-  hosted: boolean;
   signInHref?: string;
   botCheck: BotCheckConfig | null;
   delivery?: ChallengeDelivery;
@@ -126,7 +124,6 @@ export function ForgotPasswordClient({
               : undefined
           }
           onSubmit={() => {}}
-          onHostedStart={hosted ? () => {} : undefined}
           controls={{ action: formAction, onSubmit }}
           challenge={challenge}
           challengeField={challengeField}

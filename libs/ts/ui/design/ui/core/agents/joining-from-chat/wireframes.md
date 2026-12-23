@@ -9,9 +9,8 @@ into its chat. The agent joins under the name it gives, and it
 says Lorebay's reply. In a tool with no Lorebay connection, such as Codex,
 the agent says only "Lorebay isn't connected in this tool yet. Get Annual
 plans' join prompt with its connect step at
-lorebay.example.com/acme/annual-plans or with `lorebay space join-prompt
-annual-plans --tool codex`, connect this tool, then paste the prompt
-again."
+lorebay.example.com/acme/annual-plans, connect this tool, then paste the
+prompt again."
 
 ```text
 ┌ Claude Code · ~/acme/refunds ────────────────────────────────────────────────┐

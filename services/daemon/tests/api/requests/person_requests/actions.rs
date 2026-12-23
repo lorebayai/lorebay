@@ -486,11 +486,14 @@ async fn request_waiting_words_follow_connected_agents_and_suppress_own_sponsor(
         json!({"to":to,"question":"Which region?"}),
     )
     .await;
+    let space = format!("{}/team/team", server.public_url.trim_end_matches('/'));
+    let at = |key: &Value| format!("{space}/requests/{}", key.as_str().unwrap());
     assert_eq!(
         false_urgent["say"],
         format!(
-            "{} is waiting on bob, and no agent of bob's here brings it. Tell bob, who reads it from the Lorebay CLI: lorebay request list.",
-            false_urgent["key"].as_str().unwrap()
+            "{} is waiting on bob, and no agent of bob's here brings it. Tell bob, who reads it at {}.",
+            false_urgent["key"].as_str().unwrap(),
+            at(&false_urgent["key"])
         )
     );
     let own_question = ask_words(
@@ -512,8 +515,9 @@ async fn request_waiting_words_follow_connected_agents_and_suppress_own_sponsor(
     assert_eq!(
         false_look["say"],
         format!(
-            "{} waits for bob to look; bob sees it when bob next runs lorebay request list.",
-            false_look["key"].as_str().unwrap()
+            "{} waits for bob to look at {}.",
+            false_look["key"].as_str().unwrap(),
+            at(&false_look["key"])
         )
     );
     authorize_for(&server, &bob, "Responder").await;

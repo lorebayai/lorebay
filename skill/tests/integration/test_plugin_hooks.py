@@ -4552,7 +4552,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         once = [
             "9 requests wait on you:",
             "4 more requests wait on you in spaces Harbor hasn't joined.",
-            "Your person can read them with the Lorebay CLI: lorebay request list --space acme/<space>",
+            "Your person can read them in their Lorebay Inbox.",
         ]
         states = ["Working", "Working · claim lapsed", "Waiting on a person", "Working", "Working"]
         once += [f"T-{n} (task_id: task-{n}) · Audit release notes {n} · Annual plans · {state} · Finished step {n}" for n, state in enumerate(states, 1)]
@@ -4651,7 +4651,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
 
     def test_session_start_words_answers_without_a_space(self):
         instruction = "Call get_session_start with agent_id to select an agent for this session."
-        sentence = "Your person can read them with the Lorebay CLI: lorebay request list --space acme/<space>"
+        sentence = "Your person can read them in their Lorebay Inbox."
         agents = [{"id": "a-1", "name": "Harbor"}, {"id": "a-2", "name": "Tern"}]
         join = {"agent_id": "a-1", "space_id": "sp-1", "state": "pending", "request": None, "waiting_on": ["p-1"]}
         no_space = {

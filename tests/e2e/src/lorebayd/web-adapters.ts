@@ -134,6 +134,8 @@ export async function webAdapters(
       resendConfirmation: (form, cookies) =>
         inRequest(() => ossAuth.resendConfirmation(form, cookies), cookies),
       recover: (form) => inRequest(() => ossAuth.recover(form)),
+      readRecoveryReference: (cookies) =>
+        inRequest(() => ossAuth.readRecoveryReference(cookies), cookies),
       resumeSecondStep: () => inRequest(() => ossAuth.resumeSecondStep()),
       verifySecondStep: (code) =>
         inRequest(() => ossAuth.verifySecondStep(code)),

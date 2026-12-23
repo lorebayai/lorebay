@@ -78,7 +78,7 @@ pub(super) async fn run(
     mode: OutputMode,
 ) -> Result<Outcome> {
     if let Some(agent) = &store.agent {
-        return agent_shell::refuse_person_only(store, agent, COMMENT_GROUP).await;
+        return agent_shell::refuse_person_only(store, agent, COMMENT_GROUP, None).await;
     }
     match command {
         CommentCommand::List {

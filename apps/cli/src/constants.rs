@@ -66,6 +66,7 @@ pub(crate) const USAGE_EXIT: u8 = 2;
 pub(crate) const VALIDATION_FAILED: &str = "validation.failed";
 pub(crate) const WAITING_EXIT: u8 = 5;
 pub(crate) const WEB_API_SURFACE: &str = "web_api";
+pub(crate) const WEB_SURFACE: &str = "web";
 pub(crate) const MEMBER_GROUP: &str = "member";
 pub(crate) const NAMESPACE_GROUP: &str = "namespace";
 pub(crate) const NAMESPACES: &str = "namespaces";

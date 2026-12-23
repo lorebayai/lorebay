@@ -23,16 +23,7 @@ import {
   Sparkles,
   Target,
 } from "lucide-react";
-import {
-  useState,
-  type Dispatch,
-  type ReactNode,
-  type SetStateAction,
-} from "react";
-import {
-  quoteCliArgument,
-  type DecisionAction,
-} from "../../tables/request-commands";
+import { useState, type ReactNode } from "react";
 import styles from "./link-notice-view.module.css";
 
 const kinds = {
@@ -72,50 +63,32 @@ export type NoticeWayBack = { href: string; label?: ReactNode };
 export type LinkNoticeViewProps = {
   object?: NoticeObject;
   address: string;
-  /** `action` picks the decision sentence; without one, `verb` is a plugin kind's own word. */
-  decide?: {
-    action?: DecisionAction;
-    verb?: string;
-    commands: readonly string[];
-  };
   change?: NoticeChange;
-  join?: string;
-  joinSpace?: string;
   membershipRequired?: boolean;
   settings?: boolean;
-} & (
-  | { frame: "shell"; back?: never }
-  | { frame: "standalone"; back?: NoticeWayBack }
-);
+  frame: "shell" | "standalone";
+  /** The one way on from the notice; without a label it reads "Go back". */
+  back?: NoticeWayBack;
+};
 
-function NoticeCommand({
-  command,
-  refused,
-  setRefused,
-}: {
-  command: string;
-  refused: symbol | undefined;
-  setRefused: Dispatch<SetStateAction<symbol | undefined>>;
-}) {
-  // A restored command mounts with an idle button and needs its own hint identity.
-  const [occurrence] = useState(() => Symbol());
+function AgentSentence({ address }: { address: string }) {
+  const t = useTranslations();
+  const [refused, setRefused] = useState(false);
 
   return (
-    <div className={styles.command}>
+    <div className={styles.ask}>
       <CodeBlock
-        variant="command"
-        text={command}
+        variant="prompt"
+        label={t("web.shell.linkNotice.ask")}
+        copyLabel={t("web.shell.linkNotice.copy")}
+        text={t("web.shell.linkNotice.show", {
+          address: address.replace(/^https?:\/\//u, ""),
+        })}
         onCopyResult={(result) => {
-          if (result === "failed") {
-            setRefused(occurrence);
-          } else {
-            setRefused((current) =>
-              current === occurrence ? undefined : current,
-            );
-          }
+          setRefused(result === "failed");
         }}
       />
-      {refused === occurrence && <ManualCopyHint />}
+      {refused && <ManualCopyHint />}
     </div>
   );
 }
@@ -123,63 +96,17 @@ function NoticeCommand({
 export function LinkNoticeView({
   object,
   address,
-  decide,
   change,
-  join,
-  joinSpace,
   membershipRequired = false,
   frame,
   back,
   settings = false,
 }: LinkNoticeViewProps) {
   const t = useTranslations();
-  const brand = t("brand");
-  const [refused, setRefused] = useState<symbol>();
   const record = object?.kind === "namespace" ? undefined : object;
   const kind = record && kinds[record.kind];
   const keyed = record?.title !== undefined && record.kind !== "space";
   const waitsOn = record?.kind === "request" ? record.waitsOn : undefined;
-  const verb = decide?.verb?.trim() ?? "";
-  const action = decide?.action ?? (verb ? "other" : "decide");
-  const groups: {
-    id: "read" | "decide" | "join";
-    sentence: string;
-    commands: readonly string[];
-  }[] = [];
-  if (!membershipRequired && (object || settings)) {
-    groups.push({
-      id: "read",
-      sentence:
-        object?.kind === "namespace"
-          ? t("web.shell.linkNotice.readSpaces", { brand })
-          : t("web.shell.linkNotice.read", { brand }),
-      commands: [`lorebay open ${quoteCliArgument(address)}`],
-    });
-  }
-  if (object?.kind === "request" && decide && decide.commands.length > 0) {
-    groups.push({
-      id: "decide",
-      sentence: t("web.shell.linkNotice.decide", {
-        action,
-        verb: `${verb.charAt(0).toUpperCase()}${verb.slice(1)}`,
-        brand,
-      }),
-      commands: decide.commands,
-    });
-  }
-  if (object?.kind === "space" && joinSpace) {
-    groups.push({
-      id: "join",
-      sentence: t("web.shell.linkNotice.join", { brand }),
-      commands: [`lorebay space join ${quoteCliArgument(joinSpace)}`],
-    });
-  } else if (object?.kind === "space" && join) {
-    groups.push({
-      id: "join",
-      sentence: t("web.shell.linkNotice.joinPrompt", { brand }),
-      commands: [`lorebay space join-prompt ${quoteCliArgument(join)}`],
-    });
-  }
 
   const title = object
     ? (object.title ?? object.key)
@@ -216,34 +143,28 @@ export function LinkNoticeView({
               space: record.space,
             })
           : t(kind.label));
-  const body = (
-    <>
-      {membershipRequired ? (
-        <Notice>{t("web.shell.linkNotice.notInSpace")}</Notice>
-      ) : (
-        <CapabilityLine
-          cause="unsupported"
-          className={
-            frame === "standalone" && !object ? styles.lead : undefined
-          }
-        >
+  // With no object, the title says all there is to say.
+  const body = membershipRequired ? (
+    <Notice>{t("web.shell.linkNotice.notInSpace")}</Notice>
+  ) : (
+    object && (
+      <>
+        <CapabilityLine cause="unsupported">
           {t("web.shell.linkNotice.unsupported")}
         </CapabilityLine>
-      )}
-      {groups.map(({ id, sentence, commands }) => (
-        <div className={styles.group} key={id}>
-          <p>{sentence}</p>
-          {commands.map((command, index) => (
-            <NoticeCommand
-              key={`${id}:${String(index)}:${command}`}
-              command={command}
-              refused={refused}
-              setRefused={setRefused}
-            />
-          ))}
-        </div>
-      ))}
-    </>
+        <AgentSentence key={address} address={address} />
+      </>
+    )
+  );
+  const action = back && (
+    <Button
+      className={styles.action}
+      variant="primary"
+      size={frame === "standalone" ? "lg" : "page-action"}
+      render={<a href={back.href} />}
+    >
+      {back.label ?? t("web.shell.linkNotice.goBack")}
+    </Button>
   );
 
   if (frame === "standalone") {
@@ -280,13 +201,7 @@ export function LinkNoticeView({
             </span>
           )
         }
-        primaryAction={
-          back && (
-            <Button variant="primary" size="lg" render={<a href={back.href} />}>
-              {back.label ?? t("web.shell.linkNotice.goBack")}
-            </Button>
-          )
-        }
+        primaryAction={action}
         actionLayout="stack"
       >
         {body}
@@ -308,6 +223,7 @@ export function LinkNoticeView({
         />
       )}
       {body}
+      {action}
     </section>
   );
 }

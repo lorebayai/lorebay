@@ -30,28 +30,26 @@
   font: var(--type-mono-md);
 }
 
-.lead {
-  justify-content: center;
-}
-
 .notice[data-settings] {
   max-inline-size: 100%;
   margin-inline: 0;
   padding-block: 0;
 }
 
-.group,
-.command {
+.ask {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-xs);
-  font: var(--type-body-md);
 }
 
-.group p {
-  margin: 0;
-  overflow-wrap: anywhere;
-  text-wrap: pretty;
+.notice .action {
+  justify-self: start;
+}
+
+@media (width <= 640px) {
+  .notice .action {
+    justify-self: stretch;
+  }
 }
 
 .kindIcon {

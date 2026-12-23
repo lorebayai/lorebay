@@ -5,9 +5,12 @@ import {
 import { withLocale } from "../../ui/.storybook/locale";
 import { uiMessages } from "@lorebay/ui/messages";
 import { webMessages } from "../messages";
+import { drawUnbuiltPages } from "../src/shell/route-navigation";
 import type { Preview } from "@storybook/react-vite";
 import { useEffect, type ReactNode } from "react";
 import "@lorebay/ui/styles.css";
+
+drawUnbuiltPages();
 
 function FoundationGlobals({
   theme,

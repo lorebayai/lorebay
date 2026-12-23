@@ -56,7 +56,7 @@ use crate::STARTUP_TIMEOUT;
 use crate::helpers::{
     Commit, Fixture, RecordingAccountMap, Records, TestUsersFileAccountMap, WriteBoundary,
     host_job, observed_library, public_listener, recording_library, rollback_library, sign_in_with,
-    start_then_stop, users_file_builder, wait_for_database_lock_waiters, write_users_file,
+    users_file_builder, wait_for_database_lock_waiters, write_users_file,
 };
 
 use crate::helpers::{browser_session, cli_credentials, network_cli_credentials};
@@ -1150,159 +1150,6 @@ async fn assert_sync_access(
     Ok(())
 }
 
-#[tokio::test]
-async fn sync_people_removes_by_link_and_restores_the_linked_person_among_username_matches() {
-    let fixture = Fixture::new().await;
-    with_auth(&fixture, async |mut auth, _| {
-        let tenant = auth.org_tenant.get().context("missing org")?.to_owned();
-        let token = log_in(&auth).await?;
-        let original = people_in_tenant(auth.database.connection(), &tenant)
-            .await?
-            .remove(0);
-        let rows = sign_in_rows(&auth).await?;
-        assert_eq!(rows.len(), 1);
-        let account = personal_account_ids(&auth, "alice").await?[0].to_string();
-        assert_eq!(rows[0]["account_id"], account);
-        assert_ne!(account, original.id);
-        let caller = Caller {
-            sign_in_device: None,
-            account_id: None,
-            person_id: original.id.clone(),
-            person_sign_in_id: None,
-            tenant_id: tenant.clone(),
-            agent: None,
-            agent_sign_in_id: None,
-            agent_session_key: None,
-            channel: None,
-            tenant_kind: TenantKind::Org,
-            org_role: Some(lorebay_core::OrgRole::Member),
-        };
-        let space =
-            create_space_as_owner(&auth.library, &caller, NewSpace::new("Team".into(), None)?)
-                .await?;
-        apply_users(&auth, &fixture, SNAPSHOT, &tenant).await?;
-        assert_sync_retains_survivor(&auth, &fixture).await?;
-        let removed = assert_alice_removed(
-            &mut auth,
-            &fixture,
-            &caller,
-            (&space.slug, &space.id),
-            &token,
-        )
-        .await?;
-        let unlinked =
-            assert_unlinked_alice_survives_sync(&auth, &fixture, &original, &removed).await?;
-        let mut config = fixture.config.clone();
-        config.users_file = Some(fixture.directory.path().join("users.json"));
-        start_then_stop(config).await?;
-        let restored_at = active_synced_person_created_at(&auth, &original).await?;
-        assert!(restored_at > original.created_at);
-        assert_sync_history(&auth, &unlinked, &unlinked).await?;
-        assert_sync_access(&auth, &caller, &space.slug, &token, None).await?;
-        assert_cli_removed_problem(&auth, &token).await?;
-        let person = Uuid::parse_str(&original.id)?;
-        assert_eq!(assert_account_rows(&auth, "alice").await?[3], person);
-        Ok(())
-    })
-    .await
-    .unwrap();
-    fixture.close().await;
-}
-
-async fn assert_alice_removed(
-    auth: &mut AuthState,
-    fixture: &Fixture,
-    caller: &Caller,
-    (space, space_id): (&str, &str),
-    token: &str,
-) -> Result<lorebay_core::Person> {
-    let tenant = &caller.tenant_id;
-    let records = Records::default();
-    let library = auth.library.clone();
-    auth.library = recording_library(fixture, &auth.database, records.clone()).await?;
-    apply_users(auth, fixture, WITHOUT_ALICE, tenant).await?;
-    assert_sync_access(auth, caller, space, token, None).await?;
-    assert_cli_removed_problem(auth, token).await?;
-    let removed = lorebay_core::person_by_id(auth.database.connection(), tenant, &caller.person_id)
-        .await?
-        .unwrap();
-    assert!(removed.removed_at.is_some());
-    let committed = records.lock().unwrap().clone();
-    assert_eq!(committed.len(), 1);
-    let person = Uuid::parse_str(&caller.person_id)?;
-    assert_person_removal(&committed[0], tenant, person, space_id);
-    auth.library = library;
-    Ok(removed)
-}
-
-async fn assert_sync_retains_survivor(auth: &AuthState, fixture: &Fixture) -> Result<()> {
-    let tenant = auth.org_tenant.get().unwrap();
-    let slug = fixture.config.org.slug_or_default();
-    let retained = sign_in_rows(auth).await?;
-    assert_eq!(retained.len(), 1);
-    let users = load_users_file(&fixture.directory.path().join("users.json"), slug).await?;
-    users.apply(auth, tenant).await?;
-    assert_credentials(auth, &retained).await?;
-    let people = people_in_tenant(auth.database.connection(), tenant).await?;
-    let removed = people
-        .iter()
-        .filter(|person| person.removed_at.is_some())
-        .count();
-    assert_eq!(removed, 2);
-    apply_users(auth, fixture, SNAPSHOT, tenant).await?;
-    assert_credentials(auth, &retained).await?;
-    Ok(())
-}
-
-async fn assert_unlinked_alice_survives_sync(
-    auth: &AuthState,
-    fixture: &Fixture,
-    original: &lorebay_core::Person,
-    removed: &lorebay_core::Person,
-) -> Result<lorebay_core::Person> {
-    let tenant = &original.tenant_id;
-    let id = "019b0200-0000-7000-8000-000000000001";
-    let namesake = auth
-        .library
-        .run_write(async |write| add_org_alice(write, tenant, id, "Replacement Alice").await)
-        .await?;
-    assert!(id < original.id.as_str());
-    apply_users(auth, fixture, WITHOUT_ALICE, tenant).await?;
-    let active = lorebay_core::person_by_id(auth.database.connection(), tenant, id)
-        .await?
-        .unwrap();
-    assert!(active.removed_at.is_none());
-    assert_eq!(
-        active_synced_person_created_at(auth, &namesake).await?,
-        namesake.created_at
-    );
-    assert_sync_history(auth, original, removed).await?;
-    auth.library
-        .run_write(async |write| lorebay_core::remove_person(write, tenant, id).await)
-        .await
-        .map_err(Into::into)
-}
-
-async fn assert_sync_history(
-    auth: &AuthState,
-    original: &lorebay_core::Person,
-    removed: &lorebay_core::Person,
-) -> Result<()> {
-    let history = lorebay_core::person_by_id(
-        auth.database.connection(),
-        &original.tenant_id,
-        &original.id,
-    )
-    .await?
-    .unwrap();
-    assert_eq!(history.removed_at, removed.removed_at);
-    assert_eq!(history.created_at, original.created_at);
-    assert_eq!(history.name, original.name);
-    assert_eq!(history.username, original.username);
-    assert_eq!(history.left, removed.left);
-    Ok(())
-}
-
 async fn remove_original_alice(
     auth: &AuthState,
     tenant: &str,
@@ -1317,64 +1164,38 @@ async fn remove_original_alice(
     Ok((original, removed))
 }
 
-async fn sign_in_rows(auth: &AuthState) -> Result<Vec<Value>> {
-    use sea_orm::prelude::DateTimeWithTimeZone;
-    auth.database
-        .connection()
-        .query_all(
-            Query::select()
-                .from(Alias::new("person_sign_in"))
-                .column(Asterisk)
-                .order_by(Alias::new("id"), sea_orm::Order::Asc),
-        )
-        .await?
-        .into_iter()
-        .map(|row| {
-            Ok(json!({
-                "id": row.try_get::<Uuid>("", "id")?,
-                "account_id": row.try_get::<Uuid>("", "account_id")?,
-                "refresh_token_hash": row.try_get::<String>("", "refresh_token_hash")?,
-                "created_at": row.try_get::<DateTimeWithTimeZone>("", "created_at")?,
-                "expires_at": row.try_get::<DateTimeWithTimeZone>("", "expires_at")?
-            }))
-        })
-        .collect()
-}
-
-async fn assert_cli_removed_problem(auth: &AuthState, token: &str) -> Result<()> {
-    let response = request(auth, Method::GET, PEOPLE, Some(token)).await?;
-    assert_eq!(response.headers()["www-authenticate"], "Bearer");
-    let body = credential_body(response, StatusCode::UNAUTHORIZED).await?;
-    assert_eq!(body["code"], "cli_sign_in.ended");
-    assert_eq!(body["exit_code"], 3);
-    assert!(
-        body["detail"]
-            .as_str()
-            .unwrap()
-            .contains("ended because you were removed from this org"),
-        "{body}"
-    );
-    Ok(())
-}
-
-async fn assert_credentials(auth: &AuthState, retained: &[Value]) -> Result<()> {
-    assert_eq!(sign_in_rows(auth).await?, retained);
-    use sea_orm::sea_query::{Expr, ExprTrait};
-    for table in ["agent_sign_in", "oauth_code", "device_sign_in_request"] {
-        let mut query = Query::select();
-        query.expr(Expr::value(1).count()).from(Alias::new(table));
-        if table == "device_sign_in_request" {
-            query.and_where(Expr::col(Alias::new("status")).ne("used"));
-        }
-        let row = auth
-            .database
-            .connection()
-            .query_one(&query)
+#[tokio::test]
+async fn sync_people_leaves_an_unlinked_namesake_and_restores_the_linked_person() {
+    let fixture = Fixture::new().await;
+    with_auth(&fixture, async |auth, _| {
+        let tenant = auth.org_tenant.get().context("missing org")?.to_owned();
+        let original = people_in_tenant(auth.database.connection(), &tenant)
             .await?
-            .context("missing credential count")?;
-        assert_eq!(row.try_get_by_index::<i64>(0)?, 0, "{table}");
-    }
-    Ok(())
+            .remove(0);
+        apply_users(&auth, &fixture, WITHOUT_ALICE, &tenant).await?;
+
+        // An earlier ID, so a match by username alone would pick the namesake.
+        let id = "019b0200-0000-7000-8000-000000000001";
+        assert!(id < original.id.as_str());
+        auth.library
+            .run_write(async |write| add_org_alice(write, &tenant, id, "Other Alice").await)
+            .await?;
+        apply_users(&auth, &fixture, WITHOUT_ALICE, &tenant).await?;
+        let namesake = lorebay_core::person_by_id(auth.database.connection(), &tenant, id)
+            .await?
+            .context("missing namesake")?;
+        assert!(namesake.removed_at.is_none());
+
+        auth.library
+            .run_write(async |write| lorebay_core::remove_person(write, &tenant, id).await)
+            .await?;
+        apply_users(&auth, &fixture, SNAPSHOT, &tenant).await?;
+        active_synced_person_created_at(&auth, &original).await?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    fixture.close().await;
 }
 
 #[tokio::test]

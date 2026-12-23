@@ -33,15 +33,21 @@ export const signUpInput = z.object({
   password: newPasswordInput,
 });
 
-/** The account store's password rule is its own: no normalizing, trimming or maximum. */
+/** The account store's password rule is its own: no normalizing or trimming. */
 export function hostedPassword(rule?: Host["passwordRule"]) {
   const password = z.string().min(1, "Enter your password.");
-  return rule
-    ? password.refine(
-        (value) => Array.from(value).length >= rule.minLength,
-        rule.sentence,
+  if (!rule) return password;
+  const { tooLong } = rule;
+  const long = password.refine(
+    (value) => Array.from(value).length >= rule.minLength,
+    rule.sentence,
+  );
+  return tooLong
+    ? long.refine(
+        (value) => new TextEncoder().encode(value).length <= tooLong.maxBytes,
+        tooLong.sentence,
       )
-    : password;
+    : long;
 }
 
 export function newAccountInput(rule?: Host["passwordRule"]) {
