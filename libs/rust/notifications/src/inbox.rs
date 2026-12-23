@@ -2,14 +2,15 @@ use std::collections::{BTreeSet, HashSet};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use lorebay_core::LiveBus;
+use lorebay_auth::raise_display_revision_in;
+use lorebay_core::{Hint, LiveBus, Scope};
 use lorebay_database::{Database, WriteError};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::pipeline::{BusPublish, publish};
+use crate::pipeline::BusPublish;
 use crate::repository::notification::{NotificationRows, StoredUpdate};
 use crate::repository::notification_read::NotificationReadRows;
 use crate::types::SPACES_REMOVED;
@@ -259,7 +260,12 @@ pub(crate) async fn mark_in(
         changed.extend(updated);
     }
     if !changed.is_empty() {
-        publish(bus, tx, [account_id], INBOX_KIND)
+        let revision = raise_display_revision_in(tx, account_id).await?;
+        let hint = Hint {
+            scope: Scope::Account { account_id },
+            kinds: BTreeSet::from([INBOX_KIND.to_owned()]),
+        };
+        bus.publish(tx, &[hint.with_display_revision(revision)])
             .await
             .map_err(BusPublish)?;
     }

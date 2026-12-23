@@ -9,6 +9,7 @@ use chrono::TimeDelta;
 use futures_util::future::{BoxFuture, ready};
 use futures_util::stream::BoxStream;
 use futures_util::{FutureExt, StreamExt};
+use lorebay_auth::display_revisions_in;
 use lorebay_core::{
     Actor, ActorChannel, ActorKind, Applied, Caller, Event, HandlerFailure, Hint, KnowledgeTarget,
     LiveBus, LiveBusCapabilities, LiveMessage, LogHandler, NewKnowledgeEntry, OrgRole, Presence,
@@ -26,11 +27,12 @@ use lorebay_notifications::{
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, DeriveIden};
 use serde_json::{Value, json};
+use tokio::time::timeout;
 use uuid::Uuid;
 
 use super::helpers::{
-    InboxHarness, TestDatabase, append, append_positioned, render_context, seed_directory,
-    seed_tenant_people, with_database,
+    InboxHarness, TestDatabase, WAIT, append, append_positioned, render_context, seed_directory,
+    seed_tenant_people, take_hints, with_database,
 };
 use super::pipeline::{Directory, account_event, commit_part, consumer, fan_out, hints_for, run};
 
@@ -463,6 +465,31 @@ async fn mark_unread_drains_committed_hint_on_idempotent_retry() -> Result<()> {
         .await?;
         assert_inbox_hint(&mut stream, account).await?;
         assert!(!only_update(database, account, tenant).await?.read);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn mark_read_raises_display_revision_and_sends_it_on_inbox_hint() -> Result<()> {
+    with_database(async |db| {
+        let database = &db.database;
+        let connection = database.connection();
+        let harness = InboxHarness::new(db).await?;
+        let account = harness.account;
+        let bus = Arc::new(InProcessLiveBus::default());
+        let update = project_account(db, bus.clone(), account, harness.tenant).await?;
+        bus.drain(database, Duration::ZERO).await?;
+        let before = display_revisions_in(connection, &[account]).await?[&account];
+        let mut stream = bus.subscribe().await?;
+
+        mark_read(database, &*bus, account, &[update.id]).await?;
+
+        let after = display_revisions_in(connection, &[account]).await?[&account];
+        let message = timeout(WAIT, stream.next()).await?.context("no message")?;
+        let mut hints = take_hints(message)?;
+        let revision = hints.pop().context("no hint")?.take_display_revision();
+        assert_eq!((after, revision), (before + 1, Some(after)));
         Ok(())
     })
     .await

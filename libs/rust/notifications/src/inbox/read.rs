@@ -3,7 +3,6 @@ use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 use chrono::{DateTime, TimeDelta, Utc};
-use lorebay_auth::raise_display_revision_in;
 use lorebay_core::{
     CallTarget, Caller, CallerError, InboxRecordRef, InboxRecords, InboxScope, LibraryState,
     SpaceAccessError, SpaceError, Write, WriteCall, WriteOperation, Written, inbox_records,
@@ -339,9 +338,6 @@ async fn mark_inbox_in_tx(
         }
     };
     let changed = mark_in(tx, state.bus.as_ref(), call.account_id, &ids, read_state).await?;
-    if !changed.is_empty() {
-        raise_display_revision_in(tx, call.account_id).await?;
-    }
     write.finish_without_record();
     let marked = changed.len();
     Ok((
