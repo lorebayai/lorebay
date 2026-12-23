@@ -387,6 +387,20 @@ function KnowledgeLibrary(
 
   useLayoutEffect(focusRow, [pathKey, location.entryId, searching]);
 
+  const shownEntry = useRef<string>(undefined);
+  const noticed = Boolean(props.spaceBanner);
+  // On a phone an entry opens inside the list, often below the screen.
+  useLayoutEffect(() => {
+    const id = phone ? location.entryId : undefined;
+    if (shownEntry.current === id) return;
+    shownEntry.current = id;
+    // A page notice, such as a sent change's, stays on screen instead.
+    if (id && !noticed)
+      trailRef.current
+        ?.querySelector('[data-trail-row][aria-expanded="true"]')
+        ?.scrollIntoView({ block: "start" });
+  }, [phone, location.entryId, noticed]);
+
   const availableEntries = new Set(
     all
       .filter(({ removed, proposed }) => !removed && !proposed)
