@@ -8,16 +8,10 @@
   inline-size: 100%;
   max-inline-size: 1280px;
   box-sizing: border-box;
-  margin-inline: auto;
   padding-block: var(--space-lg) var(--space-3xl);
 }
 .loading[data-page="knowledge-entry"]:not([data-inline])[data-phone] {
   padding-block: 0 var(--space-md);
-}
-@media (width >= 1280px) {
-  .loading[data-page="knowledge-entry"]:not([data-inline], [data-phone]) {
-    padding-inline: var(--space-lg);
-  }
 }
 .loading[data-page="org-spaces"] {
   inline-size: 100%;
