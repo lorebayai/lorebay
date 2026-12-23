@@ -50,21 +50,29 @@ export interface OidcCallback {
   freshChallenge?: string;
 }
 
-type SignUpDetails = {
+type RunSignUpForm = {
   name: string;
   email: string;
   password: string;
+  username: string;
   timeZone: string;
   botCheck?: string;
   /** The `signUp` receipt of the pending sign-up this one replaces. */
   replaces?: string;
+  next?: string;
 };
 
-type RunSignUpForm = SignUpDetails & { username: string; next?: string };
-
-/** The account details for a sign-up run by this server or by the account store. */
+/** The account details for a sign-up run by this server, or the address alone for one the account store runs. */
 export type SignUpForm =
-  RunSignUpForm | (SignUpDetails & { mode: "hosted"; next: string });
+  | RunSignUpForm
+  | {
+      mode: "hosted";
+      email: string;
+      next: string;
+      botCheck?: string;
+      /** The `signUp` receipt of the pending sign-up this one replaces. */
+      replaces?: string;
+    };
 
 /** Sends a confirmation link again, from the sign-up receipt or a refused sign-in. */
 export type ResendConfirmation =
@@ -86,6 +94,10 @@ export type RecoveryForm =
       step: "confirm_link";
       code: string;
       kind: ConfirmationKind;
+      /** These three come with a hosted sign-up's link alone. */
+      email?: string;
+      name?: string;
+      password?: string;
     };
 
 /** The purpose the issuer must include as kind on /auth/confirm?code=…&kind=…. */
@@ -155,7 +167,10 @@ export interface WebAuth {
     form: ResendConfirmation,
     cookies: SessionCookies,
   ): Promise<{ kind: "sent"; changes?: CookieChanges } | AuthRefusal>;
-  /** Handles recovery and account email links. Issuers and adapters normalizing links supply the code and its exact purpose. */
+  /**
+   * Handles recovery and account email links, supplied with their exact purpose. A hosted sign-up is refused unless the verified address is `email`.
+   * Where the link may be used and its answer is lost, never throw: answer `signed_in`, or a refusal that is true either way.
+   */
   recover(form: RecoveryForm): Promise<AuthAnswer>;
   /**
    * Records a pass the account store holds, and says what the second step's page draws: `next` when no code is

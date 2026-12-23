@@ -3,32 +3,69 @@
 import { host } from "@host";
 import { z } from "zod";
 
-import type { ConfirmationKind } from "../../server/auth";
+import type { ConfirmationKind, RecoveryForm } from "../../server/auth";
+import { readAccountDiscovery } from "../../server/discovery";
 import { gateConfirmation } from "../../server/gate";
 import {
+  emailInput,
+  newAccountInput,
+} from "../../views/account/accounts/sign-up/account-validation";
+import { hostedSignUpLink } from "../auth/account-entry";
+import {
   confirmationKind,
+  formText,
   localAuthAction,
   opaqueCode,
   readAuthPreamble,
+  validationFailure,
   type AuthFlow,
   type AuthState,
 } from "../auth/auth-action";
 
 const confirmation = z.object({ code: opaqueCode, kind: confirmationKind });
 
+export type ConfirmResult = AuthState<AuthFlow, { name?: string }> & {
+  signedIn?: boolean;
+};
+
 export async function confirmAuthAction(
-  code: string,
-  kind: ConfirmationKind,
-): Promise<AuthState<AuthFlow>> {
-  const input = confirmation.safeParse({ code, kind });
+  link: { code: string; kind: ConfirmationKind; email?: string },
+  _previous: ConfirmResult | null,
+  form: FormData,
+): Promise<ConfirmResult> {
+  const input = confirmation.safeParse(link);
   if (!input.success) return { ok: false, code: "link.invalid" };
-  const access = await readAuthPreamble(() =>
-    gateConfirmation(input.data.kind),
-  );
-  if (!access || access.kind === "notice")
+  const read = await readAuthPreamble(async () => ({
+    access: await gateConfirmation(input.data.kind),
+    discovery: await readAccountDiscovery(),
+  }));
+  if (!read || read.access.kind === "notice")
     return { ok: false, code: "unavailable" };
-  return localAuthAction(
-    () => host.auth.recover({ step: "confirm_link", ...input.data }),
+  const confirm = { step: "confirm_link", ...input.data } as const;
+  if (!hostedSignUpLink(input.data.kind, read.discovery))
+    return localAuthAction(() => host.auth.recover(confirm), { device: true });
+
+  const email = emailInput.safeParse(link.email);
+  if (!email.success) return { ok: false, code: "link.invalid" };
+  const name = formText(form, "name");
+  const draft = name === undefined ? undefined : { name };
+  const account = newAccountInput(host.passwordRule).safeParse({
+    name: name ?? "",
+    password: formText(form, "password") ?? "",
+  });
+  if (!account.success) return { ...validationFailure(account.error), draft };
+  const result = await localAuthAction(
+    () => recoverAccount({ ...confirm, email: email.data, ...account.data }),
     { device: true },
   );
+  return result.ok
+    ? result
+    : { ...result, draft, signedIn: Boolean(read.access.viewer) };
+}
+
+/** Only an answer may end the form, and a thrown API problem would read as one. */
+function recoverAccount(form: RecoveryForm) {
+  return host.auth.recover(form).catch(() => {
+    throw new Error("recover failed");
+  });
 }

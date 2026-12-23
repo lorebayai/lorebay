@@ -172,7 +172,7 @@ export interface Host {
   readonly bases: Bases;
   readonly session: WebSession;
   readonly auth: WebAuth;
-  /** The account store's rule for a hosted sign-up; without it the page prints none and checks no length. */
+  /** The account store's rule, on a hosted sign-up's confirm page; without it the page prints none and checks no length. */
   readonly passwordRule?: {
     readonly sentence: string;
     readonly minLength: number;

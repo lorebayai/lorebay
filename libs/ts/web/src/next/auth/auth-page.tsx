@@ -40,7 +40,7 @@ export function withAuthPageRetry<Args extends unknown[]>(
         throw error;
       return (
         <>
-          {url.searchParams.has("code") && <StripCode />}
+          <StripCode />
           <AddressStateView
             state="error"
             outside="standalone"
@@ -69,6 +69,7 @@ export function AuthLinkNotice({
 }) {
   const address = new URL(access.address, host.bases.web);
   address.searchParams.delete("code");
+  address.searchParams.delete("email");
   return (
     <>
       <StripCode />
