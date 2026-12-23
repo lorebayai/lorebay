@@ -9,7 +9,7 @@ use sea_orm::sea_query::{
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, FromQueryResult,
-    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, RelationTrait, Select,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -98,19 +98,11 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
         limit: u64,
         filters: (Option<&TaskKeyword>, Option<SpaceVisibility>),
     ) -> Result<Vec<OutsideSpaceRow>, DbErr> {
-        let joinable = joinable_outside(person);
-        let query = Entity::find()
+        let query = outside_spaces((tenant, person, reach))
             .select_only()
             .columns([Column::Id, Column::Name, Column::Visibility, Column::About])
             .column(space_slug::Column::Slug)
-            .expr_as(joinable.clone(), "joinable")
-            .join(JoinType::InnerJoin, Relation::SpaceSlug.def())
-            .filter(addressable_space((Entity, Column::Id)))
-            .filter(Column::TenantId.eq(stored_id(tenant)))
-            .filter(Column::State.eq("active"))
-            .filter(space_slug::Column::RetainedAt.is_null())
-            .filter(joinable.or(Expr::val(reach)))
-            .filter(Column::Id.not_in_subquery(reader_active_spaces(person)));
+            .expr_as(joinable_outside(person), "joinable");
         space_page_query(
             self.connection.get_database_backend(),
             query,
@@ -311,6 +303,26 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
         SearchNameRepository(self.connection).rename(&row).await?;
         Ok(row)
     }
+}
+
+/// The IDs of the spaces the directory shows a person who isn't their member.
+pub(crate) fn outside_space_ids(filters: (&str, Uuid, bool)) -> SelectStatement {
+    outside_spaces(filters)
+        .select_only()
+        .column(Column::Id)
+        .into_query()
+}
+
+/// Active spaces a person sees from outside: the ones they may join, and every one with Reach.
+fn outside_spaces((tenant, person, reach): (&str, Uuid, bool)) -> Select<Entity> {
+    Entity::find()
+        .join(JoinType::InnerJoin, Relation::SpaceSlug.def())
+        .filter(addressable_space((Entity, Column::Id)))
+        .filter(Column::TenantId.eq(stored_id(tenant)))
+        .filter(Column::State.eq("active"))
+        .filter(space_slug::Column::RetainedAt.is_null())
+        .filter(joinable_outside(person).or(Expr::val(reach)))
+        .filter(Column::Id.not_in_subquery(reader_active_spaces(person)))
 }
 
 pub(crate) fn current_identity_query() -> Select<Entity> {

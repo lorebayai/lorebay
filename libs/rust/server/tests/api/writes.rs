@@ -1966,10 +1966,10 @@ async fn send_request(
         builder = builder.header("content-type", content_type);
     }
     let payload = raw_body.map_or_else(Body::empty, |raw| Body::from(raw.to_owned()));
-    let response = router
-        .clone()
-        .oneshot(builder.body(payload).unwrap())
+    // A task of its own: a debug write doesn't fit in the stack under this file's large test futures.
+    let response = tokio::spawn(router.clone().oneshot(builder.body(payload).unwrap()))
         .await
+        .unwrap()
         .unwrap();
     let status = response.status();
     let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
