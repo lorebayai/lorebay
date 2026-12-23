@@ -1016,8 +1016,10 @@ function ScopedTaskLive(
       return;
     }
     if (selection.kind === "request" && props.requestCard) {
-      props.requestCard.select(selection.id);
-      // The phone's dock is already on screen with the selected request.
+      // A sheet already up on a phone gives way to the request's own.
+      const covered = phone && !!address.selection;
+      props.requestCard.select(selection.id, covered);
+      if (covered) close();
       if (phone) return;
     }
     if (!address.selection && document.activeElement instanceof HTMLElement)

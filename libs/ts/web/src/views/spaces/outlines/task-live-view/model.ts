@@ -287,7 +287,8 @@ export interface TaskLiveViewProps extends SceneNavigation {
   chapterPage?: { has: boolean; loading: boolean; load: () => void };
   /** The task page's own decision controls, for the one selected request. */
   requestCard?: {
-    select: (id: string) => void;
+    /** `show` also opens the request's sheet on a phone. */
+    select: (id: string, show?: boolean) => void;
     card: (id: string) => ReactNode;
     dock: ReactNode;
   };

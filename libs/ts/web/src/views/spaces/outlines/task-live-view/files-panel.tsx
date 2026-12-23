@@ -121,19 +121,21 @@ export function FilePanel({
       ? paper.pages[0][1]?.id
       : undefined);
   const base = view.webBase ?? "";
+  // An uploaded file's page is its `href`; a paper is read here instead.
+  const address = file.url ?? (paper ? undefined : file.href);
   const routes = ["file", "file_link", "goal_check_file"] as const;
   const scope = { spaceId: view.spaceId };
   const routeHref = allowedRouteHref(
     base,
     view.navigation,
-    file.url,
+    address,
     routes,
     scope,
   );
   const sourceHref = allowedSourceHref(
     base,
     view.navigation,
-    file.url,
+    address,
     routes,
     scope,
   );

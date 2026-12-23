@@ -512,8 +512,9 @@ export function TaskLiveClient({
           : undefined
       }
       requestCard={{
-        select: (id) => {
+        select: (id, show) => {
           setChosen(id);
+          if (show) setSheet(id);
         },
         card: () => card("card"),
         dock: phone && request ? card("dock") : undefined,
