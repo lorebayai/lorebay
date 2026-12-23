@@ -211,13 +211,23 @@ function sameReversal(left: NotMe, right: NotMe) {
 
 function decidedOn(item: InboxItem) {
   if (!("row" in item)) return [item.update.id];
-  const { id, state, target, decisions, resolution } = item.row;
+  const { id, state, space, target, hold, decisions, resolution } = item.row;
   return [
     id,
     state,
+    space?.slug,
     target?.version,
-    decisions.map(({ operation, bound }) => [operation, bound]),
+    hold?.state,
+    hold?.deadline,
+    decisions.map((decision) => [
+      decision.operation,
+      decision.bound,
+      decision.requires_step_up,
+      decision.channel_limit,
+      decision.required_parts,
+    ]),
     resolution?.version,
+    resolution?.not_me?.state,
   ];
 }
 
