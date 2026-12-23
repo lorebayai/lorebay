@@ -12,10 +12,10 @@ operation or database cause through `std::error::Error::source` when `E`
 implements `Error + 'static`. `begin_write` and `commit_write` bound work in a
 caller-managed transaction on the database side, without a client-side timeout.
 A write open past 500 ms, however it was started and ended, adds one to
-`database.write_transactions.slow` and logs a warning with `open_ms`,
-`begin_ms` (the wait for a connection and, on SQLite, for the write lock) and
-`table` (the first it locked or changed). A write that waited as long to begin
-and never did is reported with `open_ms` 0. Migration code opens a separate read-write connection
+`database.write_transactions.slow` and logs a warning with `open_ms` and
+`begin_ms`, the wait for a connection and, on SQLite, for the write lock. A
+write that waited as long to begin and never did is reported with `open_ms` 0.
+Migration code opens a separate read-write connection
 through `DatabaseOptions::connect_for_migrations`. `RetentionRule` specifies a
 table, its age column, and its retention window. `migrate` runs the supplied OSS
 migrator, then `HostMigrations::of::<M>()`, in one transaction under

@@ -254,7 +254,7 @@ impl Database {
         let observer = Arc::clone(&timer);
         // SeaORM has no hook for a transaction's end, but drops this callback with the transaction.
         let mut connection = self.connection.clone();
-        connection.set_metric_callback(move |query| observer.observe(&query.statement.sql));
+        connection.set_metric_callback(move |_| _ = &observer);
         let transaction = match self.backend {
             Backend::Postgres => {
                 connection
@@ -304,11 +304,9 @@ const SQLITE_INTERRUPT: i32 = 9;
 #[cfg(feature = "sqlite")]
 const SQLITE_PRIMARY_CODE_MASK: i32 = 0xff;
 
-/// Reports one write when dropped, if it was slow to run or never got to begin.
 struct WriteTimer {
     asked: Instant,
     opened: OnceLock<Instant>,
-    table: OnceLock<String>,
 }
 
 impl WriteTimer {
@@ -316,13 +314,6 @@ impl WriteTimer {
         Self {
             asked: Instant::now(),
             opened: OnceLock::new(),
-            table: OnceLock::new(),
-        }
-    }
-
-    fn observe(&self, sql: &str) {
-        if let Some(table) = locked_or_changed_table(sql) {
-            self.table.get_or_init(|| table.to_owned());
         }
     }
 }
@@ -347,7 +338,6 @@ impl Drop for WriteTimer {
             warn!(
                 open_ms = millis(open),
                 begin_ms = millis(begin),
-                table = self.table.get().map(String::as_str),
                 "slow write transaction"
             );
         }
@@ -356,18 +346,6 @@ impl Drop for WriteTimer {
 
 fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
-}
-
-fn locked_or_changed_table(sql: &str) -> Option<&str> {
-    let after = |clause| sql.split_once(clause).map(|(_, rest)| rest);
-    let target = ["INSERT INTO ", "UPDATE ", "DELETE FROM "]
-        .into_iter()
-        .find_map(|verb| sql.strip_prefix(verb))
-        .or_else(|| after(" FOR ").and_then(|_| after(" FROM ")))?;
-    target
-        .split_whitespace()
-        .next()
-        .map(|name| name.trim_matches('"'))
 }
 
 async fn set_postgres_timeout(
