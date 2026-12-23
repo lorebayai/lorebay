@@ -1,3 +1,4 @@
+use lorebay_core::NamespaceIdentity;
 use lorebay_http::set_openapi_bearer_auth;
 use utoipa::OpenApi;
 use utoipa::openapi::OpenApi as Document;
@@ -52,6 +53,7 @@ pub fn openapi() -> Document {
         MarkInboxTaskRequest,
         MarkInboxThroughRequest,
         MarkInboxUpdateRequest,
+        NamespaceIdentity,
         NotificationSettingsResponse,
         UnsubscribeResponse,
         UnsubscribeTokenRequest,

@@ -50,6 +50,10 @@ const feedScope = filters.extend({
   goal: z.string().min(1).optional(),
 });
 const identity = z.object({ id: uuid, slug: z.string(), name: z.string() });
+const feedNamespace = identity.extend({
+  kind: z.enum(["org", "personal"]),
+  person_name: z.string().optional(),
+});
 const feedRecord = z.object({
   kind: z.string(),
   id: z.string(),
@@ -109,7 +113,7 @@ export const listFeed = endpoint({
     include_muted: z.boolean().optional(),
   }),
   answer: z.object({
-    namespace: identity,
+    namespace: feedNamespace,
     space: identity.nullable(),
     items: z.array(feedCard),
     total: count,

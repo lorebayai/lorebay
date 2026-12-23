@@ -31,7 +31,7 @@ use crate::entity::{
     space_task as task, space_task_result as result, space_task_verdict as verdict,
 };
 use crate::repository::{RequestRelayRepository, TaskVerdictRepository};
-use crate::{AgentVendorMark, KnowledgeProposalVendor, LibraryState};
+use crate::{AgentVendorMark, KnowledgeProposalVendor, LibraryState, NamespaceIdentity};
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use sea_orm::sea_query::{Expr, ExprTrait};
 
@@ -189,6 +189,18 @@ impl Words {
         read: impl FnOnce() -> T,
     ) -> Option<T> {
         self.cause(scopes).is_none().then(read)
+    }
+
+    pub fn namespace(
+        &self,
+        mut namespace: NamespaceIdentity,
+        scopes: impl IntoIterator<Item = Scope>,
+    ) -> NamespaceIdentity {
+        if self.cause(scopes).is_some() {
+            namespace.name = "Removed".into();
+            namespace.person_name = None;
+        }
+        namespace
     }
 
     pub fn identity(

@@ -455,9 +455,9 @@ export const PersonalNamespace: Story = {
     <DesktopSettings
       account={{
         kind: "namespace",
-        name: world.me.personal,
+        name: `${world.me.name}'s org`,
         initial: world.me.initial,
-        caption: "Personal namespace",
+        caption: "Org",
       }}
       sections={[]}
       entries={serverEntries}

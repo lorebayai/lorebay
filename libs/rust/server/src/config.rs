@@ -95,7 +95,7 @@ impl BasesConfig {
     }
 }
 
-/// Bootstrap org, defaulting to Team/team; changing its name or slug renames it at startup.
+/// Bootstrap org, "Our organization" at `team` by default; a changed name or slug renames it at startup.
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[serde(default)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
@@ -114,7 +114,7 @@ impl Default for OrgConfig {
 }
 
 impl OrgConfig {
-    /// Configured name, or Team when absent.
+    /// Configured name, or the default when absent.
     pub fn name_or_default(&self) -> &str {
         self.name.as_deref().unwrap_or(DEFAULT_ORG_NAME)
     }
@@ -475,7 +475,7 @@ impl ServerConfig {
 
 const DEFAULT_BIND: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080);
 const DEFAULT_DATA_DIRECTORY: &str = "data";
-const DEFAULT_ORG_NAME: &str = "Team";
+const DEFAULT_ORG_NAME: &str = "Our organization";
 const DEFAULT_ORG_SLUG: &str = "team";
 
 const MAX_DURATION_SECONDS: u64 = 315_360_000;

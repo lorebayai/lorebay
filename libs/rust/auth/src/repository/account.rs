@@ -109,6 +109,16 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
             .await
     }
 
+    pub async fn namespaces_among(&self, tenant_ids: &[Uuid]) -> Result<Vec<Uuid>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column(Column::NamespaceTenantId)
+            .filter(Column::NamespaceTenantId.is_in(tenant_ids.iter().copied()))
+            .into_tuple::<Uuid>()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn by_verified_email_key(&self, key: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::EmailKey.eq(key))

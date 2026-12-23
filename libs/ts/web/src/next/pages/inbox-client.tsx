@@ -1898,10 +1898,11 @@ export function InboxClient({
   const orgActor: KindActor = useMemo(
     () => ({
       name: frame.namespace.name,
+      initial: frame.namespace.initial,
       type: "org",
       logo: frame.namespace.logo,
     }),
-    [frame.namespace.logo, frame.namespace.name],
+    [frame.namespace.initial, frame.namespace.logo, frame.namespace.name],
   );
   const orgActors = useMemo(
     () => ({ [frame.namespace.name]: orgActor }),
