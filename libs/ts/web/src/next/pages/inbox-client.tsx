@@ -127,12 +127,14 @@ function addressedRecord(
   data: InboxData,
   tab: InboxFilters["tab"],
   address?: string,
+  linked?: InboxRequest,
 ): SelectedRecord | undefined {
   if (!address) return;
-  const source = windowItems(data, tab).find(
-    (item) =>
-      "row" in item && (item.row.id === address || item.row.key === address),
-  );
+  const source =
+    windowItems(data, tab).find(
+      (item) =>
+        "row" in item && (item.row.id === address || item.row.key === address),
+    ) ?? (linked?.id === address ? { row: linked } : undefined);
   if (source)
     return {
       source,
@@ -304,6 +306,7 @@ export function InboxClient({
   permissions,
   webBase,
   addressed,
+  linked,
   actions,
   inboxBanner,
   notificationGroups,
@@ -317,6 +320,7 @@ export function InboxClient({
   permissions: ReadonlySet<string>;
   webBase: string;
   addressed?: string;
+  linked?: InboxRequest;
   inboxBanner?: ReactNode;
   notificationGroups: NotificationGroup | null;
   actions: {
@@ -346,7 +350,7 @@ export function InboxClient({
     matches: true,
   });
   const [selection, select] = useState(() =>
-    addressedRecord(data, filters.tab, addressed),
+    addressedRecord(data, filters.tab, addressed, linked),
   );
   const [focus, setFocus] = useState<FocusState>();
   const [focusError, setFocusError] = useState<{
@@ -591,7 +595,7 @@ export function InboxClient({
       previous.kind !== wanted.kind ||
       previous.order !== wanted.order;
     if (changedSelection) {
-      select(addressedRecord(data, wanted.tab, addressed));
+      select(addressedRecord(data, wanted.tab, addressed, linked));
     }
     if (wanted.agent || wanted.unread) {
       void refresh(wanted, changedSelection, data);

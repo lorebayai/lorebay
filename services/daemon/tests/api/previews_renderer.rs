@@ -56,6 +56,61 @@ async fn render_preview_reads_ready_when_renderer_offers_pdf() {
 }
 
 #[tokio::test]
+async fn backfill_makes_missing_previews_when_renderer_is_added() {
+    let mut renderer = Renderer::start().await;
+    let server = Server::configured(|settings| settings["release"]["previews"] = json!(true)).await;
+    let (_, agent, task) = prepare(&server).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let page = store_inline(&server, &agent, &task, "page.html", HTML).await;
+    let document = store_inline(&server, &agent, &task, "notes.docx", b"PK").await;
+    let ids = [&document, &page].map(|file| file["id"].as_str().unwrap().to_owned());
+    for id in &ids {
+        let body = ready_state(&server, &browser, id).await;
+        assert_eq!(body["reason"], "no_preview");
+    }
+    // Uploads are applied in order, so this one reading ready puts the consumer past both.
+    let done = store_inline(&server, &agent, &task, "done.txt", b"ok").await;
+    let body = ready_state(&server, &browser, done["id"].as_str().unwrap()).await;
+    assert_eq!(body["state"], "ready");
+    let directory = server.stop_gracefully().await;
+    let server =
+        Server::restart_configured(directory, |settings| renderer.configure(settings)).await;
+    // A text job for the unscanned document would be the third pending one, ahead of the page's.
+    let calls = [
+        renderer.call().await,
+        renderer.call().await,
+        renderer.call().await,
+    ];
+    let mut sent = calls.each_ref().map(|call| {
+        let request = &call.request;
+        format!("{} {}", request["file_kind"], request["rendition_kind"])
+    });
+    sent.sort_unstable();
+    let expected = [
+        r#""document" "pages""#,
+        r#""document" "still""#,
+        r#""page" "still""#,
+    ];
+    assert_eq!(sent, expected);
+    for call in calls {
+        let pages = call.request["rendition_kind"] == "pages";
+        let parts = if pages { PAGES } else { STILL };
+        call.answer(rendered(pack(parts), json!({"pages":2})));
+    }
+    let body = ready_state(&server, &browser, &ids[0]).await;
+    assert_eq!(
+        body["renditions"],
+        json!([
+            {"kind":"still","state":"ready","reason":null,"parts":3},
+            {"kind":"pages","state":"ready","reason":null,"parts":2},
+        ])
+    );
+    let body = ready_state(&server, &browser, &ids[1]).await;
+    assert_eq!(body["state"], "ready");
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn render_preview_reads_password_protected_when_archive_is_locked() {
     let mut renderer = Renderer::start().await;
     let server = renderer.lorebayd().await;
@@ -227,11 +282,12 @@ impl Renderer {
 
     /// A `lorebayd` that releases previews and renders with this double.
     async fn lorebayd(&self) -> Server {
-        Server::configured(|settings| {
-            settings["release"]["previews"] = json!(true);
-            settings["previews"]["renderer_url"] = json!(self.url);
-        })
-        .await
+        Server::configured(|settings| self.configure(settings)).await
+    }
+
+    fn configure(&self, settings: &mut Value) {
+        settings["release"]["previews"] = json!(true);
+        settings["previews"]["renderer_url"] = json!(self.url);
     }
 
     async fn call(&mut self) -> Call {
