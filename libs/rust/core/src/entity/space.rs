@@ -39,6 +39,8 @@ pub struct Model {
     pub visibility: Option<String>,
     #[sea_orm(column_type = "Text")]
     pub joining_role: String,
+    #[sea_orm(column_type = "Text")]
+    pub adders: String,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

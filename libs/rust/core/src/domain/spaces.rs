@@ -106,6 +106,8 @@ impl SpaceError {
 pub enum SpaceInputError {
     #[error("Must not be empty.")]
     Empty(&'static str),
+    #[error("Use leads or contributors.")]
+    InvalidAdders,
     #[error("An agent joins as contributor or viewer.")]
     InvalidAgentRole,
     #[error("Use 1 to 100 ASCII letters, digits, periods, underscores or hyphens.")]
@@ -122,10 +124,14 @@ pub enum SpaceInputError {
     InvalidVisibility,
     #[error("Type the space's name exactly.")]
     NameMismatch,
-    #[error("Provide a name, slug, about, visibility, joining_role, agent_ok or agent_role.")]
+    #[error(
+        "Provide a name, slug, about, visibility, joining_role, adders, agent_ok or agent_role."
+    )]
     NoChanges,
     #[error("Must not contain NUL bytes.")]
     NulByte(&'static str),
+    #[error("Spaces in a Personal namespace don't choose who adds people.")]
+    PersonalAdders,
     #[error("Spaces in a Personal namespace don't have visibility.")]
     PersonalVisibility,
     #[error("Give a slug: the name has no letters or digits to make one.")]
@@ -143,6 +149,7 @@ impl SpaceInputError {
             Self::InvalidHoldReason => "reason",
             Self::InvalidHoldSentence => "sentence",
             Self::InvalidJoiningRole => "joining_role",
+            Self::InvalidAdders | Self::PersonalAdders => "adders",
             Self::InvalidVisibility | Self::PersonalVisibility => "visibility",
             Self::NameMismatch => "name",
             Self::NoChanges => "body",
@@ -152,7 +159,8 @@ impl SpaceInputError {
     pub const fn field_code(&self) -> &'static str {
         match self {
             Self::Empty(_) | Self::NoChanges | Self::SlugRequired => "required",
-            Self::InvalidAgentRole
+            Self::InvalidAdders
+            | Self::InvalidAgentRole
             | Self::InvalidHoldReason
             | Self::InvalidHoldSentence
             | Self::InvalidJoiningRole
@@ -160,6 +168,7 @@ impl SpaceInputError {
             | Self::InvalidVisibility
             | Self::NameMismatch
             | Self::NulByte(_)
+            | Self::PersonalAdders
             | Self::PersonalVisibility => "invalid",
             Self::TooManyChars(_, _) => "too_long",
         }
@@ -190,6 +199,35 @@ impl TryFrom<&str> for SpaceVisibility {
             "open" => Ok(Self::Open),
             "private" => Ok(Self::Private),
             _ => Err(SpaceInputError::InvalidVisibility),
+        }
+    }
+}
+
+/// Who may add people to an Org space.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SpaceAdders {
+    Contributors,
+    Leads,
+}
+
+impl SpaceAdders {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Leads => "leads",
+            Self::Contributors => "contributors",
+        }
+    }
+}
+
+impl TryFrom<&str> for SpaceAdders {
+    type Error = SpaceInputError;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        match value {
+            "leads" => Ok(Self::Leads),
+            "contributors" => Ok(Self::Contributors),
+            _ => Err(SpaceInputError::InvalidAdders),
         }
     }
 }
@@ -339,6 +377,9 @@ pub struct SpaceCounts {
 #[builder(field_defaults(setter(into)))]
 pub struct SpaceSettings {
     pub joining_role: SpaceRole,
+    /// None in a Personal namespace.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adders: Option<SpaceAdders>,
     pub agent_ok: bool,
     pub agent_role: String,
 }
@@ -419,18 +460,16 @@ async fn build_spaces(
             let identity = identities
                 .get(&space_id)
                 .ok_or(SpaceAccessError::NotFound)?;
+            let visibility = stored_visibility(authorized.space.visibility.as_deref())?;
+            let space_settings = stored_space_settings(&authorized.space, visibility)?;
             Ok(Space {
                 id: space_id.to_string(),
                 slug: authorized.slug,
                 namespace: namespace.clone(),
                 name: authorized.space.name,
                 about: authorized.space.about,
-                visibility: stored_visibility(authorized.space.visibility.as_deref())?,
-                settings: SpaceSettings {
-                    joining_role: stored_joining_role(&authorized.space.joining_role)?,
-                    agent_ok: authorized.space.agent_ok,
-                    agent_role: authorized.space.agent_role.clone(),
-                },
+                visibility,
+                settings: space_settings,
                 short_link: settings
                     .released
                     .contains(crate::SHORT_LINKS_SURFACE)
@@ -465,8 +504,26 @@ pub(crate) fn stored_visibility(value: Option<&str>) -> Result<Option<SpaceVisib
         .map_err(|error| DbErr::Type(error.to_string()))
 }
 
+fn stored_space_settings(
+    space: &space::Model,
+    visibility: Option<SpaceVisibility>,
+) -> Result<SpaceSettings, DbErr> {
+    Ok(SpaceSettings {
+        joining_role: stored_joining_role(&space.joining_role)?,
+        adders: visibility
+            .map(|_| stored_adders(&space.adders))
+            .transpose()?,
+        agent_ok: space.agent_ok,
+        agent_role: space.agent_role.clone(),
+    })
+}
+
 pub(crate) fn stored_joining_role(value: &str) -> Result<SpaceRole, DbErr> {
     SpaceRole::try_from(value).map_err(|error| DbErr::Type(error.to_string()))
+}
+
+pub(crate) fn stored_adders(value: &str) -> Result<SpaceAdders, DbErr> {
+    SpaceAdders::try_from(value).map_err(|error| DbErr::Type(error.to_string()))
 }
 
 pub(super) async fn space_namespace(
@@ -578,6 +635,7 @@ pub struct SpaceChanges {
     agent_role: Option<SpaceRole>,
     visibility: Option<SpaceVisibility>,
     joining_role: Option<SpaceRole>,
+    adders: Option<SpaceAdders>,
 }
 
 impl SpaceChanges {
@@ -589,7 +647,13 @@ impl SpaceChanges {
         agent_ok: Option<bool>,
         agent_role: Option<SpaceRole>,
     ) -> Result<Self, SpaceInputError> {
-        Self::with_access(name, about, slug, (agent_ok, agent_role), (None, None))
+        Self::with_access(
+            name,
+            about,
+            slug,
+            (agent_ok, agent_role),
+            (None, None, None),
+        )
     }
 
     pub fn with_access(
@@ -597,7 +661,11 @@ impl SpaceChanges {
         about: Option<Option<String>>,
         slug: Option<String>,
         (agent_ok, agent_role): (Option<bool>, Option<SpaceRole>),
-        (visibility, joining_role): (Option<SpaceVisibility>, Option<SpaceRole>),
+        (visibility, joining_role, adders): (
+            Option<SpaceVisibility>,
+            Option<SpaceRole>,
+            Option<SpaceAdders>,
+        ),
     ) -> Result<Self, SpaceInputError> {
         if name.is_none()
             && about.is_none()
@@ -606,6 +674,7 @@ impl SpaceChanges {
             && agent_role.is_none()
             && visibility.is_none()
             && joining_role.is_none()
+            && adders.is_none()
         {
             return Err(SpaceInputError::NoChanges);
         }
@@ -632,6 +701,7 @@ impl SpaceChanges {
             agent_role,
             visibility,
             joining_role,
+            adders,
         })
     }
 
@@ -643,6 +713,7 @@ impl SpaceChanges {
             && self.agent_ok.is_none()
             && self.agent_role.is_none()
             && self.joining_role.is_none()
+            && self.adders.is_none()
     }
 }
 
@@ -1057,12 +1128,16 @@ async fn lock_space_for_change(
     slug: &str,
     changes: &SpaceChanges,
 ) -> Result<AuthorizedSpace, SpaceError> {
-    let authorized = if changes.visibility.is_some() || changes.joining_role.is_some() {
+    let access_setting = changes.joining_role.is_some() || changes.adders.is_some();
+    let authorized = if changes.visibility.is_some() || access_setting {
         lock_tenant_for_space_state(write.transaction(), &caller.tenant_id).await?;
         let authorized =
             check_space_membership(write.access(), caller, slug, CHANGE_ROLES, false).await?;
         if caller.tenant_kind == TenantKind::Personal && changes.visibility.is_some() {
             return Err(SpaceInputError::PersonalVisibility.into());
+        }
+        if caller.tenant_kind == TenantKind::Personal && changes.adders.is_some() {
+            return Err(SpaceInputError::PersonalAdders.into());
         }
         write.check_planned_space(authorized.space.id)?;
         if changes.only_open_visibility() {
@@ -1110,6 +1185,9 @@ fn space_change_model(space: &space::Model, changes: SpaceChanges) -> space::Act
     if let Some(role) = changes.joining_role {
         model.joining_role = Set(role.as_str().into());
     }
+    if let Some(adders) = changes.adders {
+        model.adders = Set(adders.as_str().into());
+    }
     model
 }
 
@@ -1127,6 +1205,7 @@ fn space_setting_changes(before: &space::Model, after: &space::Model) -> BTreeMa
             json!(before.joining_role),
             json!(after.joining_role),
         ),
+        ("adders", json!(before.adders), json!(after.adders)),
         ("agent_ok", json!(before.agent_ok), json!(after.agent_ok)),
         (
             "agent_role",
@@ -1414,6 +1493,7 @@ async fn insert_space(
                 .visibility
                 .map(|visibility| visibility.as_str().into())),
             joining_role: Set(SpaceRole::Contributor.as_str().into()),
+            adders: Set(SpaceAdders::Leads.as_str().into()),
             link_token: Set(link_token),
             join_code: Set(Uuid::now_v7().simple().to_string()),
             agent_ok: Set(input.agent_ok),

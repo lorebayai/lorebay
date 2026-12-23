@@ -376,6 +376,7 @@ pub(super) enum ShortLink {
 #[derive(DeriveIden)]
 pub(super) enum Space {
     About,
+    Adders,
     AgentOk,
     AgentRole,
     ArchivedAt,
