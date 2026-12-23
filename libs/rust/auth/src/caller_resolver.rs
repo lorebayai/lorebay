@@ -740,11 +740,8 @@ impl CallerResolver for SignInResolver {
             let refreshed =
                 map_transaction_caller(refresh_caller_in_transaction(transaction, caller).await)?;
             // A disconnect takes the sponsor's link, so one that committed first shows here.
-            if refreshed.is_some()
-                && let Some(agent) = &caller.agent
-            {
-                let selection = DeliveryAgentCheck::Explicit(&agent.id);
-                named_agents::verify_delivery_agent(transaction, caller, None, selection)
+            if refreshed.is_some() {
+                named_agents::refuse_disconnected_agent(transaction, caller)
                     .await
                     .map_err(map_receipt_error)?;
             }
