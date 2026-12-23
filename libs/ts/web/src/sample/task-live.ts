@@ -407,8 +407,8 @@ const working: Scene = {
   canSuggest: true,
   canReview: false,
   presence: [
-    { id: "Elena Ortiz", name: "Elena Ortiz", initials: "EO" },
-    { id: "Miles Carter", name: "Miles Carter", initials: "MC" },
+    { id: "Elena Ortiz", name: "Elena Ortiz", initials: "E" },
+    { id: "Miles Carter", name: "Miles Carter", initials: "M" },
   ],
 };
 const waiting: Scene = {
@@ -951,13 +951,13 @@ export function taskLiveSample(state: TaskLiveState): Scene {
     children,
     newCheckpoints: 3,
     presence: [
-      { id: "Elena Ortiz", name: "Elena Ortiz", initials: "EO" },
+      { id: "Elena Ortiz", name: "Elena Ortiz", initials: "E" },
       {
         id: "Alexandria Catherine van den Berg",
         name: "Alexandria Catherine van den Berg",
-        initials: "AC",
+        initials: "A",
       },
-      { id: "佐藤 美咲", name: "佐藤 美咲", initials: "佐美" },
+      { id: "佐藤 美咲", name: "佐藤 美咲", initials: "佐" },
     ],
   });
 }

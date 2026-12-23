@@ -23,11 +23,7 @@ export class TaskPage {
     await this.page.goto(address.href);
   }
 
-  async openLive(
-    namespace: string,
-    space: string,
-    key: string,
-  ): Promise<void> {
+  async openLive(namespace: string, space: string, key: string): Promise<void> {
     const address = at(
       this.web,
       `${encodeURIComponent(namespace)}/${encodeURIComponent(space)}/tasks/${encodeURIComponent(key)}/live`,

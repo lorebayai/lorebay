@@ -264,7 +264,12 @@ export function TaskLiveClient({
   const step = (by: number) => {
     setChosen(own[(position + own.length + by) % own.length]?.id);
   };
-  const projected = projectTask(task, {
+  // A question asked without blocking waits on its reader just the same.
+  const asking =
+    request && task.state === "working"
+      ? { ...task, state: "waiting" as const }
+      : task;
+  const projected = projectTask(asking, {
     reader,
     space,
     writable: canAct,
@@ -302,6 +307,7 @@ export function TaskLiveClient({
         requestHref={requestHref(request.key ?? "")}
         {...scene}
         {...projected}
+        canAct={canAct}
         webBase={webBase}
         taskId={detail.task_id}
         taskKey={detail.key}

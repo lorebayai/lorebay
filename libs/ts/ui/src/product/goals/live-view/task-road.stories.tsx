@@ -188,7 +188,7 @@ function TaskRoadStory({
           terminal,
           liveHref: task.liveHref,
           detail: task.detail,
-          presence: [{ id: "viewer", name: actorInView.name, initials: "EO" }],
+          presence: [{ id: "viewer", name: actorInView.name, initials: "E" }],
         }}
         phone={phone}
         loading={view === "loading"}

@@ -58,7 +58,9 @@ export function TaskShelf({
       supporting={scene.files.length - files.length}
       empty={
         <>
-          {actor.name} <RecordHarness actor={actor} />
+          {actor.name}
+          {actor.harness && " "}
+          <RecordHarness actor={actor} />
           ’s files will appear here.
         </>
       }

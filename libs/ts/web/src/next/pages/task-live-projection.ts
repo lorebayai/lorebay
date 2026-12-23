@@ -201,15 +201,22 @@ function record(
       };
     case "outcome": {
       const { resolution, decided_by } = row.record;
+      const asked = requestWording(row.record);
+      const mark =
+        (resolution && operationVerb(resolution.decision)) ?? "Resolved";
+      // An approval's outcome only repeats its verb, so the action names it.
+      const answer =
+        resolution?.outcome === mark ? undefined : resolution?.outcome;
       return {
         ...base,
         kind: "answer",
         actor: resolution?.by?.name ?? decided_by ?? agent,
-        title: resolution?.outcome ?? requestWording(row.record),
-        mark: (resolution && operationVerb(resolution.decision)) ?? "Resolved",
-        detail: [`“${requestWording(row.record)}”`, resolution?.channel]
-          .filter(Boolean)
-          .join(" · "),
+        title: answer ?? asked,
+        mark,
+        detail:
+          [answer && `“${asked}”`, resolution?.channel]
+            .filter(Boolean)
+            .join(" · ") || undefined,
       };
     }
     case "request_link":
@@ -442,7 +449,8 @@ function faces(
     .map((person) => ({
       id: person.id,
       name: person.name,
-      initials: initials(person.name),
+      // One letter: a second one is clipped where the faces overlap.
+      initials: initials(person.name).charAt(0).toUpperCase(),
       detail: people.some(
         (other) => other.id !== person.id && other.name === person.name,
       )

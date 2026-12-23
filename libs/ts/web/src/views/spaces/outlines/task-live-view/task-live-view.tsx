@@ -146,14 +146,17 @@ function arrivalItems(
 function ArrivalLog({
   scene,
   paused,
+  readerId,
 }: {
   scene: TaskLiveScene;
   paused: boolean;
+  readerId?: string;
 }) {
   const [log, setLog] = useState(() => ({
     scene,
     seen: new Set(arrivalItems(scene).map(({ key }) => key)),
     items: [] as Announcement[],
+    alert: "",
   }));
   if (!paused && log.scene !== scene) {
     const seen = new Set(log.seen);
@@ -177,19 +180,34 @@ function ArrivalLog({
         text: `${String(count)} new ${count === 1 ? "note" : "notes"} in ${text}`,
       });
     }
-    setLog({ scene, seen, items: [...log.items, ...next] });
+    const asked = scene.requests.find(
+      ({ id, answererId }) =>
+        answererId === readerId &&
+        next.some(({ key }) => key === `request:${id}`),
+    );
+    setLog({
+      scene,
+      seen,
+      items: [...log.items, ...next],
+      alert: asked && readerId ? `Waiting on you: ${asked.title}` : log.alert,
+    });
   }
   return (
-    <VisuallyHidden
-      render={<div />}
-      role="log"
-      aria-label="Live task updates"
-      aria-relevant="additions"
-    >
-      {log.items.map(({ key, text }) => (
-        <div key={key}>{text}</div>
-      ))}
-    </VisuallyHidden>
+    <>
+      <VisuallyHidden
+        render={<div />}
+        role="log"
+        aria-label="Live task updates"
+        aria-relevant="additions"
+      >
+        {log.items.map(({ key, text }) => (
+          <div key={key}>{text}</div>
+        ))}
+      </VisuallyHidden>
+      <VisuallyHidden render={<div />} role="alert">
+        {paused ? "" : log.alert}
+      </VisuallyHidden>
+    </>
   );
 }
 
@@ -254,7 +272,13 @@ function SoFar({
             open({ kind: "outstanding" });
           }}
         >
-          {count(questions, "question")} waiting
+          {count(
+            questions,
+            scene.requests.every(({ options }) => options.length > 0)
+              ? "question"
+              : "request",
+          )}{" "}
+          waiting
         </SummaryAction>
       )}
       {scene.proposal && (
@@ -1281,7 +1305,9 @@ function ScopedTaskLive(
       className={css.surface}
       data-expanded={address.fullScreen || undefined}
     >
-      {!loading && <ArrivalLog scene={scene} paused={paused} />}
+      {!loading && (
+        <ArrivalLog scene={scene} paused={paused} readerId={props.readerId} />
+      )}
       {loading ? (
         <div className={css.loading}>
           <LoadingLiveStage phone={phone} task />
@@ -1442,8 +1468,13 @@ function ScopedTaskLive(
     </div>
   );
   return (
-    <div className={css.page} ref={page} data-phone={phone || undefined}>
-      {dock}
+    <div
+      className={css.page}
+      ref={page}
+      data-phone={phone || undefined}
+      data-docked={dock ? "" : undefined}
+    >
+      {dock && <div className={css.dockSlot}>{dock}</div>}
       <div
         className={css.headerRegion}
         hidden={address.fullScreen || undefined}

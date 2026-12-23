@@ -65,11 +65,20 @@ Stories in Storybook
 
 ## Task live view on a phone
 
-The phone form puts Elena's request first, then So far, Since you looked
-when there are new checkpoints, the chapters and Latest files. The pause
-card opens as a sheet with its actions at the foot. Choosing Publish
-together shows Undo for ten seconds. The answer records after the hold
-even if the page closes.
+The phone form reads as an outline. In order:
+
+1. Elena's requests, in one bar pinned within thumb reach, paged when more
+   than one waits on her.
+2. The compact task header with the faces of those looking. A tap on the
+   faces opens their names in a sheet.
+3. So far.
+4. One open chapter, the latest at first, then Earlier chapters. Opening
+   another closes the one before it.
+5. Latest files.
+
+The pause card opens as a sheet with its actions at the foot. Choosing
+Publish together shows Undo for ten seconds. The answer records after the
+hold even if the page closes. Targets are at least 44 px.
 
 Stories in Storybook
 
