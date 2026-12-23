@@ -406,7 +406,10 @@ const working: Scene = {
   files: [help, pull],
   canSuggest: true,
   canReview: false,
-  presence: ["Elena Ortiz", "Miles Carter"],
+  presence: [
+    { id: "Elena Ortiz", name: "Elena Ortiz", initials: "E" },
+    { id: "Miles Carter", name: "Miles Carter", initials: "M" },
+  ],
 };
 const waiting: Scene = {
   ...working,
@@ -947,7 +950,15 @@ export function taskLiveSample(state: TaskLiveState): Scene {
     status: "Waiting on a person",
     children,
     newCheckpoints: 3,
-    presence: ["Elena Ortiz", "Alexandria Catherine van den Berg", "佐藤 美咲"],
+    presence: [
+      { id: "Elena Ortiz", name: "Elena Ortiz", initials: "E" },
+      {
+        id: "Alexandria Catherine van den Berg",
+        name: "Alexandria Catherine van den Berg",
+        initials: "A",
+      },
+      { id: "佐藤 美咲", name: "佐藤 美咲", initials: "佐" },
+    ],
   });
 }
 

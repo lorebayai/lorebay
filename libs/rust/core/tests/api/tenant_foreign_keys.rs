@@ -2366,8 +2366,8 @@ async fn seed_mkr_refs(fixture: &Fixture) -> MkrRefs {
     )
     .await
     .unwrap();
-    let space_a = space_uuid(fixture, &fixture.person, SPACE).await;
-    let space_b = space_uuid(fixture, &other, SPACE).await;
+    let space_a = super::helpers::space_uuid(&fixture.state, &fixture.person, SPACE).await;
+    let space_b = super::helpers::space_uuid(&fixture.state, &other, SPACE).await;
     let space_a_empty = create_owned_space(fixture, &fixture.person, "Empty A", false).await;
     let space_b_empty = create_owned_space(fixture, &other, "Empty B", false).await;
     let task_b_idle = task_uuid_expr(
@@ -2477,15 +2477,6 @@ async fn seed_tenant_person(fixture: &Fixture, name: &str) -> Caller {
         person_id: id,
         ..fixture.person.clone()
     }
-}
-
-async fn space_uuid(fixture: &Fixture, caller: &Caller, space: &str) -> Uuid {
-    read_space(&fixture.state, caller, space)
-        .await
-        .unwrap()
-        .id
-        .parse()
-        .unwrap()
 }
 
 async fn create_owned_space(

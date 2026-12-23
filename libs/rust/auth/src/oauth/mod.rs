@@ -1,13 +1,13 @@
 use std::time::Duration;
 
 use axum::Router;
-use axum::extract::{DefaultBodyLimit, FromRef, Request};
-use axum::http::HeaderValue;
-use axum::middleware::{Next, from_fn};
-use axum::response::Response;
-use axum::routing::{get, post};
+use axum::extract::{FromRef, Request, State};
+use axum::http::{HeaderValue, StatusCode};
+use axum::middleware::{Next, from_fn_with_state};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{MethodRouter, get, post};
 use error::OAuthError;
-use lorebay_http::{RouteLimits, apply_limits};
+use lorebay_http::{JSON_MEDIA_TYPE, RouteLimits, apply_limits};
 use typed_builder::TypedBuilder;
 
 use crate::domain::{DEVICE_AUTHORIZATION_PATH, JWKS_PATH, REGISTRATION_PATH, TOKEN_PATH};
@@ -20,32 +20,33 @@ where
     AuthState: FromRef<S>,
     S: Clone + Send + Sync + 'static,
 {
-    let token_routes = apply_limits(
-        Router::new().route(TOKEN_PATH, post(token::token).fallback(method_not_allowed)),
-        RouteLimits::builder()
-            .body_limit(TOKEN_BODY_LIMIT)
-            .timeout(TOKEN_TIMEOUT)
-            .media_types(vec![FORM_MEDIA_TYPE])
-            .build(),
-    )
-    .layer(from_fn(with_no_store));
+    let token = post_route(
+        TOKEN_PATH,
+        post(token::token),
+        FORM_MEDIA_TYPE,
+        OAuthError::InvalidTokenRequest,
+    );
+    let device = post_route(
+        DEVICE_AUTHORIZATION_PATH,
+        post(device::request),
+        FORM_MEDIA_TYPE,
+        OAuthError::InvalidDeviceRequest,
+    );
+    let registration = post_route(
+        REGISTRATION_PATH,
+        post(register::register),
+        JSON_MEDIA_TYPE,
+        OAuthError::InvalidRequest,
+    );
     Router::new()
-        .merge(token_routes)
-        .route(
-            DEVICE_AUTHORIZATION_PATH,
-            post(device::request).fallback(method_not_allowed),
-        )
+        .merge(token)
+        .merge(device)
+        .merge(registration)
         .route(
             AUTHORIZATION_METADATA_PATH,
             get(metadata::authorization_server).fallback(method_not_allowed),
         )
         .route(JWKS_PATH, get(jwks::jwks).fallback(method_not_allowed))
-        .route(
-            REGISTRATION_PATH,
-            post(register::register)
-                .fallback(method_not_allowed)
-                .layer(DefaultBodyLimit::disable()),
-        )
 }
 
 mod device;
@@ -63,8 +64,8 @@ const CODE_RESPONSE_TYPE: &str = "code";
 const PUBLIC_CLIENT_AUTH_METHOD: &str = "none";
 const PKCE_METHOD: &str = "S256";
 const FORM_MEDIA_TYPE: &str = "application/x-www-form-urlencoded";
-const TOKEN_BODY_LIMIT: usize = 64_000;
-const TOKEN_TIMEOUT: Duration = Duration::from_secs(10);
+const OAUTH_BODY_LIMIT: usize = 64_000;
+const OAUTH_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -84,8 +85,37 @@ impl From<&Config> for RegistrationLimits {
     }
 }
 
-async fn with_no_store(request: Request, next: Next) -> Response {
+fn post_route<S: Clone + Send + Sync + 'static>(
+    path: &str,
+    route: MethodRouter<S>,
+    media_type: &'static str,
+    refusal: fn(StatusCode) -> OAuthError,
+) -> Router<S> {
+    apply_limits(
+        Router::new().route(path, route.fallback(method_not_allowed)),
+        RouteLimits::builder()
+            .body_limit(OAUTH_BODY_LIMIT)
+            .timeout(OAUTH_TIMEOUT)
+            .media_types(vec![media_type])
+            .build(),
+    )
+    .layer(from_fn_with_state(refusal, answer_as_oauth))
+}
+
+async fn answer_as_oauth(
+    State(refusal): State<fn(StatusCode) -> OAuthError>,
+    request: Request,
+    next: Next,
+) -> Response {
     let mut response = next.run(request).await;
+    let status = response.status();
+    if matches!(
+        status,
+        StatusCode::PAYLOAD_TOO_LARGE | StatusCode::UNSUPPORTED_MEDIA_TYPE
+    ) {
+        // A new response: `apply_problems` would render the limit's problem extension over the body.
+        return refusal(status).into_response();
+    }
     let headers = response.headers_mut();
     for (name, value) in no_store_headers() {
         headers.insert(name, HeaderValue::from_static(value));

@@ -19,3 +19,12 @@ export function usePhone(): boolean {
     () => false,
   );
 }
+
+/** Unlike `usePhone`, says when the device isn't known yet. */
+export function useDevice(): "pending" | "phone" | "desktop" {
+  return useSyncExternalStore(
+    subscribePhone,
+    () => (matchMedia(phoneMedia).matches ? "phone" : "desktop"),
+    () => "pending",
+  );
+}

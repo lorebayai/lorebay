@@ -56,6 +56,7 @@ import { Pips } from "../../tasks/task-page/frame";
 import { ChapterBody } from "./chapter-body";
 import {
   checkpointTally,
+  isStopped,
   type TaskLiveScene,
   type TaskLiveSelection,
   type TaskLiveViewProps,
@@ -95,19 +96,30 @@ function heldPresentation({ scene }: HeldPresentation) {
   return { scene };
 }
 
-function arrivalItems(
-  scene: TaskLiveScene,
-): { key: string; text: string; chapter?: string }[] {
+type Arrival = {
+  key: string;
+  text: string;
+  /** The chapter a heading or record belongs to. */
+  in?: { chapter: string; heading?: boolean };
+  notes?: boolean;
+};
+
+function arrivalItems(scene: TaskLiveScene): Arrival[] {
   const linkedFiles = new Set<string>();
   const chapters = scene.chapters.flatMap((chapter) => {
     const notes = new Map<string, number>();
     return [
-      { key: `chapter:${chapter.id}`, text: chapter.title },
+      {
+        key: `chapter:${chapter.id}`,
+        text: chapter.title,
+        in: { chapter: chapter.id, heading: true },
+      },
       ...chapter.records.map(({ id, revision, title, kind, actor, fileId }) => {
         if (fileId) linkedFiles.add(fileId);
         return {
           key: `record:${id}:${String(revision)}:${kind}`,
           text: kind === "answer" ? `${actor} answered · ${title}` : title,
+          in: { chapter: chapter.id },
         };
       }),
       ...chapter.notes.map((note) => {
@@ -116,7 +128,8 @@ function arrivalItems(
         return {
           key: `note:${chapter.id}:${note}:${String(occurrence)}`,
           text: chapter.title,
-          chapter: chapter.id,
+          in: { chapter: chapter.id },
+          notes: true,
         };
       }),
     ];
@@ -146,14 +159,18 @@ function arrivalItems(
 function ArrivalLog({
   scene,
   paused,
+  readerId,
 }: {
   scene: TaskLiveScene;
   paused: boolean;
+  readerId?: string;
 }) {
   const [log, setLog] = useState(() => ({
     scene,
+    latest: Number(scene.chapters.at(-1)?.id ?? 0),
     seen: new Set(arrivalItems(scene).map(({ key }) => key)),
     items: [] as Announcement[],
+    alert: "",
   }));
   if (!paused && log.scene !== scene) {
     const seen = new Set(log.seen);
@@ -165,10 +182,14 @@ function ArrivalLog({
     for (const item of arrivalItems(scene)) {
       if (seen.has(item.key)) continue;
       seen.add(item.key);
-      if (item.chapter) {
-        const group = notes.get(item.chapter);
+      // Older chapters read late are history, not news.
+      const chapter = Number(item.in?.chapter);
+      if (item.in?.heading ? chapter <= log.latest : chapter < log.latest)
+        continue;
+      if (item.notes && item.in) {
+        const group = notes.get(item.in.chapter);
         if (group) group.count += 1;
-        else notes.set(item.chapter, { ...item, count: 1 });
+        else notes.set(item.in.chapter, { ...item, count: 1 });
       } else next.push(item);
     }
     for (const { key, text, count } of notes.values()) {
@@ -177,19 +198,35 @@ function ArrivalLog({
         text: `${String(count)} new ${count === 1 ? "note" : "notes"} in ${text}`,
       });
     }
-    setLog({ scene, seen, items: [...log.items, ...next] });
+    const asked = scene.requests.find(
+      ({ id, answererId }) =>
+        answererId === readerId &&
+        next.some(({ key }) => key === `request:${id}`),
+    );
+    setLog({
+      scene,
+      latest: Math.max(log.latest, Number(scene.chapters.at(-1)?.id ?? 0)),
+      seen,
+      items: [...log.items, ...next].slice(-8),
+      alert: asked && readerId ? `Waiting on you: ${asked.title}` : log.alert,
+    });
   }
   return (
-    <VisuallyHidden
-      render={<div />}
-      role="log"
-      aria-label="Live task updates"
-      aria-relevant="additions"
-    >
-      {log.items.map(({ key, text }) => (
-        <div key={key}>{text}</div>
-      ))}
-    </VisuallyHidden>
+    <>
+      <VisuallyHidden
+        render={<div />}
+        role="log"
+        aria-label="Live task updates"
+        aria-relevant="additions"
+      >
+        {log.items.map(({ key, text }) => (
+          <div key={key}>{text}</div>
+        ))}
+      </VisuallyHidden>
+      <VisuallyHidden render={<div />} role="alert">
+        {paused ? "" : log.alert}
+      </VisuallyHidden>
+    </>
   );
 }
 
@@ -227,9 +264,14 @@ function SoFar({
   questions: number;
   open: (target: TaskLiveSelection) => void;
 }) {
+  const ran = isStopped(scene);
+  if (ran && !scene.tested.length && !questions && !scene.proposal) return null;
   return (
-    <div className={css.soFar} aria-label="So far">
-      <strong>So far</strong>
+    <div
+      className={css.soFar}
+      aria-label={ran ? "What this run checked" : "So far"}
+    >
+      {!ran && <strong>So far</strong>}
       {scene.tested.length > 0 ? (
         <SummaryAction
           onClick={() => {
@@ -246,7 +288,7 @@ function SoFar({
           </span>
         </SummaryAction>
       ) : (
-        <span>No items checked yet</span>
+        !ran && <span>No items checked yet</span>
       )}
       {questions > 0 && (
         <SummaryAction
@@ -254,7 +296,13 @@ function SoFar({
             open({ kind: "outstanding" });
           }}
         >
-          {count(questions, "question")} waiting
+          {count(
+            questions,
+            scene.requests.every(({ options }) => options.length > 0)
+              ? "question"
+              : "request",
+          )}{" "}
+          waiting
         </SummaryAction>
       )}
       {scene.proposal && (
@@ -371,8 +419,10 @@ function CatchUp({
                 size="page-action"
                 density="compact"
                 onClick={() => {
+                  // Loaded chapters can have gaps, so count back by number.
+                  const seenThrough = Number(chapters.at(-1)?.id) - count;
                   const recent = chapters
-                    .slice(-count)
+                    .filter(({ id }) => Number(id) > seenThrough)
                     .map(({ id, title }) => ({ id, title }));
                   step(recent, 0);
                 }}
@@ -476,7 +526,7 @@ export function TaskLiveView(props: TaskLiveViewProps) {
             base,
             navigation,
             candidate.handoffHref,
-            ["request_link", "step_up_link"],
+            ["request", "request_link", "step_up_link"],
             { spaceId },
           ),
         }
@@ -498,7 +548,9 @@ export function TaskLiveView(props: TaskLiveViewProps) {
     return question && taskQuestionBinding(props.namespace, question);
   };
   const canAnswer = (id: string) =>
-    writable && !!taskHref && !!subjectFor(id) && props.canAnswer(id);
+    writable &&
+    (!!props.requestCard || (!!taskHref && !!subjectFor(id))) &&
+    props.canAnswer(id);
   const answers = Object.fromEntries(
     requests.flatMap(({ id }) => {
       const answer = props.answers[id];
@@ -542,7 +594,7 @@ export function TaskLiveView(props: TaskLiveViewProps) {
   const noticeHref = links(scene.notice?.destination?.href);
   const projectScene = (source: TaskLiveScene): TaskLiveScene => ({
     ...source,
-    liveHref,
+    liveHref: liveHref + (props.linkQuery ?? ""),
     href: scene.href ? (taskHref ?? "") : "",
     goalHref:
       allowedRouteHref(base, navigation, scene.goalHref, "goal", { spaceId }) ??
@@ -815,7 +867,7 @@ function ScopedTaskLive(
     setAuthority({ write, version: address.version, availability });
     setSnapshot(undefined);
   }
-  const paused = Boolean(snapshot && inScope);
+  const paused = props.pause?.paused ?? Boolean(snapshot && inScope);
   const seen = isReleased("seen_state", navigation.released);
   const [earlier, setEarlier] = useState(false);
   const [outlineOrder, setOutlineOrder] = useState<"newest" | "oldest">(
@@ -833,10 +885,11 @@ function ScopedTaskLive(
   if (!outlined && !visitedCanvas) setVisitedCanvas(true);
   const loading = availability === "loading";
   const offline = availability === "offline";
+  const resumed = props.pause?.arrivals ?? resumedCheckpoints;
   const showResumeReceipt =
-    seen && resumedCheckpoints > 0 && !paused && !offline && !loading;
+    (seen || !!props.pause) && resumed > 0 && !paused && !offline && !loading;
   const displayed = useMemo(
-    () => (paused && snapshot ? projectScene(snapshot.scene) : scene),
+    () => (snapshot && paused ? projectScene(snapshot.scene) : scene),
     [paused, snapshot, projectScene, scene],
   );
   const actor = (name: string) => actors[name] ?? { name };
@@ -850,9 +903,9 @@ function ScopedTaskLive(
         things: [],
         notes: chapter.notes.length,
         tasksDone: 0,
-        live: index === displayed.chapters.length - 1,
+        live: !isStopped(displayed) && index === displayed.chapters.length - 1,
       })),
-    [displayed.chapters],
+    [displayed],
   );
   const byId = useMemo(
     () => new Map(displayed.chapters.map((chapter) => [chapter.id, chapter])),
@@ -896,7 +949,7 @@ function ScopedTaskLive(
   }
   const content = {
     ...displayed,
-    canSuggest: scene.canSuggest && !scene.terminal,
+    canSuggest: scene.canSuggest && !isStopped(scene),
     proposal: props.proposalOutcome ? undefined : displayed.proposal,
   };
   const heldRequests =
@@ -943,7 +996,11 @@ function ScopedTaskLive(
             ),
         );
       case "request":
-        return scene.requests.some(({ id }) => id === selection.id);
+        // The caller's card stays open to say when its request closes.
+        return (
+          !!props.requestCard ||
+          scene.requests.some(({ id }) => id === selection.id)
+        );
       case "proposal":
         return !!scene.proposal;
       default:
@@ -953,6 +1010,20 @@ function ScopedTaskLive(
 
   function open(selection: TaskLiveSelection, fromLiveTour = false) {
     if (!canOpen(selection, fromLiveTour)) return;
+    const review =
+      selection.kind === "request" &&
+      scene.requests.find(({ id }) => id === selection.id)?.reviewHref;
+    if (review) {
+      props.onNavigate(review);
+      return;
+    }
+    if (selection.kind === "request" && props.requestCard) {
+      // A sheet already up on a phone gives way to the request's own.
+      const covered = phone && !!address.selection;
+      props.requestCard.select(selection.id, covered);
+      if (covered) close();
+      if (phone) return;
+    }
     if (!address.selection && document.activeElement instanceof HTMLElement)
       origin.current = document.activeElement;
     setLiveTourSelection(
@@ -1046,6 +1117,10 @@ function ScopedTaskLive(
     onAddressChange({ ...address, mode: outline ? "outline" : "canvas" });
   }
   function togglePause(next: boolean) {
+    if (props.pause) {
+      props.pause.onChange(next);
+      return;
+    }
     const previous = new Set(snapshot?.scene.chapters.map(({ id }) => id));
     setSnapshot(
       next ? heldPresentation({ ...props, scene: props.rawScene }) : undefined,
@@ -1063,7 +1138,7 @@ function ScopedTaskLive(
         ...snapshot,
         scene: { ...snapshot.scene, newCheckpoints: 0 },
       });
-    props.onMarkSeen(throughChapterId);
+    props.onMarkSeen?.(throughChapterId);
   }
   function toggleFull() {
     onAddressChange({ ...address, fullScreen: !address.fullScreen });
@@ -1089,7 +1164,8 @@ function ScopedTaskLive(
     );
 
   const summary = <SoFar scene={content} questions={questions} open={open} />;
-  const rail = (
+  const dock = phone ? props.requestCard?.dock : undefined;
+  const rail = dock ? null : (
     <TaskRequestBar
       {...props}
       scene={railScene}
@@ -1219,7 +1295,6 @@ function ScopedTaskLive(
         task={{
           ...displayed,
           detail: taskDetail,
-          presence: displayed.presence?.map(actor),
         }}
         phone={phone}
         loading={loading}
@@ -1261,7 +1336,7 @@ function ScopedTaskLive(
   );
   const resumeReceipt = showResumeReceipt ? (
     <p className={css.announcement} role="status">
-      {resumedCheckpoints} new while paused
+      {resumed} new while paused
     </p>
   ) : undefined;
   const surface = (
@@ -1269,7 +1344,9 @@ function ScopedTaskLive(
       className={css.surface}
       data-expanded={address.fullScreen || undefined}
     >
-      {!loading && <ArrivalLog scene={scene} paused={paused} />}
+      {!loading && (
+        <ArrivalLog scene={scene} paused={paused} readerId={props.readerId} />
+      )}
       {loading ? (
         <div className={css.loading}>
           <LoadingLiveStage phone={phone} task />
@@ -1328,6 +1405,7 @@ function ScopedTaskLive(
                 active={address.chapterId}
                 atEarlier={earlier}
                 order={props.outlineOrder ?? outlineOrder}
+                more={props.chapterPage}
                 onOrderChange={(order) => {
                   setOutlineOrder(order);
                   props.onOutlineOrderChange?.(order);
@@ -1418,7 +1496,7 @@ function ScopedTaskLive(
                 onFiles={() => {
                   open({ kind: "files" });
                 }}
-                onMarkSeen={markSeen}
+                onMarkSeen={props.onMarkSeen ? markSeen : undefined}
               />
             </div>
           )}
@@ -1429,7 +1507,13 @@ function ScopedTaskLive(
     </div>
   );
   return (
-    <div className={css.page} ref={page} data-phone={phone || undefined}>
+    <div
+      className={css.page}
+      ref={page}
+      data-phone={phone || undefined}
+      data-docked={dock ? "" : undefined}
+    >
+      {dock && <div className={css.dockSlot}>{dock}</div>}
       <div
         className={css.headerRegion}
         hidden={address.fullScreen || undefined}

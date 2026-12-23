@@ -28,6 +28,7 @@ use sea_orm::{DatabaseTransaction, TransactionTrait};
 use serde::Serialize;
 use tokio::sync::OnceCell;
 use typed_builder::TypedBuilder;
+use url::Url;
 use uuid::Uuid;
 
 use crate::FactName;
@@ -434,6 +435,9 @@ pub const UPLOADS_SURFACE: Surface = Surface("uploads");
 pub struct LibrarySettings {
     #[builder(default = Vec::new())]
     pub preview_kinds: Vec<PreviewKind>,
+    /// The origin the renderer sidecar reads files from.
+    #[builder(default = None)]
+    pub render_source_url: Option<Url>,
     #[builder(default = crate::TaskTimers::default())]
     pub task_timers: crate::TaskTimers,
     #[builder(default = Duration::from_secs(14_400))]

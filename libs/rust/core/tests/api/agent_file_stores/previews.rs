@@ -2,24 +2,34 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use chrono::{TimeDelta, Utc};
+use futures_util::future::BoxFuture;
+use futures_util::{StreamExt, stream};
 use lorebay_core::{
     ActorChannel, AgentFileError, AgentFileStore, Caller, Event, FILE_VERSION_PREVIEW_CHANGED,
     FileAt, FilePreview, FileRendition, LibraryState, Position, PreviewDispatchJob, PreviewError,
     PreviewText, delete_agent_file, get_file_preview, get_file_preview_text, read_events,
+    read_render_source,
 };
 use lorebay_jobs::RunningJobs;
+use lorebay_renderer::{
+    Facts, Pack, PreviewKind, PreviewRenderer, PreviewRendererCapabilities, RenderError,
+    RenderRequest, RenderStream, write_pack,
+};
 use lorebay_storage::{Scope, ScopeKind};
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::sleep;
 use uuid::Uuid;
 
 use super::support::{
-    StoreFixture, StoresRecorded, erase_scope, listing, make_render_jobs, names_file, put, report,
-    start_named,
+    StoreFixture, StoresRecorded, erase_scope, listing, make_render_jobs, make_render_jobs_for,
+    names_file, put, report, start_named,
 };
-use super::{run_jobs, run_purges, uploaded_named, version_scope, wait_for_listing};
+use super::{
+    job_parts, run_jobs, run_jobs_with, run_purges, uploaded_named, version_scope, wait_for_listing,
+};
 use crate::helpers::{
     Fixture, Gates, SPACE, TENANT_ID, new_task, target, wait_for_events, with_blob_stores,
 };
@@ -159,6 +169,45 @@ async fn dispatch_waits_while_previews_is_unreleased() {
         let preview = preview(&released(fixture), fixture, &file).await;
         assert_eq!(text_rendition(&preview).state, "preparing");
         assert!(changes(fixture).await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn dispatch_records_nothing_when_version_is_erased_mid_render() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let kinds = vec![PreviewKind::Page];
+        let state = fixture.state_on(
+            &fixture.database,
+            Gates {
+                previews: true,
+                renderer_kinds: kinds.clone(),
+                ..Gates::default()
+            },
+        );
+        let task = new_task(&state, &fixture.agent, "Erased mid-render").await;
+        let file = uploaded_named(store, &task, "page.html", b"<p>Page</p>").await;
+        make_render_jobs_for(store, &file, &kinds).await;
+        let (sender, mut calls) = mpsc::unbounded_channel();
+        let mut parts = job_parts(store, &state);
+        parts.insert::<Arc<dyn PreviewRenderer>>(Arc::new(HeldRenderer(sender)));
+        let runner = run_jobs_with(store, parts, vec![Arc::new(PreviewDispatchJob)]).await;
+        let (request, answer) = calls.recv().await.unwrap();
+        let source = async || {
+            read_render_source(&state, &store.streams, request.attempt_id, &request.grant)
+                .await
+                .unwrap()
+        };
+        assert!(source().await.is_some());
+        erase_scope(store, version_scope(&file)).await;
+        answer.send(()).unwrap();
+        // Two ticks.
+        sleep(Duration::from_secs(2)).await;
+        runner.stop().await;
+        assert!(changes(fixture).await.is_empty());
+        assert!(source().await.is_none());
     })
     .await;
 }
@@ -320,6 +369,7 @@ async fn lapse_text_claim(fixture: &Fixture, file: &AgentFileStore, attempts: i1
                 .value(Alias::new("attempts"), attempts)
                 .value(Alias::new("attempt_id"), Uuid::now_v7())
                 .value(Alias::new("location"), location)
+                .value(Alias::new("grant_hash"), "0".repeat(64))
                 .value(Alias::new("claimed_until"), lapsed)
                 .and_where(
                     Expr::col(Alias::new("version_id")).eq(Uuid::parse_str(&file.id).unwrap()),
@@ -330,4 +380,38 @@ async fn lapse_text_claim(fixture: &Fixture, file: &AgentFileStore, attempts: i1
         .await
         .unwrap();
     assert_eq!(written.rows_affected(), 1);
+}
+
+/// A Page renderer that answers each call once the test lets it.
+struct HeldRenderer(mpsc::UnboundedSender<(RenderRequest, oneshot::Sender<()>)>);
+
+impl PreviewRenderer for HeldRenderer {
+    fn capabilities(&self) -> PreviewRendererCapabilities {
+        PreviewRendererCapabilities {
+            kinds: self.kinds(),
+        }
+    }
+
+    fn kinds(&self) -> Vec<PreviewKind> {
+        vec![PreviewKind::Page]
+    }
+
+    fn render<'a>(
+        &'a self,
+        request: &'a RenderRequest,
+    ) -> BoxFuture<'a, Result<RenderStream, RenderError>> {
+        let (answer, answered) = oneshot::channel();
+        self.0.send((request.clone(), answer)).unwrap();
+        Box::pin(async move {
+            answered.await.unwrap();
+            let mut pack = Pack::default();
+            pack.part("240", "image/webp", vec![1]);
+            let (sender, facts) = oneshot::channel();
+            sender.send(Facts::default()).unwrap();
+            Ok(RenderStream {
+                bytes: stream::iter([Ok(write_pack(pack).unwrap().into())]).boxed(),
+                facts,
+            })
+        })
+    }
 }

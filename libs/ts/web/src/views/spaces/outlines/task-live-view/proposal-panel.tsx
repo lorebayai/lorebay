@@ -35,10 +35,13 @@ function ScopedProposal({ view }: { view: TaskPanelContext }) {
     writable && canDecideKnowledge(subject, "approve_knowledge", false);
   const decline =
     writable && canDecideKnowledge(subject, "decline_knowledge", false);
+  // Without the proposal itself, the request is where it is decided.
   const handoff =
-    writable &&
-    ((!approve && canDecideKnowledge(subject, "approve_knowledge", true)) ||
-      (!decline && canDecideKnowledge(subject, "decline_knowledge", true))) &&
+    (!subject ||
+      (writable &&
+        ((!approve && canDecideKnowledge(subject, "approve_knowledge", true)) ||
+          (!decline &&
+            canDecideKnowledge(subject, "decline_knowledge", true))))) &&
     proposal.handoffHref;
 
   function decide(
@@ -75,7 +78,7 @@ function ScopedProposal({ view }: { view: TaskPanelContext }) {
               followRouteLink(event, handoff, view.navigation.onNavigate);
             }}
           >
-            Continue to approval
+            {subject ? "Continue to approval" : "Review the request"}
           </Button>
         )
       }

@@ -332,8 +332,7 @@
 .header[data-task-header] {
   color: var(--color-on-surface);
 }
-.taskStatus,
-.taskPresence {
+.taskStatus {
   display: flex;
   align-items: center;
   flex-wrap: wrap;

@@ -35,7 +35,7 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
   signIn,
   connect,
 }) => {
-  const org = await target.makeOrg(1);
+  const org = await target.makeOrg(2);
   if (
     !(await needsWithRefusals(
       { discovery, page, org },
@@ -49,7 +49,10 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
 
   const person = personAt(org, 0);
   const session = await signIn(org, person);
-  const space = await spaceWith(session, `Checkpoints ${person.username}`);
+  const colleague = personAt(org, 1);
+  const space = await spaceWith(session, `Checkpoints ${person.username}`, [
+    [colleague, "viewer"],
+  ]);
   const laptop = await connect(org, person, "Laptop agent");
   const server = await connect(org, person, "Server agent");
   await joinSpace(session, laptop, space, "Laptop agent");
@@ -148,15 +151,82 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
     });
   }
 
-  await test.step("the agent goes on past twenty checkpoints and finishes", async () => {
-    for (let number = 3; number <= 21; number += 1) {
+  const live = pages && test.needs("surface.live_view");
+  const record = async (number: number) => {
+    toolRecord(
+      await toolWrite(laptop, "add_checkpoint", {
+        task_id,
+        headline: `Moved checkpoint ${String(number)}`,
+      }),
+    );
+  };
+  if (live) {
+    await test.step("two people follow the run live and see its next checkpoint", async () => {
+      await taskPage.openLive(org.slug, space.slug, key);
+      await taskPage.expectLiveCheckpoint("Moved the reference");
+      const viewer = await signIn(org, colleague);
+      const watching = new TaskPage(
+        viewer.page,
+        org.web ?? discovery.bases.web,
+      );
+      await watching.openLive(org.slug, space.slug, key);
+      if (test.needs("surface.presence")) {
+        await watching.expectLooking(person.username);
+        await taskPage.expectLooking(colleague.username);
+      }
+      await record(3);
+      await taskPage.expectLiveCheckpoint("Moved checkpoint 3");
+      await watching.expectLiveCheckpoint("Moved checkpoint 3");
+    });
+
+    const [spaces] = toolRecord<{ items: { caller_person_id: string }[] }>(
+      await laptop.call("list_spaces", {}),
+    ).items;
+    const to = spaces?.caller_person_id;
+
+    await test.step("the person's picked answer stays as a receipt", async () => {
       toolRecord(
-        await toolWrite(laptop, "add_checkpoint", {
+        await toolWrite(laptop, "ask_question", {
           task_id,
-          headline: `Moved checkpoint ${String(number)}`,
+          space_id: space.id,
+          to,
+          question: "Keep the old pages?",
+          options: [{ label: "Keep them" }, { label: "Move them" }],
         }),
       );
-    }
+      await taskPage.openLive(org.slug, space.slug, key);
+      await session.page.getByRole("button", { name: "Open question" }).click();
+      await session.page.getByRole("button", { name: "Move them" }).click();
+      // The answer is held for undo before it is sent.
+      await expect(session.page.locator("[data-canvas-overlay]")).toContainText(
+        "Answered · you · Move them",
+        { timeout: 30_000 },
+      );
+    });
+
+    await test.step("a request answered by someone else doesn't turn into the next one", async () => {
+      for (const action of ["Publish the guides", "Publish the reference"]) {
+        const asked = { task_id, space_id: space.id, action, values: [] };
+        toolRecord(await toolWrite(laptop, "ask_approval", { ...asked, to }));
+      }
+      const elsewhere = await session.page.context().newPage();
+      await taskPage.openLive(org.slug, space.slug, key);
+      await elsewhere.goto(session.page.url());
+      const open = { name: "Open question" };
+      await session.page.getByRole("button", open).click();
+      await elsewhere.getByRole("button", open).click();
+      await elsewhere.getByRole("button", { name: "Approve" }).click();
+      const panel = session.page.locator("[data-canvas-overlay]");
+      await expect(panel).toContainText("Approved · you");
+      await expect(panel).not.toContainText("Publish the reference");
+      await elsewhere.close();
+    });
+  } else {
+    await record(3);
+  }
+
+  await test.step("the agent goes on past twenty checkpoints and finishes", async () => {
+    for (let number = 4; number <= 21; number += 1) await record(number);
     toolRecord(
       await toolWrite(laptop, "finish_task", {
         task_id,
@@ -185,4 +255,19 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
     await taskPage.nextChapter();
     await taskPage.expectCurrentChapter("Moved checkpoint 21");
   });
+
+  if (live) {
+    await test.step("the person reads the finished run as a whole", async () => {
+      await taskPage.openLive(org.slug, space.slug, key);
+      await taskPage.expectWholeOutline([
+        "Starting",
+        ...Array.from(
+          { length: 19 },
+          (_, index) => `Moved checkpoint ${String(21 - index)}`,
+        ),
+        "Moved the reference",
+        "Moved the guides",
+      ]);
+    });
+  }
 });
