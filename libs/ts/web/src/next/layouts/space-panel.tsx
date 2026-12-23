@@ -73,6 +73,9 @@ export function SpacePanel({
   const segments = useSelectedLayoutSegments("panel");
   const active = interceptedRecord(segments);
   const version = useSearchParams().get("v");
+  // A chosen version starts from the top, not where the last one was scrolled or compared.
+  const chosen =
+    active?.key.startsWith("file:") && version ? `?v=${version}` : "";
   const panelOpen = active !== undefined;
   const leaving = useRef(false);
   const [previous, setPrevious] = useState(active);
@@ -104,11 +107,7 @@ export function SpacePanel({
           leaving.current = true;
           router.back();
         }}
-        contentKey={
-          active?.key.startsWith("file:") && version
-            ? `${active.contentKey}?v=${version}`
-            : active?.contentKey
-        }
+        contentKey={active && `${active.contentKey}${chosen}`}
         onExpand={() => {
           // Only a document navigation draws an intercepted address as a full page.
           window.location.assign(
@@ -121,7 +120,7 @@ export function SpacePanel({
           </FileViewActivity>
         }
       >
-        <Fragment key={active?.key}>{panel}</Fragment>
+        <Fragment key={active && `${active.key}${chosen}`}>{panel}</Fragment>
       </SidePanel>
     </SpacePanelKeptContext.Provider>
   );

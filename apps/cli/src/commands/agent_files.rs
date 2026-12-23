@@ -313,7 +313,12 @@ fn file_output(body: Value) -> Outcome {
                     .as_str()
                     .or_else(|| version["state"].as_str())
                     .unwrap_or_default();
-                format!("v{} · {status}", version["number"])
+                let scan = if version["scanned"] == Value::Bool(false) {
+                    " · Not scanned for secrets"
+                } else {
+                    ""
+                };
+                format!("v{} · {status}{scan}", version["number"])
             })
             .collect::<Vec<_>>()
             .join("\n");

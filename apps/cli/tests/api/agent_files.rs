@@ -452,6 +452,23 @@ async fn assert_file_scan_output(server: &Server, space: &str, agent: &Value, ta
             !scanned
         );
     }
+    server.json(Method::POST, &format!("{}/tasks/{}/upload", space_path(space), task["task_id"].as_str().unwrap()),
+        json!({"name":"raw.bin","description":"Binary","size":5,"content":"newer","encoding":"utf-8"}), agent["access_token"].as_str()).await;
+    let human = server
+        .run(&[
+            "file",
+            "show",
+            binary["key"].as_str().unwrap(),
+            "--space",
+            space,
+        ])
+        .await;
+    assert_success(&human);
+    assert!(
+        String::from_utf8_lossy(&human.stdout)
+            .lines()
+            .any(|line| line.contains("v1 · ") && line.contains("Not scanned for secrets"))
+    );
 }
 
 #[expect(
