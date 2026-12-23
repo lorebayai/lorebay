@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { createContext, useContext, type ReactNode } from "react";
 import { isRouteId, matchRoute, routes, type RouteId } from "../routes";
 import { currentSettingsItem } from "../routes/settings";
@@ -107,6 +108,7 @@ export function SettingsUnavailable({
 }: {
   children: SettingsFrameProps["children"];
 }) {
+  const t = useTranslations();
   const context = useContext(FrameContext);
   if (!context?.scope)
     return typeof children === "function"
@@ -118,7 +120,7 @@ export function SettingsUnavailable({
       {...frame}
       personalLinks={frame.accountLinks?.personal ?? {}}
       composition={scope === "namespace" ? "organization" : "shell"}
-      title="Settings"
+      title={t("web.shell.pageNames.settings")}
       unavailable
     >
       {children}
@@ -135,6 +137,7 @@ export function SettingsReadFailure({
   retryHref: string;
   sectionTitle?: string;
 }) {
+  const t = useTranslations();
   if (sectionTitle)
     return (
       <SettingsSection title={sectionTitle}>
@@ -143,11 +146,15 @@ export function SettingsReadFailure({
           variant="error"
           headingLevel={2}
           appearance="shell"
-          title={`${sectionTitle} didn't load`}
-          detail={`The server couldn’t load ${sectionTitle} right now. Try again or reload the page.`}
+          title={t("web.shell.settingsSection.failedTitle", {
+            section: sectionTitle,
+          })}
+          detail={t("web.shell.settingsSection.failedDetail", {
+            section: sectionTitle,
+          })}
           action={
             <Button variant="primary" render={<a href={retryHref} />}>
-              Try again
+              {t("web.shell.settingsSection.tryAgain")}
             </Button>
           }
         />
