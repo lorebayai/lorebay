@@ -217,6 +217,7 @@ export default async function KnowledgePage({
     space,
   );
 
+  const readOnly = space.state === "archived" || space.held === true;
   const personalContext:
     { sessionKey: string; access: PersonalContextAccess } | undefined =
     namespace.person_id
@@ -228,7 +229,15 @@ export default async function KnowledgePage({
                   kind: "read",
                   reason: `Viewer in ${space.name} · set by ${space.name}. You can only read Personal context.`,
                 }
-              : { kind: "write" },
+              : readOnly
+                ? {
+                    kind: "clear",
+                    // The server refuses an archived space's writes before a hold's.
+                    reason:
+                      (space.state !== "archived" && space.hold?.sentence) ||
+                      "This space is read-only.",
+                  }
+                : { kind: "write" },
         }
       : undefined;
 
@@ -246,6 +255,7 @@ export default async function KnowledgePage({
         webBase={webBase}
         spaceName={space.name}
         role={space.role}
+        readOnly={readOnly}
         personalContext={personalContext}
         viewer={viewer}
         resolved={resolved}
