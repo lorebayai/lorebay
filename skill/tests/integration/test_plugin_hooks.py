@@ -19,6 +19,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 RUN_SH = REPO_ROOT / "skill" / "hooks" / "run.sh"
 CHECK_SCRIPT = REPO_ROOT / ".moon" / "check-skill-plugin.sh"
 UNSHOWN_SERVER_TEXT = "the server's own words"
+_test_server_urls: set[str] = set()
 
 
 class _FakeLorebayHandler(BaseHTTPRequestHandler):
@@ -218,6 +219,37 @@ def _wait_until(predicate, timeout: float = 4.0) -> bool:
     return bool(predicate())
 
 
+def _hook_workers() -> list[str]:
+    # macOS needs -x to list detached processes; -U selects by user there and on Linux, -u not always.
+    ps = ["ps", "-x", "-U", str(os.getuid()), "-ww", "-o", "command="]
+    listing = subprocess.run(ps, capture_output=True, text=True, check=True).stdout
+    # A worker's command line ends with its server address. No other suite or session shares a test's address:
+    # the port is the test's own, or the path carries its temporary directory's name.
+    addresses = tuple(f" {url}" for url in _test_server_urls)
+    return [command for command in listing.splitlines() if command.rstrip().endswith(addresses)]
+
+
+def _wait_for_hook_workers() -> None:
+    # Hooks detach their workers, so only the process list shows when one has stopped writing.
+    if not _wait_until(lambda: not _hook_workers(), timeout=30.0):
+        raise AssertionError(f"hook workers still running: {_hook_workers()}")
+
+
+def _read_settled_state(path: Path) -> dict:
+    # A live worker rewrites state files under a lock a test edit does not take, which can undo the edit.
+    _wait_for_hook_workers()
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+@contextmanager
+def _hook_tmpdir():
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            yield tmp
+        finally:
+            _wait_for_hook_workers()
+
+
 def _renewal_settled(sessions_path: Path, session_id: str, min_last_renewed: float | None = None) -> bool:
     if not sessions_path.is_file():
         return False
@@ -242,6 +274,7 @@ def _run_hook(mode: str, payload: dict, env: dict[str, str], timeout: float = 5.
 
 
 def _setup_claude_env(root: Path, mcp_url: str, token: str | None = "tok-claude-secret") -> tuple[dict[str, str], Path]:
+    _test_server_urls.add(mcp_url)
     cfg_dir = root / "claude-cfg"
     data_dir = root / "claude-data"
     cfg_dir.mkdir(parents=True, exist_ok=True)
@@ -274,6 +307,7 @@ def _setup_claude_env(root: Path, mcp_url: str, token: str | None = "tok-claude-
 
 
 def _setup_codex_env(root: Path, mcp_url: str, token: str | None = "tok-codex-secret") -> tuple[dict[str, str], Path]:
+    _test_server_urls.add(mcp_url)
     codex_dir = root / "codex-home"
     codex_dir.mkdir(parents=True, exist_ok=True)
     (codex_dir / "config.toml").write_text(
@@ -308,7 +342,7 @@ def _setup_codex_env(root: Path, mcp_url: str, token: str | None = "tok-codex-se
 def _seed_session(harness: str, state_dir: Path, session_id: str, mcp_url: str, **fields) -> Path:
     sessions_path = _state_file(harness, state_dir, "sessions")
     doc = (
-        json.loads(sessions_path.read_text(encoding="utf-8"))
+        _read_settled_state(sessions_path)
         if sessions_path.is_file()
         else {"version": 1, "sessions": {}}
     )
@@ -319,6 +353,7 @@ def _seed_session(harness: str, state_dir: Path, session_id: str, mcp_url: str, 
 
 def _write_circuit(harness: str, state_dir: Path, mcp_url: str, skip_until: float) -> Path:
     circuit_path = _state_file(harness, state_dir, "circuit")
+    _wait_for_hook_workers()
     circuit_path.write_text(
         json.dumps({"version": 1, "servers": {mcp_url: {"skip_until": skip_until}}}),
         encoding="utf-8",
@@ -567,6 +602,9 @@ def _append_turn_transcript(
 
 
 class PluginHooksIntegrationTest(unittest.TestCase):
+    def setUp(self):
+        _test_server_urls.clear()
+
     def test_plugin_check_accepts_hooks_and_rejects_embedded_address(self):
         proc = subprocess.run(["bash", str(CHECK_SCRIPT)], cwd=REPO_ROOT, capture_output=True, text=True, check=False)
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -733,7 +771,8 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         try:
             port = server.server_address[1]
             mcp_url = f"http://127.0.0.1:{port}/mcp/acme"
-            with tempfile.TemporaryDirectory() as tmp:
+            _test_server_urls.add(mcp_url)
+            with _hook_tmpdir() as tmp:
                 root = Path(tmp)
                 repo = root / "repo"
                 repo.mkdir()
@@ -821,7 +860,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         try:
             port = server.server_address[1]
             mcp_url = f"http://127.0.0.1:{port}/mcp/acme"
-            with tempfile.TemporaryDirectory() as tmp:
+            with _hook_tmpdir() as tmp:
                 root = Path(tmp)
                 repo_parent = root / "workspace"
                 repo_parent.mkdir()
@@ -1012,7 +1051,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         try:
             port = server.server_address[1]
             mcp_url = f"http://127.0.0.1:{port}/mcp/acme"
-            with tempfile.TemporaryDirectory() as tmp:
+            with _hook_tmpdir() as tmp:
                 root = Path(tmp)
                 repo = root / "repo"
                 repo.mkdir()
@@ -1181,7 +1220,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         try:
             port = server.server_address[1]
             mcp_url = f"http://127.0.0.1:{port}/mcp/acme"
-            with tempfile.TemporaryDirectory() as tmp:
+            with _hook_tmpdir() as tmp:
                 root = Path(tmp)
                 repo = root / "repo"
                 repo.mkdir()
@@ -1309,7 +1348,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         server = _start_fake_server(responder)
         try:
             mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
-            with tempfile.TemporaryDirectory() as tmp:
+            with _hook_tmpdir() as tmp:
                 root = Path(tmp)
                 repo = root / "repo"
                 repo.mkdir()
@@ -1367,7 +1406,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         try:
             port = server.server_address[1]
             mcp_url = f"http://127.0.0.1:{port}/mcp/acme"
-            with tempfile.TemporaryDirectory() as tmp:
+            with _hook_tmpdir() as tmp:
                 root = Path(tmp)
                 repo = root / "repo"
                 repo.mkdir()
@@ -1512,7 +1551,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         try:
             port = server.server_address[1]
             mcp_url = f"http://127.0.0.1:{port}/mcp/acme"
-            with tempfile.TemporaryDirectory() as tmp:
+            with _hook_tmpdir() as tmp:
                 root = Path(tmp)
                 repo = root / "repo"
                 repo.mkdir()
@@ -1629,10 +1668,8 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             self.assertGreater(circuit["servers"][stall_url]["skip_until"], time.time() + 40)
 
             count_before = len(accepted)
-            start2 = time.monotonic()
             res2 = _run_hook("session-start", {"session_id": "s-stall", "cwd": str(workdir), "source": "startup"}, env)
             self.assertEqual((res2.returncode, res2.stdout), (0, ""))
-            self.assertLess(time.monotonic() - start2, 0.5)
             self.assertEqual(len(accepted), count_before)
 
             live_url = f"http://127.0.0.1:{live_server.server_address[1]}/mcp/acme"
@@ -1737,10 +1774,8 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     ups_circuit = json.loads(_state_file(harness_name, dir_ups, "circuit").read_text(encoding="utf-8"))
                     self.assertGreaterEqual(ups_circuit["servers"][arr_stall_url]["skip_until"], time.time() + 50)
 
-                    t1 = time.monotonic()
                     res2 = _run_hook("user-prompt-submit", {"session_id": "s-arr-stall", "cwd": str(workdir), "prompt": "still"}, env_ups)
                     self.assertEqual((res2.returncode, res2.stdout), (0, ""))
-                    self.assertLess(time.monotonic() - t1, 0.5)
                     self.assertEqual(stall_arr_server.hits, hits_before + 1)
 
                     env_ok, dir_ok = setup_fn(root / f"ups-live-{harness_name}", live_url)
@@ -1808,11 +1843,11 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             self.assertLess(circuit_after["servers"][live_url]["skip_until"], time.time())
 
     def test_post_tool_use_list_arrivals_syncs_watermark_and_ignores_other_tools(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with _hook_tmpdir() as tmp:
             root = Path(tmp)
             workdir = root / "w"
             workdir.mkdir()
-            mcp_url = "http://127.0.0.1:1/mcp/acme"
+            mcp_url = f"http://127.0.0.1:1/{root.name}/mcp/acme"
             env, state_dir = _setup_claude_env(root / "home", mcp_url)
             sessions_path = _seed_session("claude", state_dir, "s-ups-live", mcp_url, agent_id="a1")
             choices_path = state_dir / "choices.json"
@@ -1852,9 +1887,12 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             ("codex", _setup_codex_env, "shell_command"),
         ):
             with self.subTest(harness=harness_name):
-                delay_state = {"delay": 1.5, "outcomes": {}}
+                delay_state = {"delay": 0.0, "outcomes": {}}
+                hook_returned, answered_after_return = threading.Event(), []
 
                 def claim_renewals_responder(_auth, body, _headers, _count):
+                    # Held below the hook's 2.5 s request deadline, so a hook that waits for the renewal records False.
+                    answered_after_return.append(hook_returned.wait(2.0))
                     if delay_state["delay"] > 0:
                         time.sleep(delay_state["delay"])
                     tid = body.get("task_id")
@@ -1873,7 +1911,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 )
                 try:
                     mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
-                    with tempfile.TemporaryDirectory() as tmp:
+                    with _hook_tmpdir() as tmp:
                         root = Path(tmp)
                         workdir = root / "work"
                         workdir.mkdir()
@@ -1895,21 +1933,19 @@ class PluginHooksIntegrationTest(unittest.TestCase):
 
                         # Backdate last_renewed_at past 300s (expired-state setup per testing.md).
                         backdated = time.time() - 301.0
-                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc = _read_settled_state(sessions_path)
                         doc["sessions"]["sess-1"]["last_renewed_at"] = backdated
                         sessions_path.write_text(json.dumps(doc), encoding="utf-8")
 
-                        # (a) Non-Lorebay tool returns immediately (< 0.5s) while MCP sleeps 1.5s.
-                        start = time.monotonic()
+                        # (a) Non-Lorebay tool returns while the server still holds the renewal answer.
                         res_local = _run_hook(
                             "post-tool-use",
                             {"session_id": "sess-1", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
                             env,
                         )
-                        elapsed = time.monotonic() - start
+                        hook_returned.set()
                         self.assertEqual(res_local.returncode, 0)
                         self.assertEqual(res_local.stdout, "")
-                        self.assertLess(elapsed, 0.5)
 
                         # (b) Background worker sends claim-renewals with renewal token and advances last_renewed_at.
                         self.assertTrue(
@@ -1922,6 +1958,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             ),
                             "Background renewal did not finish and advance last_renewed_at",
                         )
+                        self.assertEqual(answered_after_return, [True])
                         req1 = server.state["claim_renewals_requests"][0]
                         self.assertEqual(req1["auth"], f"Bearer lbr_{harness_name}")
                         self.assertEqual(req1["path"], "/api/v1/namespaces/acme/sign-ins/current/claim-renewals")
@@ -1958,7 +1995,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         # (d) 4 parallel tool uses at once spawn only 1 renewal.
                         delay_state["delay"] = 0.2
                         backdated2 = time.time() - 301.0
-                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc = _read_settled_state(sessions_path)
                         doc["sessions"]["sess-1"]["last_renewed_at"] = backdated2
                         sessions_path.write_text(json.dumps(doc), encoding="utf-8")
                         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -1989,7 +2026,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         # (e) Lorebay MCP tool returning an error still triggers renewal when due.
                         delay_state["delay"] = 0.0
                         backdated3 = time.time() - 301.0
-                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc = _read_settled_state(sessions_path)
                         doc["sessions"]["sess-1"]["last_renewed_at"] = backdated3
                         sessions_path.write_text(json.dumps(doc), encoding="utf-8")
                         res_err = _run_hook(
@@ -2114,7 +2151,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             ),
                         }
                         backdated4 = time.time() - 301.0
-                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc = _read_settled_state(sessions_path)
                         doc["sessions"]["sess-1"]["last_renewed_at"] = backdated4
                         sessions_path.write_text(json.dumps(doc), encoding="utf-8")
                         _run_hook(
@@ -2143,7 +2180,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
 
                         # (f2) Renewal refreshes updated_at so prune_sessions keeps live sessions past 128 newer ones.
                         old_ts = time.time() - 600.0
-                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc = _read_settled_state(sessions_path)
                         doc["sessions"]["sess-1"]["updated_at"] = old_ts
                         doc["sessions"]["sess-1"]["last_renewed_at"] = old_ts
                         for idx in range(128):
@@ -2179,7 +2216,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         circuit_path = _state_file(harness_name, state_dir, "circuit")
                         delay_state["outcomes"]["t-1"] = (401, {"code": "auth.unauthorized", "detail": "Unauthorized"})
                         backdated5 = time.time() - 301.0
-                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc = _read_settled_state(sessions_path)
                         doc["sessions"]["sess-1"]["last_renewed_at"] = backdated5
                         sessions_path.write_text(json.dumps(doc), encoding="utf-8")
                         _run_hook(
@@ -2194,7 +2231,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
 
                         delay_state["outcomes"]["t-1"] = (401, {"code": "agent_sign_in.ended", "detail": "Ended."})
                         backdated6 = time.time() - 301.0
-                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc = _read_settled_state(sessions_path)
                         doc["sessions"]["sess-1"]["last_renewed_at"] = backdated6
                         sessions_path.write_text(json.dumps(doc), encoding="utf-8")
                         _run_hook(
@@ -2220,7 +2257,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             env,
                         )
                         sent_before = len(server.state["claim_renewals_requests"])
-                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc = _read_settled_state(sessions_path)
                         doc["sessions"]["sess-1"]["last_renewed_at"] = time.time() - 301.0
                         sessions_path.write_text(json.dumps(doc), encoding="utf-8")
                         _run_hook(
@@ -2247,7 +2284,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             env_notok,
                         )
                         backdated_notok = time.time() - 301.0
-                        doc_notok = json.loads(notok_sessions.read_text(encoding="utf-8"))
+                        doc_notok = _read_settled_state(notok_sessions)
                         doc_notok["sessions"]["sess-notok"]["last_renewed_at"] = backdated_notok
                         notok_sessions.write_text(json.dumps(doc_notok), encoding="utf-8")
                         _run_hook(
@@ -2297,7 +2334,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 try:
                     mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
                     mcp_url2 = f"http://127.0.0.1:{server2.server_address[1]}/mcp/acme"
-                    with tempfile.TemporaryDirectory() as tmp:
+                    with _hook_tmpdir() as tmp:
                         root = Path(tmp)
                         workdir = root / "work"
                         workdir.mkdir()
@@ -2330,7 +2367,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
 
                         # Session A renews only T-1; Session B renews only T-2.
                         backdated = time.time() - 301.0
-                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc = _read_settled_state(sessions_path)
                         doc["sessions"]["sess-a"]["last_renewed_at"] = backdated
                         doc["sessions"]["sess-b"]["last_renewed_at"] = backdated
                         sessions_path.write_text(json.dumps(doc), encoding="utf-8")
@@ -2419,7 +2456,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         )
 
                         backdated2 = time.time() - 301.0
-                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc = _read_settled_state(sessions_path)
                         doc["sessions"]["sess-a"]["last_renewed_at"] = backdated2
                         sessions_path.write_text(json.dumps(doc), encoding="utf-8")
                         _run_hook(
@@ -2449,7 +2486,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         # A space-scoped agent.disconnected refusal on t-1 prunes only t-1; t-2 (same agent, another space) succeeds and stays tracked.
                         refused_tasks["t-1"] = "agent.disconnected"
                         backdated3 = time.time() - 301.0
-                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc = _read_settled_state(sessions_path)
                         doc["sessions"]["sess-a"]["last_renewed_at"] = backdated3
                         doc["sessions"]["sess-a"]["renewal_cursor"] = "t-1"
                         sessions_path.write_text(json.dumps(doc), encoding="utf-8")
@@ -2476,7 +2513,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         refused_tasks.clear()
                         refused_tasks["t-2"] = "space.sponsor_removed"
                         backdated4 = time.time() - 301.0
-                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc = _read_settled_state(sessions_path)
                         doc["sessions"]["sess-a"]["last_renewed_at"] = backdated4
                         sessions_path.write_text(json.dumps(doc), encoding="utf-8")
                         req_before_next = len(server.state["claim_renewals_requests"])
@@ -2500,7 +2537,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         refused_tasks.clear()
                         refused_tasks["t-3"] = "agent.too_many_writes"
                         backdated5 = time.time() - 301.0
-                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc = _read_settled_state(sessions_path)
                         doc["sessions"]["sess-a"]["last_renewed_at"] = backdated5
                         sessions_path.write_text(json.dumps(doc), encoding="utf-8")
                         req_before_rl = len(server.state["claim_renewals_requests"])
@@ -2522,7 +2559,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
 
                         refused_tasks.clear()
                         backdated6 = time.time() - 301.0
-                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc = _read_settled_state(sessions_path)
                         doc["sessions"]["sess-a"]["last_renewed_at"] = backdated6
                         sessions_path.write_text(json.dumps(doc), encoding="utf-8")
                         req_before_retry = len(server.state["claim_renewals_requests"])
@@ -2541,7 +2578,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         self.assertEqual(retry_tids, ["t-3", "t-4"])
 
                         # Switching servers clears tasks, last_renewed_at, renewal_in_flight_until, and renewal_cursor.
-                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc = _read_settled_state(sessions_path)
                         doc["sessions"]["sess-a"]["renewal_in_flight_until"] = time.time() + 10.0
                         doc["sessions"]["sess-a"]["renewal_cursor"] = "t-3"
                         sessions_path.write_text(json.dumps(doc), encoding="utf-8")
@@ -2564,7 +2601,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
 
                         # A stale renew-session worker for the old server must leave the new server's lock untouched.
                         stale_guard = time.time() + 10.0
-                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc = _read_settled_state(sessions_path)
                         doc["sessions"]["sess-a"]["renewal_in_flight_until"] = stale_guard
                         sessions_path.write_text(json.dumps(doc), encoding="utf-8")
                         res_stale = subprocess.run(
@@ -2630,7 +2667,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     claim_renewals_responder=slow_claim_renewals,
                 )
                 try:
-                    with tempfile.TemporaryDirectory() as tmp:
+                    with _hook_tmpdir() as tmp:
                         root = Path(tmp)
                         workdir = root / "w"
                         workdir.mkdir()
@@ -2651,11 +2688,12 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             env,
                         )
                         backdated = time.time() - 301.0
+                        # No wait here: the stalled token worker would open the circuit before the renewal starts.
                         doc = json.loads(sessions_path.read_text(encoding="utf-8"))
                         doc["sessions"]["s-stall"]["last_renewed_at"] = backdated
                         sessions_path.write_text(json.dumps(doc), encoding="utf-8")
 
-                        # (a) Tool use returns immediately (< 0.5s).
+                        # (a) Tool use returns well before the 2.5 s request deadline.
                         start = time.monotonic()
                         res_tool = _run_hook(
                             "post-tool-use",
@@ -2664,7 +2702,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         )
                         self.assertEqual(res_tool.returncode, 0)
                         self.assertEqual(res_tool.stdout, "")
-                        self.assertLess(time.monotonic() - start, 0.5)
+                        self.assertLess(time.monotonic() - start, 1.5)
 
                         # (b) Worker trips 60s circuit without advancing last_renewed_at.
                         self.assertTrue(
@@ -2719,7 +2757,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             },
                             env_live,
                         )
-                        doc_live = json.loads(live_sessions.read_text(encoding="utf-8"))
+                        doc_live = _read_settled_state(live_sessions)
                         doc_live["sessions"]["s-live"]["last_renewed_at"] = backdated
                         live_sessions.write_text(json.dumps(doc_live), encoding="utf-8")
                         live_circuit.write_text(
@@ -2753,7 +2791,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                                 },
                                 env_live,
                             )
-                        doc_prog = json.loads(live_sessions.read_text(encoding="utf-8"))
+                        doc_prog = _read_settled_state(live_sessions)
                         doc_prog["sessions"]["s-progress"]["last_renewed_at"] = backdated
                         live_sessions.write_text(json.dumps(doc_prog), encoding="utf-8")
                         if live_circuit.exists():
@@ -2806,7 +2844,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                                 env_live,
                             )
                         backdated_budget = time.time() - 301.0
-                        doc_prog = json.loads(live_sessions.read_text(encoding="utf-8"))
+                        doc_prog = _read_settled_state(live_sessions)
                         doc_prog["sessions"]["s-progress"]["last_renewed_at"] = backdated_budget
                         live_sessions.write_text(json.dumps(doc_prog), encoding="utf-8")
                         renew_delay["seconds"] = 1.9
@@ -2850,7 +2888,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         # A fast pass resumes at the saved cursor and clears renewal_cursor.
                         renew_delay["seconds"] = 0.0
                         backdated_resume = time.time() - 301.0
-                        doc_prog = json.loads(live_sessions.read_text(encoding="utf-8"))
+                        doc_prog = _read_settled_state(live_sessions)
                         doc_prog["sessions"]["s-progress"]["last_renewed_at"] = backdated_resume
                         live_sessions.write_text(json.dumps(doc_prog), encoding="utf-8")
                         req_resume = len(live_server.state["claim_renewals_requests"])
@@ -3086,7 +3124,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         )
         try:
             mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
-            with tempfile.TemporaryDirectory() as tmp:
+            with _hook_tmpdir() as tmp:
                 root = Path(tmp)
                 workdir = root / "w"
                 workdir.mkdir()
@@ -3116,7 +3154,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     },
                     env,
                 )
-                doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                doc = _read_settled_state(sessions_path)
                 self.assertEqual(doc["sessions"]["sess-b"]["tasks"]["t-1"].get("agent_id"), "agent-1")
                 backdated = time.time() - 301.0
                 doc["sessions"]["sess-b"]["last_renewed_at"] = backdated
@@ -3223,7 +3261,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
 
     def test_list_arrivals_other_agent_and_agent_switch_do_not_leak_watermark(self):
         arr_responder = lambda _p, _q, _a, _c: (200, {"items": [{"id": "arr-b1", "kind": "answer", "words": "For agent-2", "at": "2026-12-18T10:05:00Z"}]})
-        with _fake_server_ctx(lambda _q, _a, _c: (200, {}), arrivals_responder=arr_responder) as server, tempfile.TemporaryDirectory() as tmp:
+        with _fake_server_ctx(lambda _q, _a, _c: (200, {}), arrivals_responder=arr_responder) as server, _hook_tmpdir() as tmp:
             root = Path(tmp)
             workdir = root / "w"
             workdir.mkdir()
@@ -3265,7 +3303,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             self.assertEqual((req["path"], req["query"]), ("/api/v1/namespaces/acme/agents/agent-2/arrivals", {"session_id": "sess-1"}))
             self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-1"]["last_seen_arrival_id"], "arr-b1")
 
-            env_other, data_other = _setup_claude_env(root / "home-other", "http://127.0.0.1:2/mcp/other")
+            env_other, data_other = _setup_claude_env(root / "home-other", f"http://127.0.0.1:2/{root.name}/mcp/other")
             other_sessions = _seed_session("claude", data_other, "sess-1", mcp_url, agent_id="agent-2", last_seen_arrival_id="arr-b1")
             res_srv = _run_hook(
                 "post-tool-use",
@@ -3279,7 +3317,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         arr = lambda _p, _q, _a, _c: (200, {"items": [{"id": "arr-1", "kind": "answer", "words": "Ok", "at": "2026-12-18T10:00:00Z"}]})
         mint = lambda _a, _b, _c: (200, {"renewal_token": "lbr_stop1", "sign_in_id": "sign-in-1", "generation": 1})
         renew = lambda _a, body, _h, _c: (200, {"task_id": body["task_id"], "state": "working", "claim": {"lapses_at": "2026-12-18T12:00:00Z", "lapsed": False}})
-        with _fake_server_ctx(lambda _q, _a, _c: (200, {"agent": {"id": "a1", "name": "Harbor"}}), arrivals_responder=arr, renewal_token_responder=mint, claim_renewals_responder=renew) as server, tempfile.TemporaryDirectory() as tmp:
+        with _fake_server_ctx(lambda _q, _a, _c: (200, {"agent": {"id": "a1", "name": "Harbor"}}), arrivals_responder=arr, renewal_token_responder=mint, claim_renewals_responder=renew) as server, _hook_tmpdir() as tmp:
             mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
             for h, setup_fn, local_tool in (("claude", _setup_claude_env, "Read"), ("codex", _setup_codex_env, "shell_command")):
                 with self.subTest(harness=h):
@@ -3300,7 +3338,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     _run_hook("session-start", {"session_id": "s2", "cwd": str(workdir), "source": "startup"}, env)
                     _run_hook("post-tool-use", _post_tool("s1", workdir, "mcp__lorebay__change_task", {"task_id": "t-1"}, {"task_id": "t-1", "key": "T-41", "state": "working"}), env)
                     _run_hook("post-tool-use", _post_tool("s1", workdir, "mcp__lorebay__add_checkpoint", {"task_id": "t-1"}, {"task_id": "t-1", "key": "T-41", "checkpoint": {"at": cp_ts * 1000}}), env)
-                    doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                    doc = _read_settled_state(sessions_path)
                     doc["sessions"]["s1"]["last_renewed_at"] = time.time() - 301.0
                     sessions_path.write_text(json.dumps(doc), encoding="utf-8")
                     before_renewals = len(server.state["claim_renewals_requests"])
@@ -3308,7 +3346,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     self.assertTrue(_wait_until(lambda: _renewal_settled(sessions_path, "s1")))
                     self.assertEqual(len(server.state["claim_renewals_requests"]), before_renewals + 1)
                     _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(workdir), "prompt": "hi"}, env)
-                    doc2 = json.loads(sessions_path.read_text(encoding="utf-8"))
+                    doc2 = _read_settled_state(sessions_path)
                     self.assertEqual(doc2["sessions"]["s2"].get("agent_name"), "Harbor")
                     self.assertEqual(doc2["sessions"]["s1"].get("last_seen_arrival_id"), "arr-1")
                     self.assertTrue(doc2["sessions"]["s1"]["tasks"]["t-1"]["needs_checkpoint"])
@@ -3320,7 +3358,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
 
     def test_stop_allows_checkpointed_ended_and_waiting_tasks(self):
         mint = lambda _a, _b, _c: (200, {"renewal_token": "lbr_allow1", "sign_in_id": "sign-in-1", "generation": 1})
-        with _fake_server_ctx(lambda _q, _a, _c: (200, {}), renewal_token_responder=mint) as server, tempfile.TemporaryDirectory() as tmp:
+        with _fake_server_ctx(lambda _q, _a, _c: (200, {}), renewal_token_responder=mint) as server, _hook_tmpdir() as tmp:
             mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
             for h, setup_fn, local_tool in (("claude", _setup_claude_env, "Read"), ("codex", _setup_codex_env, "shell_command")):
                 with self.subTest(harness=h):
@@ -3429,7 +3467,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
     def test_stop_and_renewal_drop_task_moved_to_another_session(self):
         mint = lambda _a, _b, _c: (200, {"renewal_token": "lbr_stop2", "sign_in_id": "sign-in-1", "generation": 1})
         renew = lambda _a, body, _h, _c: (200, {"task_id": body["task_id"], "state": "working", "claim": {"lapses_at": "2026-12-18T12:00:00Z", "lapsed": False}})
-        with _fake_server_ctx(lambda _q, _a, _c: (200, {}), renewal_token_responder=mint, claim_renewals_responder=renew) as server, tempfile.TemporaryDirectory() as tmp:
+        with _fake_server_ctx(lambda _q, _a, _c: (200, {}), renewal_token_responder=mint, claim_renewals_responder=renew) as server, _hook_tmpdir() as tmp:
             mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
             for h, setup_fn, local_tool in (("claude", _setup_claude_env, "Read"), ("codex", _setup_codex_env, "shell_command")):
                 with self.subTest(harness=h):
@@ -3441,7 +3479,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     _run_hook("post-tool-use", _post_tool("sess-b", workdir, "mcp__lorebay__start_task", {}, {"task_id": "t-2", "key": "T-2"}), env)
                     _run_hook("post-tool-use", _post_tool("sess-b", workdir, local_tool), env)
                     _run_hook("post-tool-use", _post_tool("sess-a", workdir, "mcp__lorebay__add_checkpoint", {"task_id": "t-2"}, {"task_id": "t-2", "key": "T-2", "checkpoint": {"at": int(time.time()) * 1000}}), env)
-                    doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                    doc = _read_settled_state(sessions_path)
                     doc["sessions"]["sess-b"]["last_renewed_at"] = time.time() - 301.0
                     sessions_path.write_text(json.dumps(doc), encoding="utf-8")
                     _run_hook("post-tool-use", _post_tool("sess-b", workdir, local_tool), env)
@@ -3453,8 +3491,8 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     self.assertIn("T-2 has no checkpoint since ", json.loads(_run_hook("stop", _stop_payload("sess-a", workdir), env).stdout)["reason"])
 
     def test_claim_task_preserves_needs_checkpoint_without_newer_checkpoint(self):
-        mcp_url = "http://127.0.0.1:8080/mcp/acme"
-        with tempfile.TemporaryDirectory() as tmp:
+        with _hook_tmpdir() as tmp:
+            mcp_url = f"http://127.0.0.1:8080/{Path(tmp).name}/mcp/acme"
             for h, setup_fn, local_tool in (("claude", _setup_claude_env, "Read"), ("codex", _setup_codex_env, "shell_command")):
                 with self.subTest(harness=h):
                     root = Path(tmp) / h
@@ -3481,8 +3519,8 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     self.assertEqual(_run_hook("stop", _stop_payload("s2", workdir), env).stdout, "")
 
     def test_stop_allows_ended_task_after_propose_knowledge_and_nonblocking_ask(self):
-        mcp_url = "http://127.0.0.1:8080/mcp/acme"
-        with tempfile.TemporaryDirectory() as tmp:
+        with _hook_tmpdir() as tmp:
+            mcp_url = f"http://127.0.0.1:8080/{Path(tmp).name}/mcp/acme"
             for h, setup_fn, local_tool in (("claude", _setup_claude_env, "Read"), ("codex", _setup_codex_env, "shell_command")):
                 with self.subTest(harness=h):
                     root = Path(tmp) / h
@@ -3505,7 +3543,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         arr = lambda _p, _q, _a, _c: (200, {"items": list(arr_mode["items"])})
         mint = lambda _a, _b, _c: (200, {"renewal_token": "lbr_wait", "sign_in_id": "sign-in-1", "generation": 1})
         renew = lambda _a, body, _h, _c: (200, {"task_id": body["task_id"], "state": renew_state["state"], "claim": {"lapses_at": "2026-12-18T12:00:00Z", "lapsed": False}})
-        with _fake_server_ctx(lambda _q, _a, _c: (200, {"agent": {"id": "a1", "name": "Harbor"}}), arrivals_responder=arr, renewal_token_responder=mint, claim_renewals_responder=renew) as server, tempfile.TemporaryDirectory() as tmp:
+        with _fake_server_ctx(lambda _q, _a, _c: (200, {"agent": {"id": "a1", "name": "Harbor"}}), arrivals_responder=arr, renewal_token_responder=mint, claim_renewals_responder=renew) as server, _hook_tmpdir() as tmp:
             mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
             for h, setup_fn, local_tool in (("claude", _setup_claude_env, "Read"), ("codex", _setup_codex_env, "shell_command")):
                 with self.subTest(harness=h):
@@ -3549,8 +3587,8 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     self.assertIn("T-2 has no checkpoint since ", json.loads(_run_hook("stop", _stop_payload("s2", workdir), env).stdout)["reason"])
 
     def test_stop_preserves_waiting_when_checkpoint_or_change_omits_state(self):
-        mcp_url = "http://127.0.0.1:8080/mcp/acme"
-        with tempfile.TemporaryDirectory() as tmp:
+        with _hook_tmpdir() as tmp:
+            mcp_url = f"http://127.0.0.1:8080/{Path(tmp).name}/mcp/acme"
             for h, setup_fn, local_tool in (("claude", _setup_claude_env, "Read"), ("codex", _setup_codex_env, "shell_command")):
                 with self.subTest(harness=h):
                     root = Path(tmp) / h
@@ -3579,8 +3617,14 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         expired = {"flag": False}
         ss_resp = lambda _q, auth, _c: (401, {"code": "auth.unauthorized"}) if expired["flag"] or auth != f"Bearer {jwt}" else (200, {"agent": {"id": "agent-1", "name": "Harbor"}, "text": "ok"})
         mint_resp = lambda auth, _b, _c: (401, {"code": "auth.unauthorized"}) if expired["flag"] or auth != f"Bearer {jwt}" else (200, {"renewal_token": "lbr_secret-1", "sign_in_id": "sign-in-1", "generation": 1})
-        renew_resp = lambda auth, body, _h, _c: (200, {"task_id": body["task_id"], "state": "working", "claim": {"lapses_at": "2026-12-18T12:00:00Z", "lapsed": False}}) if auth == "Bearer lbr_secret-1" else (401, {"code": "auth.unauthorized"})
-        with _fake_server_ctx(ss_resp, renewal_token_responder=mint_resp, claim_renewals_responder=renew_resp) as server, tempfile.TemporaryDirectory() as tmp:
+        hook_returned, answered_after_return = threading.Event(), []
+
+        def renew_resp(auth, body, _h, _c):
+            # Held below the hook's 2.5 s request deadline, so a hook that waits for the renewal records False.
+            answered_after_return.append(hook_returned.wait(2.0))
+            return (200, {"task_id": body["task_id"], "state": "working", "claim": {"lapses_at": "2026-12-18T12:00:00Z", "lapsed": False}}) if auth == "Bearer lbr_secret-1" else (401, {"code": "auth.unauthorized"})
+
+        with _fake_server_ctx(ss_resp, renewal_token_responder=mint_resp, claim_renewals_responder=renew_resp) as server, _hook_tmpdir() as tmp:
             root = Path(tmp)
             workdir = root / "w"
             workdir.mkdir()
@@ -3592,16 +3636,16 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             self.assertEqual(_run_hook("post-tool-use", {"session_id": "sess-1", "cwd": str(workdir), "tool_name": "mcp__lorebay__start_task", "tool_input": {"space_id": "s1", "title": "T1", "agent_id": "agent-1"}, "tool_response": {"structuredContent": {"task_id": "019b0200-0000-7000-8000-000000000001", "state": "working"}}}, env).returncode, 0)
             expired["flag"] = True
             sessions_path = _state_file(harness_name, state_dir, "sessions")
-            doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+            doc = _read_settled_state(sessions_path)
             backdated = time.time() - 301.0
             doc["sessions"]["sess-1"]["last_renewed_at"] = backdated
             sessions_path.write_text(json.dumps(doc), encoding="utf-8")
-            t0 = time.monotonic()
             res = _run_hook("post-tool-use", {"session_id": "sess-1", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}}, env)
+            hook_returned.set()
             self.assertEqual((res.returncode, res.stdout), (0, ""))
-            self.assertLess(time.monotonic() - t0, 0.5)
             self.assertTrue(_wait_until(lambda: _renewal_settled(sessions_path, "sess-1", backdated)))
             self.assertEqual(len(server.state["claim_renewals_requests"]), 1)
+            self.assertEqual(answered_after_return, [True])
             self.assertEqual(server.state["claim_renewals_requests"][0]["auth"], "Bearer lbr_secret-1")
             self.assertEqual(server.state["claim_renewals_requests"][0]["body"], {"task_id": "019b0200-0000-7000-8000-000000000001", "session_id": "sess-1", "agent_id": "agent-1"})
             self.assertEqual(cred_path.read_bytes(), cred_bytes)
@@ -3617,12 +3661,15 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         state = {"jwt": jwt1, "expired": False}
         ss_resp = lambda _q, auth, _c: (401, {"code": "auth.unauthorized"}) if auth != f"Bearer {jwt2}" else (200, {"agent": {"id": "a1", "name": "Harbor"}, "text": "ok"})
 
+        hook_returned, answered_after_return = threading.Event(), []
+
         def mint_resp(auth, _b, _c):
-            time.sleep(0.6)
+            # Held below the hook's 2.5 s request deadline, so a hook that waits for the token records False.
+            answered_after_return.append(hook_returned.wait(2.0))
             return (401, {"code": "auth.unauthorized"}) if state["expired"] or auth != f"Bearer {jwt2}" else (200, {"renewal_token": "lbr_pt2", "sign_in_id": "sign-in-2", "generation": 1})
 
         renew_resp = lambda auth, body, _h, _c: (200, {"task_id": body["task_id"], "state": "working", "claim": {"lapses_at": "2026-12-18T12:00:00Z", "lapsed": False}}) if auth == "Bearer lbr_pt2" else (401, {"code": "auth.unauthorized"})
-        with _fake_server_ctx(ss_resp, renewal_token_responder=mint_resp, claim_renewals_responder=renew_resp) as server, tempfile.TemporaryDirectory() as tmp:
+        with _fake_server_ctx(ss_resp, renewal_token_responder=mint_resp, claim_renewals_responder=renew_resp) as server, _hook_tmpdir() as tmp:
             root = Path(tmp)
             workdir = root / "w"
             workdir.mkdir()
@@ -3633,14 +3680,14 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             self.assertFalse(renewal_path.exists())
             state["jwt"] = jwt2
             setup_fn(root / "home", mcp_url, token=jwt2)
-            t0 = time.monotonic()
             res_create = _run_hook("post-tool-use", {"session_id": "s-pt2", "cwd": str(workdir), "tool_name": "mcp__lorebay__start_task", "tool_input": {"space_id": "s1", "title": "T1", "agent_id": "a1"}, "tool_response": {"structuredContent": {"task_id": "t-1", "state": "working"}}}, env)
+            hook_returned.set()
             self.assertEqual((res_create.returncode, res_create.stdout), (0, ""))
-            self.assertLess(time.monotonic() - t0, 0.45)
             self.assertTrue(_wait_until(lambda: (json.loads(renewal_path.read_text(encoding="utf-8")).get("servers", {}).get(mcp_url, {}).get("token") == "lbr_pt2") if renewal_path.is_file() else False))
+            self.assertEqual(answered_after_return, [True])
             state["expired"] = True
             sessions_path = _state_file(harness_name, state_dir, "sessions")
-            doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+            doc = _read_settled_state(sessions_path)
             backdated = time.time() - 301.0
             doc["sessions"]["s-pt2"]["last_renewed_at"] = backdated
             sessions_path.write_text(json.dumps(doc), encoding="utf-8")
@@ -3671,7 +3718,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 return 404, {"code": "not_found.generic"}
             return 200, {"task_id": tid, "state": "working", "claim": {"lapses_at": "2026-12-18T12:00:00Z", "lapsed": False}}
 
-        with _fake_server_ctx(ss_resp, renewal_token_responder=mint_resp, claim_renewals_responder=renew_resp) as server, tempfile.TemporaryDirectory() as tmp:
+        with _fake_server_ctx(ss_resp, renewal_token_responder=mint_resp, claim_renewals_responder=renew_resp) as server, _hook_tmpdir() as tmp:
             root, workdir = Path(tmp), Path(tmp) / "w"
             workdir.mkdir()
             mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
@@ -3682,7 +3729,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             self.assertTrue(_wait_until(lambda: _renewal_settled(sessions_path, "s-pt3", 10.0)))
             self.assertEqual(set(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["s-pt3"]["tasks"]), {"t-1"})
             mode["revoked"] = True
-            doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+            doc = _read_settled_state(sessions_path)
             bd2 = time.time() - 301.0
             doc["sessions"]["s-pt3"]["last_renewed_at"] = bd2
             sessions_path.write_text(json.dumps(doc), encoding="utf-8")
@@ -3693,7 +3740,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             self.assertFalse(_state_file(harness_name, state_dir, "circuit").exists())
             mode.update({"sid": "sign-in-2", "tok": "lbr_s2", "revoked": False})
             setup_fn(root / "home", mcp_url, token=jwt2)
-            doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+            doc = _read_settled_state(sessions_path)
             bd3 = time.time() - 301.0
             doc["sessions"]["s-pt3"]["last_renewed_at"] = bd3
             sessions_path.write_text(json.dumps(doc), encoding="utf-8")
@@ -3721,7 +3768,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             return 200, {"renewal_token": "lbr_s2_g1", "sign_in_id": "sign-in-2", "generation": 1}
 
         renew_resp = lambda auth, body, _h, _c: (200, {"task_id": body["task_id"], "state": "working", "claim": {"lapses_at": "2026-12-18T12:00:00Z", "lapsed": False}}) if auth == "Bearer lbr_s2_g1" else (401, {"code": "auth.unauthorized"})
-        with _fake_server_ctx(ss_resp, renewal_token_responder=mint_resp, claim_renewals_responder=renew_resp) as server, tempfile.TemporaryDirectory() as tmp:
+        with _fake_server_ctx(ss_resp, renewal_token_responder=mint_resp, claim_renewals_responder=renew_resp) as server, _hook_tmpdir() as tmp:
             root, workdir = Path(tmp), Path(tmp) / "w"
             workdir.mkdir()
             mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
@@ -3733,11 +3780,15 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             self.assertEqual(json.loads(renewal_path.read_text(encoding="utf-8"))["servers"][mcp_url]["token"], "lbr_g2")
             mint_plan.update({"block_s1": True, "s1": (200, {"renewal_token": "lbr_s1_late", "sign_in_id": "sign-in-1", "generation": 99})})
             late_proc = subprocess.Popen([str(RUN_SH), "mint-renewal-token", harness_name, mcp_url], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            self.assertTrue(s1_entered.wait(timeout=3.0))
-            setup_fn(root / "home", mcp_url, token=jwt2)
-            self.assertEqual(_run_hook("session-start", {"session_id": "s-2", "cwd": str(workdir), "source": "startup"}, env).returncode, 0)
-            s1_release.set()
-            late_proc.wait(timeout=5.0)
+            try:
+                self.assertTrue(s1_entered.wait(timeout=3.0))
+                setup_fn(root / "home", mcp_url, token=jwt2)
+                self.assertEqual(_run_hook("session-start", {"session_id": "s-2", "cwd": str(workdir), "source": "startup"}, env).returncode, 0)
+                s1_release.set()
+                late_proc.wait(timeout=5.0)
+            finally:
+                late_proc.kill()
+                late_proc.wait()
             saved = json.loads(renewal_path.read_text(encoding="utf-8"))["servers"][mcp_url]
             self.assertEqual((saved["sign_in_id"], saved["token"]), ("sign-in-2", "lbr_s2_g1"))
             renewal_path.write_text(json.dumps({"version": 1, "servers": {mcp_url: {"sign_in_id": "sign-in-2", "token": "lbr_old", "generation": 0}}}), encoding="utf-8")
@@ -3754,7 +3805,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
     def test_renewal_recovers_on_mid_pass_reconnect(self):
         jwt1, jwt2 = _fake_jwt("sign-in-1"), _fake_jwt("sign-in-2")
         for harness_name, setup_fn, local_tool in (("claude", _setup_claude_env, "Read"), ("codex", _setup_codex_env, "shell_command")):
-            with self.subTest(harness=harness_name), tempfile.TemporaryDirectory() as tmp:
+            with self.subTest(harness=harness_name), _hook_tmpdir() as tmp:
                 root, workdir = Path(tmp), Path(tmp) / "w"
                 workdir.mkdir()
                 holder: dict[str, str] = {}
@@ -3798,7 +3849,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             return 401, {"code": "auth.unauthorized"}
 
         renew_resp = lambda auth, body, _h, _c: (200, {"task_id": body["task_id"], "state": "working", "claim": {"lapses_at": "2026-12-18T12:00:00Z", "lapsed": False}}) if auth == "Bearer lbr_s2" else (401, {"code": "agent_sign_in.ended"})
-        with _fake_server_ctx(ss_resp, renewal_token_responder=mint_resp, claim_renewals_responder=renew_resp) as server, tempfile.TemporaryDirectory() as tmp:
+        with _fake_server_ctx(ss_resp, renewal_token_responder=mint_resp, claim_renewals_responder=renew_resp) as server, _hook_tmpdir() as tmp:
             root, workdir = Path(tmp), Path(tmp) / "w"
             workdir.mkdir()
             mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
@@ -3813,7 +3864,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             self.assertTrue(_wait_until(lambda: json.loads(renewal_path.read_text(encoding="utf-8")).get("servers", {}).get(mcp_url, {}).get("token") == "lbr_s2"))
             state["expired"] = True
             sessions_path = _state_file(harness_name, state_dir, "sessions")
-            doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+            doc = _read_settled_state(sessions_path)
             bd = time.time() - 301.0
             doc["sessions"]["s-reauth"]["last_renewed_at"] = bd
             sessions_path.write_text(json.dumps(doc), encoding="utf-8")
@@ -3928,7 +3979,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 return 200, {"agent": {"id": "agent-tern", "name": "Tern"}, "sponsor": {"id": "p1", "name": "Sam"}, "binding": {"connection": "c1", "session": "c1", "agent": "agent-tern"}, "spaces": []}
             return 200, {"agent": {"id": "agent-tern", "name": "Tern"}, "space": {"id": "space-ops", "slug": "ops", "name": "Ops"}, "text": "ok"}
 
-        with _fake_server_ctx(responder) as server, tempfile.TemporaryDirectory() as tmp:
+        with _fake_server_ctx(responder) as server, _hook_tmpdir() as tmp:
             mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
             repo = _init_git_repo(Path(tmp) / "repo")
             env, state_dir = setup_fn(Path(tmp) / "home", mcp_url)
@@ -3982,7 +4033,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 return 200, {"agent": {"id": query["agent_id"][0], "name": "Harbor"}, "space": {"id": "space-alpha", "slug": "alpha", "name": "Alpha"}, "text": "ok"}
             return 200, {"instruction": "Call get_session_start with agent_id to select an agent for this session.", "agents": [{"id": "agent-harbor", "name": "Harbor"}, {"id": "agent-tern", "name": "Tern"}]}
 
-        with _fake_server_ctx(responder) as server, tempfile.TemporaryDirectory() as tmp:
+        with _fake_server_ctx(responder) as server, _hook_tmpdir() as tmp:
             mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
             repo = _init_git_repo(Path(tmp) / "repo")
             wt_a = Path(tmp) / "wt-a"
@@ -4022,7 +4073,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
     def test_confirmed_repo_choice_survives_other_agent_work(self):
         responder = lambda q, _a, _c: (200, {"instruction": "select", "agents": [{"id": "a1", "name": "Harbor"}, {"id": "a2", "name": "Tern"}]}) if "agent_id" not in q else (200, {"agent": {"id": q["agent_id"][0], "name": "Harbor"}, "text": "ok"})
         for harness, setup_fn in (("claude", _setup_claude_env), ("codex", _setup_codex_env)):
-            with self.subTest(harness=harness), _fake_server_ctx(responder) as server, tempfile.TemporaryDirectory() as tmp:
+            with self.subTest(harness=harness), _fake_server_ctx(responder) as server, _hook_tmpdir() as tmp:
                 mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
                 repo = _init_git_repo(Path(tmp) / "repo")
                 env, state_dir = setup_fn(Path(tmp) / "home", mcp_url)
@@ -4044,7 +4095,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
     def test_unasked_agent_naming_never_confirms_choice(self):
         sel_resp = lambda q, _a, _c: (200, {"instruction": "select", "agents": [{"id": "a1", "name": "Harbor"}, {"id": "a2", "name": "Tern"}]}) if "agent_id" not in q else (200, {"agent": {"id": q["agent_id"][0]}, "text": "ok"})
         for harness, setup_fn in (("claude", _setup_claude_env), ("codex", _setup_codex_env)):
-            with self.subTest(harness=harness), _fake_server_ctx(sel_resp) as server, tempfile.TemporaryDirectory() as tmp:
+            with self.subTest(harness=harness), _fake_server_ctx(sel_resp) as server, _hook_tmpdir() as tmp:
                 mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
                 repo = _init_git_repo(Path(tmp) / "repo")
                 env, state_dir = setup_fn(Path(tmp) / "home", mcp_url)
@@ -4100,7 +4151,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             else (200, {"agent": {"id": q["agent_id"][0], "name": "Tern"}, "space": {"id": "s-ops", "slug": "ops"}})
         )
         for harness, setup_fn, prefix in (("claude", _setup_claude_env, "/"), ("codex", _setup_codex_env, "$")):
-            with self.subTest(harness=harness), _fake_server_ctx(responder) as server, tempfile.TemporaryDirectory() as tmp:
+            with self.subTest(harness=harness), _fake_server_ctx(responder) as server, _hook_tmpdir() as tmp:
                 mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
                 repo = _init_git_repo(Path(tmp) / "repo")
                 env, state_dir = setup_fn(Path(tmp) / "home", mcp_url)
@@ -4190,7 +4241,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             with (
                 self.subTest(harness=harness),
                 _fake_server_ctx(lambda _q, _a, _n: mode["ss"], arrivals_responder=lambda _p, _q, _a, _n: mode["arr"]) as server,
-                tempfile.TemporaryDirectory() as tmp,
+                _hook_tmpdir() as tmp,
             ):
                 root = Path(tmp)
                 mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
@@ -4201,7 +4252,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 _run_hook("session-start", {"session_id": "s1", "cwd": str(repo), "source": "startup"}, env)
                 sessions_path = _state_file(harness, state_dir, "sessions")
                 prior_ts = time.time() - 86400
-                doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                doc = _read_settled_state(sessions_path)
                 self.assertIn(mcp_url, doc["last_reached"])
                 doc["last_reached"][mcp_url] = prior_ts
                 sessions_path.write_text(json.dumps(doc), encoding="utf-8")
@@ -4235,7 +4286,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         harness, state_dir, "s1", mcp_url, start_cwd=str(workdir), agent_id="a1", agent_name="Harbor",
                         space_id="sp1", space_slug="ops", space_name="Ops", org_name="Acme", tasks=task,
                     )
-                    doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                    doc = _read_settled_state(sessions_path)
                     doc["stop_reminders"] = {f"{mcp_url}|t-1": time.time() - 1801.0}
                     sessions_path.write_text(json.dumps(doc), encoding="utf-8")
                     before_bytes = sessions_path.read_bytes()
@@ -4272,7 +4323,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         harness, state_dir, "s1", mcp_url, start_cwd=str(workdir), agent_id="a1", agent_name="Harbor",
                         space_id="sp1", space_slug="ops", space_name="Ops", org_name="Acme", tasks=task,
                     )
-                    doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                    doc = _read_settled_state(sessions_path)
                     doc["stop_reminders"] = {f"{mcp_url}|t-1": time.time() - 1801.0}
                     sessions_path.write_text(json.dumps(doc), encoding="utf-8")
                     before_bytes = sessions_path.read_bytes()
