@@ -350,7 +350,7 @@ async fn register_client_succeeds_after_refused_requests() {
 async fn register_client_refuses_address_over_limit_before_reading_body() {
     let server = Server::configured(|config| {
         config["identity"]["registration_rate_limit"] = json!(1);
-        config["identity"]["registration_body_limit_bytes"] = json!(32_000);
+        config["identity"]["registration_body_limit_bytes"] = json!(1_000);
     })
     .await;
     let body = registration("Codex", "http://127.0.0.1:46137/callback");
@@ -359,12 +359,13 @@ async fn register_client_refuses_address_over_limit_before_reading_body() {
     assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
     assert!(refused.headers().contains_key("retry-after"));
 
-    // Not JSON and over the body limit, so reading it would answer 400 or 413.
+    // Over the body limit, so reading it would answer 413.
+    // Small, because a send still unread when the server closes can reset the connection.
     let response = server
         .client
         .post(format!("http://{}{}", server.address, oauth("/register")))
         .header("content-type", "application/json")
-        .body("x".repeat(32_001))
+        .body("x".repeat(1_001))
         .send()
         .await
         .unwrap();
