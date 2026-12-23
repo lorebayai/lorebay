@@ -51,12 +51,13 @@ pub async fn change_space_layout(
     save: LayoutSave,
 ) -> Result<SpaceLayout, SpaceLayoutError> {
     let operation = WriteOperation::ChangeSpaceLayout;
-    let open = Open::begin(write, caller, at, (operation, save.revision)).await?;
+    let open = Open::begin(write, caller, at, operation).await?;
     check_page(save.page.as_deref().unwrap_or(OVERVIEW_PAGE))?;
     let template = match save.template {
         Some(code) => known(&code).map(|_| code)?,
         None => open.template(),
     };
+    open.check_revision(write, caller, save.revision).await?;
     let widgets = kept(&open.widgets()?, save.widgets)?;
     open.save(write, caller, (template, widgets)).await
 }
@@ -69,8 +70,9 @@ pub async fn change_space_template(
     (template, revision): (&str, i64),
 ) -> Result<SpaceLayout, SpaceLayoutError> {
     let operation = WriteOperation::ChangeSpaceTemplate;
-    let open = Open::begin(write, caller, at, (operation, revision)).await?;
+    let open = Open::begin(write, caller, at, operation).await?;
     let widgets = numbered(known(template)?);
+    open.check_revision(write, caller, revision).await?;
     open.save(write, caller, (template.to_owned(), widgets))
         .await
 }
@@ -83,8 +85,9 @@ pub async fn restore_space_layout(
     (page, revision): (&str, i64),
 ) -> Result<SpaceLayout, SpaceLayoutError> {
     let operation = WriteOperation::RestoreSpaceLayout;
-    let open = Open::begin(write, caller, at, (operation, revision)).await?;
+    let open = Open::begin(write, caller, at, operation).await?;
     check_page(page)?;
+    open.check_revision(write, caller, revision).await?;
     let template = open.template();
     let own = known(&template)?;
     let drawn = |widgets: &[LayoutWidget]| -> Vec<(String, String, HomeFilters)> {
@@ -101,7 +104,7 @@ pub async fn restore_space_layout(
     open.save(write, caller, (template, numbered(own))).await
 }
 
-/// The layout a lead's write starts from, at the revision they hold.
+/// The layout a lead's write starts from.
 struct Open {
     space: space::Model,
     row: Option<layout::Model>,
@@ -112,7 +115,7 @@ impl Open {
         write: &mut Write<'_>,
         caller: &Caller,
         (namespace, space): (&str, &str),
-        (operation, revision): (WriteOperation, i64),
+        operation: WriteOperation,
     ) -> Result<Self, SpaceLayoutError> {
         require_space_layouts(write.state(), caller)?;
         write
@@ -136,14 +139,22 @@ impl Open {
         let current = lead(write, caller, space).await?;
         write.check_planned_space(current.space.id)?;
         let row = find(write.transaction(), &current.space).await?;
-        let open = Self {
+        Ok(Self {
             space: current.space,
             row,
-        };
-        if revision != open.row.as_ref().map_or(0, |row| row.revision) {
-            return Err(open.stale(write, caller).await?);
+        })
+    }
+
+    async fn check_revision(
+        &self,
+        write: &Write<'_>,
+        caller: &Caller,
+        revision: i64,
+    ) -> Result<(), SpaceLayoutError> {
+        if revision != self.row.as_ref().map_or(0, |row| row.revision) {
+            return Err(self.stale(write, caller).await?);
         }
-        Ok(open)
+        Ok(())
     }
 
     fn template(&self) -> String {
