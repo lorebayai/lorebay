@@ -1,8 +1,5 @@
-use std::time::Duration;
-
 use reqwest::Method;
 use serde_json::Value;
-use tokio::time::timeout;
 use typed_builder::TypedBuilder;
 use url::{Position, Url};
 
@@ -82,13 +79,9 @@ pub(crate) async fn list_page_with_total(
     let fallback = match (listing.paging, body["total"].is_u64(), &body["groups"]) {
         (Paging::Single, true, _) | (Paging::Grouped, _, Value::Array(_)) => None,
         (Paging::Grouped, _, _) if only.is_none() => None,
-        _ if page.after.is_some() => {
-            let first = get_page(&http, session, &listing, None, Some("1"));
-            timeout(FALLBACK_TIMEOUT, first)
-                .await
-                .ok()
-                .and_then(Result::ok)
-        }
+        _ if page.after.is_some() => get_page(&http, session, &listing, None, Some("1"))
+            .await
+            .ok(),
         _ => None,
     };
     let source = fallback.as_ref().unwrap_or(&body);
@@ -157,7 +150,6 @@ pub(crate) fn display_value(value: &Value) -> String {
 }
 
 const API_ROOT: &str = "http://localhost/v1/";
-const FALLBACK_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(crate) fn next_page(command: &str, cursor: &str) -> String {
     format!("lorebay {command} --after {}", output::shell_word(cursor))
