@@ -8,6 +8,7 @@ import {
 import type { MouseEvent, ReactNode } from "react";
 import { Button } from "../../../primitives/button";
 import { Card } from "../../../primitives/card";
+import { isolateValues, LtrValue } from "../../../primitives/ltr-value";
 import { StateChip } from "../../../primitives/state-chip";
 import { Tile, type TileProps } from "../../../primitives/tile";
 import { partClassName } from "../../../styles/part-class-name";
@@ -153,22 +154,36 @@ export function RequestRow({
     ));
   const reference = target ? (
     <span className={styles.reference}>
-      {space} ·{" "}
-      <ObjectRef
-        {...target}
-        className={partClassName(styles.targetLink, target.className)}
-        variant="key"
-      />
+      <bdi>{space}</bdi> ·{" "}
+      <bdi>
+        <ObjectRef
+          {...target}
+          className={partClassName(styles.targetLink, target.className)}
+          variant="key"
+        />
+      </bdi>
     </span>
   ) : (
-    <span className={styles.meta}>{space}</span>
+    <span className={styles.meta}>
+      <bdi>{space}</bdi>
+    </span>
   );
   const tags = <RequestChip kind={kind} blocking={blocking} />;
-  const quote = <p className={styles.quote}>“{question}”</p>;
-  const interim = meanwhile && (
-    <p className={styles.meta}>Meanwhile: “{meanwhile}”</p>
+  const quote = (
+    <p className={styles.quote} dir="auto">
+      “{isolateValues(question)}”
+    </p>
   );
-  const amount = figure && <span className={styles.amount}>{figure}</span>;
+  const interim = meanwhile && (
+    <p className={styles.meta} dir="auto">
+      Meanwhile: <bdi>“{isolateValues(meanwhile)}”</bdi>
+    </p>
+  );
+  const amount = figure && (
+    <span className={styles.amount}>
+      <LtrValue>{figure}</LtrValue>
+    </span>
+  );
 
   let content: ReactNode;
   if (isHome) {
@@ -187,31 +202,41 @@ export function RequestRow({
         )}
         <div className={styles.homeBody}>
           <div className={styles.meta}>
-            {asker && (
-              <>
-                <b>{asker.name}</b>{" "}
-              </>
-            )}
-            {asker && (asker.harness || asker.provenance) && (
-              <>
-                <HarnessLogo
-                  className={styles.harness}
-                  harness={asker.harness}
-                  provenance={asker.provenance}
-                />{" "}
-              </>
-            )}
-            <RequestChip variant="meta" kind={kind} />
-            <span className={styles.homeSpace}> · {space}</span>
+            <bdi>
+              {asker && (
+                <>
+                  <b>
+                    <bdi>{asker.name}</bdi>
+                  </b>{" "}
+                </>
+              )}
+              {asker && (asker.harness || asker.provenance) && (
+                <>
+                  <HarnessLogo
+                    className={styles.harness}
+                    harness={asker.harness}
+                    provenance={asker.provenance}
+                  />{" "}
+                </>
+              )}
+              <RequestChip variant="meta" kind={kind} />
+            </bdi>
+            <span className={styles.homeSpace}>
+              {" "}
+              · <bdi>{space}</bdi>
+            </span>
             {blocking && (
               <StateChip tone="risk" className={styles.blocking}>
                 {labels.blocking}
               </StateChip>
             )}
-            <span className={styles.ageInline}> · {shortAge}</span>
+            <span className={styles.ageInline}>
+              {" "}
+              · <LtrValue>{shortAge}</LtrValue>
+            </span>
           </div>
-          <p className={styles.question}>
-            {preview ?? question}
+          <p className={styles.question} dir="auto">
+            {isolateValues(preview ?? question)}
             {preview != null && (
               <>
                 …{" "}
@@ -238,9 +263,11 @@ export function RequestRow({
           )}
         </div>
         <span className={styles.amount} aria-hidden={!figure || undefined}>
-          {figure}
+          {figure && <LtrValue>{figure}</LtrValue>}
         </span>
-        <span className={styles.homeAge}>{shortAge}</span>
+        <span className={styles.homeAge}>
+          <LtrValue>{shortAge}</LtrValue>
+        </span>
         {(actionContent || openButton) && (
           <div className={styles.homeActions} ref={firstAction}>
             {actionContent}
@@ -279,7 +306,9 @@ export function RequestRow({
       <Card className={styles.phone} size="tight">
         <div className={styles.head}>
           {tags}
-          <span className={styles.age}>{age}</span>
+          <span className={styles.age}>
+            <LtrValue>{age}</LtrValue>
+          </span>
         </div>
         {quote}
         <div className={styles.phoneMeta}>
@@ -296,7 +325,9 @@ export function RequestRow({
         <div className={styles.head}>
           {tags}
           {reference}
-          <span className={styles.age}>{age}</span>
+          <span className={styles.age}>
+            <LtrValue>{age}</LtrValue>
+          </span>
         </div>
         <div className={styles.inboxMain}>
           <div className={styles.inboxBody}>

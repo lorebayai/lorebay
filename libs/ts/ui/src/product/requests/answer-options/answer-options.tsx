@@ -17,6 +17,7 @@ import {
 import { Icon } from "../../../icon";
 import { Button } from "../../../primitives/button";
 import { Input } from "../../../primitives/input";
+import { isolateValues } from "../../../primitives/ltr-value";
 import { Kbd } from "../../../primitives/kbd";
 import { Textarea } from "../../../primitives/textarea";
 import { Tile } from "../../../primitives/tile";
@@ -449,7 +450,9 @@ export function AnswerOptions({
         )}
         {stacked ? (
           <span className={styles.answerRow}>
-            <span className={styles.answerWords}>{option.label}</span>{" "}
+            <span className={styles.answerWords} dir="auto">
+              {isolateValues(option.label)}
+            </span>{" "}
             {primary && name && (
               <span className={styles.recommends}>
                 <Tile
@@ -459,7 +462,7 @@ export function AnswerOptions({
                   tone={tones[tint]}
                 />
                 <span>
-                  {name}{" "}
+                  <bdi>{name}</bdi>{" "}
                   <span className={styles.recommendsWord}>recommends</span>
                 </span>
               </span>
@@ -467,7 +470,7 @@ export function AnswerOptions({
             {isOwn && <Icon icon={PencilLine} className={styles.answerIcon} />}
           </span>
         ) : (
-          <span>{option.label}</span>
+          <span dir="auto">{isolateValues(option.label)}</span>
         )}
       </Button>
     );
@@ -516,9 +519,11 @@ export function AnswerOptions({
         <Icon icon={MessageSquare} />
         <div>
           <p className={styles.lostTitle}>{labels.alreadyAnswered(time)}</p>
-          <p className={styles.meta}>
-            “{answer}” ·{" "}
-            {picked ? labels.notRecorded(picked) : labels.nothingLeft}
+          <p className={styles.meta} dir="auto">
+            <bdi>“{isolateValues(answer)}”</bdi> ·{" "}
+            {picked
+              ? isolateValues(labels.notRecorded(picked))
+              : labels.nothingLeft}
           </p>
         </div>
       </div>
@@ -534,7 +539,9 @@ export function AnswerOptions({
         tabIndex={-1}
       >
         <StatusLabel {...(state.pick.option.outcome?.status ?? answered)} />
-        <span className={styles.meta}>{labels.recorded(copy, state.time)}</span>
+        <span className={styles.meta}>
+          {isolateValues(labels.recorded(copy, state.time))}
+        </span>
       </div>
     );
   } else if (state.kind === "held") {
@@ -545,7 +552,7 @@ export function AnswerOptions({
         data-enter={!state.pick.keyboard || undefined}
         variant="line"
         verb={subject ? verb : `${verb}${reason}`}
-        detail={subject && `${subject}${reason}`}
+        detail={subject && <bdi>{isolateValues(`${subject}${reason}`)}</bdi>}
         until={state.until}
         undoRef={undoButton}
         undoLabel={labels.undo}

@@ -147,7 +147,9 @@ export function AgentQuote({
                       </summary>
                     </details>
                   ) : (
-                    <p dir="auto">{full}</p>
+                    <p dir="auto" data-prose="">
+                      {full}
+                    </p>
                   )}
                 </blockquote>
               ) : (

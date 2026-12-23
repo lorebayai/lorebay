@@ -56,7 +56,10 @@ export function PlainTextDiff({
   const beforeSide = side === "before";
 
   return (
-    <span className={cx(styles.inline, styles.plainText, className)}>
+    <span
+      className={cx(styles.inline, styles.plainText, className)}
+      data-prose=""
+    >
       {rows.map((row, index) => {
         if (beforeSide && row.kind === "added") return null;
         if (!beforeSide && row.kind === "removed") return null;

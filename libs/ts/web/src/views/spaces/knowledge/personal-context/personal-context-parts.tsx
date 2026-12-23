@@ -59,7 +59,7 @@ export function WriterLine({
 
 export function PlainText({ children }: { children: ReactNode }) {
   return (
-    <p className={css.text} dir="auto">
+    <p className={css.text} data-prose="" dir="auto">
       {children}
     </p>
   );

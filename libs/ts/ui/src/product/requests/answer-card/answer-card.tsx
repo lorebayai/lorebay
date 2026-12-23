@@ -10,6 +10,7 @@ import { useId, useRef, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../../../icon";
 import { Button } from "../../../primitives/button";
+import { isolateValues, LtrValue } from "../../../primitives/ltr-value";
 import { Tag } from "../../../primitives/tag";
 import { partClassName } from "../../../styles/part-class-name";
 import { AgentQuote, type AgentQuoteProps } from "../../shared/agent-quote";
@@ -126,11 +127,17 @@ export type AnswerCardProps = Omit<PartProps<"article">, "children"> & {
 function Target({ space, target }: Pick<RequestContext, "space" | "target">) {
   return (
     <span className={styles.target}>
-      {space}
+      <bdi>{space}</bdi>
       {target && (
         <>
           {" · "}
-          <ObjectRef {...target} variant="key" className={styles.targetLink} />
+          <bdi>
+            <ObjectRef
+              {...target}
+              variant="key"
+              className={styles.targetLink}
+            />
+          </bdi>
         </>
       )}
     </span>
@@ -140,11 +147,13 @@ function Target({ space, target }: Pick<RequestContext, "space" | "target">) {
 function Fact({
   label,
   deadline,
+  quote,
   children,
 }: {
   label: string;
   deadline?: boolean;
-  children: ReactNode;
+  quote?: string;
+  children?: ReactNode;
 }) {
   return (
     <div>
@@ -152,7 +161,11 @@ function Fact({
         {deadline && <Icon icon={Clock} className={styles.smallIcon} />}
         {label}
       </dt>
-      <dd>{children}</dd>
+      {quote ? (
+        <dd dir="auto">“{isolateValues(quote)}”</dd>
+      ) : (
+        <dd>{children}</dd>
+      )}
     </div>
   );
 }
@@ -169,20 +182,24 @@ function ReviewEvidence({
       <figcaption>
         <span className={styles.evidenceTitle}>
           <Icon icon={FileText} className={styles.smallIcon} />
-          {review.title}
+          <bdi>{isolateValues(review.title)}</bdi>
         </span>
-        <span className={styles.meta}>{review.summary}</span>
+        <span className={styles.meta}>
+          <bdi>{isolateValues(review.summary)}</bdi>
+        </span>
       </figcaption>
       <ol role="list" className={styles.rules}>
         {review.rules.map(({ text, added }, index) => (
           <li key={index} data-added={added || undefined}>
             <span aria-hidden="true">{index + 1}</span>
-            <span>{text}</span>
+            <span dir="auto">{isolateValues(text)}</span>
             {added && <Tag>{labels.newRule}</Tag>}
           </li>
         ))}
       </ol>
-      <p className={styles.meta}>{review.replaces}</p>
+      <p className={styles.meta} dir="auto">
+        {isolateValues(review.replaces)}
+      </p>
     </figure>
   );
 }
@@ -200,14 +217,12 @@ function Details({
       return (
         (request.why || request.meanwhile || request.fallback) && (
           <dl className={styles.facts}>
-            {request.why && <Fact label={labels.why}>“{request.why}”</Fact>}
+            {request.why && <Fact label={labels.why} quote={request.why} />}
             {request.meanwhile && (
-              <Fact label={labels.meanwhile}>“{request.meanwhile}”</Fact>
+              <Fact label={labels.meanwhile} quote={request.meanwhile} />
             )}
             {request.fallback && (
-              <Fact label={labels.deadline} deadline>
-                “{request.fallback}”
-              </Fact>
+              <Fact label={labels.deadline} quote={request.fallback} deadline />
             )}
           </dl>
         )
@@ -218,14 +233,20 @@ function Details({
       return (
         <>
           <div className={styles.amount}>
-            <strong>{amount}</strong>
-            <span>{labels.approvalTerms(payee, period)}</span>
+            <strong>
+              <LtrValue>{amount}</LtrValue>
+            </strong>
+            <span dir="auto">{labels.approvalTerms(payee, period)}</span>
           </div>
           {attachment && (
             <a className={styles.attachment} href={attachment.href}>
               <Icon icon={FileText} />
-              <span>{attachment.name}</span>
-              <span className={styles.meta}>{attachment.size}</span>
+              <span>
+                <LtrValue>{attachment.name}</LtrValue>
+              </span>
+              <span className={styles.meta}>
+                <LtrValue>{attachment.size}</LtrValue>
+              </span>
             </a>
           )}
         </>
@@ -245,13 +266,20 @@ function Details({
         <>
           <dl className={styles.facts}>
             <Fact label={labels.deadline}>
-              <s>{previousDeadline}</s> <strong>{newDeadline}</strong>
+              <s>
+                <LtrValue>{previousDeadline}</LtrValue>
+              </s>{" "}
+              <strong>
+                <LtrValue>{newDeadline}</LtrValue>
+              </strong>
             </Fact>
             {check && (
               <Fact label={labels.checks}>
                 <Tag>{labels.addsCheck}</Tag>{" "}
-                <span className={styles.checkKey}>{check.objectKey}</span>{" "}
-                {check.title}
+                <LtrValue className={styles.checkKey}>
+                  {check.objectKey}
+                </LtrValue>{" "}
+                <bdi>{isolateValues(check.title)}</bdi>
               </Fact>
             )}
           </dl>
@@ -330,8 +358,9 @@ export function AnswerCardContent({
       className={styles.question}
       data-long={request.question.length > 140 || undefined}
       id={heading}
+      dir="auto"
     >
-      “{request.question}”
+      “{isolateValues(request.question)}”
     </h2>
   );
   const actionContent = actions != null && (
@@ -348,7 +377,9 @@ export function AnswerCardContent({
           <div ref={scope} className={styles.content}>
             <header className={styles.header}>
               <RequestChip kind={request.kind} blocking={request.blocking} />
-              <span className={styles.age}>{request.age}</span>
+              <span className={styles.age}>
+                <LtrValue>{request.age}</LtrValue>
+              </span>
             </header>
             <div className={styles.attribution}>
               {target}

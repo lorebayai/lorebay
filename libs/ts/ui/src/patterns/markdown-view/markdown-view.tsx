@@ -113,6 +113,7 @@ export function MarkdownView({
       {
         className: partClassName(styles.view, className),
         "data-variant": variant,
+        "data-prose": "",
         children: isCard ? (
           <>
             <div
