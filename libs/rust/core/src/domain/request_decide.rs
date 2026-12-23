@@ -1778,6 +1778,7 @@ async fn decline_attached_members(
                 BTreeMap::from([
                     ("member_state".into(), serde_json::json!("declined")),
                     ("membership_changed".into(), serde_json::json!(true)),
+                    ("server_ok".into(), serde_json::json!(true)),
                 ]),
             );
         }

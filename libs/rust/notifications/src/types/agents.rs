@@ -7,17 +7,20 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::moments::{ACTOR_PERSON_ID, AGENT_ID, SPACE_ID, TENANT_ID};
+use super::spaces::{join_keys, key_list, value_keys};
 use super::{
-    Action, EmailPace, EmailRule, Fields, NotificationClass, NotificationType, RenderContext,
-    RenderedText, TypeHandler, UpdateKind, moments,
+    Action, EmailPace, EmailRule, EventPolicy, Fields, NotificationClass, NotificationType,
+    RenderContext, RenderedText, TypeHandler, UpdateKind, moments,
 };
-use crate::zone::zoned_time;
+use crate::zone::{short_date, zoned_time};
 
-const AT: &str = "at";
-const SIGN_IN_ID: &str = "sign_in_id";
+const ACCESS_EMAIL_PHRASE: &str = "emails about changes to your access";
 const AGENTS_PATH: &str = "/agents";
+const AT: &str = "at";
+const RECEIPT: &str = "receipt";
+const SIGN_IN_ID: &str = "sign_in_id";
 
-pub(super) fn types() -> [NotificationType; 2] {
+pub(super) fn types() -> [NotificationType; 6] {
     [
         NotificationType::builder()
             .key("agents.new_sign_in")
@@ -31,14 +34,76 @@ pub(super) fn types() -> [NotificationType; 2] {
             .handler(Arc::new(NewSignIn))
             .build(),
         NotificationType::builder()
+            .key("agents.sign_in_unused")
+            .class(NotificationClass::Transactional)
+            .update_kind(Some(UpdateKind::Security))
+            .email(EmailRule::Always {
+                phrase: ACCESS_EMAIL_PHRASE.into(),
+                pace: EmailPace::AtOnce,
+            })
+            .moments(BTreeMap::from([("agent_sign_in.unused".into(), vec![1])]))
+            .handler(Arc::new(SignInUnused))
+            .build(),
+        NotificationType::builder()
             .key("agents.disconnected")
             .class(NotificationClass::Activity { category: None })
             .update_kind(Some(UpdateKind::Org))
             .email(EmailRule::Never)
+            .extra_policies(vec![receipt_policy()])
             .moments(BTreeMap::from([("agent.disconnected".into(), vec![1])]))
             .handler(Arc::new(Disconnected))
             .build(),
+        space_decision_type(
+            "agents.declined",
+            "agent.declined",
+            UpdateKind::Space,
+            vec![super::activity_policy(UpdateKind::Org)],
+            SpaceDecision::Declined,
+        ),
+        space_decision_type(
+            "agents.removed_from_space",
+            "agent.removed_from_space",
+            UpdateKind::Org,
+            Vec::new(),
+            SpaceDecision::Removed,
+        ),
+        space_decision_type(
+            "agents.ok_given",
+            "agent.ok_given",
+            UpdateKind::Space,
+            Vec::new(),
+            SpaceDecision::OkGiven,
+        ),
     ]
+}
+
+fn space_decision_type(
+    key: &str,
+    moment: &str,
+    update_kind: UpdateKind,
+    extra_policies: Vec<EventPolicy>,
+    handler: SpaceDecision,
+) -> NotificationType {
+    NotificationType::builder()
+        .key(key)
+        .class(NotificationClass::Activity { category: None })
+        .update_kind(Some(update_kind))
+        .email(EmailRule::Never)
+        .extra_policies(extra_policies)
+        .moments(BTreeMap::from([(moment.into(), vec![1])]))
+        .handler(Arc::new(handler))
+        .build()
+}
+
+fn receipt_policy() -> EventPolicy {
+    EventPolicy::builder()
+        .class(NotificationClass::Transactional)
+        .update_kind(Some(UpdateKind::Org))
+        .email(EmailRule::Always {
+            phrase: ACCESS_EMAIL_PHRASE.into(),
+            pace: EmailPace::AtOnce,
+        })
+        .build()
 }
 
 struct NewSignIn;
@@ -55,14 +120,7 @@ impl TypeHandler for NewSignIn {
             (SIGN_IN_ID.into(), json!(connection_id(event)?)),
             (moments::VERIFIED.into(), json!(verified)),
             (TENANT_ID.into(), json!(event.tenant_id?)),
-            (
-                AT.into(),
-                json!(
-                    event
-                        .occurred_at
-                        .to_rfc3339_opts(SecondsFormat::AutoSi, true)
-                ),
-            ),
+            (AT.into(), json!(rfc3339(event.occurred_at))),
         ])))
     }
 
@@ -71,14 +129,10 @@ impl TypeHandler for NewSignIn {
     }
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
-        let tool = context
-            .name(Some(fields.uuid(SIGN_IN_ID)?))
-            .unwrap_or("your tool");
+        let tool = named(fields, context, SIGN_IN_ID, "your tool")?;
         let tenant_id = fields.uuid(TENANT_ID)?;
         let at = fields.text(AT)?.parse::<DateTime<Utc>>().ok()?;
-        let agent = context
-            .name(Some(fields.uuid(AGENT_ID)?))
-            .unwrap_or("your agent");
+        let agent = named(fields, context, AGENT_ID, "your agent")?;
         let namespace = context.name(Some(tenant_id)).unwrap_or("your namespace");
         let unverified = if fields.0.get(moments::VERIFIED).and_then(Value::as_bool) == Some(true) {
             ""
@@ -101,20 +155,82 @@ impl TypeHandler for NewSignIn {
     }
 }
 
+struct SignInUnused;
+
+impl TypeHandler for SignInUnused {
+    fn fields(&self, event: &Event) -> Option<Fields> {
+        let disconnects_at = event
+            .metadata
+            .get(moments::DISCONNECTS_AT)?
+            .as_str()?
+            .parse::<DateTime<Utc>>()
+            .ok()?;
+        let agents = parse_uuid_array(event.metadata.get(moments::AGENTS)?)?;
+        Some(Fields(BTreeMap::from([
+            (SIGN_IN_ID.into(), json!(connection_id(event)?)),
+            (TENANT_ID.into(), json!(event.tenant_id?)),
+            (moments::AGENTS.into(), json!(agents)),
+            (
+                moments::DISCONNECTS_AT.into(),
+                json!(rfc3339(disconnects_at)),
+            ),
+        ])))
+    }
+
+    fn agent(&self, event: &Event) -> Option<Uuid> {
+        let [only] = event.metadata.get(moments::AGENTS)?.as_array()?.as_slice() else {
+            return None;
+        };
+        only.as_str()?.parse().ok()
+    }
+
+    fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
+        let tool = named(fields, context, SIGN_IN_ID, "your tool")?;
+        let tenant_id = fields.uuid(TENANT_ID)?;
+        let namespace = context.name(Some(tenant_id)).unwrap_or("your namespace");
+        let disconnects_at = fields
+            .text(moments::DISCONNECTS_AT)?
+            .parse::<DateTime<Utc>>()
+            .ok()?;
+        let date = short_date(disconnects_at, &context.zone)?;
+        let agents = parse_uuid_array(fields.0.get(moments::AGENTS)?)?;
+        let agent_names: Vec<_> = agents
+            .into_iter()
+            .filter_map(|id| context.name(Some(id)))
+            .collect();
+        let owner = if agent_names.is_empty() {
+            "Your sign-in".into()
+        } else {
+            format!("{}'s sign-in", join_keys(&agent_names))
+        };
+        let line = format!(
+            "{owner} from {tool} in {namespace} is unused. It disconnects {date} unless it makes a call first."
+        );
+        let link = context.namespace_link(tenant_id, AGENTS_PATH, "Open Agents");
+        Some(RenderedText {
+            subject: format!("{owner} is unused"),
+            preheader: None,
+            lines: vec![line],
+            action: Some(Action {
+                sentence: "Open Agents in Lorebay to check or disconnect it.".into(),
+                link,
+            }),
+        })
+    }
+}
+
 struct Disconnected;
 
 impl TypeHandler for Disconnected {
     fn fields(&self, event: &Event) -> Option<Fields> {
-        let reason = event
-            .metadata
-            .get(moments::REASON)
-            .and_then(Value::as_str)
-            .filter(|code| matches!(*code, moments::SPACE_ARCHIVED | moments::SERVER_LIMIT));
-        if reason.is_none()
+        let raw_reason = event.metadata.get(moments::REASON).and_then(Value::as_str);
+        if raw_reason == Some(moments::DISCONNECTED)
             && moments::actor_person(event).is_some_and(|person| event.recipients == [person])
         {
-            return None;
+            return receipt_fields(event);
         }
+        let reason = raw_reason
+            .filter(|code| matches!(*code, moments::SPACE_ARCHIVED | moments::SERVER_LIMIT));
         let mut fields = BTreeMap::from([
             (AGENT_ID.into(), json!(moments::agent(event)?)),
             (ACTOR_PERSON_ID.into(), json!(moments::actor_person(event))),
@@ -130,27 +246,190 @@ impl TypeHandler for Disconnected {
         moments::agent(event)
     }
 
+    fn policy(&self, fields: &Fields) -> Option<EventPolicy> {
+        (fields.0.get(RECEIPT).and_then(Value::as_bool) == Some(true)).then(receipt_policy)
+    }
+
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
-        let agent = context
-            .name(Some(fields.uuid(AGENT_ID)?))
-            .unwrap_or("your agent");
-        let actor = match fields.optional_uuid(ACTOR_PERSON_ID)? {
-            Some(person) => context.name(Some(person)).unwrap_or("someone"),
-            None => "Lorebay",
-        };
-        let mut words = format!("{actor} disconnected {agent}");
-        match fields.text(moments::REASON) {
-            Some(moments::SPACE_ARCHIVED) => {
-                let space = context
-                    .name(fields.optional_uuid(SPACE_ID)?)
-                    .unwrap_or("a space you were in");
-                words.push_str(&format!(" · {space} was archived"));
-            }
-            Some(moments::SERVER_LIMIT) => words.push_str(" · a server limit refuses it"),
-            _ => {}
+        match fields.0.get(RECEIPT).map(Value::as_bool) {
+            Some(Some(true)) => render_receipt(fields, context),
+            Some(Some(false)) | None => render_plain_disconnect(fields, context),
+            Some(None) => None,
         }
+    }
+}
+
+fn receipt_fields(event: &Event) -> Option<Fields> {
+    let withdrawn_requests = match event.metadata.get(moments::WITHDRAWN_REQUESTS) {
+        None | Some(Value::Null) => 0_u64,
+        Some(value) => value.as_u64()?,
+    };
+    let mut fields = BTreeMap::from([
+        (RECEIPT.into(), json!(true)),
+        (AGENT_ID.into(), json!(moments::agent(event)?)),
+        (TENANT_ID.into(), json!(event.tenant_id?)),
+        (AT.into(), json!(rfc3339(event.occurred_at))),
+        (
+            moments::WITHDRAWN_REQUESTS.into(),
+            json!(withdrawn_requests),
+        ),
+    ]);
+    for key in [
+        moments::CANCELED_TASKS,
+        moments::RETURNED_TASKS,
+        moments::RELEASED_GOALS,
+    ] {
+        fields.insert(key.into(), json!(value_keys(event.metadata.get(key))));
+    }
+    Some(Fields(fields))
+}
+
+fn render_receipt(fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
+    let agent = named(fields, context, AGENT_ID, "your agent")?;
+    let tenant_id = fields.uuid(TENANT_ID)?;
+    let namespace = context.name(Some(tenant_id)).unwrap_or("your namespace");
+    let at = fields.text(AT)?.parse::<DateTime<Utc>>().ok()?;
+    let withdrawn_requests = fields.0.get(moments::WITHDRAWN_REQUESTS)?.as_u64()?;
+    let time = zoned_time(at, &context.zone);
+    let subject = format!("You disconnected {agent} from {namespace}");
+    let mut lines = vec![format!("{subject} at {time}.")];
+    match key_list(fields, moments::RELEASED_GOALS).as_slice() {
+        [] => {}
+        [only] => lines.push(format!("{only} loses its agent.")),
+        many => lines.push(format!("{} lose their agent.", join_keys(many))),
+    }
+    for (field, one, many_label) in [
+        (
+            moments::CANCELED_TASKS,
+            "1 working task canceled",
+            "working tasks canceled",
+        ),
+        (
+            moments::RETURNED_TASKS,
+            "1 planned task returned for another agent",
+            "planned tasks returned for another agent",
+        ),
+    ] {
+        match key_list(fields, field).as_slice() {
+            [] => {}
+            [only] => lines.push(format!("{one}: {only}")),
+            many => lines.push(format!("{} {many_label}: {}", many.len(), join_keys(many))),
+        }
+    }
+    match withdrawn_requests {
+        0 => {}
+        1 => lines.push("1 request withdrawn".into()),
+        many => lines.push(format!("{many} requests withdrawn")),
+    }
+    lines.push(format!(
+        "To bring {agent} back, reconnect Lorebay in its tool if it stopped there, then paste a join prompt into its chat."
+    ));
+    let link = context.namespace_link(tenant_id, AGENTS_PATH, "Open Agents");
+    Some(RenderedText {
+        subject,
+        preheader: None,
+        lines,
+        action: Some(Action {
+            sentence: "View your agents in Lorebay.".into(),
+            link,
+        }),
+    })
+}
+
+fn render_plain_disconnect(fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
+    let agent = named(fields, context, AGENT_ID, "your agent")?;
+    let actor = match fields.optional_uuid(ACTOR_PERSON_ID)? {
+        Some(person) => context.name(Some(person)).unwrap_or("someone"),
+        None => "Lorebay",
+    };
+    let mut words = format!("{actor} disconnected {agent}");
+    match fields.text(moments::REASON) {
+        Some(moments::SPACE_ARCHIVED) => {
+            let space = context
+                .name(fields.optional_uuid(SPACE_ID)?)
+                .unwrap_or("a space you were in");
+            words.push_str(&format!(" · {space} was archived"));
+        }
+        Some(moments::SERVER_LIMIT) => words.push_str(" · a server limit refuses it"),
+        _ => {}
+    }
+    Some(RenderedText::sentence(words, None))
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SpaceDecision {
+    Declined,
+    OkGiven,
+    Removed,
+}
+
+impl TypeHandler for SpaceDecision {
+    fn fields(&self, event: &Event) -> Option<Fields> {
+        let mut fields = BTreeMap::from([
+            (AGENT_ID.into(), json!(moments::agent(event)?)),
+            (SPACE_ID.into(), json!(event.refs.space_id?)),
+            (ACTOR_PERSON_ID.into(), json!(moments::actor_person(event))),
+        ]);
+        if *self == Self::Declined
+            && event
+                .metadata
+                .get(moments::SERVER_OK)
+                .and_then(Value::as_bool)
+                == Some(true)
+        {
+            fields.insert(moments::SERVER_OK.into(), json!(true));
+        }
+        Some(Fields(fields))
+    }
+
+    fn agent(&self, event: &Event) -> Option<Uuid> {
+        moments::agent(event)
+    }
+
+    fn policy(&self, fields: &Fields) -> Option<EventPolicy> {
+        (*self == Self::Declined
+            && fields.0.get(moments::SERVER_OK).and_then(Value::as_bool) == Some(true))
+        .then(|| super::activity_policy(UpdateKind::Org))
+    }
+
+    fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
+        let agent = named(fields, context, AGENT_ID, "your agent")?;
+        let space = named(fields, context, SPACE_ID, "a space you were in")?;
+        let actor = context
+            .name(fields.optional_uuid(ACTOR_PERSON_ID)?)
+            .unwrap_or("Someone");
+        let words = match self {
+            Self::Declined => {
+                format!("{actor} declined {agent} in {space}, so {agent} can't work there.")
+            }
+            Self::Removed => {
+                format!("{actor} removed {agent} from {space}, so {agent} can't work there.")
+            }
+            Self::OkGiven => format!("{actor} gave {agent}'s OK, so {agent} can work in {space}."),
+        };
         Some(RenderedText::sentence(words, None))
     }
+}
+
+fn named<'a>(
+    fields: &Fields,
+    context: &'a RenderContext,
+    key: &str,
+    fallback: &'a str,
+) -> Option<&'a str> {
+    Some(context.name(Some(fields.uuid(key)?)).unwrap_or(fallback))
+}
+
+fn parse_uuid_array(value: &Value) -> Option<Vec<Uuid>> {
+    value
+        .as_array()?
+        .iter()
+        .map(|item| item.as_str()?.parse().ok())
+        .collect()
+}
+
+fn rfc3339(at: DateTime<Utc>) -> String {
+    at.to_rfc3339_opts(SecondsFormat::AutoSi, true)
 }
 
 fn connection_id(event: &Event) -> Option<Uuid> {
