@@ -3,12 +3,13 @@ use axum::{Json, Router, extract::State};
 use lorebay_core::{DoneLately, SpaceIdentity, read_done_lately};
 use lorebay_http::{ApiTime, feature_unsupported};
 use lorebay_problem::ProblemDocument;
+use lorebay_types::Reference;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use crate::WebApiState;
 use crate::extract::{ApiPath, ApiQuery, NamespaceCaller};
-use crate::problems::ApiProblem;
+use crate::problems::{ApiProblem, FIGURES_SUBJECT_NOT_OFFERED};
 use crate::times::api_time;
 
 const DONE_LATELY: &str = "done-lately";
@@ -33,9 +34,20 @@ pub(crate) struct FigurePath {
 
 #[derive(Clone, Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct FigureQuery {
     /// A space's slug or ID, for the space's subject.
     space: Option<String>,
+    /// The space's ID; beside `space`, both must name the same space.
+    space_id: Option<String>,
+    /// Refused: `done-lately` takes no agent.
+    agent: Option<String>,
+    /// Refused: `done-lately` takes no agent.
+    agents: Option<String>,
+    /// Refused: `done-lately` takes no goal.
+    goal: Option<String>,
+    /// Refused: `done-lately` takes no goal.
+    check: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -109,7 +121,7 @@ pub fn figure_routes<S: WebApiState>() -> Router<S> {
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 403, description = "caller.person_only, or a refusal's own code", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; figures.subject_not_offered", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json"),
@@ -133,13 +145,36 @@ pub(crate) async fn read<S: WebApiState>(
              target-readings.",
         ));
     }
+    let spaces = named_spaces(&query)?;
     let zone = state
         .caller_time_zone(caller.person_id())
         .await
         .map_err(|error| ApiProblem::internal(error.as_ref()))?;
-    let space = query.space.as_deref();
-    let figure = read_done_lately(state.library(), &caller, space, zone.as_deref()).await?;
+    let figure = read_done_lately(state.library(), &caller, &spaces, zone.as_deref()).await?;
     Ok(Json(done_lately(figure)?))
+}
+
+/// The space as `space` and `space_id` name it, after refusing what the figure doesn't take.
+fn named_spaces(query: &FigureQuery) -> Result<Vec<&str>, ApiProblem> {
+    let refused = |flag: &str| {
+        let detail = format!("done-lately doesn't take {flag}.");
+        ApiProblem::new(FIGURES_SUBJECT_NOT_OFFERED, detail)
+    };
+    if query.agent.is_some() || query.agents.is_some() {
+        return Err(refused("--agent"));
+    }
+    if query.goal.is_some() || query.check.is_some() {
+        return Err(refused("--goal"));
+    }
+    let id = query.space_id.as_deref();
+    if id.is_some_and(|id| !matches!(Reference::parse(id), Reference::Id(_))) {
+        return Err(ApiProblem::invalid(
+            "space_id",
+            "invalid",
+            "Send a space's ID.",
+        ));
+    }
+    Ok(query.space.as_deref().into_iter().chain(id).collect())
 }
 
 fn done_lately(figure: DoneLately) -> Result<FigureResponse, ApiProblem> {

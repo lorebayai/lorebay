@@ -50,27 +50,28 @@ pub struct DoneLatelyWeek {
 
 /// Counts a person's accepted results, those on their goals or made by their agents, or a space's.
 ///
+/// `space` holds each way the caller named one space, and is empty for the reader's own figure.
 /// `time_zone` is the reader's IANA zone; an unknown or missing one reads as UTC.
 pub async fn read_done_lately(
     state: &LibraryState,
     caller: &Caller,
-    space: Option<&str>,
+    space: &[&str],
     time_zone: Option<&str>,
 ) -> Result<DoneLately, AgentFileError> {
     caller.person()?;
     let zone = time_zone
         .and_then(|name| TimeZone::get(name).ok().map(|zone| (name, zone)))
         .unwrap_or(("UTC", TimeZone::UTC));
-    let target = space.map_or(CallTarget::None, CallTarget::Space);
+    let first = space.first().copied();
+    let target = first.map_or(CallTarget::None, CallTarget::Space);
     state
         .run_read(caller, "get_figure", target, async |handle| {
-            let (identity, spaces) = match space {
-                Some(space) => {
+            let (identity, spaces) = match first {
+                Some(_) => {
                     check_active_person(handle, caller).await?;
-                    let access = OperationAccess::Read(handle);
-                    let found = check_space(access, caller, space, READ_ROLES).await?;
-                    let identity = found.identity(handle.transaction()).await?;
-                    let spaces = HashMap::from([(found.space.id, identity.clone())]);
+                    let identity = one_space(handle, caller, space).await?;
+                    let id = require_stored_id(&identity.id)?;
+                    let spaces = HashMap::from([(id, identity.clone())]);
                     (Some(identity), spaces)
                 }
                 None => (
@@ -82,6 +83,27 @@ pub async fn read_done_lately(
             count(handle, caller, (identity, spaces), (now, &zone)).await
         })
         .await
+}
+
+/// The one space every reference names, each looked up among those the caller reads.
+async fn one_space(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    references: &[&str],
+) -> Result<SpaceIdentity, AgentFileError> {
+    let mut found: Option<SpaceIdentity> = None;
+    for reference in references {
+        let access = OperationAccess::Read(handle);
+        let identity = check_space(access, caller, reference, READ_ROLES)
+            .await?
+            .identity(handle.transaction())
+            .await?;
+        if found.as_ref().is_some_and(|other| other.id != identity.id) {
+            return Err(AgentFileError::InvalidFilter("space_id"));
+        }
+        found = Some(identity);
+    }
+    found.ok_or(AgentFileError::NotFound)
 }
 
 async fn count(

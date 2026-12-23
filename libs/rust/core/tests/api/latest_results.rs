@@ -61,8 +61,8 @@ async fn get_figure_counts_accepted_results_by_week_for_reader_and_space() {
         let resolver = TestCallerResolver::default();
         let (bob, _) =
             org_member(&fixture.state, &resolver, &fixture.person, "bob", &["team"]).await;
-        let read = async |caller, space| {
-            let figure = read_done_lately(&fixture.state, caller, space, None)
+        let read = async |caller, space: Option<&str>| {
+            let figure = read_done_lately(&fixture.state, caller, space.as_slice(), None)
                 .await
                 .unwrap();
             let counts = |series: &DoneLatelySeries| {
