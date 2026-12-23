@@ -528,6 +528,7 @@ pub(super) const HOLD_PIN_LOOKUP: u8 = 61;
 pub(super) const SELF_HOSTED_EDITION: u8 = 62;
 pub(super) const CLOUD_EDITION: u8 = 63;
 pub(super) const LOSE_PROFILE_WRITE: u8 = 64;
+pub(super) const SPACE_LESS_REQUEST: u8 = 65;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
@@ -1045,6 +1046,12 @@ fn server_error_response(fault: &AtomicU8) -> Option<Vec<u8>> {
 
 fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::Result<Vec<u8>> {
     let response = knowledge_response(state, headers, response)?;
+    let path = headers.lines().next().unwrap_or_default();
+    if state.fault.load(Ordering::SeqCst) == SPACE_LESS_REQUEST
+        && (path.contains("/links/") || path.contains("/requests/"))
+    {
+        return space_less_response(&response);
+    }
     if headers.starts_with(&format!("GET /api{}", agents_path("team")))
         && take_fault(&state.fault, DELAYED_POOL_TIMEOUT)
     {
@@ -1129,6 +1136,24 @@ fn knowledge_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> i
     }
     let body = entry.to_string();
     Ok(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
+}
+
+/// `lorebayd` has no Host request kind, so it can't raise a request outside a space.
+fn space_less_response(response: &[u8]) -> io::Result<Vec<u8>> {
+    let start = response
+        .windows(4)
+        .position(|bytes| bytes == b"\r\n\r\n")
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
+    let head = String::from_utf8_lossy(&response[..start]);
+    let status = head.lines().next().unwrap_or_default();
+    let mut answer: Value = serde_json::from_slice(&response[start + 4..])?;
+    for field in ["space", "key"] {
+        if let Some(value) = answer.get_mut(field) {
+            *value = Value::Null;
+        }
+    }
+    let body = answer.to_string();
+    Ok(format!("{status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
 }
 
 fn discovery_response(state: &ProxyState, response: Vec<u8>) -> io::Result<Vec<u8>> {

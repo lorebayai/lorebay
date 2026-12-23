@@ -624,6 +624,11 @@ async fn assert_rule_proposal_mention(server: &Server, owner: &Value, bob: &Valu
     let detail = list_page(server, bob, &update_path, &[]).await;
     assert_eq!(detail["records"][0]["key"], key);
     assert_eq!(detail["records"][1]["key"], request_row["key"]);
+    assert!(request_row["short_link"].is_string());
+    assert_eq!(
+        detail["records"][1]["short_link"],
+        request_row["short_link"]
+    );
     assert_eq!(detail["records"][0]["state"], "In force");
     assert_eq!(detail["records"][1]["state"], "Pending");
     assert_eq!(

@@ -22,6 +22,7 @@ use super::notification_reads::{
     erased_fact, format_month_day, inbox_knowledge_state, inbox_spaces, inbox_task_state,
     read_command, removed_fact,
 };
+use super::short_links::{LinkKind, short_link_address};
 use super::space_access::{SpaceRole, roles_in_spaces};
 use crate::entity::{
     event, space_agent_file as file, space_agent_file_version as file_version,
@@ -122,7 +123,7 @@ pub async fn read_comment_notifications_in(
     tx: &DatabaseTransaction,
     caller: &Caller,
     policy: &dyn CallerPolicy,
-    web_base: &Url,
+    (web_base, short_links_released): (&Url, bool),
     candidates: &[NotificationReadCandidate],
 ) -> Result<HashMap<Uuid, CommentNotificationRead>> {
     caller.person()?;
@@ -152,7 +153,8 @@ pub async fn read_comment_notifications_in(
     let Some(namespace) = namespace.get(&tenant_id) else {
         return Ok(HashMap::new());
     };
-    let records = Records::load(tx, tenant_id, &sources).await?;
+    let link_base = short_links_released.then_some(web_base);
+    let records = Records::load(tx, tenant_id, &sources, link_base).await?;
     let mut opened = sources
         .iter()
         .filter_map(|(id, source)| {
@@ -337,6 +339,7 @@ impl Records {
         tx: &DatabaseTransaction,
         tenant: Uuid,
         sources: &HashMap<Uuid, Source>,
+        link_base: Option<&Url>,
     ) -> Result<Self> {
         let outer_ids = |kinds: &[Kind]| {
             ids(sources
@@ -352,7 +355,7 @@ impl Records {
         let files = scoped!(tx, file, tenant, file_ids);
         let file_versions = file_versions(tx, tenant, sources).await?;
         let tasks = scoped!(tx, task, tenant, outer_ids(&[Kind::Result, Kind::File]));
-        let (proposals, requests) = proposal_targets(tx, tenant, sources).await?;
+        let (proposals, requests) = proposal_targets(tx, tenant, sources, link_base).await?;
         let (versions, results) = versions(tx, tenant, sources).await?;
         let (people, removals) = people_and_removals(tx, tenant, sources, &entries).await?;
         Ok(Self {
@@ -525,7 +528,7 @@ impl Records {
         let proposal = self.proposals.get(&s.target.record_id)?;
         let entry = self.entry(s)?;
         let key = s.target.proposal_request_key.as_deref()?;
-        let (request_space, number, status) = self.requests.get(&proposal.request)?;
+        let (request_space, number, status, short_link) = self.requests.get(&proposal.request)?;
         if proposal.space != s.space
             || proposal.entry != entry.id
             || *request_space != s.space
@@ -546,13 +549,14 @@ impl Records {
             .read_command(Some(read_command("request", key, namespace, space)))
             .title(Some(format!("Knowledge proposal for {}", s.key())))
             .state(Some(request_state(status)))
+            .short_link(short_link.clone())
             .build();
         Some((("requests", key), request))
     }
 }
 
 type Proposals = HashMap<Uuid, ProposalTarget>;
-type Requests = HashMap<Uuid, (Uuid, i64, String)>;
+type Requests = HashMap<Uuid, (Uuid, i64, String, Option<String>)>;
 type Versions = HashMap<Uuid, (Uuid, i64)>;
 type People = HashMap<Uuid, space_person::Model>;
 type RemovalTitles = HashMap<Uuid, String>;
@@ -561,6 +565,7 @@ async fn proposal_targets(
     tx: &DatabaseTransaction,
     tenant: Uuid,
     sources: &HashMap<Uuid, Source>,
+    link_base: Option<&Url>,
 ) -> Result<(Proposals, Requests)> {
     let ids = ids(sources
         .values()
@@ -596,11 +601,15 @@ async fn proposal_targets(
         request,
         tenant,
         keys,
-        [SpaceId, Number, Status],
-        (Uuid, Option<Uuid>, Option<i64>, String)
+        [SpaceId, Number, Status, LinkToken],
+        (Uuid, Option<Uuid>, Option<i64>, String, String)
     )
     .into_iter()
-    .filter_map(|(id, space, number, status)| Some((id, (space?, number?, status))))
+    .filter_map(|(id, space, number, status, token)| {
+        let link =
+            link_base.map(|base| short_link_address(base.as_str(), LinkKind::Request, &token));
+        Some((id, (space?, number?, status, link)))
+    })
     .collect();
     Ok((proposals, requests))
 }

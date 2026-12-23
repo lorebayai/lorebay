@@ -727,9 +727,13 @@ impl ServerBuilder {
             .parts
             .get::<Arc<dyn CallerPolicy>>()
             .context("missing CallerPolicy")?;
+        let short_links_released = self
+            .parts
+            .get::<lorebay_types::Released>()
+            .is_some_and(|released| released.contains(lorebay_core::SHORT_LINKS_SURFACE));
         let directory: Arc<dyn RecipientDirectory> = Arc::new(ServerNotificationDirectory::new(
             database.clone(),
-            web_base,
+            (web_base, short_links_released),
             policy,
         ));
         self.parts.insert(directory.clone());

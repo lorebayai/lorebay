@@ -2,24 +2,32 @@ use sea_orm::{ConnectionTrait, DbErr};
 use typed_builder::TypedBuilder;
 
 use super::id::{CROCKFORD_ALPHABET, LINK_TOKEN_LENGTH, random_link_token};
-use super::spaces::{read_directory_space, space_namespace};
+use super::person_requests::read_request_in_tenant;
+use super::spaces::{SpaceIdentity, read_directory_space, space_namespace};
 use super::stored::stored_id;
-use crate::repository::{ShortLinkRepository, SpaceRepository};
+use crate::repository::{PersonRequestRepository, ShortLinkRepository, SpaceRepository};
 use crate::{
-    CallTarget, Caller, FoundSpace, LibraryState, ListedSpace, Space, SpaceAccessError, SpaceError,
-    SpaceNamespace,
+    CallTarget, Caller, FoundSpace, LibrarySettings, LibraryState, ListedSpace, PersonRequestError,
+    SHORT_LINKS_SURFACE, Space, SpaceAccessError, SpaceError, SpaceNamespace, TargetKind,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LinkKind {
     ConsentHandOff,
     Goal,
+    Request,
     Space,
 }
 
 pub enum FoundLink {
     ConsentHandOff,
-    Space { tenant_id: String },
+    Request {
+        tenant_id: String,
+        request_id: String,
+    },
+    Space {
+        tenant_id: String,
+    },
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -27,6 +35,15 @@ pub enum FoundLink {
 pub struct SpaceLink {
     pub namespace: SpaceNamespace,
     pub space: LinkedSpace,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RequestLink {
+    pub id: String,
+    pub key: Option<String>,
+    pub namespace: SpaceNamespace,
+    pub space: Option<SpaceIdentity>,
 }
 
 #[derive(Clone, Debug)]
@@ -60,7 +77,7 @@ pub async fn reserve_link_token<C: ConnectionTrait>(
     ))
 }
 
-/// Reads the kind and a space's tenant, or `None` for an unknown token or deleted space.
+/// Reads what a token names and its tenant, or `None` for an unknown token or deleted object.
 pub async fn find_link<C: ConnectionTrait>(
     connection: &C,
     token: &str,
@@ -70,6 +87,15 @@ pub async fn find_link<C: ConnectionTrait>(
         .build();
     match reservations.kind_of(token).await?.as_deref() {
         Some("c") => Ok(Some(FoundLink::ConsentHandOff)),
+        Some("r") => Ok(PersonRequestRepository::builder()
+            .connection(connection)
+            .build()
+            .by_link_token(token)
+            .await?
+            .map(|request| FoundLink::Request {
+                tenant_id: request.tenant_id.to_string(),
+                request_id: request.id.to_string(),
+            })),
         Some("s") => Ok(SpaceRepository::builder()
             .connection(connection)
             .build()
@@ -134,11 +160,47 @@ pub async fn read_space_link(
         .await
 }
 
+/// A request's short link, or `None` where short links aren't released.
+pub(crate) fn request_short_link(settings: &LibrarySettings, token: &str) -> Option<String> {
+    settings
+        .released
+        .contains(SHORT_LINKS_SURFACE)
+        .then(|| short_link_address(&settings.web_base, LinkKind::Request, token))
+}
+
+/// Resolves a request under the rules that read the request itself.
+pub async fn read_request_link(
+    state: &LibraryState,
+    caller: &Caller,
+    request_id: &str,
+) -> Result<RequestLink, PersonRequestError> {
+    state
+        .run_read(
+            caller,
+            "get_link",
+            CallTarget::Object(TargetKind::Request, request_id),
+            async |handle| {
+                let (request, space) =
+                    read_request_in_tenant((handle, state), caller, request_id).await?;
+                Ok(RequestLink {
+                    id: request.details.id,
+                    key: request.details.key,
+                    namespace: space_namespace(handle.transaction(), &caller.tenant_id)
+                        .await
+                        .map_err(anyhow::Error::new)?,
+                    space,
+                })
+            },
+        )
+        .await
+}
+
 impl LinkKind {
     const fn letter(self) -> &'static str {
         match self {
             Self::ConsentHandOff => "c",
             Self::Goal => "g",
+            Self::Request => "r",
             Self::Space => "s",
         }
     }

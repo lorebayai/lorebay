@@ -23,7 +23,8 @@ use crate::repository::{
     SpaceSlugRepository, TaskRepository, WaitingAccess, WaitingRequestRepository, unique_uuids,
 };
 use crate::{
-    CallContext, CallOperation, CallTarget, Caller, LibraryState, RequestAudience, ServerWordsInput,
+    CallContext, CallOperation, CallTarget, Caller, LibrarySettings, LibraryState, RequestAudience,
+    ServerWordsInput,
 };
 
 use super::agent_names::agent_names;
@@ -58,6 +59,10 @@ pub struct ArrivalItem {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
+    /// The request's short link, on an answer and a handoff outside a shared channel.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub short_link: Option<String>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub words: Option<String>,
@@ -513,7 +518,7 @@ async fn render_rows(
         (&context, &filtered, &lookups.requests),
     )
     .await?;
-    assemble_items(&context, &lookups, filtered)
+    assemble_items(state.settings(), &context, &lookups, filtered)
 }
 
 async fn load_context(
@@ -1139,11 +1144,13 @@ fn is_hold_expired(req: &space_person_request::Model, expired_picks: &HashSet<Uu
 }
 
 fn assemble_items(
+    settings: &LibrarySettings,
     context: &ArrivalContext,
     lookups: &LoadedLookups,
     filtered: Vec<agent_arrival::Model>,
 ) -> Result<RenderedArrivals, PersonRequestError> {
     let format_lookups = ArrivalLookups {
+        settings,
         names: &lookups.names,
         space_slugs: &lookups.space_slugs,
         tasks: &lookups.tasks,

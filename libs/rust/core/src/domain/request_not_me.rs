@@ -13,9 +13,9 @@ use super::request_decide::{
     settle_or_take_back_hold,
 };
 use super::request_relays::{RelayAct, RelayTarget, relay_context};
+use super::short_links::request_short_link;
 use super::task_leases::{DueVoids, reconcile_request_at};
 use super::{PersonRequestError, PersonRequestPerson, RequestHold};
-use crate::WriteOperation;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{
     member, space_knowledge as entry, space_knowledge_proposal as proposal, space_person,
@@ -27,6 +27,7 @@ use crate::repository::{
     RequestHoldRepository, RequestRelayRepository, ResolvedPick, TaskRepository, TenantRepository,
 };
 use crate::repository::{KnowledgeRepository, RESULT_BATCH, SpaceRepository};
+use crate::{LibrarySettings, WriteOperation};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum DecisionTarget {
@@ -65,6 +66,7 @@ pub struct NotMe {
 pub struct NotMeRequest {
     pub id: String,
     pub key: String,
+    pub short_link: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -153,6 +155,7 @@ pub async fn read_not_me_states(
     tenant_id: Uuid,
     reader: Uuid,
     targets: &[DecisionTarget],
+    settings: &LibrarySettings,
 ) -> Result<HashMap<DecisionTarget, NotMeRead>, PersonRequestError> {
     let mut out: HashMap<_, _> = targets
         .iter()
@@ -165,7 +168,7 @@ pub async fn read_not_me_states(
         return Ok(out);
     };
     for target in targets {
-        out.insert(*target, context.read(*target)?);
+        out.insert(*target, context.read(*target, settings)?);
     }
     Ok(out)
 }
@@ -331,7 +334,11 @@ async fn not_me_read_spaces(
 }
 
 impl NotMeReadContext {
-    fn read(&self, target: DecisionTarget) -> Result<NotMeRead, PersonRequestError> {
+    fn read(
+        &self,
+        target: DecisionTarget,
+        settings: &LibrarySettings,
+    ) -> Result<NotMeRead, PersonRequestError> {
         let (relay, request) = match target {
             DecisionTarget::Request {
                 request_id,
@@ -377,7 +384,7 @@ impl NotMeReadContext {
             return Ok(NotMeRead::Hidden);
         }
         let entry = relay.knowledge_id.and_then(|id| self.entries.get(&id));
-        let mut state = not_me_state(relay, request, entry, &self.reader)?;
+        let mut state = not_me_state(relay, request, entry, (&self.reader, settings))?;
         if let Some(pick) = self.holds.get(&relay.id) {
             self.read_hold(&mut state, pick);
         }
@@ -411,7 +418,7 @@ fn not_me_state(
     relay: &relay::Model,
     request: &request::Model,
     entry: Option<&entry::Model>,
-    reader: &space_person::Model,
+    (reader, settings): (&space_person::Model, &LibrarySettings),
 ) -> Result<NotMe, PersonRequestError> {
     let approval = relay.operation == "approve_knowledge";
     let mut state = NotMe {
@@ -452,6 +459,7 @@ fn not_me_state(
                 KeyKind::Request,
                 request.number.ok_or(PersonRequestError::NotFound)?,
             ),
+            short_link: request_short_link(settings, &request.link_token),
         }));
         state.decision = Some(relay.id.to_string());
         state.mode = Some(

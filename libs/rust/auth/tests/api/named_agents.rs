@@ -134,6 +134,32 @@ async fn second_sign_in_requires_sponsor_consent_for_existing_identity() -> Resu
     .await
 }
 
+#[tokio::test]
+async fn get_link_answers_hand_off_as_unknown_when_caller_is_agent() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        seed_joined_agent(&auth, &prompt, &tool, "Alpha").await?;
+        let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
+        let bearer = token(&tool)?;
+        let pending = join_new_agent(&auth, bearer, target, "Beta", StatusCode::ACCEPTED).await?;
+        let link = pending["short_link"].as_str().context("consent link")?;
+        let code = link.rsplit('/').next().context("consent code")?;
+        let mut answers = Vec::new();
+        for code in [code, "zzzzzzzz"] {
+            let path = format!("/namespaces/org-a/links/{code}");
+            let response =
+                auth_request(&auth, Method::GET, &path, Value::Null, Some(bearer)).await?;
+            answers.push(response_json(response, StatusCode::NOT_FOUND).await?);
+        }
+        assert_eq!(answers[0], answers[1]);
+        Ok(())
+    })
+    .await
+}
+
 async fn share_connection(
     auth: &AuthState,
     (sponsor, tool): (&str, &Value),
@@ -1749,10 +1775,14 @@ async fn cli_ok_leaves_join_pending_until_browser_approval() -> Result<()> {
             detail.details.status,
             lorebay_core::PersonRequestStatus::Pending
         );
+        let link = serde_json::to_value(&detail.details)?["short_link"].clone();
+        assert!(link.is_string());
+        assert_eq!(waiting["short_link"], link);
         let browser = create_browser_session(&auth, "alice").await?;
         let approved =
             post_keyed_json(&auth, &path, body, (token(&browser)?, &key), StatusCode::OK).await?;
         assert_eq!(approved["state"], "active");
+        assert_eq!(approved["short_link"], link);
         Ok(())
     })
     .await

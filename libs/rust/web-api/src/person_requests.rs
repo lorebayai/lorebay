@@ -359,6 +359,8 @@ pub(crate) struct PersonRequestListItemResponse {
     id: String,
     #[schema(required = true)]
     key: Option<String>,
+    #[schema(required = true)]
+    short_link: Option<String>,
     status: ApiPersonRequestStatus,
     state: RequestState,
     asker: RequestAsker,
@@ -394,6 +396,8 @@ pub(crate) struct WaitingApprovalResponse {
     outcome: WriteOutcome,
     waiting_on: String,
     request_id: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     detail: String,
 }
 
@@ -403,6 +407,7 @@ impl From<StepUpWait> for WaitingApprovalResponse {
             outcome: WriteOutcome::Waiting,
             waiting_on: wait.waiting_on,
             request_id: wait.request_id,
+            short_link: wait.short_link,
             detail: wait.detail,
         }
     }
@@ -858,6 +863,7 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
             }),
             id: item.id,
             key: item.key,
+            short_link: item.short_link,
             status: item.status.into(),
             state: item.state,
             asker: item.asker,

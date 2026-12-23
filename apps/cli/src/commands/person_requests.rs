@@ -64,7 +64,8 @@ pub(super) async fn run(
             )
             .await?;
             let input = decline_input(reason, duplicate_of, text);
-            decide_request(store, (named.space, named.item), "decline", input, None).await
+            let (place, key, current) = placed(store, named.space.as_deref(), &named.item).await?;
+            decide_request(store, (&place, &key), "decline", input, current).await
         }
         PersonRequestCommand::List {
             space: Some(space),
@@ -118,6 +119,72 @@ async fn run_proposal_write(command: PersonRequestCommand, store: &Store) -> Res
     }
 }
 
+/// Where a request is served: in its space, or by ID in the signed-in namespace.
+enum RequestPlace {
+    Namespace(Session),
+    Space(Space),
+}
+
+impl RequestPlace {
+    fn named(store: &Store, supplied: Option<&str>, item: &str) -> Result<(Self, String)> {
+        if supplied.is_none() && Uuid::parse_str(item).is_ok() {
+            let session = resolve_sign_in(store, REQUEST_GROUP)?;
+            return Ok((Self::Namespace(session), item.to_owned()));
+        }
+        let (space, key) = Space::item(store, supplied, item, REQUEST_GROUP)?;
+        Ok((Self::Space(space), key))
+    }
+
+    fn session(&self) -> &Session {
+        match self {
+            Self::Namespace(session) => session,
+            Self::Space(space) => &space.session,
+        }
+    }
+
+    fn path(&self, tail: &[&str]) -> Result<String> {
+        match self {
+            Self::Namespace(session) => {
+                let mut segments = vec![NAMESPACES, &session.sign_in.namespace, PERSON_REQUESTS];
+                segments.extend_from_slice(tail);
+                api_path(&segments)
+            }
+            Self::Space(space) => {
+                let mut segments = vec![PERSON_REQUESTS];
+                segments.extend_from_slice(tail);
+                space.path(&segments)
+            }
+        }
+    }
+
+    async fn read(&self, key: &str) -> Result<Value> {
+        Http::new()?
+            .authorized(self.session(), Method::GET, &self.path(&[key])?, None)
+            .await
+    }
+}
+
+/// Places a request to decide. One named by ID alone is read first: a proposal is decided in its space.
+async fn placed(
+    store: &Store,
+    supplied: Option<&str>,
+    item: &str,
+) -> Result<(RequestPlace, String, Option<Value>)> {
+    let (place, key) = RequestPlace::named(store, supplied, item)?;
+    if matches!(place, RequestPlace::Space(_)) {
+        return Ok((place, key, None));
+    }
+    let current = place.read(&key).await?;
+    let place = match current["space"]["slug"].as_str() {
+        Some(slug) => {
+            let space = format!("{}/{slug}", place.session().sign_in.namespace);
+            RequestPlace::Space(Space::resolve(store, &space, REQUEST_GROUP)?)
+        }
+        None => place,
+    };
+    Ok((place, key, Some(current)))
+}
+
 pub(super) async fn show(space: &Space, person_request: &str) -> Result<Outcome> {
     request(
         &space.session,
@@ -160,7 +227,10 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
     ]
     .into_iter()
     .map(|(label, field)| {
-        let value = person_request_field(request, field);
+        let value = match field {
+            "key" => request_label(request).unwrap_or_default().to_owned(),
+            _ => person_request_field(request, field),
+        };
         Field::SingleLine(label, value)
     })
     .collect::<Vec<_>>();
@@ -189,36 +259,27 @@ pub(super) fn outdated_guidance(failure: Failure) -> Failure {
 const PERSON_REQUESTS: &str = "requests";
 const WAITING_VERBS: [&str; 4] = ["answer", "approve", "review", "decide"];
 
-async fn show_request(
+pub(super) async fn show_request(
     store: &Store,
     supplied: Option<&str>,
     person_request: &str,
 ) -> Result<Outcome> {
     let named = records::named(store, supplied, person_request, RecordKind::Request).await?;
-    let (space, key) = Space::item(store, named.space.as_deref(), &named.item, REQUEST_GROUP)?;
-    show(&space, &key).await
+    let (place, key) = RequestPlace::named(store, named.space.as_deref(), &named.item)?;
+    request(
+        place.session(),
+        (Method::GET, place.path(&[&key])?),
+        None,
+        None,
+    )
+    .await
 }
 
 async fn withdraw(store: &Store, space: Option<&str>, person_request: &str) -> Result<Outcome> {
     let named = records::named(store, space, person_request, RecordKind::Request).await?;
-    let space = named.space.as_deref();
-    let person_request = named.item.as_str();
-    let (session, path) = if space.is_none() && Uuid::parse_str(person_request).is_ok() {
-        let session = resolve_sign_in(store, REQUEST_GROUP)?;
-        let path = api_path(&[
-            "namespaces",
-            &session.sign_in.namespace,
-            "requests",
-            person_request,
-            "withdraw",
-        ])?;
-        (session, path)
-    } else {
-        let (space, key) = Space::item(store, space, person_request, REQUEST_GROUP)?;
-        let path = space.path(&[PERSON_REQUESTS, &key, "withdraw"])?;
-        (space.session, path)
-    };
-    request(&session, (Method::POST, path), Some(&json!({})), None).await
+    let (place, key) = RequestPlace::named(store, named.space.as_deref(), &named.item)?;
+    let call = (Method::POST, place.path(&[&key, "withdraw"])?);
+    request(place.session(), call, Some(&json!({})), None).await
 }
 
 async fn change(
@@ -422,6 +483,7 @@ fn waiting_field(request: &Value, field: &str) -> String {
         "asker" => display_value(&request["asker"]["name"]),
         "blocking" if request["blocking"] == true => "yes".to_owned(),
         "blocking" => "no".to_owned(),
+        "key" => request_label(request).unwrap_or_default().to_owned(),
         "space" => display_value(&request["space"]["slug"]),
         _ => display_field(request, field),
     }
@@ -667,37 +729,15 @@ async fn approve(
     no_wait: bool,
 ) -> Result<Outcome> {
     let named = records::named(store, supplied.as_deref(), &key, RecordKind::Request).await?;
-    let (mut supplied, key) = (named.space, named.item);
-    let (session, current) = if supplied.is_none() && Uuid::parse_str(&key).is_ok() {
-        let session = resolve_sign_in(store, REQUEST_GROUP)?;
-        let path = api_path(&[
-            "namespaces",
-            &session.sign_in.namespace,
-            PERSON_REQUESTS,
-            &key,
-        ])?;
-        let current = Http::new()?
-            .authorized(&session, Method::GET, &path, None)
-            .await?;
-        if !is_agent_join(&current) {
-            let slug = current["space"]["slug"]
-                .as_str()
-                .ok_or_else(invalid_response)?;
-            supplied = Some(format!("{}/{slug}", session.sign_in.namespace));
-        }
-        (session, current)
-    } else {
-        let (space, resolved_key) = Space::item(store, supplied.as_deref(), &key, REQUEST_GROUP)?;
-        let path = space.path(&[PERSON_REQUESTS, &resolved_key])?;
-        let current = Http::new()?
-            .authorized(&space.session, Method::GET, &path, None)
-            .await?;
-        (space.session, current)
+    let (place, key, current) = placed(store, named.space.as_deref(), &named.item).await?;
+    let current = match current {
+        Some(current) => current,
+        None => place.read(&key).await?,
     };
     if is_agent_join(&current) {
-        return approve_agent_join(&session, current, no_wait).await;
+        return approve_agent_join(place.session(), current, no_wait).await;
     }
-    decide_request(store, (supplied, key), "approve", json!({}), Some(current)).await
+    decide_request(store, (&place, &key), "approve", json!({}), Some(current)).await
 }
 
 fn is_agent_join(current: &Value) -> bool {
@@ -747,7 +787,7 @@ async fn approve_agent_join(session: &Session, current: Value, no_wait: bool) ->
 }
 
 fn closed_agent_join_outcome(current: Value) -> Result<Outcome> {
-    let label = current["key"].as_str().unwrap_or("the request");
+    let label = request_label(&current).unwrap_or("the request");
     match current["status"].as_str() {
         Some("withdrawn") => {
             let detail = match current["cause"].as_str() {
@@ -785,7 +825,7 @@ fn closed_agent_join_outcome(current: Value) -> Result<Outcome> {
 }
 
 fn already_decided_detail(current: &Value) -> String {
-    let label = current["key"].as_str().unwrap_or("the request");
+    let label = request_label(current).unwrap_or("the request");
     let resolution = &current["resolution"];
     let verb = match resolution["decision"].as_str() {
         Some("ok_agent" | "approve_request") => "approved",
@@ -848,37 +888,28 @@ fn decline_input(
 
 async fn decide_request(
     store: &Store,
-    (supplied, key): (Option<String>, String),
+    (place, key): (&RequestPlace, &str),
     action: &str,
     input: Value,
     prefetched: Option<Value>,
 ) -> Result<Outcome> {
-    let (space, key) = Space::item(store, supplied.as_deref(), &key, REQUEST_GROUP)?;
     let http = Http::new()?;
-    let write = WriteKey::begin(store, &space.session.sign_in, None).await?;
+    let write = WriteKey::begin(store, &place.session().sign_in, None).await?;
     let result = async {
         let target = match write.target(store).await? {
             Some(target) => target,
             None => {
                 let current = match prefetched {
                     Some(current) => current,
-                    None => {
-                        http.authorized(
-                            &space.session,
-                            Method::GET,
-                            &space.path(&[PERSON_REQUESTS, &key])?,
-                            None,
-                        )
-                        .await?
-                    }
+                    None => place.read(key).await?,
                 };
                 write
                     .bind_target(store, decision_target(&current, action)?)
                     .await?
             }
         };
-        let (path, body) = decision_call(&space, &target, action, &input)?;
-        http.authorized_write(&space.session, (Method::POST, &path), &body, &write)
+        let (path, body) = decision_call(place, &target, action, &input)?;
+        http.authorized_write(place.session(), (Method::POST, &path), &body, &write)
             .await
     }
     .await;
@@ -931,36 +962,16 @@ async fn answer(
     (text, option): (Option<String>, Option<String>),
 ) -> Result<Outcome> {
     let named = records::named(store, supplied.as_deref(), &key, RecordKind::Request).await?;
-    let (mut supplied, key) = (named.space, named.item);
-    let mut prefetched = None;
-    if supplied.is_none() && Uuid::parse_str(&key).is_ok() {
-        let session = resolve_sign_in(store, REQUEST_GROUP)?;
-        let namespace = &session.sign_in.namespace;
-        let path = api_path(&["namespaces", namespace, PERSON_REQUESTS, &key])?;
-        let current = Http::new()?
-            .authorized(&session, Method::GET, &path, None)
-            .await?;
-        let slug = current["space"]["slug"]
-            .as_str()
-            .ok_or_else(invalid_response)?;
-        supplied = Some(format!("{namespace}/{slug}"));
-        prefetched = Some(current);
-    }
-    decide_request(
-        store,
-        (supplied, key),
-        "answer",
-        match text {
-            Some(text) => json!({"text":text}),
-            None => json!({"option":option}),
-        },
-        prefetched,
-    )
-    .await
+    let (place, key, current) = placed(store, named.space.as_deref(), &named.item).await?;
+    let input = match text {
+        Some(text) => json!({"text":text}),
+        None => json!({"option":option}),
+    };
+    decide_request(store, (&place, &key), "answer", input, current).await
 }
 
 fn decision_call(
-    space: &Space,
+    place: &RequestPlace,
     target: &WriteTarget,
     action: &str,
     input: &Value,
@@ -975,6 +986,9 @@ fn decision_call(
             {
                 DeclineReason::from_str(reason, false).map_err(Failure::Usage)?;
             }
+            let RequestPlace::Space(space) = place else {
+                return Err(invalid_response());
+            };
             space.path(&["knowledge", "proposals", &id, action])?
         }
         WriteTargetKind::Default => {
@@ -988,10 +1002,17 @@ fn decision_call(
             if let Some(version) = target.version {
                 body["version"] = json!(version);
             }
-            space.path(&[PERSON_REQUESTS, &id, action])?
+            place.path(&[&id, action])?
         }
     };
     Ok((path, body))
+}
+
+/// A request's key, or its short link when it has none: either one names it to a command.
+fn request_label(request: &Value) -> Option<&str> {
+    request["key"]
+        .as_str()
+        .or_else(|| request["short_link"].as_str())
 }
 
 fn receipt_line(body: &Value, action: &str) -> String {
@@ -1004,7 +1025,7 @@ fn receipt_line(body: &Value, action: &str) -> String {
             _ => "declined",
         },
     };
-    let mut line = format!("{} {verb}", body["key"].as_str().unwrap_or_default());
+    let mut line = format!("{} {verb}", request_label(body).unwrap_or_default());
     let resolution = &body["resolution"];
     let (by, at, channel, reason) = if resolution.is_object() {
         (

@@ -287,6 +287,7 @@ async fn assert_host_target_kind_constraint(fixture: &Fixture) -> anyhow::Result
                     "host_kind",
                     "host_target",
                     "host_target_kind",
+                    "link_token",
                 ]
                 .map(Alias::new),
             )
@@ -300,6 +301,7 @@ async fn assert_host_target_kind_constraint(fixture: &Fixture) -> anyhow::Result
                 "ref.vendor_check".into(),
                 host_target.into(),
                 host_target_kind.into(),
+                "hostkind".into(),
             ])
             .to_owned();
         let err = fixture.database.execute(&statement).await.unwrap_err();

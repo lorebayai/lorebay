@@ -664,9 +664,10 @@ async fn assert_agent_waiting_requests(
                 "id": proposal["id"],
                 "key": proposal["key"],
                 "kind": "proposal",
-                "short_link": Value::Null,
+                "short_link": proposal["short_link"],
             }])
         );
+        assert!(proposal["short_link"].is_string());
     }
 }
 

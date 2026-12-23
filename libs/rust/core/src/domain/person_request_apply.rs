@@ -35,6 +35,7 @@ use super::pins::remove_entry_pins;
 use super::request_decide::{HoldAction, settle_held_voids};
 use super::request_relays::{RelayAct, RelayContext, RelayTarget, kept_from_relay};
 use super::request_routing::lock_request_space;
+use super::short_links::request_short_link;
 use super::space_access::{READ_ROLES, SpaceRole, check_space_membership, tenant_space};
 use super::spaces::SpaceIdentity;
 use super::time::now_millis;
@@ -56,6 +57,7 @@ pub enum ApprovePersonRequestOutcome {
 pub struct StepUpWait {
     pub waiting_on: String,
     pub request_id: String,
+    pub short_link: Option<String>,
     pub detail: String,
 }
 
@@ -955,6 +957,7 @@ async fn apply_bound_proposal(
         return Ok(BoundProposalApply::Waiting(StepUpWait {
             waiting_on,
             request_id: parent.id.to_string(),
+            short_link: request_short_link(write.state().settings(), &parent.link_token),
             detail: super::knowledge_rules::RULE_STEP_UP_UNAVAILABLE_DETAIL.to_owned(),
         }));
     }

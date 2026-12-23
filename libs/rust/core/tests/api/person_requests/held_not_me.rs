@@ -138,7 +138,8 @@ async fn not_me_state(fixture: &Fixture, id: &str, decision: Uuid) -> Option<Str
     };
     let tenant = Uuid::parse_str(&fixture.person.tenant_id).unwrap();
     let reader = Uuid::parse_str(fixture.person.person_id()).unwrap();
-    let states = read_not_me_states(&fixture.database, tenant, reader, &[target])
+    let settings = fixture.state.settings();
+    let states = read_not_me_states(&fixture.database, tenant, reader, &[target], settings)
         .await
         .unwrap();
     match &states[&target] {

@@ -6,8 +6,8 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::{
-    Caller, FoundLink, LinkKind, LinkedSpace, SpaceError, TenantError, VendorMark, find_link,
-    read_namespace, read_space_link, short_link_address, space_address, valid_link_token,
+    Caller, FoundLink, LinkKind, LinkedSpace, VendorMark, find_link, read_namespace,
+    read_request_link, read_space_link, short_link_address, space_address, valid_link_token,
 };
 use lorebay_http::WriteOutcome;
 use lorebay_http::{IdempotencyCaller, IdempotencyKey, KeyedWrite, RouteCall};
@@ -15,6 +15,7 @@ use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
 use sea_orm::TransactionTrait;
 use serde::{Deserialize, Serialize};
+use std::error::Error as StdError;
 use std::slice::from_ref;
 use typed_builder::TypedBuilder;
 use url::Url;
@@ -651,6 +652,10 @@ pub(crate) async fn get_link(
         .map_err(|error| internal_problem(&error, "short link read"))?
     {
         Some(FoundLink::ConsentHandOff) => hand_off_link(&state, &caller, &token, &tenant.id).await,
+        Some(FoundLink::Request {
+            tenant_id,
+            request_id,
+        }) => request_link(&state, &caller, &token, (&tenant_id, &request_id)).await,
         Some(FoundLink::Space { tenant_id }) => {
             space_link(&state, &caller, &token, &tenant_id).await
         }
@@ -664,6 +669,9 @@ async fn hand_off_link(
     token: &str,
     tenant_id: &str,
 ) -> Result<Response, AuthProblem> {
+    if caller.person().is_err() {
+        return Err(not_found_problem().into());
+    }
     let row = named_agents::resolve_hand_off(state, caller, token)
         .await
         .map_err(super::agents::named_problem)?;
@@ -688,12 +696,7 @@ async fn space_link(
         .ok_or_else(not_found_problem)?;
     let link = read_space_link(&state.library, &reader, token)
         .await
-        .map_err(|error| match error {
-            SpaceError::Access(_) | SpaceError::Tenant(TenantError::NotFound) => {
-                AuthProblem::from(not_found_problem())
-            }
-            other => other.into(),
-        })?;
+        .map_err(|error| link_problem(error.code(), &error))?;
     let (id, slug, space) = match &link.space {
         LinkedSpace::Member(space) => (
             &space.id,
@@ -724,6 +727,61 @@ async fn space_link(
         })),
     )
         .into_response())
+}
+
+async fn request_link(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    token: &str,
+    (tenant_id, request_id): (&str, &str),
+) -> Result<Response, AuthProblem> {
+    let reader = link_reader(state, caller, tenant_id)
+        .await?
+        .ok_or_else(not_found_problem)?;
+    let link = read_request_link(&state.library, &reader, request_id)
+        .await
+        .map_err(|error| link_problem(error.code(), &error))?;
+    let web = &state.library.settings().web_base;
+    let namespace = &link.namespace.slug;
+    let address = match (&link.space, &link.key) {
+        (Some(space), Some(key)) => {
+            format!(
+                "{}/requests/{key}",
+                space_address(web, namespace, &space.slug)
+            )
+        }
+        _ => format!(
+            "{}/{namespace}?request={}",
+            web.trim_end_matches('/'),
+            link.id
+        ),
+    };
+    let space = link
+        .space
+        .map(|space| serde_json::json!({"id": space.id, "slug": space.slug, "name": space.name}));
+    Ok((
+        no_store_headers(),
+        Json(serde_json::json!({
+            "kind": "request",
+            "id": link.id,
+            "key": link.key,
+            "short_link": short_link_address(web, LinkKind::Request, token),
+            "address": address,
+            "namespace": link.namespace,
+            "space": space,
+            "notice": null,
+        })),
+    )
+        .into_response())
+}
+
+/// Every refusal answers as an unknown link does, so no answer tells what a token names.
+fn link_problem(code: &str, error: &(dyn StdError + 'static)) -> AuthProblem {
+    if code == "server.internal" {
+        internal_problem(error, "short link read").into()
+    } else {
+        not_found_problem().into()
+    }
 }
 
 async fn link_reader(

@@ -1,4 +1,5 @@
 use std::fs;
+use std::sync::atomic::Ordering;
 
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -19,6 +20,7 @@ use crate::helpers::{
     request_proposal_id, run_list_hint, show_entry, show_person_request, space_path,
     submit_agent_person_request, team,
 };
+use crate::network::{Proxy, SPACE_LESS_REQUEST};
 use tokio::time::timeout;
 
 #[tokio::test]
@@ -887,6 +889,11 @@ async fn request_approve_decides_approval_by_key_id_and_address() {
     assert_decision_receipt(&output, &resolved, "approved", "");
     assert_eq!(resolved["resolution"]["decision"], "approve_request");
 
+    let linked = ask_approval_request(&server, &space, &agent, None).await;
+    for action in ["approve", "show"] {
+        assert_link_prints_as_key(&server, &space, &linked, action).await;
+    }
+
     let by_key = server
         .run(&["request", "show", key, "--space", &space])
         .await;
@@ -920,6 +927,81 @@ async fn request_decline_declines_approval_with_optional_reason() {
         assert_success(&repeated);
         assert_eq!(done_body(&repeated), shown);
     }
+    let linked = ask_approval_request(&server, &space, &agent, None).await;
+    assert_link_prints_as_key(&server, &space, &linked, "decline").await;
+}
+
+#[tokio::test]
+async fn open_prints_request_then_its_task_by_short_link() {
+    let (server, space) = knowledge_context().await;
+    let agent = server.agent("Release agent").await;
+    let task = create_task(&server, &space, &agent, "Release").await;
+    let approval = ask_approval_request(&server, &space, &agent, Some(&task)).await;
+    let link = approval["short_link"].as_str().unwrap();
+    let opened = server.run(&["open", link]).await;
+    assert_success(&opened);
+    let key = approval["key"].as_str().unwrap();
+    let by_key = server.run(&["open", key, "--space", &space]).await;
+    assert_eq!(opened.stdout, by_key.stdout);
+    let request = server
+        .run(&["request", "show", key, "--space", &space])
+        .await;
+    assert_success(&request);
+    let task_key = task["key"].as_str().unwrap();
+    let task = server
+        .run(&["task", "show", task_key, "--space", &space])
+        .await;
+    assert_success(&task);
+    assert!(opened.stdout.starts_with(&request.stdout));
+    assert!(opened.stdout.ends_with(&task.stdout));
+}
+
+#[tokio::test]
+async fn request_commands_take_link_of_request_outside_space() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let server = &proxy.server;
+    let space = create(server, "Team").await;
+    let agent = server.agent("Release agent").await;
+    let approved = ask_approval_request(server, &space, &agent, None).await;
+    let declined = ask_approval_request(server, &space, &agent, None).await;
+    let question = ask_question_request(server, &space, &agent).await;
+    proxy.fault.store(SPACE_LESS_REQUEST, Ordering::SeqCst);
+    let link = approved["short_link"].as_str().unwrap();
+    for command in [&["open"] as &[&str], &["request", "show"]] {
+        let shown = server.run(&[command, &[link]].concat()).await;
+        assert_success(&shown);
+        assert!(String::from_utf8_lossy(&shown.stdout).contains(link));
+    }
+    for (request, action, answer, verb) in [
+        (&approved, "approve", &[] as &[&str], "approved"),
+        (&declined, "decline", &[], "declined"),
+        (&question, "answer", &["Tuesday"], "answered"),
+    ] {
+        let link = request["short_link"].as_str().unwrap();
+        let output = server
+            .run(&[&["request", action, link], answer].concat())
+            .await;
+        assert_success(&output);
+        let receipt = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            receipt.starts_with(&format!("{link} {verb} by ")),
+            "{receipt}"
+        );
+    }
+}
+
+/// `request <action>` prints the same with the request's short link as with its key.
+async fn assert_link_prints_as_key(server: &Server, space: &str, request: &Value, action: &str) {
+    let link = request["short_link"].as_str().unwrap_or_default();
+    let by_link = server.run(&["request", action, link]).await;
+    assert_success(&by_link);
+    let key = request["key"].as_str().unwrap_or_default();
+    let by_key = server
+        .run(&["request", action, key, "--space", space])
+        .await;
+    assert_success(&by_key);
+    assert_eq!(by_link.stdout, by_key.stdout);
 }
 
 #[tokio::test]

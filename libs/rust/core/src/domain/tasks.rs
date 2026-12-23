@@ -28,6 +28,7 @@ use super::pagination::{
 };
 use super::people::{people_names, person_by_username};
 use super::record_deletion::{DeletedRecord, RecordDeletion};
+use super::short_links::request_short_link;
 use super::space_access::{
     READ_ROLES, SpaceAccessError, WRITE_ROLES, check_active_person, check_space,
 };
@@ -65,8 +66,8 @@ use crate::repository::{
     TaskListFilter, TaskRepository, TaskResultRepository, TaskSnapshot, TaskVerdictRepository,
 };
 use crate::{
-    AgentIdentity, CallContext, CallTarget, Caller, Entitlements, LibraryState, OperationHandle,
-    TargetKind, TextSanitizer, Write, WriteOperation,
+    AgentIdentity, CallContext, CallTarget, Caller, Entitlements, LibrarySettings, LibraryState,
+    OperationHandle, TargetKind, TextSanitizer, Write, WriteOperation,
 };
 
 pub(super) const LIST_TASKS: &str = "list_tasks";
@@ -362,6 +363,7 @@ pub struct TaskWaitingRequest {
     pub kind: String,
     pub waits_on: Option<TaskWaitingPerson>,
     pub asked_at: ApiTime,
+    pub short_link: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -1809,7 +1811,7 @@ pub(super) async fn full_task(
     )
     .await?;
     let mut read = task_record(task, &names, space, checkpoints, files)?;
-    read.waiting_requests = waiting_request_records(holding, &names)?;
+    read.waiting_requests = waiting_request_records(holding, &names, state.settings())?;
     Ok(read)
 }
 
@@ -1904,6 +1906,7 @@ async fn populate_done_task_review(
             latest_verdict,
             last_accepted_version: last_accepted,
             space_name: Some(space_name),
+            settings: state.settings(),
         },
         names,
         true,
@@ -1966,8 +1969,10 @@ async fn full_task_names(
 pub(super) fn waiting_request_record(
     row: space_person_request::Model,
     names: &HashMap<String, String>,
+    settings: &LibrarySettings,
 ) -> Result<TaskWaitingRequest, DbErr> {
     Ok(TaskWaitingRequest {
+        short_link: request_short_link(settings, &row.link_token),
         id: row.id.to_string(),
         key: format_key(
             KeyKind::Request,
@@ -2033,9 +2038,10 @@ pub(super) fn current_result_versions(task: &task::Model) -> impl Iterator<Item 
 fn waiting_request_records(
     rows: Vec<space_person_request::Model>,
     names: &HashMap<String, String>,
+    settings: &LibrarySettings,
 ) -> Result<Vec<TaskWaitingRequest>, DbErr> {
     rows.into_iter()
-        .map(|row| waiting_request_record(row, names))
+        .map(|row| waiting_request_record(row, names, settings))
         .collect()
 }
 
@@ -2477,7 +2483,8 @@ pub(super) async fn namespace_task_items(
             let mut task =
                 named_task(row, &names, (now, pause, timers), false, (&parents, &goals))?;
             if let Some(request) = waiting_holding.remove(&id) {
-                task.waiting_request = Some(waiting_request_record(request, &names)?);
+                task.waiting_request =
+                    Some(waiting_request_record(request, &names, state.settings())?);
             }
             Ok(NamespaceTaskSummary {
                 space,

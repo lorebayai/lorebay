@@ -1,7 +1,7 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
     big_integer, big_integer_null, boolean, boolean_null, json_binary_null, text, text_null,
-    timestamp_with_time_zone, timestamp_with_time_zone_null, uuid, uuid_null,
+    text_uniq, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid, uuid_null,
 };
 
 use super::identifiers::*;
@@ -61,6 +61,7 @@ fn person_request() -> TableCreateStatement {
         .col(uuid(SpacePersonRequest::TenantId))
         .col(uuid_null(SpacePersonRequest::SpaceId))
         .col(big_integer_null(SpacePersonRequest::Number))
+        .col(text_uniq(SpacePersonRequest::LinkToken))
         .col(uuid(SpacePersonRequest::RequestedBy))
         .col(uuid_null(SpacePersonRequest::RequesterAgentId))
         .col(uuid_null(SpacePersonRequest::ReversesDecision))
@@ -124,6 +125,10 @@ fn person_request_checks_and_keys(table: &mut TableCreateStatement) {
             ]),
         ))
         .check(("space_person_request_state_check", person_request_state()))
+        .check((
+            "space_person_request_link_token_check",
+            length(SpacePersonRequest::LinkToken).eq(8),
+        ))
         .check((
             "space_person_request_space_number_check",
             Cond::any()

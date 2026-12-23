@@ -46,6 +46,9 @@ pub struct InboxRecordFact {
     pub state: Option<String>,
     #[builder(default = None)]
     pub title: Option<String>,
+    /// A request's short link; `None` for other records and where links aren't released.
+    #[builder(default = None)]
+    pub short_link: Option<String>,
 }
 
 /// Identifies a candidate object reference for [`read_inbox_record`].
@@ -688,6 +691,7 @@ async fn read_inbox_task(
         }));
     }
     Ok(Some(InboxRecordFact {
+        short_link: None,
         id: Some(encode_task_id(random_id)),
         kind: Some("task".into()),
         read_command: Some(read_command("task", &key, &scope.tenant_slug, &space.slug)),
@@ -741,6 +745,7 @@ async fn read_inbox_knowledge(
         return Ok(Some(removed_fact("knowledge", key, title)));
     }
     Ok(Some(InboxRecordFact {
+        short_link: None,
         id: Some(target.id.to_string()),
         kind: Some("knowledge".into()),
         read_command: Some(read_command(
@@ -869,6 +874,7 @@ pub(super) fn read_command(
 
 fn key_only_fact(key: String) -> InboxRecordFact {
     InboxRecordFact {
+        short_link: None,
         key,
         ..InboxRecordFact::default()
     }
@@ -876,6 +882,7 @@ fn key_only_fact(key: String) -> InboxRecordFact {
 
 pub(super) fn erased_fact(kind: &str, key: String) -> InboxRecordFact {
     InboxRecordFact {
+        short_link: None,
         key,
         kind: Some(kind.into()),
         state: Some("Erased".into()),
@@ -886,6 +893,7 @@ pub(super) fn erased_fact(kind: &str, key: String) -> InboxRecordFact {
 
 pub(super) fn removed_fact(kind: &str, key: String, title: String) -> InboxRecordFact {
     InboxRecordFact {
+        short_link: None,
         key,
         kind: Some(kind.into()),
         state: Some("Removed".into()),

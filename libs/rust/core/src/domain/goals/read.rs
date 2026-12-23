@@ -14,6 +14,7 @@ use crate::domain::agent_names::agent_names;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use crate::domain::request_decide::live_database_now;
+use crate::domain::short_links::request_short_link;
 use crate::domain::space_access::{
     AuthorizedSpace, READ_ROLES, check_active_person, check_caller_namespace, check_space,
     read_operation_allowed,
@@ -250,6 +251,7 @@ async fn goal_work(
                 .map(|number| format_key(KeyKind::Request, number))
                 .unwrap_or_default(),
             title: request.prompt.unwrap_or_default(),
+            short_link: request_short_link(state.settings(), &request.link_token),
         })
         .collect();
     Ok(GoalWork {

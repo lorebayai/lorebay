@@ -19,6 +19,7 @@ mod approval_relays;
 mod batches;
 pub(crate) mod helpers;
 pub(crate) mod knowledge_proposals;
+mod links;
 mod relays;
 mod revisions;
 mod waiting;

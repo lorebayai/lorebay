@@ -286,6 +286,13 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         Entity::find_by_id(id).one(self.connection).await
     }
 
+    pub async fn by_link_token(&self, token: &str) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::LinkToken.eq(token))
+            .one(self.connection)
+            .await
+    }
+
     pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         if ids.is_empty() {
             return Ok(Vec::new());

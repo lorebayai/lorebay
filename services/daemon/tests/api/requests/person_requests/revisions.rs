@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     DEVICE_A, Server, assert_problem, authorize_for, call, call_error, create_password_session_ok,
-    knowledge_key, list_page, login, millis, request, request_key, with_millis,
+    knowledge_key, list_page, login, millis, namespace_path, request, request_key, with_millis,
 };
 use crate::tasks::helpers::{create as create_task, space_member};
 
@@ -373,6 +373,10 @@ async fn assert_waiting_rule_approval(
                 .is_some_and(|d| d.contains("step-up"))
         );
         assert!(waiting.get("destination").is_none());
+        let own = namespace_path(&format!("/requests/{request_id}"));
+        let own = list_page(server, person, &own, &[]).await;
+        assert!(own["short_link"].is_string());
+        assert_eq!(waiting["short_link"], own["short_link"]);
     }
     let web_response = server
         .internal(Method::POST, approve_path, "127.0.0.1")

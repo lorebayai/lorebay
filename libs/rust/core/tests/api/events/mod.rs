@@ -161,7 +161,7 @@ async fn assert_file_mention_sign_ins(fixture: &Fixture, candidate: &Notificatio
             &tx,
             &caller,
             &RefuseSignIn(&cli),
-            &"https://lorebay.example.com/".parse().unwrap(),
+            (&"https://lorebay.example.com/".parse().unwrap(), true),
             from_ref(candidate),
         )
         .await
@@ -446,7 +446,7 @@ async fn assert_mention_count(
         &tx,
         &fixture.person,
         &AllowAll,
-        &"https://lorebay.example.com/".parse().unwrap(),
+        (&"https://lorebay.example.com/".parse().unwrap(), true),
         candidates,
     )
     .await

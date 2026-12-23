@@ -304,7 +304,7 @@ pub(crate) fn record_response(fact: InboxRecordFact) -> InboxRecordResponse {
         key: fact.key,
         kind: fact.kind,
         read_command: fact.read_command,
-        short_link: None,
+        short_link: fact.short_link,
         state: fact.state,
         title: fact.title,
     }

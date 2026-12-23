@@ -214,7 +214,8 @@ pub(super) async fn summaries(
                 (&parents, &goals),
             )?;
             if let Some(request) = waiting_holding.remove(&id) {
-                task.waiting_request = Some(waiting_request_record(request, &names)?);
+                task.waiting_request =
+                    Some(waiting_request_record(request, &names, state.settings())?);
             }
             let result_row = latest_results.get(&id);
             let latest_verdict = result_row.and_then(|row| latest_verdicts.get(&row.id));
@@ -226,6 +227,7 @@ pub(super) async fn summaries(
                     latest_verdict,
                     last_accepted_version: last_accepted.get(&id).copied(),
                     space_name: space_name.as_deref(),
+                    settings: state.settings(),
                 },
                 &names,
                 true,

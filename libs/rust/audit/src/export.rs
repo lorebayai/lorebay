@@ -302,8 +302,13 @@ async fn read_csv_batch(
             (state.cursor.clone(), CSV_BATCH_SIZE),
         );
         let page = list_audit_entries(&tx, &query).await?;
-        let items =
-            hydrate_audit_items(&tx, context.tenant_id, &context.web_base, &page.items).await?;
+        let items = hydrate_audit_items(
+            &tx,
+            context.tenant_id,
+            (&context.web_base, context.short_links_released),
+            &page.items,
+        )
+        .await?;
         let mut out = String::new();
         for item in &items {
             write_csv_row(&mut out, item);

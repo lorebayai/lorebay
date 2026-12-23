@@ -25,6 +25,7 @@ use super::request_relays::{
     RelayAct, RelayContext, RelayTarget, kept_for_web, refusal_words, relay_channel, relay_context,
 };
 use super::request_routing::lock_request_space;
+use super::short_links::request_short_link;
 use super::space_access::{
     READ_ROLES, SpaceAccessError, SpaceRole, WRITE_ROLES, check_active_person,
 };
@@ -357,6 +358,7 @@ async fn non_web_join_approve(
         return Ok(ApproveRequestOutcome::Waiting(StepUpWait {
             waiting_on,
             request_id: parent.id.to_string(),
+            short_link: request_short_link(write.state().settings(), &parent.link_token),
             detail: JOIN_OK_WEB_ONLY_DETAIL.to_owned(),
         }));
     }
