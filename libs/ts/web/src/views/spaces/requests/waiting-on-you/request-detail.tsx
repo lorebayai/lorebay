@@ -409,6 +409,9 @@ export function RequestDetail({
           )}
         </>
       )}
+      {request.alreadyHolds && (
+        <Notice>{isolateValues(request.alreadyHolds)}</Notice>
+      )}
       {request.review || request.reviewError ? (
         <SelectedReview
           request={request}

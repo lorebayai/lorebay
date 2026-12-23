@@ -236,6 +236,16 @@ export const DecisionPhone = {
   name: "Approval · phone",
 };
 
+export const AlreadyHolds = {
+  ...scenario("already-holds"),
+  name: "Approval · nothing left to change",
+};
+
+export const AlreadyHoldsPhone = {
+  ...scenario("already-holds", true),
+  name: "Approval · nothing left to change · phone",
+};
+
 export const ResultReview = {
   ...scenario("result-review"),
   name: "Result review",
