@@ -13,7 +13,7 @@ moon run apps/cli:format apps/cli:lint apps/cli:build apps/cli:integration
 cargo run -p lorebay-cli -- login --server https://lorebay.example.com/api --no-browser
 cargo run -p lorebay-cli -- status
 cargo run -p lorebay-cli -- profile show --json
-cargo run -p lorebay-cli -- profile change --name 'Sam Ortiz' --time-zone America/New_York
+cargo run -p lorebay-cli -- profile change --name 'Sam Ortiz' --time-zone America/New_York --email sam@example.com
 cargo run -p lorebay-cli -- namespace list
 cargo run -p lorebay-cli -- agent list --json
 cargo run -p lorebay-cli -- agent ok Alpha --space acme/team --no-wait

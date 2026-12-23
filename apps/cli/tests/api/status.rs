@@ -1,4 +1,5 @@
 use std::fs;
+use std::mem;
 use std::process::Output;
 use std::str;
 use std::sync::atomic::Ordering;
@@ -12,7 +13,10 @@ use crate::helpers::{
     CREDENTIALS_FILE, DeviceSigningIn, SECOND_USERNAME, Server, api, assert_json_error,
     assert_signed_out, assert_success, body, expected_device_name,
 };
-use crate::network::{CLOUD_EDITION, LOSE_PROFILE_WRITE, Proxy, SELF_HOSTED_EDITION};
+use crate::network::{
+    CLOUD_EDITION, LOSE_PROFILE_WRITE, PROFILE_EMAIL_BROWSER_ONLY, PROFILE_EMAIL_LINKS_SENT, Proxy,
+    SELF_HOSTED_EDITION,
+};
 
 #[tokio::test]
 async fn status_prints_server_and_sign_in() {
@@ -264,6 +268,69 @@ async fn profile_change_keeps_omitted_values() {
     let still = server.run(&["profile", "show", "--json"]).await;
     assert_success(&still);
     assert_eq!(body(&still)["time_zone"], "America/New_York");
+}
+
+#[tokio::test]
+async fn profile_change_sends_email_in_its_own_call() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    proxy
+        .fault
+        .store(PROFILE_EMAIL_LINKS_SENT, Ordering::SeqCst);
+    let change = "profile change --name Sam --email sam@example.com";
+    let args: Vec<_> = change.split(' ').collect();
+    let text = proxy.server.run(&args).await;
+    assert_success(&text);
+    assert_eq!(
+        stdout(&text),
+        "Name: Sam\nEmail: maya@example.com\nLinks sent to: maya@example.com, sam@example.com\n"
+    );
+    let calls = mem::take(&mut *proxy.requests.lock().await);
+    let sent: Vec<Value> = calls
+        .iter()
+        .map(|call| serde_json::from_str(call["body"].as_str().unwrap()).unwrap())
+        .collect();
+    assert_eq!(
+        sent,
+        [json!({"name": "Sam"}), json!({"email": "sam@example.com"})]
+    );
+    assert_ne!(calls[0]["key"], calls[1]["key"]);
+    let json = proxy.server.run(&[&args[..], &["--json"]].concat()).await;
+    assert_success(&json);
+    assert_eq!(body(&json)["name"], "Sam");
+    assert_eq!(
+        body(&json)["email_change"]["links_sent"],
+        json!(["maya@example.com", "sam@example.com"])
+    );
+    assert_eq!(profile_show(&proxy.server, "team").await["name"], "Sam");
+}
+
+#[tokio::test]
+async fn profile_change_prints_profile_address_when_email_change_is_hosted() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    proxy
+        .fault
+        .store(PROFILE_EMAIL_BROWSER_ONLY, Ordering::SeqCst);
+    let before = profile_show(&proxy.server, "team").await;
+    let change = "profile change --name Sam --email sam@example.com";
+    let refused = proxy
+        .server
+        .run(&change.split(' ').collect::<Vec<_>>())
+        .await;
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(refused.stdout.is_empty());
+    let web = proxy.server.credentials()["bases"]["web"].clone();
+    assert_eq!(
+        String::from_utf8_lossy(&refused.stderr),
+        format!(
+            "This runs only in a browser signed in to lorebay.example.com. Your other changes are saved. Open: {}/settings/profile\n",
+            web.as_str().unwrap()
+        )
+    );
+    let shown = profile_show(&proxy.server, "team").await;
+    assert_eq!(shown["name"], "Sam");
+    assert_eq!(shown["email"], before["email"]);
 }
 
 #[tokio::test]
