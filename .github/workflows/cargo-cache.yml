@@ -32,6 +32,11 @@ jobs:
         uses: $/.github/actions/setup-rust
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-version: v8
+      # rust-cache prunes target/ by crate name, so builds of replaced versions survive a partial restore.
+      - name: Drop Stale Builds
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: rm -rf target
       - name: Cache Entity Generator
         env:
           CI: ""
@@ -54,3 +59,9 @@ jobs:
       - name: Build Reference Host
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: cargo build --locked --package lorebay-server --example reference_host
+      - name: Build Renderer Sidecar
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: cargo build --locked --package lorebay-renderer --features sidecar --bin lorebay-renderer
+      - name: Report Cache Sizes
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: du -sh ~/.cargo/registry ~/.cache/lorebay/* target

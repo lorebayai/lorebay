@@ -32,6 +32,10 @@ RUN case "$(uname -m)" in \
     && rm /tmp/cargo-chef.tar.xz
 WORKDIR /repo
 
+# Tests that build the binary outside the image export PDFium from here.
+FROM scratch AS pdfium
+COPY --from=chef /pdfium/lib/libpdfium.so /pdfium/lib/libpdfium.so
+
 FROM chef AS planner
 COPY . .
 RUN cargo chef prepare --recipe-path recipe.json

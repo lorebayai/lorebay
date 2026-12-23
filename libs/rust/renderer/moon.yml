@@ -16,8 +16,7 @@ tasks:
       mergeArgs: "replace"
   image:
     toolchains: ["system"]
-    # The first container from a new image unpacks its layers; the warm-up keeps that wait out of the timed scenarios.
-    script: "docker buildx build --load --cache-from type=gha,scope=renderer --build-arg PROFILE=dev --tag lorebay-renderer:test --file Dockerfile ../../.. && docker buildx build --load --tag lorebay-renderer-probe:test tests/probe && docker run --rm --network none --entrypoint /bin/true lorebay-renderer:test"
+    script: "bash scripts/test-images.sh"
     inputs:
       - "@group(rust)"
       - project: "^"
@@ -25,6 +24,7 @@ tasks:
       - "Dockerfile"
       - "Dockerfile.dockerignore"
       - "tests/probe/**/*"
+      - "scripts/test-images.sh"
     options:
       # The output is a local Docker image, which moon can neither hash nor restore.
       cache: false

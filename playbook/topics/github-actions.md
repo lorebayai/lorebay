@@ -44,7 +44,14 @@ Imported by `.github/AGENTS.md`.
   and declare the same `CARGO*` profile variables. Bump `shared-key` when
   `Cargo.toml` changes `[profile]` or `[workspace.dependencies]` features, or
   when the seeded commands in `cargo-cache.yml` change.
+- `cargo-cache.yml` passes its own `cache-version`, so the other jobs keep
+  restoring the version before it until `setup-rust` defaults to the new one.
+- `cargo-cache.yml` builds into an empty `target/` when its key changes, so a
+  new entry holds no builds of replaced versions.
 - `renderer-cache.yml` keeps the renderer image's BuildKit cache warm.
+- A pull request's renderer tests put a binary built on the runner into the
+  image, unless it changes the renderer's `Dockerfile` or ignore file.
+  Nightly's `renderer-image` builds the whole image.
 
 ## Runs
 
