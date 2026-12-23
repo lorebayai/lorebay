@@ -50,6 +50,7 @@ pub mod space_request_attachment_span;
 pub mod space_request_hold;
 pub mod space_request_relay;
 pub mod space_request_rotation;
+pub mod space_search_name;
 pub mod space_slug;
 pub mod space_task;
 pub mod space_task_result;

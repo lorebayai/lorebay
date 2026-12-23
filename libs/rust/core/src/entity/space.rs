@@ -95,6 +95,8 @@ pub enum Relation {
     SpaceRequestRelay,
     #[sea_orm(has_many = "super::space_request_rotation::Entity")]
     SpaceRequestRotation,
+    #[sea_orm(has_many = "super::space_search_name::Entity")]
+    SpaceSearchName,
     #[sea_orm(has_many = "super::space_slug::Entity")]
     SpaceSlug,
     #[sea_orm(has_many = "super::space_task::Entity")]
@@ -246,6 +248,12 @@ impl Related<super::space_request_relay::Entity> for Entity {
 impl Related<super::space_request_rotation::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceRequestRotation.def()
+    }
+}
+
+impl Related<super::space_search_name::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceSearchName.def()
     }
 }
 

@@ -149,6 +149,16 @@ pub(super) enum SpacePinLock {
 }
 
 #[derive(DeriveIden)]
+pub(super) enum SpaceSearchName {
+    Kind,
+    Name,
+    ObjectId,
+    SpaceId,
+    Table,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
 pub(super) enum SpaceComment {
     AuthorId,
     Body,
