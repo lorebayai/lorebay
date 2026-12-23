@@ -1,13 +1,11 @@
 import { host } from "@host";
 
 import type { Person } from "../../api/people";
-import { listMembers, type SpaceMemberGroup } from "../../api/space-members";
 import { requestAddress } from "../../server/address";
-import { call } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
-import { readAllPeople } from "../../server/people-data";
+import { readAllPeople, walkMembers } from "../../server/people-data";
 import { endSessionOnRefusal } from "../../server/session";
 import { viewStateKey } from "../../shell/route-navigation";
 import { slotContext } from "../../slots";
@@ -30,29 +28,6 @@ import {
 } from "./space-page";
 
 type Params = { namespace: string; space: string };
-
-async function walkMembers(
-  namespace: string,
-  space: string,
-  former: boolean,
-): Promise<SpaceMemberGroup[]> {
-  const items: SpaceMemberGroup[] = [];
-  let cursor: string | undefined;
-  do {
-    const page = await call(listMembers, {
-      namespace,
-      space,
-      limit: 100,
-      cursor,
-      ...(former ? { former: true } : {}),
-    });
-    items.push(...page.items);
-    const next = page.next_cursor ?? undefined;
-    if (next === cursor) break;
-    cursor = next;
-  } while (cursor);
-  return items;
-}
 
 async function readSpaceMembers(
   scope: Params,
