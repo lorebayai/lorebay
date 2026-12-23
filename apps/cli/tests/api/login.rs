@@ -7,6 +7,9 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::timeout;
 
+use crate::network::{HOLD_SIGN_IN_END, Proxy, REFUSE_SIGN_IN_END};
+use std::sync::atomic::Ordering;
+
 use crate::helpers::{
     CREDENTIALS_FILE, DeviceSigningIn, Server, WAIT, api, assert_private_credentials,
     assert_success, body, expected_device_name, list_items,
@@ -304,6 +307,65 @@ async fn login_succeeds_when_replaced_sign_in_cannot_be_ended() {
         "The earlier sign-in on this device couldn't be ended. Sign it out in Settings, under Tokens."
     ));
     assert_ne!(server.credentials()["id"], unreachable["id"]);
+}
+
+#[tokio::test]
+async fn login_warns_when_server_refuses_to_end_refreshed_sign_in() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    proxy.fault.store(REFUSE_SIGN_IN_END, Ordering::SeqCst);
+
+    let login = proxy.device_login().await;
+    proxy.server.decide_device(&login, "confirm").await;
+    let output = login.finish().await;
+
+    assert_success(&output);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("couldn't be ended"));
+}
+
+#[tokio::test]
+async fn login_prints_result_before_replaced_sign_in_is_ended() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    proxy.fault.store(HOLD_SIGN_IN_END, Ordering::SeqCst);
+    let child = proxy
+        .server
+        .cli(&["login", "--device", "--no-browser", "--json"])
+        .env("LOREBAY_END_SIGN_IN_TIMEOUT_SECONDS", "60")
+        .spawn()
+        .unwrap();
+    let mut login = DeviceSigningIn::start(child).await;
+    proxy.server.decide_device(&login, "confirm").await;
+
+    let result = login.result_line().await;
+
+    assert!(result.contains("Signed in to "), "{result}");
+    proxy.release_pin_lookup.notify_one();
+    assert_success(&login.finish().await);
+}
+
+#[tokio::test]
+async fn login_ends_new_sign_in_when_it_cannot_be_saved() {
+    let server = Server::start().await;
+    server.login().await;
+    let previous = server.credentials();
+    let folder = server.home().join(CREDENTIALS_FILE);
+    let folder = folder.parent().unwrap_or(&folder);
+    let child = server
+        .cli(&["login", "--server", &server.url, "--device", "--no-browser"])
+        .spawn()
+        .unwrap();
+    let login = DeviceSigningIn::start(child).await;
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o500)).unwrap();
+    server.decide_device(&login, "confirm").await;
+
+    let output = login.finish().await;
+
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(!output.status.success());
+    let failure = String::from_utf8_lossy(&output.stderr);
+    assert!(failure.contains("was ended again"), "{failure}");
+    assert_eq!(server.credentials()["id"], previous["id"]);
 }
 
 fn forget_sign_ins(server: &Server) {

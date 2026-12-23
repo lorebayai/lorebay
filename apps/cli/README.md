@@ -96,5 +96,5 @@ Move and restore read the current revision. Edit, remove and Rule use `--version
 | `LOREBAY_HOME` | `$HOME/.lorebay` | Nonempty directory for `credentials.json`, `credentials.lock` and `agents/` |
 | `HOME` | Operating environment | Home directory when `LOREBAY_HOME` is unset; always holds Codex's `.lorebay/agent-shells/` |
 | `SSL_CERT_FILE` | System trust store | PEM certificate authorities; replaces system trust |
-| `LOREBAY_END_SIGN_IN_TIMEOUT_SECONDS` | `5` | Whole seconds above zero that `login` waits while ending the replaced sign-in |
+| `LOREBAY_END_SIGN_IN_TIMEOUT_SECONDS` | `5` | Whole seconds from 1 to 60 that `login` spends ending the replaced sign-in, after its result |
 | `BROWSER` | System browser | Browser opener preference on Linux |

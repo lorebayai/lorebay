@@ -711,6 +711,17 @@ impl Drop for Server {
 }
 
 impl DeviceSigningIn {
+    /// The result, read while the command may still be running.
+    pub async fn result_line(&mut self) -> String {
+        let stdout = self.login.child.stdout.as_mut().unwrap();
+        let mut line = String::new();
+        timeout(WAIT, BufReader::new(stdout).read_line(&mut line))
+            .await
+            .unwrap()
+            .unwrap();
+        line
+    }
+
     pub async fn start(mut child: Child) -> Self {
         let mut stderr = BufReader::new(child.stderr.take().unwrap());
         let mut lines: Vec<String> = Vec::new();

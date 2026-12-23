@@ -533,6 +533,8 @@ pub(super) const PROFILE_EMAIL_BROWSER_ONLY: u8 = 66;
 pub(super) const LOSE_PROFILE_EMAIL: u8 = 67;
 pub(super) const PROFILE_EMAIL_INVALID: u8 = 68;
 pub(super) const LOSE_PERSON_REMOVE: u8 = 69;
+pub(super) const REFUSE_SIGN_IN_END: u8 = 70;
+pub(super) const HOLD_SIGN_IN_END: u8 = 71;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
@@ -770,6 +772,10 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
     write_response(&mut socket, &state, &response).await
 }
 
+fn ends_sign_in(headers: &str) -> bool {
+    headers.starts_with(&format!("DELETE /api{} ", api("/sign-in")))
+}
+
 async fn hold_pin_lookup(state: &ProxyState, headers: &str) {
     if headers.starts_with("GET ")
         && headers
@@ -777,6 +783,7 @@ async fn hold_pin_lookup(state: &ProxyState, headers: &str) {
             .next()
             .is_some_and(|line| line.contains("/knowledge/"))
         && take_fault(&state.fault, HOLD_PIN_LOOKUP)
+        || ends_sign_in(headers) && take_fault(&state.fault, HOLD_SIGN_IN_END)
     {
         state.pin_lookup_held.notify_one();
         state.release_pin_lookup.notified().await;
@@ -888,8 +895,26 @@ fn context_fault_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> 
     Some(format!("HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/problem+json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{problem}", problem.len()).into_bytes())
 }
 
+// Refuses every time: the CLI refreshes and tries once more.
+fn sign_in_end_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
+    if !ends_sign_in(headers) || state.fault.load(Ordering::SeqCst) != REFUSE_SIGN_IN_END {
+        return None;
+    }
+    let problem = json!({"code":"auth.unauthorized", "exit_code":3, "status":401,
+        "detail":"Refresh this sign-in."})
+    .to_string();
+    let response = format!(
+        "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/problem+json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{problem}",
+        problem.len()
+    );
+    Some(response.into_bytes())
+}
+
 fn request_fault_response(state: &ProxyState, headers: &str, refresh: bool) -> Option<Vec<u8>> {
     if let Some(response) = context_fault_response(state, headers) {
+        return Some(response);
+    }
+    if let Some(response) = sign_in_end_response(state, headers) {
         return Some(response);
     }
     if refresh && take_fault(&state.fault, REFRESH_ENDED) {

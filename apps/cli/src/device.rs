@@ -32,6 +32,7 @@ pub(crate) async fn login(
     server: Option<String>,
     no_browser: bool,
 ) -> Result<Outcome> {
+    let end_limit = end_sign_in_limit()?;
     let address = match server {
         Some(server) => server,
         None => last_or_asked_server(store)?,
@@ -73,7 +74,7 @@ pub(crate) async fn login(
     };
     let mut sign_in = sign_in_from_tokens(bases, surfaces, metadata.token_endpoint, tokens)?;
     sign_in.device = Some(device_name.unwrap_or_else(|| DEFAULT_DEVICE_NAME.to_owned()));
-    save_named(store, &http, sign_in).await
+    save_named(store, &http, sign_in, end_limit).await
 }
 
 /// Reads the namespace and the signed-in person's record in it, which a server without
@@ -109,6 +110,7 @@ const ACCESS_DENIED: &str = "access_denied";
 const AUTHORIZATION_PENDING: &str = "authorization_pending";
 const EXPIRED_TOKEN: &str = "expired_token";
 const DEFAULT_END_SIGN_IN_SECONDS: u64 = 5;
+const MAX_END_SIGN_IN_SECONDS: u64 = 60;
 const DEFAULT_INTERVAL_SECONDS: u64 = 5;
 const END_SIGN_IN_TIMEOUT_ENV: &str = "LOREBAY_END_SIGN_IN_TIMEOUT_SECONDS";
 const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
@@ -254,8 +256,36 @@ fn last_or_asked_server(store: &Store) -> Result<String> {
 }
 
 /// Saves only once the server has named the person and the namespace.
-async fn save_named(store: &Store, http: &Http, mut sign_in: CliSignIn) -> Result<Outcome> {
-    let end_limit = end_sign_in_limit()?;
+async fn save_named(
+    store: &Store,
+    http: &Http,
+    sign_in: CliSignIn,
+    end_limit: Duration,
+) -> Result<Outcome> {
+    let unsaved = sign_in.clone();
+    match name_and_save(store, http, sign_in).await {
+        Ok((mut outcome, replaced)) => {
+            let ending = Ending::builder().replaced(replaced).limit(end_limit);
+            outcome.ending = Some(ending.build());
+            Ok(outcome)
+        }
+        Err(error) => {
+            let device = unsaved.device.clone().unwrap_or_default();
+            let left = if http.end_dropped(unsaved, end_limit).await {
+                format!("The new CLI sign-in {device} was ended again")
+            } else {
+                format!("Sign out the new CLI sign-in {device} in Settings, under Tokens")
+            };
+            Err(error.context(&format!("{left}; this device's sign-ins are unchanged.")))
+        }
+    }
+}
+
+async fn name_and_save(
+    store: &Store,
+    http: &Http,
+    mut sign_in: CliSignIn,
+) -> Result<(Outcome, Vec<CliSignIn>)> {
     let (record, person) = read_named(&sign_in.namespace, async |path: String| {
         http.get_unsaved(&sign_in, &path).await
     })
@@ -272,12 +302,9 @@ async fn save_named(store: &Store, http: &Http, mut sign_in: CliSignIn) -> Resul
         "server": host, "person": person, "namespace": namespace, "device": device,
         (DETAIL): detail,
     });
-    let replaced = {
-        let _lock = store.lock().await?;
-        store.save(sign_in)?
-    };
-    end_replaced(http, replaced, end_limit).await?;
-    Ok(Outcome::sentence(body, detail))
+    let _lock = store.lock().await?;
+    let replaced = store.save(sign_in)?;
+    Ok((Outcome::sentence(body, detail), replaced))
 }
 
 /// How long signing in waits for the server to end the sign-in it replaced.
@@ -286,24 +313,38 @@ fn end_sign_in_limit() -> Result<Duration> {
         return Ok(Duration::from_secs(DEFAULT_END_SIGN_IN_SECONDS));
     };
     let seconds = value.to_str().and_then(|text| text.parse().ok());
-    let seconds = seconds.filter(|seconds| *seconds > 0).ok_or_else(|| {
-        let detail = format!("{END_SIGN_IN_TIMEOUT_ENV} must be whole seconds above zero.");
+    let allowed = 1..=MAX_END_SIGN_IN_SECONDS;
+    let seconds = seconds.filter(|seconds| allowed.contains(seconds)).ok_or_else(|| {
+        let detail = format!(
+            "{END_SIGN_IN_TIMEOUT_ENV} must be whole seconds from 1 to {MAX_END_SIGN_IN_SECONDS}."
+        );
         Failure::local(CLI_USAGE, detail)
     })?;
     Ok(Duration::from_secs(seconds))
 }
 
-async fn end_replaced(http: &Http, replaced: Vec<CliSignIn>, limit: Duration) -> Result<()> {
-    let mut all_ended = true;
-    for earlier in replaced {
-        all_ended &= http.end_dropped(earlier, limit).await;
+/// The sign-ins a new one replaced, ended after its result is printed so nobody waits to see it.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct Ending {
+    replaced: Vec<CliSignIn>,
+    limit: Duration,
+}
+
+impl Ending {
+    pub(crate) async fn run(self) -> Result<()> {
+        let http = Http::new()?;
+        let mut all_ended = true;
+        for earlier in self.replaced {
+            all_ended &= http.end_dropped(earlier, self.limit).await;
+        }
+        if !all_ended {
+            output::hint(
+                "The earlier sign-in on this device couldn't be ended. Sign it out in Settings, under Tokens.",
+            )?;
+        }
+        Ok(())
     }
-    if !all_ended {
-        output::hint(
-            "The earlier sign-in on this device couldn't be ended. Sign it out in Settings, under Tokens.",
-        )?;
-    }
-    Ok(())
 }
 
 fn default_interval() -> u64 {

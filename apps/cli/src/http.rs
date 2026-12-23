@@ -521,7 +521,8 @@ impl Http {
     pub async fn end_dropped(&self, sign_in: CliSignIn, limit: Duration) -> bool {
         match timeout(limit, self.delete_dropped(sign_in)).await {
             Ok(Ok(())) => true,
-            Ok(Err(error)) => already_ended(&error),
+            // Any other refusal can follow a refresh that proved the sign-in live.
+            Ok(Err(error)) => error.is_ended() || error.body()[CODE] == INVALID_GRANT,
             Err(_) => false,
         }
     }
