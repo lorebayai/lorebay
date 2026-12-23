@@ -6,11 +6,12 @@ use bytes::Bytes;
 use chrono::{DateTime, NaiveDateTime, Utc};
 use lorebay_database::Database;
 use lorebay_jobs::JobContext;
+use lorebay_types::Clock;
 use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
 use sea_orm::sea_query::{Expr, ExprTrait, JoinType, OnConflict, Query};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, Order, QueryFilter, QueryOrder,
-    QueryResult, QuerySelect, QueryTrait, Set, TryInsertResult,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, EntityTrait, Order, QueryFilter,
+    QueryOrder, QueryResult, QuerySelect, QueryTrait, Set, TryInsertResult,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -340,21 +341,15 @@ pub(super) async fn entry_forms<C: ConnectionTrait>(
 pub(super) async fn journal_pending(
     context: &JobContext,
     store: &dyn BlobStore,
+    clock: &dyn Clock,
+    after: &mut Option<(DateTimeWithTimeZone, Uuid)>,
 ) -> Result<(), StorageError> {
     if !store.capabilities().erasure_journal {
         return Ok(());
     }
     let batch = context
-        .step(
-            entries::Entity::find()
-                .filter(entries::Column::JournaledAt.is_null())
-                .order_by_asc(entries::Column::CreatedAt)
-                .order_by_asc(entries::Column::Id)
-                .limit(JOURNAL_BATCH)
-                .all(context.database().connection()),
-        )
-        .await
-        .map_err(database_error)?;
+        .step(pending_batch(context.database().connection(), after.take()))
+        .await?;
     if batch.is_empty() {
         return Ok(());
     }
@@ -362,17 +357,31 @@ pub(super) async fn journal_pending(
         .step(entry_forms(context.database().connection(), &batch))
         .await?;
     let mut written = Vec::new();
+    let mut failed = None;
     // One object per entry requires a separate append outside the database write.
-    for (id, form) in forms {
+    for (entry, (id, form)) in batch.iter().zip(forms) {
         if context.is_stopping() {
             break;
         }
         if let Err(error) = context.step(append(store, &form)).await {
-            tracing::warn!(entry_id = %id, %error, "could not write erasure journal entry");
+            let age = clock.now().duration_since(entry.created_at.into());
+            let age_seconds = age.unwrap_or_default().as_secs();
+            tracing::error!(
+                entry_id = %id,
+                age_seconds,
+                %error,
+                "could not write erasure journal entry"
+            );
+            failed = Some(entry);
             break;
         }
         written.push(id);
     }
+    // An outage costs one append a round, and no entry holds up the ones behind it.
+    let full = batch.len() as u64 == JOURNAL_BATCH;
+    *after = failed
+        .or_else(|| batch.last().filter(|_| full))
+        .map(|entry| (entry.created_at, entry.id));
     if !written.is_empty() {
         context
             .step(
@@ -384,6 +393,31 @@ pub(super) async fn journal_pending(
             .map_err(StorageError::from)?;
     }
     Ok(())
+}
+
+async fn pending_batch<C: ConnectionTrait>(
+    db: &C,
+    after: Option<(DateTimeWithTimeZone, Uuid)>,
+) -> Result<Vec<entries::Model>, StorageError> {
+    let mut query = entries::Entity::find().filter(entries::Column::JournaledAt.is_null());
+    if let Some((created_at, id)) = after {
+        query = query.filter(
+            Condition::any()
+                .add(entries::Column::CreatedAt.gt(created_at))
+                .add(
+                    Condition::all()
+                        .add(entries::Column::CreatedAt.eq(created_at))
+                        .add(entries::Column::Id.gt(id)),
+                ),
+        );
+    }
+    query
+        .order_by_asc(entries::Column::CreatedAt)
+        .order_by_asc(entries::Column::Id)
+        .limit(JOURNAL_BATCH)
+        .all(db)
+        .await
+        .map_err(database_error)
 }
 
 pub(super) async fn move_mark(database: &Database, journal: bool) -> Result<(), StorageError> {
