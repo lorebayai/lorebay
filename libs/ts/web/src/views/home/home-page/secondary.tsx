@@ -188,17 +188,16 @@ export function secondaryHidden(
   followAlong?: boolean,
   verdict?: Props["resultReview"],
 ) {
-  const scopeIds = scope?.length ? scope : undefined;
   const counts = doneLatelyTotals({
     today: data.today,
     weeks: data.done.weeks,
-    scopeIds,
+    scopeIds: scope,
   });
   return (
     !counts.goalsAchieved &&
     !counts.resultsAccepted &&
-    !acceptedThisWeek(data, scopeIds, followAlong).length &&
-    !(verdict === "accepted" && inScope(scopeIds, data.decidedResult?.space))
+    !acceptedThisWeek(data, scope, followAlong).length &&
+    !(verdict === "accepted" && inScope(scope, data.decidedResult?.space))
   );
 }
 

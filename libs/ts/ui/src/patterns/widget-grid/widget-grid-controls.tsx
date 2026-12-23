@@ -52,7 +52,9 @@ export function WidgetGridControls({
   const known = scope.filter((id) => spaces.some((space) => space.id === id));
   const first = spaces.find(({ id }) => id === known[0])?.label;
   const scopeLabel = !first
-    ? labels.allSpaces
+    ? scope.length
+      ? labels.otherSpaces
+      : labels.allSpaces
     : known.length > 1
       ? `${first}, +${String(known.length - 1)}`
       : first;

@@ -175,7 +175,8 @@ export interface HomePageViewProps {
   layout: HomeLayout;
   edit?: HomeEdit;
   onStartEdit?: (panel: HomePanel) => void;
-  onTemplateChange?: (id: string, scope: HomeActionScope) => void;
+  /** A promise that rejects says the change was not saved. */
+  onTemplateChange?: (id: string, scope: HomeActionScope) => unknown;
   onLayoutChange?: HomeLayoutChange;
   onOpenAddress?: (href: string) => void;
   onRefresh?: () => void;
@@ -805,6 +806,12 @@ function HomePageContent({
 
   function actionScope(): HomeActionScope {
     return { namespaceId, namespace: navigation.namespace };
+  }
+
+  function changeTemplate(id: string) {
+    const scope = actionScope();
+    if (onTemplateChange)
+      accept(`template:${id}`, () => onTemplateChange(id, scope));
   }
 
   function writeLayout(
@@ -2190,12 +2197,14 @@ function HomePageContent({
                 {ready && canEdit && (
                   <Button
                     variant="ghost"
-                    onClick={() =>
-                      notices.template &&
-                      isReleased("template_suggestions", navigation.released)
-                        ? onTemplateChange?.("decide", actionScope())
-                        : onStartEdit?.("templates")
-                    }
+                    onClick={() => {
+                      if (
+                        notices.template &&
+                        isReleased("template_suggestions", navigation.released)
+                      )
+                        changeTemplate("decide");
+                      else onStartEdit?.("templates");
+                    }}
                   >
                     {notices.template &&
                     isReleased("template_suggestions", navigation.released) ? (

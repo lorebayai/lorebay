@@ -75,6 +75,8 @@ type Editing = {
   /** The template the draft came from, saved with it. */
   template: string;
   draft: HomeWidgetAnswer[];
+  /** A template or a reset replaced every widget, so nothing is merged into the draft. */
+  replaced: boolean;
   panel: HomePanel;
   layoutChanged: boolean;
 };
@@ -135,6 +137,24 @@ function savedPreferences(
       return entries.length ? [[id, preferences]] : [];
     }),
   );
+}
+
+/** Takes out of a widget's filter the spaces the saved layout no longer has there. */
+function withoutRemovedSpaces(
+  item: HomeWidgetAnswer,
+  before: readonly HomeWidgetAnswer[],
+  current: readonly HomeWidgetAnswer[],
+): HomeWidgetAnswer[] {
+  const old = before.find(({ id }) => id === item.id)?.filters.spaces;
+  const now = current.find(({ id }) => id === item.id)?.filters.spaces ?? [];
+  const spaces = item.filters.spaces;
+  if (!old || !spaces) return [item];
+  const kept = spaces.filter((id) => !old.includes(id) || now.includes(id));
+  if (kept.length === spaces.length) return [item];
+  // An emptied filter would read as every space, so the widget goes, as on the server.
+  return kept.length
+    ? [{ ...item, filters: { ...item.filters, spaces: kept } }]
+    : [];
 }
 
 function viewItem(saved: HomeWidgetAnswer): LayoutItem {
@@ -237,18 +257,21 @@ export function HomeClient({
 
   function adopt(current: HomeLayoutAnswer) {
     keep(current);
-    setEditing(
-      (old) =>
-        old && {
-          ...old,
-          base: current,
-          template:
-            old.template === old.base.template
-              ? current.template
-              : old.template,
-          draft: rebase(old.base.widgets, old.draft, current.widgets, same),
-        },
-    );
+    setEditing((old) => {
+      if (!old) return old;
+      if (old.replaced) return { ...old, base: current };
+      const before = old.base.widgets;
+      const merged = rebase(before, old.draft, current.widgets, same);
+      return {
+        ...old,
+        base: current,
+        template:
+          old.template === old.base.template ? current.template : old.template,
+        draft: merged.flatMap((item) =>
+          withoutRemovedSpaces(item, before, current.widgets),
+        ),
+      };
+    });
   }
 
   function added(
@@ -270,6 +293,7 @@ export function HomeClient({
         old && {
           ...old,
           template: key,
+          replaced: true,
           draft: chosen.widgets.map(({ kind, size }, index) =>
             added(kind, size, index),
           ),
@@ -382,18 +406,26 @@ export function HomeClient({
     });
   }
 
+  /** What an address opens, for links into this server's web only. */
+  function openedKind(href: string, base: URL) {
+    const address = URL.parse(href, base);
+    if (
+      address?.origin !== base.origin ||
+      !address.pathname.startsWith(base.pathname)
+    )
+      return undefined;
+    if (address.searchParams.has("request")) return "request";
+    const route = matchRoute(
+      "/" + address.pathname.slice(base.pathname.length),
+    );
+    return route ? openKinds[route.id] : undefined;
+  }
+
   function open(href: string) {
-    const address = URL.parse(href, webBase);
-    const route =
-      address &&
-      matchRoute(
-        "/" + address.pathname.slice(new URL(webBase).pathname.length),
-      );
-    const kind = address?.searchParams.has("request")
-      ? "request"
-      : route && openKinds[route.id];
+    const base = new URL(webBase.replace(/\/?$/u, "/"));
+    const kind = openedKind(href, base);
     if (kind)
-      void fetch(new URL("web/home-opens", webBase), {
+      void fetch(new URL("web/home-opens", base), {
         method: "POST",
         keepalive: true,
         headers: {
@@ -445,6 +477,7 @@ export function HomeClient({
           base: saved,
           template: saved.template,
           draft: [...saved.widgets],
+          replaced: false,
           panel,
           layoutChanged: false,
         });
@@ -456,12 +489,16 @@ export function HomeClient({
           applyTemplate(template);
           return;
         }
-        void changeHomeTemplateAction({
+        return changeHomeTemplateAction({
           namespace: namespace.slug,
           template,
         }).then((result) => {
-          if (result.ok && result.home.layout) keep(result.home.layout);
-          else router.refresh();
+          if (result.ok && result.home.layout) {
+            keep(result.home.layout);
+            return;
+          }
+          router.refresh();
+          throw new Error(saveFailed);
         });
       }}
       onLayoutChange={async (next) => {
