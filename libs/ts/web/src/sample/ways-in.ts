@@ -174,6 +174,7 @@ export const consentStates = {
   canceled: "Canceled",
   "add-canceled": "Nothing was added",
   lapsed: "Link lapsed",
+  "wrong-account": "Signed in to another account",
   "expires-on-connect": "Link lapses when connecting",
   connected: "Connected",
   "connected-local": "Claude Code connected",
@@ -182,7 +183,6 @@ export const consentStates = {
   "added-agent": "Agent added",
   "choose-org": "Choose the org",
   "choose-posting": "Where does this tool post?",
-  "posts-privately": "Only to you",
   "posts-shared": "In a shared team channel",
   "declared-shared": "Declared shared channel",
   "declared-private": "Verified personal tool",
@@ -246,6 +246,7 @@ export const consentTools = {
 export const consentFixture = {
   org: { name: world.org.name, initial: world.org.initial, tone: "inverse" },
   viewer: viewer.name,
+  wrongAccount: `You're signed in as ${person("jordan").email}. This account can't use this connection.`,
 
   connect: { kind: "connect", person: world.me.name },
   addTool: {

@@ -2,7 +2,9 @@ import { redirect } from "next/navigation";
 import type { z } from "zod";
 
 import { createSignIn, getSignInRequest } from "../../api/accounts";
+import { isReleased } from "../../capabilities";
 import { call, WebApiError } from "../../server/caller";
+import { readReleasedSurfaces } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import { endSessionOnRefusal } from "../../server/session";
 import {
@@ -11,6 +13,7 @@ import {
   type ConsentTool,
 } from "../../views/agents/joining/consent-view";
 import { consentAction } from "../actions/consent";
+import { signOutAction } from "../actions/shell";
 import { documentAddress, signInAddress } from "../auth/auth-action";
 import {
   AuthLinkNotice,
@@ -110,6 +113,7 @@ async function consentPageContent({ token }: { token?: string }) {
   );
   if (!args.success) return <ConsentView state="lapsed" />;
   if (!access.viewer) redirect(signInAddress(path).href);
+  const switchAccount = signOutAction.bind(null, path);
 
   let record;
   try {
@@ -118,6 +122,18 @@ async function consentPageContent({ token }: { token?: string }) {
     endSessionOnRefusal(error, path);
     if (error instanceof WebApiError && error.code === "not_found.generic")
       return <ConsentView state="lapsed" />;
+    if (
+      error instanceof WebApiError &&
+      error.code === "sign_in.wrong_account" &&
+      error.detail
+    )
+      return (
+        <ConsentView
+          state="wrong_account"
+          message={error.detail}
+          action={switchAccount}
+        />
+      );
     throw error;
   }
 
@@ -135,6 +151,8 @@ async function consentPageContent({ token }: { token?: string }) {
         ...party(name),
       }))}
       readOnly={record.read_only}
+      myAgents={isReleased("my_agents", await readReleasedSurfaces())}
+      switchAccount={switchAccount}
       declaredPosting={
         choosePosts ? undefined : record.posts ? "shared" : "private"
       }

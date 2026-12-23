@@ -15,19 +15,23 @@ type ConsentWords = {
     chooseNamespace: string;
     review: string;
     verified: (tool: string) => string;
-    unverified: (tool: string) => string;
-    computerWarning: (tool: string) => string;
+    unverifiedName: (tool: string) => string;
+    startedIt: (tool: string) => string;
     alreadyOn: (tool: string) => string;
     alreadyHere: (agent: string) => string;
     asked: (when: string) => string;
     offline: string;
     disconnect: string;
+    disconnectOne: string;
+    disconnectByAgent: string;
+    onlyYou: string;
+    changePosting: string;
     wherePosts: string;
     private: string;
     shared: string;
     worksOnly: (namespace: string) => string;
     readsOnly: (namespace: string) => string;
-    receives: (tool: string) => string;
+    receives: (tool: string, personal: boolean) => string;
     unknownTerms: string;
     terms: (vendor: string) => string;
     sharedRelay: string;
@@ -41,7 +45,6 @@ type ConsentWords = {
     worksIn: string;
     only: (namespace: string) => string;
     posts: string;
-    choosePosting: string;
     postsShared: string;
     postsPrivate: string;
     can: string;
@@ -50,14 +53,12 @@ type ConsentWords = {
     passOnAnswers: string;
     receivesLabel: string;
     receivesDetail: (personal: boolean) => string;
-    personalDisclosure: string;
-    noPersonalContext: string;
-    privateWarning: string;
     retention: (tool: string) => string;
   };
   loading: string;
   continue: string;
   lapsed: { title: string; lead: readonly string[] };
+  wrong_account: { switch: string };
   connected: {
     connect: (tool: string) => string;
     addTool: (tool: string, agent: string) => string;
@@ -91,29 +92,33 @@ export const consentWords = {
     chooseNamespace: "Choose a namespace",
     review: "Review permissions",
     verified: (tool) => `${tool}, verified`,
-    unverified: (tool) =>
-      `Unverified app name: continue only if you started this from ${tool}.`,
-    computerWarning: (tool) =>
-      `Continue only if you started this from ${tool} yourself just now.`,
+    unverifiedName: (tool) => `${tool} · unverified`,
+    startedIt: (tool) => `Only continue if you just started this in ${tool}.`,
     alreadyOn: (tool) => `Already on ${tool}`,
     alreadyHere: (agent) => `Already here: ${agent}`,
     asked: (when) => ` · Asked ${when}`,
     offline: "You're offline, so nothing was sent. Try again when you're back.",
-    disconnect: "You can disconnect it any time on My agents.",
+    disconnect: "Disconnect it any time on My agents.",
+    disconnectOne:
+      "Disconnect the agent, or this tool alone, any time on My agents.",
+    disconnectByAgent: "Ask your agent to disconnect it any time.",
+    onlyYou: "Only you read its replies. Do others read them?",
+    changePosting: "Change this.",
     wherePosts: "Where does this tool post?",
     private: "Only to you",
     shared: "In a shared team channel",
     worksOnly: (namespace) => `Works only in ${namespace}.`,
     readsOnly: (namespace) =>
       `Can only read in the ${namespace} spaces it joins.`,
-    receives: (tool) => `${tool} receives what it reads there`,
+    receives: (tool, personal) =>
+      `${tool} gets what it reads there${personal ? " and your Personal context" : ", but no Personal context"}`,
     unknownTerms: "Lorebay doesn't know this tool's data terms.",
     terms: (vendor) => `under ${vendor}'s terms`,
     sharedRelay: "This chat gets links. Open Lorebay to answer.",
-    privateRelay: "Can pass on your answers, in your words.",
+    privateRelay: "Can pass on your answers.",
     canWork: "Can work in the spaces it joins.",
     canWorkAndRelay:
-      "Can work in the spaces it joins and pass on your answers, in your words.",
+      "Can work in the spaces it joins and pass on your answers.",
     detail: "What exactly",
     actsFor: "Acts for",
     returnsTo: "Returns to",
@@ -122,7 +127,6 @@ export const consentWords = {
     only: (namespace) =>
       `${namespace} only. Each namespace connects separately.`,
     posts: "Posts",
-    choosePosting: "Choose where this tool posts",
     postsShared: "in a shared team channel",
     postsPrivate: "only to you",
     can: "It can",
@@ -133,11 +137,6 @@ export const consentWords = {
     receivesLabel: "Receives",
     receivesDetail: (personal) =>
       `what it reads there: the Rules, ${personal ? "your Personal context, " : ""}the Knowledge index, tasks, requests and the files it reads, on your authority`,
-    personalDisclosure:
-      "This tool gets your Personal context automatically in each space its agent joins.",
-    noPersonalContext: "This connection gets no Personal context.",
-    privateWarning:
-      "Choose this only if nobody else reads this tool's replies; choosing it for a shared channel can expose your Personal context.",
     retention: (tool) =>
       `Lorebay can't check how long ${tool} keeps it or whether it trains on it.`,
   },
@@ -147,6 +146,7 @@ export const consentWords = {
     title: "This link has lapsed",
     lead: ["Ask your agent to join again.", "It gives you a new one."],
   },
+  wrong_account: { switch: "Use another account" },
   connected: {
     connect: (tool) => `${tool} is connected`,
     addTool: (tool, agent) => `${tool} is on ${agent}'s connected tools`,

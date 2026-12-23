@@ -92,14 +92,6 @@ export async function consentAction(
       code: "validation.failed",
       detail: "Choose a namespace.",
     };
-  if (decision === "connect" && options.choosePosts && !posting)
-    return {
-      ok: false,
-      code: "validation.failed",
-      detail: "Choose where this tool posts.",
-      namespace,
-    };
-
   const input = createSignIn.input.safeParse({
     decision,
     namespace,
