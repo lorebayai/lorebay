@@ -9,10 +9,13 @@ use lorebay_http::readiness;
 use lorebay_server::{ServerCommand, ServerConfig};
 use lorebay_telemetry::{ServiceInfo, init};
 use lorebay_types::Secret;
+use tokio::runtime::Builder;
 use typed_builder::TypedBuilder;
 
 const CONFIG_ENV_PREFIX: &str = "LOREBAY";
 const DEPLOYMENT_ENVIRONMENT: &str = "production";
+// Debug builds' deepest writes nearly fill Tokio's 2 MiB default; the extra is only reserved.
+const WORKER_STACK_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Debug, Parser, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -45,8 +48,15 @@ fn main() -> Result<()> {
     run_host()
 }
 
-#[tokio::main]
-async fn run_host() -> Result<()> {
+fn run_host() -> Result<()> {
+    Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(WORKER_STACK_BYTES)
+        .build()?
+        .block_on(serve_host())
+}
+
+async fn serve_host() -> Result<()> {
     let args = Args::parse();
     if let Some(Command::HashPassword) = args.command {
         return print_password_hash();
