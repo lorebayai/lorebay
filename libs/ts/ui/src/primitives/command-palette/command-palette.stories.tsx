@@ -226,6 +226,22 @@ export const SearchFailed: Story = {
     onRetry: () => {},
   },
 };
+export const SearchFailedBesidePages: Story = {
+  args: {
+    ...searched,
+    initialQuery: "re",
+    found: [],
+    groups: [
+      {
+        id: "pages",
+        label: "Pages",
+        items: [{ id: "reports", title: "Reports" }],
+      },
+    ],
+    emptyMessage: "Couldn't search. Try again.",
+    onRetry: () => {},
+  },
+};
 export const LongAndRightToLeftNames: Story = {
   args: {
     ...searched,

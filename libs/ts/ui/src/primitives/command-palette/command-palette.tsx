@@ -71,6 +71,9 @@ export type CommandPalettePage = {
   emptyMessage?: string;
 };
 
+// A kind letter without its number, such as "T-" or "ops#t".
+const partialKey = /^(?:(?:[^\s#/]+\/)?[^\s#/]+#)?[gtkfr]\s*-?$/i;
+
 export interface CommandPaletteLabels {
   cancel: string;
   tryAgain: string;
@@ -310,47 +313,64 @@ function PaletteBody({
         ];
   const items = visible.flatMap((group) => group.items);
   const results = items.filter((item) => !item.more).length;
-  // Record keys are one letter, so a lone letter is a key still missing its number.
   const incomplete =
     keyHint &&
     (matches?.incomplete ||
-      (keyMode && found !== undefined && /^[a-z]\s*-?$/i.test(query.trim())));
+      (keyMode && found !== undefined && partialKey.test(query.trim())));
 
-  const rootQuery = page ? "" : query;
+  // Keys alone can't find part of one, so nothing is asked until it is whole.
+  const asked = (next: string) =>
+    mode === "key" && partialKey.test(next.trim()) ? "" : next.trim();
   const reportQuery = useEffectEvent((next: string) => onQueryChange?.(next));
+  const reportFirst = useEffectEvent(() => onQueryChange?.(asked(query)));
   useEffect(() => {
-    reportQuery(rootQuery);
-  }, [rootQuery]);
-  useEffect(
-    () => () => {
+    reportFirst();
+    return () => {
       reportQuery("");
-    },
-    [],
-  );
+    };
+  }, []);
 
-  function changeQuery(next: string) {
+  function changeQuery(next: string, shown = page) {
     setQuery(next);
+    onQueryChange?.(shown ? "" : asked(next));
     if (list.current) list.current.scrollTop = 0;
   }
+
+  const retry = !page && onRetry && (
+    <Button
+      ref={firstAction}
+      size="sm"
+      className={styles.action}
+      onClick={() => {
+        // The button leaves with the failure; focus stays on the field.
+        input.current?.focus({ preventScroll: true });
+        onRetry();
+      }}
+    >
+      {text.tryAgain}
+    </Button>
+  );
 
   return (
     <Command
       className={styles.command}
       filter={false}
       query={query}
-      onQueryChange={changeQuery}
-      announcement={(change) =>
-        change.type === "results" &&
-        change.query.trim() &&
-        (change.count > 0 ? !phone : pending)
-          ? null
-          : undefined
-      }
+      onQueryChange={(next) => {
+        changeQuery(next);
+      }}
+      announcement={(change) => {
+        if (change.type !== "results" || !change.query.trim()) return undefined;
+        // The empty state says no matches, a failure and the key hint itself.
+        if (change.count === 0) return null;
+        // The footer's live count is hidden on a phone, and it leaves "More" rows out.
+        return phone ? text.resultCount(results) : null;
+      }}
       onAction={(id) => {
         const item = items.find((entry) => entry.id === id);
         if (item?.page) {
           setPage(item.page);
-          changeQuery("");
+          changeQuery("", item.page);
         } else if (item) {
           close();
           onSelect?.(item);
@@ -410,20 +430,7 @@ function PaletteBody({
                 <EmptyDrawing />
               </svg>
               <p>{page?.emptyMessage ?? emptyMessage}</p>
-              {!page && onRetry && (
-                <Button
-                  ref={firstAction}
-                  size="sm"
-                  className={styles.action}
-                  onClick={() => {
-                    // The button leaves with the failure; focus stays on the field.
-                    input.current?.focus({ preventScroll: true });
-                    onRetry();
-                  }}
-                >
-                  {text.tryAgain}
-                </Button>
-              )}
+              {retry}
               {!page && sectionSearch && (
                 <Button
                   ref={onRetry ? undefined : firstAction}
@@ -440,6 +447,12 @@ function PaletteBody({
             </div>
           )}
         </CommandEmpty>
+      )}
+      {items.length > 0 && hasQuery && retry && (
+        <div role="status" className={styles.noMatches}>
+          <p>{emptyMessage}</p>
+          {retry}
+        </div>
       )}
       <CommandList
         className={styles.list}
