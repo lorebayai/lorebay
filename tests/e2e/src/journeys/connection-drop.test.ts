@@ -69,7 +69,7 @@ for (const [size, viewport] of Object.entries(sizes)) {
       // The live stream backs off while the connection is down, so reconnecting takes a while.
       await expect(offline).toBeHidden({ timeout: 40_000 });
       await expect(
-        writer.getByText("After Away", { exact: true }),
+        writer.getByText("After Away.md", { exact: true }),
       ).toBeVisible();
       await expect(body).toHaveValue(written);
       await knowledge.submit("Publish");
