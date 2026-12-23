@@ -6,6 +6,7 @@ import {
   challengeDelivery,
   documentBotCheck,
   entryMethods,
+  recoveryOffered,
   releasedEntryAddress,
   signUpDrawn,
 } from "../auth/account-entry";
@@ -47,7 +48,11 @@ const Page = withAuthPageRetry(async function SignInPage() {
           ? releasedEntryAddress("sign_up", released, next)
           : undefined
       }
-      recoveryHref={releasedEntryAddress("forgot_password", released, next)}
+      recoveryHref={
+        recoveryOffered(discovery)
+          ? releasedEntryAddress("forgot_password", released, next)
+          : undefined
+      }
     />
   );
 });
