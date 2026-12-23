@@ -178,6 +178,9 @@ export const consentStates = {
   connected: "Connected",
   "connected-local": "Claude Code connected",
   "connected-unverified": "Unverified tool connected",
+  "from-document": "App from a document",
+  "from-document-local": "App from a document on this computer",
+  refused: "Refused app",
   "added-tool": "Tool added",
   "added-agent": "Agent added",
   "choose-org": "Choose the org",
@@ -240,6 +243,23 @@ export const consentTools = {
     name: "Ledger",
     verified: false,
     returnsTo: { kind: "web", domain: "ledger.example" },
+  },
+  fromDocument: {
+    name: "Claude",
+    mark: "claude",
+    verified: true,
+    returnsTo: { kind: "web", domain: "claude.ai" },
+    documentHost: "claude.ai",
+    terms: {
+      vendor: "Claude",
+      href: "https://www.anthropic.com/legal/consumer-terms",
+    },
+  },
+  fromDocumentLocal: {
+    name: "Ledger Desktop",
+    verified: false,
+    returnsTo: { kind: "computer" },
+    documentHost: "desktop.ledger.example",
   },
 } satisfies Record<string, ConsentTool>;
 

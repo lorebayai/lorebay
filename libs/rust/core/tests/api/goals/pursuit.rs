@@ -1,3 +1,4 @@
+use std::fmt::Debug;
 use std::sync::Arc;
 
 use lorebay_core::{
@@ -17,14 +18,14 @@ use crate::task_claims::StepClock;
 
 const PERSON_PURSUES: &str = "Only agents pursue goals. Ask your agent to work on G-1.";
 
-fn at(key: &str) -> PursuitTarget<'_> {
+pub(super) fn at(key: &str) -> PursuitTarget<'_> {
     PursuitTarget {
         path_space: Some(SPACE),
         goal_id: key,
     }
 }
 
-fn clocked(f: &Fixture) -> (LibraryState, Arc<StepClock>) {
+pub(super) fn clocked(f: &Fixture) -> (LibraryState, Arc<StepClock>) {
     let clock = clock();
     let state = f.state_with(Gates {
         clock: Some(clock.clone()),
@@ -33,13 +34,17 @@ fn clocked(f: &Fixture) -> (LibraryState, Arc<StepClock>) {
     (state, clock)
 }
 
-async fn pursue(state: &LibraryState, caller: &Caller, key: &str) -> Result<Goal, GoalError> {
+pub(super) async fn pursue(
+    state: &LibraryState,
+    caller: &Caller,
+    key: &str,
+) -> Result<Goal, GoalError> {
     state
         .run_write(async |write| pursue_goal(write, caller, at(key)).await)
         .await
 }
 
-async fn release(
+pub(super) async fn release(
     state: &LibraryState,
     caller: &Caller,
     key: &str,
@@ -50,14 +55,14 @@ async fn release(
         .await
 }
 
-async fn read(state: &LibraryState, caller: &Caller, key: &str) -> Goal {
+pub(super) async fn read(state: &LibraryState, caller: &Caller, key: &str) -> Goal {
     get_goal(state, caller, SPACE, key, None)
         .await
         .unwrap()
         .goal
 }
 
-fn assert_refused(result: Result<Goal, GoalError>, code: &str, detail: &str) {
+pub(super) fn assert_refused<T: Debug>(result: Result<T, GoalError>, code: &str, detail: &str) {
     let problem = result.unwrap_err().problem().unwrap();
     assert_eq!(problem.code.code, code, "{}", problem.detail);
     assert!(problem.detail.starts_with(detail), "{}", problem.detail);
@@ -73,7 +78,7 @@ async fn sam_and_quill(f: &Fixture) -> (Caller, Caller) {
     (sam, quill)
 }
 
-async fn arrivals(f: &Fixture, agent: &Caller) -> Vec<(String, String)> {
+pub(super) async fn arrivals(f: &Fixture, agent: &Caller) -> Vec<(String, String)> {
     list_arrivals(&f.state, agent, None)
         .await
         .unwrap()
@@ -190,7 +195,7 @@ async fn pursue_goal_names_declined_state_when_goal_is_declined() {
     .await;
 }
 
-async fn drop_key(state: &LibraryState, person: &Caller, key: &str) {
+pub(super) async fn drop_key(state: &LibraryState, person: &Caller, key: &str) {
     let input = GoalDrop {
         reason: "Partner pulled out".into(),
         confirm: true,

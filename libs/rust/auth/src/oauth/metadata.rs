@@ -4,7 +4,7 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 
 use crate::AuthState;
-use crate::domain::{self, AuthorizationServer};
+use crate::domain;
 use crate::oauth::{
     AUTHORIZATION_CODE_GRANT, CODE_RESPONSE_TYPE, PKCE_METHOD, PUBLIC_CLIENT_AUTH_METHOD,
     REFRESH_TOKEN_GRANT,
@@ -24,10 +24,12 @@ pub(super) struct AuthorizationServerResponse {
     code_challenge_methods_supported: [&'static str; 1],
     token_endpoint_auth_methods_supported: [&'static str; 1],
     authorization_response_iss_parameter_supported: bool,
+    client_id_metadata_document_supported: bool,
 }
 
-impl From<AuthorizationServer> for AuthorizationServerResponse {
-    fn from(metadata: AuthorizationServer) -> Self {
+impl From<&AuthState> for AuthorizationServerResponse {
+    fn from(state: &AuthState) -> Self {
+        let metadata = domain::authorization_server_metadata(&state.bases);
         Self::builder()
             .issuer(metadata.issuer)
             .authorization_endpoint(metadata.authorization_endpoint)
@@ -44,6 +46,7 @@ impl From<AuthorizationServer> for AuthorizationServerResponse {
             .code_challenge_methods_supported([PKCE_METHOD])
             .token_endpoint_auth_methods_supported([PUBLIC_CLIENT_AUTH_METHOD])
             .authorization_response_iss_parameter_supported(true)
+            .client_id_metadata_document_supported(state.config.client_metadata_documents)
             .build()
     }
 }
@@ -51,5 +54,5 @@ impl From<AuthorizationServer> for AuthorizationServerResponse {
 pub(super) async fn authorization_server(
     State(state): State<AuthState>,
 ) -> Json<AuthorizationServerResponse> {
-    Json(domain::authorization_server_metadata(&state.bases).into())
+    Json(AuthorizationServerResponse::from(&state))
 }

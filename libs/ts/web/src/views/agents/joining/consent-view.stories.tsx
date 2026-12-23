@@ -70,6 +70,26 @@ export const ThisComputerPhone: Story = {
   name: "Returns to this computer on a phone",
 };
 
+export const FromDocument: Story = {
+  ...story("from-document"),
+  name: "App from a document",
+};
+export const FromDocumentPhone: Story = {
+  ...story("from-document", true),
+  name: "App from a document on a phone",
+};
+
+export const FromDocumentLocal: Story = {
+  ...story("from-document-local"),
+  name: "App from a document on this computer",
+};
+
+export const Refused: Story = { ...story("refused"), name: "Refused app" };
+export const RefusedPhone: Story = {
+  ...story("refused", true),
+  name: "Refused app on a phone",
+};
+
 export const UnknownTerms: Story = {
   ...story("unknown-terms"),
   name: "Unknown data terms",

@@ -1797,9 +1797,10 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | WriteOperation::ChangeGoalGates
         | WriteOperation::DropGoal
         | WriteOperation::ReopenGoal => Ok(RepeatAccess::GoalOwner),
-        WriteOperation::ChangeGoalHealth | PursueGoal | ReleaseGoal => {
-            Ok(RepeatAccess::Roles(WRITE_ROLES))
-        }
+        WriteOperation::AddFinding
+        | WriteOperation::ChangeGoalHealth
+        | PursueGoal
+        | ReleaseGoal => Ok(RepeatAccess::Roles(WRITE_ROLES)),
         AddPin | MovePin | RemovePin => {
             caller.person()?;
             Ok(RepeatAccess::Pin)

@@ -11,6 +11,7 @@ import {
   type ConsentTool,
 } from "../../views/agents/joining/consent-view";
 import { consentAction } from "../actions/consent";
+import { appRefusal } from "../auth/app-refusal";
 import { documentAddress, signInAddress } from "../auth/auth-action";
 import {
   AuthLinkNotice,
@@ -61,6 +62,7 @@ function consentTool(
         : { kind: "web", domain: uri.host }
       : undefined,
     terms: safeTerms(data_terms, tool.vendor.name),
+    documentHost: tool.document_host,
   };
 }
 
@@ -117,8 +119,11 @@ async function consentPageContent({ token }: { token?: string }) {
     record = await call(getSignInRequest, args.data);
   } catch (error) {
     endSessionOnRefusal(error, path);
-    if (error instanceof WebApiError && error.code === "not_found.generic")
+    if (!(error instanceof WebApiError)) throw error;
+    if (error.code === "not_found.generic")
       return <ConsentView state="lapsed" />;
+    const refusal = appRefusal(error);
+    if (refusal) return <ConsentView state="refused" {...refusal} />;
     throw error;
   }
 

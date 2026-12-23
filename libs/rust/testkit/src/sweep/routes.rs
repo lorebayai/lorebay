@@ -35,6 +35,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/release",
     ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/checks/{check}/findings",
+    ),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
     (
@@ -508,6 +512,7 @@ impl Target {
             .replace("{item}", "V-1")
             .replace("{figure}", "done-lately")
             .replace("{goal}", text(&self.goal, "key")?)
+            .replace("{check}", "C-1")
             .replace("{entry}", text(&self.entry, "key")?)
             .replace("{key}", text(&self.entry, "key")?)
             .replace("{request}", text(&self.request, "key")?)
@@ -732,6 +737,14 @@ pub async fn namespace_routes(
     Ok(())
 }
 
+pub(super) fn finding_body() -> Value {
+    json!({"verdict":"pass", "evidence":"https://example.com/sweep", "wording_version":1})
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one body per swept route keeps every payload explicit"
+)]
 fn namespace_payload(
     request: reqwest::RequestBuilder,
     method: &Method,
@@ -782,6 +795,8 @@ fn namespace_payload(
         request.json(&json!({"reason":"Not needed","confirm":true}))
     } else if *method == Method::POST && template.ends_with("/goals/{goal}/release") {
         request.json(&json!({"reason":"foreign release"}))
+    } else if template.ends_with("/findings") {
+        request.json(&finding_body())
     } else if *method == Method::POST && template.ends_with("/goals") {
         request.json(&goal_body())
     } else if *method == Method::POST && template.ends_with("/pins") {

@@ -36,6 +36,7 @@ use super::access::{
 };
 use super::account_deletion::refuse_deleted_account;
 use super::authorization::CLI_CLIENT_ID;
+use super::client_document::ClientDocumentReads;
 use super::mcp_resource;
 use super::session::{SESSION_IDLE_MILLIS, session_idle_cutoff};
 use super::stored::{
@@ -138,6 +139,8 @@ pub struct Identity {
     pub(crate) account_changes: Arc<Notify>,
     #[builder(default = password_check_slots())]
     pub(crate) password_checks: Arc<Semaphore>,
+    #[builder(default = Arc::default())]
+    pub(crate) client_document_reads: Arc<ClientDocumentReads>,
     #[builder(default = None)]
     pub(crate) setup_link_used: Option<Arc<dyn SetupLinkUsedCallback>>,
 }

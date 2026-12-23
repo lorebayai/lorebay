@@ -38,8 +38,7 @@ sea-orm-cli generate entity --compact-format --with-prelude none --tables loreba
 
 ## Configuration
 
-`release.previews` and `release.rich_previews` are off by default.
-Public answers 404 to `…/preview[/text]` and `…/preview-grants[/renewals]`.
+`release.previews` and `release.rich_previews` are off by default. Public answers 404 to `…/preview[/text]` and `…/preview-grants[/renewals]`.
 
 Values load from defaults, the `--config` JSON file, the `--dotenv` file and
 `LOREBAY__` environment variables, in that order. Names are case-insensitive;
@@ -78,6 +77,7 @@ changes no process environment. Relative paths use the working directory. The de
 | `identity.device_request_lifetime_seconds`, `identity.device_poll_interval_seconds` | `600`, `5` | Seconds; the interval is shorter than the lifetime |
 | `identity.device_rate_limit`, `identity.device_rate_window_seconds`, `identity.device_verification_rate_limit`, `identity.device_verification_rate_window_seconds` | `10`, `60`, `10`, `60` | Positive attempts and window seconds |
 | `identity.agent_sign_in_limit`, `identity.agent_sign_in_rate_limit` | `25`, `20` | Positive live sign-ins per tenant and hourly starts per account (invalid/omitted values default with diagnostics) |
+| `identity.client_metadata_documents` | `true` | An app may use the `https` address of its client metadata document as its client ID, with no registration. The server reads it over outbound HTTPS from public addresses, without a proxy; set `false` where it can't, so apps register instead |
 | `storage.key_file` | `<data_directory>/keys` | Private master-key JSON file |
 | `storage.root`, `storage.s3.*` | `lorebay`, unset | [Storage configuration](../../libs/rust/storage/README.md#configuration) |
 | `http.trusted_proxies` | `[]` | Trusted proxy addresses and CIDRs |
@@ -87,6 +87,7 @@ changes no process environment. Relative paths use the working directory. The de
 | `telemetry.otlp_endpoint`, `telemetry.export_interval_ms` | Unset, `10000` | Optional collector URL and positive export interval |
 | `notifier`, `notifications`, `previews` | Empty | Email delivery, unsubscribe keys (`notifications`/`unsubscribe`/`inbox` on; `inbox/counts` and `inbox/mark-read` Internal-only), and `previews.grant_key`/`previews.grant_key_previous` (64 lowercase hex chars; unset logs an error when `previews` is on and refuses grants with 500 and preview images with 403, invalid refuses start; `previews.renderer_url` is the renderer sidecar's origin, and `previews.render_source_url` the one it reads files from (default: the Render listener; a sidecar in its own container needs a `render_listen_address` it can reach and this key)) ([notifications](../../libs/rust/notifications/README.md#configuration)) |
 | `timers.<name>` | `claim_lease=30m`, `quiet=4h`, `quiet_early=30m`, `request_reminder=4h`, `lapse=24h`, `digest=24h`, `sign_in_unused=45d`, `sign_in_disconnect=90d`, `sign_in_retention=30d`, `oauth_client_unused=7d` | Whole durations with `s`, `m`, `h` or `d`; 1 second to 3650 days (`sign_in_retention` defaults with diagnostics) |
+| `core.check_findings_shown` | `20` | Entries of finding history each goal check shows, newest first; a run of failures counts as one. A positive whole number |
 
 `LOREBAY__ROLES=serve,work` sets roles in dotenv or env. Each process on a
 shared host needs distinct listener addresses. Changed org names or slugs

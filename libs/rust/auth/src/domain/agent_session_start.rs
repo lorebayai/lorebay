@@ -138,9 +138,8 @@ pub async fn get_session_start(
     if carried.is_empty() {
         return zero_start_response(state, caller, &connection).await;
     }
-    Ok(selection_start_response(
-        carried.into_iter().map(|row| identity(&row)).collect(),
-    ))
+    let agents = carried.into_iter().map(|row| identity(&row)).collect();
+    selection_start_response(state, caller, agents).await
 }
 
 /// Verifies a saved or chosen agent and space against the live sign-in without mutating state.
@@ -153,7 +152,9 @@ pub async fn check_session_start(
     let (_row, mut connection) = connection_caller(state, caller).await?;
     let selected = match resolve_check_agent(state, &connection, agent).await? {
         CheckAgent::Selected(selected) => selected,
-        CheckAgent::Selection(agents) => return Ok(selection_start_response(agents)),
+        CheckAgent::Selection(agents) => {
+            return selection_start_response(state, caller, agents).await;
+        }
         CheckAgent::Zero => return zero_start_response(state, caller, &connection).await,
     };
     connection.agent = Some(selected.clone());
@@ -639,9 +640,19 @@ async fn zero_start_response(
     }))
 }
 
-fn selection_start_response(agents: Vec<AgentIdentity>) -> Value {
-    json!({
-        "instruction": "Call get_session_start with agent_id to select an agent for this session.",
+async fn selection_start_response(
+    state: &AuthState,
+    caller: &Caller,
+    agents: Vec<AgentIdentity>,
+) -> Result<Value, NamedAgentError> {
+    let sponsor = read_sponsor(state, caller).await?;
+    let names: Vec<_> = agents.iter().map(|agent| agent.name.clone()).collect();
+    Ok(json!({
+        "instruction": format!(
+            "This tool is connected as {}; ask {} which one this chat is.",
+            and_list(&names),
+            sponsor.name
+        ),
         "agents": agents,
-    })
+    }))
 }

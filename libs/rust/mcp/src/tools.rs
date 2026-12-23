@@ -41,6 +41,7 @@ pub(super) async fn call(
         ToolName::ListGoals => goals::list(state, caller, &arguments).await,
         ToolName::PursueGoal => goals::pursue(state, caller, &arguments).await,
         ToolName::ReleaseGoal => goals::release(state, caller, &arguments).await,
+        ToolName::AddFinding => goals::add_finding(state, caller, &arguments).await,
         ToolName::ListSpaces => spaces(state, caller, &arguments).await,
         ToolName::GetSpace => space(state, caller, &arguments).await,
         ToolName::ListMembers => members(state, caller, &arguments).await,
@@ -610,7 +611,7 @@ async fn write_task(
     let task_id = arguments.string("task_id")?;
     let call = arguments.write_call(caller, operation, target(&task_id));
     match write_once(state, call, async |context| {
-        let read = write(context, target(&task_id)).await?;
+        let read = Box::pin(write(context, target(&task_id))).await?;
         let id = task_record(read.read.task.task_id.expose())?;
         Ok::<_, ToolError>((read, recorded(id)))
     })

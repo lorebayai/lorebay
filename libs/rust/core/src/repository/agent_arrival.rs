@@ -240,7 +240,19 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
                 Condition::all()
                     .add(Column::TenantId.eq(*tenant))
                     .add(Column::AgentId.eq(*agent))
-                    .add(Column::TaskId.eq(*task))
+                    .add(
+                        Condition::any()
+                            .add(
+                                Condition::all()
+                                    .add(Column::Kind.ne("upstream_canceled"))
+                                    .add(Column::TaskId.eq(*task)),
+                            )
+                            .add(
+                                Condition::all()
+                                    .add(Column::Kind.eq("upstream_canceled"))
+                                    .add(Column::SourceId.eq(*task)),
+                            ),
+                    )
                     .add(Column::Route.is_in(["session", "task"]))
                     .add(
                         Condition::any()

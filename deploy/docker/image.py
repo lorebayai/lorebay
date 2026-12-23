@@ -55,12 +55,15 @@ def build():
                 try:
                     web_directory = Path(temporary) / "web"
                     run("docker", "cp", f"{container}:/opt/lorebay/web", web_directory)
+                    notices_web = Path(temporary) / "THIRD-PARTY-NOTICES-WEB.txt"
+                    run("docker", "cp", f"{container}:/usr/share/doc/lorebayd/THIRD-PARTY-NOTICES-WEB.txt", notices_web)
                 finally:
                     subprocess.run(["docker", "rm", "--force", container], check=False)
                 web_archive = Path(temporary) / "lorebay-web-x86_64-unknown-linux-gnu.tar.gz"
                 with tarfile.open(web_archive, "w:gz") as output:
                     output.add(web_directory, arcname="web", filter=web_metadata)
                     output.add(ROOT / "LICENSE", arcname="LICENSE", filter=web_metadata)
+                    output.add(notices_web, arcname="THIRD-PARTY-NOTICES-WEB.txt", filter=web_metadata)
                 shutil.move(web_archive, server.parent / web_archive.name)
             archive = Path(temporary) / "image.tar"
             run("docker", "image", "save", "--output", archive, image)

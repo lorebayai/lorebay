@@ -355,7 +355,7 @@ async fn apply_departure_with_reasons(
     // An archived space tells no one of new work.
     if input.cause != "space_archived" {
         queue_departure_cancellations(write, tenant, &rows, input)?;
-        queue_upstream_canceled(write, tenant, &canceled).await?;
+        queue_upstream_canceled(write, tenant, &canceled, &[]).await?;
     }
     let requests = rows.requests.iter().map(|row| row.id).collect::<Vec<_>>();
     let actor = input
@@ -2323,7 +2323,7 @@ fn work_transition(
         .build()
 }
 
-fn cascade_reason(number: i64) -> String {
+pub(super) fn cascade_reason(number: i64) -> String {
     format!(
         "not needed: {} was canceled",
         format_key(KeyKind::Task, number)
