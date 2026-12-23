@@ -11,7 +11,7 @@ journey file to preserve nginx's per-caller limits, plus large-file
 streaming, upload folder modes, access log redaction, body cap, certificate
 replacement and restart persistence. Native Debian 12 and Ubuntu 26.04 run
 install refusals, edge policy and rate checks, certificate replacement,
-restart persistence and uninstall checks without browser sign-in.
+service and container restarts and uninstall checks without browser sign-in.
 
 ## Usage
 

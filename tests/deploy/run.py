@@ -238,7 +238,7 @@ class Suite:
             "Server archive version differs from target",
         )
 
-    def sign_certificate(self, cert_name, key_name, domain):
+    def sign_certificate(self, cert_name, key_file, domain):
         csr = self.root / f"{cert_name}.csr"
         ext = self.root / f"{cert_name}.ext"
         ext.write_text(
@@ -258,7 +258,7 @@ class Suite:
                 "-subj",
                 "/CN=" + domain,
                 "-keyout",
-                self.root / f"{key_name}.key",
+                self.root / key_file,
                 "-out",
                 csr,
             )
@@ -323,12 +323,12 @@ class Suite:
             "-out",
             self.root / "authority.pem",
         )
-        self.sign_certificate("leaf", "key", self.domain)
+        self.sign_certificate("leaf", "key.pem", self.domain)
         (self.root / "certificate.pem").write_text(
             (self.root / "leaf.pem").read_text() + (self.root / "authority.pem").read_text()
         )
         (self.root / "leaf.pem").unlink()
-        self.sign_certificate("replacement", "replacement", self.domain)
+        self.sign_certificate("replacement", "replacement.key", self.domain)
         self.run(
             "openssl",
             "req",
@@ -554,29 +554,42 @@ class Suite:
 
     def journey_checks(self):
         journeys_dir = HERE.parent / "e2e/src/journeys"
-        files = sorted(p.name for p in journeys_dir.glob("*.test.ts") if p.name not in EXCLUDED_JOURNEYS)
-        for index, filename in enumerate(files):
-            self.stage = f"{self.method}: journey {filename}"
-            client = self.client(f"{self.method}-journey-{index}", self.client_network, self.client_server)
-            self.write_pool(client)
-            result = self.execute(
-                client,
-                "pnpm",
-                "--filter",
-                "@lorebay/e2e",
-                "exec",
-                "playwright",
-                "test",
-                "--config",
-                "installed.config.ts",
-                "--project=core",
-                "src/journeys/" + filename,
-                timeout=600,
-            )
-            self.say(result.stdout.strip())
-            self.consume_claims(client)
-            self.docker("rm", "-f", "-v", client)
-            self.containers.remove(client)
+        all_files = {p.name for p in journeys_dir.glob("*.test.ts")}
+        files = sorted(all_files - EXCLUDED_JOURNEYS)
+        require(bool(files) and EXCLUDED_JOURNEYS <= all_files, "Unexpected journey file set")
+        seen_ips = {self.address(c, self.client_network) for c in (self.client_a, self.client_b)}
+        journey_clients = []
+        try:
+            for index, filename in enumerate(files):
+                self.stage = f"{self.method}: journey {filename}"
+                client = self.client(f"{self.method}-journey-{index}", self.client_network, self.client_server)
+                journey_clients.append(client)
+                ip = self.address(client, self.client_network)
+                require(bool(ip) and ip not in seen_ips, "Journey containers reused an address")
+                seen_ips.add(ip)
+                self.write_pool(client)
+                result = self.execute(
+                    client,
+                    "pnpm",
+                    "--filter",
+                    "@lorebay/e2e",
+                    "exec",
+                    "playwright",
+                    "test",
+                    "--config",
+                    "installed.config.ts",
+                    "--project=core",
+                    "src/journeys/" + filename,
+                    timeout=600,
+                )
+                self.say(result.stdout.strip())
+                self.consume_claims(client)
+                self.execute(client, "rm", "-rf", "/pool")
+        finally:
+            for client in journey_clients:
+                self.docker("rm", "-f", "-v", client, check=False)
+                if client in self.containers:
+                    self.containers.remove(client)
         self.say(f"PASS all_{len(files)}_journeys " + self.method)
 
     def large_file_check(self):
@@ -624,11 +637,11 @@ class Suite:
                 timeout=600,
             )
             self.say(result.stdout.strip())
+            self.consume_claims(self.client_a)
         finally:
             stop.set()
             thread.join(timeout=30)
-        self.consume_claims(self.client_a)
-        self.execute(self.client_a, "rm", "-rf", "/pool")
+            self.execute(self.client_a, "rm", "-rf", "/pool", check=False)
         require(not thread.is_alive() and not errors and bool(samples), "nginx sampling failed")
         samples.append(sizes())
         require(
