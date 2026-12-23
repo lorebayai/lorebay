@@ -6,6 +6,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::Duration;
 
 use axum::Router;
@@ -34,6 +35,7 @@ use sea_orm::{
     ConnectionTrait, DbBackend, SqliteTransactionMode, TransactionOptions, TransactionTrait,
 };
 use serde_json::{Value, json};
+use tokio::runtime::Builder;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout};
@@ -53,6 +55,7 @@ mod person_requests;
 mod request_departure;
 
 const POLICY_REFUSED_DETAIL: &str = "Policy refused this write.";
+const WORKER_STACK_BYTES: usize = 4 * 1024 * 1024;
 
 pub(super) struct TestHostJoinKind(pub(super) Mutex<Option<String>>);
 
@@ -169,8 +172,25 @@ impl TestCallerPolicy {
     }
 }
 
-#[tokio::test]
-async fn writes_succeed_through_the_server_on_both_backends() {
+#[test]
+fn writes_succeed_through_the_server_on_both_backends() {
+    // Debug writes can outgrow a test thread's 2 MiB; lorebayd gives its own threads 4 MiB.
+    thread::Builder::new()
+        .stack_size(WORKER_STACK_BYTES)
+        .spawn(|| {
+            let runtime = Builder::new_current_thread().enable_all().build().unwrap();
+            runtime.block_on(assert_server_writes());
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario over every kind of server write"
+)]
+async fn assert_server_writes() {
     let mut fixture = Fixture::new().await;
     let router = signed_in_server(&mut fixture).await;
     let users_file = fixture.config.users_file.clone().unwrap();
