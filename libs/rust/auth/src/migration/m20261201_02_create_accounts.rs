@@ -533,6 +533,7 @@ fn add_session_checks(table: &mut TableCreateStatement) {
                     "reset",
                     "identity_unlinked",
                     "passkey_removed",
+                    "second_step",
                     "account_stopped",
                 ])),
         ));

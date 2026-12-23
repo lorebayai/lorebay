@@ -497,6 +497,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::DeleteKnowledgeEntry
         | WriteOperation::DeletePersonalContext
         | WriteOperation::AddAccountEvent
+        | WriteOperation::ChangeSession
         | WriteOperation::DeleteSession
         | WriteOperation::DeleteSpace
         | WriteOperation::DeleteReplacedRefreshTokens

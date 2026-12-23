@@ -1647,8 +1647,8 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         ApprovePersonalContextProposal, ApproveRequest, ArchiveSpace, AskApproval, AskQuestion,
         BindAgentSession, CancelTask, ChangeKnowledgeEntry, ChangeLapsedClaims, ChangeMember,
         ChangeNotificationSettings, ChangePerson, ChangePersonGrants, ChangeProfile,
-        ChangeQuietFlags, ChangeSpace, ChangeSpaceHold, ChangeSpaceRoleCap, ChangeTask,
-        ChangeTenant, ClaimTask, CompleteAgentFile, CreateAccount, CreateAgentSignIn,
+        ChangeQuietFlags, ChangeSession, ChangeSpace, ChangeSpaceHold, ChangeSpaceRoleCap,
+        ChangeTask, ChangeTenant, ClaimTask, CompleteAgentFile, CreateAccount, CreateAgentSignIn,
         CreateCliSignIn, CreateConfirmLink, CreateExport, CreateKnowledgeEntry, CreateSession,
         CreateSetupLink, CreateSpace, CreateTask, CreateTenant, DeclineAgent,
         DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
@@ -1766,6 +1766,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | DeleteExpiredSignIns
         | DeleteReplacedRefreshTokens
         | AddAccountEvent
+        | ChangeSession
         | DeleteSession
         | DeleteTask
         | DeleteTenant

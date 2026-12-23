@@ -25,7 +25,7 @@ use crate::caller::{SignedInAccount, bearer};
 use crate::domain::named_agents::build_keyed_write;
 use crate::domain::session::{SessionError, session_idle_cutoff};
 use crate::domain::session_end::{EndSessionInput, end_sessions_keyed};
-use crate::entity::device;
+use crate::entity::{device, session};
 use crate::oauth::no_store_headers;
 use crate::problem::{AuthProblem, internal_problem, not_found_problem};
 use crate::repository::device::{DevicePage, DeviceRepository};
@@ -43,6 +43,8 @@ pub(crate) struct SessionDeviceRecord {
     #[schema(required = true)]
     #[schema(value_type = Option<String>)]
     session: Option<Uuid>,
+    #[schema(required = true)]
+    second_step_passed_at: Option<ApiTime>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -116,11 +118,11 @@ pub(crate) async fn list(
             .map(|row| row.device_hash.clone())
             .collect::<Vec<_>>();
         let live = repository
-            .live_ids_by_devices(caller.account_id, &hashes, cutoff)
+            .live_by_devices(caller.account_id, &hashes, cutoff)
             .await?;
         let items = rows
             .into_iter()
-            .map(|row| SessionDeviceRecord::from_device(row, caller, &current.device_hash, &live))
+            .map(|row| SessionDeviceRecord::from_device(row, &current, &live))
             .collect();
         Ok::<_, SessionError>(Page::new(items, next.as_ref(), &binding))
     }
@@ -297,21 +299,24 @@ fn session_next(
 impl SessionDeviceRecord {
     fn from_device(
         row: device::Model,
-        caller: SignedInAccount,
-        current: &str,
-        live: &HashMap<String, Uuid>,
+        current: &session::Model,
+        live: &HashMap<String, session::Model>,
     ) -> Self {
-        let is_current = row.device_hash == current;
+        let is_current = row.device_hash == current.device_hash;
+        let session = if is_current {
+            Some(current)
+        } else {
+            live.get(&row.device_hash)
+        };
         Self {
             browser: row.browser,
             system: row.system,
             last_signed_in_at: ApiTime(row.last_signed_in_at.to_utc()),
             current: is_current,
-            session: if is_current {
-                Some(caller.session_id)
-            } else {
-                live.get(&row.device_hash).copied()
-            },
+            session: session.map(|session| session.id),
+            second_step_passed_at: session
+                .and_then(|session| session.second_step_passed_at)
+                .map(|at| ApiTime(at.to_utc())),
         }
     }
 }

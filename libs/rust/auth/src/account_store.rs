@@ -76,6 +76,7 @@ pub trait AccountStore: Send + Sync {
     /// Says whether the server runs the flow, hands it to the identity platform, or does not offer it.
     fn flow_mode(&self, flow: AccountFlow) -> Option<FlowMode>;
 
+    /// Asked at least once on every browser request: answer from data the host holds, never over the network.
     fn second_step<'a>(
         &'a self,
         credential: Option<&'a Secret<String>>,

@@ -531,14 +531,14 @@ async fn assert_joined(response: Response, username: &str) {
     );
 }
 
-async fn assert_problem(response: Response, status: StatusCode, code: &str) -> Value {
+pub(super) async fn assert_problem(response: Response, status: StatusCode, code: &str) -> Value {
     assert_eq!(response.status(), status);
     let body = response.json::<Value>().await.unwrap();
     assert_eq!(body["code"], code);
     body
 }
 
-async fn start(
+pub(super) async fn start(
     build_host: impl FnOnce(ServerBuilder, &ServerConfig) -> ServerBuilder,
 ) -> (
     Fixture,
@@ -572,13 +572,13 @@ async fn start_fixture(
     (fixture, serving, addresses, auth.get().unwrap().clone())
 }
 
-async fn stop(fixture: Fixture, serving: JoinHandle<anyhow::Result<()>>) {
+pub(super) async fn stop(fixture: Fixture, serving: JoinHandle<anyhow::Result<()>>) {
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
 }
 
-async fn create_account(auth: &AuthState) -> Uuid {
+pub(super) async fn create_account(auth: &AuthState) -> Uuid {
     auth.account_store()
         .create(
             None,
@@ -609,7 +609,7 @@ async fn apply(auth: &AuthState, account: Uuid, prepared: &PreparedPassword) -> 
     outcome
 }
 
-async fn sign_in(
+pub(super) async fn sign_in(
     client: &Client,
     internal: SocketAddr,
     login: &str,

@@ -3,7 +3,7 @@
 `lorebay-auth` handles accounts, sign-in, OAuth, ES256 (`rotate_signing_key`),
 `signing_keys` job, routes and migrations. `AccountStore` holds Host sign-ins;
 `UsersFileAccounts` supplies the OSS password adapter. `AccountInbound` handles
-account creation, email, session ends, deletion and events in-process, with Host write forms for email, session ends and events.
+account creation, email, session ends, second-step passes, deletion and events in-process, with Host write forms for email, session ends, passes and events.
 `default_account_store` provides database accounts; `default_sign_in_methods` exports password and device grants.
 `default_sign_up_policy` uses `identity.sign_up`, and `change_allowlist_in`
 stores keyed address hashes. `state(&Parts)` needs `TokenVerifier` and
@@ -37,10 +37,10 @@ setup links (`closed` refuses); provider calls run outside transactions.
 and `Arc<dyn Clock>`, plus `AgentSignInTimers`. It checks local token kinds,
 audiences and bound tenant. `Identity` matches `identity.issuers` token issuer, subject and session ID to a linked account and live recorded session.
 `caller_resolver(&Parts, Surface)` needs `TokenVerifier`, `Bases`, `AgentSignInTimers`,
-`DatabaseConnection`, `Arc<dyn Clock>` and `OrgTenant` (or `Identity`);
+`DatabaseConnection`, `Arc<dyn Clock>` and `Identity`;
 `verify_web_api_bearer` checks Web API tokens without a tenant. Tokens need the
 API base for `WEB_API_SURFACE` or MCP base for `MCP_SURFACE` (agents only).
-Browser tokens are Internal-only.
+Browser tokens are Internal-only; where the store offers `second_step`, an unpassed one reaches only `SecondStepRoute` routes.
 
 `UsersFileAccounts` implements `AccountStore` password checks; `apply` syncs
 users via `UsersFileAccountMap`, creating account, map row, Personal namespace,

@@ -68,6 +68,7 @@ impl CallerError {
             }
             Self::AgentTooManyWrites { .. } => (429, "Too many writes", 1),
             Self::CliSignInEnded { .. } | Self::SessionEnded => (401, "Sign-in ended", 3),
+            Self::SecondStepRequired => (403, "Second step required", 3),
             Self::FreshSignInRequired { challenge }
             | Self::CliConfirmationReplaced { challenge } => {
                 return Problem::builder()

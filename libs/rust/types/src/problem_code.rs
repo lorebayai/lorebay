@@ -5,3 +5,5 @@ pub const CLI_SIGN_IN_ENDED_CODE: &str = "cli_sign_in.ended";
 /// Wire problem code emitted when a browser session ended.
 pub const SESSION_ENDED_CODE: &str = "session.ended";
 pub const SESSION_FRESH_SIGN_IN_REQUIRED_CODE: &str = "session.fresh_sign_in_required";
+/// Wire problem code emitted when a browser session has not finished the second step.
+pub const SESSION_SECOND_STEP_REQUIRED_CODE: &str = "session.second_step_required";

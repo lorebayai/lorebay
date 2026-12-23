@@ -1,14 +1,14 @@
-use axum::Router;
 use axum::extract::FromRef;
 use axum::handler::Handler;
 use axum::middleware::from_fn_with_state;
 use axum::routing::{MethodRouter, delete, get, patch, post};
+use axum::{Extension, Router};
 use lorebay_http::idempotency_layer;
 use serde::{Deserialize, Deserializer};
 
-use crate::AuthState;
 use crate::me::namespaces;
 use crate::setup_links::CONFIRM_LINK_ROUTE;
+use crate::{AuthState, SecondStepRoute};
 
 pub use agents::{
     NamedStartResponse, SpaceContextResponse, session_start_response, space_context_response,
@@ -76,10 +76,23 @@ where
             "/namespaces/{namespace}/people/{person}",
             patch(people::change).delete(people::remove),
         )
-        .route("/sign-in", delete(person_sign_in::log_out))
         .layer(idempotency_layer())
         .merge(renewal_routes())
         .merge(agent_sign_in_routes())
+        .merge(sign_out_routes())
+}
+
+fn sign_out_routes<S>() -> Router<S>
+where
+    AuthState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    Router::new()
+        .route(
+            "/sign-in",
+            delete(person_sign_in::log_out).layer(Extension(SecondStepRoute)),
+        )
+        .layer(idempotency_layer())
 }
 
 fn agent_sign_in_routes<S>() -> Router<S>

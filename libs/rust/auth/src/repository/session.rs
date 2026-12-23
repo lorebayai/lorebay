@@ -69,6 +69,48 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
         query.one(self.connection).await
     }
 
+    /// Every session of the account not yet ended, locked `FOR UPDATE` in ID order on Postgres.
+    pub async fn lock_open_for_account(&self, account_id: Uuid) -> Result<Vec<Model>, DbErr> {
+        let query = Entity::find()
+            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::EndedAt.is_null())
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock_exclusive()
+        } else {
+            query
+        }
+        .all(self.connection)
+        .await
+    }
+
+    pub async fn mark_second_step(
+        &self,
+        id: Uuid,
+        passed_at: DateTimeWithTimeZone,
+    ) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::SecondStepPassedAt, Expr::value(passed_at))
+            .filter(Column::Id.eq(id))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    /// Ends the listed sessions that are still open.
+    pub async fn end_listed(
+        &self,
+        ids: &[Uuid],
+        ended_at: DateTimeWithTimeZone,
+        reason: &str,
+    ) -> Result<(), DbErr> {
+        for batch in ids.chunks(SESSION_ID_BATCH_SIZE) {
+            self.end_matching(Column::Id.is_in(batch.iter().copied()), ended_at, reason)
+                .await?;
+        }
+        Ok(())
+    }
+
     /// Includes ended sessions so the caller can distinguish them from missing sessions.
     pub async fn by_outside_session(
         &self,
@@ -189,12 +231,12 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
             .await
     }
 
-    pub async fn live_ids_by_devices(
+    pub async fn live_by_devices(
         &self,
         account_id: Uuid,
         hashes: &[String],
         cutoff: DateTimeWithTimeZone,
-    ) -> Result<HashMap<String, Uuid>, DbErr> {
+    ) -> Result<HashMap<String, Model>, DbErr> {
         let rows = Entity::find()
             .filter(Column::AccountId.eq(account_id))
             .filter(Column::DeviceHash.is_in(hashes.iter().cloned()))
@@ -204,11 +246,11 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
             .order_by_desc(Column::Id)
             .all(self.connection)
             .await?;
-        let mut ids = HashMap::new();
+        let mut live = HashMap::new();
         for row in rows {
-            ids.entry(row.device_hash).or_insert(row.id);
+            live.entry(row.device_hash.clone()).or_insert(row);
         }
-        Ok(ids)
+        Ok(live)
     }
 
     pub async fn delete_by_account(&self, account_id: Uuid) -> Result<(), DbErr> {
