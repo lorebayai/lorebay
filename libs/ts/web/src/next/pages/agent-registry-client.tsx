@@ -16,6 +16,7 @@ import { basedRouteHref } from "../../shell/route-navigation";
 import { routePath } from "../../routes";
 import { settingsCompactViewport } from "../../shell/settings-frame";
 import { SettingsSection } from "../../shell/settings-section";
+import { useAppRefresh } from "../../shell/navigation";
 import { AgentsRegistryView } from "../../views/agents/agents-registry/agents-registry-view";
 import {
   registryAge,
@@ -74,6 +75,7 @@ export function AgentRegistryClient({
 }) {
   const frame = useContext(FrameContext);
   const router = useRouter();
+  const refresh = useAppRefresh();
   const phone = useMedia(settingsCompactViewport);
   const [shown, changeQuery] = useAddressQuery(query, (next) =>
     toRegistrySearch(next),
@@ -191,9 +193,7 @@ export function AgentRegistryClient({
         }}
         availability={roster.offline ? "stale" : "ready"}
         onRetry={() => {
-          void roster.reloadFirstPage().catch(() => {
-            router.refresh();
-          });
+          void roster.reloadFirstPage().catch(refresh);
         }}
         result={{
           items: rows,

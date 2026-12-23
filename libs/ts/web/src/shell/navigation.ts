@@ -19,6 +19,18 @@ export function AppNavigation({ children }: { children: ReactNode }) {
   return createElement(InApp.Provider, { value: group === "(app)" }, children);
 }
 
+export const AppRefreshScope = createContext<(() => void) | null>(null);
+
+/** `router.refresh`, held back while the server can't answer. */
+export function useAppRefresh(): () => void {
+  const router = useRouter();
+  const scoped = useContext(AppRefreshScope);
+  return useCallback(() => {
+    if (scoped) scoped();
+    else router.refresh();
+  }, [router, scoped]);
+}
+
 export function useAppNavigate(): (href: string) => void {
   const router = useRouter();
   const inApp = useContext(InApp);
