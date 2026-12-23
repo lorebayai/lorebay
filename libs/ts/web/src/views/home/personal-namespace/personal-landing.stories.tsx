@@ -354,8 +354,13 @@ export const CreatePersonalSpace: Story = {
     await expect(
       await canvas.findByRole("heading", { name: "Field draft" }),
     ).toBeVisible();
+    const { userEvent } = context;
+    await userEvent.click(canvas.getByRole("button", { name: "More" }));
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Cursor" }),
+    );
     await expect(
-      canvas.getByText(/join my Lorebay space field-draft/),
+      await canvas.findByText(/join my Lorebay space field-draft/),
     ).toHaveTextContent("/dana");
   },
 };
@@ -537,8 +542,12 @@ export const JoinPromptCopyRefused: Story = {
   ...story("home-setup", "Join prompt copy refused"),
   beforeEach: refuseClipboard,
   play: async ({ canvas, canvasElement, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "More" }));
     await userEvent.click(
-      canvas.getByRole("button", { name: /copy a prompt/i }),
+      await canvas.findByRole("button", { name: "Cursor" }),
+    );
+    await userEvent.click(
+      await canvas.findByRole("button", { name: /copy a prompt/i }),
     );
     await expect(
       await canvas.findByText(/Copy the selected prompt/),

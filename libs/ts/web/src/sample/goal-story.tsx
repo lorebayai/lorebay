@@ -997,17 +997,7 @@ function GoalRecordStory({
             >
               Copy link to ask a teammate
             </Button>
-          ) : (
-            !manyTools && (
-              <Button
-                onClick={() => {
-                  navigate("/agents/lark/chat");
-                }}
-              >
-                Open in ChatGPT
-              </Button>
-            )
-          )}
+          ) : null}
         </>
       ),
     };

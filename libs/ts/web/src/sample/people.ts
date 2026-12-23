@@ -130,7 +130,6 @@ export function joinTools(
       kind: "chat",
       name: `Lorebay · ${namespaceId}`,
       address,
-      skillHref,
       adminHref: `${origin}${routePath("connector", { tool: "claude" })}?namespace=${encodeURIComponent(namespaceId)}`,
     },
     messageTool("claude-code", origin, address),
