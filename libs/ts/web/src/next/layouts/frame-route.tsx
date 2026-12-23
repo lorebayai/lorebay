@@ -627,10 +627,10 @@ export default function FrameRoute({
                   true)),
         );
       const during = latestNavigation();
-      if (!openingFailed && !resync && during !== drawn.current)
+      if (during !== drawn.current)
         missed.current.set(JSON.stringify([kind, scopes]), [
           during,
-          (page, at) => shows(kind, page, at),
+          (page, at) => resync || accessChanged || shows(kind, page, at),
         ]);
       const pageShowsHint =
         !openingFailed &&
