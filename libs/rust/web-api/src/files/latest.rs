@@ -46,6 +46,8 @@ pub(crate) struct LatestResultResponse {
     delivered_at: ApiTime,
     review: ApiTaskReviewState,
     to_review: bool,
+    /// The review asked for waits on the reader.
+    waits_on_you: bool,
     agent: ResultAgentResponse,
     files: Vec<SpaceFileResponse>,
 }
@@ -65,6 +67,7 @@ impl TryFrom<LatestResult> for LatestResultResponse {
             delivered_at: api_time(result.delivered_at)?,
             review: result.review.into(),
             to_review: result.to_review,
+            waits_on_you: result.waits_on_you,
             agent: ResultAgentResponse {
                 id: result.agent_id,
                 name: result.agent_name,

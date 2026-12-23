@@ -60,7 +60,17 @@ pub struct NamedSpace<'a> {
     pub id: Option<&'a str>,
 }
 
-/// Counts a person's accepted results, those on their goals or made by their agents, or a space's.
+/// Which results the reader's own figure counts.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum DoneLatelyGoals {
+    /// Every one in the spaces the reader joined, whoever made it.
+    All,
+    /// Those on the reader's goals or made by their agents.
+    #[default]
+    Mine,
+}
+
+/// Counts a person's accepted results, or a space's; `goals` is ignored for a space.
 ///
 /// A space the caller may not read, and two names for different spaces, are refused.
 /// `time_zone` is the reader's IANA zone; an unknown or missing one reads as UTC.
@@ -68,7 +78,7 @@ pub async fn read_done_lately(
     state: &LibraryState,
     caller: &Caller,
     named: NamedSpace<'_>,
-    time_zone: Option<&str>,
+    (goals, time_zone): (DoneLatelyGoals, Option<&str>),
 ) -> Result<DoneLately, AgentFileError> {
     caller.person()?;
     let zone = time_zone
@@ -87,7 +97,7 @@ pub async fn read_done_lately(
                 (Some(identity), spaces)
             };
             let now = state.now_millis()?;
-            count(handle, caller, (identity, spaces), (now, &zone)).await
+            count(handle, caller, (identity, spaces, goals), (now, &zone)).await
         })
         .await
 }
@@ -146,14 +156,18 @@ async fn allowed_space(
 async fn count(
     handle: OperationHandle<'_>,
     caller: &Caller,
-    (space, spaces): (Option<SpaceIdentity>, HashMap<Uuid, SpaceIdentity>),
+    (space, spaces, goals): (
+        Option<SpaceIdentity>,
+        HashMap<Uuid, SpaceIdentity>,
+        DoneLatelyGoals,
+    ),
     (now, (name, zone)): (i64, &(&str, TimeZone)),
 ) -> Result<DoneLately, AgentFileError> {
     let weeks = week_starts(now, zone)?;
     let starts: Vec<_> = weeks.iter().map(|(_, start)| *start).collect();
-    let owner = match space {
-        Some(_) => None,
-        None => Some(require_stored_id(caller.person_id())?),
+    let owner = match (&space, goals) {
+        (None, DoneLatelyGoals::Mine) => Some(require_stored_id(caller.person_id())?),
+        _ => None,
     };
     let tenant = require_stored_id(&caller.tenant_id)?;
     let rows = accepted(handle.transaction(), (tenant, owner), &spaces, &starts).await?;

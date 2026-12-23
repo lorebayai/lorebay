@@ -237,6 +237,17 @@ async fn get_figure_serves_done_lately_and_refuses_what_it_does_not_take() -> Re
     ))
     .await?;
 
+    for refused in [format!("goals=all&space={slug}"), "goals=theirs".to_owned()] {
+        let answer = get(format!("{figures}/done-lately?{refused}")).await?;
+        problem(
+            answer,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await?;
+    }
+    let every = get(format!("{figures}/done-lately?goals=all")).await?;
+    body(every, StatusCode::OK).await?;
     assert_eq!(body(served, StatusCode::OK).await?["subject"]["id"], id);
     let unsupported = "server.feature_unsupported";
     problem(unserved, StatusCode::NOT_IMPLEMENTED, unsupported).await?;

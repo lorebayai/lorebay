@@ -20,7 +20,11 @@ import type {
   ResultCard,
 } from "../../views/home/home-page/secondary";
 import type { Request } from "../../views/spaces/requests/request";
-import { ageText, spaceOnlyTarget } from "../../views/spaces/requests/request";
+import {
+  ageText,
+  requestHref,
+  spaceOnlyTarget,
+} from "../../views/spaces/requests/request";
 import type { Activity } from "../../views/catch-up/notifications/inbox/activity";
 import type {
   HomeAgent,
@@ -48,6 +52,8 @@ export type HomeContext = {
   webBase: string;
   nowMs: number;
   t: Translate;
+  /** Done lately counts every goal, not only the reader's. */
+  allGoals?: boolean;
 };
 
 export type HomeReads = {
@@ -173,7 +179,7 @@ function knowledgeBatch(
     age: request.age,
     ageMinutes: request.minutes,
     canReview: waitingOn.id === row.waits_on?.id,
-    href: request.target.href,
+    href: requestHref(request),
   };
 }
 
@@ -401,6 +407,7 @@ function resultCard(
       : (reviews[result.review] ?? "delivered"),
     ageMinutes: minutes,
     age: ageText(context.t, minutes),
+    reviewer: result.waits_on_you,
     file: file.title,
     version: file.version ? `v${String(file.version)}` : undefined,
   };
@@ -462,7 +469,10 @@ export async function readHome(
     attempt(address, sources.has("agents"), () => readAgents(context)),
     attempt(address, sources.has("results"), () => readResults(context)),
     attempt(address, sources.has("done"), () =>
-      call(getDoneLately, { namespace: context.namespace }),
+      call(getDoneLately, {
+        namespace: context.namespace,
+        goals: context.allGoals ? "all" : undefined,
+      }),
     ),
   ]);
   const data = emptyData(context);

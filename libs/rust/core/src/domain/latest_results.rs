@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use super::agent_names::{agent_name, agent_names};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
+use super::request_decide::live_database_now;
 use super::space_access::check_active_person;
 use super::task_result_sections::load_deliverables_for_results;
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
@@ -40,6 +41,8 @@ pub struct LatestResult {
     pub review: TaskReviewState,
     /// A person is asked to review this result.
     pub to_review: bool,
+    /// The review asked for waits on the reader.
+    pub waits_on_you: bool,
     pub agent_id: String,
     pub agent_name: String,
     pub files: Vec<ResultDeliverable>,
@@ -248,14 +251,7 @@ async fn items(
     )
     .await
     .map_err(anyhow::Error::from)?;
-    let asked: HashSet<_> = PersonRequestRepository::builder()
-        .connection(tx)
-        .build()
-        .open_results_for_tasks(&ids)
-        .await?
-        .into_iter()
-        .filter_map(|request| request.from_task_id)
-        .collect();
+    let (asked, yours) = open_reviews(tx, caller, &ids).await?;
     rows.into_iter()
         .map(|row| {
             let task = tasks.get(&row.task_id).ok_or(AgentFileError::NotFound)?;
@@ -271,12 +267,39 @@ async fn items(
                 delivered_at: wire_time(row.created_at),
                 review,
                 to_review: review == TaskReviewState::Unreviewed && asked.contains(&row.task_id),
+                waits_on_you: review == TaskReviewState::Unreviewed && yours.contains(&row.task_id),
                 agent_id: row.agent_id.to_string(),
                 agent_name: agent_name(&agents, row.agent_id)?,
                 files: delivered,
             })
         })
         .collect()
+}
+
+/// The tasks a review is asked for, and those of them where it waits on the caller.
+async fn open_reviews(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    tasks: &[Uuid],
+) -> Result<(HashSet<Uuid>, HashSet<Uuid>), AgentFileError> {
+    let requests = PersonRequestRepository::builder().connection(tx).build();
+    let open = requests.open_results_for_tasks(tasks).await?;
+    let ids: Vec<_> = open.iter().map(|request| request.id).collect();
+    let person = require_stored_id(caller.person_id())?;
+    let now = live_database_now(tx).await?;
+    let yours: HashSet<_> = requests
+        .pending_ids_at(&ids, now)
+        .await?
+        .into_iter()
+        .filter_map(|(id, waits_on)| (waits_on == Some(person)).then_some(id))
+        .collect();
+    let task_of = |all: bool| {
+        open.iter()
+            .filter(|request| all || yours.contains(&request.id))
+            .filter_map(|request| request.from_task_id)
+            .collect()
+    };
+    Ok((task_of(true), task_of(false)))
 }
 
 fn requested(file: &ResultDeliverable) -> bool {

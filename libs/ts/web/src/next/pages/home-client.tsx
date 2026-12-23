@@ -495,6 +495,8 @@ export function HomeClient({
         }).then((result) => {
           if (result.ok && result.home.layout) {
             keep(result.home.layout);
+            // Follow along counts other goals, so its figure is read again.
+            if ([template, saved.template].includes("follow_along")) retry();
             return;
           }
           router.refresh();

@@ -212,6 +212,7 @@ const latestResultSchema = z.object({
   delivered_at: z.string(),
   review: z.string(),
   to_review: z.boolean(),
+  waits_on_you: z.boolean(),
   agent: z.object({ id: z.string(), name: z.string() }),
   files: z.array(spaceFileSummarySchema).readonly(),
 });

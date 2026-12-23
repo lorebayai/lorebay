@@ -29,7 +29,11 @@ export type DoneLatelyFigure = z.output<typeof doneLately>;
 export const getDoneLately = endpoint({
   method: "GET",
   path: "/v1/namespaces/{namespace}/figures/done-lately",
-  input: z.object({ namespace: liveSlug, space: z.string().optional() }),
+  input: z.object({
+    namespace: liveSlug,
+    space: z.string().optional(),
+    goals: z.literal("all").optional(),
+  }),
   answer: doneLately,
   surface: "figures",
   caller: "web_session",

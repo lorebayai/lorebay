@@ -1,6 +1,6 @@
 use axum::routing::get;
 use axum::{Json, Router, extract::State};
-use lorebay_core::{DoneLately, NamedSpace, SpaceIdentity, read_done_lately};
+use lorebay_core::{DoneLately, DoneLatelyGoals, NamedSpace, SpaceIdentity, read_done_lately};
 use lorebay_http::{ApiTime, feature_unsupported};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Reference;
@@ -43,6 +43,8 @@ pub(crate) struct FigureQuery {
     space: Option<String>,
     /// The space's ID; beside `space`, both must name the same space.
     space_id: Option<String>,
+    /// `mine`, the default, or `all` to count every goal; refused beside `space` and `space_id`.
+    goals: Option<String>,
     /// Refused: `done-lately` takes no agent.
     agent: Option<String>,
     /// Refused: `done-lately` takes no agent.
@@ -154,11 +156,13 @@ pub(crate) async fn read<S: WebApiState>(
         ));
     }
     let space = named_space(&query)?;
+    let goals = counted_goals(&query)?;
     let zone = state
         .caller_time_zone(caller.person_id())
         .await
         .map_err(|error| ApiProblem::internal(error.as_ref()))?;
-    let figure = read_done_lately(state.library(), &caller, space, zone.as_deref()).await?;
+    let asked = (goals, zone.as_deref());
+    let figure = read_done_lately(state.library(), &caller, space, asked).await?;
     Ok(Json(done_lately(figure)?))
 }
 
@@ -186,6 +190,21 @@ fn named_space(query: &FigureQuery) -> Result<NamedSpace<'_>, ApiProblem> {
         slug_or_id: query.space.as_deref(),
         id,
     })
+}
+
+/// The goals the reader's own figure counts; a space's figure takes no choice.
+fn counted_goals(query: &FigureQuery) -> Result<DoneLatelyGoals, ApiProblem> {
+    let of_space = query.space.is_some() || query.space_id.is_some();
+    match query.goals.as_deref() {
+        None => Ok(DoneLatelyGoals::Mine),
+        Some("mine") if !of_space => Ok(DoneLatelyGoals::Mine),
+        Some("all") if !of_space => Ok(DoneLatelyGoals::All),
+        Some(_) => Err(ApiProblem::invalid(
+            "goals",
+            "invalid",
+            "Send mine or all, without a space.",
+        )),
+    }
 }
 
 fn done_lately(figure: DoneLately) -> Result<FigureResponse, ApiProblem> {

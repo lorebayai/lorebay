@@ -109,7 +109,7 @@ async function readPage(address: string) {
   const [reads, personalUpdates] = await Promise.all([
     readHome(
       address,
-      context,
+      { ...context, allGoals: layout.template === "follow_along" },
       mode === "ready" ? homeSources(frame.released) : new Set(),
     ),
     inboxUpdates

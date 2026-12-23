@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
 use lorebay_core::{
-    AcceptTaskInput, Caller, DoneLatelySeries, LinkAddress, NamedSpace, NewAgentFileLink, NewSpace,
-    NewTask, ResultDeliverable, SpaceVisibility, TaskEnding, TaskFinishInput, TaskResultDraft,
-    TaskResultInput, TaskTarget, TaskTitle, accept_task, archive_space, create_space, create_task,
-    finish_task, link_agent_file, list_latest_results, read_done_lately, set_goal,
+    AcceptTaskInput, Caller, DoneLatelyGoals, DoneLatelySeries, LinkAddress, NamedSpace,
+    NewAgentFileLink, NewSpace, NewTask, ResultDeliverable, ReviewerRef, SpaceVisibility,
+    TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTarget, TaskTitle,
+    accept_task, archive_space, create_space, create_task, finish_task, link_agent_file,
+    list_latest_results, read_done_lately, set_goal,
 };
 use lorebay_storage::{Scope, ScopeKind};
 
@@ -14,6 +15,8 @@ use super::helpers::{
     register, with_postgres, with_sqlite,
 };
 use super::pins::{space_id, tombstone};
+
+const MINE: (DoneLatelyGoals, Option<&str>) = (DoneLatelyGoals::Mine, None);
 
 async fn databases(run: impl AsyncFn(&Fixture)) {
     with_postgres(async |fixture| run(fixture).await).await;
@@ -26,7 +29,7 @@ async fn list_latest_results_returns_latest_results_from_readable_spaces() {
         fixture.space().await;
         add_space(fixture, "Ops").await;
         add_space(fixture, "Old").await;
-        finished(fixture, "team", "Vendor refunds").await;
+        asked_to_review(fixture, "Vendor refunds").await;
         finished(fixture, "ops", "Payroll").await;
         finished(fixture, "old", "Offsite").await;
         fixture.task("Still working").await;
@@ -50,6 +53,9 @@ async fn list_latest_results_returns_latest_results_from_readable_spaces() {
         assert_eq!(joined.items[0].task.title, "Vendor refunds");
         assert_eq!(joined.items[0].space.slug, "team");
         assert_eq!(joined.items[0].files.len(), 1);
+        let waiting: Vec<_> = owned.items.iter().map(|item| item.waits_on_you).collect();
+        assert_eq!(waiting, [false, true]);
+        assert!(joined.items[0].to_review && !joined.items[0].waits_on_you);
     })
     .await;
 }
@@ -65,7 +71,7 @@ async fn get_figure_counts_accepted_results_by_week_for_reader_and_space() {
         let (bob, _) =
             org_member(&fixture.state, &resolver, &fixture.person, "bob", &["team"]).await;
         let read = async |caller, space: Option<&str>| {
-            let figure = read_done_lately(&fixture.state, caller, named(space, None), None)
+            let figure = read_done_lately(&fixture.state, caller, named(space, None), MINE)
                 .await
                 .unwrap();
             let counts = |series: &DoneLatelySeries| {
@@ -78,11 +84,17 @@ async fn get_figure_counts_accepted_results_by_week_for_reader_and_space() {
         let owned = read(&fixture.person, None).await;
         let shared = read(&bob, Some("team")).await;
         let joined = read(&bob, None).await;
+        let every = (DoneLatelyGoals::All, None);
+        let every = read_done_lately(&fixture.state, &bob, named(None, None), every)
+            .await
+            .unwrap();
 
         let this_week = vec![("team".to_owned(), vec![0, 0, 0, 0, 0, 0, 0, 1])];
         assert_eq!(owned, this_week);
         assert_eq!(shared, this_week);
         assert!(joined.is_empty());
+        let counted: u64 = every.series[0].weeks.iter().map(|week| week.accepted).sum();
+        assert_eq!((every.series.len(), counted), (1, 1));
     })
     .await;
 }
@@ -94,7 +106,7 @@ async fn list_latest_results_and_get_figure_refuse_an_agent() {
 
         let results = list_latest_results(&fixture.state, &fixture.agent, page()).await;
         let figure =
-            read_done_lately(&fixture.state, &fixture.agent, named(None, None), None).await;
+            read_done_lately(&fixture.state, &fixture.agent, named(None, None), MINE).await;
 
         assert!(results.is_err());
         assert!(figure.is_err());
@@ -119,10 +131,10 @@ async fn list_latest_results_leaves_out_a_private_space_the_person_is_not_in() {
         let results = list_latest_results(&fixture.state, &bob, page())
             .await
             .unwrap();
-        let own = read_done_lately(&fixture.state, &bob, named(None, None), None)
+        let own = read_done_lately(&fixture.state, &bob, named(None, None), MINE)
             .await
             .unwrap();
-        let space = read_done_lately(&fixture.state, &bob, named(Some("secret"), None), None).await;
+        let space = read_done_lately(&fixture.state, &bob, named(Some("secret"), None), MINE).await;
 
         assert!(results.items.is_empty());
         assert!(own.series.is_empty());
@@ -148,10 +160,10 @@ async fn get_figure_counts_another_persons_result_on_the_readers_goal() {
             .title(TaskTitle::try_from("Release notes".to_owned()).unwrap())
             .goal(goal.key.clone())
             .build();
-        let task = finished_by(fixture, &scout, "team", task).await;
+        let task = finished_by(fixture, &scout, "team", (task, None)).await;
         accept(fixture, &task).await;
 
-        let own = read_done_lately(&fixture.state, &fixture.person, named(None, None), None)
+        let own = read_done_lately(&fixture.state, &fixture.person, named(None, None), MINE)
             .await
             .unwrap();
 
@@ -170,7 +182,7 @@ async fn get_figure_answers_a_space_the_policy_refuses_as_not_found() {
             &fixture.state,
             &fixture.person,
             named(Some("ops"), None),
-            None,
+            MINE,
         )
         .await
         .unwrap()
@@ -185,7 +197,7 @@ async fn get_figure_answers_a_space_the_policy_refuses_as_not_found() {
             ..Gates::default()
         });
         let read = async |space, id| {
-            read_done_lately(&state, &fixture.person, named(space, id), None)
+            read_done_lately(&state, &fixture.person, named(space, id), MINE)
                 .await
                 .map_err(|error| error.code())
                 .map(|figure| figure.space.unwrap().slug)
@@ -213,7 +225,7 @@ async fn list_latest_results_leaves_out_a_result_whose_file_or_link_is_erased() 
         let report = fixture.task("Report").await;
         let store = register(&fixture.state, &fixture.streams, &fixture.agent, &report).await;
         finish_registration(fixture, &report, store).await;
-        finish(fixture, &fixture.agent, report.task_id.expose()).await;
+        finish(fixture, &fixture.agent, report.task_id.expose(), None).await;
         let space = space_id(fixture).await;
         let before = list_latest_results(&fixture.state, &fixture.person, page())
             .await
@@ -272,10 +284,28 @@ async fn create(fixture: &Fixture, input: NewSpace) {
 /// A task finished with one link as its result's file.
 async fn finished(fixture: &Fixture, space: &str, title: &str) -> String {
     let task = TaskTitle::try_from(title.to_owned()).unwrap();
-    finished_by(fixture, &fixture.agent, space, task.into()).await
+    finished_by(fixture, &fixture.agent, space, (task.into(), None)).await
 }
 
-async fn finished_by(fixture: &Fixture, agent: &Caller, space: &str, task: NewTask) -> String {
+/// A task in the team space whose finished result asks the fixture's person for a review.
+async fn asked_to_review(fixture: &Fixture, title: &str) -> String {
+    let task = TaskTitle::try_from(title.to_owned()).unwrap();
+    let reviewer = ReviewerRef::Id(fixture.person.person_id().to_owned());
+    finished_by(
+        fixture,
+        &fixture.agent,
+        "team",
+        (task.into(), Some(reviewer)),
+    )
+    .await
+}
+
+async fn finished_by(
+    fixture: &Fixture,
+    agent: &Caller,
+    space: &str,
+    (task, reviewer): (NewTask, Option<ReviewerRef>),
+) -> String {
     let task = fixture
         .state
         .run_write(async |write| create_task(write, agent, space, task).await)
@@ -296,11 +326,11 @@ async fn finished_by(fixture: &Fixture, agent: &Caller, space: &str, task: NewTa
         })
         .await
         .unwrap();
-    finish(fixture, agent, task.task_id.expose()).await;
+    finish(fixture, agent, task.task_id.expose(), reviewer).await;
     task.task_id.expose().to_owned()
 }
 
-async fn finish(fixture: &Fixture, agent: &Caller, task: &str) {
+async fn finish(fixture: &Fixture, agent: &Caller, task: &str, reviewer: Option<ReviewerRef>) {
     let target = TaskTarget {
         path_space: None,
         task_id: task,
@@ -312,7 +342,7 @@ async fn finish(fixture: &Fixture, agent: &Caller, task: &str) {
         title: None,
         result: Some(TaskResultInput::try_new(draft).unwrap()),
         review: None,
-        reviewer: None,
+        reviewer,
         ending: TaskEnding::Done,
     };
     fixture
