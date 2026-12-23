@@ -1,0 +1,333 @@
+use std::collections::HashMap;
+
+use chrono::{TimeDelta, Utc};
+use lorebay_http::ApiTime;
+use lorebay_storage::guard_tombstones;
+use sea_orm::sea_query::OnConflict;
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, Set};
+use serde::{Deserialize, Serialize};
+use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use super::read::{answer, check_live, check_page, find, saver};
+use super::templates::{self, BALANCED};
+use super::{
+    LayoutWidget, OVERVIEW_PAGE, SpaceLayout, SpaceLayoutError, invalid, require_space_layouts,
+    scopes,
+};
+use crate::domain::home::{MAX_WIDGETS, offers};
+use crate::domain::id::primary_key;
+use crate::domain::space_access::{READ_ROLES, check_caller_namespace, check_space};
+use crate::domain::stored::{require_stored_id, stored_time};
+use crate::entity::{space, space_layout as layout};
+use crate::{
+    CallTarget, Caller, Hint, HomeFilters, OperationAccess, Scope, SpaceAccessError, SpaceEntry,
+    SpaceRole, WidgetKinds, Write, WriteOperation, open_space,
+};
+
+/// Edit layout's whole save: the widgets in order, from the revision it was opened at.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub struct LayoutSave {
+    /// `overview`, the default.
+    #[builder(default = None)]
+    pub page: Option<String>,
+    pub revision: i64,
+    pub widgets: Vec<LayoutWidget>,
+    /// The template the saved widgets started from.
+    #[builder(default = None)]
+    pub template: Option<String>,
+}
+
+/// Saves a space's widgets, their order and sizes, as its Owners and Admins may.
+pub async fn change_space_layout(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    at: (&str, &str),
+    save: LayoutSave,
+) -> Result<SpaceLayout, SpaceLayoutError> {
+    let operation = WriteOperation::ChangeSpaceLayout;
+    let open = Open::begin(write, caller, at, (operation, save.revision)).await?;
+    check_page(save.page.as_deref().unwrap_or(OVERVIEW_PAGE))?;
+    let template = match save.template {
+        Some(code) => known(&code).map(|_| code)?,
+        None => open.template(),
+    };
+    let widgets = kept(&open.widgets()?, save.widgets)?;
+    open.save(write, caller, (template, widgets)).await
+}
+
+/// Replaces a space's widgets with a template's own.
+pub async fn change_space_template(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    at: (&str, &str),
+    (template, revision): (&str, i64),
+) -> Result<SpaceLayout, SpaceLayoutError> {
+    let operation = WriteOperation::ChangeSpaceTemplate;
+    let open = Open::begin(write, caller, at, (operation, revision)).await?;
+    let widgets = numbered(known(template)?);
+    open.save(write, caller, (template.to_owned(), widgets))
+        .await
+}
+
+/// Returns an edited layout to its template's own; one already there stays as it is.
+pub async fn restore_space_layout(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    at: (&str, &str),
+    (page, revision): (&str, i64),
+) -> Result<SpaceLayout, SpaceLayoutError> {
+    let operation = WriteOperation::RestoreSpaceLayout;
+    let open = Open::begin(write, caller, at, (operation, revision)).await?;
+    check_page(page)?;
+    let template = open.template();
+    let own = known(&template)?;
+    let drawn = |widgets: &[LayoutWidget]| -> Vec<(String, String, HomeFilters)> {
+        widgets
+            .iter()
+            .map(|item| (item.kind.clone(), item.size.clone(), item.filters.clone()))
+            .collect()
+    };
+    if drawn(&open.widgets()?) == drawn(&own) {
+        let layout = answer(write.transaction(), caller, open.row.as_ref()).await?;
+        write.finish_without_record();
+        return Ok(layout);
+    }
+    open.save(write, caller, (template, numbered(own))).await
+}
+
+/// The layout a lead's write starts from, at the revision they hold.
+struct Open {
+    space: space::Model,
+    row: Option<layout::Model>,
+}
+
+impl Open {
+    async fn begin(
+        write: &mut Write<'_>,
+        caller: &Caller,
+        (namespace, space): (&str, &str),
+        (operation, revision): (WriteOperation, i64),
+    ) -> Result<Self, SpaceLayoutError> {
+        require_space_layouts(write.state(), caller)?;
+        write
+            .begin_operation(caller, operation, CallTarget::Space(space))
+            .await??;
+        let tx = write.transaction();
+        check_caller_namespace(tx, caller, namespace)
+            .await
+            .map_err(SpaceAccessError::from)?;
+        let access = OperationAccess::Read(write.handle());
+        let found = check_space(access, caller, space, READ_ROLES).await?;
+        if !matches!(found.role, SpaceRole::Owner | SpaceRole::Admin) {
+            return Err(SpaceAccessError::LayoutRoleRequired {
+                space: found.space.name,
+            }
+            .into());
+        }
+        guard_tombstones(tx, scopes(&found.space))
+            .await
+            .map_err(anyhow::Error::from)?;
+        check_live(tx, &found.space).await?;
+        let space = open_space(write, found.space.id, SpaceEntry::Target(found.role)).await?;
+        let row = find(tx, &space).await?;
+        let open = Self { space, row };
+        if revision != open.row.as_ref().map_or(0, |row| row.revision) {
+            return Err(open.stale(write, caller).await?);
+        }
+        Ok(open)
+    }
+
+    fn template(&self) -> String {
+        let saved = self.row.as_ref().and_then(|row| row.template.clone());
+        saved.unwrap_or_else(|| BALANCED.to_owned())
+    }
+
+    fn widgets(&self) -> Result<Vec<LayoutWidget>, SpaceLayoutError> {
+        match &self.row {
+            Some(row) => {
+                Ok(serde_json::from_value(row.widgets.clone()).map_err(anyhow::Error::from)?)
+            }
+            None => known(BALANCED),
+        }
+    }
+
+    /// Writes the next revision, unless another write took it, and hints the space's pages.
+    async fn save(
+        self,
+        write: &mut Write<'_>,
+        caller: &Caller,
+        (template, widgets): (String, Vec<LayoutWidget>),
+    ) -> Result<SpaceLayout, SpaceLayoutError> {
+        let written = self.store(write, caller, (template, widgets)).await?;
+        let tx = write.transaction();
+        let row = find(tx, &self.space).await?;
+        if written == 0 {
+            let winner = Self { row, ..self };
+            return Err(winner.stale(write, caller).await?);
+        }
+        let layout = answer(tx, caller, row.as_ref()).await?;
+        if let Some(bus) = &write.state().live_bus {
+            let hint = Hint {
+                scope: Scope::Space {
+                    tenant_id: self.space.tenant_id,
+                    space_id: self.space.id,
+                },
+                kinds: ["display".into()].into(),
+            };
+            bus.publish(tx, &[hint]).await?;
+        }
+        write.finish_without_record();
+        Ok(layout)
+    }
+
+    /// The rows written: none when another write holds the revision.
+    async fn store(
+        &self,
+        write: &Write<'_>,
+        caller: &Caller,
+        (template, widgets): (String, Vec<LayoutWidget>),
+    ) -> Result<u64, SpaceLayoutError> {
+        let now = stored_time(write.now_millis()?)?;
+        let person = require_stored_id(caller.person_id())?;
+        let widgets = serde_json::to_value(widgets).map_err(anyhow::Error::from)?;
+        let tx = write.transaction();
+        if let Some(row) = &self.row {
+            let change = layout::ActiveModel {
+                template: Set(Some(template)),
+                widgets: Set(widgets),
+                revision: Set(row.revision + 1),
+                saved_by: Set(person),
+                saved_at: Set(now),
+                updated_at: Set(now),
+                ..Default::default()
+            };
+            let changed = layout::Entity::update_many()
+                .set(change)
+                .filter(layout::Column::Id.eq(row.id))
+                .filter(layout::Column::Revision.eq(row.revision))
+                .exec(tx)
+                .await?;
+            return Ok(changed.rows_affected);
+        }
+        let row = layout::ActiveModel {
+            id: Set(primary_key()),
+            tenant_id: Set(self.space.tenant_id),
+            space_id: Set(self.space.id),
+            page: Set(OVERVIEW_PAGE.to_owned()),
+            template: Set(Some(template)),
+            widgets: Set(widgets),
+            revision: Set(1),
+            saved_by: Set(person),
+            saved_at: Set(now),
+            created_at: Set(now),
+            updated_at: Set(now),
+        };
+        let taken = OnConflict::columns([
+            layout::Column::TenantId,
+            layout::Column::SpaceId,
+            layout::Column::Page,
+        ])
+        .do_nothing()
+        .to_owned();
+        Ok(layout::Entity::insert(row)
+            .on_conflict(taken)
+            .exec_without_returning(tx)
+            .await?)
+    }
+
+    /// The refusal that names who saved the layout the caller hasn't seen.
+    async fn stale(
+        &self,
+        write: &Write<'_>,
+        caller: &Caller,
+    ) -> Result<SpaceLayoutError, SpaceLayoutError> {
+        // No row means a revision this space never had.
+        let Some(row) = &self.row else {
+            return Ok(invalid(
+                "revision",
+                "Open the layout again and save from there.",
+            ));
+        };
+        let now = stored_time(write.now_millis()?)?;
+        Ok(SpaceLayoutError::LayoutChanged {
+            saved_by: saver(write.transaction(), caller, row).await?,
+            saved_at: ApiTime(row.saved_at.with_timezone(&Utc)),
+            ago: ago(now - row.saved_at),
+            revision: row.revision,
+        })
+    }
+}
+
+fn known(template: &str) -> Result<Vec<LayoutWidget>, SpaceLayoutError> {
+    templates::widgets(template).ok_or_else(|| invalid("template", "Choose a template."))
+}
+
+fn numbered(widgets: Vec<LayoutWidget>) -> Vec<LayoutWidget> {
+    widgets
+        .into_iter()
+        .map(|widget| LayoutWidget {
+            instance_id: Some(primary_key()),
+            ..widget
+        })
+        .collect()
+}
+
+/// The widgets a save keeps: a saved one under its ID, an added one under a new ID.
+fn kept(
+    saved: &[LayoutWidget],
+    sent: Vec<LayoutWidget>,
+) -> Result<Vec<LayoutWidget>, SpaceLayoutError> {
+    if sent.len() > MAX_WIDGETS {
+        return Err(invalid("widgets", "A layout holds up to 50 widgets."));
+    }
+    let mut saved: HashMap<Uuid, &LayoutWidget> = saved
+        .iter()
+        .filter_map(|widget| Some((widget.instance_id?, widget)))
+        .collect();
+    sent.into_iter()
+        .map(|mut widget| {
+            // Taking the entry refuses an ID sent twice.
+            let before = widget
+                .instance_id
+                .map(|id| {
+                    saved
+                        .remove(&id)
+                        .filter(|before| before.kind == widget.kind)
+                        .ok_or_else(|| invalid("widgets", "Save widgets the layout holds."))
+                })
+                .transpose()?;
+            if before
+                .is_none_or(|before| before.size != widget.size || before.filters != widget.filters)
+            {
+                offered(&widget)?;
+            }
+            widget.instance_id.get_or_insert_with(primary_key);
+            Ok(widget)
+        })
+        .collect()
+}
+
+fn offered(widget: &LayoutWidget) -> Result<(), SpaceLayoutError> {
+    if !widget.filters.is_empty() {
+        return Err(invalid("filters", "Send the widget without filters."));
+    }
+    let host = WidgetKinds::default();
+    offers(&host, (&widget.kind, &widget.size, true), &widget.filters)
+        .map_err(|field| invalid(field, "Choose a widget the Overview offers."))
+}
+
+/// A past time as a refusal words it.
+fn ago(elapsed: TimeDelta) -> String {
+    let (count, unit) = match elapsed.num_minutes() {
+        ..1 => return "just now".to_owned(),
+        minutes @ 1..60 => (minutes, "minute"),
+        minutes @ 60..1440 => (minutes / 60, "hour"),
+        minutes => (minutes / 1440, "day"),
+    };
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {unit}{plural} ago")
+}

@@ -76,6 +76,16 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/viewers",
     ),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/viewers"),
+    ("GET", "/v1/namespaces/{namespace}/spaces/{space}/layout"),
+    ("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/layout"),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/layout/restore",
+    ),
+    (
+        "PATCH",
+        "/v1/namespaces/{namespace}/spaces/{space}/template",
+    ),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/pins"),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/pins"),
     (
@@ -694,6 +704,7 @@ pub async fn namespace_routes(
         released("seen_state"),
         released("home"),
         released("figures"),
+        released("overview"),
     );
     for (method, template) in NAMESPACE_ROUTES {
         let mut path = target.path(template)?;
@@ -780,6 +791,12 @@ fn namespace_payload(
         || template.ends_with("/home/pins")
     {
         request.json(&json!({"remove":"01900000-0000-7000-8000-000000000001"}))
+    } else if *method == Method::PATCH && template.ends_with("/{space}/layout") {
+        request.json(&json!({"revision":0,"widgets":[]}))
+    } else if template.ends_with("/{space}/layout/restore") {
+        request.json(&json!({"page":"overview","revision":0}))
+    } else if template.ends_with("/{space}/template") {
+        request.json(&json!({"template":"balanced","revision":0}))
     } else if template.ends_with("/home/template") {
         request.json(&json!({"template":"balanced"}))
     } else if template.ends_with("/home/opens") {
@@ -1035,7 +1052,7 @@ async fn namespace_response(
     target: &Target,
     route: (&Method, &str, bool),
     kind: AuthKind,
-    config: (SetupLinks, bool, bool, bool, bool, bool),
+    config: (SetupLinks, bool, bool, bool, bool, bool, bool),
 ) -> Result<()> {
     if let Some((status, code)) = namespace_problem(target, route, kind, config) {
         problem(response, status, code).await?;
@@ -1045,9 +1062,15 @@ async fn namespace_response(
 }
 
 /// The release flag of a Display state route, which only a browser session calls.
-fn display_state_released(template: &str, (seen, home): (bool, bool)) -> Option<bool> {
+fn display_state_released(
+    template: &str,
+    (seen, home, overview): (bool, bool, bool),
+) -> Option<bool> {
     if template.contains("/home/") {
         return Some(home);
+    }
+    if template.contains("/{space}/layout") || template.ends_with("/{space}/template") {
+        return Some(overview);
     }
     (template.ends_with("/since-you-looked") || template.ends_with("/mark-seen")).then_some(seen)
 }
@@ -1063,14 +1086,15 @@ fn namespace_problem(
     target: &Target,
     (method, template, public): (&Method, &str, bool),
     kind: AuthKind,
-    (setup_links, inbox_released, feed_released, seen_released, home_released, figures_released): (
-        SetupLinks,
-        bool,
-        bool,
-        bool,
-        bool,
-        bool,
-    ),
+    (
+        setup_links,
+        inbox_released,
+        feed_released,
+        seen_released,
+        home_released,
+        figures_released,
+        overview_released,
+    ): (SetupLinks, bool, bool, bool, bool, bool, bool),
 ) -> Option<(StatusCode, &'static str)> {
     if template.ends_with("/sign-ins/current/claim-renewals") {
         return Some((StatusCode::UNAUTHORIZED, "auth.unauthorized"));
@@ -1098,7 +1122,8 @@ fn namespace_problem(
     if public && (template.ends_with("/inbox/counts") || template.ends_with("/inbox/mark-read")) {
         return Some((StatusCode::NOT_FOUND, "not_found.generic"));
     }
-    if let Some(released) = display_state_released(template, (seen_released, home_released)) {
+    let flags = (seen_released, home_released, overview_released);
+    if let Some(released) = display_state_released(template, flags) {
         return match (public, released, kind) {
             (true, _, _) => Some((StatusCode::NOT_FOUND, "not_found.generic")),
             (_, false, _) => Some((StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported")),

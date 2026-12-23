@@ -1773,11 +1773,12 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         ChangeHomeTemplate, ChangeKnowledgeEntry, ChangeLapsedClaims, ChangeMember,
         ChangeNotificationSettings, ChangePassword, ChangePerson, ChangePersonGrants,
         ChangeProfile, ChangeQuietFlags, ChangeSession, ChangeSpace, ChangeSpaceHold,
-        ChangeSpaceRoleCap, ChangeTask, ChangeTenant, ClaimTask, CompleteAgentFile, CreateAccount,
-        CreateAgentSignIn, CreateCliSignIn, CreateConfirmLink, CreateExport, CreateHomeLayout,
-        CreateKnowledgeEntry, CreateSession, CreateSetupLink, CreateSpace, CreateTask,
-        CreateTenant, DeclineAgent, DeclinePersonalContextProposal, DeclineRequest, DeclineTask,
-        DeleteAccount, DeleteAgentFile, DeleteComment, DeleteExpiredAuthorizationCodes,
+        ChangeSpaceLayout, ChangeSpaceRoleCap, ChangeSpaceTemplate, ChangeTask, ChangeTenant,
+        ClaimTask, CompleteAgentFile, CreateAccount, CreateAgentSignIn, CreateCliSignIn,
+        CreateConfirmLink, CreateExport, CreateHomeLayout, CreateKnowledgeEntry, CreateSession,
+        CreateSetupLink, CreateSpace, CreateTask, CreateTenant, DeclineAgent,
+        DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
+        DeleteAgentFile, DeleteComment, DeleteExpiredAuthorizationCodes,
         DeleteExpiredConsentHandOffs, DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns,
         DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
         DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask, DeleteTenant,
@@ -1787,10 +1788,10 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         NotMeRequest, OkAgent, PassPersonRequest, ProposePersonalContext, PursueGoal,
         RecordRequestPickup, RecordSpaceContextDelivery, RefuseAgentFile, RegisterAgentFile,
         RejectPersonRequest, ReleaseGoal, RemoveAgent, RemoveComment, RemoveMember, RemovePerson,
-        RemovePin, RestoreHomeLayout, RestoreSpace, ReturnTask, ReviewTask, RevisePersonRequest,
-        RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal,
-        SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest,
-        WithdrawRequest,
+        RemovePin, RestoreHomeLayout, RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewTask,
+        RevisePersonRequest, RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
+        SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask,
+        WithdrawPersonRequest, WithdrawRequest,
     };
     match operation {
         WriteOperation::ChangeGoal
@@ -1808,6 +1809,10 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         ArchiveSpace | DeleteSpace | RestoreSpace => {
             caller.person()?;
             Ok(RepeatAccess::Roles(&[SpaceRole::Owner]))
+        }
+        ChangeSpaceLayout | ChangeSpaceTemplate | RestoreSpaceLayout => {
+            caller.person()?;
+            Ok(RepeatAccess::Roles(CHANGE_ROLES))
         }
         CreateExport => {
             caller.person()?;

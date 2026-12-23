@@ -214,6 +214,25 @@ async fn get_home_layout_returns_browser_only_when_caller_uses_cli_token() -> Re
 }
 
 #[tokio::test]
+async fn get_space_layout_returns_browser_only_when_caller_uses_cli_token() -> Result<()> {
+    let (server, tenants) = served().await?;
+    let org = tenants.org_a.as_ref().unwrap();
+    let path = format!("{}/layout", space(&server, &tenants).await?);
+    let cli: TokenHandle = server
+        .host
+        .mint_token(&tenants.alice, org, AuthKind::CliDevice)
+        .await?;
+
+    let response = server
+        .request(Method::GET, &path, Some(&cli))
+        .send()
+        .await?;
+
+    problem(response, StatusCode::FORBIDDEN, "caller.browser_only").await?;
+    server.finish().await
+}
+
+#[tokio::test]
 async fn get_figure_serves_done_lately_and_refuses_what_it_does_not_take() -> Result<()> {
     let (server, tenants) = served().await?;
     let space = space(&server, &tenants).await?;

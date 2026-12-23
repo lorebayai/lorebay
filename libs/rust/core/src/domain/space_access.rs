@@ -51,6 +51,8 @@ pub enum SpaceAccessError {
     Held { reason: String, sentence: String },
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
+    #[error("Only Owners and Admins of {space} can change this.")]
+    LayoutRoleRequired { space: String },
     #[error("Space not found")]
     NotFound,
     #[error("The space role does not allow this operation")]
@@ -80,6 +82,7 @@ impl SpaceAccessError {
             Self::Held { .. } => "space.held",
             Self::NotFound => "space.not_found",
             Self::PermissionRequired
+            | Self::LayoutRoleRequired { .. }
             | Self::PinRoleRequired { .. }
             | Self::GoalRoleRequired { .. }
             | Self::CommentRemovalRoleRequired { .. } => "access.role_not_allowed",

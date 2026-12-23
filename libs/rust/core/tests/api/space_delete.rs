@@ -4,16 +4,17 @@ use std::time::{Duration, SystemTime};
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    AgentIdentity, AgentListFactsRequest, AgentStorage, Caller, ChangeConsumer, Entitlements,
-    Event, EventLog, EventWake, GoalChanges, GoalDrop, GoalVerdict, LibraryState, LinkAddress,
-    NewAgentFileLink, NewFinding, NewKnowledgeEntry, NewSpace, NewTask, PersonRequestRevision,
-    PersonStorage, PursuitTarget, SPACE_DELETED, Space, SpaceAccessError, SpaceChanges, SpaceError,
-    SpaceHoldScope, SpaceInputError, StorageTotals, TaskAccessError, TaskError, TaskTarget,
-    add_finding, archive_space, change_goal, change_space, claim_task, create_knowledge_entry,
-    create_space_as_owner, create_task, decide_agent_join, delete_space, drop_goal,
-    get_personal_context, link_agent_file, list_namespace_tasks, load_agent_list_facts, plan_task,
-    pursue_goal, read_agent_admissions, read_person_request, read_space, read_space_link,
-    read_task, remove_agent, restore_space, revise_person_request, set_goal, space_storage_in,
+    ActorChannel, AgentIdentity, AgentListFactsRequest, AgentStorage, Caller, ChangeConsumer,
+    Entitlements, Event, EventLog, EventWake, GoalChanges, GoalDrop, GoalVerdict, LibraryState,
+    LinkAddress, NewAgentFileLink, NewFinding, NewKnowledgeEntry, NewSpace, NewTask,
+    PersonRequestRevision, PersonStorage, PursuitTarget, SPACE_DELETED, Space, SpaceAccessError,
+    SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError, StorageTotals, TaskAccessError,
+    TaskError, TaskTarget, add_finding, archive_space, change_goal, change_space,
+    change_space_template, claim_task, create_knowledge_entry, create_space_as_owner, create_task,
+    decide_agent_join, delete_space, drop_goal, get_personal_context, link_agent_file,
+    list_namespace_tasks, load_agent_list_facts, plan_task, pursue_goal, read_agent_admissions,
+    read_person_request, read_space, read_space_link, read_task, remove_agent, restore_space,
+    revise_person_request, set_goal, space_storage_in,
 };
 use lorebay_core::{
     FILE_BYTES_FREED, applied_position, change_index_consumer, file_purge_functions, log_jobs,
@@ -315,6 +316,7 @@ async fn delete_space_rows_job_calls_free_bytes_per_batch() {
         let space = require_agent_approval(f, None).await;
         prepare_agent_history(f, &space, &live).await;
         seed_home(f, &space.id, &live.id).await;
+        save_layout(f, &space.id).await;
         archive_for_review(f, &space.id).await;
         delete_team(&state, &f.person).await.unwrap();
         deleted_events(f, 1).await;
@@ -482,6 +484,18 @@ async fn insert_batch_overflow(f: &Fixture, (tenant, person): (Uuid, Uuid), spac
     insert_rows(f, rows).await;
 }
 
+async fn save_layout(f: &Fixture, space: &str) {
+    let lead = Caller {
+        channel: Some(ActorChannel::Web),
+        ..f.person.clone()
+    };
+    let to = ("balanced", 0);
+    f.state
+        .run_write(async |write| change_space_template(write, &lead, ("team", space), to).await)
+        .await
+        .unwrap();
+}
+
 async fn insert_rows(
     f: &Fixture,
     rows: impl Iterator<Item = (&'static str, Vec<(&'static str, sea_orm::Value)>)>,
@@ -627,7 +641,7 @@ async fn purge_in_two_runs(
     tx.commit().await.unwrap();
     wait_for_purges(f, false).await;
     tokio::join!(next.stop(), concurrent.stop());
-    for table in ["home_state", "home_widget", "home_pin"] {
+    for table in ["home_state", "home_widget", "home_pin", "space_layout"] {
         let query = Query::select()
             .expr(Expr::val(1))
             .from(Alias::new(table))
@@ -706,6 +720,7 @@ fn space_purge_registry(port: Arc<dyn Entitlements>, events: EventLog) -> Erasur
             lorebay_core::comment_purge_functions(),
             lorebay_core::pin_purge_functions(),
             lorebay_core::home_purge_functions(),
+            lorebay_core::space_layout_purge_functions(),
             lorebay_core::render_job_purge_functions(),
             file_purge_functions(port.clone(), events),
             lorebay_core::export_purge_functions(),
