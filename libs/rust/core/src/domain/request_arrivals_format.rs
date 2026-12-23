@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::entity::{
     agent_arrival, space_goal, space_goal_pursuit, space_knowledge_proposal, space_person_request,
-    space_request_assignment, space_request_relay, space_task,
+    space_request_assignment, space_request_relay, space_task, space_task_verdict,
 };
 use crate::{RequestAudience, ServerWordsInput};
 
@@ -31,6 +31,7 @@ pub(super) struct ArrivalLookups<'a> {
     pub assignments: &'a HashMap<Uuid, space_request_assignment::Model>,
     pub proposals: &'a HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
     pub relays: &'a HashMap<Uuid, space_request_relay::Model>,
+    pub verdicts: &'a HashMap<Uuid, space_task_verdict::Model>,
     pub agents: &'a HashMap<Uuid, String>,
     pub words_input: &'a ServerWordsInput,
     pub audience: RequestAudience,
@@ -228,6 +229,62 @@ pub(super) fn format_acceptance(
             .at(ApiTime(row.created_at.with_timezone(&Utc)))
             .build(),
     )
+}
+
+/// A returned or declined result, with the reviewer's reason.
+pub(super) fn format_sent_back(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    let task = lookups.tasks.get(&row.task_id?)?;
+    let verdict = lookups.verdicts.get(&row.source_id?)?;
+    let key = format_key(KeyKind::Task, task.number);
+    let address = task_web_address(lookups, task.space_id, &key);
+    let shared = lookups.audience == RequestAudience::SharedChannel;
+    let (verb, why) = if row.kind == "return" {
+        ("returned", return_reason(verdict))
+    } else {
+        ("declined", decline_reason(verdict, lookups))
+    };
+    let words = if shared {
+        format!("A task was {verb} · open in Lorebay: {address}")
+    } else {
+        let actor = person_name(lookups.names, row.actor_person_id);
+        let version = row.version?;
+        let hhmm = hhmm_utc(row.created_at.with_timezone(&Utc));
+        format!("{key} {verb} v{version} by {actor} at {hhmm}: {why}")
+    };
+    Some(
+        ArrivalItem::builder()
+            .id(row.id.to_string())
+            .kind(row.kind.clone())
+            .task_id(Some(encode_task_id(task.random_id)))
+            .key((!shared).then_some(key))
+            .address(Some(address))
+            .words(Some(words))
+            .at(ApiTime(row.created_at.with_timezone(&Utc)))
+            .build(),
+    )
+}
+
+fn return_reason(verdict: &space_task_verdict::Model) -> String {
+    let words = verdict.reason.clone().unwrap_or_default();
+    match &verdict.return_tag {
+        Some(tag) => format!("{} · {words}", tag.replace('_', " ")),
+        None => words,
+    }
+}
+
+fn decline_reason(verdict: &space_task_verdict::Model, lookups: &ArrivalLookups<'_>) -> String {
+    let reason = verdict.decline_reason.as_deref().unwrap_or_default();
+    let reason = reason.replace('_', " ");
+    match verdict
+        .decline_of_task_id
+        .and_then(|id| lookups.tasks.get(&id))
+    {
+        Some(target) => format!("{reason} of {}", format_key(KeyKind::Task, target.number)),
+        None => reason,
+    }
 }
 
 pub(super) fn format_goal_changed(

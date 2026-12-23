@@ -1156,6 +1156,8 @@ def _task_status_words(task: dict[str, Any]) -> str:
         return "Working"
     if state == "waiting":
         return "Waiting on a person"
+    if state == "done":
+        return "Declined" if task.get("review") == "declined" else "Returned"
     return ""
 
 

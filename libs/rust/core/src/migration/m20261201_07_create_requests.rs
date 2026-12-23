@@ -1219,6 +1219,8 @@ fn arrival_checks(table: &mut TableCreateStatement) {
                 "cancellation",
                 "request",
                 "acceptance",
+                "return",
+                "decline",
                 "goal_changed",
                 "goal_dropped",
                 "pursuit_released",

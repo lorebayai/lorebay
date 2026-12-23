@@ -13,14 +13,15 @@ use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{
     agent_arrival, agent_arrival_ack::Model as AckModel, space_agent_approval, space_goal,
     space_goal_pursuit, space_knowledge_proposal, space_person_request, space_request_assignment,
-    space_request_hold, space_request_relay, space_task,
+    space_request_hold, space_request_relay, space_task, space_task_verdict,
 };
 use crate::operation::{ArrivalRoute, OperationHandle};
 use crate::repository::{
     AckSessionKey, AgentApprovalRepository, AgentArrivalRepository, GoalPursuitRepository,
     GoalRepository, KnowledgeProposalRepository, MemberRepository, PersonRequestRepository,
     RequestAssignmentRepository, RequestHoldRepository, RequestRelayRepository,
-    SpaceSlugRepository, TaskRepository, WaitingAccess, WaitingRequestRepository, unique_uuids,
+    SpaceSlugRepository, TaskRepository, TaskVerdictRepository, WaitingAccess,
+    WaitingRequestRepository, unique_uuids,
 };
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, LibraryState, RequestAudience, ServerWordsInput,
@@ -36,7 +37,7 @@ use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::request_arrivals_format::{
     ArrivalLookups, format_acceptance, format_answer, format_cancellation, format_goal_changed,
     format_goal_dropped, format_handoff, format_pursuit_released, format_readable_request,
-    format_unreadable_request, format_upstream_canceled,
+    format_sent_back, format_unreadable_request, format_upstream_canceled,
 };
 use super::request_decide::live_database_now;
 use super::request_not_me::apply_due_void;
@@ -368,6 +369,8 @@ pub(super) async fn record_session_start_floor_in(
     let ack = required_ack(&repo, key).await?;
     repo.advance_request_floor(ack, floor_seq, stored_time(write.now_millis()?)?)
         .await?;
+    repo.mark_sent_back_named(key.tenant_id, key.agent_id, floor_seq)
+        .await?;
     Ok(())
 }
 
@@ -405,6 +408,7 @@ struct LoadedLookups {
     assignments: HashMap<Uuid, space_request_assignment::Model>,
     proposals: HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
     relays: HashMap<Uuid, space_request_relay::Model>,
+    verdicts: HashMap<Uuid, space_task_verdict::Model>,
     agents: HashMap<Uuid, String>,
     expired_picks: HashSet<Uuid>,
     pending_approvals: HashSet<Uuid>,
@@ -666,7 +670,8 @@ async fn load_lookups(
             .into_iter()
             .map(|row| (row.id, row))
             .collect();
-    let tasks = load_tasks(tx, rows, &requests).await?;
+    let mut tasks = load_tasks(tx, rows, &requests).await?;
+    let verdicts = load_sent_back(tx, rows, &mut tasks).await?;
     let pursuits = load_pursuits(tx, rows).await?;
     let goals = load_goals(tx, rows, &tasks, &pursuits).await?;
     let assignments = load_latest_assignments(tx, rows, &requests).await?;
@@ -694,6 +699,7 @@ async fn load_lookups(
         assignments,
         proposals,
         relays,
+        verdicts,
         agents,
         expired_picks,
         pending_approvals,
@@ -819,6 +825,35 @@ async fn load_tasks(
         .into_iter()
         .map(|row| (row.id, row))
         .collect())
+}
+
+/// Loads the standing return and decline verdicts, adding each duplicate's target to `tasks`.
+async fn load_sent_back(
+    tx: &DatabaseTransaction,
+    rows: &[agent_arrival::Model],
+    tasks: &mut HashMap<Uuid, space_task::Model>,
+) -> Result<HashMap<Uuid, space_task_verdict::Model>, DbErr> {
+    let ids: Vec<Uuid> = rows
+        .iter()
+        .filter(|row| matches!(row.kind.as_str(), "return" | "decline"))
+        .filter_map(|row| row.source_id)
+        .collect();
+    let verdicts = TaskVerdictRepository::builder()
+        .connection(tx)
+        .build()
+        .standing_by_ids(&unique_uuids(&ids))
+        .await?;
+    let targets: Vec<Uuid> = verdicts
+        .iter()
+        .filter_map(|row| row.decline_of_task_id)
+        .collect();
+    let targets = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&unique_uuids(&targets))
+        .await?;
+    tasks.extend(targets.into_iter().map(|row| (row.id, row)));
+    Ok(verdicts.into_iter().map(|row| (row.id, row)).collect())
 }
 
 /// Returns the requests a due pick has answered, and reopens in memory those a due Not me has.
@@ -1114,6 +1149,9 @@ fn row_reaches_caller(
             notice_goal_id(row, &lookups.tasks, &lookups.pursuits)
                 .is_some_and(|id| lookups.goals.contains_key(&id))
         }
+        "return" | "decline" => row
+            .source_id
+            .is_some_and(|id| lookups.verdicts.contains_key(&id)),
         _ => false,
     }
 }
@@ -1214,6 +1252,7 @@ fn assemble_items(
         assignments: &lookups.assignments,
         proposals: &lookups.proposals,
         relays: &lookups.relays,
+        verdicts: &lookups.verdicts,
         agents: &lookups.agents,
         words_input: &context.words_input,
         audience: context.audience,
@@ -1289,6 +1328,7 @@ fn render_agent_row(
         "goal_changed" => Ok(format_goal_changed(row, lookups)),
         "goal_dropped" => Ok(format_goal_dropped(row, lookups)),
         "pursuit_released" => Ok(format_pursuit_released(row, lookups)),
+        "return" | "decline" => Ok(format_sent_back(row, lookups)),
         _ => Ok(None),
     }
 }

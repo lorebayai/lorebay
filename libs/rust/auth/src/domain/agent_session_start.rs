@@ -397,9 +397,10 @@ async fn active_start_without_part5(
     (spaces, pending, generic): (&Page<Space>, &[AgentAdmission], bool),
 ) -> Result<Value, NamedAgentError> {
     let waiting = read_agent_waiting(&state.library, caller, generic).await?;
+    // Recording the floor marks sent-back tasks as named, so they are read first.
+    let part2 = read_agent_session_start_tasks(&state.library, caller).await?;
     lorebay_core::record_session_start_floor(&state.library, caller, waiting.arrival_floor_seq)
         .await?;
-    let part2 = read_agent_session_start_tasks(&state.library, caller).await?;
     let mut response = json!({
         "agent": agent,
         "sponsor": {"id": sponsor.id, "name": sponsor.name},

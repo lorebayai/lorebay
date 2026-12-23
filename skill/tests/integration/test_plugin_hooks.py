@@ -4489,6 +4489,19 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         for other in normal:
             self.assertIn(other, ctx)
 
+    def test_session_start_words_returned_and_declined_tasks(self):
+        tasks = [
+            {"key": f"T-{n}", "task_id": f"task-{n}", "title": "Notes", "space": {"name": "Ops"}, "state": "done", "review": review}
+            for n, review in enumerate(["changes_requested", "declined"], 1)
+        ]
+        body = _named_session_start_payload(tasks=tasks)
+        with _fake_server_ctx(lambda _q, _a, _n: (200, body)) as server, tempfile.TemporaryDirectory() as tmp:
+            env, _ = _setup_claude_env(Path(tmp) / "home", f"http://127.0.0.1:{server.server_address[1]}/mcp/acme")
+            res = _run_hook("session-start", {"session_id": "s1", "cwd": tmp, "source": "startup"}, env)
+        lines = json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"].splitlines()
+        self.assertIn("T-1 (task_id: task-1) · Notes · Ops · Returned", lines)
+        self.assertIn("T-2 (task_id: task-2) · Notes · Ops · Declined", lines)
+
     def test_session_start_shortens_long_lists_in_harness_units(self):
         tasks = [{"key": f"T-{n}", "task_id": f"{n:026d}", "title": "x", "space": {"name": "s"}, "state": "working"} for n in range(1, 91)]
         body = _named_session_start_payload(tasks=tasks, more_tasks=3)

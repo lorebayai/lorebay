@@ -101,6 +101,37 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         Ok(())
     }
 
+    /// Return and decline rows no session start has named yet, oldest first.
+    pub async fn unnamed_sent_back(
+        &self,
+        tenant_id: Uuid,
+        agent_id: Uuid,
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(sent_back_scope(tenant_id, agent_id))
+            .filter(Column::Acknowledged.eq(false))
+            .order_by_asc(Column::Seq)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn mark_sent_back_named(
+        &self,
+        tenant_id: Uuid,
+        agent_id: Uuid,
+        floor_seq: i64,
+    ) -> Result<(), DbErr> {
+        // Delivery never acknowledges agent-route rows, so the flag is free to record the naming.
+        Entity::update_many()
+            .col_expr(Column::Acknowledged, Expr::value(true))
+            .filter(sent_back_scope(tenant_id, agent_id))
+            .filter(Column::Route.eq("agent"))
+            .filter(Column::Seq.lte(floor_seq))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn resolve_seen(
         &self,
         key: AckSessionKey<'_>,
@@ -453,6 +484,13 @@ fn session_scope(key: AckSessionKey<'_>) -> Condition {
         .add(Column::Route.eq("session"))
         .add(Column::TargetSignInId.eq(key.sign_in_id))
         .add(Column::TargetSessionKey.eq(key.session_key))
+}
+
+fn sent_back_scope(tenant_id: Uuid, agent_id: Uuid) -> Condition {
+    Condition::all()
+        .add(Column::TenantId.eq(tenant_id))
+        .add(Column::AgentId.eq(agent_id))
+        .add(Column::Kind.is_in(["return", "decline"]))
 }
 
 fn audience_scope(agent: Uuid, person: Uuid) -> Condition {

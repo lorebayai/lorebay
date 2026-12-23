@@ -1,16 +1,18 @@
 use super::request_decide::live_database_now;
+use std::collections::HashMap;
 use std::iter::once;
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use super::agent_waiting::SESSION_START_OPERATION;
 use super::space_access::check_active_person;
 use super::stored::require_stored_id;
 use super::tasks::{namespace_task_items, namespace_task_spaces};
-use super::{NamespaceTaskSummary, TaskError, TaskState, TaskSummary};
-use crate::repository::{NamespaceTaskQuery, TaskRepository, TaskSnapshot};
+use super::{NamespaceTaskSummary, TaskError, TaskReviewState, TaskState, TaskSummary};
+use crate::repository::{AgentArrivalRepository, NamespaceTaskQuery, TaskRepository, TaskSnapshot};
 use crate::{CallContext, CallTarget, Caller, LibraryState, OperationHandle};
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -27,7 +29,8 @@ pub struct AgentSessionTasks {
     pub more: SessionStartMore,
 }
 
-/// Reads the agent's held working and waiting tasks across allowed spaces under 2,000 characters.
+/// Reads the agent's held working and waiting tasks, and those returned or declined that no
+/// session start has named, across allowed spaces under 2,000 characters.
 pub async fn read_agent_session_start_tasks(
     state: &LibraryState,
     caller: &Caller,
@@ -74,11 +77,14 @@ async fn read_agent_session_start_tasks_unlocked(
 ) -> Result<AgentSessionTasks, TaskError> {
     check_active_person(handle, caller).await?;
     let agent_id = require_stored_id(caller.agent()?)?;
+    let sent_back = read_sent_back(handle, caller, agent_id).await?;
+    let sent_back_ids: Vec<_> = sent_back.keys().copied().collect();
     let query = NamespaceTaskQuery::builder()
         .tenant_id(caller.tenant_id.as_str())
         .person_id(caller.person_id())
         .agent_id(Some(agent_id))
         .holder(Some(agent_id))
+        .sent_back(sent_back_ids.as_slice())
         .build();
     let spaces =
         namespace_task_spaces(state, handle, caller, SESSION_START_OPERATION, &query).await?;
@@ -106,14 +112,50 @@ async fn read_agent_session_start_tasks_unlocked(
     let records = repository
         .list_namespace(&query, &spaces, None, SESSION_START_TASKS_CANDIDATE_LIMIT)
         .await?;
-    let items = namespace_task_items(
+    let reviews: Vec<_> = records
+        .iter()
+        .map(|row| {
+            sent_back
+                .get(&row.id)
+                .copied()
+                .filter(|_| row.state == "done")
+        })
+        .collect();
+    let mut items = namespace_task_items(
         handle,
         (state, caller),
         records,
         (now, db_now, &state.settings().task_timers),
     )
     .await?;
+    for (item, review) in items.iter_mut().zip(reviews) {
+        item.summary.review = review;
+    }
     Ok(pack_session_start_tasks(items, total))
+}
+
+async fn read_sent_back(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    agent_id: Uuid,
+) -> Result<HashMap<Uuid, TaskReviewState>, TaskError> {
+    let rows = AgentArrivalRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .unnamed_sent_back(require_stored_id(&caller.tenant_id)?, agent_id)
+        .await?;
+    // Rows come oldest first, so a changed verdict replaces the one before it.
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| {
+            let review = if row.kind == "return" {
+                TaskReviewState::ChangesRequested
+            } else {
+                TaskReviewState::Declined
+            };
+            Some((row.task_id?, review))
+        })
+        .collect())
 }
 
 const SESSION_START_TASKS_TEXT_LIMIT: usize = 2000;
@@ -176,6 +218,8 @@ fn task_status_words(summary: &TaskSummary) -> &'static str {
         }
         TaskState::Working => "Working",
         TaskState::Waiting => "Waiting on a person",
+        TaskState::Done if summary.review == Some(TaskReviewState::Declined) => "Declined",
+        TaskState::Done => "Returned",
         _ => "",
     }
 }
