@@ -48,7 +48,11 @@ async fn pool_timeout_returns_retryable_unavailability_and_recovers_on_postgres(
     let probes = join_all(
         timeout_requests(&server, &person, &agent, &download)
             .into_iter()
-            .map(|request| request.timeout(Duration::from_secs(40)).send()),
+            .map(|(seconds, request)| {
+                // Bodies are read after the slowest answer, so only the wait for headers is shorter.
+                let answer = request.timeout(Duration::from_secs(40)).send();
+                timeout(Duration::from_secs(seconds), answer)
+            }),
     );
     let (responses, ()) = tokio::join!(probes, refuse_operations(operations));
     lock.rollback().await.unwrap();
@@ -56,9 +60,16 @@ async fn pool_timeout_returns_retryable_unavailability_and_recovers_on_postgres(
     while let Some(response) = blockers.join_next().await {
         assert_eq!(response.unwrap().status(), StatusCode::OK);
     }
-    let exit_codes = [json!(8), json!(8), json!(8), json!(8), Value::Null];
+    let exit_codes = [
+        json!(8),
+        json!(8),
+        json!(8),
+        json!(8),
+        json!(8),
+        Value::Null,
+    ];
     for (response, exit_code) in responses.into_iter().zip(exit_codes) {
-        assert_timeout(response.unwrap(), exit_code).await;
+        assert_timeout(response.unwrap().unwrap(), exit_code).await;
     }
     let response = request(
         &server,
@@ -180,22 +191,25 @@ fn timeout_requests(
     person: &Value,
     agent: &Value,
     download: &Value,
-) -> Vec<RequestBuilder> {
+) -> Vec<(u64, RequestBuilder)> {
     let origin = format!("http://{}", server.address);
+    // Waits under the 30-second pool wait hold registration and device start to their deadline.
     vec![
-        server.client.get(format!("{}{}", server.api_base(), namespace_path("/spaces")))
-            .bearer_auth(person["access_token"].as_str().unwrap()),
-        server.client.post(format!("{origin}{}", mcp_path()))
+        (40, server.client.get(format!("{}{}", server.api_base(), namespace_path("/spaces")))
+            .bearer_auth(person["access_token"].as_str().unwrap())),
+        (40, server.client.post(format!("{origin}{}", mcp_path()))
             .bearer_auth(agent["access_token"].as_str().unwrap())
             .header("accept", ACCEPT_TYPES).header(VERSION_HEADER, NEWEST_VERSION)
             .header("mcp-method", "tools/list")
-            .json(&request_body("tools/list", NEWEST_VERSION)),
-        server.client.post(format!("{origin}{}", oauth("/register")))
-            .json(&json!({"client_name": "Overload client", "redirect_uris": ["http://127.0.0.1:49152/callback"], "token_endpoint_auth_method": "none"})),
-        server.client.get(file_url(server, download["url"].as_str().unwrap())).bearer_auth(person["access_token"].as_str().unwrap()),
-        server.internal(Method::POST, "/v1/me/sessions", "127.0.0.1")
+            .json(&request_body("tools/list", NEWEST_VERSION))),
+        (20, server.client.post(format!("{origin}{}", oauth("/register")))
+            .json(&json!({"client_name": "Overload client", "redirect_uris": ["http://127.0.0.1:49152/callback"], "token_endpoint_auth_method": "none"}))),
+        (20, server.client.post(format!("{origin}{}", oauth("/device")))
+            .form(&[("client_id", "lorebay-cli")])),
+        (40, server.client.get(file_url(server, download["url"].as_str().unwrap())).bearer_auth(person["access_token"].as_str().unwrap())),
+        (40, server.internal(Method::POST, "/v1/me/sessions", "127.0.0.1")
             .header("Lorebay-Device", DEVICE_A)
-            .json(&json!({"method": "password", "login": TEST_USERNAME, "password": "wrong-password"})),
+            .json(&json!({"method": "password", "login": TEST_USERNAME, "password": "wrong-password"}))),
     ]
 }
 

@@ -83,7 +83,7 @@ async fn server_opens_blob_store_from_config() {
     fixture.config.storage.blob_store = BlobStoreKind::S3;
     fixture.config.storage.s3.region = Some("us-east-1".to_owned());
     let errors = Arc::new(AtomicUsize::new(0));
-    let layer = MissingBucket(errors.clone());
+    let layer = MissingKey(errors.clone(), "storage.s3.bucket");
     let router = Server::builder(fixture.config.clone())
         .build()
         .with_subscriber(tracing_subscriber::registry().with(layer))
@@ -108,6 +108,39 @@ async fn server_opens_blob_store_from_config() {
     assert!(format!("{error:#}").contains("storage.root"), "{error:#}");
     assert!(!refused.exists());
     fixture.close().await;
+}
+
+#[tokio::test]
+async fn server_starts_and_refuses_store_calls_when_static_s3_key_is_incomplete() {
+    for (id, secret, missing) in [
+        (Some("id"), None, "storage.s3.secret_access_key"),
+        (None, Some("secret"), "storage.s3.access_key_id"),
+    ] {
+        let mut fixture = Fixture::new().await;
+        fixture.config.storage.blob_store = BlobStoreKind::S3;
+        let s3 = &mut fixture.config.storage.s3;
+        s3.region = Some("us-east-1".to_owned());
+        s3.bucket = Some("lorebay".to_owned());
+        s3.access_key_id = id.map(|id: &str| id.to_owned().into());
+        s3.secret_access_key = secret.map(|secret: &str| secret.to_owned().into());
+        let errors = Arc::new(AtomicUsize::new(0));
+        let layer = MissingKey(errors.clone(), missing);
+        let router = Server::builder(fixture.config.clone())
+            .build()
+            .with_subscriber(tracing_subscriber::registry().with(layer))
+            .await
+            .unwrap();
+        assert_eq!(errors.load(Ordering::SeqCst), 1);
+        let store = default_blob_store(&fixture.config.storage).await.unwrap();
+        let written = store.create("lorebay/refused", Bytes::from_static(b"x"));
+        let error = written.await.unwrap_err();
+        assert!(
+            matches!(error, StorageError::NotConfigured(key) if key == missing),
+            "{error}"
+        );
+        drop(router);
+        fixture.close().await;
+    }
 }
 
 #[tokio::test]
@@ -151,16 +184,16 @@ async fn server_runs_storage_jobs() {
     fixture.close().await;
 }
 
-struct MissingBucket(Arc<AtomicUsize>);
+struct MissingKey(Arc<AtomicUsize>, &'static str);
 
-struct Message(bool);
+struct Message(&'static str, bool);
 
-impl<S: Subscriber> Layer<S> for MissingBucket {
+impl<S: Subscriber> Layer<S> for MissingKey {
     fn on_event(&self, event: &Event<'_>, _context: Context<'_, S>) {
         if *event.metadata().level() == Level::ERROR {
-            let mut message = Message(false);
+            let mut message = Message(self.1, false);
             event.record(&mut message);
-            if message.0 {
+            if message.1 {
                 self.0.fetch_add(1, Ordering::SeqCst);
             }
         }
@@ -170,9 +203,9 @@ impl<S: Subscriber> Layer<S> for MissingBucket {
 impl Visit for Message {
     fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
         if field.name() == "message"
-            && format!("{value:?}").contains("`storage.s3.bucket` is not set")
+            && format!("{value:?}").contains(&format!("`{}` is not set", self.0))
         {
-            self.0 = true;
+            self.1 = true;
         }
     }
 }
