@@ -611,7 +611,7 @@ async fn write_task(
     let task_id = arguments.string("task_id")?;
     let call = arguments.write_call(caller, operation, target(&task_id));
     match write_once(state, call, async |context| {
-        let read = write(context, target(&task_id)).await?;
+        let read = Box::pin(write(context, target(&task_id))).await?;
         let id = task_record(read.read.task.task_id.expose())?;
         Ok::<_, ToolError>((read, recorded(id)))
     })
