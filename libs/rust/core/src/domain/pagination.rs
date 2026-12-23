@@ -42,17 +42,6 @@ impl PageOptions {
         Ok(options)
     }
 
-    pub fn from_text(
-        page_size: Option<&str>,
-        cursor: Option<String>,
-    ) -> Result<Self, PageSizeError> {
-        let page_size = page_size
-            .map(str::parse::<u64>)
-            .transpose()
-            .map_err(|_| PageSizeError)?;
-        Self::new(page_size, cursor)
-    }
-
     pub fn validate(&self) -> Result<(), PageSizeError> {
         if (1..=MAX_PAGE_SIZE).contains(&self.page_size) {
             Ok(())

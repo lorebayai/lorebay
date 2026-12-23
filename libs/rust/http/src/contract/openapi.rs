@@ -14,11 +14,6 @@ use utoipa::openapi::{OpenApi, Ref, RefOr, Response};
 /// Marks an operation for the Internal listener alone: `extensions(("x-internal" = json!(true)))`.
 pub const INTERNAL_EXTENSION: &str = "x-internal";
 
-/// Removes Internal operations, paths they empty and unreferenced schemas.
-pub fn public_openapi(full: &OpenApi) -> OpenApi {
-    filter_openapi(full, |_, _, operation| !is_internal(operation))
-}
-
 /// Projects operations with local-reference repair; reusable paths and callbacks have no route path.
 pub fn filter_openapi(
     full: &OpenApi,
@@ -730,12 +725,4 @@ fn standard_operations(path: &mut PathItem) -> [(&'static str, &mut Option<Opera
         ("query", &mut path.query),
         ("trace", &mut path.trace),
     ]
-}
-
-fn is_internal(operation: &Operation) -> bool {
-    operation
-        .extensions
-        .as_ref()
-        .and_then(|extensions| extensions.get(INTERNAL_EXTENSION))
-        == Some(&Value::Bool(true))
 }

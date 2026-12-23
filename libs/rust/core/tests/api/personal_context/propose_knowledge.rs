@@ -5,9 +5,9 @@ use lorebay_core::{
     PersonRequestRejection, PersonRequestSource, PersonRequestTarget, PersonalContextError,
     Position, ProposeKnowledgeFromPersonalContextInput, RemovalConfirmation, RemovedTextItem,
     RemovedTextKind, SetPersonalContextInput, SpaceRole, VersionedKnowledgeTarget,
-    authorize_personal_context_propose_repeat, change_knowledge_entry, change_space_member_role,
-    create_knowledge_entry, delete_knowledge_entry, delete_personal_context, get_personal_context,
-    list_knowledge, list_knowledge_versions, propose_knowledge_from_personal_context, read_events,
+    authorize_personal_context_propose_repeat, change_knowledge_entry, create_knowledge_entry,
+    delete_knowledge_entry, delete_personal_context, get_personal_context, list_knowledge,
+    list_knowledge_versions, propose_knowledge_from_personal_context, read_events,
     read_knowledge_entry, read_person_request, reject_person_request, submit_person_requests,
     withdraw_person_request,
 };
@@ -17,7 +17,8 @@ use uuid::Uuid;
 
 use super::Harness;
 use crate::helpers::{
-    Fixture, Pc, SPACE, admit, org_member, page, rm_person, uid, with_postgres, with_sqlite,
+    Fixture, Pc, SPACE, admit, change_space_member_role, org_member, page, rm_person, uid,
+    with_postgres, with_sqlite,
 };
 
 async fn setup(fixture: &Fixture) -> (Harness, Caller) {

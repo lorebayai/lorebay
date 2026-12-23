@@ -25,7 +25,9 @@ is browser-only at `/namespaces/{namespace}/sign-ins`, separately gated.
 root OAuth/metadata. An `https` client ID names the app's metadata document, read through `ClientDocumentSource` (`default_client_document_source` reaches public addresses only). Consent reads it again once it is 5 minutes old, the last good copy serves for up to a day while reads fail, and the first code exchange checks the redirect address against it. `identity.client_metadata_documents` switches this off.
 Converted auth routes and `VerifiedCaller` answer contract
 problems without `data`. Web serves consent at `<web base>/oauth/authorize`.
-`org_role_in`, `active_org_admins_in` and `org_members_in` read the supplied connection: active roles/admins and members' verified addresses/deletion state, tenant-scoped. Trusted Hosts use `tenant_kind_in`, `account_people_in`, `person_identities_in` and `account_address_in` in their snapshot for tenant kind, account links, active identities and current addresses with verification state.
+`org_role_in` and `org_members_in` read tenant roles and member address/deletion
+state; `tenant_kind_in`, `account_people_in`, `person_identities_in` and
+`account_address_in` read tenant kind, links, identities and verified emails.
 `change_org_person_in` shares PATCH authorization and changes name/role in a Host write, retaining its caller channel; `change_org_person_checked_in` also runs the Host's check under its locks and returns the facts before the change.
 `create_setup_link` gives/renews 72h org links with codes only on creation; `setup_link_address` builds their URL.
 `create_setup_link_in_transaction` and `accept_setup_link_in_transaction` run one Core entry on the Host's bounded transaction. Each use calls the Host's `SetupLinkUsedCallback`.
@@ -93,7 +95,5 @@ Notification retention removes fully applied previous addresses; deletion erases
 ## Usage
 
 ```bash
-moon run libs/rust/auth:format libs/rust/auth:lint libs/rust/auth:build
-moon run libs/rust/auth:integration
-moon run libs/rust/auth:integration-postgres  # requires Docker
+moon run libs/rust/auth:format libs/rust/auth:lint libs/rust/auth:build libs/rust/auth:integration libs/rust/auth:integration-postgres
 ```
