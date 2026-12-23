@@ -177,6 +177,7 @@ pub enum SpaceMemberKind {
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct SpaceMemberFilters {
+    /// Matches a person's role under their cap.
     pub role: Option<SpaceRole>,
     pub kind: Option<SpaceMemberKind>,
     pub q: Option<TaskKeyword>,

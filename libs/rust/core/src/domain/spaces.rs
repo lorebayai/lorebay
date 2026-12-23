@@ -354,6 +354,7 @@ pub struct SpaceNamespace {
     pub slug: String,
 }
 
+/// People by the role their cap allows.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct SpaceRoleCounts {

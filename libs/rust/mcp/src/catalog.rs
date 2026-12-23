@@ -356,7 +356,7 @@ fn claim_task() -> (ToolName, Tool) {
 fn list_members() -> (ToolName, Tool) {
     tool(
         ToolName::ListMembers,
-        "List people by name with their agents, pending state and whole-space role counts. Filter by stored role, kind, words in names with q, or former membership. Pages count people; follow next_cursor with the same filters.",
+        "List people by name with their agents, pending state and whole-space role counts. A space_role_cap below a person's role is the role they have, and the counts and role filter go by it. Filter by role, kind, words in names with q, or former membership. Pages count people; follow next_cursor with the same filters.",
         paged(json!({
             "space_id": space_id(), "role":{"type":"string","enum":["owner","admin","contributor","viewer"]},
             "kind":{"type":"string","enum":["person","agent"]}, "q":{"type":"string","minLength":1,"maxLength":KEYWORD_MAX_CHARACTERS},

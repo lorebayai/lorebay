@@ -130,6 +130,7 @@ pub(crate) struct SpaceNamespaceResponse {
     slug: String,
 }
 
+/// People by the role their cap allows.
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SpaceRoleCountsResponse {

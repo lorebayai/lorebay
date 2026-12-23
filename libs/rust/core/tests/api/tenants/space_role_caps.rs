@@ -1,10 +1,11 @@
 use anyhow::Context;
 use lorebay_core::{
-    AgentIdentity, Caller, CreatedTask, NewSpace, PersonDetails, Position, SpaceChanges,
-    SpaceMemberFilters, SpaceRole, SpaceRoleCapError, SpaceRoleCapInput, SpaceRoleCapResult,
-    TaskState, TenantKind, add_person, add_space_member, archive_space, change_person,
-    change_space, change_space_role_cap, create_space, create_task, list_space_members,
-    read_events, read_space, restore_space,
+    AgentIdentity, Caller, CreatedTask, NewSpace, PageOptions, PersonDetails, Position,
+    RemovalConfirmation, SpaceChanges, SpaceMemberFilters, SpaceMemberKind, SpaceRole,
+    SpaceRoleCapError, SpaceRoleCapInput, SpaceRoleCapResult, TaskState, TenantKind, add_person,
+    add_space_member, archive_space, change_person, change_space, change_space_role_cap,
+    create_space, create_task, list_space_members, read_events, read_space, remove_space_member,
+    restore_space,
 };
 use lorebay_problem::PreviewItem;
 use serde_json::{Value, json};
@@ -29,6 +30,96 @@ async fn change_space_role_cap_answers_preview_when_confirm_is_missing() {
 async fn change_space_role_cap_updates_archived_memberships() {
     with_postgres(async |fixture| caps_archived_memberships(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| caps_archived_memberships(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn list_space_members_counts_and_filters_by_capped_role_across_pages() {
+    with_postgres(async |fixture| counts_capped_roles(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| counts_capped_roles(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn list_space_members_filters_former_member_by_cap_set_after_they_left() {
+    with_postgres(async |fixture| filters_former_member(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| filters_former_member(fixture).await.unwrap()).await;
+}
+
+async fn counts_capped_roles(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    for (username, name, own, cap) in [
+        ("bob", "Bob Lange", SpaceRole::Admin, SpaceRole::Viewer),
+        (
+            "cara",
+            "Cara Diaz",
+            SpaceRole::Admin,
+            SpaceRole::Contributor,
+        ),
+        ("dan", "Dan Osei", SpaceRole::Viewer, SpaceRole::Contributor),
+    ] {
+        let person = member(fixture, username, name, own).await?;
+        set_cap_on(fixture, &person, Some(cap), true).await?;
+    }
+
+    let all = SpaceMemberFilters::default();
+    let roster = list_space_members(&fixture.state, &fixture.person, SPACE, page(), all).await?;
+    let by_role = roster.counts.by_role;
+    assert_eq!(
+        (
+            by_role.owner,
+            by_role.admin,
+            by_role.contributor,
+            by_role.viewer
+        ),
+        (1, 0, 1, 2)
+    );
+    assert_eq!(pages_of(fixture, SpaceRole::Viewer).await?, ["bob", "dan"]);
+    assert_eq!(pages_of(fixture, SpaceRole::Contributor).await?, ["cara"]);
+    assert!(pages_of(fixture, SpaceRole::Admin).await?.is_empty());
+    Ok(())
+}
+
+async fn filters_former_member(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = member(fixture, "bob", "Bob Lange", SpaceRole::Admin).await?;
+    let confirmed = RemovalConfirmation::Confirmed;
+    remove_space_member(&fixture.state, &fixture.person, SPACE, "bob", confirmed).await?;
+    set_cap_on(fixture, &bob, Some(SpaceRole::Viewer), true).await?;
+
+    let filters = SpaceMemberFilters {
+        role: Some(SpaceRole::Viewer),
+        former: true,
+        ..Default::default()
+    };
+    let former =
+        list_space_members(&fixture.state, &fixture.person, SPACE, page(), filters).await?;
+    assert_eq!(former.items.len(), 1);
+    assert_eq!(former.items[0].person.id, bob);
+    Ok(())
+}
+
+/// The usernames a role filter lists, one person to a page.
+async fn pages_of(fixture: &Fixture, role: SpaceRole) -> anyhow::Result<Vec<String>> {
+    let filters = SpaceMemberFilters {
+        role: Some(role),
+        kind: Some(SpaceMemberKind::Person),
+        ..Default::default()
+    };
+    let mut names = Vec::new();
+    let mut cursor = None;
+    loop {
+        let options = PageOptions {
+            page_size: 1,
+            cursor,
+        };
+        let caller = &fixture.person;
+        let listed =
+            list_space_members(&fixture.state, caller, SPACE, options, filters.clone()).await?;
+        names.extend(listed.items.into_iter().map(|row| row.person.username));
+        cursor = listed.next_cursor;
+        if cursor.is_none() {
+            return Ok(names);
+        }
+    }
 }
 
 async fn caps_archived_memberships(fixture: &Fixture) -> anyhow::Result<()> {
@@ -174,7 +265,6 @@ async fn lowers_and_restores(fixture: &Fixture) -> anyhow::Result<()> {
         .context("Missing capped member from the roster")?;
     assert_eq!(entry.role, SpaceRole::Owner);
     assert_eq!(entry.space_role_cap.as_ref(), Some(&cap));
-    assert_eq!(roster.counts.by_role.owner, 2);
     assert_eq!(
         read_space(state, &admin, SPACE).await?.role,
         SpaceRole::Owner
@@ -312,6 +402,20 @@ async fn join_waiting_agent(fixture: &Fixture) -> anyhow::Result<()> {
 
 async fn space_with_admin(fixture: &Fixture) -> anyhow::Result<Caller> {
     fixture.space().await;
+    let person_id = member(fixture, "bob", "Bob Lange", SpaceRole::Admin).await?;
+    Ok(Caller {
+        person_id,
+        ..fixture.person.clone()
+    })
+}
+
+/// Adds a person to the org and the space, and returns their ID.
+async fn member(
+    fixture: &Fixture,
+    username: &str,
+    name: &str,
+    role: SpaceRole,
+) -> anyhow::Result<String> {
     let owner = &fixture.person;
     let person_id = Uuid::now_v7().to_string();
     fixture
@@ -322,16 +426,13 @@ async fn space_with_admin(fixture: &Fixture) -> anyhow::Result<Caller> {
                 &owner.tenant_id,
                 TenantKind::Org,
                 &person_id,
-                PersonDetails::new("bob".into(), "Bob Lange".into())?,
+                PersonDetails::new(username.into(), name.into())?,
             )
             .await
         })
         .await?;
-    add_space_member(&fixture.state, owner, SPACE, "bob", SpaceRole::Admin).await?;
-    Ok(Caller {
-        person_id,
-        ..owner.clone()
-    })
+    add_space_member(&fixture.state, owner, SPACE, username, role).await?;
+    Ok(person_id)
 }
 
 async fn set_cap(
@@ -339,15 +440,24 @@ async fn set_cap(
     role: Option<SpaceRole>,
     confirm: bool,
 ) -> Result<SpaceRoleCapResult, SpaceRoleCapError> {
-    let owner = &fixture.person;
+    set_cap_on(fixture, &fixture.person.person_id, role, confirm).await
+}
+
+async fn set_cap_on(
+    fixture: &Fixture,
+    person: &str,
+    role: Option<SpaceRole>,
+    confirm: bool,
+) -> Result<SpaceRoleCapResult, SpaceRoleCapError> {
+    let tenant = &fixture.person.tenant_id;
     fixture
         .state
         .run_write(async |write| {
             change_space_role_cap(
                 write,
-                &owner.tenant_id,
+                tenant,
                 TenantKind::Org,
-                &owner.person_id,
+                person,
                 SpaceRoleCapInput::new(role, " Team policies ")?,
                 confirm,
             )

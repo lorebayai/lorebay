@@ -53,7 +53,8 @@ state alone.
 
 `list_members` groups people by name with their agents and pending state. It
 accepts `space_id`, `role`, `kind`, `q`, `former`, `limit` and `cursor`, and
-returns whole-space active member counts on every page. Times are epoch
+returns whole-space active member counts on every page. The counts and `role`
+filter use the role a person's `space_role_cap` allows. Times are epoch
 milliseconds.
 
 On protocol versions with an initialization handshake, `initialize.instructions`
