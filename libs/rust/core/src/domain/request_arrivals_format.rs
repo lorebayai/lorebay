@@ -39,6 +39,7 @@ pub(super) struct ArrivalLookups<'a> {
     pub requests: &'a HashMap<Uuid, space_person_request::Model>,
     pub assignments: &'a HashMap<Uuid, space_request_assignment::Model>,
     pub proposals: &'a HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
+    pub duplicates: &'a HashMap<Uuid, String>,
     pub relays: &'a HashMap<Uuid, space_request_relay::Model>,
     pub verdicts: &'a HashMap<Uuid, space_task_verdict::Model>,
     pub agents: &'a HashMap<Uuid, String>,
@@ -191,11 +192,21 @@ pub(super) fn format_upstream_canceled(
     let key = format_key(KeyKind::Task, task.number);
     let address = task_web_address(lookups, task.space_id, &key);
     let shared = lookups.audience == RequestAudience::SharedChannel;
+    let is_parent = task.parent_id == Some(blocker.id);
     let words = if shared {
-        format!("A task needs a new plan · open in Lorebay: {address}")
+        let what = if is_parent {
+            "A task's parent was canceled"
+        } else {
+            "A task needs a new plan"
+        };
+        format!("{what} · open in Lorebay: {address}")
     } else {
-        let blocker = format_key(KeyKind::Task, blocker.number);
-        format!("{key} needs a new plan: {blocker}, which blocks it, was canceled.")
+        let blocker_key = format_key(KeyKind::Task, blocker.number);
+        if is_parent {
+            format!("{blocker_key}, {key}'s parent, was canceled. Finish or cancel {key}.")
+        } else {
+            format!("{key} needs a new plan: {blocker_key}, which blocks it, was canceled.")
+        }
     };
     Some(
         ArrivalItem::builder()
@@ -610,13 +621,25 @@ fn knowledge_answer_words(
     if approved {
         return format!("{label} approved by {decider} at {hhmm}");
     }
-    let reason = proposal
-        .and_then(|item| item.reject_reason.as_deref())
-        .filter(|value| !value.is_empty());
-    match reason {
+    match proposal.and_then(|item| knowledge_decline_reason(item, lookups.duplicates)) {
         Some(reason) => format!("{label} declined by {decider} at {hhmm}: '{reason}'"),
         None => format!("{label} declined by {decider} at {hhmm}"),
     }
+}
+
+fn knowledge_decline_reason(
+    proposal: &space_knowledge_proposal::Model,
+    duplicates: &HashMap<Uuid, String>,
+) -> Option<String> {
+    let code = proposal
+        .decline_reason
+        .as_deref()
+        .and_then(|code| super::DeclineReason::try_from(code).ok());
+    let path = proposal
+        .decline_duplicate_of
+        .and_then(|id| duplicates.get(&id).map(String::as_str));
+    let text = proposal.reject_reason.as_deref().filter(|v| !v.is_empty());
+    super::person_request_list::format_decline_reason(code, path, text)
 }
 
 fn approval_answer_words(
