@@ -13,7 +13,8 @@ use typed_builder::TypedBuilder;
 
 use crate::rate_limit::FixedRateLimit;
 use crate::{
-    AccountStore, BotCheck, Config, Identity, NoBotCheck, SignInMethod, SignUpPolicy, TokenVerifier,
+    AccountStore, BotCheck, ClientDocumentSource, Config, Identity, NoBotCheck, SignInMethod,
+    SignUpPolicy, TokenVerifier, default_client_document_source,
 };
 
 /// Holds the bootstrap org's ID once startup has made or found it.
@@ -84,6 +85,7 @@ pub struct AuthState {
     pub sign_up_policy: Arc<dyn SignUpPolicy>,
     #[builder(default = Arc::new(NoBotCheck))]
     pub(crate) bot_check: Arc<dyn BotCheck>,
+    pub(crate) client_document_source: Arc<dyn ClientDocumentSource>,
     #[builder(default = Vec::new())]
     pub(crate) sign_in_methods: Vec<Arc<dyn SignInMethod>>,
     pub clock: Arc<dyn Clock>,
@@ -152,6 +154,7 @@ pub fn state(parts: &Parts) -> Result<AuthState> {
                 .get::<Arc<dyn BotCheck>>()
                 .unwrap_or_else(|| Arc::new(NoBotCheck)),
         )
+        .client_document_source(client_document_source(parts)?)
         .sign_in_methods(
             parts
                 .get::<Vec<Arc<dyn SignInMethod>>>()
@@ -176,4 +179,10 @@ pub(crate) fn rate_window(limit: u32, seconds: u64, key: &'static str) -> Result
         reason: "must be positive".into(),
     })?;
     Ok(FixedRateLimit::new(Duration::from_secs(seconds), limit))
+}
+
+fn client_document_source(parts: &Parts) -> Result<Arc<dyn ClientDocumentSource>> {
+    parts
+        .get::<Arc<dyn ClientDocumentSource>>()
+        .map_or_else(default_client_document_source, Ok)
 }

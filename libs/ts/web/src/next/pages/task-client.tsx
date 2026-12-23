@@ -12,7 +12,7 @@ import type {
 } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { markTaskOpenedAction } from "../actions/task";
-import { Opening } from "../../shell/opening";
+import { OpenedSignal, Opening } from "../../shell/opening";
 import {
   basedRouteHref,
   sceneRouteHref,
@@ -39,6 +39,7 @@ import {
   type InitialHold,
   type TaskClock,
   type TaskSpaceAccess,
+  isTaskSponsor,
 } from "./task-projection";
 import {
   useResultVersions,
@@ -378,18 +379,46 @@ export function TaskClient({
     setSyncedAskKey(activeAskKey);
     if (decisionOpen) setDecisionOpen(false);
   }
+  const heldRequest = readerHolds.some(
+    ({ id }) => id === activeWaitingRequest?.id,
+  )
+    ? activeWaitingRequest?.id
+    : undefined;
+  // A result review waits on its reader without holding the Done task.
+  const resultReview =
+    task.state === "done" && !selectedRow ? task.review_request : undefined;
+  const reviewRequest =
+    reader !== undefined && resultReview?.waits_on?.id === reader
+      ? resultReview.id
+      : undefined;
+  const inlineRequest =
+    !focusedRequest && chapter === undefined
+      ? (heldRequest ?? reviewRequest)
+      : undefined;
+  const sponsorsFailure =
+    task.state === "failed" &&
+    task.agent_id !== null &&
+    isTaskSponsor(task, reader);
   return (
     <>
       {(layout === "page" || panelOpen) && (
-        <Opening
-          namespace={scene.namespace}
-          space={scene.spaceSlug}
-          object={{ kind: "task", id: task.task_id }}
-          request={
-            focusedRequest?.id ??
-            (chapter === undefined ? activeWaitingRequest?.id : undefined)
-          }
-        />
+        <>
+          <Opening
+            namespace={scene.namespace}
+            space={scene.spaceSlug}
+            object={{ kind: "task", id: task.task_id }}
+            request={
+              focusedRequest?.id ??
+              (chapter === undefined ? activeWaitingRequest?.id : undefined)
+            }
+          />
+          {inlineRequest && (
+            <OpenedSignal namespace={scene.namespace} request={inlineRequest} />
+          )}
+          {sponsorsFailure && (
+            <OpenedSignal namespace={scene.namespace} task={task.task_id} />
+          )}
+        </>
       )}
       <TaskPageView
         {...scene}

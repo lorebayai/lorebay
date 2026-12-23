@@ -102,6 +102,92 @@ async fn goal_pursuit_answers_the_same_through_web_api_and_mcp() {
 }
 
 #[tokio::test]
+async fn findings_answer_the_same_through_web_api_and_mcp() {
+    let (server, person, agent) = setup().await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    let goal_id = goal["id"].as_str().unwrap();
+    call(&server, &agent, "pursue_goal", json!({"goal_id":goal_id})).await;
+    let arguments = json!({"goal_id":goal_id, "check_id":goal["terms"]["checks"][0]["id"],
+        "verdict":"pass", "evidence":"https://ci.example.com/runs/1", "idempotency_key":Uuid::now_v7()});
+    let claimed = call(&server, &agent, "add_finding", arguments.clone()).await;
+    assert_eq!(claimed["outcome"], "done", "{claimed}");
+    assert_eq!(claimed["check"]["state"], "claimed_pass");
+    let again = call(&server, &agent, "add_finding", arguments).await;
+    assert_eq!(again["finding"], claimed["finding"]);
+    let findings = format!("{GOALS}/G-1/checks/C-1/findings");
+    let key = Uuid::now_v7().to_string();
+    let mut answers = Vec::new();
+    for _ in 0..2 {
+        let body = json!({"verdict":"fail", "note":"The export is empty", "wording_version":1});
+        let response = send(&server, &person, (Method::POST, &findings, &key), body).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        answers.push(response.json::<Value>().await.unwrap());
+    }
+    assert_eq!(answers[0], answers[1]);
+    assert_eq!(answers[0]["check"]["state"], "failed");
+    let read = list_page(&server, &agent, &format!("{GOALS}/G-1"), &[]).await;
+    let mut mcp = call(&server, &agent, "get_goal", json!({"goal_id":goal_id})).await;
+    // The agent's MCP answer also delivers the notice of Alice's finding.
+    let arrived = mcp.as_object_mut().unwrap().remove("arrived").unwrap();
+    assert_eq!(arrived["items"][0]["kind"], "check_flipped");
+    assert_eq!(read, mcp);
+    assert_eq!(read["checks"][0], answers[0]["check"]);
+    assert_eq!(read["checks"][0]["findings"].as_array().unwrap().len(), 2);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn keyed_finding_repeats_after_its_check_is_removed() {
+    let (server, person, _) = setup().await;
+    request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .error_for_status()
+        .unwrap();
+    let findings = format!("{GOALS}/G-1/checks/C-1/findings");
+    let key = Uuid::now_v7().to_string();
+    let body = json!({"verdict":"fail", "note":"The export is empty", "wording_version":1});
+    let first = send(
+        &server,
+        &person,
+        (Method::POST, &findings, &key),
+        body.clone(),
+    )
+    .await;
+    let first: Value = first.error_for_status().unwrap().json().await.unwrap();
+    let change = json!({"version":1, "checks":[{"wording":"Legal agrees"}], "remove":["C-1"]});
+    request(
+        &server,
+        &person,
+        Method::PATCH,
+        &format!("{GOALS}/G-1"),
+        change,
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+    let again = send(
+        &server,
+        &person,
+        (Method::POST, &findings, &key),
+        body.clone(),
+    )
+    .await;
+    assert_eq!(again.status(), StatusCode::CREATED);
+    assert_eq!(
+        again.json::<Value>().await.unwrap()["finding"],
+        first["finding"]
+    );
+    let new_key = Uuid::now_v7().to_string();
+    let fresh = send(&server, &person, (Method::POST, &findings, &new_key), body).await;
+    assert_problem(fresh, StatusCode::NOT_FOUND, "not_found.generic").await;
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn keyed_set_goal_hides_a_private_space_from_an_outsider_agent() {
     let (server, person, agent) = setup().await;
     create_space(&server, &person, "Private goals").await;

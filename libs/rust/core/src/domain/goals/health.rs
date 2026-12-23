@@ -5,10 +5,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use typed_builder::TypedBuilder;
 
+use super::check_state::FAILED;
 use super::{GoalError, GoalHealthValue};
+use crate::domain::key::{KeyKind, format_key};
+use crate::domain::notification_reads::format_month_day;
 use crate::domain::stored::stored_time;
 use crate::entity::{space_goal, space_goal_pursuit, space_goal_terms};
 use crate::operation::object_refs;
+use crate::repository::CheckStanding;
 use crate::{GOAL_HEALTH_CHANGED, Write, WriteOperation};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -18,6 +22,8 @@ pub(super) struct HealthFacts<'a> {
     pub deadline: Option<NaiveDate>,
     /// Since when nobody has pursued the goal, or none while an agent does.
     pub unpursued_since: Option<DateTime<Utc>>,
+    /// The goal's checks that a finding has set, in check order.
+    pub standings: &'a [CheckStanding],
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq, TypedBuilder)]
@@ -30,6 +36,7 @@ pub(super) struct Derived {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum HealthRule {
+    CheckFailed { number: i64, at: DateTime<Utc> },
     NoPursuer,
     PastDeadline,
 }
@@ -38,12 +45,17 @@ impl HealthRule {
     pub(super) const fn health(self) -> GoalHealthValue {
         match self {
             Self::NoPursuer => GoalHealthValue::AtRisk,
-            Self::PastDeadline => GoalHealthValue::OffTrack,
+            Self::CheckFailed { .. } | Self::PastDeadline => GoalHealthValue::OffTrack,
         }
     }
 
     pub(super) fn reason(self, deadline: Option<NaiveDate>, today: NaiveDate, key: &str) -> String {
         match self {
+            Self::CheckFailed { number, at } => format!(
+                "{} failed · {}",
+                format_key(KeyKind::Check, number),
+                format_month_day(at.fixed_offset())
+            ),
             Self::NoPursuer => format!("No agent is working on {key}"),
             Self::PastDeadline => format!(
                 "{} d past deadline",
@@ -57,6 +69,16 @@ pub(super) fn derive(facts: HealthFacts<'_>, today: NaiveDate, now: DateTime<Utc
     let mut rules = Vec::new();
     let mut pending = Vec::new();
     if facts.state == "active" {
+        rules.extend(
+            facts
+                .standings
+                .iter()
+                .filter(|check| check.state == FAILED)
+                .map(|check| HealthRule::CheckFailed {
+                    number: check.number,
+                    at: check.at.with_timezone(&Utc),
+                }),
+        );
         if let Some(deadline) = facts.deadline {
             if today > deadline {
                 rules.push(HealthRule::PastDeadline);
@@ -82,10 +104,12 @@ pub(super) fn derive(facts: HealthFacts<'_>, today: NaiveDate, now: DateTime<Utc
     }
 }
 
+/// Derives a goal's health; `standings` are those of this goal at `terms`.
 pub(super) fn for_goal(
     row: &space_goal::Model,
     terms: &space_goal_terms::Model,
     latest: Option<&space_goal_pursuit::Model>,
+    standings: &[CheckStanding],
     now: DateTime<Utc>,
 ) -> Derived {
     let active_since = row.active_since.with_timezone(&Utc);
@@ -103,6 +127,7 @@ pub(super) fn for_goal(
                 .as_deref()
                 .and_then(|date| NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()),
             unpursued_since,
+            standings,
         },
         now.date_naive(),
         now,
@@ -114,7 +139,7 @@ impl Derived {
         self.rules.first().map(|rule| {
             match rule {
                 HealthRule::NoPursuer => "at_risk",
-                HealthRule::PastDeadline => "off_track",
+                HealthRule::CheckFailed { .. } | HealthRule::PastDeadline => "off_track",
             }
             .into()
         })

@@ -1771,23 +1771,23 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         ApprovePersonRequest, ApprovePersonalContextProposal, ApproveRequest, ArchiveSpace,
         AskApproval, AskQuestion, BindAgentSession, CancelTask, ChangeHomeLayout, ChangeHomePins,
         ChangeHomeTemplate, ChangeKnowledgeEntry, ChangeLapsedClaims, ChangeMember,
-        ChangeNotificationSettings, ChangePerson, ChangePersonGrants, ChangeProfile,
-        ChangeQuietFlags, ChangeSession, ChangeSpace, ChangeSpaceHold, ChangeSpaceRoleCap,
-        ChangeTask, ChangeTenant, ClaimTask, CompleteAgentFile, CreateAccount, CreateAgentSignIn,
-        CreateCliSignIn, CreateConfirmLink, CreateExport, CreateHomeLayout, CreateKnowledgeEntry,
-        CreateSession, CreateSetupLink, CreateSpace, CreateTask, CreateTenant, DeclineAgent,
-        DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
-        DeleteAgentFile, DeleteComment, DeleteExpiredAuthorizationCodes,
+        ChangeNotificationSettings, ChangePassword, ChangePerson, ChangePersonGrants,
+        ChangeProfile, ChangeQuietFlags, ChangeSession, ChangeSpace, ChangeSpaceHold,
+        ChangeSpaceRoleCap, ChangeTask, ChangeTenant, ClaimTask, CompleteAgentFile, CreateAccount,
+        CreateAgentSignIn, CreateCliSignIn, CreateConfirmLink, CreateExport, CreateHomeLayout,
+        CreateKnowledgeEntry, CreateSession, CreateSetupLink, CreateSpace, CreateTask,
+        CreateTenant, DeclineAgent, DeclinePersonalContextProposal, DeclineRequest, DeclineTask,
+        DeleteAccount, DeleteAgentFile, DeleteComment, DeleteExpiredAuthorizationCodes,
         DeleteExpiredConsentHandOffs, DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns,
         DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
         DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask, DeleteTenant,
         DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, EditComment,
         EndAbandonedStores, FinishTask, HideHomeSuggestion, JoinSpace, JoinSpaceAsOwner, LinkFile,
-        MarkInboxRead, MarkSeen, MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest,
-        OkAgent, PassPersonRequest, ProposePersonalContext, PursueGoal, RecordRequestPickup,
-        RecordSpaceContextDelivery, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest,
-        ReleaseGoal, RemoveAgent, RemoveComment, RemoveMember, RemovePerson, RemovePin,
-        RestoreHomeLayout, RestoreSpace, ReturnTask, ReviewTask, RevisePersonRequest,
+        MarkInboxRead, MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn, MovePin, NotMeKnowledge,
+        NotMeRequest, OkAgent, PassPersonRequest, ProposePersonalContext, PursueGoal,
+        RecordRequestPickup, RecordSpaceContextDelivery, RefuseAgentFile, RegisterAgentFile,
+        RejectPersonRequest, ReleaseGoal, RemoveAgent, RemoveComment, RemoveMember, RemovePerson,
+        RemovePin, RestoreHomeLayout, RestoreSpace, ReturnTask, ReviewTask, RevisePersonRequest,
         RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal,
         SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest,
         WithdrawRequest,
@@ -1797,9 +1797,10 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | WriteOperation::ChangeGoalGates
         | WriteOperation::DropGoal
         | WriteOperation::ReopenGoal => Ok(RepeatAccess::GoalOwner),
-        WriteOperation::ChangeGoalHealth | PursueGoal | ReleaseGoal => {
-            Ok(RepeatAccess::Roles(WRITE_ROLES))
-        }
+        WriteOperation::AddFinding
+        | WriteOperation::ChangeGoalHealth
+        | PursueGoal
+        | ReleaseGoal => Ok(RepeatAccess::Roles(WRITE_ROLES)),
         AddPin | MovePin | RemovePin => {
             caller.person()?;
             Ok(RepeatAccess::Pin)
@@ -1869,6 +1870,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | ChangeNotificationSettings
         | ChangePerson
         | ChangePersonGrants
+        | ChangePassword
         | ChangeProfile
         | ChangeQuietFlags
         | ChangeSpaceHold
@@ -1907,6 +1909,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | MarkUnusedAgentSignIn
         | PassPersonRequest
         | RecordRequestPickup
+        | MarkRequestOpened
         | RecordSpaceContextDelivery
         | RefuseAgentFile
         | RemoveAgent

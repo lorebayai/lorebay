@@ -528,6 +528,9 @@ fn session() -> TableCreateStatement {
         .col(text_null(Session::QualifyingMethod))
         .col(text_null(Session::FreshChallenge))
         .col(text_null(Session::RefreshTokenHash))
+        .col(text_null(Session::RecoveryHash))
+        .col(timestamp_with_time_zone_null(Session::RecoveryExpiresAt))
+        .col(uuid_null(Session::RecoveryKey))
         .index(
             Index::create()
                 .name("session_refresh_token_hash_key")
@@ -541,7 +544,24 @@ fn session() -> TableCreateStatement {
                 .to(Account::Table, Account::Id),
         );
     add_session_checks(&mut table);
+    add_recovery_checks(&mut table);
     table
+}
+
+fn add_recovery_checks(table: &mut TableCreateStatement) {
+    table
+        .check((
+            "session_recovery_hash_check",
+            Expr::col(Session::RecoveryHash)
+                .is_null()
+                .or(Expr::col(Session::RecoveryExpiresAt).is_not_null()),
+        ))
+        .check((
+            "session_recovery_key_check",
+            Expr::col(Session::RecoveryKey)
+                .is_null()
+                .or(Expr::col(Session::RecoveryHash).is_not_null()),
+        ));
 }
 
 fn add_session_checks(table: &mut TableCreateStatement) {

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { notFound, useRouter } from "next/navigation";
-import { Opening } from "../../shell/opening";
+import { OpenedSignal, Opening } from "../../shell/opening";
 import {
   cloneElement,
   startTransition,
@@ -1295,6 +1295,14 @@ function KnowledgeWorkspace({
         initial={focusedRequestKey}
         opening={{ viewed: [] }}
         hiddenRules={review.hiddenRules}
+        signal={(proposal) => {
+          const request = review.waitingOnViewer[proposal.id];
+          return (
+            request && (
+              <OpenedSignal namespace={scene.namespace} request={request} />
+            )
+          );
+        }}
         editOnApprove={false}
         approveAll={false}
         context={buildReviewContext}
@@ -1310,6 +1318,9 @@ function KnowledgeWorkspace({
       />
     );
   }
+
+  const focusedWaiting =
+    review?.focusedKey && review.waitingOnViewer[review.focusedKey];
 
   const focusNode = focusedProposal && (
     <FocusedReview
@@ -1360,6 +1371,9 @@ function KnowledgeWorkspace({
           object={{ kind: "knowledge", id: currentEntry.id }}
           request={review?.focusedRequestId}
         />
+      )}
+      {focusedWaiting && (
+        <OpenedSignal namespace={scene.namespace} request={focusedWaiting} />
       )}
       <KnowledgeView
         {...scene}

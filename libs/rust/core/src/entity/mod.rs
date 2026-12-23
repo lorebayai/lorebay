@@ -36,6 +36,7 @@ pub mod space_comment;
 pub mod space_comment_target;
 pub mod space_goal;
 pub mod space_goal_check;
+pub mod space_goal_finding;
 pub mod space_goal_pursuit;
 pub mod space_goal_term_check;
 pub mod space_goal_terms;

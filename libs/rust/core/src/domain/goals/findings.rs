@@ -1,0 +1,538 @@
+use std::collections::BTreeMap;
+use std::slice::from_ref;
+
+use sea_orm::{DatabaseTransaction, IntoActiveModel};
+use serde_json::json;
+use uuid::Uuid;
+
+use super::change::{Draft, check_index, draft, goal_key, named_check, require_state, text_words};
+use super::check_state::{
+    Board, FAILED, NOT_CHECKED, PASSED, absent_deciders, advance, deciding, has_evidence,
+};
+use super::health;
+use super::input::{TEXT_LIMIT, UNIT_LIMIT, clean, invalid};
+use super::pursuit::{PursuitTarget, enter, latest_row, update_goal};
+use super::words::{self, Names};
+use super::{GoalError, GoalVerdict, NewFinding, NewGoalReading, RecordedFinding};
+use crate::domain::agent_file_links::LinkAddress;
+use crate::domain::id::primary_key;
+use crate::domain::key::{KeyKind, format_key};
+use crate::domain::request_arrivals::NewArrival;
+use crate::domain::space_access::{AuthorizedSpace, READ_ROLES, check_space};
+use crate::domain::stored::{require_stored_id, stored_id};
+use crate::entity::{space_goal, space_goal_finding, space_goal_pursuit, space_goal_term_check};
+use crate::operation::object_refs;
+use crate::repository::{
+    GoalCheckRepository, GoalFindingRepository, GoalRepository, GoalTermCheckRepository,
+};
+use crate::{
+    CallTarget, Caller, LibraryState, OperationAccess, OperationHandle, TargetKind, Write,
+    WriteOperation,
+};
+
+/// Records one finding on a check, from a person or the agent working on the goal.
+///
+/// A person must give the wording version they read and a link or a note.
+pub async fn add_finding(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: PursuitTarget<'_>,
+    check: &str,
+    input: NewFinding,
+) -> Result<RecordedFinding, GoalError> {
+    let (space, row) = enter(write, caller, target, WriteOperation::AddFinding).await?;
+    require_state(write, &row).await?;
+    let pursuit = latest_row(write, row.id).await?;
+    let pursuer = pursuit
+        .as_ref()
+        .filter(|pursuit| pursuit.ended_at.is_none());
+    require_role(caller, &row, pursuer)?;
+    let draft = draft(write, &row).await?;
+    let (number, worded) = find_check(write, &row, &draft, check).await?;
+    require_wording(caller, &row, (number, worded), input.wording_version)?;
+    let finding = new_finding(write, caller, &row, (number, worded), input).await?;
+    let (finding, before) = insert_finding(write, finding).await?;
+    let updated = update_goal(write, &row, pursuit.as_ref(), health::now(write)?).await?;
+    record(write, caller, &row, (&finding, worded, &before));
+    if before != finding.state
+        && let Some(pursuit) = pursuer.filter(|p| caller.agent_id() != Some(p.agent_id))
+    {
+        let arrival = NewArrival::check_flipped(
+            (pursuit.space_id, pursuit.agent_id),
+            finding.id,
+            finding.person_id,
+            finding.created_at,
+        );
+        write.queue_arrival(row.tenant_id, arrival);
+    }
+    let at = (write.transaction(), write.state());
+    recorded(at, caller, updated, &space, finding).await
+}
+
+/// Reads a recorded finding with its check as it stands, as a repeated write answers.
+pub async fn read_finding(
+    state: &LibraryState,
+    caller: &Caller,
+    goal: &str,
+    finding: Uuid,
+) -> Result<RecordedFinding, GoalError> {
+    state
+        .run_read(
+            caller,
+            "get_goal",
+            CallTarget::Object(TargetKind::Goal, goal),
+            async |handle| {
+                let tx = handle.transaction();
+                let (row, space) = readable_goal(handle, caller, goal).await?;
+                let finding = GoalFindingRepository::builder()
+                    .connection(tx)
+                    .build()
+                    .by_ids(&[finding])
+                    .await?
+                    .pop()
+                    .filter(|finding| finding.goal_id == row.id)
+                    .ok_or(GoalError::NotFound)?;
+                recorded((tx, state), caller, row, &space, finding).await
+            },
+        )
+        .await
+}
+
+/// The ID of the check a key or ID names on a goal, removed checks included.
+pub async fn goal_check_id(
+    state: &LibraryState,
+    caller: &Caller,
+    goal: &str,
+    check: &str,
+) -> Result<Uuid, GoalError> {
+    let target = CallTarget::Object(TargetKind::Goal, goal);
+    state
+        .run_read(caller, "get_goal", target, async |handle| {
+            let tx = handle.transaction();
+            let (row, _) = readable_goal(handle, caller, goal).await?;
+            let identities = GoalCheckRepository::builder()
+                .connection(tx)
+                .build()
+                .for_goal(row.id)
+                .await?;
+            named_check(&identities, check)
+                .map(|identity| identity.id)
+                .ok_or(GoalError::NotFound)
+        })
+        .await
+}
+
+async fn readable_goal(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    goal: &str,
+) -> Result<(space_goal::Model, AuthorizedSpace), GoalError> {
+    let row = GoalRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_id(goal)
+        .await?
+        .ok_or(GoalError::NotFound)?;
+    let space = check_space(
+        OperationAccess::Read(handle),
+        caller,
+        &row.space_id.to_string(),
+        READ_ROLES,
+    )
+    .await?;
+    Ok((row, space))
+}
+
+/// `passed` or `failed`, with the value and unit of the reading it came from.
+type Judged = (&'static str, Option<(f64, String)>);
+
+/// Refuses an agent that isn't working on the goal.
+fn require_role(
+    caller: &Caller,
+    row: &space_goal::Model,
+    pursuer: Option<&space_goal_pursuit::Model>,
+) -> Result<(), GoalError> {
+    if !caller.is_agent() || pursuer.is_some_and(|p| caller.agent_id() == Some(p.agent_id)) {
+        return Ok(());
+    }
+    Err(GoalError::NotJoined(format!(
+        "Only the agent working on {} can record findings on it.",
+        goal_key(row)
+    )))
+}
+
+/// The current check a key or ID names, with its number.
+async fn find_check<'a>(
+    write: &Write<'_>,
+    row: &space_goal::Model,
+    draft: &'a Draft,
+    reference: &str,
+) -> Result<(i64, &'a space_goal_term_check::Model), GoalError> {
+    let identities = GoalCheckRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .for_goal(row.id)
+        .await?;
+    // The check is part of the address, so an unknown one is a missing record.
+    let index = check_index(row, draft, &identities, reference, "check")
+        .map_err(|_| GoalError::NotFound)?;
+    let check = &draft.checks[index];
+    let number = identities
+        .iter()
+        .find(|identity| identity.id == check.check_id)
+        .ok_or(GoalError::NotFound)?
+        .number;
+    Ok((number, check))
+}
+
+fn require_wording(
+    caller: &Caller,
+    row: &space_goal::Model,
+    (number, check): (i64, &space_goal_term_check::Model),
+    given: Option<i64>,
+) -> Result<(), GoalError> {
+    let Some(given) = given else {
+        if caller.is_agent() {
+            return Ok(());
+        }
+        return Err(invalid(
+            "wording_version",
+            "Give the wording version you read.",
+        ));
+    };
+    if given < 1 || given > row.terms_version {
+        return Err(invalid(
+            "wording_version",
+            format!(
+                "Give a terms version of {} from 1 to {}.",
+                goal_key(row),
+                row.terms_version
+            ),
+        ));
+    }
+    if given >= check.wording_version {
+        return Ok(());
+    }
+    let again = if check.kind == "target" {
+        "a reading"
+    } else {
+        "a pass or a fail"
+    };
+    Err(GoalError::CheckChanged(format!(
+        "{} changed since you read it. At version {} it reads: '{}'. Read it, then record {again} again.",
+        format_key(KeyKind::Check, number),
+        check.wording_version,
+        text_words(&check.wording)?
+    )))
+}
+
+/// The verdict the input gives, with the reading it came from on a target check.
+fn judge(
+    number: i64,
+    check: &space_goal_term_check::Model,
+    verdict: Option<GoalVerdict>,
+    reading: Option<NewGoalReading>,
+) -> Result<Judged, GoalError> {
+    if verdict.is_some() && reading.is_some() {
+        return Err(invalid("verdict", "Give a verdict or a reading, not both."));
+    }
+    if check.kind != "target" {
+        if reading.is_some() {
+            return Err(GoalError::NotTargetCheck { check: number });
+        }
+        return match verdict {
+            Some(GoalVerdict::Fail) => Ok((FAILED, None)),
+            Some(GoalVerdict::Pass) => Ok((PASSED, None)),
+            None => Err(invalid("verdict", "Give pass or fail.")),
+        };
+    }
+    let (Some(expected), Some(target), Some(direction)) = (
+        &check.target_unit,
+        check.target_value,
+        &check.target_direction,
+    ) else {
+        return Err(anyhow::anyhow!("Missing goal target fields").into());
+    };
+    let Some(NewGoalReading {
+        value: Some(value),
+        unit: Some(mut unit),
+    }) = reading
+    else {
+        return Err(invalid(
+            "reading",
+            format!(
+                "Not recorded: a reading on {} needs a value in {expected}.",
+                format_key(KeyKind::Check, number)
+            ),
+        ));
+    };
+    if !value.is_finite() {
+        return Err(invalid("reading.value", "Give a finite number."));
+    }
+    clean(&mut unit, "reading.unit", UNIT_LIMIT)?;
+    if &unit != expected {
+        return Err(GoalError::ReadingUnit {
+            check: number,
+            given: unit,
+            expected: expected.clone(),
+        });
+    }
+    let met = if direction == "at_most" {
+        value <= target
+    } else {
+        value >= target
+    };
+    Ok((if met { PASSED } else { FAILED }, Some((value, unit))))
+}
+
+/// The cleaned link and note; a person needs one of them.
+fn evidence(
+    caller: &Caller,
+    link: Option<String>,
+    note: Option<String>,
+) -> Result<(Option<String>, Option<String>), GoalError> {
+    if caller.is_agent() && note.is_some() {
+        return Err(invalid("note", "Only a person can add a note."));
+    }
+    let link = link
+        .map(|link| {
+            LinkAddress::try_from(link)
+                .map(String::from)
+                .map_err(|error| invalid("evidence", error.to_string()))
+        })
+        .transpose()?;
+    let note = note
+        .map(|mut note| clean(&mut note, "note", TEXT_LIMIT).map(|()| note))
+        .transpose()?;
+    if !caller.is_agent() && link.is_none() && note.is_none() {
+        return Err(invalid("evidence", "Give a link or a note."));
+    }
+    Ok((link, note))
+}
+
+/// Whether the author's finding on this check counts toward its state.
+async fn sets_state(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    row: &space_goal::Model,
+    check: &space_goal_term_check::Model,
+) -> Result<bool, GoalError> {
+    let Some(named) = check.decider_person_id else {
+        return Ok(true);
+    };
+    if caller.is_agent() {
+        return Ok(false);
+    }
+    // No member lock: it would turn the lock order around after the goal lock.
+    let absent = absent_deciders(tx, row.space_id, from_ref(check)).await?;
+    Ok(Some(deciding(named, row.owner_person_id, &absent)) == stored_id(caller.person_id()))
+}
+
+/// The finding as input gives it, before its number and state.
+async fn new_finding(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_goal::Model,
+    (number, check): (i64, &space_goal_term_check::Model),
+    input: NewFinding,
+) -> Result<space_goal_finding::Model, GoalError> {
+    let (verdict, reading) = judge(number, check, input.verdict, input.reading)?;
+    let (evidence_link, evidence_note) = evidence(caller, input.evidence, input.note)?;
+    let (reading_value, reading_unit) = reading.unzip();
+    Ok(space_goal_finding::Model {
+        id: primary_key(),
+        tenant_id: row.tenant_id,
+        goal_id: row.id,
+        check_id: check.check_id,
+        number: 0,
+        wording_version: check.wording_version,
+        person_id: require_stored_id(caller.person_id())?,
+        agent_id: caller.agent_id(),
+        independent: !caller.is_agent(),
+        sets_state: sets_state(write.transaction(), caller, row, check).await?,
+        verdict: verdict.into(),
+        reading_value,
+        reading_unit,
+        evidence_link,
+        evidence_note,
+        state: NOT_CHECKED.into(),
+        state_finding_id: None,
+        failures: 0,
+        failing_since: None,
+        created_at: health::now(write)?.fixed_offset(),
+    })
+}
+
+/// Numbers and stores the finding, returning the state its check had before.
+async fn insert_finding(
+    write: &Write<'_>,
+    mut finding: space_goal_finding::Model,
+) -> Result<(space_goal_finding::Model, String), GoalError> {
+    let repository = GoalFindingRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let last = repository
+        .latest_by_wording(finding.goal_id)
+        .await?
+        .into_iter()
+        .filter(|row| row.check_id == finding.check_id)
+        .max_by_key(|row| row.number);
+    finding.number = last.as_ref().map_or(0, |last| last.number) + 1;
+    let previous = last.filter(|last| last.wording_version == finding.wording_version);
+    advance(previous.as_ref(), &mut finding);
+    let before = previous.map_or_else(|| NOT_CHECKED.into(), |previous| previous.state);
+    let finding = repository.insert(finding.into_active_model()).await?;
+    Ok((finding, before))
+}
+
+fn record(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    row: &space_goal::Model,
+    (finding, check, before): (
+        &space_goal_finding::Model,
+        &space_goal_term_check::Model,
+        &str,
+    ),
+) {
+    let mut metadata = BTreeMap::from([
+        ("check_id".into(), json!(finding.check_id)),
+        ("kind".into(), json!(check.kind)),
+        ("wording_version".into(), json!(finding.wording_version)),
+        ("verdict".into(), json!(finding.verdict)),
+        ("independent".into(), json!(finding.independent)),
+        ("from".into(), json!(before)),
+        ("to".into(), json!(finding.state)),
+    ]);
+    if let Some(value) = finding.reading_value {
+        metadata.insert("reading_value".into(), json!(value));
+    }
+    write.record_metadata(
+        WriteOperation::AddFinding,
+        &caller.tenant_id,
+        vec![object_refs("goal", row.id, Some(row.space_id))],
+        metadata,
+    );
+}
+
+/// Renders a stored finding, its check and the sentence about it.
+async fn recorded(
+    (tx, state): (&DatabaseTransaction, &LibraryState),
+    caller: &Caller,
+    row: space_goal::Model,
+    space: &AuthorizedSpace,
+    finding: space_goal_finding::Model,
+) -> Result<RecordedFinding, GoalError> {
+    let repository = GoalTermCheckRepository::builder().connection(tx).build();
+    let mut version = row.terms_version;
+    let mut checks = repository.at_version(row.id, version).await?;
+    // A repeat may follow the check's removal; it then reads as it was recorded.
+    if !checks
+        .iter()
+        .any(|check| check.check_id == finding.check_id)
+    {
+        version = finding.wording_version;
+        checks = repository.at_version(row.id, version).await?;
+    }
+    checks.retain(|check| check.check_id == finding.check_id);
+    let identities = GoalCheckRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goal(row.id)
+        .await?;
+    let number = identities
+        .iter()
+        .find(|identity| identity.id == finding.check_id)
+        .ok_or(GoalError::NotFound)?
+        .number;
+    let board = Board::load(
+        (tx, state),
+        &row,
+        space,
+        (&checks, version),
+        from_ref(&finding),
+    )
+    .await?;
+    let names = words::names(
+        tx,
+        &caller.tenant_id,
+        (from_ref(&row), board.findings().chain([&finding])),
+        &[],
+        &[checks.as_slice(), &board.worded].concat(),
+    )
+    .await?;
+    let check = words::checks(&identities, &checks, &names, &board)?
+        .pop()
+        .ok_or(GoalError::NotFound)?;
+    Ok(RecordedFinding {
+        finding: board.finding(&finding, &names)?,
+        check,
+        say: say(&board, &names, &row, (number, &finding))?,
+    })
+}
+
+/// What a finding means to the one who recorded it.
+fn say(
+    board: &Board,
+    names: &Names,
+    goal: &space_goal::Model,
+    (number, finding): (i64, &space_goal_finding::Model),
+) -> Result<String, GoalError> {
+    let key = format_key(KeyKind::Check, number);
+    let worded = board.worded(finding)?;
+    let judgment = worded.kind == "judgment";
+    if finding.agent_id.is_none() {
+        let mut say = format!("{key} · {}", board.entry_words(finding, names)?);
+        if judgment && !finding.sets_state {
+            let decider = board.deciding_name(worded, names)?;
+            say = format!("{say} · {decider} decides");
+        }
+        return Ok(say);
+    }
+    let author = board.author(finding, names)?;
+    let needs = match &worded.evidence_needed {
+        Some(words) => text_words(words)?.trim_end_matches('.').to_owned(),
+        None => "a link".into(),
+    };
+    let evidenced = has_evidence(finding);
+    let failed = finding.verdict == FAILED;
+    let reading = finding
+        .reading_value
+        .zip(finding.reading_unit.as_ref())
+        .map(|(value, unit)| format!("{value} {unit}"));
+    let claim = match (&reading, failed) {
+        (Some(reading), _) => format!("{author} reports {reading} on {key}"),
+        (None, true) => format!("{author} says {key} fails"),
+        (None, false) => format!("{author} says {key} passes"),
+    };
+    let say = if judgment {
+        let is = if failed { "isn't" } else { "is" };
+        let decider = board.deciding_name(worded, names)?;
+        format!(
+            "Recorded as evidence: {author} says {key} {is} ready. Only {decider} decides {key}."
+        )
+    } else if failed {
+        let goal = goal_key(goal);
+        let (misses, passes) = match reading {
+            Some(_) => (", which misses its target", "measures it within the target"),
+            None => ("", "passes it"),
+        };
+        format!("Recorded: {claim}{misses}. {goal} is Off track until someone else {passes}.")
+    } else if !evidenced {
+        return Ok(format!(
+            "Recorded: {claim}, with no evidence linked, so it counts as no pass. {key} needs {needs}."
+        ));
+    } else {
+        let checks = if reading.is_some() {
+            "measures"
+        } else {
+            "checks"
+        };
+        format!("Recorded: {claim}. It counts once someone else {checks} it.")
+    };
+    Ok(if evidenced {
+        say
+    } else {
+        format!("{say} No evidence is linked: {key} needs {needs}.")
+    })
+}

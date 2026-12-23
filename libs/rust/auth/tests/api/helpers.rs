@@ -24,13 +24,14 @@ use chrono::{DateTime, FixedOffset};
 use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_auth::{
     AccountChangeError, AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities,
-    AgentSignInTimers, AuthState, Config, EmailChange, EmailChangeReason, EndedCounts, FlowMode,
-    Identity, MCP_SURFACE, NewAccount, OrgTenant, OutsideIdentity, PasswordChangeReason,
-    SecondStep, TokenVerifier, UsersFileAccountMap, UsersFileAccounts, Verified, WEB_API_SURFACE,
-    WaysToSignIn, add_identity_route, caller_resolver, cli_sign_in_routes, consent_decision_route,
-    consent_request_routes, default_account_store, default_sign_up_policy, hash_password, jobs,
-    link_routes, list_identities_route, oauth_routes, profile_routes, remove_identity_route,
-    routes, session_routes, state as auth_state, token_verifier,
+    AgentSignInTimers, AuthState, Config, DatabaseAccounts, EmailChange, EmailChangeReason,
+    EndedCounts, FlowMode, Identity, MCP_SURFACE, NewAccount, OrgTenant, OutsideIdentity,
+    PasswordChangeReason, SecondStep, TokenVerifier, UsersFileAccountMap, UsersFileAccounts,
+    Verified, WEB_API_SURFACE, WaysToSignIn, add_identity_route, caller_resolver,
+    cli_sign_in_routes, consent_decision_route, consent_request_routes, default_account_store,
+    default_sign_up_policy, hash_password, jobs, link_routes, list_identities_route, oauth_routes,
+    password_route, profile_routes, remove_identity_route, routes, session_routes,
+    state as auth_state, token_verifier,
 };
 use lorebay_core::{
     Caller, CallerError, CallerPolicy, CallerResolver, ChangeConsumer, CliSignInEndReason,
@@ -122,7 +123,26 @@ pub(super) struct RecordedEmailChange {
     pub reason: EmailChangeReason,
 }
 
-type EmailChangeHold = Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>;
+type CallHold = Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>;
+
+/// The caller's end of a hold: told when the call arrives, and lets it go on.
+fn hold_next(hold: &Mutex<CallHold>) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+    let (entered_tx, entered_rx) = oneshot::channel();
+    let (resume_tx, resume_rx) = oneshot::channel();
+    *hold.lock().unwrap_or_else(PoisonError::into_inner) = Some((entered_tx, resume_rx));
+    (entered_rx, resume_tx)
+}
+
+fn take_hold(hold: &Mutex<CallHold>) -> CallHold {
+    hold.lock().unwrap_or_else(PoisonError::into_inner).take()
+}
+
+async fn wait_for_resume(hold: CallHold) {
+    if let Some((entered, resume)) = hold {
+        let _ = entered.send(());
+        let _ = resume.await;
+    }
+}
 
 #[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -141,9 +161,17 @@ pub(super) struct RecordingAccountStore {
     #[builder(default = Arc::default())]
     email_changes: Arc<Mutex<Vec<RecordedEmailChange>>>,
     #[builder(default = Arc::default())]
-    email_change_hold: Arc<Mutex<EmailChangeHold>>,
+    email_change_hold: Arc<Mutex<CallHold>>,
     #[builder(default = Arc::default())]
     email_change_mode: Arc<Mutex<Option<FlowMode>>>,
+    #[builder(default = Arc::default())]
+    password_changes: Arc<Mutex<Vec<IdempotencyKey>>>,
+    #[builder(default = Arc::default())]
+    password_change_hold: Arc<Mutex<CallHold>>,
+    #[builder(default = Arc::default())]
+    password_check_hold: Arc<Mutex<CallHold>>,
+    #[builder(default = Arc::default())]
+    recovery_mode: Arc<Mutex<Option<FlowMode>>>,
     #[builder(default = Arc::default())]
     requires_second_step: Arc<AtomicBool>,
 }
@@ -367,13 +395,37 @@ impl RecordingAccountStore {
     }
 
     pub fn hold_next_email_change(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
-        let (entered_tx, entered_rx) = oneshot::channel();
-        let (resume_tx, resume_rx) = oneshot::channel();
-        *self
-            .email_change_hold
+        hold_next(&self.email_change_hold)
+    }
+
+    pub fn hold_next_password_change(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        hold_next(&self.password_change_hold)
+    }
+
+    /// Holds the next password check after it has answered.
+    pub fn hold_next_password_check(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        hold_next(&self.password_check_hold)
+    }
+
+    pub fn password_changes(&self) -> Vec<IdempotencyKey> {
+        self.password_changes
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some((entered_tx, resume_rx));
-        (entered_rx, resume_tx)
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn set_recovery_mode(&self, mode: FlowMode) {
+        *self
+            .recovery_mode
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(mode);
+    }
+
+    fn recovery_mode(&self) -> Option<FlowMode> {
+        *self
+            .recovery_mode
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Offers the second step and holds every session at it.
@@ -392,10 +444,17 @@ impl RecordingAccountStore {
 impl AccountStore for RecordingAccountStore {
     fn capabilities(&self) -> AccountStoreCapabilities {
         let mut capabilities = self.inner.capabilities();
+        if self.recovery_mode().is_some() {
+            capabilities.features.push(AccountFeature::Recovery);
+        }
         if self.requires_second_step.load(Ordering::Acquire) {
             capabilities.features.push(AccountFeature::SecondStep);
         }
         capabilities
+    }
+
+    fn database_accounts(self: Arc<Self>) -> Option<Arc<DatabaseAccounts>> {
+        self.inner.clone().database_accounts()
     }
 
     fn change_email<'a>(
@@ -418,16 +477,9 @@ impl AccountStore for RecordingAccountStore {
                 key,
                 reason,
             });
-        let hold = self
-            .email_change_hold
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        let hold = take_hold(&self.email_change_hold);
         Box::pin(async move {
-            if let Some((entered, resume)) = hold {
-                let _ = entered.send(());
-                let _ = resume.await;
-            }
+            wait_for_resume(hold).await;
             self.inner
                 .change_email(credential, account_id, email, session_id, key, reason)
                 .await
@@ -440,7 +492,13 @@ impl AccountStore for RecordingAccountStore {
         username: &'a str,
         password: &'a Secret<String>,
     ) -> BoxFuture<'a, Result<Option<String>>> {
-        self.inner.check_password(credential, username, password)
+        let check = self.inner.check_password(credential, username, password);
+        let hold = take_hold(&self.password_check_hold);
+        Box::pin(async move {
+            let checked = check.await;
+            wait_for_resume(hold).await;
+            checked
+        })
     }
 
     fn create<'a>(
@@ -497,6 +555,11 @@ impl AccountStore for RecordingAccountStore {
         {
             return Some(mode);
         }
+        if flow == AccountFlow::Recovery
+            && let Some(mode) = self.recovery_mode()
+        {
+            return Some(mode);
+        }
         self.inner.flow_mode(flow)
     }
 
@@ -521,8 +584,17 @@ impl AccountStore for RecordingAccountStore {
         key: IdempotencyKey,
         reason: PasswordChangeReason,
     ) -> BoxFuture<'a, Result<EndedCounts, AccountChangeError>> {
-        self.inner
-            .set_password(credential, account_id, password, session_id, key, reason)
+        self.password_changes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(key);
+        let hold = take_hold(&self.password_change_hold);
+        Box::pin(async move {
+            wait_for_resume(hold).await;
+            self.inner
+                .set_password(credential, account_id, password, session_id, key, reason)
+                .await
+        })
     }
 
     fn start_recovery<'a>(
@@ -1566,6 +1638,7 @@ pub(super) fn auth_router(state: &AuthState) -> Router {
                 "/me/identities",
                 list_identities_route().merge(add_identity_route()),
             )
+            .route("/me/password", password_route())
             .route("/me/identities/{identity}", remove_identity_route())
             .route(
                 "/me/sessions",
@@ -2391,15 +2464,15 @@ fn build_library_state_with(
         .authorization_server("http://127.0.0.1:8080/api")
         .request_kinds(request_kinds.unwrap_or_default())
         .build();
-    if let Some(released) = released {
-        settings.released = released;
-    } else {
-        let mut surfaces = HashSet::from([SHORT_LINKS_SURFACE, Surface("social_sign_in")]);
-        if personal_spaces {
-            surfaces.insert(PERSONAL_SPACES_SURFACE);
-        }
-        settings.released = Released::builder().surfaces(surfaces).build();
+    let mut surfaces = HashSet::from([
+        SHORT_LINKS_SURFACE,
+        Surface("recovery"),
+        Surface("social_sign_in"),
+    ]);
+    if personal_spaces {
+        surfaces.insert(PERSONAL_SPACES_SURFACE);
     }
+    settings.released = released.unwrap_or_else(|| Released::builder().surfaces(surfaces).build());
     LibraryState::new(settings, interfaces)
 }
 

@@ -5,13 +5,13 @@ use std::time::{Duration, SystemTime};
 use lorebay_core::{
     ActorChannel, AgentDepartureKey, AskedRequest, Caller, CreatedTask, GoalChanges, GoalDrop,
     GoalError, GoalGateChanges, GoalWrite, LibraryState, NewGoalGate, NewSpace, NewTask,
-    PageOptions, PersonDetails, PersonRequestStatus, REQUEST_WITHDRAWN, SpaceRole, TASK_CANCELED,
-    Task, TaskEnding, TaskError, TaskFailureInput, TaskFinishInput, TaskFlagKind, TaskGroup,
-    TaskGroupQuery, TaskGroups, TaskReason, TaskResultDraft, TaskResultInput, TaskState,
+    PageOptions, PersonDetails, PersonRequestStatus, PursuitTarget, REQUEST_WITHDRAWN, SpaceRole,
+    TASK_CANCELED, Task, TaskEnding, TaskError, TaskFailureInput, TaskFinishInput, TaskFlagKind,
+    TaskGroup, TaskGroupQuery, TaskGroups, TaskReason, TaskResultDraft, TaskResultInput, TaskState,
     TaskTimers, answer_request, ask_question, change_goal, change_goal_gates, change_lapsed_claims,
     change_person, claim_task, create_space, create_task, deliver_ordinary_arrivals, drop_goal,
     finish_task, get_goal, list_arrivals, list_namespace_tasks, list_task_groups, plan_task,
-    read_person_request, read_task, remove_agent,
+    pursue_goal, read_person_request, read_task, remove_agent,
 };
 use serde_json::{Value, json};
 
@@ -61,6 +61,33 @@ async fn try_plan(
     state
         .run_write(async |w| plan_task(w, caller, space, parent, new_task(name, goal)).await)
         .await
+}
+
+/// Plans a child that its parent also blocks.
+async fn plan_blocked_child(
+    state: &LibraryState,
+    planner: &Caller,
+    parent: &CreatedTask,
+) -> CreatedTask {
+    let child = NewTask::builder()
+        .title(title("Blocked child"))
+        .blocked_by(vec![parent.key.clone()])
+        .build();
+    state
+        .run_write(async |w| {
+            plan_task(w, planner, SPACE, parent.task_id.expose(), child.clone()).await
+        })
+        .await
+        .unwrap()
+}
+
+async fn upstream_canceled_count(state: &LibraryState, agent: &Caller) -> usize {
+    let arrived = list_arrivals(state, agent, None).await.unwrap();
+    arrived
+        .items
+        .iter()
+        .filter(|item| item.kind == "upstream_canceled")
+        .count()
 }
 
 async fn read_t(state: &LibraryState, caller: &Caller, space: &str, key: &str) -> Task {
@@ -898,6 +925,36 @@ async fn assert_departed_dropped_goals(
 }
 
 #[tokio::test]
+async fn remove_agent_tells_pursuer_when_canceled_parent_blocks_held_child() {
+    databases(async |f| {
+        f.space().await;
+        set(f, &f.person, SPACE, input()).await.unwrap();
+        let pursuer = f.agent_named(&f.person, "Pursuer").await;
+        let goal = PursuitTarget {
+            path_space: Some(SPACE),
+            goal_id: "G-1",
+        };
+        f.state
+            .run_write(async |w| pursue_goal(w, &pursuer, goal).await)
+            .await
+            .unwrap();
+        let parent = start(&f.state, &f.agent, SPACE, "Parent", Some("G-1")).await;
+        let child = plan_blocked_child(&f.state, &f.agent, &parent).await;
+        let keeper = f.agent_named(&f.person, "Keeper").await;
+        f.state
+            .run_write(async |w| claim_task(w, &keeper, target(&child)).await)
+            .await
+            .unwrap();
+        list_arrivals(&f.state, &pursuer, None).await.unwrap();
+        remove_agent(&f.state, &f.person, SPACE, f.agent.agent().unwrap(), true)
+            .await
+            .unwrap();
+        assert_eq!(upstream_canceled_count(&f.state, &pursuer).await, 1);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn drop_goal_normalizes_multiline_dropper_name_in_task_reason() {
     databases(async |f| {
         f.space().await;
@@ -950,10 +1007,19 @@ async fn drop_goal_withdraws_planned_task_requests_and_takes_back_holds() {
             ..Default::default()
         });
         let (tasks, q1, q2) = seed_lapsed_planned_requests(f, &state, &clock).await;
+        let keeper = f.agent_named(&f.person, "Keeper").await;
+        state
+            .run_write(async |w| claim_task(w, &keeper, target(&tasks[3])).await)
+            .await
+            .unwrap();
+        list_arrivals(&state, &f.agent, None).await.unwrap();
         drop_g(&state, &f.person, (SPACE, "G-1"), ("Stopped", true))
             .await
             .unwrap();
-        assert_dropped_planned_requests(f, &state, &tasks, [(&q1, false), (&q2, true)]).await;
+        let [never, q_t, h_t, _] = tasks;
+        assert_dropped_planned_requests(f, &state, &[never, q_t, h_t], [(&q1, false), (&q2, true)])
+            .await;
+        assert_eq!(upstream_canceled_count(&state, &f.agent).await, 1);
     })
     .await;
 }
@@ -962,7 +1028,7 @@ async fn seed_lapsed_planned_requests(
     f: &Fixture,
     state: &LibraryState,
     clock: &StepClock,
-) -> ([CreatedTask; 3], AskedRequest, AskedRequest) {
+) -> ([CreatedTask; 4], AskedRequest, AskedRequest) {
     let root = start(state, &f.agent, SPACE, "Planner root", Some("G-1")).await;
     let pid = root.task_id.expose();
     let never = try_plan(state, (&f.agent, SPACE), pid, "Never", None)
@@ -985,6 +1051,7 @@ async fn seed_lapsed_planned_requests(
     let q1 = ask(state, to, &q_t, ("Need?", None, false)).await;
     let opts = Some(json!([{"label": "East"}]));
     let q2 = ask(state, to, &h_t, ("Route?", opts, false)).await;
+    let child = plan_blocked_child(state, &f.agent, &q_t).await;
     clock.advance(88_203);
     let mut after = None;
     while let Some(next) = state
@@ -1006,7 +1073,7 @@ async fn seed_lapsed_planned_requests(
         .run_write(async |w| answer_request(w, &web, SPACE, id2, ans).await)
         .await
         .unwrap();
-    ([never, q_t, h_t], q1, q2)
+    ([never, q_t, h_t, child], q1, q2)
 }
 
 async fn assert_dropped_planned_requests(
