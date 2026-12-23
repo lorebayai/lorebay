@@ -266,6 +266,28 @@ async fn retain_exports_frees_scope_of_abandoned_build() {
 }
 
 #[tokio::test]
+async fn start_export_starts_when_conflicting_export_is_removed() {
+    with_postgres_blob_store(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let person = &store.fixture.person;
+        let abandoned = start_export(&state, person, ExportScope::Space(SPACE)).await;
+        update_export(
+            &store.fixture.database,
+            abandoned.id,
+            "retain_until",
+            Expr::val((Utc::now() - TimeDelta::hours(1)).fixed_offset()),
+        )
+        .await;
+        remove_expired_export_after_conflict(&store.fixture.database).await;
+
+        let fresh = start_export(&state, person, ExportScope::Space(SPACE)).await;
+        assert_ne!(fresh.id, abandoned.id);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn space_and_tenant_purge_remove_export_bytes() {
     with_blob_stores(async |store| {
         store.fixture.space().await;
@@ -563,6 +585,30 @@ async fn update_export(db: &DatabaseConnection, id: Uuid, column: &str, value: S
             .table(Alias::new("export"))
             .value(Alias::new(column), value)
             .and_where(Expr::col(Alias::new("id")).eq(id)),
+    )
+    .await
+    .unwrap();
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaQuery has no statement trigger with a transition table"
+)]
+async fn remove_expired_export_after_conflict(db: &DatabaseConnection) {
+    db.execute_unprepared(
+        "CREATE FUNCTION remove_expired_export_after_conflict() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NOT EXISTS (SELECT 1 FROM inserted_exports) THEN
+                DELETE FROM export WHERE retain_until < clock_timestamp();
+            END IF;
+            RETURN NULL;
+        END;
+        $$;
+
+        CREATE TRIGGER remove_expired_export_after_conflict AFTER INSERT ON export
+        REFERENCING NEW TABLE AS inserted_exports
+        FOR EACH STATEMENT EXECUTE FUNCTION remove_expired_export_after_conflict();",
     )
     .await
     .unwrap();
