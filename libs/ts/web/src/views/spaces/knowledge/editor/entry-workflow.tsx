@@ -451,6 +451,7 @@ export type EntryEditorPageProps = SceneNavigation & {
   creating: boolean;
   canSetReviewDate: boolean;
   canMarkRule?: boolean;
+  namesFolder?: boolean;
   impact: ReturnType<typeof ruleImpact>;
   today: string;
   removedSecrets?: number;
@@ -477,6 +478,7 @@ export function EntryEditorPage({
   creating,
   canSetReviewDate,
   canMarkRule = true,
+  namesFolder,
   impact,
   today,
   removedSecrets,
@@ -516,6 +518,7 @@ export function EntryEditorPage({
       formId={formId}
       canSetReviewDate={canSetReviewDate}
       canMarkRule={canMarkRule}
+      namesFolder={namesFolder}
       removedSecrets={removedSecrets}
       conflict={conflict}
       onResolveConflict={onResolveConflict}
@@ -886,7 +889,7 @@ export function EntryConfirmation({
   } else if (restoring) {
     title = "Restore this version?";
     description = pathTaken
-      ? "This entry’s path is taken. Choose a new name in its folder."
+      ? "This folder already has an entry with this title. Choose another title."
       : contributor
         ? "A lead gets the restore in their Inbox. Readers keep the current version until it’s approved."
         : "This makes a new current version. The versions that followed it stay in History.";
@@ -965,7 +968,7 @@ export function EntryConfirmation({
               setPath({ key, path: event.target.value });
             }}
           />
-          {collision && <span id={collisionId}>This path is taken.</span>}
+          {collision && <span id={collisionId}>This title is taken.</span>}
         </Field>
       )}
       {(publishing || (restoring && contributor)) && (

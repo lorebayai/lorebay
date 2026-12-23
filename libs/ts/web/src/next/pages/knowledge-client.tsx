@@ -143,6 +143,7 @@ export interface KnowledgeClientProps {
 
 type EditorSession = {
   creating: boolean;
+  namesFolder?: boolean;
   recordId: string;
   recordKey?: string;
   version: number;
@@ -487,7 +488,7 @@ function KnowledgeWorkspace({
       )
     : undefined;
 
-  function openCreateEditor() {
+  function openCreateEditor(namesFolder = false) {
     if (!canWrite) return;
     const base: Draft = {
       folder: folderLabel(resolved.root, resolved.path),
@@ -501,6 +502,7 @@ function KnowledgeWorkspace({
     setDialog(undefined);
     setEditor({
       creating: true,
+      namesFolder,
       recordId: "new",
       version: 1,
       base,
@@ -629,7 +631,7 @@ function KnowledgeWorkspace({
 
   function handleAction(action: string) {
     if (action === "/new-entry" || action === "/new-folder") {
-      openCreateEditor();
+      openCreateEditor(action === "/new-folder");
       return;
     }
     if (action === "/edit") {
@@ -1603,6 +1605,7 @@ function KnowledgeWorkspace({
                 phone={phone}
                 formId={formId}
                 spaceName={spaceName}
+                namesFolder={editor.namesFolder}
                 // The phone editor covers the page's own banners.
                 spaceBanner={
                   phone ? (

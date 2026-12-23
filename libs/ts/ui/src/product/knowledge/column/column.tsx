@@ -204,6 +204,7 @@ export function Column({
   afterRows,
 }: ColumnProps) {
   const firstEntry = useRef<HTMLLIElement>(null);
+  const openHeading = useRef<HTMLHeadingElement>(null);
   const paged = useRef(false);
   const entries = items.filter(({ kind }) => kind === "entry");
   const folders = items.filter(({ kind }) => kind === "folder");
@@ -238,6 +239,11 @@ export function Column({
     paged.current = false;
     firstEntry.current?.scrollIntoView({ block: phone ? "start" : "nearest" });
   }, [page, phone]);
+
+  // On a phone an entry opens inside the list, often below the screen.
+  useLayoutEffect(() => {
+    if (phone) openHeading.current?.scrollIntoView({ block: "start" });
+  }, [chosen, phone]);
 
   function move(event: KeyboardEvent<HTMLElement>) {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
@@ -328,7 +334,12 @@ export function Column({
             >
               {showLetter && <p className={styles.letter}>{letter}</p>}
               {phone && isEntry ? (
-                <h2 className={styles.rowHeading}>{row}</h2>
+                <h2
+                  ref={expanded ? openHeading : undefined}
+                  className={styles.rowHeading}
+                >
+                  {row}
+                </h2>
               ) : (
                 row
               )}

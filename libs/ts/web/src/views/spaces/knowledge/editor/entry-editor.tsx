@@ -24,7 +24,7 @@ import {
   SelectValue,
 } from "@lorebay/ui/select";
 import { Face } from "@lorebay/ui/space-list";
-import { useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import {
   cleanPaste,
   customFolderPathSegments,
@@ -46,6 +46,14 @@ const optionKey = (path: readonly string[]) => `path:${path.join("/")}`;
 
 function normalizeTitle(value: string) {
   return value.replace(/[\r\n]+/g, " ");
+}
+
+/** The link targets a reader can't follow: neither a web address nor a linked entry. */
+function deadLinks(body: string) {
+  const prose = body.replace(/```[\s\S]*?(?:```|$)|`[^`]*`/g, "");
+  return [...prose.matchAll(/(?<!!)\[[^[\]]+\]\(([^)\s]*)\)/g)]
+    .map(([, target = ""]) => target)
+    .filter((target) => !/^(?:entry:|https?:\/\/)/i.test(target));
 }
 
 function conflictFields(initial: Draft, latest: EntryParts) {
@@ -238,6 +246,7 @@ export function EntryEditor({
   creating,
   canSetReviewDate,
   canMarkRule = true,
+  namesFolder = false,
 }: {
   draft: Draft;
   spaceName: string;
@@ -259,12 +268,22 @@ export function EntryEditor({
   creating: boolean;
   canSetReviewDate: boolean;
   canMarkRule?: boolean;
+  /** Opens with the field for a new folder's name. */
+  namesFolder?: boolean;
 }) {
   const [secrets, setSecrets] = useState(removedSecrets);
-  const [error, setError] = useState("");
+  const [refusal, setRefusal] = useState<{ reason: string }>();
+  const alert = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    // Centered, so that a phone's action bar never covers the reason.
+    alert.current?.scrollIntoView({ block: "center" });
+  }, [refusal]);
+  const refuse = (reason: string) => {
+    setRefusal({ reason });
+  };
   const [customFolders, setCustomFolders] = useState<string[]>([]);
   const [newFolder, setNewFolder] = useState("");
-  const [namingFolder, setNamingFolder] = useState(false);
+  const [namingFolder, setNamingFolder] = useState(namesFolder);
   const baseOptions = availableFolders.map((item) =>
     typeof item === "string"
       ? { key: item, label: item, path: undefined }
@@ -346,6 +365,8 @@ export function EntryEditor({
       : [];
   });
 
+  const unfollowable = deadLinks(draft.body);
+
   return (
     <form
       id={formId}
@@ -405,19 +426,19 @@ export function EntryEditor({
         event.preventDefault();
         if (!hasDraftChanges(draft, initial)) return;
         if (!draft.name.trim() || !draft.summary.trim() || !draft.body.trim()) {
-          setError("Add a title, a summary, and body text.");
+          refuse("Add a title, a summary, and body text.");
           return;
         }
-        if (namingFolder) {
-          setError(
-            newFolder.trim()
-              ? "Choose Use folder to place this entry in the new folder."
-              : "Enter a name for the new folder.",
-          );
+        if (namingFolder && !newFolder.trim()) {
+          refuse("Enter a name for the new folder.");
+          return;
+        }
+        if (namingFolder && draft.folderPath === undefined) {
+          refuse("Enter a folder name using letters or numbers.");
           return;
         }
         if (!draft.folder.trim()) {
-          setError("Choose a folder for this entry.");
+          refuse("Choose a folder for this entry.");
           return;
         }
         const intendedSlug = slugifyKnowledgeSegment(draft.name);
@@ -442,19 +463,19 @@ export function EntryEditor({
             );
           })
         ) {
-          setError(
-            "This entry’s path is taken. Choose a new name in its folder.",
+          refuse(
+            "This folder already has an entry with this title. Choose another title.",
           );
           return;
         }
         if (impact.restriction) return;
         if (conflict) {
-          setError(
+          refuse(
             "Read what changed and choose how to continue before publishing.",
           );
           return;
         }
-        setError("");
+        setRefusal(undefined);
         const name = cleanPaste(draft.name);
         const summary = cleanPaste(draft.summary);
         if (name.removed + summary.removed) {
@@ -523,14 +544,6 @@ export function EntryEditor({
                 </SelectList>
               </SelectContent>
             </Select>
-            {creating &&
-              draft.name.trim() &&
-              draft.folder.trim() &&
-              !namingFolder && (
-                <p className={css.placement} id={placementId}>
-                  {placement}
-                </p>
-              )}
           </div>
           {canMarkRule && (
             <div className={css.editorChoice}>
@@ -563,7 +576,14 @@ export function EntryEditor({
               <Input
                 value={newFolder}
                 onChange={(event) => {
-                  setNewFolder(event.target.value);
+                  const name = event.target.value;
+                  setNewFolder(name);
+                  // The typed name is the choice, so Publish needs no press of Use folder.
+                  update({
+                    ...draft,
+                    folder: name.trim(),
+                    folderPath: customFolderPathSegments(name),
+                  });
                 }}
               />
             </label>
@@ -594,7 +614,7 @@ export function EntryEditor({
             maxRows={6}
             required
             value={draft.name}
-            placeholder="Entry title"
+            placeholder="Entry title *"
             onChange={(event) => {
               update({
                 ...draft,
@@ -629,16 +649,51 @@ export function EntryEditor({
               required
               maxLength={120}
               value={draft.summary}
-              placeholder="Summary"
+              placeholder="Summary *"
               onChange={(event) => {
                 update({ ...draft, summary: event.target.value });
               }}
             />
           </label>
         )}
-        {draft.summary.length >= 100 && (
-          <small>{draft.summary.length} of 120</small>
-        )}
+        <small data-hidden={draft.summary.length < 100 || undefined}>
+          {draft.summary.length} of 120
+        </small>
+      </div>
+      {conflict && (
+        <ConflictSection
+          conflict={conflict}
+          initial={initial}
+          draft={draft}
+          phone={phone}
+          onResolve={(keep) => {
+            setRefusal(undefined);
+            onResolveConflict?.(keep);
+          }}
+        />
+      )}
+      <MarkdownEditor
+        value={draft.body}
+        variant="inline"
+        onValueChange={(body) => {
+          const cleaned = cleanPaste(body);
+          if (cleaned.removed) setSecrets((count) => count + cleaned.removed);
+          update({ ...draft, body: cleaned.value });
+        }}
+        entries={linked}
+        className={css.editorBody}
+        required
+      />
+      {/* Notes that come and go as a person types sit below every field. */}
+      <div className={css.notes}>
+        {creating &&
+          draft.name.trim() &&
+          draft.folder.trim() &&
+          !namingFolder && (
+            <p className={css.placement} id={placementId}>
+              {placement}
+            </p>
+          )}
         {similar.length > 0 && (
           <section className={css.similar} aria-labelledby={similarId}>
             <h2 id={similarId}>Similar</h2>
@@ -675,30 +730,12 @@ export function EntryEditor({
             </p>
           ))}
       </div>
-      {conflict && (
-        <ConflictSection
-          conflict={conflict}
-          initial={initial}
-          draft={draft}
-          phone={phone}
-          onResolve={(keep) => {
-            setError("");
-            onResolveConflict?.(keep);
-          }}
-        />
+      {unfollowable.length > 0 && (
+        <p className={css.inlineNotice} role="status">
+          Readers can’t follow {unfollowable.map((to) => `“${to}”`).join(", ")}.
+          Use Link to an entry, or a full web address.
+        </p>
       )}
-      <MarkdownEditor
-        value={draft.body}
-        variant="inline"
-        onValueChange={(body) => {
-          const cleaned = cleanPaste(body);
-          if (cleaned.removed) setSecrets((count) => count + cleaned.removed);
-          update({ ...draft, body: cleaned.value });
-        }}
-        entries={linked}
-        className={css.editorBody}
-        defaultMode="preview"
-      />
       {secrets > 0 && (
         <p className={css.inlineNotice} role="status">
           {secrets} {secrets === 1 ? "secret" : "secrets"} removed from {path}.
@@ -780,9 +817,9 @@ export function EntryEditor({
           ) : null}
         </div>
       )}
-      {error && (
-        <p className={css.inlineNotice} role="alert">
-          {error}
+      {refusal && (
+        <p ref={alert} className={css.inlineNotice} role="alert">
+          {refusal.reason}
         </p>
       )}
     </form>

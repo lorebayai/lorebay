@@ -12,6 +12,28 @@
   gap: var(--space-xs);
 }
 
+/* One long word must wrap, never widen the form past the screen. */
+.editor,
+.editorIdentity,
+.notes {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.notes {
+  display: grid;
+  gap: var(--space-xs);
+  overflow-wrap: anywhere;
+}
+
+.notes:empty {
+  display: none;
+}
+
+/* Keeps its line, so that the body doesn't move while the summary is typed. */
+.editorIdentity small[data-hidden] {
+  visibility: hidden;
+}
+
 .editorIdentity small,
 .ruleCaption,
 .placement {
