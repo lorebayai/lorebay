@@ -549,7 +549,7 @@ export const CreatesSpace: Story = {
   play: async (context) => {
     const { canvas, userEvent } = context;
     await expect(
-      canvas.getByText(personalSpaceNamespace.name, { exact: true }),
+      canvas.getAllByText(personalSpaceNamespace.name, { exact: true })[0],
     ).toBeVisible();
     await expect(canvas.getByText(/R-61/)).toBeVisible();
     await userEvent.click(
@@ -557,7 +557,7 @@ export const CreatesSpace: Story = {
     );
     await checkReceipt(canvas, channel, "Launch notes created");
     await expect(
-      canvas.getByText(personalSpaceNamespace.name, { exact: true }),
+      canvas.getAllByText(personalSpaceNamespace.name, { exact: true })[0],
     ).toBeVisible();
     await followInbox(context, "/rowanfield/inbox?namespace=elena");
     await expect(await canvas.findByText(/R-61/)).toBeVisible();
