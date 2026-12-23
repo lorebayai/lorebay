@@ -20,3 +20,8 @@ Follow these playbook fragments:
   a bounded `Database` transaction and commits each non-empty batch
   through `LibraryState::finish_write` and the Host transaction adapter,
   recording a `WriteOperation` entry for each removed row.
+- Sign-up, sign-in and password reset must look the same to the caller whether
+  or not the address has an account: the answer, its time and its limits. An
+  unconfirmed sign-up must own nothing.
+- An operation must check the caller's right before it asks for a fresh
+  sign-in.

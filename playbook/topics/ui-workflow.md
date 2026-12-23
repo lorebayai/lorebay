@@ -18,6 +18,16 @@ the design system's [DESIGN.md](../../libs/ts/ui/design/DESIGN.md).
   it; never settle it by taste.
 - The frame, `DESIGN.md` and this fragment win over any skill's advice.
 
+## What a view may say
+
+- No page, error or message asks a person to run a command or open a terminal
+  to finish something. Commands stand only on the CLI's own pages and in a
+  coding tool's connect steps.
+- A menu, tab, link or button leads only to something that works; what isn't
+  built or released isn't shown.
+- A placeholder such as "person" never stands as someone's name.
+- Remove a step before adding text that explains it.
+
 ## Plan
 
 Research the open choices before planning the build. Each UI task in the plan
@@ -56,7 +66,8 @@ over each changed view, on computer and phone, in light and dark:
    states, transitions, popover origins and tooltip timing.
 3. Fix every finding that stays inside the frame, the ledger and `DESIGN.md`.
    A finding that would change what a frame draws is a question.
-4. Rerun the checks and the [story sweep](testing.md#e2e-tests).
+4. Rerun the fast checks and the changed stories by name; Nightly runs the
+   full [story sweep](testing.md#e2e-tests).
 
 Use `impeccable` only to review: never run its `init`, `teach` or `document`
 commands, and never write `.impeccable/` config. Where the repo pins these
@@ -69,6 +80,8 @@ says. Without these skills, review the same points by hand.
   phone, in light and dark. The author must open each one and compare it with
   the frame before asking for review; a passing story sweep doesn't replace
   looking.
+- Walk the whole flow on a running server, once as a new person and once as a
+  returning one.
 - Review each state as the
   [UI library's invariants](../../libs/ts/ui/README.md#invariants) require.
 - The pull request must show every visible change before and after, and list

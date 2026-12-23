@@ -1,186 +1,166 @@
 # Testing
 
-How backend code and the product are tested: the three test levels, what
-each one verifies, and where its tests live. Imported by the `AGENTS.md` of
-every service and test suite, and of `libs/rust/`.
+When code gets a test, which level holds it, and when a test is deleted.
+Imported by the `AGENTS.md` of every service and test suite, and of
+`libs/rust/`.
+
+A test earns its place by catching a bug. One that fails on correct code
+costs more than it saves.
+
+## When a change needs a test
+
+A change needs a test when it adds or changes:
+
+- who may see or do something. Each new read, list, search or link gets one
+  test from another organization, answered as if the thing didn't exist;
+- sign-in, sessions or credentials;
+- money or usage limits;
+- deletion or erasure of data;
+- a migration;
+- a new API operation: one success path, plus its main refusal when that
+  refusal guards a rule above.
+
+A bug fix in code with a test level needs one that fails before the fix, at
+the level where the bug showed; UI, tooling and docs have none. Every other
+change needs none: refactors, wording, configuration, wiring and a field added
+to a response. Before adding a test, look for one that already guards the
+rule. A pull request's test lines should stay below its other code lines.
 
 ## Levels
 
-| Level | Verifies | Lives in | Runs |
+| Level | Holds | Lives in | Runs |
 | --- | --- | --- | --- |
-| Integration | One service's contract through its API, or one lib's contract through its public API | The project's `tests/` folder | Pull request CI, when the project is affected |
-| E2E | Product features, across the full stack | `tests/e2e/`, and a Host's own suite for flows only it has | Nightly |
-| Unit | One intricate pure function | Per language, see [Unit tests](#unit-tests) | Pull request CI, when affected |
+| Integration | A lib's rules, or a service's own behavior | The project's `tests/` folder | Pull request CI |
+| E2E | That a user can reach a goal through the product | `tests/e2e/`, and a Host's own suite | Nightly |
+| Unit | One intricate pure function | Beside the function (`tests/unit/` in Python) | Pull request CI |
 
-- Integration tests are the level for backend behavior. Unit tests are a rare
-  exception with their own bar.
-- Write the fewest tests that verify the contract or the feature. Every test
-  is code that must be maintained for as long as it exists.
-- Coverage is never a target, a gate or a reason to add a test.
-- Tests that come with code copied from another repo are never copied. The
-  copied code gets the tests this doc requires, written fresh.
-- Name a test `<operation>_<outcome>[_when_<condition>]`, without articles.
-  The operation is the API call, lib item or user goal under test; the
-  outcome is a present-tense verb phrase; `_when_` adds the condition only
-  when one matters: `create_story_returns_already_exists_when_slug_is_taken`.
-  Python adds pytest's `test_` prefix, and TypeScript titles use the same
-  words separated by spaces.
+Each rule is tested once, at the lowest level that can show it. A rule a lib
+enforces is tested in the lib. A service tests only what it adds: routes,
+credentials and error mapping, once per channel, not once per operation and
+rule. A client tests only its own behavior, such as exit codes and retries.
 
 ## Integration tests
 
-An integration test verifies a service or a lib as a **black box**: the
-project is the unit, and its API is the only way in. For a service that is
-its network API; for a lib, its public API.
+The project is a black box: its API is the only way in.
 
 ### Scenarios
 
-Each integration test is one **scenario**: the calls a real client makes to
-reach one outcome the contract promises, whether requests to a service or
-calls into a lib.
-
-- A scenario verifies one promise of the contract: a success path, a
-  documented rejection with its error code, an emitted event or an
-  authorization boundary.
-- A scenario asserts the whole observable outcome: the response or returned
-  value, the state read back through the API, and the events emitted.
-- Input validation gets one scenario per error the contract documents, not
-  one per field or rule.
-- Before adding a scenario, look for one that already passes through the
-  behavior, and extend its assertions instead.
-- A test of one function, one field or one rule in isolation, or of framework
-  behavior such as routing, request parsing or a health check, is a unit test
-  in disguise. Fold the check into a scenario, or leave it out.
+- One test shows one behavior: one action and what follows from it. A second
+  action that could fail alone is a second test.
+- A test body stays within Clippy's function length limit, never silenced,
+  and finishes within 5 seconds on CI unless nothing faster can show the rule.
+  One that runs out of stack is badly designed: split or delete it.
+- Assert what the contract promises about that action, read back through the
+  API.
 
 ### Black box
 
-- A service test starts the service through one start helper, which builds
-  the service through the same entry point as `main`, with test
-  configuration, on a random port. Only the start helper imports from the
-  service.
-- A service test talks to the service only over the network, as its callers
-  do: with the clients generated from `proto/`, or, for an edge service, over
-  its client-facing protocol.
-- A lib test simulates how other projects use the lib: it calls only the
-  lib's public API, as a consumer would. The lib makes nothing public only
-  for its tests.
-- Set up state through the API, and read results back through the API. A test
-  may write to the database directly only for state the API cannot create,
-  such as an expired record.
-- Server databases run as real containers through Testcontainers, or as a
-  fresh SQLite file, and other stores as real containers: one container per
-  test run and a fresh database for each test.
-- Other Lorebay services and third-party services are fakes at the network
-  boundary: a server the test controls, such as a fake signing-key endpoint
-  for auth tokens.
-- Each test stands alone: it creates its own data, never reads or changes
-  process-global state such as environment variables or the current
-  directory, and passes in any order and in parallel. Code under test takes
-  such inputs explicitly.
-- A lib's scenarios cover what it promises every consumer. Services that use
-  the lib still verify it through their own scenarios.
+- A service test starts the service through one start helper, which builds it
+  through the same entry point as `main`, on a random port, and talks to it
+  only over the network.
+- A lib test calls only the lib's public API.
+- In `services/daemon/tests/api/`, a module about agents, accounts or
+  requests lives in that area's folder, which picks its CI part.
+- Set up through the API. Write to the database directly only for state the
+  API cannot create, such as an expired record.
+- Databases and other stores are real: one container per run, a fresh
+  database per test. Other services are fakes at the network boundary.
+- Each test makes its own data, reads no process-global state and passes in
+  any order and in parallel.
+- Rust tests live in `tests/api/main.rs` with one module per area and the
+  start helper in `tests/api/helpers.rs`. TypeScript: `tests/**/*.test.ts`.
+  Python: `tests/integration/test_*.py`. Run with
+  `moon run <project>:integration`.
 
-### Regression tests
+### Databases
 
-Every backend bug fix adds a scenario that fails before the fix and passes
-after it, in the service or lib where the bug showed. Regression tests exist
-only at this level.
+- A lib with tables or database code runs on SQLite and on Postgres: its
+  queries, locks and visibility differ between them.
+- A service that supports both runs on SQLite on each push, and on Postgres
+  before it merges.
+- A client, or a lib without either, runs on one.
 
-### Layout
+### Stability
 
-| Language | Integration tests |
-| --- | --- |
-| Rust | `tests/api/main.rs`, with one module per area of the API and the start helper in `tests/api/helpers.rs`, so all of them build as one test binary. The service is a library crate with a thin `src/main.rs`, so the start helper can build it. A lib uses the same `tests/api/` binary, without a start helper. |
-| TypeScript | `tests/**/*.test.ts`, as their own Vitest project |
-| Python | `tests/integration/test_*.py`, run by pytest |
+- Never sleep, and never wait for a real timeout of more than a second. Set a
+  short lifetime in test configuration, use the test clock, or seed the
+  expired record.
+- On Postgres a committed write can be invisible to a log or derived read for
+  a moment. Wait, with a deadline, until the thing you wrote is visible before
+  reading what depends on it.
+- Never compare event positions, global counts or timestamps across writers.
+- A race gets a test only after it caused a real bug, and the test forces the
+  order with a gate. It never relies on timing.
+- Never assert a complete inventory, such as every migration, table, column or
+  route.
 
-Run them with `moon run <project>:integration`. Those that use stores need
-Docker.
+## What is never tested
 
-In `services/daemon/tests/api/`, a test module about agents, accounts, or
-requests lives in `agents/`, `accounts/`, or `requests/`.
+- Code copied from another repo doesn't bring its tests; it gets those this
+  doc requires.
+- Wording no contract fixes, log lines, and private state.
+- A library's or framework's behavior: routing, parsing, serialization.
+- Mocks and wiring.
+- Input validation field by field: one test per documented error.
 
 ## E2E tests
 
-An E2E test verifies a **product feature** across the full stack, through the
-web, the CLI or MCP.
-
-- Each test is one **journey**: a user goal from start to finish, such as
-  signing up and publishing a first story.
-- Every journey is TypeScript with Playwright Test. `@lorebay/e2e` holds the
-  fixtures, page objects, flows and journeys: a journey drives each page
-  through its page object and reuses a flow for steps other journeys share.
+- A test is one journey: one user goal through the web, the CLI or MCP, in at
+  most 60 lines of its own steps. Edge cases and error codes belong to
+  integration tests.
+- Journeys are TypeScript with Playwright Test. `@lorebay/e2e` holds the
+  fixtures, page objects, flows and Core's journeys. A Host writes journeys
+  only for flows only it has, and never rewrites a Core journey.
 - A journey's title starts with the id of the story's area, then names its
-  goal, such as `core/spaces/tasks: Claim planned work without colliding`.
-- A journey lives once, beside the code it tests. Core's and every Common
-  flow's journeys live in `@lorebay/e2e`, in `tests/e2e/`. A Host writes
-  journeys only for flows only it has, in its own suite, which extends
-  `@lorebay/e2e`; it must not rewrite a Core journey.
-- A journey asserts what the user sees, with role, label and text locators
-  and Playwright's auto-waiting assertions (`await expect(...)`).
-- A journey fails when any page it opens reports a content-security-policy
-  violation.
-- Contract details, such as error codes and edge cases, belong to integration
-  tests. A journey verifies that the feature works for the user.
-- A journey reaches its server only through the Journey target its Host
-  gives, which makes the org and the people the journey asks for; the
-  journey reads everything else from discovery. It makes its own data in
-  that org and depends on no other journey.
-- A journey runs against any running server its Journey target reaches.
-  Where a stack backs the target, every dependency runs inside it,
-  third-party services as their local images or as fakes.
-- A journey needs the capabilities and released surfaces it uses, and runs
-  its absent branch, which checks the documented refusal, where one is
-  missing. It never branches on which Host serves it. The reporter lists
-  every absent branch with its capability, and fails the run when the target
-  expects a capability discovery doesn't list.
-- People sign in through the product: the sign-in page, the CLI's sign-in
-  confirmed on the CLI code page, and the consent page. Each person signs in
-  once per worker, and later journeys reuse that browser state and CLI home;
-  only journeys about signing in start signed out. No binary has a test-only
-  sign-in.
-- A Host's suite builds its config with `coreConfig({ core, host, specs })`:
-  project `core` runs `@lorebay/e2e`'s journeys against the `core` target,
-  and project `host` runs the Host's own journeys in `specs` against `host`.
-- A nightly workflow runs the journeys against `lorebayd` with
-  `@lorebay/app` on Postgres, the host-page journeys, and the story sweep.
-  The journeys run with `moon run root:journeys`, a root-project task that
-  builds `lorebayd`, the CLI and `@lorebay/app` first, so a Host's moon
-  workspace can list `tests/e2e` without them. Their moon tasks set
-  `runInCI: false`, which keeps them out of pull request CI.
-- `@lorebay/e2e` also holds the story sweep, which opens every story of the
-  `@lorebay/ui` and `@lorebay/web` Storybooks in Chromium, in the light and
-  dark themes and right-to-left for stories tagged `rtl`, and fails on
-  horizontal overflow, a console error or an axe
-  violation. It also checks that right-to-left styles follow `dir` in the
-  built CSS. Its moon task builds both Storybooks and also sets
-  `runInCI: false`; run it by hand with `moon run tests/e2e:story-sweep`.
-- A journey runs once, with no retry, and keeps a trace when it fails. A
-  journey that fails with no cause in the change it runs on is flaky; delete
-  it in a commit of its own.
+  goal. It asserts what the user sees, with role, label and text locators and
+  auto-waiting assertions, and fails on a content-security-policy violation.
+- A journey reaches its server only through the Journey target, makes its own
+  data and depends on no other journey. Where a stack backs the target, every
+  dependency runs inside it. A missing capability runs the absent branch,
+  which checks the documented refusal; a journey never branches on the Host.
+- People sign in through the product, once per worker. No binary has a
+  test-only sign-in.
+- Nightly runs the journeys on Postgres with `moon run root:journeys`, and the
+  story sweep with `moon run tests/e2e:story-sweep`, which opens every story
+  in light, dark and, where tagged, right-to-left, and fails on overflow, a
+  console error or an axe violation. Journeys run once, with no retry.
+- Full runs happen on `main` for a batch of merges; whoever starts one finds
+  the pull request each failure belongs to.
 
 ## Unit tests
 
-The default number of unit tests in a change is **zero**. Backend behavior is
-verified by integration scenarios, including the behavior of the change you
-just made.
+The default is zero. A function gets one only when it is pure, its logic has
+many input cases, such as a parser, a calculation or a permission rule, and
+integration tests would need one scenario per case. It gets one table-driven
+test: in Rust a `#[cfg(test)] mod tests` at the bottom of its file, in
+TypeScript `<file>.test.ts` beside it, in Python
+`tests/unit/test_<module>.py`.
 
-A unit test is allowed only for a function that meets all three conditions:
+## Names
 
-1. It is pure: no I/O, database, network, clock or randomness, and testing it
-   needs no mock, stub or fake.
-2. Its logic is intricate, with many input cases: a parser, a calculation, a
-   state machine or a permission rule.
-3. Integration scenarios could reach those cases only with one scenario per
-   case.
+`<operation>_<outcome>[_when_<condition>]`, without articles:
+`create_story_returns_already_exists_when_slug_is_taken`. Python adds
+`test_`; TypeScript titles use the same words with spaces.
 
-- When in doubt, write a scenario, or nothing.
-- A qualifying function gets one table-driven test, with each input case as a
-  row.
+## Flaky and failing tests
 
-| Language | Unit tests |
-| --- | --- |
-| Rust | A `#[cfg(test)] mod tests` at the bottom of the file it tests |
-| TypeScript | `<file>.test.ts` beside `<file>.ts` |
-| Python | `tests/unit/test_<module>.py`, with the code under `src/` and pytest's `importlib` import mode |
+- A test that fails with no cause in the change under test is deleted, in a
+  commit of its own, on its first such failure. It is not rerun until green,
+  retried, ignored or given a longer timeout.
+- When it was the only guard of a rule under
+  [When a change needs a test](#when-a-change-needs-a-test), the pull request
+  that deletes it adds the smallest stable test of that rule.
+- A failed journey is the exception: it is neither rerun nor deleted before
+  someone says whether the page or the test is wrong. A wrong page is a bug.
+- A wrong test, or one that asserts what the design no longer says, is
+  deleted, never updated. If the rule still needs a test, write a new one.
 
-Run them with `moon run <project>:test`.
+## Review
+
+A reviewer asks of every new or changed test:
+
+1. Which rule does it guard, and does anything else already guard it?
+2. Would it fail if that rule broke?
+3. Can it fail on correct code: time, order, visibility, inventory, size?
+
+No answer to 1 or 2, or yes to 3, means the test goes.

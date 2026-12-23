@@ -156,7 +156,6 @@ const sharedRoutes = {
     audience: "any",
     frame: "standalone",
     hints: [],
-    searchName: "API reference",
   },
   unsubscribe: {
     path: "/notifications/unsubscribe",
@@ -242,7 +241,6 @@ const sharedRoutes = {
     frame: "shell",
     nav: "rail",
     hints: ["requests", "feed", "figures", "spaces", "pins", "display"],
-    searchName: "Home",
   },
   inbox: {
     path: "/inbox",
@@ -251,7 +249,6 @@ const sharedRoutes = {
     frame: "shell",
     nav: "rail",
     hints: ["inbox", "requests", "tasks", "goals", "knowledge", "files"],
-    searchName: "Inbox",
   },
   feed: {
     path: "/feed",
@@ -260,7 +257,6 @@ const sharedRoutes = {
     frame: "shell",
     nav: "rail",
     hints: ["feed", "display"],
-    searchName: "Feed",
   },
   my_agents: {
     path: "/agents",
@@ -277,7 +273,6 @@ const sharedRoutes = {
       "members",
       "display",
     ],
-    searchName: "My agents",
   },
   agent: {
     path: "/agents/[name]",
@@ -292,7 +287,6 @@ const sharedRoutes = {
     audience: "signed_in",
     frame: "shell",
     hints: [],
-    searchName: "Settings",
   },
   settings_profile: {
     path: "/settings/profile",
@@ -301,7 +295,6 @@ const sharedRoutes = {
     frame: "shell",
     nav: "settings",
     hints: ["display"],
-    searchName: "Profile",
   },
   settings_security: {
     path: "/settings/security",
@@ -310,7 +303,6 @@ const sharedRoutes = {
     frame: "shell",
     nav: "settings",
     hints: [],
-    searchName: "Sign-in & security",
   },
   settings_notifications: {
     path: "/settings/notifications",
@@ -319,7 +311,6 @@ const sharedRoutes = {
     frame: "shell",
     nav: "settings",
     hints: [],
-    searchName: "Notifications",
   },
   settings_appearance: {
     path: "/settings/appearance",
@@ -328,7 +319,6 @@ const sharedRoutes = {
     frame: "shell",
     nav: "settings",
     hints: ["display"],
-    searchName: "Appearance",
   },
   settings_tokens: {
     path: "/settings/tokens",
@@ -337,7 +327,6 @@ const sharedRoutes = {
     frame: "shell",
     nav: "settings",
     hints: ["spaces"],
-    searchName: "Tokens",
   },
   settings_webhooks: {
     path: "/settings/webhooks",
@@ -346,7 +335,6 @@ const sharedRoutes = {
     frame: "shell",
     nav: "settings",
     hints: [],
-    searchName: "Webhooks",
   },
   settings_export: {
     path: "/settings/export",
@@ -354,7 +342,6 @@ const sharedRoutes = {
     audience: "signed_in",
     frame: "shell",
     hints: [],
-    searchName: "Export",
   },
   namespace: {
     path: "/[namespace]",
@@ -377,7 +364,6 @@ const sharedRoutes = {
     frame: "shell",
     nav: "namespace_settings",
     hints: ["members", "agents", "tenant"],
-    searchName: "Members",
   },
   member: {
     path: "/[namespace]/settings/members/[username]",
@@ -393,7 +379,6 @@ const sharedRoutes = {
     frame: "shell",
     nav: "namespace_settings",
     hints: ["audit", "agents", "members", "spaces", "tenant"],
-    searchName: "Audit log",
   },
   agent_registry: {
     path: "/[namespace]/settings/agents",
@@ -402,7 +387,6 @@ const sharedRoutes = {
     frame: "shell",
     nav: "namespace_settings",
     hints: ["agents", "requests", "spaces", "members"],
-    searchName: "Agents",
   },
   space: {
     path: "/[namespace]/[space]",
@@ -419,7 +403,6 @@ const sharedRoutes = {
     frame: "shell",
     nav: "spaces",
     hints: ["goals", "requests"],
-    searchName: "Goals",
   },
   goal: {
     path: "/[namespace]/[space]/goals/[key]",
@@ -456,7 +439,6 @@ const sharedRoutes = {
     frame: "shell",
     nav: "spaces",
     hints: ["tasks", "requests"],
-    searchName: "Tasks",
   },
   task: {
     path: "/[namespace]/[space]/tasks/[key]",
@@ -479,7 +461,6 @@ const sharedRoutes = {
     frame: "shell",
     nav: "spaces",
     hints: ["knowledge", "requests", "comments"],
-    searchName: "Knowledge",
   },
   files: {
     path: "/[namespace]/[space]/files",
@@ -488,7 +469,6 @@ const sharedRoutes = {
     frame: "shell",
     nav: "spaces",
     hints: ["files", "tasks", "requests"],
-    searchName: "Files",
   },
   file: {
     path: "/[namespace]/[space]/files/[...path]",
@@ -504,7 +484,6 @@ const sharedRoutes = {
     frame: "shell",
     nav: "spaces",
     hints: ["feed"],
-    searchName: "Feed",
   },
   space_members: {
     path: "/[namespace]/[space]/members",
@@ -543,14 +522,29 @@ export type PageRouteEntry = Omit<RouteEntry, "surface" | "audience"> & {
 export type PageRoutes = typeof routes &
   Readonly<Record<string, PageRouteEntry | undefined>>;
 
-/** Builds page metadata without carrying handlers or host adapters to the browser. */
-export function createPageRoutes(hostRoutes: readonly HostRoute[]): PageRoutes {
-  const pages: Record<string, PageRouteEntry> = { ...routes };
+/**
+ * Builds page metadata without carrying handlers or host adapters to the browser.
+ * `names` words the pages search lists: `frame.pageNames`, or `{}` to only match.
+ */
+export function createPageRoutes(
+  hostRoutes: readonly HostRoute[],
+  names: Readonly<Record<string, string>>,
+): PageRoutes {
+  const named = (id: string, entry: Omit<PageRouteEntry, "searchName">) => ({
+    ...entry,
+    searchName: Object.hasOwn(names, id) ? names[id] : undefined,
+  });
+  const pages: Record<string, PageRouteEntry> = Object.fromEntries(
+    Object.entries(routes).map(([id, entry]) => [id, named(id, entry)]),
+  );
   for (const entry of hostRoutes) {
     if ("handler" in entry) continue;
     if (Object.hasOwn(pages, entry.id))
       throw new Error(`Duplicate page route ${entry.id}.`);
-    Object.defineProperty(pages, entry.id, { value: entry, enumerable: true });
+    Object.defineProperty(pages, entry.id, {
+      value: named(entry.id, entry),
+      enumerable: true,
+    });
   }
   return Object.freeze(pages) as PageRoutes;
 }

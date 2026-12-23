@@ -1,6 +1,7 @@
 import { host } from "@host";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
+import { getLocale } from "next-intl/server";
 
 import { isRouteId, matchRoute, pageRoute } from "../../routes";
 import { settingsRouteScope } from "../../routes/settings";
@@ -92,6 +93,7 @@ export default async function AppLayout({
   const { id, slug, permissions } = namespace;
   const fill = host.slots.pageBanner;
   const discovery = fill ? await readDiscovery() : undefined;
+  const locale = await getLocale();
   return (
     <FrameRoute
       frame={frame}
@@ -99,11 +101,13 @@ export default async function AppLayout({
       namespace={{ id, slug, permissions }}
       namespaceBanner={
         fill && discovery
-          ? fill(slotContext(discovery, namespace, null))
+          ? fill(slotContext(discovery, namespace, null, locale))
           : undefined
       }
       personalBanner={
-        fill && discovery ? fill(slotContext(discovery, null, null)) : undefined
+        fill && discovery
+          ? fill(slotContext(discovery, null, null, locale))
+          : undefined
       }
       webBase={host.bases.web}
       signOut={signOutAction}

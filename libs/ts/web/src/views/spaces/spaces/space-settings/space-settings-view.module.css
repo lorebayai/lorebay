@@ -152,6 +152,28 @@
   block-size: var(--space-icon-md);
 }
 
+.tool {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  vertical-align: middle;
+}
+
+.tool > svg {
+  margin-block-start: calc((1lh - var(--space-icon-sm)) / 2);
+}
+
+.tool > bdi {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.toolFallback {
+  color: var(--color-on-surface-muted);
+}
+
 .page[data-compact] .actions {
   flex-direction: column;
   align-items: stretch;

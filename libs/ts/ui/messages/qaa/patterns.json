@@ -1,0 +1,12 @@
+{
+  "errorState": {
+    "genericTitle": "[qaa] This doesn't exist, or isn't shared with you",
+    "genericWhy": "[qaa] We can't say which, so that private things stay private.",
+    "genericCheck": "[qaa] Check that the link is complete, or ask whoever sent it to share it with you.",
+    "signedInAs": "[qaa] Signed in as <v>{account}</v>",
+    "offlineTitle": "[qaa] You’re offline",
+    "offlineDetail": "[qaa] {brand} shows what it last loaded and catches up when you’re back.",
+    "errorTitle": "[qaa] {brand} couldn’t load this page",
+    "errorDetail": "[qaa] It’s on our side, and nothing you did is lost. Try again in a minute."
+  }
+}

@@ -24,6 +24,7 @@ mod person_requests;
 mod pins;
 mod profile;
 mod records;
+mod search;
 mod space_members;
 mod space_use;
 mod spaces;
@@ -75,6 +76,7 @@ pub(crate) async fn run(
         Command::PersonRequest { command } => person_requests::run(command, &store, mode).await,
         Command::Pin { command } => pins::run(command, &store, mode).await,
         Command::Profile { command } => profile::run(command, &store).await,
+        Command::Search { words, space } => search::run(&store, &words, space.as_deref()).await,
         Command::Space { command } => spaces::run(command, &store, mode).await,
         Command::Status => status::run(&store).await,
         Command::Task { command } => tasks::run(command, &store).await,

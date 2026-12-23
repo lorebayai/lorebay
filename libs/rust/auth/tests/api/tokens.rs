@@ -5637,6 +5637,8 @@ async fn verify_dropped_commit_releases_memory_reservation(db: &TestDatabase) ->
     let i1 = auth_input_for(&auth, "org-a", &c1);
     read_sign_in_request(&auth, &tok, &i1).await?;
     install_oauth_code_commit_failure(db).await?;
+    // Registering the client debited too; take the permit it left.
+    debited.notified().now_or_never();
 
     let key = Uuid::now_v7().to_string();
     {

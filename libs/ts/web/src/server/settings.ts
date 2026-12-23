@@ -2,6 +2,8 @@ import "server-only";
 
 import { host } from "@host";
 import { cache } from "react";
+import { getLocale } from "next-intl/server";
+
 import {
   matchRoute,
   pageRoute,
@@ -82,7 +84,7 @@ export const readSettingsLayout = cache(
       settingsNamespace: namespace ?? undefined,
       settingsNavItems:
         host.slots.settingsNavItems?.(
-          slotContext(discovery, namespace, null),
+          slotContext(discovery, namespace, null, await getLocale()),
         ) ?? [],
     };
   },
