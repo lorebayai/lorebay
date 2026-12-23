@@ -418,14 +418,10 @@ async function readAgents(context: HomeContext) {
       ),
     ),
     contributors: Object.fromEntries(
-      agents.flatMap(({ id, name, harness, tint }) => {
-        const entry = { name, harness, tint };
-        // Latest results passes only its agent's name.
-        return [
-          [id, entry],
-          [name, entry],
-        ] as const;
-      }),
+      agents.map(({ id, name, harness, tint }) => [
+        id,
+        { name, harness, tint },
+      ]),
     ),
   };
 }
@@ -455,6 +451,7 @@ function resultCard(
     id: result.task.task_id,
     title: result.task.title,
     agent: result.agent.name,
+    agentId: result.agent.id,
     spaceId: result.space.id,
     href: new URL(path.slice(1), context.webBase.replace(/\/?$/u, "/")).href,
     cover: covers[file.kind] ?? "page",
