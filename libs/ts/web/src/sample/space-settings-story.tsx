@@ -563,18 +563,26 @@ function SpaceSettingsScenario({
     label: string,
     values: readonly string[],
     hint?: string,
+    defaultValue?: string,
   ): SpaceSetting {
     return {
       id: key,
       label,
       value: space[key],
+      defaultValue,
+      reset:
+        writable && defaultValue
+          ? () => {
+              reset(key, defaultValue);
+            }
+          : undefined,
       hint,
       saved: saved === key,
       edit: writable
         ? {
             label: "Edit " + label,
             field: {
-              kind: "radio",
+              kind: defaultValue ? "select" : "radio",
               label,
               initial: space[key],
               choices: choices(values),
@@ -668,10 +676,13 @@ function SpaceSettingsScenario({
           ["Contributor", "Viewer"],
           "Space roles set what people can do here.",
         ),
-        choice("invites", "Who adds people", [
+        choice(
+          "invites",
+          "Who adds people",
+          ["Owners and Admins", "Contributors too"],
+          "Contributors add people as Contributor or Viewer.",
           "Owners and Admins",
-          "Contributors too",
-        ]),
+        ),
       ],
     },
     {

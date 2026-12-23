@@ -465,6 +465,9 @@ export function buildViewerRemovalData(
   };
 }
 
+// Core words every plain role refusal this way; any other detail names its own reason.
+const genericRoleRefusal = "The space role does not allow this operation";
+
 export function memberActionRefusal(
   code: string,
   detail: string | undefined,
@@ -473,8 +476,6 @@ export function memberActionRefusal(
     action: "remove" | "changeRole" | "add";
     targetName?: string;
     spaceName: string;
-    /** The roster lists the person as having left. */
-    former?: boolean;
   },
 ): string {
   if (code === "access.role_not_allowed") {
@@ -484,8 +485,7 @@ export function memberActionRefusal(
     if (context.action === "changeRole") {
       return `Your role doesn’t allow changing ${context.targetName ?? "this person"}’s role in ${context.spaceName}. Ask a space Owner to do it.`;
     }
-    if (context.former)
-      return `Only an Owner or Admin can add ${context.targetName ?? "this person"} back to ${context.spaceName}.`;
+    if (detail && detail !== genericRoleRefusal) return detail;
     return `Your role doesn’t allow adding ${context.targetName ?? "people"} to ${context.spaceName}. Ask a space Owner or Admin to do it.`;
   }
   if (code === "space.last_owner") {

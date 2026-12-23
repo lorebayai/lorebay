@@ -1267,6 +1267,7 @@ async fn persist_space_change(
 }
 
 /// Rechecks current caller kind and access without charging or repeating state transitions.
+/// Adding a member goes through `write_add_member_once` instead.
 pub async fn authorize_repeat(
     state: &LibraryState,
     caller: &Caller,

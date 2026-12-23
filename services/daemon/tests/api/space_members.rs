@@ -525,7 +525,7 @@ async fn add_space_member_fails_when_caller_is_contributor() {
 }
 
 #[tokio::test]
-async fn add_space_member_succeeds_for_a_contributor_once_contributors_may_add() {
+async fn add_space_member_succeeds_for_contributor_when_contributors_may_add() {
     let (server, owner) = setup().await;
     let bob = login(&server, "bob").await;
     add(&server, &owner, "bob", "contributor").await;
@@ -537,7 +537,7 @@ async fn add_space_member_succeeds_for_a_contributor_once_contributors_may_add()
         "access.role_not_allowed",
     )
     .await;
-    let changed = request(&server, &owner, Method::PATCH, &space, setting).await;
+    let changed = request(&server, &owner, Method::PATCH, &space, setting.clone()).await;
     assert_eq!(changed.status(), StatusCode::OK);
     let changed = changed.json::<Value>().await.unwrap();
     assert_eq!(changed["settings"]["adders"], "contributors");
@@ -546,7 +546,23 @@ async fn add_space_member_succeeds_for_a_contributor_once_contributors_may_add()
     let again = mutation(&server, &bob, Method::POST, "carol", "contributor").await;
     assert_eq!(again.status(), StatusCode::OK);
     assert_eq!(again.json::<Value>().await.unwrap()["role"], "viewer");
-    add(&server, &bob, "dave", "contributor").await;
+    let path = members_path();
+    let input = json!({"person":"dave","role":"contributor"});
+    let (_, key) = idempotency::replay(
+        &server,
+        &bob,
+        (Method::POST, &path),
+        (input.clone(), None),
+        StatusCode::CREATED,
+    )
+    .await;
+    let leads = json!({"adders":"leads"});
+    let off = request(&server, &owner, Method::PATCH, &space, leads).await;
+    assert_eq!(off.status(), StatusCode::OK);
+    let replayed = idempotency::send(&server, &bob, (Method::POST, &path, &key), input).await;
+    assert_problem(replayed, StatusCode::FORBIDDEN, "access.role_not_allowed").await;
+    let on = request(&server, &owner, Method::PATCH, &space, setting).await;
+    assert_eq!(on.status(), StatusCode::OK);
     assert_problem(
         mutation(&server, &bob, Method::POST, "dave", "admin").await,
         StatusCode::FORBIDDEN,

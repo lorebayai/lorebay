@@ -3354,12 +3354,16 @@ async fn check_held_access_change(fixture: &Fixture) -> anyhow::Result<()> {
     let id = Uuid::parse_str(&read_space(state, owner, SPACE).await?.id)?;
     for scope in [SpaceHoldScope::Space(id), SpaceHoldScope::Tenant] {
         super::space_hold::hold_for_review(state, &owner.tenant_id, scope).await?;
-        for role in [Some(SpaceRole::Viewer), None] {
-            let change = access_change(
-                role.map(|_| SpaceVisibility::Open),
-                role.or(Some(SpaceRole::Admin)),
+        for (visibility, joining_role, adders) in [
+            (Some(SpaceVisibility::Open), Some(SpaceRole::Viewer), None),
+            (None, Some(SpaceRole::Admin), None),
+            (
+                Some(SpaceVisibility::Open),
                 None,
-            )?;
+                Some(SpaceAdders::Contributors),
+            ),
+        ] {
+            let change = access_change(visibility, joining_role, adders)?;
             let result = change_access(state, owner, SPACE, change).await;
             assert_eq!(
                 result.as_ref().err().map(SpaceError::code),
