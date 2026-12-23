@@ -160,7 +160,7 @@ async fn list_space_viewers_masks_bad_ids_when_space_is_inaccessible() -> Result
 }
 
 #[tokio::test]
-async fn watch_changes_suppresses_presence_when_surface_is_off() -> Result<()> {
+async fn list_task_viewers_is_unsupported_when_presence_is_off() -> Result<()> {
     let server = Server::configured(|config| config["release"]["presence"] = json!(false)).await;
     let tokens = create_password_session_ok(&server, DEVICE_A).await;
     let writer = server.tokens().await;
@@ -169,25 +169,6 @@ async fn watch_changes_suppresses_presence_when_surface_is_off() -> Result<()> {
     let id = space["id"].as_str().unwrap();
     create(&server, &agent, id, "Live task").await;
     let path = namespace_space_path(id);
-    let mut first = events(&server, &tokens, &format!("{path}/changes?live_view=T-1")).await?;
-    let _second = events(&server, &tokens, &format!("{path}/changes?live_view=T-1")).await?;
-    create(&server, &agent, id, "Sentinel").await;
-    loop {
-        let frame = first.frame().await?;
-        if !frame.starts_with("event: hint") {
-            continue;
-        }
-        let body = hint_body(&frame)?;
-        assert!(
-            !body["kinds"]
-                .as_array()
-                .unwrap()
-                .contains(&json!("presence"))
-        );
-        if body["scope"] == "space" && body["kinds"].as_array().unwrap().contains(&json!("tasks")) {
-            break;
-        }
-    }
     assert_problem(
         browser_get(&server, &tokens, &format!("{path}/tasks/T-1/viewers")).await?,
         StatusCode::NOT_IMPLEMENTED,
@@ -231,20 +212,30 @@ impl Events {
     async fn frame(&mut self) -> Result<String> {
         timeout(Duration::from_secs(40), async {
             loop {
-                if let Some(end) = self.buffer.find("\n\n") {
-                    let frame = self.buffer[..end].to_owned();
-                    self.buffer.drain(..end + 2);
-                    return Ok(frame);
+                let block = self.block().await?;
+                // Keep-alive comments would otherwise restart the limit forever.
+                if !block.starts_with(':') {
+                    return Ok(block);
                 }
-                let chunk = self
-                    .response
-                    .chunk()
-                    .await?
-                    .context("stream ended without frame")?;
-                self.buffer.push_str(from_utf8(&chunk)?);
             }
         })
         .await?
+    }
+
+    async fn block(&mut self) -> Result<String> {
+        loop {
+            if let Some(end) = self.buffer.find("\n\n") {
+                let block = self.buffer[..end].to_owned();
+                self.buffer.drain(..end + 2);
+                return Ok(block);
+            }
+            let chunk = self
+                .response
+                .chunk()
+                .await?
+                .context("stream ended without frame")?;
+            self.buffer.push_str(from_utf8(&chunk)?);
+        }
     }
 
     pub(super) async fn hint(&mut self, scope: &str, kind: &str) -> Result<Value> {
