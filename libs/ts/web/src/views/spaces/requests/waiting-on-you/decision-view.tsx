@@ -4,6 +4,7 @@ import { Button, type ButtonProps } from "@lorebay/ui/button";
 import { CheckPip, CheckPipsTrack } from "@lorebay/ui/check-pips";
 import { DialogFooter } from "@lorebay/ui/dialog";
 import { Link } from "@lorebay/ui/link";
+import { isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
 import { Textarea } from "@lorebay/ui/textarea";
 import { useContext, useId, useRef, useState, type ReactNode } from "react";
 import { isReleased } from "../../../../capabilities";
@@ -54,11 +55,13 @@ export function PaymentEvidence({
   return (
     <div className={css.approval} data-focused={focused || undefined}>
       <div className={css.approvalTerms}>
-        <strong>{amount}</strong>
-        <span>{[payee, period].filter(Boolean).join(" · ")}</span>
+        <strong>
+          <LtrValue>{amount}</LtrValue>
+        </strong>
+        <span dir="auto">{[payee, period].filter(Boolean).join(" · ")}</span>
       </div>
       {gate && (
-        <p className={css.evidence}>
+        <p className={css.evidence} dir="auto">
           {focused ? (
             <>
               {target?.objectKey && (
@@ -78,10 +81,11 @@ export function PaymentEvidence({
                   ·{" "}
                 </>
               )}
-              <strong>Ask before:</strong> <q>{gate}</q>
+              <strong>Ask before:</strong>{" "}
+              <q dir="auto">{isolateValues(gate)}</q>
             </>
           ) : (
-            gate
+            isolateValues(gate)
           )}
         </p>
       )}

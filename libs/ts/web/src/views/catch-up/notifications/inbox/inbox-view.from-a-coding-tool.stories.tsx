@@ -206,7 +206,7 @@ async function checkReceipt(
 
 async function checkLorebayReceipt({ canvas }: PlayContext) {
   await checkReceipt(canvas, "in Lorebay");
-  await expect(canvas.getByText(/Approval ·.*R-60/)).toBeVisible();
+  await expect(canvas.getByText("R-60")).toBeVisible();
 }
 
 async function checkThreeItemReceipt(context: PlayContext) {
@@ -221,7 +221,7 @@ async function checkThreeItemReceipt(context: PlayContext) {
 
 async function checkCodingToolReceipt({ canvas }: PlayContext) {
   await checkReceipt(canvas, channel);
-  await expect(canvas.getByText(/Approval ·.*R-60/)).toBeVisible();
+  await expect(canvas.getByText("R-60")).toBeVisible();
 }
 
 const staleCreationMessage = "This space changed. The request is still open.";
