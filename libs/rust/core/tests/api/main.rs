@@ -88,6 +88,11 @@ mod isolation;
     reason = "integration fixture assertions must fail the scenario"
 )]
 mod knowledge;
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario setup and outcome assertions must fail the test"
+)]
+mod latest_results;
 mod person_requests;
 #[expect(
     clippy::unwrap_used,

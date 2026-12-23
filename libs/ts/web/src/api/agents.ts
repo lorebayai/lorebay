@@ -104,7 +104,7 @@ const agentSignIn = z.object({
   created_at: timestamp,
   first_used_at: timestamp.nullable(),
   last_used_at: timestamp.nullable(),
-  state: z.string(),
+  state: z.enum(["live", "unused", "disconnected"]),
   ending: ending.nullable(),
 });
 export type AgentSignIn = z.output<typeof agentSignIn>;

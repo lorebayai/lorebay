@@ -7,7 +7,7 @@ use utoipa::openapi::schema::{AnyOf, Schema};
 use utoipa::openapi::{Object, OpenApi as Document, RefOr, Required, Type};
 
 use crate::{
-    comments, exports, feed, files, goals, home, knowledge, namespaces, person_requests,
+    comments, exports, feed, figures, files, goals, home, knowledge, namespaces, person_requests,
     personal_context, pins, search, seen_state, space_members, spaces, tasks,
 };
 
@@ -127,6 +127,8 @@ use crate::{
     exports::by_scope,
     exports::by_id,
     exports::content,
+    figures::read,
+    files::latest,
     files::list,
     files::read,
     files::storage,
