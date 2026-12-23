@@ -1,3 +1,4 @@
+use chrono::{TimeDelta, Utc};
 use lorebay_types::Clock;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
@@ -812,6 +813,125 @@ async fn assert_lapsed_cascade(fixture: &Fixture) {
         ended_grandchild.state_reason.as_deref(),
         Some(format!("not needed: {} was canceled", orphaned.key).as_str())
     );
+}
+
+#[tokio::test]
+async fn lapsed_waiting_child_with_expired_pick_under_canceled_parent_cascades() {
+    with_postgres(assert_waiting_pick_lapsed_cascade).await;
+    super::helpers::with_sqlite(async |fixture, _| {
+        assert_waiting_pick_lapsed_cascade(fixture).await;
+    })
+    .await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "a failed write fails the waiting-pick lapsed-cascade scenario"
+)]
+async fn assert_waiting_pick_lapsed_cascade(fixture: &Fixture) {
+    fixture.space().await;
+    let other = fixture.agent_named(&fixture.person, "Other worker").await;
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let timers = lorebay_core::TaskTimers::builder()
+        .claim_lease(Duration::from_secs(10))
+        .lapse(Duration::from_secs(86_400))
+        .build();
+    let state = fixture.state_with(Gates {
+        clock: Some(clock.clone()),
+        task_timers: Some(timers),
+        ..Default::default()
+    });
+    let parent = new_task(&state, &fixture.agent, "Canceled parent").await;
+    let orphaned = plan_for(&state, &fixture.agent, &parent, "Waiting lapsed child").await;
+    claim_for(&state, &other, &orphaned).await;
+    let grandchild = plan_for(&state, &other, &orphaned, "Planned grandchild").await;
+    claim_for(&state, &fixture.agent, &parent).await;
+    let cancel = CancelTaskInput::builder()
+        .reason(TaskCancelReason::Agent {
+            code: TaskCancelCode::NotNeeded,
+            words: TaskReason::try_from("Parent stopped".to_owned()).unwrap(),
+            of: None,
+        })
+        .build();
+    state
+        .run_write(async |w| cancel_task(w, &fixture.agent, target(&parent), cancel).await)
+        .await
+        .unwrap();
+    seed_expired_pick_wait(&state, fixture, &other, &orphaned).await;
+    clock.advance(86_402);
+    let mut after = None;
+    while let Some(next) = state
+        .run_write(async |w| lorebay_core::change_lapsed_claims(w, after).await)
+        .await
+        .unwrap()
+    {
+        after = Some(next);
+    }
+    let ended_child = read_at(&state, &fixture.person, &orphaned).await;
+    assert_eq!(ended_child.state, TaskState::Canceled);
+    let ended_grandchild = read_at(&state, &fixture.person, &grandchild).await;
+    assert_eq!(ended_grandchild.state, TaskState::Canceled);
+    assert_eq!(
+        ended_grandchild.state_reason.as_deref(),
+        Some(format!("not needed: {} was canceled", orphaned.key).as_str())
+    );
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "waiting-pick setup panics on unexpected request or hold failure"
+)]
+async fn seed_expired_pick_wait(
+    state: &lorebay_core::LibraryState,
+    fixture: &Fixture,
+    worker: &Caller,
+    task: &CreatedTask,
+) {
+    let q_body = serde_json::json!({
+        "to": fixture.person.person_id,
+        "task_id": task.task_id,
+        "question": "Continue?",
+        "options": [{"label": "Yes"}],
+        "wait": true
+    });
+    let asked = state
+        .run_write(async |w| {
+            ask_question(w, worker, SPACE, serde_json::from_value(q_body).unwrap()).await
+        })
+        .await
+        .unwrap();
+    let web = Caller {
+        channel: Some(ActorChannel::Web),
+        ..fixture.person.clone()
+    };
+    let words = serde_json::to_value(asked.request.details.words.unwrap()).unwrap();
+    let ans = serde_json::from_value(serde_json::json!({
+        "option": words["options"][0]["id"],
+        "hold": true
+    }))
+    .unwrap();
+    let req_id = asked.request.details.id;
+    state
+        .run_write(async |w| answer_request(w, &web, SPACE, &req_id, ans).await)
+        .await
+        .unwrap();
+    fixture
+        .database
+        .execute(
+            &Query::update()
+                .table(Alias::new("space_request_hold"))
+                .value(
+                    Alias::new("deadline_at"),
+                    Utc::now() - TimeDelta::seconds(15),
+                )
+                .and_where(
+                    Expr::col(Alias::new("request_id")).eq(Uuid::parse_str(&req_id).unwrap()),
+                )
+                .and_where(Expr::col(Alias::new("state")).eq("held"))
+                .to_owned(),
+        )
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

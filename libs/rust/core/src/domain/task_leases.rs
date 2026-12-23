@@ -19,9 +19,10 @@ use super::agent_departure::cascade_reason;
 use super::key::{KeyKind, format_key};
 use super::request_arrivals::NewArrival;
 use super::request_decide::{live_database_now, withdraw_task_requests, withdraw_tasks_requests};
+use super::space_access::SpaceAccessError;
 use super::space_hold::{EffectiveClaim, HoldEpisodes, effective_claim};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
-use super::task_access::{TaskAction, check_cancel_task, ended_refusal};
+use super::task_access::{TaskAccessError, TaskAction, check_cancel_task, ended_refusal};
 use super::task_links::queue_upstream_canceled;
 use super::task_state::change_state;
 use super::tasks::{TaskError, TaskTarget, TaskWrite};
@@ -165,6 +166,7 @@ pub async fn cancel_task(
         .await??;
     let (mut row, descendants) =
         check_cancel_task(write.access(), caller, target.check(TaskAction::Cancel)).await?;
+    ensure_locked_children(write, row.id, &descendants).await?;
     let now = write.now_millis()?;
     reconcile_wait(write, &mut row, now).await?;
     require_live_claim(write, caller, &row, now).await?;
@@ -212,6 +214,28 @@ pub async fn cancel_task(
     )
     .await?;
     super::tasks::task_write_response(write, caller, row, cleaner.into_removals()).await
+}
+
+async fn ensure_locked_children(
+    write: &Write<'_>,
+    root_id: Uuid,
+    descendants: &[task::Model],
+) -> Result<(), TaskError> {
+    // A concurrent plan_task may commit a child before lock_task locks its parent.
+    let locked: BTreeSet<Uuid> = descendants.iter().map(|t| t.id).chain([root_id]).collect();
+    let parents: Vec<Uuid> = locked.iter().copied().collect();
+    if TaskRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .open_child_ids(&parents)
+        .await?
+        .into_iter()
+        .any(|id| !locked.contains(&id))
+    {
+        write.mark_stale_plan();
+        return Err(TaskAccessError::from(SpaceAccessError::StalePlan).into());
+    }
+    Ok(())
 }
 
 /// The agent a cancellation is told to, and the session that held the task.
@@ -679,13 +703,14 @@ pub async fn change_lapsed_claims(
             .unwrap_or_default();
         if !episodes.is_held() {
             let observed = stored_time(now)?.to_utc();
-            let claim = task_claim(&row, now, &episodes, write.task_timers().lapse)?;
-            let descendants =
-                if will_lapse_cancel(&row, claim, observed, (goal.as_ref(), parent.as_ref())) {
-                    lock_open_descendants(write.transaction(), row.id).await?
-                } else {
-                    Vec::new()
-                };
+            let may_lapse_cancel = row.planner_person_id.is_some()
+                && (parent.as_ref().is_some_and(|p| p.state == "canceled")
+                    || goal.as_ref().is_some_and(|g| g.state != "active"));
+            let descendants = if may_lapse_cancel {
+                lock_open_descendants(write.transaction(), row.id).await?
+            } else {
+                Vec::new()
+            };
             reconcile_wait(write, &mut row, now).await?;
             if let Some(claim) = current_claim(write, &row, now).await?
                 && lapse_due(&row, claim, observed)
@@ -748,21 +773,6 @@ async fn next_lapse_candidate(
         }
     }
     Ok((None, cursor))
-}
-
-fn will_lapse_cancel(
-    row: &task::Model,
-    claim: Option<EffectiveClaim>,
-    now: DateTime<Utc>,
-    (goal, parent): (Option<&space_goal::Model>, Option<&task::Model>),
-) -> bool {
-    let upstream_canceled =
-        parent.is_some_and(|p| p.state == "canceled") || goal.is_some_and(|g| g.state != "active");
-    row.planner_person_id.is_some()
-        && upstream_canceled
-        && claim.is_some_and(|claim| {
-            lapse_due(row, claim, now) && claim.grace_ends_at.is_some_and(|end| end <= now)
-        })
 }
 
 fn lapse_due(row: &task::Model, claim: EffectiveClaim, now: DateTime<Utc>) -> bool {
