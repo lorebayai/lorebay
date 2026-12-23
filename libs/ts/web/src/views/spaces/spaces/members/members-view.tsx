@@ -56,6 +56,7 @@ import {
 } from "../remove-someone/remove-someone-view";
 import { AddPeople } from "./add-people";
 import {
+  agentAsMember,
   roles,
   roleDescriptions,
   type AddPersonCandidate,
@@ -453,8 +454,13 @@ function Roster({
   const selectedAgent = sponsor
     ? allAgentsOf(sponsor).find(({ id }) => id === address.record)
     : undefined;
-  const changingPerson =
+  const changingAgent =
     dialog && "id" in dialog
+      ? rows.flatMap(({ agents }) => agents).find(({ id }) => id === dialog.id)
+      : undefined;
+  const changingPerson = changingAgent
+    ? agentAsMember(changingAgent)
+    : dialog && "id" in dialog
       ? rows.find(({ id }) => id === dialog.id)
       : undefined;
   const query = address.query.toLocaleLowerCase().trim();
@@ -798,7 +804,12 @@ function Roster({
                       <span className={css.staticStatus}>
                         {person.left ? "Former" : person.role}
                         {person.capReason && !person.left && (
-                          <span> · read-only in {organization}</span>
+                          <span>
+                            {" · "}
+                            {person.role === "Viewer"
+                              ? `read-only in ${organization}`
+                              : person.capReason}
+                          </span>
                         )}
                         {person.throughReach && (
                           <span> · Joined through reach</span>
@@ -1337,7 +1348,7 @@ function Roster({
           phone && !data.refusal ? "full" : "dialog"
         }
         selection={
-          !personal &&
+          (!personal || changingAgent) &&
           dialog &&
           "id" in dialog &&
           changingPerson &&

@@ -67,6 +67,11 @@ export interface RosterPerson {
   mayRemove?: boolean;
   throughReach?: boolean;
 }
+/** An agent as the subject of the dialog that makes it a Viewer. */
+export function agentAsMember(agent: RosterAgent): RosterPerson {
+  const { id, name, role, roleChoices } = agent;
+  return { id, name, role, roleChoices, joined: "", agents: [agent] };
+}
 export interface AddPersonCandidate {
   id: string;
   name: string;

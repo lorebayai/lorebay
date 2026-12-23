@@ -126,6 +126,7 @@ async function SpaceMembersPage({
     locale,
     reader: namespace.person_id,
     role: space.role,
+    organization: namespace.name,
     timeZone,
     clock,
   });

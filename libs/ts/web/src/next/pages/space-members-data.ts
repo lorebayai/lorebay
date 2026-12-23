@@ -213,6 +213,30 @@ function mayRemoveMember(
   return readerRole === "admin" && targetRole !== "owner";
 }
 
+// A role above a Host's cap would have no effect, and a single role left reads as plain text.
+function choicesUnderCap(
+  choices: readonly RoleChoice[] | undefined,
+  cap: SpaceMemberRole | undefined,
+): readonly RoleChoice[] | undefined {
+  if (!choices || !cap) return choices;
+  const allowed = choices.filter(
+    ({ role }) => roles.indexOf(role) >= roles.indexOf(viewRole(cap)),
+  );
+  return allowed.length > 1 ? allowed : undefined;
+}
+
+function capReason(
+  item: SpaceMemberGroup,
+  organization: string,
+): string | undefined {
+  const cap = item.space_role_cap;
+  if (cap?.role !== authorizedRole(item)) return undefined;
+  const first = item.person.name.split(" ")[0] ?? item.person.name;
+  return cap.role === "viewer"
+    ? `${first} is read-only in ${organization}, so Viewer is the only role available.`
+    : `set by ${cap.set_by}`;
+}
+
 function authorizedRole(item: SpaceMemberGroup): SpaceMemberRole {
   const cap = item.space_role_cap?.role;
   if (
@@ -230,6 +254,7 @@ function projectAgent(
   sponsorRole: SpaceMemberRole,
   timeZone: string,
   clock: number,
+  mayChangeRole = false,
 ): RosterAgent {
   const effectiveRole: SpaceMemberRole =
     sponsorRole === "viewer" ? "viewer" : entry.role;
@@ -257,6 +282,10 @@ function projectAgent(
     status,
     ...(tone ? { tone } : {}),
     reason: "",
+    // An agent holds Contributor or Viewer, never above its sponsor.
+    ...(mayChangeRole && entry.state !== "pending" && sponsorRole !== "viewer"
+      ? { roleChoices: [{ role: "Contributor" }, { role: "Viewer" }] as const }
+      : {}),
     ...(joinedIso
       ? { joined: noticeDate(locale, joinedIso, timeZone, clock) }
       : {}),
@@ -270,12 +299,14 @@ export function rosterRows(
   options: {
     reader?: string;
     role?: SpaceMemberRole | null;
+    organization: string;
     locale: string;
     timeZone: string;
     clock: number;
   },
 ): RosterPerson[] {
-  const { reader, role, locale, timeZone, clock } = options;
+  const { reader, role, organization, locale, timeZone, clock } = options;
+  const mayChangeAgents = role === "owner" || role === "admin";
 
   // The `former: true` query also returns active people who have removed agents without `item.former`.
   const formerAgentsBySponsor = new Map<string, RosterAgent[]>();
@@ -311,20 +342,29 @@ export function rosterRows(
     const samePerson = reader !== undefined && item.person.id === reader;
     const formerAgents = formerAgentsBySponsor.get(item.person.id);
     const sponsorRole = authorizedRole(item);
+    const reason = capReason(item, organization);
     return {
       id: item.person.id,
       username: item.person.username,
       name: item.person.name,
-      role: viewRole(item.role),
+      role: viewRole(sponsorRole),
+      ...(reason ? { capReason: reason } : {}),
       joined: noticeDate(locale, item.joined_at, timeZone, clock),
       agents: item.agents.map((agent) =>
-        projectAgent(locale, agent, sponsorRole, timeZone, clock),
+        projectAgent(
+          locale,
+          agent,
+          sponsorRole,
+          timeZone,
+          clock,
+          mayChangeAgents,
+        ),
       ),
       ...(formerAgents?.length ? { formerAgents } : {}),
-      roleChoices: roleChoicesFor(role, item.role, {
-        samePerson,
-        former: false,
-      }),
+      roleChoices: choicesUnderCap(
+        roleChoicesFor(role, item.role, { samePerson, former: false }),
+        item.space_role_cap?.role,
+      ),
       mayRemove: mayRemoveMember(role, item.role, {
         samePerson,
         former: false,
