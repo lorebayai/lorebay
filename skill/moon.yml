@@ -4,6 +4,7 @@ tasks:
   check:
     command: "python3 -B -m unittest discover -s skill/tests/integration -p 'test_*.py'"
     inputs:
+      - "/Cargo.toml"
       - "/skill/**/*"
       - "/.claude-plugin/**/*"
       - "/.agents/**/*"
