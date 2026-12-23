@@ -28,8 +28,8 @@ use crate::writes::WriteKey;
 use super::knowledge::entry_named;
 use super::records::{self, RecordKind};
 use super::{
-    Listing, api_path, content, display_field, display_value, list_page, namespaces, page_outcome,
-    read_page,
+    Listing, api_path, content, display_field, display_value, list_page, namespaces, next_page,
+    page_outcome, read_page,
 };
 
 pub(super) async fn run(
@@ -73,6 +73,12 @@ pub(super) async fn run(
             page,
         } => list(store, &space, page, (status, keyword)).await,
         PersonRequestCommand::List { page, .. } => waiting_on_you(store, page, mode).await,
+        PersonRequestCommand::Revisions {
+            space,
+            person_request,
+            proposal_id,
+            page,
+        } => revisions(store, (space, person_request), &proposal_id, page).await,
         PersonRequestCommand::Show {
             space,
             person_request,
@@ -294,6 +300,78 @@ async fn revise(
         digest.as_deref(),
     )
     .await
+}
+
+async fn revisions(
+    store: &Store,
+    (supplied, person_request): (Option<String>, String),
+    proposal_id: &str,
+    page: Page,
+) -> Result<Outcome> {
+    let named = records::named(
+        store,
+        supplied.as_deref(),
+        &person_request,
+        RecordKind::Request,
+    )
+    .await?;
+    let (space, key) = Space::item(store, named.space.as_deref(), &named.item, REQUEST_GROUP)?;
+    let listing = Listing::builder()
+        .path(space.path(&[PERSON_REQUESTS, &key, "revisions"])?)
+        .command(format!(
+            "request revisions {} --space {} --proposal-id {}",
+            output::shell_word(&key),
+            space.argument(),
+            output::shell_word(proposal_id)
+        ))
+        .query(vec![("proposal_id", proposal_id.to_owned())])
+        .columns(Vec::new())
+        .fields(Vec::new())
+        .build();
+    let body = read_page(&space.session, &page, &listing).await?;
+    let items = body["items"].as_array().ok_or_else(invalid_response)?;
+    let fields = items.iter().flat_map(revision_fields).collect::<Vec<_>>();
+    let mut outcome = Outcome::list(items.clone(), Fields::builder().values(fields).build());
+    outcome.delivery = output::extract_delivery(&body);
+    outcome.next = body["next_cursor"]
+        .as_str()
+        .map(|cursor| next_page(&listing.command, cursor));
+    Ok(outcome)
+}
+
+fn revision_fields(revision: &Value) -> Vec<Field> {
+    let current = if revision["current"] == true {
+        " (current)"
+    } else {
+        ""
+    };
+    let heading = format!("{}{current}", display_value(&revision["revision"]));
+    let mut fields = vec![
+        Field::SingleLine("Revision", heading),
+        Field::SingleLine("Author", display_value(&revision["author"]["name"])),
+        Field::SingleLine("Agent", display_value(&revision["agent"]["name"])),
+    ];
+    fields.extend(
+        [
+            ("At", "at"),
+            ("Remove", "remove"),
+            ("Proposed rule", "rule"),
+            ("Proposed path", "path"),
+            ("Proposed name", "name"),
+            ("Clear name", "clear_name"),
+            ("Proposed summary", "summary"),
+            ("Base version", "base_version"),
+            ("Base path", "base_path"),
+            ("Base name", "base_name"),
+            ("Rationale", "rationale"),
+        ]
+        .map(|(label, field)| Field::SingleLine(label, display_field(revision, field))),
+    );
+    fields.push(Field::Multiline(
+        "Content",
+        display_field(revision, "content"),
+    ));
+    fields
 }
 
 async fn create(
