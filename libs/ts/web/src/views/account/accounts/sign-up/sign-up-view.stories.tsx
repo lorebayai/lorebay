@@ -3,11 +3,7 @@ import { routePath } from "../../../../routes";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { action } from "storybook/actions";
-import {
-  accountProviderLogos,
-  accountProviders,
-  sixProviders,
-} from "../../../../sample/account";
+import { accountProviders, sixProviders } from "../../../../sample/account";
 import { passwordRule } from "./account-validation";
 import {
   signUpChallengeDraft,
@@ -204,7 +200,6 @@ function SignUpStateStory(props: Partial<SignUpViewProps>) {
       signUp="open"
       passwordRule={passwordRule}
       providers={Object.values(accountProviders)}
-      providerLogos={accountProviderLogos}
       methods={{ password: true, emailLink: false, passkey: false }}
       onSignIn={action("Sign in")}
       onSubmit={action("Create account")}
@@ -307,7 +302,6 @@ function SignUpChallengeStory({ state }: { state: AuthChallenge["state"] }) {
       signUp="open"
       passwordRule={passwordRule}
       providers={Object.values(accountProviders)}
-      providerLogos={accountProviderLogos}
       methods={{ password: true, emailLink: true, passkey: false }}
       initialDraft={signUpChallengeDraft()}
       challenge={{

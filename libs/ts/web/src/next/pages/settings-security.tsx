@@ -173,7 +173,6 @@ function mapSignInMethods(
             providerNames.get(identity.provider) ??
             preset?.name ??
             identity.provider,
-          logo: preset?.logo,
         },
       },
       value: identity.address,
