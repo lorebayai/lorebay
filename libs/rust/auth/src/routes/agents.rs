@@ -192,6 +192,8 @@ pub(crate) struct JoinResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agent: Option<NamedAgentResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    namespace: Option<SessionNamespaceResponse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     sponsor: Option<NamedAgentResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     binding: Option<SessionBindingResponse>,

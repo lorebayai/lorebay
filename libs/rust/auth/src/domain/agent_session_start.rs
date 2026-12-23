@@ -160,7 +160,7 @@ pub async fn check_session_start(
     };
     connection.agent = Some(selected.clone());
     let selected_caller = VerifiedCaller::Agent(connection.clone()).library_caller();
-    let sponsor = read_sponsor(state, &selected_caller).await?;
+    let (sponsor, namespace, _) = read_sponsor_and_target(state, &selected_caller, None).await?;
     let admissions =
         lorebay_core::read_agent_admissions(&state.library, &selected_caller, &selected.id).await?;
     let spaces = read_agent_session_start_spaces(&state.library, &selected_caller, page()).await?;
@@ -181,6 +181,7 @@ pub async fn check_session_start(
         .collect();
     let mut answer = json!({
         "agent": selected,
+        "namespace": namespace,
         "sponsor": {"id": sponsor.id, "name": sponsor.name},
         "binding": {
             "connection": connection.agent_sign_in_id,

@@ -6,11 +6,12 @@ use lorebay_core::{
     ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, AgentWaiting, Allowance,
     CallTarget, Caller, CallerError, CreatedAgentSpace, DeliveryAgentCheck, DeliveryAgentSource,
     DeliveryError, DeliveryMode, DeliveryRequest, LinkKind, NamespaceTaskSummary, NewSpace,
-    PersonalContextDelivery, PersonalContextError, SessionBinding, SessionDelivery, SessionSponsor,
-    SessionStart, SessionStartMore, Space, SpaceError, SpaceIdentity, TenantError,
-    VerifiedDeliveryCaller, Write, WriteOperation, admit_named_agent, and_list,
-    create_space_for_agent_in, deliver_join_session, is_admitted_agent, namespace_name, read_space,
-    rename_agent_memberships, reserve_link_token, space_address, space_for_join, valid_link_token,
+    PersonalContextDelivery, PersonalContextError, SessionBinding, SessionDelivery,
+    SessionNamespace, SessionSponsor, SessionStart, SessionStartMore, Space, SpaceError,
+    SpaceIdentity, TenantError, VerifiedDeliveryCaller, Write, WriteOperation, admit_named_agent,
+    and_list, create_space_for_agent_in, deliver_join_session, is_admitted_agent, namespace_name,
+    read_space, rename_agent_memberships, reserve_link_token, space_address, space_for_join,
+    valid_link_token,
 };
 use lorebay_http::{
     Claim, FreshRun, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
@@ -237,6 +238,9 @@ pub struct NamedJoin {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentIdentity>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<SessionNamespace>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sponsor: Option<SessionSponsor>,
@@ -607,6 +611,7 @@ async fn attach_join_part5(
 }
 
 fn apply_join_session_start(answer: &mut NamedJoin, start: SessionStart) {
+    answer.namespace = Some(start.namespace);
     answer.sponsor = Some(start.sponsor);
     answer.binding = Some(start.binding);
     answer.spaces = Some(start.spaces);
