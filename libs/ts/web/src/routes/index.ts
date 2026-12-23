@@ -699,4 +699,4 @@ export function matchRoute(
   }
   return null;
 }
-export { relativeWebPath } from "./web-address";
+export { relativeWebPath, samePath } from "./web-address";

@@ -16,6 +16,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { decodeSegment } from "../../routes/web-address";
 import { FileViewActivity } from "../../views/spaces/files/file-view/file-view-activity";
 
 const SpacePanelKeptContext = createContext<{
@@ -30,14 +31,6 @@ const SpacePanelKeptContext = createContext<{
 
 export function useSpacePanelKept() {
   return useContext(SpacePanelKeptContext);
-}
-
-function decodeSegment(segment: string) {
-  try {
-    return decodeURIComponent(segment);
-  } catch {
-    return segment;
-  }
 }
 
 function interceptedRecord(segments: readonly string[]) {

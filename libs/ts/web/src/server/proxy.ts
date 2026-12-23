@@ -8,6 +8,7 @@ import { isReleased, releasedSurfaces, signUpOffered } from "../capabilities";
 import { checkHost, type Bases, type Host, type HostContext } from "../host";
 import { createPageRoutes, matchRoute, isRouteId } from "../routes";
 import { namespaceCandidate } from "../routes/namespace";
+import { samePath } from "../routes/web-address";
 import {
   accountDocumentHeaders,
   accountDocumentRoute,
@@ -389,6 +390,9 @@ export function createProxy(
     ]) {
       headers.delete(name);
     }
+    // Next intercepts on `Next-Url` alone, so a page asking for its own address would open beside itself.
+    const from = headers.get("next-url");
+    if (from !== null && samePath(from, path)) headers.delete("next-url");
     headers.set(addressHeader, address);
     if (namespace !== null)
       headers.set(namespaceHeader, encodeURIComponent(namespace));

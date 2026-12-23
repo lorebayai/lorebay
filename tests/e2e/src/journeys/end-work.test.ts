@@ -4,6 +4,7 @@ import { expect, test } from "../fixtures";
 import * as flows from "../flows";
 import { newIdempotencyKey } from "../idempotency";
 import { expectLinkNotice } from "../pages/notices";
+import { FocusedRequestPage } from "../pages/request";
 import { TaskPage } from "../pages/tasks";
 test("core/spaces/tasks: Cancel an abandoned task from its page", async ({
   target,
@@ -58,29 +59,33 @@ test("core/spaces/tasks: Cancel an abandoned task from its page", async ({
   await expect(moved).toBeVisible();
   await expectLinkNotice(session.page);
   await expect(session.page.getByText(/notice=moved/u)).toHaveCount(0);
-  const requests: Request[] = [];
-  const record = (request: Request) => {
-    const url = new URL(request.url());
-    const type = request.resourceType();
-    if (
-      url.pathname.endsWith(`/tasks/${key}`) &&
-      (type === "document" || type === "fetch") &&
-      request.redirectedFrom() === null &&
-      request.headers()["next-router-prefetch"] === undefined
-    )
-      requests.push(request);
+  const countPageLoads = (taskKey: string) => {
+    const requests: Request[] = [];
+    const record = (request: Request) => {
+      const url = new URL(request.url());
+      const type = request.resourceType();
+      if (
+        url.pathname.endsWith(`/tasks/${taskKey}`) &&
+        (type === "document" || type === "fetch") &&
+        request.redirectedFrom() === null &&
+        request.headers()["next-router-prefetch"] === undefined
+      )
+        requests.push(request);
+    };
+    session.page.on("request", record);
+    return { requests, stop: () => session.page.off("request", record) };
   };
-  session.page.on("request", record);
+  const moves = countPageLoads(key);
   try {
     await view.openAt(`${old}/tasks/${key}`, `${now}/tasks/${key}`);
     await expect(moved).toBeVisible();
   } finally {
-    session.page.off("request", record);
+    moves.stop();
   }
   expect(
-    requests.filter((request) => request.resourceType() === "document"),
+    moves.requests.filter((request) => request.resourceType() === "document"),
   ).toHaveLength(1);
-  expect(requests.length).toBeLessThanOrEqual(3);
+  expect(moves.requests.length).toBeLessThanOrEqual(3);
   await view.openAt(`${old}/tasks`, `${now}/tasks`);
   await expect(moved).toBeVisible();
   await session.page.reload();
@@ -104,4 +109,57 @@ test("core/spaces/tasks: Cancel an abandoned task from its page", async ({
   await view.previewCancel(dialog, key);
   await view.confirmCancel(dialog);
   await view.expectState("Canceled");
+
+  if (!test.needs("surface.focused_view")) return;
+  await test.step("a request drawer opens and closes without reloading the task page", async () => {
+    const asking = flows.toolRecord<{ task_id: string; key: string }>(
+      await flows.toolWrite(agent, "start_task", {
+        space_id: space.id,
+        title: "Draft the new roadmap",
+      }),
+    );
+    const spaces = flows.toolRecord<{
+      items: { caller_person_id: string }[];
+    }>(await agent.call("list_spaces", {}));
+    const question = flows.toolRecord<{ key: string }>(
+      await flows.toolWrite(agent, "ask_question", {
+        space_id: space.id,
+        task_id: asking.task_id,
+        to: spaces.items[0]?.caller_person_id,
+        question: "Which quarter should the roadmap start in?",
+        options: [{ label: "This quarter" }, { label: "Next quarter" }],
+        wait: true,
+      }),
+    );
+    await view.open(org.slug, renamed, asking.key);
+    const card = view.waitingCard();
+    await card.getByRole("button", { name: /Write my own answer/u }).click();
+    await card.getByRole("textbox").fill("After the launch");
+    const drawer = new FocusedRequestPage(
+      session.page,
+      org.web ?? discovery.bases.web,
+    );
+    const loads = countPageLoads(asking.key);
+    try {
+      await session.page
+        .getByRole("link", { name: new RegExp(question.key, "u") })
+        .first()
+        .click();
+      await expect(drawer.drawer()).toBeVisible();
+      await expect(
+        session.page.getByRole("complementary", {
+          name: `Task ${asking.key}`,
+          includeHidden: true,
+        }),
+      ).toHaveCount(0);
+      await drawer.pressEscapeToCloseDrawer();
+      await expect(card.getByRole("textbox")).toHaveValue("After the launch");
+    } finally {
+      loads.stop();
+    }
+    expect(
+      loads.requests.filter((request) => request.resourceType() === "document"),
+    ).toHaveLength(0);
+    expect(loads.requests.length).toBeLessThanOrEqual(6);
+  });
 });
