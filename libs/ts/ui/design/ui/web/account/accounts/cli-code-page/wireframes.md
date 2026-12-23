@@ -26,7 +26,7 @@ signs no CLI in.
 ## Pick the namespace
 
 Where Sam may act in several namespaces, the page asks which one the CLI
-sign-in works in, his Personal namespace or an org he's in, before
+sign-in works in, his own org or another he's in, before
 Confirm, and binds the sign-in to the one he picks. The same rows work
 without script.
 
@@ -38,7 +38,7 @@ without script.
 │                                                                  │
 │ Works in                                                         │
 │ ( ) Acme                                                         │
-│ ( ) sam, your Personal namespace                                 │
+│ ( ) Sam Ortiz's org                                              │
 │                                                                  │
 │ [           Cancel            ]  [           Confirm           ] │
 └──────────────────────────────────────────────────────────────────┘

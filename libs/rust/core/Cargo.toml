@@ -28,6 +28,7 @@ icu_casemap.workspace = true
 image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
 jiff.workspace = true
 lopdf.workspace = true
+lorebay-config.workspace = true
 lorebay-database.workspace = true
 lorebay-http.workspace = true
 lorebay-jobs.workspace = true

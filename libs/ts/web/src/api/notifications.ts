@@ -5,6 +5,10 @@ import { notMe } from "./requests";
 
 const named = z.object({ id: z.string(), name: z.string() });
 const scoped = named.extend({ slug: z.string() });
+const inboxNamespace = scoped.extend({
+  kind: z.enum(["org", "personal"]),
+  person_name: z.string().optional(),
+});
 const update = z.object({
   id: z.string(),
   kind: z.string(),
@@ -63,7 +67,7 @@ export const listInbox = {
     items: z.array(inboxUpdate),
     next_cursor: z.string().nullable(),
     total: z.number().int().nonnegative(),
-    namespace: scoped,
+    namespace: inboxNamespace,
   }),
   surface: "inbox",
   caller: "web_session",

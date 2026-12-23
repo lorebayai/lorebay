@@ -21,9 +21,9 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::render::{
-    InboxListItemResponse, InboxPageResponse, InboxRecordResponse, InboxSpaceResponse,
-    InboxUpdateResponse, RenderCandidate, RenderedUpdate, build_list_item, build_update_detail,
-    record_id, record_key, record_response, render_context_for, render_context_in, render_text,
+    InboxListItemResponse, InboxPageResponse, InboxRecordResponse, InboxUpdateResponse,
+    RenderCandidate, RenderedUpdate, build_list_item, build_update_detail, record_id, record_key,
+    record_response, render_context_for, render_context_in, render_text,
 };
 use super::{MarkWork, ReadState, mark_in};
 use crate::directory::RecipientDirectory;
@@ -203,11 +203,7 @@ pub(crate) async fn list_inbox_page(
         .map(|&((at, id), _)| encode_pos(&list_b, at, id));
     Ok(InboxPageResponse {
         items: items.into_iter().map(|(_, item)| item).collect(),
-        namespace: InboxSpaceResponse {
-            id: scope.tenant_id.to_string(),
-            name: scope.tenant_name.clone(),
-            slug: scope.tenant_slug.clone(),
-        },
+        namespace: scope.namespace.clone(),
         next_cursor,
         total,
     })

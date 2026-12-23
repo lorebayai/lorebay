@@ -5,12 +5,12 @@ use lorebay_core::{
     HeldJoin, HostReason, HostRequestKind, HostRequestWords, KindDecision, KindDecisionAsk,
     KindOperation, LibraryState, NewSpace, PageOptions, PersonRequestError, PersonRequestStatus,
     PersonRequestTarget, Refusal, RefusalKind, RequestApproval, RequestDecline, RequestForm,
-    RequestKinds, RouteAsk, SpaceRole, TaskState, TenantKind, WaitingRequestFilters, Write,
-    admit_named_agent, agent_join_code, approve_request_in_namespace, ask_approval, ask_request,
-    create_space, create_space_as_owner, decide_agent_join_in, decline_request_in_namespace,
-    delete_tenant, list_waiting_requests, read_agent_admissions, read_agent_session_start_spaces,
-    read_person_request_by_id, read_space, record_request_opening_if_needed, remove_agent,
-    withdraw_host_request, withdraw_person_request,
+    RequestKinds, RouteAsk, SpaceRole, TaskState, TenantError, TenantKind, WaitingRequestFilters,
+    Write, admit_named_agent, agent_join_code, approve_request_in_namespace, ask_approval,
+    ask_request, create_space, create_space_as_owner, decide_agent_join_in,
+    decline_request_in_namespace, delete_tenant, list_waiting_requests, read_agent_admissions,
+    read_agent_session_start_spaces, read_person_request_by_id, read_space,
+    record_request_opening_if_needed, remove_agent, withdraw_host_request, withdraw_person_request,
 };
 use lorebay_jobs::{InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings};
 use lorebay_storage::{ErasureRegistry, Root};
@@ -26,7 +26,6 @@ use uuid::Uuid;
 
 use crate::events::{WAIT, eventually};
 use crate::space_hold::hold_for_review;
-use crate::tenants::create;
 
 use super::super::helpers::{
     Fixture, Gate, Gates, Pause, SPACE, next_pid, wait_for_events, with_postgres, with_sqlite,
@@ -1507,13 +1506,13 @@ async fn run_join_event_lifecycle(fixture: &Fixture) -> anyhow::Result<(String, 
 }
 
 #[tokio::test]
-async fn deleted_org_slug_is_claimable_when_it_held_a_join() {
-    with_postgres(async |fixture| held_join_org_slug_freed(fixture).await.unwrap()).await;
-    with_sqlite(async |fixture, _| held_join_org_slug_freed(fixture).await.unwrap()).await;
+async fn deleted_org_rows_are_removed_when_it_held_a_join() {
+    with_postgres(async |fixture| held_join_org_removed(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| held_join_org_removed(fixture).await.unwrap()).await;
 }
 
-/// The host request names no space, and it must not keep the org's people and slug.
-async fn held_join_org_slug_freed(fixture: &Fixture) -> anyhow::Result<()> {
+/// The host request names no space, and it must not keep the org's rows.
+async fn held_join_org_removed(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
     let host = web_host(fixture, "bob").await?;
     let (state, _, _) = held_state(fixture, Uuid::parse_str(&host.person_id)?, false, None);
@@ -1522,13 +1521,18 @@ async fn held_join_org_slug_freed(fixture: &Fixture) -> anyhow::Result<()> {
     join_held_agent(&state, &fixture.person, SPACE, identity).await?;
     let registry = ErasureRegistry::new(lorebay_core::tenant_purge_functions(), Vec::new())?;
     let org = &fixture.person.tenant_id;
-    state
-        .run_write(async |write| delete_tenant(write, None, org, TenantKind::Org, &registry).await)
-        .await?;
+    let delete = async || {
+        state
+            .run_write(async |write| {
+                delete_tenant(write, None, org, TenantKind::Org, &registry).await
+            })
+            .await
+    };
+    delete().await?;
 
     let purge = lorebay_storage::jobs(
         fixture.streams.blobs.clone(),
-        registry,
+        registry.clone(),
         Root::new("lorebay")?,
         Arc::new(SystemClock),
     );
@@ -1539,11 +1543,12 @@ async fn held_join_org_slug_freed(fixture: &Fixture) -> anyhow::Result<()> {
         .parts(Arc::default())
         .build();
     let runner = JobRunner::start(settings, purge).await?;
-    let id = Uuid::now_v7().to_string();
+    // A repeated deletion answers not found only once the org's tenant row is gone.
     assert!(
-        eventually(WAIT, async || create(fixture, &id, "Next", "team")
-            .await
-            .is_ok())
+        eventually(WAIT, async || matches!(
+            delete().await,
+            Err(TenantError::NotFound)
+        ))
         .await
     );
     runner.stop().await;

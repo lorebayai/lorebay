@@ -59,7 +59,7 @@ async fn get_sign_in_request_returns_tool_person_and_tenant() {
                 }
             },
             "person": {"id": person["id"], "name": TEST_USERNAME},
-            "tenant": {"id": tenant["id"], "slug": "team", "name": "Team"},
+            "tenant": {"id": tenant["id"], "slug": "team", "name": "Team", "kind": "org"},
             "read_only": false, "posts": false, "posts_set_by": null, "data_terms": null
         })
     );
@@ -1024,8 +1024,8 @@ async fn assert_org_resource_after_rename(
     })
     .await;
     assert_bound_org(&server, a, "acme", org_id).await;
-    assert_stale_org_address(&server, a).await;
-    let refused = server
+    assert_old_org_address(&server, a, org_id).await;
+    let refreshed = server
         .token_request(&[
             ("grant_type", "refresh_token"),
             ("client_id", client_a),
@@ -1033,61 +1033,19 @@ async fn assert_org_resource_after_rename(
             ("resource", &format!("{}/team", server.mcp_resource)),
         ])
         .await;
-    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
-    assert_eq!(
-        refused.json::<Value>().await.unwrap()["error"],
-        "invalid_target"
-    );
+    assert_eq!(refreshed.status(), StatusCode::OK);
+    let refreshed: Value = refreshed.json().await.unwrap();
     let alice = create_password_session_ok(&server, DEVICE_A).await;
     let (_client_c, c) = authorize_bound_agent(
         &server,
         "Agent C",
         alice["access_token"].as_str().unwrap(),
-        &format!("{}/acme", server.mcp_resource),
-        ("acme", Some(org_id)),
+        &format!("{}/team", server.mcp_resource),
+        ("team", Some(org_id)),
     )
     .await;
-    assert_bound_org(&server, &c, "acme", org_id).await;
-    let server = assert_reassigned_org_slug(server, a, org_id).await;
-    assert_removed_alice_binding(server, (client_a, a), (client_b, b), personal_id).await;
-}
-
-async fn assert_reassigned_org_slug(server: Server, a: &Value, org_id: &str) -> Server {
-    let server = Server::restart_with_users_configured(
-        server.stop().await,
-        &[
-            (TEST_USERNAME, TEST_PASSWORD),
-            ("bob", TEST_PASSWORD),
-            ("team", TEST_PASSWORD),
-        ],
-        |config| {
-            config["org"]["slug"] = json!("acme");
-        },
-    )
-    .await;
-    assert_bound_org(&server, a, "acme", org_id).await;
-    let new_owner = server
-        .create_session(
-            "127.0.0.1",
-            Some(DEVICE_A),
-            None,
-            password_session("team", TEST_PASSWORD),
-        )
-        .await;
-    assert_eq!(new_owner.status(), StatusCode::CREATED);
-    let new_owner: Value = new_owner.json().await.unwrap();
-    let new_namespace = server
-        .internal(Method::GET, "/v1/namespaces/team", "127.0.0.1")
-        .bearer_auth(new_owner["access_token"].as_str().unwrap())
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(new_namespace.status(), StatusCode::OK);
-    let new_namespace: Value = new_namespace.json().await.unwrap();
-    assert_ne!(new_namespace["id"], org_id);
-    assert_eq!(new_namespace["kind"], "personal");
-    assert_stale_org_address(&server, a).await;
-    server
+    assert_old_org_address(&server, &c, org_id).await;
+    assert_removed_alice_binding(server, (client_a, &refreshed), (client_b, b), personal_id).await;
 }
 
 async fn assert_removed_alice_binding(
@@ -1247,39 +1205,14 @@ async fn assert_bound_org(server: &Server, tokens: &Value, slug: &str, expected_
     assert!(body["result"]["tools"].as_array().is_some());
 }
 
-async fn assert_stale_org_address(server: &Server, tokens: &Value) {
-    assert_problem(
-        server
-            .json(
-                Method::GET,
-                "/api/v1/namespaces/team",
-                Value::Null,
-                tokens["access_token"].as_str(),
-            )
-            .await,
-        StatusCode::NOT_FOUND,
-        "not_found.generic",
-    )
-    .await;
-    let response = bound_mcp(server, tokens, "team").await;
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    let challenge = response.headers()["www-authenticate"].to_str().unwrap();
+async fn assert_old_org_address(server: &Server, tokens: &Value, org_id: &str) {
+    let org = read_namespace(server, tokens, "team").await;
+    assert_eq!(org["id"], org_id);
+    assert_eq!(org["slug"], "acme");
     assert_eq!(
-        challenge,
-        format!(
-            "Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource{}/team\"",
-            server.public_url.trim_end_matches('/'),
-            Url::parse(&server.mcp_resource).unwrap().path()
-        )
+        bound_mcp(server, tokens, "team").await.status(),
+        StatusCode::OK
     );
-    assert!(!challenge.contains("acme"));
-    let body = response.json::<Value>().await.unwrap();
-    assert_eq!(body["code"], "auth.unauthorized");
-    assert_eq!(
-        body["detail"],
-        "This tool is connected to Team only. Connect it to team separately."
-    );
-    assert!(!body.to_string().contains("acme"));
 }
 
 async fn bound_mcp(server: &Server, tokens: &Value, slug: &str) -> Response {
@@ -1813,14 +1746,37 @@ async fn browser_only_operation_refuses_an_agent() {
 }
 
 #[tokio::test]
+async fn agent_token_of_own_org_names_it_by_the_person_when_at_another_address() {
+    let server = two_people_with_personal_spaces().await;
+    let session = create_password_session_ok(&server, DEVICE_A).await;
+    let (_client, agent) = authorize_bound_agent(
+        &server,
+        AGENT_NAME,
+        session["access_token"].as_str().unwrap(),
+        &format!("{}/{TEST_USERNAME}", server.mcp_resource),
+        (TEST_USERNAME, None),
+    )
+    .await;
+    let detail = format!("This tool is connected to {TEST_USERNAME}'s org only.");
+    for slug in ["team", "nobody"] {
+        let path = api(&format!("/namespaces/{slug}"));
+        for response in [
+            request(&server, &agent, Method::GET, &path, Value::Null).await,
+            bound_mcp(&server, &agent, slug).await,
+        ] {
+            assert_eq!(response.json::<Value>().await.unwrap()["detail"], detail);
+        }
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn agent_token_at_another_org_names_its_org() {
     let server = two_people().await;
     let agent = server.authorize_agent(AGENT_NAME).await.tokens;
     let cli = server.tokens().await;
     let plain = "It doesn't exist or you don't have access.";
     for slug in [TEST_USERNAME, "nobody"] {
-        let detail =
-            format!("This tool is connected to Team only. Connect it to {slug} separately.");
         for path in [
             api(&format!("/namespaces/{slug}")),
             api(&format!("/namespaces/{slug}/agents")),
@@ -1832,7 +1788,7 @@ async fn agent_token_at_another_org_names_its_org() {
             )
             .await;
             assert_eq!(problem["exit_code"], 4);
-            assert_eq!(problem["detail"], detail);
+            assert_eq!(problem["detail"], "This tool is connected to Team only.");
         }
     }
     for (tokens, slug) in [(&agent, "Bad_Slug"), (&cli, "bob")] {

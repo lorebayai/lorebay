@@ -65,12 +65,12 @@ const namespaceColumn = {
   sections: ["members", "audit-log", "agents"],
 } satisfies ColumnProps;
 const personalColumn = {
-  label: "elena settings",
+  label: "Elena Ortiz's org settings",
   account: {
     kind: "namespace",
-    name: "elena",
-    initial: "e",
-    caption: "Your personal namespace",
+    name: "Elena Ortiz's org",
+    initial: "E",
+    caption: "Org",
   },
   initialSection: serverEntry.id,
   sections: [],
@@ -213,8 +213,8 @@ export const LongNamesOnPhone: Story = {
           ...personalColumn,
           account: {
             ...personalColumn.account,
-            name: "aleksandra-wisniewska-kowalczyk",
-            initial: "a",
+            name: "Aleksandra Wiśniewska-Kowalczyk's org",
+            initial: "A",
           },
         },
       ]}

@@ -16,8 +16,8 @@ use crate::repository::{MemberRepository, PersonRepository};
 use crate::repository::{SpaceRepository, SpaceSlugRepository};
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, CallerError, LibraryState, OrgRole, Tenant,
-    TenantError, TenantKind, TenantSlug, person_by_id, read_role, require_live_tenant,
-    resolve_tenant_slug, tenants_by_id,
+    TenantError, TenantKind, TenantSlug, namespace_name, person_by_id, read_role,
+    require_live_tenant, resolve_tenant_slug, tenants_by_id,
 };
 
 #[derive(Debug, Error)]
@@ -97,6 +97,7 @@ pub struct Namespace {
     pub id: String,
     pub slug: String,
     pub name: String,
+    pub person_name: Option<String>,
     pub kind: TenantKind,
     pub address: String,
     pub role: Option<OrgRole>,
@@ -219,10 +220,12 @@ async fn namespace_at(
         state.settings().web_base.trim_end_matches('/'),
         tenant.slug
     );
+    let named = namespace_name(caller.tenant_kind, tenant.name);
     Ok(Namespace::builder()
         .id(tenant.id)
         .slug(tenant.slug)
-        .name(tenant.name)
+        .name(named.name)
+        .person_name(named.person_name)
         .kind(caller.tenant_kind)
         .address(address)
         .role(if caller.tenant_kind == TenantKind::Org {
@@ -271,8 +274,7 @@ async fn wrong_namespace_error(
         return Ok(TenantError::NotFound);
     };
     Ok(CallerError::OtherNamespace {
-        own: own.name,
-        called: slug.to_owned(),
+        own: namespace_name(caller.tenant_kind, own.name).name,
     }
     .into())
 }

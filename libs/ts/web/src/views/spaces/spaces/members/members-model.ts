@@ -62,10 +62,17 @@ export interface RosterPerson {
   agents: readonly RosterAgent[];
   formerAgents?: readonly RosterAgent[];
   capReason?: string;
+  /** The picker's line for a role limit; `capReason` is the shorter one on the row. */
+  capNote?: string;
   roleChoices?: readonly RoleChoice[];
   lockReason?: string;
   mayRemove?: boolean;
   throughReach?: boolean;
+}
+/** An agent as the subject of the dialog that makes it a Viewer. */
+export function agentAsMember(agent: RosterAgent): RosterPerson {
+  const { id, name, role, roleChoices } = agent;
+  return { id, name, role, roleChoices, joined: "", agents: [agent] };
 }
 export interface AddPersonCandidate {
   id: string;

@@ -1,6 +1,10 @@
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, OnConflict, Query};
-use sea_orm::{ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter, Set};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, PaginatorTrait, QueryFilter, Set,
+};
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::space_tenant_slug::{ActiveModel, Column, Entity, Model};
@@ -23,7 +27,7 @@ impl<C: ConnectionTrait> TenantSlugRepository<'_, C> {
         let tenant = require_stored_id(tenant)?;
         Entity::insert(ActiveModel {
             slug: Set(slug.to_owned()),
-            tenant_id: Set(tenant),
+            tenant_id: Set(Some(tenant)),
             retained_at: Set(None),
         })
         .on_conflict(
@@ -73,27 +77,25 @@ impl<C: ConnectionTrait> TenantSlugRepository<'_, C> {
         Ok(())
     }
 
-    pub async fn delete_reservations(&self, tenant: &str, current: &str) -> Result<(), DbErr> {
-        let Some(tenant) = stored_id(tenant) else {
-            return Ok(());
-        };
-        Entity::delete_many()
+    pub async fn count_old(&self, tenant: Uuid) -> Result<u64, DbErr> {
+        Entity::find()
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::RetainedAt.is_not_null())
-            .filter(Column::Slug.ne(current))
-            .exec(self.connection)
-            .await?;
-        Ok(())
+            .count(self.connection)
+            .await
     }
 
-    pub async fn delete_for_tenant(&self, tenant: &str) -> Result<(), DbErr> {
-        let Some(tenant) = stored_id(tenant) else {
-            return Ok(());
-        };
-        Entity::delete_many()
+    /// Leaves a deleted tenant's slugs taken, naming nothing.
+    pub async fn forget_tenant(&self, tenant: Uuid) -> Result<u64, DbErr> {
+        Ok(Entity::update_many()
+            .col_expr(Column::TenantId, Expr::value(None::<Uuid>))
+            .col_expr(
+                Column::RetainedAt,
+                Expr::value(None::<DateTimeWithTimeZone>),
+            )
             .filter(Column::TenantId.eq(tenant))
             .exec(self.connection)
-            .await?;
-        Ok(())
+            .await?
+            .rows_affected)
     }
 }

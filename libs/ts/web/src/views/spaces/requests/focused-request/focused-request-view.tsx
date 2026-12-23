@@ -135,6 +135,7 @@ export function FocusedRequestView({
 
   const detail = (
     <RequestDetail
+      key={detailRequest.id}
       request={detailRequest}
       shortcuts
       answerScope={answerScope}

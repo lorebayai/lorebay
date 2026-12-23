@@ -175,7 +175,7 @@ pub(crate) const TASK_REVIEW_OPEN: ErrorCode = ErrorCode {
 pub(crate) const TENANT_PERSONAL_NAMESPACE: ErrorCode = ErrorCode {
     code: "tenant.personal_namespace",
     status: 409,
-    title: "Personal namespace",
+    title: "A person's own org",
     exit_code: 1,
 };
 pub(crate) const TASK_PASSAGE_NOT_DELIVERABLE: ErrorCode = ErrorCode {

@@ -32,7 +32,7 @@ pub enum AddOrgPersonError {
     NotFound,
     #[error(transparent)]
     Person(#[from] PersonError),
-    #[error("{name} is a Personal namespace.")]
+    #[error("{name}'s org is only for {name}, so no one else can join it.")]
     PersonalNamespace { name: String },
     #[error("Only admins of {tenant_name} can add people.")]
     RoleNotAllowed { tenant_name: String },
