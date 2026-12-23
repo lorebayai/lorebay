@@ -2113,11 +2113,16 @@ async fn verify_agent_while_sign_in_is_held(db: &TestDatabase) -> Result<()> {
     let before = connection_history(&auth, &cli, sid).await?;
 
     harness.clock.set(t0 + Duration::from_secs(120));
-    let held = hold_row(observer, "agent_sign_in", ("id", sid), LockType::Update).await?;
-    let verified = verify_token(&parts, token(&agent)?).await?;
-    held.rollback().await?;
+    if observer.get_database_backend() == DbBackend::Postgres {
+        let row = ("agent_sign_in", sid);
+        assert_verifies_without_waiting(&parts, token(&agent)?, observer, row).await?;
+    } else {
+        let held = hold_row(observer, "agent_sign_in", ("id", sid), LockType::Update).await?;
+        let verified = verify_token(&parts, token(&agent)?).await?;
+        held.rollback().await?;
+        assert!(verified.is_some());
+    }
 
-    assert!(verified.is_some());
     let after = connection_history(&auth, &cli, sid).await?;
     assert_eq!(after["last_used_at"], before["last_used_at"]);
     Ok(())
