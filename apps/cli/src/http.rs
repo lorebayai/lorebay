@@ -376,7 +376,7 @@ impl Http {
                 };
                 match self.call(&retry_auth, request, retry).await {
                     Err(err) if err.body()[CODE] == AUTH_UNAUTHORIZED => {
-                        Err(agent_shell::sentence_a())
+                        Err(agent_shell::sentence_a(agent.tool))
                     }
                     other => other,
                 }

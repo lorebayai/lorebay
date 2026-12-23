@@ -25,7 +25,7 @@ account, namespace, endpoint and live-stream answers.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `WEB__FIXTURE__VARIANT` | `rail` | `rail`, `any`, `signed_out`, `permission`, `mode`, `space_mode`, `settings` or `static`; selected by the journey worker |
+| `WEB__FIXTURE__VARIANT` | `rail` | `rail`, `any`, `signed_out`, `permission`, `mode`, `space_mode`, `settings`, `second-step` or `static`; selected by the journey worker |
 
 The harness supplies the shared [web configuration](../../libs/ts/web/README.md#configuration)
 with owned loopback addresses and a fresh Server Action key. Builds read no

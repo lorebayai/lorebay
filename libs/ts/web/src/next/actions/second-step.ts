@@ -1,9 +1,14 @@
-"use server";
+import "server-only";
 
 import { host } from "@host";
+import { headers } from "next/headers";
+import { redirect, RedirectType } from "next/navigation";
 import { z } from "zod";
 
+import { WebApiError } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
+import { requireViewer } from "../../server/session";
+import { entryAddress } from "../auth/account-entry";
 import {
   authAccess,
   formFields,
@@ -32,20 +37,31 @@ const setupInput = z.discriminatedUnion("intent", [
   z.object({ intent: z.literal("finish"), code: opaqueCode }),
 ]);
 
+// An action and the page render after it share request headers; a followed redirect has its own.
+const codeAnswers = new WeakSet<object>();
+
+export async function answeredWithBackupCodes() {
+  return codeAnswers.has(await headers());
+}
+
 export async function secondStepAction(
+  viewerId: string,
   next: string | undefined,
   previous: SecondStepResult | null,
   form: FormData,
 ): Promise<SecondStepResult> {
+  "use server";
   const setup =
     previous?.ok && previous.value.kind === "set_up"
       ? previous.value
       : previous?.setup;
-  const allowed = await readAuthPreamble(
-    async () =>
-      (await authAccess("second_step", true)) &&
-      (await readDiscovery()).capabilities.account.includes("second_step"),
-  );
+  const allowed = await readAuthPreamble(async () => {
+    if (!(await authAccess("second_step", true))) return false;
+    const page = entryAddress("second_step", next);
+    if ((await requireViewer(page)).userId !== viewerId)
+      redirect(page, RedirectType.replace);
+    return (await readDiscovery()).capabilities.account.includes("second_step");
+  });
   if (!allowed) return { ok: false, code: "unavailable", setup };
 
   if (formText(form, "intent") === "verify") {
@@ -57,6 +73,7 @@ export async function secondStepAction(
         host.auth.verifySecondStep({
           code: input.data.code,
           backup: input.data.method === "backup",
+          next,
         }),
       { device: true, keepSession: true, signedInNext: next },
     );
@@ -79,6 +96,12 @@ export async function secondStepAction(
         : { code: input.data.code },
     );
   } catch (error) {
+    // The session lost its admission to the setup, so the page asks again what to draw.
+    if (
+      error instanceof WebApiError &&
+      error.code === "session.second_step_required"
+    )
+      redirect(entryAddress("second_step", next), RedirectType.replace);
     return { ...refused(error), setup };
   }
   switch (answer.kind) {
@@ -90,11 +113,13 @@ export async function secondStepAction(
         value: { kind: "set_up", secret: answer.secret, uri: answer.uri },
       };
     case "done":
-      if (answer.backupCodes?.length)
+      if (answer.backupCodes?.length) {
+        codeAnswers.add(await headers());
         return {
           ok: true,
           value: { kind: "backup_codes", codes: answer.backupCodes },
         };
+      }
       redirectAfterAuth(next);
   }
 }

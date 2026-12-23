@@ -88,6 +88,8 @@ export type ConfirmationKind =
 export interface SecondStepCode {
   code: string;
   backup: boolean;
+  /** The second step's page passes its return address, for an answer that leads back to that page. */
+  next?: string;
 }
 
 /** Begins authenticator setup or verifies its first code. */
@@ -114,7 +116,6 @@ export interface SecondStepState {
   waitingForAuthenticator: boolean;
   backupCodesLeft: number;
   requiredBy: readonly string[];
-  codeRules: { authenticator: string; backup: string };
 }
 
 /** Setup details, the new state after a change, or a refusal from the account store. */
@@ -136,6 +137,12 @@ export interface WebAuth {
   ): Promise<AuthAnswer>;
   /** Handles recovery and account email links. Issuers and adapters normalizing links supply the code and its exact purpose. */
   recover(form: RecoveryForm): Promise<AuthAnswer>;
+  /**
+   * Records a pass the account store holds, and says what the second step's page draws: `next` when no code is
+   * needed, `setup` when the session may set up the authenticator, else `code`. It never refuses with
+   * `session.second_step_required`.
+   */
+  resumeSecondStep(): Promise<"next" | "code" | "setup">;
   /** Verifies the second step for the signed-in session. */
   verifySecondStep(code: SecondStepCode): Promise<AuthAnswer>;
   /** Gives the account's current second-step state. */
@@ -253,6 +260,7 @@ export const ossAuth: WebAuth = {
     }
   },
   recover: refuseUnsupported,
+  resumeSecondStep: rejectUnsupported,
   verifySecondStep: refuseUnsupported,
   readSecondStep: rejectUnsupported,
   setUpSecondStep: refuseUnsupported,

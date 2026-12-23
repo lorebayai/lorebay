@@ -618,6 +618,12 @@ async fn assert_retained_short_link(f: &Fixture, space: &Space) {
     for (table, column, value, present) in [
         ("space", "id", Expr::val(uid(&space.id)), false),
         ("space_task", "space_id", Expr::val(uid(&space.id)), false),
+        (
+            "space_search_name",
+            "space_id",
+            Expr::val(uid(&space.id)),
+            false,
+        ),
         ("space_goal", "space_id", Expr::val(uid(&space.id)), false),
         (
             "space_goal_pursuit",

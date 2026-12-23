@@ -19,7 +19,7 @@ fn proposals_path() -> String {
     format!("{}/proposals", knowledge_path())
 }
 
-pub(super) async fn authorize_claude_agent(server: &Server, owner: &Value, name: &str) -> Value {
+pub(crate) async fn authorize_claude_agent(server: &Server, owner: &Value, name: &str) -> Value {
     let client_id = server
         .register_client_with(json!({
             "client_name": name,

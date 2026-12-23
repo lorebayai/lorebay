@@ -1715,7 +1715,7 @@ async fn assert_declined_task_update(server: &Server, alice: &Value, id: &str) {
     );
 }
 
-async fn finish_for_verdict(
+pub(super) async fn finish_for_verdict(
     server: &Server,
     agent: &Value,
     title: &str,
@@ -1783,6 +1783,15 @@ async fn assert_contributor_decisions_and_refusals(
     assert!(bob_decisions.contains(&"decline_task"));
     assert_eq!(bob_req["decisions"][0]["bound"]["version"], 1);
     assert!(bob_req["decisions"][0]["bound"]["task"].is_string());
+    assert_contributor_and_viewer_refusals(server, (dave, bob_agent), &bob_path).await;
+    bob_path
+}
+
+async fn assert_contributor_and_viewer_refusals(
+    server: &Server,
+    (dave, bob_agent): (&Value, &Value),
+    bob_path: &str,
+) {
     for (verb, payload) in [
         ("accept", json!({"version": 1})),
         ("return", json!({"version": 1, "reason": "Viewer cannot"})),
@@ -1801,6 +1810,11 @@ async fn assert_contributor_decisions_and_refusals(
             "access.role_not_allowed",
         )
         .await;
+        let expected = if verb == "accept" {
+            (StatusCode::FORBIDDEN, "access.role_not_allowed")
+        } else {
+            (StatusCode::UNPROCESSABLE_ENTITY, "validation.failed")
+        };
         assert_problem(
             request(
                 server,
@@ -1810,15 +1824,14 @@ async fn assert_contributor_decisions_and_refusals(
                 payload,
             )
             .await,
-            StatusCode::FORBIDDEN,
-            "caller.person_only",
+            expected.0,
+            expected.1,
         )
         .await;
     }
-    bob_path
 }
 
-async fn post_verdict_ok(
+pub(super) async fn post_verdict_ok(
     server: &Server,
     caller: &Value,
     key: &str,
@@ -2101,6 +2114,8 @@ async fn assert_resolved_accept_request(server: &Server, alice: &Value, req_id: 
     .unwrap();
     assert_eq!(req_read["status"], "resolved");
     assert_eq!(req_read["resolution"]["decision"], "accept_task");
+    assert_eq!(req_read["resolution"]["relay"], Value::Null);
+    assert_eq!(req_read["resolution"]["not_me"], Value::Null);
     assert!(
         req_read["resolution"]["outcome"]
             .as_str()

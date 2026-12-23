@@ -32,9 +32,8 @@ type Props = {
   methodHref: string;
   backHref?: string;
   nextHref: string;
-  waiting: boolean;
-  backupCodesLeft: number;
-  codeRules: { authenticator: string; backup: string };
+  step: "code" | "setup";
+  codeRules?: { authenticator: string; backup: string };
 };
 
 const phoneMedia = "(width <= 640px)";
@@ -53,8 +52,7 @@ export function SecondStepClient({
   methodHref,
   backHref,
   nextHref,
-  waiting,
-  backupCodesLeft,
+  step,
   codeRules,
 }: Props) {
   const { result, formAction, pending, onSubmit } = useAuthSubmission(action);
@@ -79,7 +77,7 @@ export function SecondStepClient({
     ? "codes"
     : setup
       ? "setup"
-      : waiting
+      : step === "setup"
         ? "start"
         : "verify";
   const root = useRef<HTMLDivElement>(null);
@@ -128,7 +126,7 @@ export function SecondStepClient({
             key: setup.secret,
             qrPayload: uri,
             authenticatorHref: uri,
-            codeRule: codeRules.authenticator,
+            codeRule: codeRules?.authenticator,
             qrOpen,
             verification:
               invalid && !pending
@@ -146,7 +144,7 @@ export function SecondStepClient({
       );
     }
 
-    if (waiting)
+    if (step === "setup")
       return (
         <SetUpAgainView
           busy={pending}
@@ -164,19 +162,11 @@ export function SecondStepClient({
             ? { kind: "checking" }
             : invalid
               ? { kind: "wrong", value: sent }
-              : {
-                  kind:
-                    result?.ok === false
-                      ? "refused"
-                      : method === "backup" && backupCodesLeft === 0
-                        ? "lost-phone"
-                        : "ready",
-                }
+              : { kind: result?.ok === false ? "refused" : "ready" }
         }
         refusal={result?.ok === false ? result.detail : undefined}
         codeRules={codeRules}
         initialMethod={method}
-        lastBackupCode={backupCodesLeft === 1}
         controls={controls({ intent: "verify", method })}
         methodHref={methodHref}
         backHref={backHref}

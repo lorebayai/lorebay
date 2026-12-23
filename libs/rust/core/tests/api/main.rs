@@ -92,6 +92,11 @@ mod personal_context;
 mod pins;
 #[expect(
     clippy::unwrap_used,
+    reason = "assertion failures fail the name index scenarios"
+)]
+mod search;
+#[expect(
+    clippy::unwrap_used,
     reason = "assertion failures fail the deletion scenarios"
 )]
 mod space_delete;

@@ -16,6 +16,7 @@ import {
   type DialogContentProps,
 } from "../../../primitives/dialog";
 import { Link } from "../../../primitives/link";
+import { LtrValue } from "../../../primitives/ltr-value";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { partClassName } from "../../../styles/part-class-name";
 import styles from "./request-pane.module.css";
@@ -154,18 +155,20 @@ export function RequestRef({
         className: partClassName(styles.reference, className),
         children: (
           <>
-            <Link href={space.href}>{space.label}</Link>
+            <Link href={space.href}>
+              <bdi>{space.label}</bdi>
+            </Link>
             {target && (
               <span className={styles.referenceTarget}>
                 <Link href={target.href}>
                   {target.objectKey && (
                     <>
-                      <span className={styles.referenceKey}>
+                      <LtrValue className={styles.referenceKey}>
                         {target.objectKey}
-                      </span>{" "}
+                      </LtrValue>{" "}
                     </>
                   )}
-                  {target.title}
+                  <bdi>{target.title}</bdi>
                 </Link>
               </span>
             )}

@@ -15,6 +15,7 @@ import {
 } from "../flows";
 import { expectLinkNotice } from "../pages/notices";
 import { Shell } from "../pages/shell";
+import { SignInPage } from "../pages/sign-in";
 import { UnsubscribePage } from "../pages/unsubscribe";
 
 async function readSettings(discovery: Discovery, session: Session) {
@@ -128,7 +129,6 @@ test("web/catch-up/notifications: Open an unsubscribe link signed out, outside t
 }) => {
   const { api, web } = discovery.bases;
   if (!test.needs("surface.unsubscribe")) {
-    // TODO(#676): a signed-out person at an unreleased unsubscribe link goes through sign-in.
     const org = await target.makeOrg(1);
     if (
       !(await needsWithRefusals(
@@ -138,6 +138,12 @@ test("web/catch-up/notifications: Open an unsubscribe link signed out, outside t
     ) {
       return;
     }
+    await test.step("signed out, an unreleased unsubscribe link goes through sign-in", async () => {
+      const query = new URLSearchParams({ token: randomUUID() });
+      await new SignInPage(page, web).expectRedirectFrom(
+        at(web, `notifications/unsubscribe?${query}`),
+      );
+    });
     const { page: signedIn } = await signIn(org, personAt(org, 0));
     await test.step("an unreleased unsubscribe link shows a signed-in person the link notice", async () => {
       await new UnsubscribePage(signedIn, web).open(randomUUID());

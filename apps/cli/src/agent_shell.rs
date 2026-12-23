@@ -1,12 +1,18 @@
 use std::env;
-use std::io;
+use std::fs::File;
+use std::io::{self, Read};
+use std::os::fd::OwnedFd;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
 use lorebay_types::Secret;
 use reqwest::Method;
-use serde::Deserialize;
+use rustix::fs::{FileType, Mode, OFlags, fstat, open, openat};
+use rustix::io::Errno;
+use rustix::process::geteuid;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
@@ -17,11 +23,38 @@ use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
 use crate::commands::api_path;
-use crate::constants::{AGENT_SHELL_ENV, CALLER_PERSON_ONLY, CLI_LOGIN_REQUIRED, NAMESPACES};
+use crate::constants::{
+    AGENT_SHELL_ENV, AGENT_SHELLS_DIR, CALLER_PERSON_ONLY, CLAUDE_SESSION_ENV, CLI_LOGIN_REQUIRED,
+    CODEX_SESSION_ENV, HOME_FOLDER, NAMESPACES,
+};
 use crate::credentials::{Bases, Credential, Session, SignIn, Store};
 use crate::error::{Failure, Result};
 use crate::http::{Discovery, Http, allowed, invalid_response};
 use crate::output::Outcome;
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Tool {
+    ClaudeCode,
+    Codex,
+}
+
+impl Tool {
+    pub(crate) fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Self::ClaudeCode => ("Claude", "Claude Code"),
+            Self::Codex => ("Codex", "Codex"),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Pointer {
+    tool: Tool,
+    server: String,
+    session: String,
+    command: Vec<String>,
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct AgentShell {
@@ -29,7 +62,7 @@ pub(crate) struct AgentShell {
     pub session: String,
     pub pointer_namespace: String,
     pub space: Option<String>,
-    pub tool: String,
+    pub tool: Tool,
     pub bases: Bases,
     pub surfaces: Vec<String>,
     pub discovery: Discovery,
@@ -52,14 +85,6 @@ struct AgentTokenState {
 }
 
 #[derive(Deserialize)]
-struct Pointer {
-    tool: String,
-    server: String,
-    session: String,
-    command: Vec<String>,
-}
-
-#[derive(Deserialize)]
 struct CommandAnswer {
     session: String,
     #[serde(default)]
@@ -72,13 +97,17 @@ struct CommandAnswer {
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
-const CLAUDE_CODE_TOOL: &str = "claude-code";
-const SENTENCE_A: &str = "Lorebay access through Claude Code has expired. Make one Lorebay call through MCP, then run this command again.";
 const SENTENCE_B: &str = "This session has no Lorebay agent yet. Call get_session_start through MCP, then run this command again.";
 const SENTENCE_C: &str = "This shell can't use its tool's Lorebay connection. Use MCP for this command, or start a new session.";
 
-pub(crate) fn sentence_a() -> Failure {
-    Failure::local(CLI_LOGIN_REQUIRED, SENTENCE_A)
+pub(crate) fn sentence_a(tool: Tool) -> Failure {
+    let (_, tool_long) = tool.names();
+    Failure::local(
+        CLI_LOGIN_REQUIRED,
+        format!(
+            "Lorebay access through {tool_long} has expired. Make one Lorebay call through MCP, then run this command again."
+        ),
+    )
 }
 
 pub(crate) fn sentence_b() -> Failure {
@@ -89,22 +118,30 @@ pub(crate) fn sentence_c() -> Failure {
     Failure::local(CLI_LOGIN_REQUIRED, SENTENCE_C)
 }
 
-pub(crate) async fn from_environment() -> Result<Option<AgentShell>> {
+// `None` means no agent's sign-in is present, so the person acts.
+pub(crate) fn read_pointer() -> Result<Option<Pointer>> {
     let Some(raw) = env::var_os(AGENT_SHELL_ENV) else {
-        return Ok(None);
+        return read_codex_pointer();
     };
-    let text = raw.to_str().ok_or_else(sentence_c)?;
-    let pointer: Pointer = serde_json::from_str(text).map_err(|_| sentence_c())?;
-    if pointer.tool != CLAUDE_CODE_TOOL {
-        return Err(sentence_c());
-    }
-    let pointer_namespace = parse_server_namespace(&pointer.server)?;
-    if pointer.session.is_empty()
-        || env::var("CLAUDE_CODE_SESSION_ID").ok().as_deref() != Some(pointer.session.as_str())
-        || env::var_os("CODEX_SESSION_ID").is_some_and(|value| !value.is_empty())
+    let pointer: Pointer = raw
+        .to_str()
+        .and_then(|text| serde_json::from_str(text).ok())
+        .ok_or_else(sentence_c)?;
+    if pointer.tool != Tool::ClaudeCode
+        || pointer.session.is_empty()
+        || env::var(CLAUDE_SESSION_ENV).ok().as_deref() != Some(pointer.session.as_str())
+        || env::var_os(CODEX_SESSION_ENV).is_some_and(|value| !value.is_empty())
     {
         return Err(sentence_c());
     }
+    Ok(Some(pointer))
+}
+
+pub(crate) async fn from_environment() -> Result<Option<AgentShell>> {
+    let Some(pointer) = read_pointer()? else {
+        return Ok(None);
+    };
+    let pointer_namespace = parse_server_namespace(&pointer.server)?;
     let (token, agent_id, space) = read_command_answer(&pointer.command, &pointer.session).await?;
     let discovery = Http::new()?.discover(&pointer.server).await?;
     verify_mcp_base(&discovery.bases.mcp, &pointer_namespace, &pointer.server)?;
@@ -143,7 +180,7 @@ impl AgentShell {
     pub(crate) async fn refresh_token(&self) -> Result<Secret<String>> {
         let mut state = self.token_state.lock().await;
         if state.refreshed {
-            return Err(sentence_a());
+            return Err(sentence_a(self.tool));
         }
         state.refreshed = true;
         let (new_token, new_agent_id, _) =
@@ -152,14 +189,10 @@ impl AgentShell {
             return Err(sentence_c());
         }
         if new_token.expose() == state.token.expose() {
-            return Err(sentence_a());
+            return Err(sentence_a(self.tool));
         }
         state.token = new_token.clone();
         Ok(new_token)
-    }
-
-    pub(crate) fn tool_names(&self) -> (&'static str, &'static str) {
-        ("Claude", "Claude Code")
     }
 }
 
@@ -185,7 +218,7 @@ pub(crate) async fn read_names(store: &Store, agent: &AgentShell) -> Result<Agen
 
 pub(crate) async fn refuse_login(store: &Store, agent: &AgentShell) -> Result<Outcome> {
     let names = read_names(store, agent).await?;
-    let (tool_short, tool_long) = agent.tool_names();
+    let (tool_short, tool_long) = agent.tool.names();
     Err(Failure::local(
         CALLER_PERSON_ONLY,
         format!(
@@ -208,6 +241,68 @@ pub(crate) async fn refuse_person_only(
             names.sponsor_name
         ),
     ))
+}
+
+fn read_codex_pointer() -> Result<Option<Pointer>> {
+    let Some(raw) = env::var_os(CODEX_SESSION_ENV).filter(|id| !id.is_empty()) else {
+        return Ok(None);
+    };
+    // The ID names a file, so only the form Codex sets is taken.
+    let session = raw
+        .to_str()
+        .filter(|id| Uuid::parse_str(id).is_ok_and(|parsed| parsed.to_string() == *id))
+        .ok_or_else(sentence_c)?;
+    let home = env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .ok_or_else(sentence_c)?;
+    let folder = PathBuf::from(home).join(HOME_FOLDER).join(AGENT_SHELLS_DIR);
+    let Some(bytes) = read_private_file(&folder, &format!("{session}.json"))? else {
+        return Ok(None);
+    };
+    let pointer: Pointer = serde_json::from_slice(&bytes).map_err(|_| sentence_c())?;
+    if pointer.tool != Tool::Codex
+        || pointer.session != session
+        || env::var_os(CLAUDE_SESSION_ENV).is_some_and(|value| !value.is_empty())
+    {
+        return Err(sentence_c());
+    }
+    Ok(Some(pointer))
+}
+
+// The file names a command to run, so only the person may have written the folder and the file.
+fn read_private_file(folder: &Path, name: &str) -> Result<Option<Vec<u8>>> {
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let folder = match open(folder, flags | OFlags::DIRECTORY, Mode::empty()) {
+        Err(Errno::NOENT) => return Ok(None),
+        opened => opened.map_err(|_| sentence_c())?,
+    };
+    check_private(&folder, FileType::Directory)?;
+    // `NONBLOCK` keeps a FIFO from blocking the open.
+    let file = match openat(&folder, name, flags | OFlags::NONBLOCK, Mode::empty()) {
+        Err(Errno::NOENT) => return Ok(None),
+        opened => opened.map_err(|_| sentence_c())?,
+    };
+    check_private(&file, FileType::RegularFile)?;
+    let mut buffer = Vec::new();
+    File::from(file)
+        .take((MAX_OUTPUT_BYTES + 1) as u64)
+        .read_to_end(&mut buffer)
+        .map_err(|_| sentence_c())?;
+    if buffer.len() > MAX_OUTPUT_BYTES {
+        return Err(sentence_c());
+    }
+    Ok(Some(buffer))
+}
+
+fn check_private(handle: &OwnedFd, expected: FileType) -> Result<()> {
+    let stat = fstat(handle).map_err(|_| sentence_c())?;
+    if FileType::from_raw_mode(stat.st_mode) != expected
+        || stat.st_uid != geteuid().as_raw()
+        || stat.st_mode & 0o077 != 0
+    {
+        return Err(sentence_c());
+    }
+    Ok(())
 }
 
 fn required_str(value: &Value, field: &str) -> Result<String> {

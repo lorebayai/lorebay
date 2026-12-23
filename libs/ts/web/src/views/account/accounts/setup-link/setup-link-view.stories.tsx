@@ -17,6 +17,7 @@ const controls = {
 };
 const confirmControls = { action: fn() };
 const switchAccount = { action: fn() };
+const signInHref = sampleBases.web + routePath("sign_in");
 
 const offer = {
   organization: demo.org,
@@ -192,16 +193,24 @@ export const ConfirmLinkRateLimited: Story = {
     },
   },
 };
-export const Ended: Story = {
-  name: "Ended",
-  args: {
-    state: "ended",
-    sentence: "This setup link was used or has expired. Ask for a new one.",
-  },
-};
+const ended = {
+  state: "ended",
+  sentence: "This setup link was used or has expired. Ask for a new one.",
+} satisfies SetupLinkViewProps;
+export const Ended: Story = { name: "Ended", args: ended };
 export const EndedPhone: Story = {
   ...Ended,
   name: "Ended on a phone",
+  globals: phone,
+};
+export const EndedSignedOut: Story = {
+  ...Ended,
+  name: "Ended signed out",
+  args: { ...ended, signInHref },
+};
+export const EndedSignedOutPhone: Story = {
+  ...EndedSignedOut,
+  name: "Ended signed out on a phone",
   globals: phone,
 };
 export const NotOffered: Story = {
@@ -209,6 +218,7 @@ export const NotOffered: Story = {
   args: {
     state: "not_offered",
     sentence: `${demo.org}'s people come from its Users file, so Lorebay gives no setup links here.`,
+    signInHref,
   },
 };
 export const NotOfferedPhone: Story = {

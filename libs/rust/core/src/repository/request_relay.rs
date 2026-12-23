@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use sea_orm::sea_query::LockType;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -8,8 +10,8 @@ use uuid::Uuid;
 
 use super::member::reader_active_spaces;
 use crate::domain::stored::stored_time;
-use crate::entity::space_person_request as request;
 use crate::entity::space_request_relay::{ActiveModel, Column, Entity, Model};
+use crate::entity::{space_person_request as request, space_task_verdict};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -110,6 +112,27 @@ impl<C: ConnectionTrait> RequestRelayRepository<'_, C> {
         model.voided_at = Set(Some(at));
         model.updated_at = Set(at);
         model.update(self.connection).await?;
+        Ok(())
+    }
+
+    pub async fn delete_for_results(&self, result_ids: &[Uuid]) -> Result<(), DbErr> {
+        let ids: Vec<_> = result_ids
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        for chunk in ids.chunks(super::RESULT_BATCH) {
+            let verdicts = space_task_verdict::Entity::find()
+                .select_only()
+                .column(space_task_verdict::Column::Id)
+                .filter(space_task_verdict::Column::TaskResultId.is_in(chunk.iter().copied()))
+                .into_query();
+            Entity::delete_many()
+                .filter(Column::Id.in_subquery(verdicts))
+                .exec(self.connection)
+                .await?;
+        }
         Ok(())
     }
 }

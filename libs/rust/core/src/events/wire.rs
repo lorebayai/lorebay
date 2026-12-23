@@ -1021,7 +1021,7 @@ async fn complete(
         COMMENT_ADDED | COMMENT_EDITED => take_recipients(event),
         FILE_VERSION_DELETED => mark_owner_authorized(transaction, record, event).await,
         SPACE_ARCHIVED => space_archive_moment(transaction, event).await,
-        AGENT_DECLINED | AGENT_REMOVED => {
+        AGENT_DECLINED | AGENT_OK_GIVEN | AGENT_REMOVED => {
             agent_removal_moment(transaction, record.operation, kind, event).await
         }
         MEMBER_ADDED | MEMBER_REMOVED => {
@@ -1071,17 +1071,18 @@ async fn agent_removal_moment(
     event: &mut Event,
 ) -> Result<()> {
     let declined = kind == AGENT_DECLINED;
+    let ok_admitted = kind == AGENT_OK_GIVEN
+        && event.metadata.get("member_state").and_then(Value::as_str) == Some("active");
     let direct = operation == WriteOperation::RemoveAgent
         && event.metadata.get("cause").and_then(Value::as_str) == Some("agent_removed");
-    if (declined || direct)
+    if (declined || ok_admitted || direct)
         && let (Some(space), Some(agent)) = (event.refs.space_id, agent_subject(event))
         && let Some(member) = MemberRepository::builder()
             .connection(transaction)
             .build()
             .by_agent(space, agent)
             .await?
-        && (declined
-            || event.actor.as_ref().map(|actor| actor.person_id) != Some(member.account_id))
+        && event.actor.as_ref().map(|actor| actor.person_id) != Some(member.account_id)
     {
         event.recipients = vec![member.account_id];
     }

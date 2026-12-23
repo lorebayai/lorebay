@@ -4,6 +4,7 @@ import { Icon } from "../../icon";
 import { Button } from "../button";
 import { CopyButton } from "../copy-button";
 import { Input } from "../input";
+import { LtrValue } from "../ltr-value";
 import { StateChip } from "../state-chip";
 import {
   Popover,
@@ -49,6 +50,7 @@ function ShareLinkFields({
       <PopoverTitle className={styles.title}>Link to {goal}</PopoverTitle>
       <Input
         ref={input}
+        dir="ltr"
         className={styles.link}
         aria-label={`Link to ${goal}`}
         value={url}
@@ -128,7 +130,9 @@ export function SharePopoverExample({
                 className={styles.progress}
               >
                 <span className={styles.track} aria-hidden="true" />
-                <span aria-hidden="true">2 of 5</span>
+                <span aria-hidden="true">
+                  <LtrValue>2 of 5</LtrValue>
+                </span>
               </span>
             ))}
         </div>

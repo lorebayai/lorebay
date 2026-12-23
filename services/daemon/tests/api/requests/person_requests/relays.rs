@@ -169,6 +169,65 @@ async fn feed_keeps_outcomes_of_taken_back_question_and_approval_relays() {
         let lines = answer_lines(&server, &sam, &relayed["id"], 1).await;
         assert_eq!(lines, vec![json!(format!("answer: {outcome}"))]);
     }
+    assert_voided_verdict_feed_outcome(&server, &sam, &juno, (&harbor, sam_id.as_str().unwrap()))
+        .await;
+}
+
+async fn assert_voided_verdict_feed_outcome(
+    server: &Server,
+    sam: &Value,
+    juno: &Value,
+    (harbor, sam_id): (&Value, &str),
+) {
+    let task = tasks::create(server, harbor, "team", "Feed verdict").await;
+    let done = request(
+        server,
+        harbor,
+        Method::POST,
+        &format!(
+            "{}/{}/finish",
+            tasks::tasks_path(),
+            task["task_id"].as_str().unwrap()
+        ),
+        json!({"state":"done","review":true,"reviewer":sam_id,"result":{"headline":"Done"}}),
+    )
+    .await
+    .json::<Value>()
+    .await
+    .unwrap();
+    let req_id = done["review_request"]["id"].as_str().unwrap();
+    call(
+        server,
+        juno,
+        "accept_task",
+        json!({"task_id":task["task_id"],"version":1,"quote":WORDS}),
+    )
+    .await;
+    let resolved = read(server, sam, req_id).await;
+    let decision = resolved["resolution"]["not_me"]["decision"].clone();
+    let path = format!("{}/not-me", by_key(req_id));
+    let preview = assert_problem(
+        request(
+            server,
+            sam,
+            Method::POST,
+            &path,
+            json!({"decision":decision}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await["preview"]
+        .clone();
+    let payload = json!({"decision":decision,"confirm":true,"preview":preview});
+    body(
+        request(server, sam, Method::POST, &path, payload).await,
+        StatusCode::OK,
+    )
+    .await;
+    let lines = answer_lines(server, sam, &json!(req_id), 1).await;
+    assert_eq!(lines, vec![json!("answer: Accepted")]);
 }
 
 async fn setup_relay() -> (Server, Value, Value, Value) {

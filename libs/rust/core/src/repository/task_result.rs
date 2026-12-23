@@ -23,6 +23,28 @@ impl<C: ConnectionTrait> TaskResultRepository<'_, C> {
         Entity::find_by_id(id).one(self.connection).await
     }
 
+    pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids: Vec<_> = ids
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let mut rows = Vec::new();
+        for chunk in ids.chunks(500) {
+            rows.extend(
+                Entity::find()
+                    .filter(Column::Id.is_in(chunk.iter().copied()))
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
     pub async fn by_task_version(
         &self,
         task_id: Uuid,
@@ -60,15 +82,12 @@ impl<C: ConnectionTrait> TaskResultRepository<'_, C> {
         &self,
         id: Uuid,
         review_state: &str,
-        review_changed_at: DateTimeWithTimeZone,
+        review_changed_at: Option<DateTimeWithTimeZone>,
         updated_at: DateTimeWithTimeZone,
     ) -> Result<(), DbErr> {
         Entity::update_many()
             .col_expr(Column::ReviewState, Expr::value(review_state))
-            .col_expr(
-                Column::ReviewChangedAt,
-                Expr::value(Some(review_changed_at)),
-            )
+            .col_expr(Column::ReviewChangedAt, Expr::value(review_changed_at))
             .col_expr(Column::UpdatedAt, Expr::value(updated_at))
             .filter(Column::Id.eq(id))
             .exec(self.connection)

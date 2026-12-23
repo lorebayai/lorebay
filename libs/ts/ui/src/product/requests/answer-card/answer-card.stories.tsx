@@ -16,6 +16,7 @@ import { Tray, TrayHeader } from "../../../primitives/tray";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { ProposalCardDetail } from "../../goals/proposal-card";
 import { launchProposal } from "../../goals/proposal-card/proposal-card.fixtures";
+import { rightToLeft } from "../../story-data/right-to-left";
 import type { AnswerPick } from "../answer-options";
 import { RequestChip } from "../request-chip";
 import { RequestRowHeld } from "../request-row";
@@ -351,9 +352,11 @@ function InboxStage({
 }
 
 export const Question: Story = {
+  tags: ["rtl"],
   render: () => <InboxStage initial="question" />,
 };
 export const Approval: Story = {
+  tags: ["rtl"],
   render: () => <InboxStage initial="approval" />,
 };
 export const Review: Story = { render: () => <InboxStage initial="review" /> };
@@ -373,4 +376,48 @@ export const WorstCase: Story = {
 export const Phone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   render: () => <InboxStage initial="question" phone />,
+};
+
+const arabic = rightToLeft.request;
+
+function ArabicCards() {
+  const { request } = frames.question;
+  return (
+    <main className={styles.preview}>
+      <Card>
+        <AnswerCard
+          request={{
+            ...request,
+            kind: "Question",
+            question: arabic.question,
+            why: arabic.why,
+            meanwhile: arabic.meanwhile,
+            fallback: arabic.fallback,
+          }}
+          answerOptions={{
+            options: arabic.options.map((label) => ({ id: label, label })),
+          }}
+        />
+      </Card>
+      <Card>
+        <AnswerCard
+          {...frames.approval}
+          request={{
+            ...frames.approval.request,
+            question: arabic.question,
+          }}
+        />
+      </Card>
+    </main>
+  );
+}
+
+export const RightToLeft: Story = {
+  globals: { direction: "rtl" },
+  render: () => <ArabicCards />,
+};
+
+export const RightToLeftPhone: Story = {
+  globals: { ...Phone.globals, direction: "rtl" },
+  render: () => <ArabicCards />,
 };

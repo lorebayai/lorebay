@@ -431,6 +431,8 @@ async fn insert_account(
                 email: row.email,
                 email_key: row.email_key,
                 email_verified_at: row.email_verified_at,
+                hosted_change_claim_id: None,
+                hosted_change_claim_expires_at: None,
                 username_confirmed_at: row.username_confirmed.then_some(now),
                 time_zone: row.time_zone,
                 photo_object_id: None,

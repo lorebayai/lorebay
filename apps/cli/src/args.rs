@@ -631,7 +631,10 @@ pub(crate) enum KnowledgeCommand {
     Dismiss {
         #[arg(long, help = "Space containing the proposal")]
         space: Option<String>,
-        #[arg(value_name = "PROPOSAL", help = "Proposal UUID")]
+        #[arg(
+            value_name = "PROPOSAL",
+            help = "Proposal ID, or its request's key, address or short link (R-15/K-3 picks one of several)"
+        )]
         proposal: String,
     },
     /// Change an entry's name, summary or content.

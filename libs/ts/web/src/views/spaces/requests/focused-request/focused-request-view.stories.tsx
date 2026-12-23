@@ -175,6 +175,7 @@ export const QuestionPagePhone: Story = {
 };
 
 export const ApprovalPage: Story = {
+  tags: ["rtl"],
   name: "Standalone request page · Approval",
   args: {
     variant: "page",
@@ -189,6 +190,7 @@ export const ApprovalPage: Story = {
 };
 
 export const ApprovalPagePhone: Story = {
+  tags: ["rtl"],
   name: "Phone · standalone Approval page",
   args: {
     ...ApprovalPage.args,

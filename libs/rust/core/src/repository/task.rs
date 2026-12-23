@@ -17,12 +17,12 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::DepartureSpaces;
 use super::member::{readable_spaces_subquery, reader_active_spaces};
 use super::request_hold::{
     PickDeadlines, RequestHoldRepository, effective_request_status, effective_waits_on,
 };
 use super::space::addressable_space;
+use super::{DepartureSpaces, NameKind, SearchNameRepository};
 use crate::domain::id::decode_task_id;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::domain::{GroupPosition, GroupQuery, LapseCursor, TaskGroup};
@@ -761,7 +761,9 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
     }
 
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
-        model.insert(self.connection).await
+        let row = model.insert(self.connection).await?;
+        SearchNameRepository(self.connection).insert(&row).await?;
+        Ok(row)
     }
 
     pub async fn end_departed_tasks(
@@ -800,7 +802,9 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
     }
 
     pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
-        model.update(self.connection).await
+        let row = model.update(self.connection).await?;
+        SearchNameRepository(self.connection).rename(&row).await?;
+        Ok(row)
     }
 
     pub async fn delete(&self, id: Uuid) -> Result<(), DbErr> {
@@ -811,8 +815,17 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
                 .exec(self.connection)
                 .await?;
         }
-        Entity::delete_by_id(id).exec(self.connection).await?;
-        Ok(())
+        let rows = Entity::delete_many()
+            .filter(Column::Id.eq(id))
+            .exec_with_returning(self.connection)
+            .await?;
+        let records = rows
+            .iter()
+            .map(|row| (row.tenant_id, row.id))
+            .collect::<Vec<_>>();
+        SearchNameRepository(self.connection)
+            .remove(NameKind::Task, &records)
+            .await
     }
 
     pub async fn visible_by_random_id(

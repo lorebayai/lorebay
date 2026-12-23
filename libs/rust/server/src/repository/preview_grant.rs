@@ -24,6 +24,10 @@ impl<C: ConnectionTrait> PreviewGrantRepository<'_, C> {
         Ok(())
     }
 
+    pub async fn by_id(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        Entity::find_by_id(id).one(self.connection).await
+    }
+
     pub async fn by_ids(&self, tenant: Uuid, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         Entity::find()
             .filter(Column::TenantId.eq(tenant))

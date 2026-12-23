@@ -121,6 +121,9 @@
 }
 
 .panel[data-presentation] {
+  /* The link is always left-to-right; the copy button's room follows the page. */
+  --link-left: calc(10px + 14px * (1 - var(--inline-direction-sign)));
+  --link-right: calc(10px + 14px * (1 + var(--inline-direction-sign)));
   display: grid;
   grid-template-areas: "title" "link" "description";
 }
@@ -131,7 +134,8 @@
 
 .link[data-size] {
   grid-area: link;
-  padding-inline: 10px 38px;
+  padding-left: var(--link-left);
+  padding-right: var(--link-right);
   font: var(--type-body-sm);
   text-overflow: ellipsis;
 }

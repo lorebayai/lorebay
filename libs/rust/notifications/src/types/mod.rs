@@ -411,6 +411,14 @@ impl Debug for RenderContext {
     }
 }
 
+pub(super) fn activity_policy(update_kind: UpdateKind) -> EventPolicy {
+    EventPolicy::builder()
+        .class(NotificationClass::Activity { category: None })
+        .update_kind(Some(update_kind))
+        .email(EmailRule::Never)
+        .build()
+}
+
 // TODO(#447): register the goal moments' types.
 /// Core's declarations in registration order.
 pub fn core_types() -> Vec<NotificationType> {

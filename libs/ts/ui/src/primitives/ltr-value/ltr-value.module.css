@@ -1,3 +1,7 @@
 .value {
   unicode-bidi: isolate;
 }
+
+.whole {
+  white-space: nowrap;
+}

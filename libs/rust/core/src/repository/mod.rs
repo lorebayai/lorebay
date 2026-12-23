@@ -110,6 +110,8 @@ mod person_request;
 mod personal_context;
 mod pin;
 pub(crate) use pin::{PinLockRepository, PinRepository};
+mod search_name;
+use search_name::{NameKind, SearchNameRepository};
 mod short_link;
 mod space;
 mod space_agent_delivery;

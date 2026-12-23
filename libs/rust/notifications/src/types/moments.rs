@@ -26,13 +26,27 @@ pub(super) const FAILED: &str = "failed";
 
 /// The agent a task or proposal moment concerns.
 pub(super) const AGENT: &str = "agent";
+/// The agent IDs carried by a sign-in moment.
+pub(super) const AGENTS: &str = "agents";
 /// The task keys a removal canceled.
 pub(super) const CANCELED_TASKS: &str = "canceled_tasks";
+/// When an unused sign-in will disconnect.
+pub(super) const DISCONNECTS_AT: &str = "disconnects_at";
 /// A disconnect's or a stopped token's reason code.
 pub(super) const REASON: &str = "reason";
+/// The goal keys a disconnect released.
+pub(super) const RELEASED_GOALS: &str = "released_goals";
+/// The planned task keys a disconnect returned.
+pub(super) const RETURNED_TASKS: &str = "returned_tasks";
+/// Whether a declined join decision answered a server OK.
+pub(super) const SERVER_OK: &str = "server_ok";
 /// Whether the sign-in's tool mark is verified.
 pub(super) const VERIFIED: &str = "verified";
+/// The count of pending requests a disconnect withdrew.
+pub(super) const WITHDRAWN_REQUESTS: &str = "withdrawn_requests";
 
+/// An agent disconnect a sponsor asked for directly.
+pub(super) const DISCONNECTED: &str = "disconnected";
 /// An agent disconnect cut off by the archive of a space it worked in.
 pub(super) const SPACE_ARCHIVED: &str = "space_archived";
 /// An agent disconnect the server's own limit caused.

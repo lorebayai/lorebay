@@ -1207,16 +1207,10 @@ async fn knowledge_dismiss_settles_reversing_proposal() {
     assert_lorebay_proposer_output(&server, &space).await;
     let creds = server.credentials();
     let person = creds["access_token"].as_str();
-    let reversing = reversal["request"]["proposals"][0]["id"].as_str().unwrap();
+    let key = reversal["request"]["key"].as_str().unwrap();
+    let address = format!("{}/team/{space}/requests/{key}", server.url);
     let output = server
-        .run(&[
-            "knowledge",
-            "dismiss",
-            reversing,
-            "--space",
-            &space,
-            "--json",
-        ])
+        .run(&["knowledge", "dismiss", &address, "--json"])
         .await;
     assert_success(&output);
     assert_eq!(done_body(&output)["state"], "resolved");
@@ -1231,6 +1225,38 @@ async fn knowledge_dismiss_settles_reversing_proposal() {
         .await;
     assert_eq!(settled["state"], "resolved");
     assert_eq!(settled["proposals"][0]["status"], "dismissed");
+}
+
+#[tokio::test]
+async fn knowledge_dismiss_picks_one_change_of_request_by_entry_key() {
+    let (server, space) = knowledge_context().await;
+    // Only an agent's changes share one request.
+    let agent = server.agent("Juno").await;
+    let proposals = ["a.md", "b.md"]
+        .map(|path| json!({"action":"create","path":path,"summary":"Note","content":"Body","rationale":"Why"}));
+    let submitted = server
+        .json(
+            Method::POST,
+            &format!("{}/knowledge/propose", space_path(&space)),
+            json!({"proposals": proposals}),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    let request = &submitted["requests"][0];
+    let key = request["key"].as_str().unwrap();
+    let entry = request["proposals"][1]["target"]["key"].as_str().unwrap();
+    let dismiss = async |named: &str| {
+        server
+            .run(&["knowledge", "dismiss", named, "--space", &space, "--json"])
+            .await
+    };
+    assert_json_error(&dismiss(key).await, 2, "cli.usage");
+    // The server refuses to dismiss an ordinary change, so the command found the one named.
+    assert_json_error(
+        &dismiss(&format!("{key}/{entry}")).await,
+        2,
+        "validation.failed",
+    );
 }
 
 async fn assert_lorebay_proposer_output(server: &Server, space: &str) {

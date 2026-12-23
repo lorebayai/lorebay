@@ -14,6 +14,7 @@ pub(crate) mod caller;
 pub(crate) mod cli_step;
 pub(crate) mod credential_cleanup;
 pub(crate) mod device_sign_in;
+pub(crate) mod email_change;
 pub(crate) mod id;
 pub(crate) mod metadata;
 pub(crate) mod named_agents;

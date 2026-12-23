@@ -240,8 +240,11 @@ pub enum PersonRequestError {
     BrowserOnly,
     #[error(transparent)]
     Caller(#[from] CallerError),
-    #[error("Read what taking back the approval does, then confirm.")]
-    ConfirmRequired { preview: String },
+    #[error("Read what taking back the {noun} does, then confirm.")]
+    ConfirmRequired {
+        noun: &'static str,
+        preview: Vec<String>,
+    },
     #[error(transparent)]
     Database(#[from] DbErr),
     #[error("Request is already decided")]
@@ -287,6 +290,11 @@ pub enum PersonRequestError {
         }
     )]
     OwnParty { agent_proposed: bool },
+    #[error("What taking back the {noun} does changed; read the new preview, then confirm.")]
+    PreviewChanged {
+        noun: &'static str,
+        preview: Vec<String>,
+    },
     #[error("Proposal changed since you opened it.")]
     ProposalChanged { proposal: Box<KnowledgeProposal> },
     #[error("Entry was removed.")]
@@ -315,6 +323,7 @@ impl PersonRequestError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::ConfirmRequired { .. } => "validation.failed",
+            Self::PreviewChanged { .. } => "request.preview_changed",
             Self::AlreadyDecided(_) => "request.already_decided",
             Self::AlreadyStale(_) => "request.already_stale",
             Self::BrowserOnly => "caller.browser_only",

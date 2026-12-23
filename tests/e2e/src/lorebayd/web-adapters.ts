@@ -132,6 +132,7 @@ export async function webAdapters(
       handOffSignUp: (form, setupLink) =>
         inRequest(() => ossAuth.handOffSignUp(form, setupLink)),
       recover: (form) => inRequest(() => ossAuth.recover(form)),
+      resumeSecondStep: () => inRequest(() => ossAuth.resumeSecondStep()),
       verifySecondStep: (code) =>
         inRequest(() => ossAuth.verifySecondStep(code)),
       readSecondStep: () => inRequest(() => ossAuth.readSecondStep()),

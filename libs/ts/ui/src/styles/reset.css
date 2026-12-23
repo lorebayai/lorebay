@@ -78,6 +78,28 @@ select {
   outline: none;
 }
 
+/* Text with its own direction keeps the page's alignment edge; long prose starts at its own. */
+[dir="auto"]:where(
+  :not(
+    input,
+    textarea,
+    button,
+    [contenteditable],
+    pre,
+    [data-prose],
+    [data-prose] *
+  )
+) {
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
+}
+
+time {
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
+}
+
 ::selection {
   background: var(--color-primary-subtle);
   color: var(--color-on-primary-subtle);

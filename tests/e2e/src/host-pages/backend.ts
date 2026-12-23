@@ -6,6 +6,7 @@ import {
 import { once } from "node:events";
 import { json as readBody } from "node:stream/consumers";
 import { discoverySchema } from "@lorebay/web/api";
+import { answerSecondStep, type SecondStep } from "./second-step-backend";
 
 export type Variant =
   | "rail"
@@ -15,7 +16,8 @@ export type Variant =
   | "mode"
   | "static"
   | "space_mode"
-  | "settings";
+  | "settings"
+  | "second-step";
 const initial = (extraProblem?: string) => ({
   page: true,
   extra: false,
@@ -27,7 +29,10 @@ const initial = (extraProblem?: string) => ({
   settingsCore: true,
   settingsAccess: true,
   discoveryUnavailable: false,
+  secondStep: "off" as SecondStep,
 });
+type SecondStepCall = Parameters<typeof answerSecondStep>[1];
+
 async function answerSignIn(
   request: IncomingMessage,
   response: ServerResponse,
@@ -97,6 +102,9 @@ export async function startBackend(
             "web_api",
             "sign_in",
             "search_by_name",
+            ...(variant === "second-step"
+              ? ["sign_in_security", "second_step"]
+              : []),
             ...(variant === "settings"
               ? [
                   "me_tab",
@@ -131,7 +139,10 @@ export async function startBackend(
               social_sign_in: "run",
               session_token: "run",
             },
-            account: ["password"],
+            account:
+              variant === "second-step"
+                ? ["password", "second_step"]
+                : ["password"],
             sign_in_methods: {
               password: true,
               email_link: false,
@@ -173,8 +184,32 @@ export async function startBackend(
         time_zone_offered: null,
         revision: 1,
       });
-    if (path === "/v1/me/sessions") {
+    if (path === "/v1/me/sessions" && request.method === "POST") {
       void answerSignIn(request, response, login);
+      return;
+    }
+    if (path === "/v1/me/sessions")
+      return json({
+        items: [
+          {
+            browser: "firefox",
+            system: "linux",
+            last_signed_in_at: new Date().toISOString(),
+            current: true,
+            session: "session",
+            second_step_passed_at: null,
+          },
+        ],
+        next_cursor: null,
+      });
+    if (path === "/v1/me/identities")
+      return json({ password: { set_at: null }, identities: [] });
+    if (path === "/v1/fixture/second-step") {
+      void (readBody(request) as Promise<SecondStepCall>).then((input) => {
+        const { step, answer } = answerSecondStep(state.secondStep, input, web);
+        state.secondStep = step;
+        json(answer);
+      });
       return;
     }
     if (path === "/v1/namespaces") {

@@ -943,6 +943,7 @@ async fn assert_preview_grant_bearers(
 }
 
 async fn assert_public_previews(base: Option<&str>, overrides: Value) {
+    let previews_released = overrides["previews"] == true;
     let fixture = Fixture::new().await;
     let sources = configuration_sources(&fixture, overrides);
     let mut config = ServerConfig::load(&sources).unwrap();
@@ -964,58 +965,86 @@ async fn assert_public_previews(base: Option<&str>, overrides: Value) {
         ("tab", "rich_previews"),
         ("tab/renewals", "rich_previews"),
     ] {
+        // The two routes that serve images are checked below.
+        if previews_released && matches!(suffix, "still/not-a-width" | "display") {
+            continue;
+        }
         let path = format!("{prefix}/previews/invalid-token/{suffix}");
         let response =
             mounted_request_at(public, authority, ("GET", &path, Some("bad"), "", "")).await;
         assert_preview_problem(&response, surface, None);
     }
-    assert_preview_http_ordering(public, authority, prefix).await;
+    assert_preview_http_ordering(public, authority, (prefix, previews_released)).await;
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
 }
 
-async fn assert_preview_http_ordering(address: SocketAddr, authority: &str, prefix: &str) {
-    for suffix in ["display", "media"] {
-        let path = format!("{prefix}/previews/invalid-token/{suffix}");
-        let response = mounted_request_at(
-            address,
-            authority,
-            (
-                "PATCH",
-                &path,
-                Some("bad"),
-                "Content-Type: text/plain\r\n",
-                "invalid JSON",
-            ),
-        )
-        .await;
-        assert_preview_problem(
-            &response,
-            if suffix == "display" {
-                "previews"
-            } else {
-                "rich_previews"
-            },
-            None,
-        );
-        let response = mounted_request_at(address, authority, ("HEAD", &path, None, "", "")).await;
-        assert!(response.starts_with("HTTP/1.1 501 "), "{response}");
-        assert!(
-            response
-                .to_ascii_lowercase()
-                .contains("content-type: application/problem+json\r\n"),
-            "{response}"
-        );
-        assert_eq!(response.split_once("\r\n\r\n").unwrap().1, "");
+async fn assert_preview_http_ordering(
+    address: SocketAddr,
+    authority: &str,
+    (prefix, released): (&str, bool),
+) {
+    let text = "Content-Type: text/plain\r\n";
+    let ended = "This preview has ended. Open the file again in Lorebay.";
+    for (method, headers, body, status, detail) in [
+        ("GET", "", "", 403, ended),
+        ("HEAD", "", "", 403, ""),
+        (
+            "PATCH",
+            text,
+            "invalid JSON",
+            405,
+            "This preview doesn't take PATCH.",
+        ),
+        ("GET", text, "x", 415, "This call doesn't take text/plain."),
+    ] {
+        for suffix in ["still/240", "display"] {
+            let path = format!("{prefix}/previews/invalid-token/{suffix}");
+            let call = (method, path.as_str(), Some("bad"), headers, body);
+            let response = mounted_request_at(address, authority, call).await;
+            let status = if released { status } else { 501 };
+            let (head, sent) = response.split_once("\r\n\r\n").unwrap();
+            assert!(
+                head.starts_with(&format!("HTTP/1.1 {status} ")),
+                "{response}"
+            );
+            assert!(!response.contains("invalid-token"), "{response}");
+            // The web base adds a second policy, a preview base of its own doesn't.
+            assert_preview_headers(head, if prefix.is_empty() { 2 } else { 1 });
+            if method == "HEAD" {
+                assert_eq!(sent, "");
+                continue;
+            }
+            let problem = mounted_body(&response, status);
+            assert!(problem.get("exit_code").is_none(), "{response}");
+            assert!(!released || problem["detail"] == detail, "{response}");
+        }
     }
-    let response = mounted_request_at(
-        address,
-        authority,
-        ("GET", &format!("{prefix}/previews/x"), None, "", ""),
-    )
-    .await;
+    let media = format!("{prefix}/previews/invalid-token/media");
+    let call = ("PATCH", media.as_str(), Some("bad"), text, "invalid JSON");
+    let response = mounted_request_at(address, authority, call).await;
+    assert_preview_problem(&response, "rich_previews", None);
+    let response = mounted_request_at(address, authority, ("HEAD", &media, None, "", "")).await;
+    assert!(response.starts_with("HTTP/1.1 501 "), "{response}");
+    assert_eq!(response.split_once("\r\n\r\n").unwrap().1, "");
+    let unknown = format!("{prefix}/previews/x");
+    let response = mounted_request_at(address, authority, ("GET", &unknown, None, "", "")).await;
     mounted_body(&response, 404);
+}
+
+fn assert_preview_headers(head: &str, policies: usize) {
+    let head = head.to_ascii_lowercase() + "\r\n";
+    for line in [
+        "content-type: application/problem+json",
+        "cache-control: no-store",
+        "referrer-policy: no-referrer",
+        "x-content-type-options: nosniff",
+        "content-security-policy: sandbox; default-src 'none'",
+    ] {
+        assert!(head.contains(&format!("\r\n{line}\r\n")), "{head}");
+    }
+    assert_eq!(head.matches("content-security-policy:").count(), policies);
 }
 
 fn assert_preview_problem(response: &str, surface: &str, exit_code: Option<u8>) {

@@ -41,6 +41,7 @@ space_pin_lock
 space_request_assignment
 space_request_attachment_span
 space_request_rotation
+space_search_name
 space_slug
 space_task
 space_task_result

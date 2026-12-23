@@ -11,6 +11,7 @@ pub use pins::pin_routes;
 pub use preview_grants::{
     GrantPurpose, GrantRefusal, GrantRequest, IssueItem, IssuedGrant, RenewItem,
 };
+pub use preview_route::preview_image_routes;
 pub use previews::preview_routes;
 pub use routes::*;
 pub use seen_state::seen_state_routes;
@@ -35,6 +36,7 @@ mod person_requests;
 mod personal_context;
 mod pins;
 mod preview_grants;
+mod preview_route;
 mod previews;
 mod problems;
 mod routes;

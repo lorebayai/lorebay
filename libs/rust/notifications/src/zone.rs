@@ -23,6 +23,16 @@ pub(crate) fn zoned_time(at: DateTime<Utc>, zone: &TimeZone) -> String {
     format!("{} on {date}", clock_time(&local))
 }
 
+pub(crate) fn short_date(at: DateTime<Utc>, zone: &TimeZone) -> Option<String> {
+    let timestamp = Timestamp::from_microsecond(at.timestamp_micros()).ok()?;
+    Some(
+        timestamp
+            .to_zoned_datetime(zone.clone())
+            .strftime("%b %-d")
+            .to_string(),
+    )
+}
+
 /// When a request began waiting: the time on the day the reminder fell due, else the weekday.
 pub(crate) fn waiting_since(started: DateTime<Utc>, due: DateTime<Utc>, zone: &TimeZone) -> String {
     let (Ok(started_at), Ok(due_at)) = (

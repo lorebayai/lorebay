@@ -7,6 +7,7 @@ import {
   type NavMode,
 } from "@lorebay/web";
 import { getConfig, ossAuth, ossSession } from "@lorebay/web/server";
+import { secondStepAuth } from "./second-step";
 import { getConfig as getFixtureConfig } from "./server/config";
 
 export const host: Host = {
@@ -15,7 +16,19 @@ export const host: Host = {
     return getConfig().bases;
   },
   session: ossSession,
-  auth: ossAuth,
+  get auth() {
+    return getFixtureConfig().WEB__FIXTURE__VARIANT === "second-step"
+      ? secondStepAuth
+      : ossAuth;
+  },
+  get secondStepCodeRules() {
+    return getFixtureConfig().WEB__FIXTURE__VARIANT === "second-step"
+      ? {
+          authenticator: "Enter the 6-digit code from your authenticator app.",
+          backup: "Enter one of your saved backup codes.",
+        }
+      : undefined;
+  },
   roles: [
     ...coreRoles,
     {

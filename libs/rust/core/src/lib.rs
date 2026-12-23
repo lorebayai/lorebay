@@ -46,6 +46,7 @@ mod rate_limit;
 mod repository;
 mod request_kinds;
 mod retention;
+mod search_text;
 mod server_words;
 mod storage;
 mod text_safety;

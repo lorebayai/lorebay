@@ -20,7 +20,14 @@ map "$request_method:$uri" $lorebay_verification {
     "POST:/api/v1/device-sign-in-request" $lorebay_caller;
     "POST:/api/v1/device-sign-in-decision" $lorebay_caller;
 }
-log_format lorebay_redacted '$remote_addr - $remote_user [$time_local] "$request_method $uri $server_protocol" '
+# A preview path holds a bearer token. The first matching pattern wins.
+map $uri $lorebay_logged_uri {
+    default $uri;
+    "~^/previews/[^/]+/still/[^/]+$" "/previews/{token}/still/{width}";
+    "~^/previews/[^/]+/display$" "/previews/{token}/display";
+    "~^/previews/" unmatched;
+}
+log_format lorebay_redacted '$remote_addr - $remote_user [$time_local] "$request_method $lorebay_logged_uri $server_protocol" '
                           '$status $body_bytes_sent "$http_user_agent"';
 limit_conn_zone $lorebay_caller zone=lorebay_connections:10m;
 # nginx's minimum rate is 1r/m; lorebayd's default registration budget is 10r/h.
@@ -57,6 +64,21 @@ server {
         # Chunked uploads otherwise buffer despite proxy_request_buffering off.
         proxy_http_version 1.1;
         proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_max_temp_file_size 0;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+    }
+
+    location ^~ /previews/ {
+        # nginx writes the request line, token included, beside every error and can't edit it.
+        error_log /dev/null emerg;
+        proxy_pass http://@UPSTREAM@;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header Connection "";
+        proxy_http_version 1.1;
+        proxy_request_buffering on;
         proxy_buffering off;
         proxy_max_temp_file_size 0;
         proxy_read_timeout 300s;

@@ -42,7 +42,7 @@ use super::task_result_sections::ResultSection;
 use super::task_results::{delete_results_for_task, hydrate_task_results, result_page};
 use super::task_review::{TaskReviewContext, TaskReviewState, apply_task_review};
 use super::task_state::change_state;
-use super::task_verdicts::{TaskReturnTag, TaskVerdict, build_task_verdicts};
+use super::task_verdicts::{TaskReturnTag, TaskVerdict, VerdictResultMeta, build_task_verdicts};
 use super::{
     AgentCheckpointPreview, AgentFile, CHECKPOINT_MAX_CHARACTERS, CallerError, CheckpointBody,
     CheckpointHeadline, CheckpointSize, CheckpointSteps, NewCheckpoint, TaskCancelCode,
@@ -114,6 +114,8 @@ pub enum TaskError {
     OwnPartyAccept(String),
     #[error(transparent)]
     Passage(#[from] TaskPassageError),
+    #[error("{0}")]
+    RelayNotAllowed(String),
     #[error("Nothing was recorded. {key}'s result is at v{latest}; the answer was for v{given}.")]
     ResultChanged {
         key: String,
@@ -626,6 +628,7 @@ impl TaskError {
             Self::OtherSponsor(_) => "task.other_sponsor",
             Self::OwnPartyAccept(_) => "access.role_not_allowed",
             Self::Passage(error) => error.code(),
+            Self::RelayNotAllowed(_) => "request.relay_not_allowed",
             Self::CheckpointNotFound => "checkpoint.not_found",
             Self::VerifiedItemNotFound => "verified_item.not_found",
             Self::ResultChanged { .. } => "task.result_changed",
@@ -1873,20 +1876,32 @@ async fn populate_done_task_review(
     } else {
         None
     };
-    let latest_verdict = verdict_rows.last().cloned();
-    task.verdicts = build_task_verdicts(
+    let built = build_task_verdicts(
         (state, Some(caller)),
         (handle.transaction(), &caller.tenant_id),
-        result_row.version,
-        verdict_rows,
+        VerdictResultMeta {
+            version: result_row.version,
+            agent_id: result_row.agent_id,
+            task_key: task.key.clone(),
+        },
+        &verdict_rows,
     )
     .await?;
+    let latest_verdict = built
+        .iter()
+        .rfind(|verdict| verdict.voided_by.is_none())
+        .and_then(|latest| {
+            verdict_rows
+                .iter()
+                .find(|row| row.sequence == latest.sequence)
+        });
+    task.verdicts = built;
     apply_task_review(
         task,
         TaskReviewContext {
             result_row: Some(result_row),
             open_result,
-            latest_verdict: latest_verdict.as_ref(),
+            latest_verdict,
             last_accepted_version: last_accepted,
             space_name: Some(space_name),
         },

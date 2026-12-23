@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::agent_shell::AgentShell;
 use crate::constants::{
     AGENTS_DIR, AGENTS_FILE, AGENTS_LOCK, CLI_CREDENTIALS, CLI_TIMEOUT, CLI_USAGE,
-    CREDENTIALS_FILE, CREDENTIALS_LOCK,
+    CREDENTIALS_FILE, CREDENTIALS_LOCK, HOME_FOLDER,
 };
 
 use crate::error::{Failure, Result};
@@ -259,7 +259,7 @@ impl Store {
             None => env::var_os("HOME")
                 .filter(|home| !home.is_empty())
                 .map(PathBuf::from)
-                .map(|home| home.join(".lorebay"))
+                .map(|home| home.join(HOME_FOLDER))
                 .ok_or_else(|| {
                     Failure::local(
                         CLI_CREDENTIALS,

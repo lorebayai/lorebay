@@ -27,6 +27,7 @@ mod export_tasks;
 mod exports;
 pub use export_build::BuildExportsJob;
 mod export_revocation;
+pub(crate) use agent_files::file_display_name;
 pub use export_revocation::{REVOKE_EXPORTS_LEASE, RevokeExportsJob};
 pub use export_storage::{export_location_owners, export_purge_functions};
 pub use exports::*;
@@ -379,3 +380,4 @@ pub(super) fn format_count(count: usize) -> String {
 mod request_not_me;
 pub use request_not_me::*;
 mod request_relays;
+mod verdict_not_me;

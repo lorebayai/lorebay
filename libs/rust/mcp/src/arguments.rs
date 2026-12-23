@@ -273,6 +273,7 @@ impl Arguments {
             AcceptTaskInput::builder()
                 .version(version)
                 .review_revision(review_revision)
+                .quote(self.optional_string("quote"))
                 .build(),
         ))
     }
@@ -299,6 +300,7 @@ impl Arguments {
                 .reason(reason)
                 .tag(tag)
                 .review_revision(review_revision)
+                .quote(self.optional_string("quote"))
                 .build(),
         ))
     }
@@ -336,6 +338,7 @@ impl Arguments {
                 .reason(reason)
                 .of(of)
                 .review_revision(review_revision)
+                .quote(self.optional_string("quote"))
                 .build(),
         ))
     }
@@ -639,6 +642,32 @@ impl Arguments {
             .get(name)
             .and_then(Value::as_str)
             .map(str::to_owned)
+    }
+
+    pub(crate) fn optional_string_list(
+        &self,
+        name: &str,
+    ) -> Result<Option<Vec<String>>, ToolError> {
+        self.values
+            .get(name)
+            .map(|value| {
+                value
+                    .as_array()
+                    .and_then(|items| {
+                        items
+                            .iter()
+                            .map(|item| item.as_str().map(str::to_owned))
+                            .collect::<Option<Vec<String>>>()
+                    })
+                    .ok_or_else(|| {
+                        ToolError::validation_field(
+                            name,
+                            "invalid",
+                            &format!("`{name}` must be an array of strings."),
+                        )
+                    })
+            })
+            .transpose()
     }
 
     pub(crate) fn optional_id(&self, name: &str) -> Option<String> {

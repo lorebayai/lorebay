@@ -2,8 +2,9 @@ import { presetSignInProvider } from "@lorebay/ui/oauth-buttons";
 import { host } from "@host";
 
 import type { SessionDevice, WaysToSignIn } from "../../api/accounts";
+import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
-import { readDiscovery } from "../../server/discovery";
+import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
@@ -133,7 +134,7 @@ function mapBrowserSessions(
   );
 }
 
-function formatPasswordDate(iso: string, timeZone: string): string {
+function formatDate(iso: string, timeZone: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
   try {
@@ -156,7 +157,7 @@ function mapSignInMethods(
       method: { kind: "password" },
       set: ways.password !== null,
       value: ways.password?.set_at
-        ? formatPasswordDate(ways.password.set_at, timeZone)
+        ? formatDate(ways.password.set_at, timeZone)
         : undefined,
     },
   ];
@@ -181,19 +182,35 @@ function mapSignInMethods(
   return methods;
 }
 
+async function readTwoStep() {
+  const [discovery, released] = await Promise.all([
+    readDiscovery(),
+    readReleasedSurfaces(),
+  ]);
+  const supported = discovery.capabilities.account.includes("second_step");
+  return {
+    supported,
+    state:
+      supported && isReleased("second_step", released)
+        ? await host.auth.readSecondStep()
+        : undefined,
+  };
+}
+
 export default async function SettingsSecurityPage() {
   const address = await requestAddress();
   const result = await guardedRead(address, async () => {
     const access = await gate("settings_security");
     if (access.kind === "notice") return { kind: "notice" as const };
     const viewer = await requireViewer(address);
-    const [discovery, devices, signInMethods, namespace, timeZone] =
+    const [discovery, devices, signInMethods, namespace, timeZone, twoStep] =
       await Promise.all([
         readDiscovery(),
         readSessionDevices(),
         readSignInMethods(),
         pageNamespace(),
         readFrameTimeZone(),
+        readTwoStep(),
       ]);
     return {
       kind: "open" as const,
@@ -203,6 +220,7 @@ export default async function SettingsSecurityPage() {
       devices,
       signInMethods,
       timeZone,
+      twoStep,
     };
   });
 
@@ -221,6 +239,7 @@ export default async function SettingsSecurityPage() {
 
   const { viewerId, namespaceId, discovery, devices, signInMethods, timeZone } =
     result.value;
+  const { supported, state } = result.value.twoStep;
   const methods = mapSignInMethods(
     signInMethods,
     discovery.capabilities.sign_in_methods.oidc,
@@ -234,10 +253,22 @@ export default async function SettingsSecurityPage() {
     <>
       <DrawnNamespace id={namespaceId} address={address} />
       <SettingsSecurityClient
+        key={viewerId}
         viewerId={viewerId}
         initialMethods={methods}
         initialBrowsers={browsers}
         showSecurityEmails={showSecurityEmails}
+        supportsSecondStep={supported}
+        authenticator={
+          state?.onSince
+            ? {
+                since: formatDate(state.onSince.toISOString(), timeZone),
+                backupCodesLeft: state.backupCodesLeft,
+              }
+            : undefined
+        }
+        requiredBy={state?.requiredBy[0]}
+        codeRule={host.secondStepCodeRules?.authenticator}
       />
     </>
   );

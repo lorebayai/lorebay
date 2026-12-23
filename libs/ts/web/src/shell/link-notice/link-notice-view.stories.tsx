@@ -17,6 +17,7 @@ import {
   openSpaceNotice,
   removedEntry,
   requestShortLink,
+  reversingShortLink,
   spaceWithJoin,
   startPage,
   unassignedKnowledgeBatch,
@@ -187,6 +188,17 @@ export const RequestShortLink: Story = {
 export const RequestShortLinkPhone: Story = {
   ...RequestShortLink,
   name: "Link notice for a request's short link on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ReversingProposal: Story = {
+  name: "Link notice for a reversing proposal",
+  args: reversingShortLink,
+};
+
+export const ReversingProposalPhone: Story = {
+  ...ReversingProposal,
+  name: "Link notice for a reversing proposal on a phone",
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 

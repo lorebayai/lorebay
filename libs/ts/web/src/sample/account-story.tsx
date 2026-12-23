@@ -745,6 +745,7 @@ export function SecurityStory({
             backupIssue.current += 1;
             setDialog({
               kind: "backup",
+              stage: "authenticator-setup",
               codes: {
                 id: String(backupIssue.current),
                 values: previewFirstCodes,
