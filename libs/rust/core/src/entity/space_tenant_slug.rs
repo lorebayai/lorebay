@@ -7,7 +7,7 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false, column_type = "Text")]
     pub slug: String,
-    pub tenant_id: Uuid,
+    pub tenant_id: Option<Uuid>,
     pub retained_at: Option<DateTimeWithTimeZone>,
 }
 

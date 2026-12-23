@@ -50,9 +50,14 @@ pub enum TenantError {
     PersonalNamespace { name: String },
     #[error("{name}'s personal namespace is deleted only with its account.")]
     PersonalNamespaceDeletion { name: String },
+    #[error("{name} has changed its address {KEPT_SLUGS_MAX} times. Choose one it had before.")]
+    SlugLimit { name: String },
     #[error("Tenant slug is already in use; try {suggestion}")]
     SlugTaken { suggestion: String },
 }
+
+/// Old slugs a namespace keeps. Lowering it frees none: a namespace over it only can't add one.
+pub const KEPT_SLUGS_MAX: u64 = 10;
 
 impl TenantError {
     pub const fn code(&self) -> &'static str {
@@ -65,6 +70,7 @@ impl TenantError {
             Self::PersonalNamespace { .. } | Self::PersonalNamespaceDeletion { .. } => {
                 "tenant.personal_namespace"
             }
+            Self::SlugLimit { .. } => "tenant.slug_limit",
             Self::SlugTaken { .. } => "tenant.slug_taken",
         }
     }
@@ -202,25 +208,7 @@ pub async fn change_tenant(
         return Ok(tenant.into());
     }
     if tenant.slug != input.slug.0 {
-        TenantSlugRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .lock(&input.slug.0)
-            .await?;
-        claim_slug(
-            write.transaction(),
-            &input.slug.0,
-            &tenant.id.to_string(),
-            kind,
-        )
-        .await?;
-        let slugs = TenantSlugRepository::builder()
-            .connection(write.transaction())
-            .build();
-        match kind {
-            TenantKind::Org => slugs.delete_slug(&tenant.slug, tenant_id).await?,
-            TenantKind::Personal => slugs.retain(&tenant.slug, tenant_id, now_millis()?).await?,
-        }
+        move_slug(write.transaction(), &tenant, &input.slug.0, kind).await?;
     }
     let mut model = tenant.into_active_model();
     model.name = Set(input.name);
@@ -234,16 +222,46 @@ pub async fn change_tenant(
     Ok(tenant.into())
 }
 
-/// Releases only non-current username reservations; the caller holds the Personal tenant lock.
-pub async fn release_tenant_slug_reservations(
+async fn move_slug(
+    transaction: &DatabaseTransaction,
+    tenant: &space_tenant::Model,
+    slug: &str,
+    kind: TenantKind,
+) -> Result<(), TenantError> {
+    let slugs = TenantSlugRepository::builder()
+        .connection(transaction)
+        .build();
+    slugs.lock(slug).await?;
+    let id = tenant.id.to_string();
+    // Taking back a kept slug adds no old one, so the limit doesn't apply to it.
+    let kept = slugs
+        .by_slugs(&[slug.to_owned()])
+        .await?
+        .iter()
+        .any(|mapping| mapping.tenant_id == Some(tenant.id));
+    if !kept && slugs.count_old(tenant.id).await? >= KEPT_SLUGS_MAX {
+        return Err(TenantError::SlugLimit {
+            name: tenant.name.clone(),
+        });
+    }
+    claim_slug(transaction, slug, &id, kind).await?;
+    slugs.retain(&tenant.slug, &id, now_millis()?).await?;
+    Ok(())
+}
+
+/// Frees one old slug of a tenant, unless it is current again; the caller holds the Personal tenant lock.
+pub async fn release_tenant_slug(
     transaction: &DatabaseTransaction,
     tenant: &Tenant,
+    slug: &str,
 ) -> Result<(), TenantError> {
-    TenantSlugRepository::builder()
-        .connection(transaction)
-        .build()
-        .delete_reservations(&tenant.id, &tenant.slug)
-        .await?;
+    if slug != tenant.slug {
+        TenantSlugRepository::builder()
+            .connection(transaction)
+            .build()
+            .delete_slug(slug, &tenant.id)
+            .await?;
+    }
     Ok(())
 }
 
@@ -269,7 +287,7 @@ pub async fn delete_tenant(
     .await
 }
 
-/// Deletes an account's personal namespace and releases its slugs; called only as the account deletion's last tenant write after holding its deletion change.
+/// Deletes an account's personal namespace and leaves its slugs taken; called only as the account deletion's last tenant write after holding its deletion change.
 pub async fn delete_personal_namespace(
     write: &mut Write<'_>,
     tenant_id: &str,
@@ -329,7 +347,7 @@ async fn delete_tenant_with_target(
             TenantSlugRepository::builder()
                 .connection(write.transaction())
                 .build()
-                .delete_for_tenant(tenant_id)
+                .forget_tenant(tenant.id)
                 .await?;
         }
         write.record(
@@ -478,7 +496,7 @@ pub async fn tenants_without_creator(
         .collect())
 }
 
-/// Keys are current slugs; missing or retired slugs are omitted.
+/// Keys are the slugs asked for, current or kept; those that name no live tenant are omitted.
 pub async fn tenants_by_slug(
     transaction: &DatabaseTransaction,
     slugs: &[String],
@@ -496,17 +514,15 @@ pub async fn tenants_by_slug(
         .await?;
     let ids: Vec<_> = mappings
         .iter()
-        .map(|mapping| mapping.tenant_id.to_string())
+        .filter_map(|mapping| mapping.tenant_id)
+        .map(|id| id.to_string())
         .collect();
     let tenants = tenants_by_id(transaction, &ids).await?;
     Ok(mappings
         .into_iter()
         .filter_map(|mapping| {
-            tenants
-                .get(&mapping.tenant_id.to_string())
-                .filter(|tenant| tenant.slug == mapping.slug)
-                .cloned()
-                .map(|tenant| (mapping.slug, tenant))
+            let tenant = tenants.get(&mapping.tenant_id?.to_string())?.clone();
+            Some((mapping.slug, tenant))
         })
         .collect())
 }

@@ -381,6 +381,7 @@ fn account_change() -> TableCreateStatement {
         .col(text(AccountChange::Kind))
         .col(big_integer(AccountChange::Revision))
         .col(uuid_null(AccountChange::FinishedTenantId))
+        .col(text_null(AccountChange::ReleaseSlug))
         .col(timestamp_with_time_zone(AccountChange::CreatedAt))
         .col(timestamp_with_time_zone(AccountChange::UpdatedAt))
         .index(

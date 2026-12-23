@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
-use crate::helpers::{DEVICE_A, Server, assert_problem};
+use crate::helpers::{DEVICE_A, NEWEST_VERSION, Server, assert_problem, invoke_at};
 
 #[tokio::test]
 async fn database_accounts_are_the_store_without_a_users_file() {
@@ -181,6 +181,32 @@ async fn profile_change_renames_username_on_database_accounts() {
         read_account(&server, token, "/v1/me/profile").await,
         profile
     );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn connected_agent_keeps_working_at_its_address_after_a_username_change() {
+    let server = start("invite_only").await;
+    let team = seed_link(&server, "team").await;
+    let session = create_account(&server, Some(&team.code)).await;
+    let session: Value = session.json().await.unwrap();
+    let token = session["access_token"].as_str().unwrap();
+    let client = server.register_client("Ren's agent").await;
+    let resource = format!("{}/ren", server.mcp_resource);
+    let code = server
+        .approve_code_for(&client, token, Some(&resource))
+        .await;
+    let tokens = server.exchange_code(&client, &code).await;
+    let tokens: Value = tokens.json().await.unwrap();
+
+    change_profile(&server, token, &json!({"username":"ren-park"})).await;
+
+    let refresh_token = tokens["refresh_token"].as_str().unwrap();
+    let refreshed = server.refresh_oauth(&client, refresh_token).await;
+    assert_eq!(refreshed.status(), StatusCode::OK);
+    let refreshed: Value = refreshed.json().await.unwrap();
+    let agent = (&server, "/mcp/ren");
+    invoke_at(agent, &refreshed, "list_spaces", json!({}), NEWEST_VERSION).await;
     server.stop().await;
 }
 
