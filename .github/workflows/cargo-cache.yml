@@ -32,7 +32,6 @@ jobs:
         uses: $/.github/actions/setup-rust
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          cache-version: v8
       # rust-cache prunes target/ by crate name, so builds of replaced versions survive a partial restore.
       - name: Drop Stale Builds
         if: steps.cargo-cache.outputs.cache-hit != 'true'
