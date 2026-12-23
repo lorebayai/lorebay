@@ -726,6 +726,10 @@ pub(super) fn finding_body() -> Value {
     json!({"verdict":"pass", "evidence":"https://example.com/sweep", "wording_version":1})
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one body per swept route keeps every payload explicit"
+)]
 fn namespace_payload(
     request: reqwest::RequestBuilder,
     method: &Method,
