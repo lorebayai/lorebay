@@ -101,6 +101,7 @@ export const getJoinPrompt = endpoint({
   path: "/v1/namespaces/{namespace}/spaces/{space}/join-prompt",
   input: scope.extend({
     tool: joinPromptTool.optional(),
+    connect_step: z.boolean().optional(),
   }),
   answer: joinPromptAnswer,
   surface: "web_api",

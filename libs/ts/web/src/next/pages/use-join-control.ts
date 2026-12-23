@@ -38,6 +38,8 @@ function joinPromptEndpoint(
   url.searchParams.set("namespace", namespaceSlug);
   url.searchParams.set("space", spaceSlug);
   url.searchParams.set("tool", tool);
+  // Another server has no connection of this tool yet, so its step is needed even when live.
+  url.searchParams.set("connect_step", "true");
   return url.toString();
 }
 
@@ -295,12 +297,8 @@ export function useJoinControl({
           setSteps((current) => ({ ...current, [parsed.data]: step }));
         }
         if (answer.connected_tool === parsed.data) {
-          if (ownServer) {
-            setConnection("connected");
-            setConnectedTool(parsed.data);
-          } else {
-            setConnection("ready");
-          }
+          setConnectedTool(parsed.data);
+          setConnection(ownServer ? "connected" : "ready");
         } else {
           if (connectedTool === parsed.data) setConnectedTool(null);
           setConnection("ready");
@@ -428,9 +426,10 @@ export function useJoinControl({
       if (next === server) return;
       requestSeq.current += 1;
       setServer(next);
-      setConnection("ready");
+      const own = !currentPrompt || isOwnServer(next, currentPrompt.mcpAddress);
+      setConnection(own && toolId === connectedTool ? "connected" : "ready");
     },
-    [server],
+    [connectedTool, currentPrompt, server, toolId],
   );
 
   const onConnectStart = useCallback(() => {

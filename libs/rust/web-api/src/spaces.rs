@@ -414,6 +414,9 @@ impl From<lorebay_core::SpaceJoinPrompt> for JoinPromptResponse {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct JoinPromptQuery {
     tool: Option<String>,
+    /// Give the connect step even when the tool is already connected.
+    #[serde(default)]
+    connect_step: bool,
 }
 
 #[utoipa::path(get,path="/v1/namespaces/{namespace}/spaces/{space}/join-prompt",operation_id="get_join_prompt",params(JoinPromptQuery,("namespace"=String,Path),("space"=String,Path)),responses((status=200,body=JoinPromptResponse),(status=422,description="validation.failed",body=ProblemDocument)))]
@@ -432,7 +435,7 @@ pub(crate) async fn join_prompt<S: WebApiState>(
             state.library(),
             &caller,
             &path.space,
-            query.tool.as_deref(),
+            (query.tool.as_deref(), query.connect_step),
             &live_tools,
         )
         .await?

@@ -223,11 +223,13 @@ pub async fn get_space_join_prompt(
 }
 
 /// Adds a stateless connect step, preferring the caller's most recently used live tool.
+///
+/// A live tool gets its step only with `step_when_live`.
 pub async fn get_space_join_prompt_for_tool(
     state: &LibraryState,
     caller: &Caller,
     target: &str,
-    tool: Option<&str>,
+    (tool, step_when_live): (Option<&str>, bool),
     live_tools: &[String],
 ) -> Result<SpaceJoinPrompt, AgentMembershipError> {
     let mut prompt = get_space_join_prompt(state, caller, target).await?;
@@ -236,9 +238,11 @@ pub async fn get_space_join_prompt_for_tool(
         .filter(|tool| crate::JOIN_PROMPT_TOOLS.contains(tool))
         .ok_or(AgentMembershipError::InvalidTool)?;
 
-    if live_tools.iter().any(|live| live == tool) {
+    let live = live_tools.iter().any(|live| live == tool);
+    if live {
         prompt.connected_tool = Some(tool.into());
-    } else {
+    }
+    if !live || step_when_live {
         let tenant = state
             .run_server_read(async |handle| {
                 crate::tenants_by_id(handle.transaction(), from_ref(&caller.tenant_id)).await

@@ -1167,6 +1167,11 @@ async fn assert_live_tools(server: &Server, person: &Value, path: &str) {
         let connected = list_page(server, person, path, &[("tool", tool)]).await;
         assert_eq!(connected["connected_tool"], tool);
         assert!(connected["connect_step"].is_null());
+        let asked = [("tool", tool), ("connect_step", "true")];
+        let asked = list_page(server, person, path, &asked).await;
+        assert_eq!(asked["connected_tool"], tool);
+        let address = asked["mcp_address"].as_str().unwrap();
+        assert!(asked["connect_step"].as_str().unwrap().contains(address));
         if tool == "claude-code" {
             let named_other = list_page(server, person, path, &[("tool", "codex")]).await;
             assert!(named_other["connected_tool"].is_null());
