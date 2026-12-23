@@ -54,8 +54,9 @@ for a switcher space. A resync lists unique authorized scope names, with one
 To turn Core events into scoped hints, construct `LiveHintConsumer` with the
 bus and the event kinds and schema versions it reads. Register its position
 before accepting writes and run it with `LogConsumerJob`.
-When the oldest pending event is past one second, the consumer
-skips to the log head and resyncs all authorized stream scopes.
+When the oldest pending event was written more than a second
+ago, the consumer skips to the log head and resyncs all authorized
+stream scopes.
 
 `Server::builder` constructs one configured bus and shares it with event
 wakes, audit, the live-hint consumer, `LiveOutboxJob` and `Hub`. The outbox
