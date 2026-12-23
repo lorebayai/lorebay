@@ -2,8 +2,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use lorebay_core::{
-    CallTarget, Caller, GoalError, GoalVerdict, NewFinding, NewGoalReading, PursuitTarget,
-    RecordedFinding, TargetKind, WriteCall, WriteOperation, Written, write_once,
+    CallTarget, Caller, GoalVerdict, NewFinding, NewGoalReading, PursuitTarget, RecordedFinding,
+    TargetKind, WriteCall, WriteOperation, Written, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
 use lorebay_problem::ProblemDocument;
@@ -146,16 +146,12 @@ async fn keyed_path<S: WebApiState>(
     let goal = lorebay_core::get_goal(state.library(), caller, &space, &path.goal, None)
         .await?
         .goal;
-    // An ID needs no lookup, so a repeat still answers after the check's removal.
+    // A removed check keeps its key and ID, so a repeat still answers.
     let check = match Uuid::parse_str(&path.check) {
         Ok(check) => check,
         Err(_) => {
-            goal.terms
-                .checks
-                .iter()
-                .find(|check| check.key == path.check)
-                .ok_or(GoalError::NotFound)?
-                .id
+            let goal = goal.id.to_string();
+            lorebay_core::goal_check_id(state.library(), caller, &goal, &path.check).await?
         }
     };
     let ids = vec![

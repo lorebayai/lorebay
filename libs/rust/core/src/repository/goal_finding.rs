@@ -1,3 +1,5 @@
+use std::num::NonZeroU32;
+
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
     Alias, Expr, ExprTrait, Func, JoinType, Order, Query, SelectStatement, WindowStatement,
@@ -11,9 +13,6 @@ use uuid::Uuid;
 
 use crate::entity::space_goal_finding::{ActiveModel, Column, Entity, Model};
 use crate::entity::{space_goal_check as check, space_goal_term_check as term_check};
-
-/// How many entries a check shows; a run of failures counts as one.
-const ENTRIES_SHOWN: i64 = 20;
 
 /// A check whose current wording a finding has passed, claimed or failed.
 #[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
@@ -78,12 +77,17 @@ impl<C: ConnectionTrait> GoalFindingRepository<'_, C> {
             .await
     }
 
-    /// Each check's newest entries on wordings up to `version`, newest first.
-    pub async fn recent(&self, goal: Uuid, version: i64) -> Result<Vec<Model>, DbErr> {
+    /// Each check's newest `shown` entries on wordings up to `version`, newest first.
+    pub async fn recent(
+        &self,
+        goal: Uuid,
+        version: i64,
+        shown: NonZeroU32,
+    ) -> Result<Vec<Model>, DbErr> {
         let newest = Query::select()
             .column(Column::Id)
             .from_subquery(ranked(goal, version), Alias::new("ranked"))
-            .and_where(Expr::col(Alias::new("place")).lte(ENTRIES_SHOWN))
+            .and_where(Expr::col(Alias::new("place")).lte(i64::from(shown.get())))
             .to_owned();
         Entity::find()
             .filter(Column::Id.in_subquery(newest))

@@ -141,6 +141,53 @@ async fn findings_answer_the_same_through_web_api_and_mcp() {
 }
 
 #[tokio::test]
+async fn keyed_finding_repeats_after_its_check_is_removed() {
+    let (server, person, _) = setup().await;
+    request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .error_for_status()
+        .unwrap();
+    let findings = format!("{GOALS}/G-1/checks/C-1/findings");
+    let key = Uuid::now_v7().to_string();
+    let body = json!({"verdict":"fail", "note":"The export is empty", "wording_version":1});
+    let first = send(
+        &server,
+        &person,
+        (Method::POST, &findings, &key),
+        body.clone(),
+    )
+    .await;
+    let first: Value = first.error_for_status().unwrap().json().await.unwrap();
+    let change = json!({"version":1, "checks":[{"wording":"Legal agrees"}], "remove":["C-1"]});
+    request(
+        &server,
+        &person,
+        Method::PATCH,
+        &format!("{GOALS}/G-1"),
+        change,
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+    let again = send(
+        &server,
+        &person,
+        (Method::POST, &findings, &key),
+        body.clone(),
+    )
+    .await;
+    assert_eq!(again.status(), StatusCode::CREATED);
+    assert_eq!(
+        again.json::<Value>().await.unwrap()["finding"],
+        first["finding"]
+    );
+    let new_key = Uuid::now_v7().to_string();
+    let fresh = send(&server, &person, (Method::POST, &findings, &new_key), body).await;
+    assert_problem(fresh, StatusCode::NOT_FOUND, "not_found.generic").await;
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn keyed_set_goal_hides_a_private_space_from_an_outsider_agent() {
     let (server, person, agent) = setup().await;
     create_space(&server, &person, "Private goals").await;

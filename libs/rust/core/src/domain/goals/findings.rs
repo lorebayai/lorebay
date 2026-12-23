@@ -5,7 +5,7 @@ use sea_orm::{DatabaseTransaction, IntoActiveModel};
 use serde_json::json;
 use uuid::Uuid;
 
-use super::change::{Draft, check_index, draft, goal_key, require_state, text_words};
+use super::change::{Draft, check_index, draft, goal_key, named_check, require_state, text_words};
 use super::check_state::{
     Board, FAILED, NOT_CHECKED, PASSED, absent_deciders, advance, deciding, has_evidence,
 };
@@ -25,7 +25,10 @@ use crate::operation::object_refs;
 use crate::repository::{
     GoalCheckRepository, GoalFindingRepository, GoalRepository, GoalTermCheckRepository,
 };
-use crate::{CallTarget, Caller, LibraryState, OperationAccess, TargetKind, Write, WriteOperation};
+use crate::{
+    CallTarget, Caller, LibraryState, OperationAccess, OperationHandle, TargetKind, Write,
+    WriteOperation,
+};
 
 /// Records one finding on a check, from a person or the agent working on the goal.
 ///
@@ -80,19 +83,7 @@ pub async fn read_finding(
             CallTarget::Object(TargetKind::Goal, goal),
             async |handle| {
                 let tx = handle.transaction();
-                let row = GoalRepository::builder()
-                    .connection(tx)
-                    .build()
-                    .by_id(goal)
-                    .await?
-                    .ok_or(GoalError::NotFound)?;
-                let space = check_space(
-                    OperationAccess::Read(handle),
-                    caller,
-                    &row.space_id.to_string(),
-                    READ_ROLES,
-                )
-                .await?;
+                let (row, space) = readable_goal(handle, caller, goal).await?;
                 let finding = GoalFindingRepository::builder()
                     .connection(tx)
                     .build()
@@ -105,6 +96,51 @@ pub async fn read_finding(
             },
         )
         .await
+}
+
+/// The ID of the check a key or ID names on a goal, removed checks included.
+pub async fn goal_check_id(
+    state: &LibraryState,
+    caller: &Caller,
+    goal: &str,
+    check: &str,
+) -> Result<Uuid, GoalError> {
+    let target = CallTarget::Object(TargetKind::Goal, goal);
+    state
+        .run_read(caller, "get_goal", target, async |handle| {
+            let tx = handle.transaction();
+            let (row, _) = readable_goal(handle, caller, goal).await?;
+            let identities = GoalCheckRepository::builder()
+                .connection(tx)
+                .build()
+                .for_goal(row.id)
+                .await?;
+            named_check(&identities, check)
+                .map(|identity| identity.id)
+                .ok_or(GoalError::NotFound)
+        })
+        .await
+}
+
+async fn readable_goal(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    goal: &str,
+) -> Result<(space_goal::Model, AuthorizedSpace), GoalError> {
+    let row = GoalRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_id(goal)
+        .await?
+        .ok_or(GoalError::NotFound)?;
+    let space = check_space(
+        OperationAccess::Read(handle),
+        caller,
+        &row.space_id.to_string(),
+        READ_ROLES,
+    )
+    .await?;
+    Ok((row, space))
 }
 
 /// `passed` or `failed`, with the value and unit of the reading it came from.
