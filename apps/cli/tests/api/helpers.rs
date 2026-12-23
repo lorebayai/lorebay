@@ -396,11 +396,13 @@ impl Server {
             .json()
             .await
             .unwrap();
+        // Registration refuses control characters; the join takes an agent's name as it is.
+        let tool: String = name.chars().filter(|next| !next.is_control()).collect();
         let client = self
             .json(
                 Method::POST,
                 &oauth("/register"),
-                json!({"client_name": name,
+                json!({"client_name": tool,
             "redirect_uris": [REDIRECT], "token_endpoint_auth_method": "none"}),
                 None,
             )
