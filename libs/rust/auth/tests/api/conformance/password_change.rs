@@ -462,7 +462,7 @@ async fn change_password_ends_other_credentials_and_keeps_agents() -> Result<()>
 }
 
 #[tokio::test]
-async fn change_password_returns_policy_refusal_when_repeat_is_no_longer_allowed() -> Result<()> {
+async fn change_password_returns_policy_refusal_when_change_is_no_longer_allowed() -> Result<()> {
     with_database(async |db| {
         let driver = database_driver(db).await?;
         let current = create_browser_session(driver.state(), "alice").await?;
@@ -472,15 +472,20 @@ async fn change_password_returns_policy_refusal_when_repeat_is_no_longer_allowed
         let done = patch_password(&driver, token(&current)?, body.clone(), key).await?;
         response_json(done, StatusCode::OK).await?;
 
-        let repeat = auth_request_with_headers(
-            &driver.state_with_policy(Arc::new(NoPasswordChange))?,
-            (Method::PATCH, "/me/password"),
-            body,
-            Some(token(&current)?),
-            &[("Idempotency-Key", &key.get().to_string())],
-        )
-        .await?;
-        assert_refused(repeat, StatusCode::FORBIDDEN, "test.password_refused").await?;
+        let refusing = driver.state_with_policy(Arc::new(NoPasswordChange))?;
+        // The right is checked before any proof is asked for.
+        let unproven = json!({"password": PASSWORD});
+        for (body, key) in [(body, key), (unproven, IdempotencyKey::mint())] {
+            let response = auth_request_with_headers(
+                &refusing,
+                (Method::PATCH, "/me/password"),
+                body,
+                Some(token(&current)?),
+                &[("Idempotency-Key", &key.get().to_string())],
+            )
+            .await?;
+            assert_refused(response, StatusCode::FORBIDDEN, "test.password_refused").await?;
+        }
         driver.finish().await
     })
     .await

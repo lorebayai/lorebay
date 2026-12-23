@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use super::sessions::{EndedCounts, SessionsEnded};
 use crate::caller::{SignedInAccount, bearer};
-use crate::domain::password_change::{PasswordChangeError, PasswordRecovery, recover_password};
+use crate::domain::password_change::{PasswordRecovery, recover_password};
 use crate::domain::recovery_proof::{hash_reference, recovery_flow};
 use crate::oauth::no_store_headers;
 use crate::problem::{AuthProblem, field_problem, internal_problem, read_json};
@@ -86,9 +86,9 @@ pub(crate) async fn change(
     if let Some(field) = body.keys().next() {
         return Err(field_problem(field, "invalid", format!("`{field}` is not accepted.")).into());
     }
-    let reference = reference.ok_or(PasswordChangeError::Unproven)?;
 
-    let reference_hash = hash_reference(&state.identity.hash_key, &reference);
+    let reference_hash =
+        reference.map(|reference| hash_reference(&state.identity.hash_key, &reference));
     let write = route_write(caller, key, state.clock.now())?;
     let recovery = PasswordRecovery::builder()
         .account_id(caller.account_id)

@@ -39,7 +39,8 @@ pub(crate) struct PasswordRecovery {
     pub session_id: Uuid,
     pub credential: Option<Secret<String>>,
     pub password: Secret<String>,
-    pub reference_hash: String,
+    /// Absent is refused as a wrong one is, after the right to change is checked.
+    pub reference_hash: Option<String>,
     pub write: KeyedWrite,
 }
 
@@ -326,8 +327,8 @@ fn check_proof(
 ) -> Result<(), PasswordChangeError> {
     let now = DateTime::<Utc>::from(state.clock.now());
     let key = input.write.key.get();
-    if session
-        .is_some_and(|row| holds_proof(row, input.account_id, &input.reference_hash, key, now))
+    if let Some((row, hash)) = session.zip(input.reference_hash.as_deref())
+        && holds_proof(row, input.account_id, hash, key, now)
     {
         return Ok(());
     }
