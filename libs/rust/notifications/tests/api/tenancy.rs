@@ -208,29 +208,34 @@ async fn org_deletion_renders_from_kept_facts() -> Result<()> {
             notice.text.contains(DELETION) && notice.html.contains(DELETION),
             "the deletion's email body carries the same line as its subject"
         );
-        let digest = emails
-            .iter()
-            .find(|email| email.class == EmailClass::Activity)
-            .context("the Personal namespace's digest was sent")?;
-        for (part, home) in [
-            (&digest.text, "https://lorebay.example.com/team/\n"),
-            (&digest.html, "href=\"https://lorebay.example.com/team/\""),
-        ] {
-            assert!(
-                part.contains(DELETION),
-                "a digest page renders the unread deletion from the moment's kept names"
-            );
-            assert!(
-                part.contains("new for you · Dec 4") && part.contains(home),
-                "a Personal digest is for the reader, and a deleted org links their Home"
-            );
-        }
-        assert_eq!(digest.subject, "For you: 1 update · Dec 4");
-        assert!(digest.html.contains("src=\"cid:lorebay-logo.png\""));
-        assert_eq!(digest.inline_images.len(), 1);
+        assert_deletion_digest(&emails)?;
         Ok(())
     })
     .await
+}
+
+fn assert_deletion_digest(emails: &[RenderedEmail]) -> Result<()> {
+    let digest = emails
+        .iter()
+        .find(|email| email.class == EmailClass::Activity)
+        .context("the Personal namespace's digest was sent")?;
+    for (part, home) in [
+        (&digest.text, "https://lorebay.example.com/team/\n"),
+        (&digest.html, "href=\"https://lorebay.example.com/team/\""),
+    ] {
+        assert!(
+            part.contains(DELETION),
+            "a digest page renders the unread deletion from the moment's kept names"
+        );
+        assert!(
+            part.contains("new for you · Dec 4") && part.contains(home),
+            "a Personal digest is for the reader, and a deleted org links their Home"
+        );
+    }
+    assert_eq!(digest.subject, "For you: 1 update · Dec 4");
+    assert!(digest.html.contains("src=\"cid:lorebay-logo.png\""));
+    assert_eq!(digest.inline_images.len(), 1);
+    Ok(())
 }
 
 fn deleted_org(
@@ -350,7 +355,7 @@ fn tenancy_moment(
 }
 
 fn text(words: &str) -> RenderedText {
-    let home = Url::parse("https://lorebay.example.com/home")
+    let home = Url::parse("https://lorebay.example.com/")
         .ok()
         .map(|url| Link::builder().label("Open Home").url(url).build());
     RenderedText {
