@@ -108,7 +108,7 @@ pub(crate) struct OkAgentWaitingResponse {
 #[derive(Clone, Debug, Serialize)]
 #[serde(untagged)]
 pub(crate) enum OkAgentResponse {
-    Done(DecidedAgentResponse),
+    Done(Box<DecidedAgentResponse>),
     Waiting(OkAgentWaitingResponse),
 }
 
@@ -1147,7 +1147,10 @@ pub(crate) async fn approve(
         }
     };
     let response = decided_agent(&state, &caller, &agent_id).await?;
-    Ok((StatusCode::OK, Json(OkAgentResponse::Done(response))))
+    Ok((
+        StatusCode::OK,
+        Json(OkAgentResponse::Done(Box::new(response))),
+    ))
 }
 
 #[utoipa::path(
