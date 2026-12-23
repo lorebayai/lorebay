@@ -5,6 +5,11 @@
   max-inline-size: 75rem;
 }
 
+/* The settings shell centers its column; a space's pages all start at the gutter. */
+.page.page {
+  margin-inline: 0;
+}
+
 .advanced {
   display: grid;
   gap: var(--space-md);
