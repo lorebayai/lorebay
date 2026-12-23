@@ -54,6 +54,18 @@
   text-align: match-parent;
 }
 
+.namespaceName[data-person] {
+  display: flex;
+  justify-content: center;
+  white-space: pre;
+}
+
+.namespaceName[data-person] bdi {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 @media (hover: hover) and (pointer: fine) {
   .namespaceTrigger:hover > :first-child {
     outline: var(--space-focus-ring) solid var(--color-outline-strong);

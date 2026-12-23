@@ -25,7 +25,6 @@ const cliCodeRefusal =
 export type CliNamespace = {
   id: string;
   name: string;
-  kind?: "org" | "personal";
   disabled?: boolean;
 };
 
@@ -51,10 +50,6 @@ export type CliSignInViewProps = {
   | { step?: undefined; onConfirm: (namespace: string) => void }
   | { step: CliStep; onConfirm: () => void }
 );
-
-function namespaceName({ kind, name }: CliNamespace) {
-  return kind === "personal" ? `${name}, your Personal namespace` : name;
-}
 
 export function CliSignInView({
   code,
@@ -166,7 +161,7 @@ export function CliSignInView({
               form={formId}
               options={available.map((option) => ({
                 value: option.id,
-                label: namespaceName(option),
+                label: option.name,
               }))}
               defaultValue={selected}
               onPicked={onNamespaceChange}
@@ -188,7 +183,7 @@ export function CliSignInView({
                 <RadioOption
                   key={option.id}
                   value={option.id}
-                  label={namespaceName(option)}
+                  label={option.name}
                 />
               ))}
             </RadioGroup>

@@ -4,6 +4,7 @@ import {
   NamedOrderMotion,
   useNamedOrderMotion,
 } from "../../../shell/list-motion";
+import { namespaceName } from "../../../shell/namespace-name";
 import { OverlayPresence } from "../../../shell/overlay-presence";
 import { AgentFace, AgentRow } from "@lorebay/ui/at-work-now";
 import { AgentSpend, type AgentSpendProps } from "@lorebay/ui/agent-spend";
@@ -89,6 +90,8 @@ import {
   type JoinCardProps,
   type JoinFlowProps,
 } from "../join-prompt/join-view";
+import { useTranslations } from "#translator";
+
 import { AgentDetail, statusTones } from "./agent-detail";
 import { AgentPane, type AgentPaneFocusReturn } from "./agent-pane";
 import {
@@ -580,6 +583,7 @@ export function MyAgentsView({
   agentRefusalEnd,
   setupCardLine,
 }: MyAgentsViewProps) {
+  const t = useTranslations();
   const webBase = useContext(FrameWebBase);
   const rosterHeading = useId();
   const rosterId = useId();
@@ -714,7 +718,10 @@ export function MyAgentsView({
         ? [
             {
               slug: username,
-              name: "your personal namespace",
+              name: namespaceName(t, {
+                name: frame.viewer.name,
+                person_name: frame.viewer.name,
+              }),
               count: personalAgents,
             },
           ]

@@ -1,5 +1,5 @@
 import { host } from "@host";
-import { getLocale } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 
 import { listAgents, type AgentListPage } from "../../api/agents";
 import { requestAddress } from "../../server/address";
@@ -15,6 +15,7 @@ import { pageNamespace, readNamespaces } from "../../server/namespace";
 import { readJoinPrompt } from "../../server/join-prompt";
 import { endSessionOnRefusal, requireViewer } from "../../server/session";
 import { slotContext } from "../../slots";
+import { namespaceName } from "../../shell/namespace-name";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
@@ -71,7 +72,7 @@ async function readMyAgents(
   if (access.kind === "notice") return { kind: "notice" } as const;
   const viewer = access.viewer ?? (await requireViewer(address));
 
-  const [discovery, namespace, search, projection, timeZone, namespaces] =
+  const [discovery, namespace, search, projection, timeZone, namespaces, t] =
     await Promise.all([
       readDiscovery(),
       pageNamespace(),
@@ -79,6 +80,7 @@ async function readMyAgents(
       readFrameProjection(),
       readFrameTimeZone(),
       readNamespaces(),
+      getTranslations(),
     ]);
 
   const memberSpaces =
@@ -105,10 +107,7 @@ async function readMyAgents(
           });
           return {
             slug: entry.slug,
-            name:
-              entry.kind === "personal"
-                ? "your personal namespace"
-                : entry.name,
+            name: namespaceName(t, entry),
             count: liveTotalFromPage(page),
           };
         } catch (error) {
@@ -120,10 +119,7 @@ async function readMyAgents(
           ) {
             return {
               slug: entry.slug,
-              name:
-                entry.kind === "personal"
-                  ? "your personal namespace"
-                  : entry.name,
+              name: namespaceName(t, entry),
               count: 0,
             };
           }

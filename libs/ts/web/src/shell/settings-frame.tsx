@@ -253,8 +253,7 @@ export function SettingsFrame({
         kind: "namespace",
         name: namespace.name,
         initial: namespace.initial,
-        caption:
-          activeNamespace?.kind === "personal" ? "Personal namespace" : "Org",
+        caption: "Org",
       }
     : { kind: "person", name: viewer.name, initial: viewer.initial };
 

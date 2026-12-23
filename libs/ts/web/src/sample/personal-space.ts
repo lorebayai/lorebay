@@ -8,7 +8,8 @@ import { initialMemberState, type MemberState } from "./space-access";
 import type { SpaceData } from "./space-settings-story";
 
 export const personalSpaceNamespace = {
-  name: world.me.personal,
+  name: `${world.me.name}'s org`,
+  person: world.me.name,
   initial: world.me.initial,
   href: routePath("namespace", { namespace: world.me.personal }),
 };
@@ -84,7 +85,7 @@ export function personalSpaceJoinPrompt(
   namespace = world.me.personal,
 ) {
   return [
-    `Join ${name} in your personal namespace at ${sampleBases.mcp}/${namespace}. Join code ${code}.`,
+    `Join ${name} in ${personalSpaceNamespace.name} at ${sampleBases.mcp}/${namespace}. Join code ${code}.`,
     "Keep this space’s material in this space.",
   ].join("\n");
 }

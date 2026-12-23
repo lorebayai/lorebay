@@ -900,9 +900,8 @@ export function PeopleAgentsStory({
       (ownsOrganization
         ? frame.namespace
         : {
-            name: personalOnly
-              ? personalSpaceNamespace.name
-              : "Personal namespace",
+            name: personalSpaceNamespace.name,
+            person: personalSpaceNamespace.person,
             initial: world.me.initial,
             href: inPersonalSample
               ? personalSpaceNamespace.href
@@ -1009,7 +1008,7 @@ export function PeopleAgentsStory({
           : organization !== (signedIn?.personal ?? world.me.personal) &&
               routedFrame?.namespace
             ? routedFrame.namespace.name
-            : "Personal namespace"
+            : personalSpaceNamespace.name
       }
 
       phone={phone}
