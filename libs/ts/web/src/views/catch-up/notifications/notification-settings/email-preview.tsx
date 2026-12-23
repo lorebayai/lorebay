@@ -67,18 +67,10 @@ function DigestItemCard({
   );
 }
 
-function IllustrativeDigestBody({
-  frequency,
-}: {
-  frequency: NotificationPreferences["digest"]["frequency"];
-}) {
+function IllustrativeDigestBody() {
   return (
     <DigestItemCard
-      heading={
-        frequency === "weekly"
-          ? "Your weekly Lorebay digest"
-          : "Your daily Lorebay digest"
-      }
+      heading="What’s new for you"
       blocking
       title="T-41 Refunds batch 3"
       wait="25 min"
@@ -174,9 +166,7 @@ function IllustrativeEmailPreview({
                   <p>Sent because an agent request is waiting on you.</p>
                 </>
               ) : (
-                <IllustrativeDigestBody
-                  frequency={preferences.digest.frequency}
-                />
+                <IllustrativeDigestBody />
               )}
               <footer className={styles.mailFoot}>
                 <p>{scheduleSummary}</p>
