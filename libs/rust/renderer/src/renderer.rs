@@ -54,6 +54,7 @@ pub enum PreviewKind {
 pub enum RenderError {
     #[error("every sandbox is busy")]
     Busy,
+    /// A Host's own renderer reports that it is down with [`RENDER_UNAVAILABLE_CODE`](crate::RENDER_UNAVAILABLE_CODE).
     #[error("the renderer refused the request: {code}")]
     Refused { code: String },
     #[error("the render source failed")]

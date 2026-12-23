@@ -1,3 +1,4 @@
+import type { Cli } from "../cli";
 import { expect, test } from "../fixtures";
 import {
   agentNeeds,
@@ -258,21 +259,7 @@ test("web/spaces/knowledge: Check Personal context as a Viewer and a Contributor
   }
 
   const viewerText = "Keep replies short and warm.";
-  const viewerStart = cliRecord<{ revision: string }>(
-    await viewer.cli.run("context", "show", "--space", space.slug),
-  );
-  cliRecord(
-    await viewer.cli.run(
-      "context",
-      "set",
-      "--space",
-      space.slug,
-      "--revision",
-      viewerStart.revision,
-      "--text",
-      viewerText,
-    ),
-  );
+  await saveText(viewer.cli, space.slug, viewerText);
   const viewerMember = cliRecord<{ name: string }>(
     await owner.cli.run(
       "member",
@@ -286,68 +273,57 @@ test("web/spaces/knowledge: Check Personal context as a Viewer and a Contributor
     ),
   );
 
-  await test.step("a Viewer reads the text and the reason, with no write buttons", async () => {
-    const contextPage = new PersonalContextPage(viewer.page, web);
-    await contextPage.openLanding(org.slug, space.slug);
-    await contextPage.open();
-    await contextPage.expectText(viewerText);
-    await contextPage.expectText(
+  const viewerContext = new PersonalContextPage(viewer.page, web);
+  const contributorContext = new PersonalContextPage(contributor.page, web);
+  const viewerReadsOnly = async () => {
+    await viewerContext.openLanding(org.slug, space.slug);
+    await viewerContext.open();
+    await viewerContext.expectText(viewerText);
+    await viewerContext.expectText(
       `Viewer in ${spaceName} · set by ${spaceName}. You can only read Personal context.`,
     );
-    for (const name of [
+    await expectNoButtons(viewerContext, [
       "Edit",
       "Propose to Knowledge",
       "Delete",
       "Approve",
       "Decline",
-    ]) {
-      await expect(
-        contextPage.panel().getByRole("button", { name, exact: true }),
-      ).toHaveCount(0);
-    }
-  });
+    ]);
+  };
+  await test.step(
+    "a Viewer reads the text and the reason, with no write buttons",
+    viewerReadsOnly,
+  );
+
+  const tool = await connect(org, contributorPerson, "Quill");
+  await joinSpace(contributor, tool, space, "Quill");
+  const propose = (revision: string, text: string) =>
+    toolWrite(tool, "propose_personal_context", {
+      space_id: space.id,
+      revision,
+      text,
+    }).then(toolRecord);
 
   await test.step("a Contributor declines a suggestion, deletes the text and confirms", async () => {
     const initialText = "Keep replies short and clear.";
-    const start = cliRecord<{ revision: string }>(
-      await contributor.cli.run("context", "show", "--space", space.slug),
+    const revision = await saveText(contributor.cli, space.slug, initialText);
+    await propose(
+      revision,
+      `${initialText}\nAsk before changing shared files.`,
     );
-    const saved = cliRecord<{ revision: string }>(
-      await contributor.cli.run(
-        "context",
-        "set",
-        "--space",
-        space.slug,
-        "--revision",
-        start.revision,
-        "--text",
-        initialText,
-      ),
-    );
-    const tool = await connect(org, contributorPerson, "Quill");
-    await joinSpace(contributor, tool, space, "Quill");
-    const suggestion = `${initialText}\nAsk before changing shared files.`;
-    toolRecord(
-      await toolWrite(tool, "propose_personal_context", {
-        space_id: space.id,
-        revision: saved.revision,
-        text: suggestion,
-      }),
-    );
-    const contextPage = new PersonalContextPage(contributor.page, web);
-    await contextPage.openLanding(org.slug, space.slug);
-    await contextPage.open();
-    await contextPage.expectText("Proposed text");
-    await contextPage.expectText("Ask before changing shared files.");
-    await contextPage.decline();
-    await contextPage.expectNoText("Proposed text");
-    await contextPage.expectText(initialText);
-    const dialog = await contextPage.openDeleteConfirmation();
+    await contributorContext.openLanding(org.slug, space.slug);
+    await contributorContext.open();
+    await contributorContext.expectText("Proposed text");
+    await contributorContext.expectText("Ask before changing shared files.");
+    await contributorContext.decline();
+    await contributorContext.expectNoText("Proposed text");
+    await contributorContext.expectText(initialText);
+    const dialog = await contributorContext.openDeleteConfirmation();
     await expect(dialog).toContainText(
       `Delete your Personal context and discard any pending proposal in ${spaceName}?`,
     );
-    await contextPage.confirmDelete(dialog);
-    await contextPage.expectText("No Personal context in this space.");
+    await contributorContext.confirmDelete(dialog);
+    await contributorContext.expectText("No Personal context in this space.");
   });
 
   await test.step("the owner's member-removal preview mentions no Personal context", async () => {
@@ -360,4 +336,69 @@ test("web/spaces/knowledge: Check Personal context as a Viewer and a Contributor
     await expect(dialog).not.toContainText(/Personal context/iu);
     await members.keepMember(viewerMember.name);
   });
+
+  const keptText = "Name the owner of each next step.";
+  await test.step("the space is archived over saved text and a waiting suggestion", async () => {
+    const revision = await saveText(contributor.cli, space.slug, keptText);
+    await propose(revision, `${keptText}\nAdd a date to each one.`);
+    cliRecord(await owner.cli.run("space", "archive", space.slug, "--yes"));
+  });
+
+  await test.step(
+    "a Viewer of the archived space still reads the text and the reason",
+    viewerReadsOnly,
+  );
+
+  await test.step("a Contributor of the archived space declines the suggestion", async () => {
+    await contributorContext.openLanding(org.slug, space.slug);
+    await contributorContext.open();
+    await contributorContext.expectText("This space is read-only.");
+    await contributorContext.expectText("Add a date to each one.");
+    await expectNoButtons(contributorContext, [
+      "Edit",
+      "Propose to Knowledge",
+      "Approve",
+    ]);
+    await contributorContext.decline();
+    await contributorContext.expectNoText("Proposed text");
+    await contributorContext.expectText(keptText);
+  });
+
+  await test.step("the Contributor deletes the saved text on a phone", async () => {
+    await new Shell(contributor.page, web).usePhone();
+    await contributorContext.openLanding(org.slug, space.slug);
+    await contributorContext.open();
+    const dialog = await contributorContext.openDeleteConfirmation();
+    await contributorContext.confirmDelete(dialog);
+    await contributorContext.expectText("No Personal context in this space.");
+  });
 });
+
+async function saveText(cli: Cli, space: string, text: string) {
+  const { revision } = cliRecord<{ revision: string }>(
+    await cli.run("context", "show", "--space", space),
+  );
+  return cliRecord<{ revision: string }>(
+    await cli.run(
+      "context",
+      "set",
+      "--space",
+      space,
+      "--revision",
+      revision,
+      "--text",
+      text,
+    ),
+  ).revision;
+}
+
+async function expectNoButtons(
+  context: PersonalContextPage,
+  names: readonly string[],
+) {
+  for (const name of names) {
+    await expect(
+      context.panel().getByRole("button", { name, exact: true }),
+    ).toHaveCount(0);
+  }
+}

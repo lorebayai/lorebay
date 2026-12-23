@@ -1,4 +1,5 @@
 use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::sea_query::Cond;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, IntoActiveModel,
     QueryFilter,
@@ -33,14 +34,19 @@ impl<C: ConnectionTrait> AccountEmailChangeRepository<'_, C> {
         Ok(())
     }
 
-    pub async fn delete_started_before(
+    /// Deletes the change to `confirmed`, and any other that started before `before`.
+    pub async fn delete_confirmed(
         &self,
         account_id: Uuid,
+        confirmed: &str,
         before: DateTimeWithTimeZone,
     ) -> Result<(), DbErr> {
+        let settled = Cond::any()
+            .add(Column::NewAddress.eq(confirmed))
+            .add(Column::StartedAt.lt(before));
         Entity::delete_many()
             .filter(Column::AccountId.eq(account_id))
-            .filter(Column::StartedAt.lt(before))
+            .filter(settled)
             .exec(self.connection)
             .await?;
         Ok(())

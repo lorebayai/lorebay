@@ -5,6 +5,7 @@ pub mod object_store;
 
 pub use fixture::*;
 pub use mail_stub::*;
+pub use passkey::*;
 pub use password::*;
 pub use start::*;
 pub use sweep::{
@@ -24,6 +25,7 @@ mod conformance;
 mod container;
 mod fixture;
 mod mail_stub;
+mod passkey;
 mod password;
 mod start;
 mod sweep;

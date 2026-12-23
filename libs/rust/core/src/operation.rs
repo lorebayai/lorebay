@@ -50,11 +50,11 @@ use crate::{RequestKinds, ServerWords};
 
 use crate::{
     AccountCall, AllowAll, Allowance, CallContext, CallOperation, CallTarget, CallerError,
-    CallerPolicy, Entitlements, EventKind, EventLog, EventWake, OperationWriteRecord, OrgRole,
-    PersonAddVia, Preview, RecordRef, Refs, SpaceAccessError, SpaceError, SpaceRole, SpaceView,
-    StoreAsk, TargetSpace, TaskKeyword, TenantError, TenantKind, VendorStrength, WriteAsk,
-    WriteOutcome, WriteSubject, append_write_events, lock_tenant_for_person_change,
-    lock_tenant_for_write, require_live_tenant,
+    CallerPolicy, Entitlements, EventKind, EventLog, EventWake, Limit, LimitSubject,
+    OperationWriteRecord, OrgRole, PersonAddVia, Preview, RecordRef, Refs, SpaceAccessError,
+    SpaceError, SpaceRole, SpaceView, StoreAsk, TargetSpace, TaskKeyword, TenantError, TenantKind,
+    VendorStrength, WriteAsk, WriteOutcome, WriteSubject, append_write_events,
+    lock_tenant_for_person_change, lock_tenant_for_write, require_live_tenant,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -167,7 +167,7 @@ pub struct Caller {
     pub channel: Option<crate::ActorChannel>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder, Serialize, utoipa::ToSchema)]
 #[builder(field_defaults(setter(into)))]
 pub struct AgentIdentity {
     pub id: String,
@@ -1245,6 +1245,22 @@ impl LibraryState {
         ask: &WriteAsk<'_>,
     ) -> InterfaceResult<Preview> {
         self.entitlements.preview(&transaction.into(), ask).await
+    }
+
+    /// The limits binding `subject`, or `None` on a server that shows none.
+    pub(crate) async fn shown_limits(
+        &self,
+        transaction: &DatabaseTransaction,
+        subject: LimitSubject<'_>,
+    ) -> InterfaceResult<Option<Vec<Limit>>> {
+        if !self.entitlements.capabilities().limits_shown {
+            return Ok(None);
+        }
+        Ok(Some(
+            self.entitlements
+                .limits(&transaction.into(), subject)
+                .await?,
+        ))
     }
 
     /// Repeats Host policy within a read that already checked this caller's agent-space access.

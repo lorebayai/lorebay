@@ -34,8 +34,8 @@ pub(crate) enum RateLimitError {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct FixedRateLimit {
-    window: Duration,
-    limit: AttemptLimit,
+    pub(crate) window: Duration,
+    pub(crate) limit: AttemptLimit,
 }
 
 impl FixedRateLimit {

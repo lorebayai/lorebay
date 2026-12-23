@@ -6,6 +6,9 @@ use serde::de::value::MapAccessDeserializer;
 use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 
+/// A `Refused` with this code means the renderer is down: the server hands the attempt back uncounted and retries a minute later.
+pub const RENDER_UNAVAILABLE_CODE: &str = "render.unavailable";
+
 pub(crate) const FACTS_TRAILER: &str = "lorebay-facts";
 pub(crate) const JOB_TIMEOUT: Duration = Duration::from_secs(50);
 #[cfg(feature = "sidecar")]

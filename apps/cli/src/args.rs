@@ -119,6 +119,11 @@ pub(crate) enum AgentFileCommand {
         #[arg(help = "File key, ID, text reference, address or short link")]
         file: String,
     },
+    /// Show how much of a space's file storage current and older versions use.
+    Storage {
+        #[arg(long, help = "Space slug or <namespace>/<space>")]
+        space: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, ValueEnum)]
@@ -1013,6 +1018,20 @@ pub(crate) enum PersonRequestCommand {
         proposal_id: String,
         #[command(flatten)]
         changes: KnowledgeChanges,
+    },
+    /// List one page of a proposal's revisions, newest first, each in full.
+    Revisions {
+        #[arg(long, help = "Space containing the request")]
+        space: Option<String>,
+        #[arg(
+            value_name = "REQUEST",
+            help = "Request key, ID, text reference, address or short link"
+        )]
+        person_request: String,
+        #[arg(long, help = "UUID of the proposal")]
+        proposal_id: String,
+        #[command(flatten)]
+        page: Page,
     },
     /// Show a request's fields, content and decision.
     Show {

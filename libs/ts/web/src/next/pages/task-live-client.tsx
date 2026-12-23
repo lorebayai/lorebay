@@ -13,6 +13,7 @@ import {
 import type { TaskDetail } from "../../api/tasks";
 import type { Outline } from "../../live/live-outline";
 import { routePath } from "../../routes";
+import { refreshPage } from "../../shell/navigation";
 import {
   sceneRouteHref,
   type SceneNavigation,
@@ -166,7 +167,10 @@ export function TaskLiveClient({
     firstChecked,
   ].join();
   const readNow = useEffectEvent(() => {
-    if (moved !== read) router.refresh();
+    if (moved !== read)
+      refreshPage(() => {
+        router.refresh();
+      });
   });
   useEffect(() => {
     if (moved) readNow();

@@ -23,6 +23,7 @@ use crate::entity::{
     space_goal_check as goal_check, space_goal_finding as finding, space_goal_pursuit as pursuit,
     space_goal_term_check as term_check, space_goal_terms as terms, space_hold as hold,
     space_knowledge as knowledge, space_knowledge_proposal as proposal,
+    space_knowledge_proposal_revision as proposal_revision,
     space_knowledge_version as knowledge_version, space_person_request as request,
     space_personal_context as context, space_personal_context_proposal as context_proposal,
     space_request_assignment as assignment, space_request_attachment_span as span,
@@ -273,7 +274,8 @@ pub(super) async fn purge_space_batch(
     // The purge cursor persists these step numbers across restarts.
     let delete = match step {
         0..=3 => request_relation_batch(id, step, limit),
-        4..=8 | 10..=12 => request_and_knowledge_batch(id, step, limit),
+        4..=7 | 10..=12 => request_and_knowledge_batch(id, step, limit),
+        8 => return clear_proposals(tx, id, limit).await,
         9 => return clear_knowledge_versions(tx, id, limit).await,
         13..=21 => task_child_batch(id, step, limit),
         22 => return clear_task_links(tx, id, limit).await,
@@ -362,7 +364,6 @@ fn request_and_knowledge_batch(id: Uuid, step: usize, limit: u64) -> DeleteState
             limit,
         ),
         7 => delete_batch(notice::Entity, notice::Column::SpaceId.eq(id), limit),
-        8 => delete_batch(proposal::Entity, proposal::Column::SpaceId.eq(id), limit),
         10 => delete_batch(knowledge::Entity, knowledge::Column::SpaceId.eq(id), limit),
         11 => delete_batch(
             context_proposal::Entity,
@@ -417,6 +418,26 @@ fn task_child_batch(id: Uuid, step: usize, limit: u64) -> DeleteStatement {
         ),
         _ => delete_batch(request::Entity, request::Column::SpaceId.eq(id), limit),
     }
+}
+
+// A proposal leaves no earlier than its kept revisions, so none of its text outlives it.
+async fn clear_proposals(tx: &DatabaseTransaction, id: Uuid, limit: u64) -> Result<u64, DbErr> {
+    let scope = proposal::Column::SpaceId.eq(id);
+    let revisions = delete_batch(
+        proposal_revision::Entity,
+        proposal_revision::Column::ProposalId.in_subquery(ids(
+            proposal::Entity,
+            proposal::Column::Id,
+            scope.clone(),
+        )),
+        limit,
+    );
+    let removed = tx.execute(&revisions).await?.rows_affected();
+    if removed != 0 {
+        return Ok(removed);
+    }
+    let proposals = delete_batch(proposal::Entity, scope, limit);
+    Ok(tx.execute(&proposals).await?.rows_affected())
 }
 
 // Tasks' Knowledge links go before the entries and tasks they name.

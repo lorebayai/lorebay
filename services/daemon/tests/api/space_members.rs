@@ -11,6 +11,7 @@ use reqwest::{Method, StatusCode};
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
+use tempfile::TempDir;
 
 use super::helpers::{
     Server, agent_path, agents_path, assert_problem, authorize_for, create_space, decode_claims,
@@ -206,7 +207,7 @@ async fn person_a_lead_removed_cannot_find_or_rejoin_until_added_back() {
     server.stop().await;
 }
 
-async fn person_id(server: &Server, caller: &Value, username: &str) -> Value {
+pub(crate) async fn person_id(server: &Server, caller: &Value, username: &str) -> Value {
     list(server, caller, &namespace_path("/people"))
         .await
         .as_array()
@@ -1034,6 +1035,7 @@ async fn change_space_member_role_makes_admin_when_caller_is_owner() {
     change(&server, &owner, "bob", "admin").await;
     assert_role(&server, &bob, "admin").await;
     assert_role(&server, &agent, "contributor").await;
+    let bob_id = person_id(&server, &owner, "bob").await;
     let response = request(
         &server,
         &bob,
@@ -1048,7 +1050,7 @@ async fn change_space_member_role_makes_admin_when_caller_is_owner() {
         &created,
         ("Renamed", Some("Admin about")),
         ("admin", "bob"),
-        (2, 1),
+        ((2, 1), &bob_id),
         [1, 1, 0, 0],
     );
     assert_eq!(space, expected);
@@ -1163,6 +1165,7 @@ async fn change_space_fails_when_caller_is_contributor() {
     let (server, owner, created) = setup_with_space().await;
     let bob = login(&server, "bob").await;
     add(&server, &owner, "bob", "contributor").await;
+    let bob_id = person_id(&server, &owner, "bob").await;
     for role in ["contributor", "viewer"] {
         change(&server, &owner, "bob", role).await;
         assert_problem(
@@ -1193,7 +1196,7 @@ async fn change_space_fails_when_caller_is_contributor() {
                 &created,
                 ("Team", None),
                 ("owner", "alice"),
-                (2, 0),
+                ((2, 0), &bob_id),
                 [
                     1,
                     0,
@@ -1204,6 +1207,67 @@ async fn change_space_fails_when_caller_is_contributor() {
         );
     }
     server.stop().await;
+}
+
+#[tokio::test]
+async fn space_reads_preview_four_people_by_role_then_name() {
+    let users = [USERS, &[("erin", api_helpers::TEST_PASSWORD)]].concat();
+    let server = Server::restart_with_users(TempDir::new().unwrap(), &users).await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    for (username, role) in [
+        ("bob", "viewer"),
+        ("carol", "contributor"),
+        ("erin", "contributor"),
+        ("dave", "admin"),
+    ] {
+        add(&server, &owner, username, role).await;
+    }
+    let agent = authorize_for(&server, &owner, "Scout").await;
+    join_agent_in_space(&server, &owner, &agent, "team", "Scout").await;
+    let alice = person_id(&server, &owner, "alice").await;
+    let erin = person_id(&server, &owner, "erin").await;
+    promote_person_admin(&server.directory, alice.as_str().unwrap()).await;
+    let admin = login(&server, "alice").await;
+    rename_person(&server, &admin, erin.as_str().unwrap(), "Abe").await;
+    let bob = login(&server, "bob").await;
+
+    let expected = [
+        ("alice", "alice"),
+        ("dave", "dave"),
+        ("erin", "Abe"),
+        ("carol", "carol"),
+    ];
+    assert_preview(&server, (&owner, &bob), expected, 5).await;
+    let removed = mutation(&server, &owner, Method::DELETE, "dave", "").await;
+    assert_eq!(removed.status(), StatusCode::OK);
+    let expected = [
+        ("alice", "alice"),
+        ("erin", "Abe"),
+        ("carol", "carol"),
+        ("bob", "bob"),
+    ];
+    assert_preview(&server, (&owner, &bob), expected, 4).await;
+    server.stop().await;
+}
+
+async fn assert_preview(
+    server: &Server,
+    (owner, reader): (&Value, &Value),
+    expected: [(&str, &str); 4],
+    people: u64,
+) {
+    let mut preview = Vec::new();
+    for (username, name) in expected {
+        let id = person_id(server, owner, username).await;
+        preview.push(json!({"id":id, "name":name}));
+    }
+    let listed = list(server, reader, &namespace_path("/spaces")).await;
+    let read = list_page(server, reader, &namespace_space_path("team"), &[]).await;
+    for space in [&listed[0], &read] {
+        assert_eq!(space["member_preview"], json!(preview));
+        assert_eq!(space["counts"]["people"], people);
+    }
 }
 
 #[tokio::test]
@@ -1725,7 +1789,7 @@ fn expected_space(
     created: &Value,
     (name, about): (&str, Option<&str>),
     (role, caller_person): (&str, &str),
-    members: (u64, u64),
+    (members, bob): ((u64, u64), &Value),
     roles: [u64; 4],
 ) -> Value {
     json!({
@@ -1746,6 +1810,7 @@ fn expected_space(
         "agent_ok": false,
         "agent_role": "contributor",
         "counts": expected_counts(members, roles),
+        "member_preview": [created["member_preview"][0], {"id":bob, "name":"bob"}],
         "created_at": created["created_at"],
     })
 }
@@ -2306,7 +2371,6 @@ async fn remove_space_member_admits_join_when_successor_already_approved() {
             .to_owned()
     };
     let alice_id = person_id("alice");
-    let bob_id = person_id("bob");
     // lorebayd uses AllowAll policy; seed the Host approval row a Host CallerPolicy would open.
     let database = server.directory.open_database().await;
     let now = chrono::Utc::now().fixed_offset();
@@ -2364,8 +2428,7 @@ async fn remove_space_member_admits_join_when_successor_already_approved() {
         .unwrap();
     assert_eq!(host_ok.status(), StatusCode::OK);
     let host_ok: Value = host_ok.json().await.unwrap();
-    assert_eq!(host_ok["state"], "pending");
-    assert_eq!(host_ok["waiting_on"], json!([bob_id]));
+    assert_eq!(host_ok["agent"]["connection"], "waiting_for_ok");
     let path = format!("{}/bob", members_path());
     let preview = assert_problem(
         request(

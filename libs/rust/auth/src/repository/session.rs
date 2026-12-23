@@ -19,6 +19,8 @@ pub(crate) struct EndOthers<'a> {
     pub account: Uuid,
     pub except: Option<Uuid>,
     pub method: Option<&'a str>,
+    /// Leaves out sessions an outside issuer started.
+    pub lorebay_issued: bool,
     pub signed_in_before: Option<DateTimeWithTimeZone>,
     pub ended_at: DateTimeWithTimeZone,
     pub reason: &'a str,
@@ -182,6 +184,9 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
         }
         if let Some(method) = end.method {
             query = query.filter(Column::Method.eq(method));
+        }
+        if end.lorebay_issued {
+            query = query.filter(Column::OutsideSession.is_null());
         }
         if let Some(before) = end.signed_in_before {
             query = query.filter(Column::SignedInAt.lt(before));
