@@ -32,7 +32,7 @@ use lorebay_core::{
     create_task, create_tenant, decline_personal_context_proposal, delete_agent_file,
     delete_personal_context, get_personal_context, list_comments, personal_context_purge_function,
     pin_purge_functions, prepare_comment_call, propose_personal_context, put_agent_file_part,
-    read_task, record_deletion_purge_functions, remove_person, remove_space_member_in,
+    read_space, read_task, record_deletion_purge_functions, remove_person, remove_space_member_in,
     report_agent_file, set_personal_context, space_of_target, start_agent_file_store,
 };
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
@@ -853,6 +853,10 @@ impl<'a> Pc<'a> {
 
 pub fn uid(s: &str) -> Uuid {
     Uuid::parse_str(s).unwrap()
+}
+
+pub async fn space_uuid(state: &LibraryState, caller: &Caller, space: &str) -> Uuid {
+    uid(&read_space(state, caller, space).await.unwrap().id)
 }
 
 pub async fn pc_err<T>(f: impl Future<Output = PcR<T>>, code: &str) {

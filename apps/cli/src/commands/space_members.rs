@@ -14,6 +14,7 @@ use crate::output::{Outcome, Table};
 use crate::writes::WriteKey;
 use std::io::{self, IsTerminal, Write};
 
+use super::context::confirm_or_preview;
 use super::{Listing, api_path, list_page};
 
 pub(super) async fn run(
@@ -50,8 +51,16 @@ pub(super) async fn run(
         MemberCommand::Change {
             space,
             member,
+            sponsor: None,
+            role: Role::Viewer,
+            yes,
+        } => make_viewer(store, space.as_deref(), &member, yes, mode).await,
+        MemberCommand::Change {
+            space,
+            member,
             sponsor,
             role,
+            ..
         } => {
             set_role(
                 store,
@@ -132,18 +141,8 @@ async fn remove(
         }
     };
     if let Some(preview) = preview {
-        print_preview(&preview, mode, yes)?;
-        if !yes {
-            output::confirm("Remove", &format!("{username} from {}", space.slug)).map_err(
-                |error| {
-                    if matches!(mode, OutputMode::Json) {
-                        error.local_with_preview(preview)
-                    } else {
-                        error
-                    }
-                },
-            )?;
-        }
+        let target = format!("{username} from {}", space.slug);
+        confirm_list(preview, (mode, yes), " leaves", ("Remove", &target))?;
     }
     let body = http
         .authorized(
@@ -157,6 +156,21 @@ async fn remove(
 }
 
 pub(super) fn print_preview(preview: &Value, mode: OutputMode, yes: bool) -> Result<()> {
+    print_list(preview, (mode, yes), " leaves")
+}
+
+/// Prints the list, then asks unless `--yes`; a refusal in JSON carries the list.
+fn confirm_list(
+    preview: Value,
+    (mode, yes): (OutputMode, bool),
+    agent_verb: &str,
+    (action, target): (&str, &str),
+) -> Result<()> {
+    print_list(&preview, (mode, yes), agent_verb)?;
+    confirm_or_preview(action, target, preview, yes, mode)
+}
+
+fn print_list(preview: &Value, (mode, yes): (OutputMode, bool), agent_verb: &str) -> Result<()> {
     if matches!(mode, OutputMode::Json) {
         if yes || io::stdin().is_terminal() {
             writeln!(io::stderr().lock(), "{}", json!({"preview": preview}))?;
@@ -168,12 +182,20 @@ pub(super) fn print_preview(preview: &Value, mode: OutputMode, yes: bool) -> Res
             line.to_owned()
         } else if item["kind"] == "agent" {
             format!(
-                "Agent {} leaves: {} goals released, {} tasks canceled, {} planned tasks returned, {} requests withdrawn.",
+                "Agent {}{agent_verb}: {} goals released, {} tasks canceled, {} planned tasks returned, {} requests withdrawn.",
                 item["agent_name"].as_str().unwrap_or_default(),
                 item["goals_released"],
                 item["tasks_canceled"],
                 item["planned_tasks_returned"],
                 item["requests_withdrawn"]
+            )
+        } else if item["kind"] == "goal" {
+            format!(
+                "Goal {} {} passes to {} (@{}).",
+                item["key"].as_str().unwrap_or_default(),
+                item["title"].as_str().unwrap_or_default(),
+                item["recipient"]["name"].as_str().unwrap_or_default(),
+                item["recipient"]["username"].as_str().unwrap_or_default()
             )
         } else if item["kind"] == "requests" {
             format!(
@@ -188,6 +210,53 @@ pub(super) fn print_preview(preview: &Value, mode: OutputMode, yes: bool) -> Res
         output::hint(&line)?;
     }
     Ok(())
+}
+
+async fn make_viewer(
+    store: &Store,
+    space: Option<&str>,
+    username: &str,
+    yes: bool,
+    mode: OutputMode,
+) -> Result<Outcome> {
+    api_path(&[username])?;
+    let space = Space::required(store, space, MEMBER_GROUP)?;
+    let http = Http::new()?;
+    let path = space.path(&[SPACE_MEMBERS, username])?;
+    let role = Role::Viewer.as_str();
+    // A server that doesn't know `confirm` refuses it rather than change the role unasked.
+    let result = http
+        .authorized_without_key(
+            &space.session,
+            Method::PATCH,
+            &path,
+            Some(&json!({"role": role, "confirm": false})),
+        )
+        .await;
+    match result {
+        Err(Failure::Server { body, .. })
+            if body["code"] == VALIDATION_FAILED && body["preview"].is_array() =>
+        {
+            let target = format!("{username} a Viewer of {}", space.slug);
+            confirm_list(body["preview"].clone(), (mode, yes), "", ("Make", &target))?;
+        }
+        Err(error) => return Err(error),
+        // A key kept from a lost reply is spent now, so it can't answer a later change.
+        Ok(member) => {
+            if !WriteKey::has_pending(&space.session.store, &space.session.sign_in, None).await? {
+                return Ok(space_member_output(member));
+            }
+        }
+    }
+    let body = http
+        .authorized(
+            &space.session,
+            Method::PATCH,
+            &path,
+            Some(&json!({"role": role, "confirm": true})),
+        )
+        .await?;
+    Ok(space_member_output(body))
 }
 
 async fn set_role(

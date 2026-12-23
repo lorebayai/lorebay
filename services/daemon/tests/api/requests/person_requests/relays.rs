@@ -638,9 +638,15 @@ async fn not_me_request_refuses_roles_that_cannot_wait_on_own_request() {
     let path = format!("{}/members/alice", namespace_space_path("team"));
     for role in ["viewer", "contributor"] {
         assert_eq!(
-            request(&server, &dana, Method::PATCH, &path, json!({"role":role}))
-                .await
-                .status(),
+            request(
+                &server,
+                &dana,
+                Method::PATCH,
+                &path,
+                json!({"role":role,"confirm":true})
+            )
+            .await
+            .status(),
             StatusCode::OK,
         );
         assert_problem(
@@ -924,7 +930,14 @@ async fn assert_viewer_not_me_refused(server: &Server, sam: &Value, harbor: &Val
     let answered = relay_answer(server, harbor, &dana, &question).await;
     let path = format!("{}/members/bob", namespace_space_path("team"));
     body(
-        request(server, sam, Method::PATCH, &path, json!({"role":"viewer"})).await,
+        request(
+            server,
+            sam,
+            Method::PATCH,
+            &path,
+            json!({"role":"viewer","confirm":true}),
+        )
+        .await,
         StatusCode::OK,
     )
     .await;

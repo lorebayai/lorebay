@@ -91,7 +91,7 @@ function stateActor(task: TaskDetail) {
   return task.state_changed_agent_name ?? task.state_changed_by;
 }
 
-function age(at: string, { now }: TaskClock) {
+export function age(at: string, { now }: TaskClock) {
   const minutes = Math.max(0, Math.floor((now - Date.parse(at)) / 60_000));
   return longAge(ageText(minutes)) ?? "";
 }
@@ -318,7 +318,7 @@ export interface TaskFileOptions {
   downloadUrl?: (fileId: string, version?: number) => FileRecord["download"];
 }
 
-function taskFile(
+export function taskFile(
   file: TaskFile,
   task: TaskDetail,
   {
@@ -1110,7 +1110,7 @@ function decidingOutcome(item: TaskResult["verified"][number]) {
   }
 }
 
-function projectTested(
+export function projectTested(
   verified: TaskResult["verified"],
   fallbackAgent: string,
   clock: TaskClock,

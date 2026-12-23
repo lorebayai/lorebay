@@ -483,6 +483,7 @@ async fn result_versions(space: &Space, task: &str, page: Page) -> Result<Outcom
             .versions(items.iter().map(version_fields).collect::<Vec<_>>())
             .build(),
     );
+    outcome.delivery = output::extract_delivery(&body);
     if let Some(cursor) = body["results"]["next_cursor"]
         .as_str()
         .filter(|cursor| !cursor.is_empty())

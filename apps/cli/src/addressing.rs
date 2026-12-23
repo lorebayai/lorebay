@@ -185,7 +185,8 @@ impl Space {
     }
 
     pub fn argument(&self) -> String {
-        output::shell_word(&format!("{}/{}", self.session.sign_in.namespace, self.slug))
+        let namespace = &self.session.sign_in.namespace;
+        output::shell_word(&format!("{namespace}/{}", self.reference()))
     }
 }
 

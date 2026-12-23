@@ -398,6 +398,7 @@ export function SpaceMembersClient({
           space: space.slug,
           member: person.username,
           role: "viewer",
+          confirm: true,
           idempotencyKey,
         });
         if (answer.ok) {

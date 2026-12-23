@@ -6,7 +6,9 @@ import { expect, userEvent, waitFor, within } from "storybook/test";
 import { routePath } from "../../../../routes";
 import { trackClipboardRefusal } from "../../../../sample/story-clipboard";
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { taskLiveSample } from "../../../../sample/task-live";
 import { TaskLiveStory } from "../../../../sample/task-live-story";
+import type { TaskLiveScene } from "./model";
 
 const meta = {
   title: "Spaces/Live views/Task live view",
@@ -746,4 +748,68 @@ export const ViewerCannotAnswer: Story = {
       page.queryByRole("button", { name: /Publish together/u }),
     ).not.toBeInTheDocument();
   },
+};
+
+const looking = [
+  "Elena Ortiz",
+  "Elena Ortiz",
+  "Miles Carter",
+  "Harper Lin",
+  "Jordan Reyes",
+  "Sam Okafor",
+].map((name, index) => ({
+  id: String(index),
+  name,
+  initials: name.charAt(0),
+  detail:
+    name === "Elena Ortiz" ? `elena${index === 0 ? "" : ".o"}` : undefined,
+}));
+const released = (override: Partial<TaskLiveScene>) => ({
+  state: "working" as const,
+  scene: { ...taskLiveSample("working"), ...override },
+});
+const firstChapter = (
+  state: "loading" | "unavailable" | { retry: () => void },
+) =>
+  released({
+    chapters: taskLiveSample("working").chapters.map(
+      (chapter, index, { length }) =>
+        index === length - 1 ? { ...chapter, records: [], state } : chapter,
+    ),
+  });
+const phoneViewport = { viewport: { value: "phone", isRotated: false } };
+
+export const SixLooking: Story = {
+  name: "Six looking, two with one name",
+  args: released({ presence: looking }),
+};
+export const SixLookingPhone: Story = {
+  name: "Six looking on a phone",
+  args: { ...released({ presence: looking }), phone: true },
+  globals: phoneViewport,
+};
+export const NobodyLooking: Story = {
+  name: "Nobody else looking",
+  args: released({ presence: [] }),
+};
+export const ChapterLoading: Story = {
+  name: "Chapter loading",
+  args: { ...firstChapter("loading"), phone: true },
+  globals: phoneViewport,
+};
+export const ChapterFailed: Story = {
+  name: "Chapter failed to load",
+  args: { ...firstChapter({ retry: () => {} }), phone: true },
+  globals: phoneViewport,
+};
+export const ChapterUnavailable: Story = {
+  name: "Chapter unavailable",
+  args: { ...firstChapter("unavailable"), phone: true },
+  globals: phoneViewport,
+};
+export const OfflineKept: Story = {
+  name: "Updates paused offline",
+  args: released({
+    notice: { kind: "offline", text: "Can’t update this page." },
+  }),
 };

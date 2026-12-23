@@ -51,6 +51,10 @@ pub(crate) struct AddMemberRequest {
 #[serde(deny_unknown_fields)]
 pub(crate) struct RoleRequest {
     role: String,
+    /// True confirms making a person a Viewer; other role changes ignore it.
+    #[builder(default = false)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    confirm: bool,
     /// The sponsor's username or person ID when the member is an agent.
     #[builder(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -437,7 +441,7 @@ async fn add_attempt(
         (status = 409, description = "space.last_owner; goal.owner_required; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed, with the effects in `preview` when making a person a Viewer needs `confirm`; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
@@ -479,8 +483,9 @@ pub(crate) async fn change<S: WebApiState>(
         target: CallTarget::Space(&space),
     };
     let member = match write_once(state.library(), call, async |write| {
+        let change = (role, request.confirm);
         let member =
-            change_space_member_role_in(write, &caller, &space, person_target, role).await?;
+            change_space_member_role_in(write, &caller, &space, person_target, change).await?;
         Ok::<_, ApiProblem>((
             member,
             RecordedOutcome {

@@ -2385,11 +2385,15 @@ pub(crate) async fn preview_sponsored_agent_departures(
     now: DateTime<Utc>,
 ) -> Result<(Vec<crate::AgentRemovalPreview>, BTreeSet<Uuid>), AgentMembershipError> {
     let transaction = write.transaction();
-    let members = sponsored_members(transaction, tenant, person, Some(space)).await?;
+    let mut members = sponsored_members(transaction, tenant, person, Some(space)).await?;
     let agents = members
         .iter()
         .filter_map(|row| row.agent_id)
         .collect::<Vec<_>>();
+    if membership == AgentMembershipEffect::Keep {
+        // An agent waiting to join isn't made a Viewer, and its join request stays open.
+        members.retain(|row| row.state == "active");
+    }
     let rows = departure_rows_for(transaction, tenant, &agents, (Some(space), membership)).await?;
     let withdrawn = super::request_decide::effectively_pending_ids(
         write.state(),

@@ -8,8 +8,8 @@ use uuid::Uuid;
 
 use crate::addressing::{self, Space};
 use crate::args::{
-    AddedRole, JOIN_PROMPT_TOOLS, JoiningRole, OutputMode, Page, SpaceCommand, SpaceView,
-    SpaceVisibility,
+    AddedRole, JOIN_PROMPT_TOOLS, JoiningRole, OutputMode, Page, SpaceAdders, SpaceCommand,
+    SpaceView, SpaceVisibility,
 };
 use crate::constants::{CLI_CANCELLED, NAMESPACES, SPACE_GROUP, SPACES, VALIDATION_FAILED};
 use crate::credentials::{CachedSpace, Store};
@@ -33,6 +33,7 @@ pub(super) async fn run(command: SpaceCommand, store: &Store, mode: OutputMode) 
             agent_role,
             visibility,
             joining_role,
+            adders,
         } => {
             change(
                 store,
@@ -41,7 +42,7 @@ pub(super) async fn run(command: SpaceCommand, store: &Store, mode: OutputMode) 
                     name,
                     about,
                     (agent_ok, agent_role),
-                    (visibility, joining_role),
+                    (visibility, joining_role, adders),
                 ),
             )
             .await
@@ -54,7 +55,12 @@ pub(super) async fn run(command: SpaceCommand, store: &Store, mode: OutputMode) 
         } => {
             create(
                 store,
-                space_request(Some(name), None, (agent_ok, agent_role), (visibility, None)),
+                space_request(
+                    Some(name),
+                    None,
+                    (agent_ok, agent_role),
+                    (visibility, None, None),
+                ),
             )
             .await
         }
@@ -332,7 +338,11 @@ fn space_request(
     name: Option<String>,
     about: Option<String>,
     (agent_ok, agent_role): (Option<bool>, Option<AddedRole>),
-    (visibility, joining_role): (Option<SpaceVisibility>, Option<JoiningRole>),
+    (visibility, joining_role, adders): (
+        Option<SpaceVisibility>,
+        Option<JoiningRole>,
+        Option<SpaceAdders>,
+    ),
 ) -> Value {
     let mut request = json!({});
     if let Some(name) = name {
@@ -356,6 +366,9 @@ fn space_request(
     }
     if let Some(role) = joining_role {
         request["joining_role"] = json!(role.as_str());
+    }
+    if let Some(adders) = adders {
+        request["adders"] = json!(adders.as_str());
     }
     request
 }
@@ -462,6 +475,9 @@ fn space_output(body: Value) -> Outcome {
     }
     if let Some(role) = body["settings"]["joining_role"].as_str() {
         fields.push(Field::SingleLine("Joining role", role.to_owned()));
+    }
+    if let Some(adders) = body["settings"]["adders"].as_str() {
+        fields.push(Field::SingleLine("Adders", adders.to_owned()));
     }
     if let Some(mark) = archive_mark(&body) {
         fields.push(Field::SingleLine("Status", mark));

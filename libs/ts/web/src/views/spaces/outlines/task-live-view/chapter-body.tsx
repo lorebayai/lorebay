@@ -9,6 +9,7 @@ import {
 import { Button } from "@lorebay/ui/button";
 import { ChevronRight, GitBranch } from "lucide-react";
 import { Icon } from "@lorebay/ui/icon";
+import { MarkdownView } from "@lorebay/ui/markdown-view";
 import { useState } from "react";
 import {
   laneFor,
@@ -104,8 +105,36 @@ export function ChapterBody({
     if (preview !== undefined) remaining -= limit;
     if (limit > 0) groups.push(group(lane, records, limit));
   }
+  const { state } = chapter;
+  if (state === "loading")
+    return (
+      <p className={css.muted} role="status">
+        Loading this chapter…
+      </p>
+    );
+  if (state === "unavailable")
+    return <p className={css.muted}>This chapter isn’t available.</p>;
+  if (state)
+    return (
+      <div className={css.failed} role="alert">
+        <p>Couldn’t load this chapter.</p>
+        <Button size="page-action" density="compact" onClick={state.retry}>
+          Retry
+        </Button>
+      </div>
+    );
   return (
     <DetailSurface variant="task-checkpoint" columns={{}}>
+      {preview === undefined && chapter.body && (
+        <div className={css.prose}>
+          <MarkdownView
+            markdown={chapter.body}
+            variant="compact"
+            headingLevel={3}
+            topDepth="first"
+          />
+        </div>
+      )}
       <div>
         {events.length ? (
           group("Key events", events, preview ?? 6, true)

@@ -185,6 +185,7 @@ pub async fn assert_viewer_reads_history(server: &Server, space: &str, original:
                 space,
                 "--role",
                 "viewer",
+                "--yes",
             ])
             .await,
     );

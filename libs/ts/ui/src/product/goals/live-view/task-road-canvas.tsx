@@ -200,7 +200,7 @@ export interface TaskRoadCanvasProps {
   onChapter: (id?: string) => void;
   onOutline: () => void;
   onFiles: () => void;
-  onMarkSeen: () => void;
+  onMarkSeen?: () => void;
 }
 
 export function TaskRoadCanvas({
@@ -685,7 +685,7 @@ export function TaskRoadCanvas({
       returnToNow.current = true;
       setTour(undefined);
       resumeFollowing();
-      onMarkSeen();
+      onMarkSeen?.();
     }
   }
 

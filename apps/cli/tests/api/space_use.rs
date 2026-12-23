@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     CREDENTIALS_FILE, SECOND_USERNAME, Server, add_namespace, api, assert_json_error,
-    assert_success, body, create, create_task,
+    assert_success, body, create, create_task, next_command,
 };
 
 #[tokio::test]
@@ -92,6 +92,9 @@ async fn space_use_keeps_the_space_when_its_slug_passes_to_another() {
     let agent = server.agent("Harbor").await;
     create_task(&server, &kept, &agent, "Kept title").await;
     create_task(&server, &other, &agent, "Other title").await;
+    for number in 0..25 {
+        create_task(&server, &kept, &agent, &format!("Page {number}")).await;
+    }
     assert_success(&server.run(&["space", "use", &kept]).await);
 
     rename(&server, &kept, "renamed").await;
@@ -101,6 +104,10 @@ async fn space_use_keeps_the_space_when_its_slug_passes_to_another() {
         task_title(&server, &["task", "show", "T-1"]).await,
         "Kept title"
     );
+    let listed = server.run(&["task", "list", "--json"]).await;
+    let id = server.credentials()["kept_space"]["id"].clone();
+    let by_id = format!("--space 'team/{}'", id.as_str().unwrap());
+    assert!(next_command(&listed).unwrap().contains(&by_id));
 }
 
 #[tokio::test]
