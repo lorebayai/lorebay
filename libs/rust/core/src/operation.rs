@@ -459,6 +459,17 @@ pub struct LibrarySettings {
     pub authorization_server: String,
 }
 
+impl LibrarySettings {
+    /// The MCP address of the namespace `slug`, with one slash between parts.
+    pub fn mcp_address(&self, slug: &str) -> String {
+        let base = self.public_url.trim_end_matches('/');
+        match self.mcp_path.trim_matches('/') {
+            "" => format!("{base}/{slug}"),
+            path => format!("{base}/{path}/{slug}"),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct LibraryState {
     settings: Arc<LibrarySettings>,
@@ -1401,6 +1412,10 @@ pub(crate) enum ArrivalRoute {
 pub(crate) fn route_arrival(task: Option<&space_task::Model>, item: &NewArrival) -> ArrivalRoute {
     if item.kind == "request" {
         return ArrivalRoute::Person;
+    }
+    // The planner plans the blocked task without holding it, so its next response must carry the notice.
+    if item.kind == "upstream_canceled" {
+        return ArrivalRoute::Agent;
     }
     if let Some((sign_in, session)) = &item.captured_target {
         return ArrivalRoute::Session(*sign_in, session.clone());

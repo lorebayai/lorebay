@@ -75,6 +75,8 @@ pub(crate) use task::{
     GoalFilter, NamespaceTaskAfter, NamespaceTaskQuery, TaskListFilter, TaskRepository,
     TaskSnapshot,
 };
+pub(crate) use task_blocker::TaskBlockerRepository;
+pub(crate) use task_knowledge::TaskKnowledgeRepository;
 pub(crate) use task_outline::{ResultSectionTimes, TaskOutlineRepository};
 pub(crate) use task_result::TaskResultRepository;
 pub(crate) use task_result_decision::TaskResultDecisionRepository;
@@ -122,6 +124,8 @@ pub(crate) use space_hold::{
 };
 mod space_slug;
 mod task;
+mod task_blocker;
+mod task_knowledge;
 mod task_outline;
 mod task_result;
 mod task_result_decision;

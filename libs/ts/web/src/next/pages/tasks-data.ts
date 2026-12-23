@@ -65,6 +65,10 @@ function ageAt(at: string | undefined, now: number) {
   return { minutes, age: ageText(minutes) };
 }
 
+function blockedWords({ flags }: Pick<TaskSummary, "flags">) {
+  return flags.find((flag) => flag.kind === "blocked")?.words;
+}
+
 function reviewRowFields(
   summary: TaskSummary,
   group: TaskGroup,
@@ -125,6 +129,7 @@ function reviewRowFields(
     waiter: waiter?.name ?? undefined,
     waiterId: waiter?.id ?? undefined,
     reason:
+      (summary.state === "planned" ? blockedWords(summary) : undefined) ??
       quiet ??
       summary.state_reason ??
       (summary.state === "working" ? latest?.headline : undefined) ??
@@ -158,6 +163,7 @@ export function taskRow(
     agent: summary.agent_name ?? summary.planner_agent_name ?? summary.person,
     sponsor: summary.person,
     version: summary.attempt,
+    blocker: blockedWords(summary),
     ...fields,
     checkpoint: latest
       ? {

@@ -70,7 +70,7 @@ fn one_of(request: &Value, entry: Option<&str>) -> Result<String> {
 }
 
 pub(super) async fn list(store: &Store, options: ProposalListOptions) -> Result<Outcome> {
-    let space = Space::resolve(store, &options.space, KNOWLEDGE_GROUP)?;
+    let space = Space::required(store, options.space.as_deref(), KNOWLEDGE_GROUP)?;
     let mut command = format!("knowledge proposals --space {}", space.argument());
     let mut query = Vec::new();
     if let Some(by) = options.by {

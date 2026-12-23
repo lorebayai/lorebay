@@ -11,8 +11,8 @@ use lorebay_core::{
     TaskAccessError, TaskError, TaskTarget, archive_space, change_goal, change_space, claim_task,
     create_knowledge_entry, create_space_as_owner, create_task, decide_agent_join, delete_space,
     drop_goal, get_personal_context, link_agent_file, list_namespace_tasks, load_agent_list_facts,
-    pursue_goal, read_agent_admissions, read_space, read_space_link, read_task, remove_agent,
-    restore_space, set_goal, space_storage_in,
+    plan_task, pursue_goal, read_agent_admissions, read_space, read_space_link, read_task,
+    remove_agent, restore_space, set_goal, space_storage_in,
 };
 use lorebay_core::{
     FILE_BYTES_FREED, applied_position, change_index_consumer, file_purge_functions, log_jobs,
@@ -42,6 +42,7 @@ use crate::helpers::{
     with_postgres, with_sqlite,
 };
 use crate::personal_context::Harness as ContextHarness;
+use crate::pins::create_entry;
 use crate::space_hold::hold_for_review;
 use crate::task_claims::StepClock;
 use crate::task_outline::{checkpoint, plan_child};
@@ -344,6 +345,7 @@ async fn seed_final_space_rows(
     let unfinished = f.task("In progress at deletion").await;
     let pending = start(store, state, &unfinished, 4).await.unwrap();
     submit_task_proposal(f, &unfinished, "Keep private").await;
+    plan_blocked_child(f, &unfinished, task).await;
     seed_goal_task_and_arrivals(f).await;
     seed_beaten_hold(f).await;
     seed_handoff_assignment(f).await;
@@ -489,6 +491,25 @@ fn filtered_widget(
         ("filters", json!({ "spaces": spaces }).into()),
         ("created_at", now.into()),
     ]
+}
+
+async fn plan_blocked_child(
+    f: &Fixture,
+    parent: &lorebay_core::CreatedTask,
+    blocker: &lorebay_core::CreatedTask,
+) {
+    create_entry(f, "runbooks/restore").await;
+    let child = NewTask::builder()
+        .title(title("Blocked at deletion"))
+        .blocked_by(vec![blocker.key.clone()])
+        .knowledge(vec!["runbooks/restore".to_owned()])
+        .build();
+    f.state
+        .run_write(async |write| {
+            plan_task(write, &f.agent, SPACE, parent.task_id.expose(), child).await
+        })
+        .await
+        .unwrap();
 }
 
 async fn seed_goal_task_and_arrivals(f: &Fixture) {
