@@ -74,7 +74,7 @@ moon run root:entities-check-server
 | `http`, `telemetry` | Each crate's defaults | HTTP proxies and telemetry |
 | `notifier`, `notifications`, `previews` | Empty | Owning crate's config (`notifications`/`unsubscribe`/`inbox` on; `/v1/me/notification-settings` checks auth before email; `/inbox` & `{update}` `web_api`+`inbox`, counts & mark-read Internal, Public 404; `previews.grant_key`/`previews.grant_key_previous` take 64 lowercase hex chars, unset logs when `previews` is on and refuses grants with 500 and preview images with 403, invalid refuses start; `previews.renderer_url` is the renderer sidecar's origin, and `previews.render_source_url` the one it reads files from (default: the Render listener; a sidecar in its own container needs a `render_listen_address` it can reach and this key)) |
 | `timers.<name>` | `claim_lease=30m`, `quiet=4h`, `quiet_early=30m`, `request_reminder=4h`, `lapse=24h`, `digest=24h`, `sign_in_unused=45d`, `sign_in_disconnect=90d`, `sign_in_retention=30d`, `oauth_client_unused=7d` | Whole durations with `s`, `m`, `h` or `d`; 1 second to 3650 days |
-| `core.check_findings_shown` | `20` | Entries of finding history each goal check shows, newest first; a run of failures counts as one. A positive whole number |
+| `core.check_findings_shown`, `core.kept_slugs_max` | `20`, `10` | Entries of finding history each goal check shows, newest first, a run of failures counting as one; old addresses a namespace keeps, past which a change to a new one is refused. Positive whole numbers |
 
 Public answers 404 to `…/preview[/text]` and `…/preview-grants[/renewals]`.
 Public `/previews/…` answers carry no `exit_code`.

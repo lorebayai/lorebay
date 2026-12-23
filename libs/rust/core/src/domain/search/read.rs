@@ -12,10 +12,10 @@ use super::{SearchError, SearchGroup, SearchHit, SearchKind, SearchResults, Sear
 use crate::domain::key::{ItemRef, KeyKind, format_key};
 use crate::domain::live::{ReadRecord, readable_records};
 use crate::domain::person_requests::request_in_space;
-use crate::domain::spaces::{person_for, space_namespace};
+use crate::domain::spaces::person_for;
 use crate::domain::stored::require_stored_id;
 use crate::domain::{
-    check_active_person, display_name_or_derived, file_display_name, tenant_space,
+    check_active_person, display_name_or_derived, file_display_name, tenant_space, tenants_by_slug,
 };
 use crate::entity::{
     space, space_agent_file as agent_file, space_goal as goal, space_knowledge as knowledge,
@@ -284,9 +284,12 @@ impl<'a> Search<'a> {
         };
         let space = match prefix.split_once('/') {
             Some((namespace, space)) => {
-                let own =
-                    space_namespace(self.handle.transaction(), &self.caller.tenant_id).await?;
-                if own.slug != namespace {
+                let named =
+                    tenants_by_slug(self.handle.transaction(), &[namespace.to_owned()]).await?;
+                if named
+                    .get(namespace)
+                    .is_none_or(|named| named.id != self.caller.tenant_id)
+                {
                     return Ok(None);
                 }
                 space

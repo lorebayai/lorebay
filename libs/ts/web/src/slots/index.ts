@@ -69,6 +69,7 @@ export interface Slots {
   readonly spaceBanner?: (ctx: HostContext) => ReactNode;
   readonly membersHeader?: (ctx: HostContext) => ReactNode;
   readonly memberRowEnd?: (ctx: HostContext, person: SlotPerson) => ReactNode;
+  /** Below the member list. While an element in it has `data-hides-member-list`, the list isn't shown. */
   readonly membersFooter?: (ctx: HostContext) => ReactNode;
   readonly inboxBanner?: (ctx: HostContext) => ReactNode;
   readonly navItems?: (ctx: HostContext) => readonly NavEntry[];

@@ -29,6 +29,11 @@
   );
 }
 
+/* The region stays open with no toast, over whatever sits in its corner. */
+.region:has(> [data-slot="toast-list"]:empty) {
+  pointer-events: none;
+}
+
 .region[data-side="top"] {
   --toast-side-direction: 1;
   top: var(--visual-viewport-top, 0px);

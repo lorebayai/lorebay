@@ -188,6 +188,7 @@ pub(super) enum AccountChange {
     FinishedTenantId,
     Id,
     Kind,
+    ReleaseSlug,
     Revision,
     Table,
     UpdatedAt,
