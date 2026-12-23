@@ -596,6 +596,8 @@ async fn identities(
             Method::DELETE,
             "/v1/me/identities/00000000-0000-7000-8000-000000000001",
         ),
+        // Nothing marks Bob's session as recovered, so no branch of the route takes it.
+        (Method::PATCH, "/v1/me/password"),
     ] {
         let response = server
             .request(method.clone(), path, Some(&fixture.bob.browser))

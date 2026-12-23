@@ -268,6 +268,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::ChangeMember
             | WriteOperation::ChangePerson
             | WriteOperation::ChangePersonGrants
+            | WriteOperation::ChangePassword
             | WriteOperation::ChangeProfile
             | WriteOperation::ChangeNotificationSettings
             | WriteOperation::ChangeSpace

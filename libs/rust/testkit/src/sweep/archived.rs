@@ -750,6 +750,7 @@ macro_rules! __archived_write_cases {
             ChangeLapsedClaims => Refused(Library("tenants archive scenario")),
             ChangeMember => Refused(Case("archived_ChangeMember")),
             ChangeNotificationSettings => Unscoped("operates outside a single space"),
+            ChangePassword => Unscoped("operates outside a single space"),
             ChangePerson => Unscoped("operates outside a single space"),
             ChangePersonGrants => Unscoped("operates outside a single space"),
             ChangeProfile => Unscoped("operates outside a single space"),

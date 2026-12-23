@@ -241,6 +241,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | ChangeNotificationSettings
         | ChangePerson
         | ChangePersonGrants
+        | ChangePassword
         | ChangeProfile
         | ChangeSpaceHold
         | ChangeTenant
@@ -393,6 +394,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | ChangeNotificationSettings
         | ChangePerson
         | ChangePersonGrants
+        | ChangePassword
         | ChangeProfile
         | ChangeSpaceHold
         | ChangeTenant

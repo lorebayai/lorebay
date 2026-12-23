@@ -254,6 +254,7 @@ macro_rules! isolation_sweep {
             ChangeKnowledgeEntry => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}"),
             ChangeMember => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/members/{member}"),
             ChangeNotificationSettings => $crate::IsolationWriteDriver::Http("PATCH", "/v1/me/notification-settings"),
+            ChangePassword => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
             ChangePerson => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/people/{person}"),
             ChangePersonGrants => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             ChangeSpaceHold => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),

@@ -13,9 +13,10 @@ use lorebay_database::is_database_timeout;
 use lorebay_http::{
     AUTH_UNAUTHORIZED, ApiTime, CALLER_BROWSER_ONLY, CLI_SIGN_IN_ENDED, DEFAULT_BODY_LIMIT,
     IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError,
-    NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, SESSION_ENDED, feature_unsupported,
-    invalid_cursor, invalid_limit, malformed, payload_too_large, prepend_problem_notice,
-    server_internal, server_timeout, unsupported_media_type, validation_failed,
+    NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, SESSION_ENDED,
+    SESSION_FRESH_SIGN_IN_REQUIRED, feature_unsupported, invalid_cursor, invalid_limit, malformed,
+    payload_too_large, prepend_problem_notice, server_internal, server_timeout,
+    unsupported_media_type, validation_failed,
 };
 use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem};
 use serde::de::DeserializeOwned;
@@ -28,6 +29,7 @@ use crate::domain::authorization::AuthorizationError;
 use crate::domain::caller::{BrowserCallerError, PersonCallerError};
 use crate::domain::device_sign_in::DeviceError;
 use crate::domain::email_change::EmailChangeError;
+use crate::domain::password_change::PasswordChangeError;
 use crate::domain::person_sign_in::LoginError;
 use crate::domain::session::SessionError;
 use crate::{AuthState, InboundError};
@@ -202,7 +204,9 @@ impl From<EmailChangeError> for AuthProblem {
             EmailChangeError::Caller(error) => error.into(),
             EmailChangeError::Idempotency(error) => idempotency_problem(error),
             EmailChangeError::NotFound => not_found_problem().into(),
-            EmailChangeError::Store(error) => account_change_problem(error),
+            EmailChangeError::Store(error) => {
+                account_change_problem(error, "email_change", "email change")
+            }
             EmailChangeError::Unavailable(error) => {
                 internal_problem(error.as_ref(), "email change").into()
             }
@@ -210,7 +214,43 @@ impl From<EmailChangeError> for AuthProblem {
     }
 }
 
-fn account_change_problem(error: AccountChangeError) -> AuthProblem {
+impl From<PasswordChangeError> for AuthProblem {
+    fn from(error: PasswordChangeError) -> Self {
+        match error {
+            PasswordChangeError::AccountDeleted => account_deleted().into(),
+            PasswordChangeError::Caller(error) => error.into(),
+            PasswordChangeError::Idempotency(error) => idempotency_problem(error),
+            PasswordChangeError::NotFound => not_found_problem().into(),
+            PasswordChangeError::Store(AccountChangeError::PasswordRule { sentence }) => {
+                field_problem("password", "invalid", sentence).into()
+            }
+            PasswordChangeError::Store(error @ AccountChangeError::PasswordUnchanged) => {
+                Problem::builder()
+                    .code(PASSWORD_UNCHANGED)
+                    .detail(error.to_string())
+                    .build()
+                    .into()
+            }
+            PasswordChangeError::Store(error) => {
+                account_change_problem(error, "recovery", "password change")
+            }
+            PasswordChangeError::Unavailable(error) => {
+                internal_problem(error.as_ref(), "password change").into()
+            }
+            error @ PasswordChangeError::Unproven => Problem::builder()
+                .code(SESSION_FRESH_SIGN_IN_REQUIRED)
+                .detail(error.to_string())
+                .build()
+                .into(),
+        }
+    }
+}
+
+fn account_change_problem(
+    error: AccountChangeError,
+    feature: &str,
+    operation: &'static str,
+) -> AuthProblem {
     match error {
         AccountChangeError::AccountDeleted => account_deleted().into(),
         AccountChangeError::EmailUnavailable => Problem::builder()
@@ -224,7 +264,7 @@ fn account_change_problem(error: AccountChangeError) -> AuthProblem {
         AccountChangeError::PasswordRule { .. }
         | AccountChangeError::PasswordUnchanged
         | AccountChangeError::PlatformFailure => {
-            internal_problem(&AccountChangeError::PlatformFailure, "email change").into()
+            internal_problem(&AccountChangeError::PlatformFailure, operation).into()
         }
         AccountChangeError::ProviderSignInRequired => Problem::builder()
             .code(SESSION_PROVIDER_SIGN_IN_REQUIRED)
@@ -232,7 +272,7 @@ fn account_change_problem(error: AccountChangeError) -> AuthProblem {
             .build()
             .into(),
         AccountChangeError::Unsettled => idempotency_problem(IdempotencyError::InProgress),
-        AccountChangeError::Unsupported => feature_unsupported("email_change").into(),
+        AccountChangeError::Unsupported => feature_unsupported(feature).into(),
     }
 }
 
@@ -635,6 +675,12 @@ const PERSON_USERNAME_TAKEN: ErrorCode = ErrorCode {
     status: 409,
     title: "Username taken",
     exit_code: 1,
+};
+pub(crate) const PASSWORD_UNCHANGED: ErrorCode = ErrorCode {
+    code: "password.unchanged",
+    status: 422,
+    title: "Password unchanged",
+    exit_code: 2,
 };
 pub(crate) const PROFILE_EMAIL_UNAVAILABLE: ErrorCode = ErrorCode {
     code: "profile.email_unavailable",
