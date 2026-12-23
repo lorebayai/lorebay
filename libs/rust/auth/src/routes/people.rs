@@ -31,7 +31,7 @@ use crate::{AuthState, OrgPersonError, OrgRole};
 pub(crate) const TENANT_PERSONAL_NAMESPACE: ErrorCode = ErrorCode {
     code: "tenant.personal_namespace",
     status: 409,
-    title: "Personal namespace",
+    title: "A person's own org",
     exit_code: 1,
 };
 
@@ -408,7 +408,7 @@ fn parse_role(value: &Value, kind: TenantKind) -> Result<OrgRole, InvalidField> 
         return Err(invalid_field(
             "role",
             "invalid",
-            "Personal namespaces have no roles.",
+            "A person's own org has no roles.",
         ));
     }
     match value.as_str() {

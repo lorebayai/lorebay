@@ -352,6 +352,8 @@ pub struct NamedStartResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     notice: Option<String>,
     agent: NamedAgentResponse,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    namespace: Option<SessionNamespaceResponse>,
     sponsor: NamedAgentResponse,
     binding: SessionBindingResponse,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -462,6 +464,18 @@ pub(crate) struct SessionStartTaskResponse {
     last_activity_at: ApiTime,
     #[schema(required = true)]
     latest_checkpoint: Option<SessionStartLatestCheckpointResponse>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SessionNamespaceResponse {
+    id: String,
+    slug: String,
+    name: String,
+    kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    person_name: Option<String>,
+    shown_name: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]

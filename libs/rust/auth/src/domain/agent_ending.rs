@@ -1,12 +1,12 @@
 use std::slice::from_ref;
 
 use chrono::{DateTime, FixedOffset, Utc};
-use lorebay_core::{ActorChannel, TenantError, person_by_id, tenants_by_id};
+use lorebay_core::{ActorChannel, TenantError, namespace_name, person_by_id, tenants_by_id};
 use sea_orm::{DatabaseTransaction, DbErr};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::access::AccessError;
+use super::access::{AccessError, tenant_kind};
 use crate::entity::{agent, agent_sign_in};
 use crate::repository::agent::AgentRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
@@ -163,13 +163,14 @@ pub(super) async fn agent_disconnected_sentence(
         "your sponsor",
     )
     .await?;
-    let namespace = tenants_by_id(transaction, from_ref(&tenant))
+    let stored = tenants_by_id(transaction, from_ref(&tenant))
         .await?
         .remove(&tenant)
         .ok_or(AccessError::Unauthorized)?;
+    let namespace = namespace_name(tenant_kind(transaction, &tenant).await?, stored.name).name;
     let time = at.with_timezone(&Utc).format("%H:%M UTC");
     Ok(format!(
         "{actor} disconnected {} from {} at {time}. To come back, {sponsor} pastes a join prompt into this chat.",
-        agent.name, namespace.name
+        agent.name, namespace
     ))
 }

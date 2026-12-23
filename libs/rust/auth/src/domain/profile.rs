@@ -211,9 +211,13 @@ async fn write_profile_change(
     if !propagate && !time_zone_changed && !confirming {
         return Ok(PreparedWrite::empty(false));
     }
-    let locked_name = if username_changed {
+    let rename = if propagate {
         let tenant = lock_tenant_for_rename(transaction, &personal_id).await?;
-        Some(tenant.name)
+        let slug = match new_username {
+            Some(slug) => slug,
+            None => TenantSlug::stored(tenant.slug).map_err(TenantError::from)?,
+        };
+        Some(TenantDetails::new(target_name.to_owned(), slug).map_err(TenantError::from)?)
     } else {
         None
     };
@@ -234,14 +238,8 @@ async fn write_profile_change(
             now,
         ))
         .await?;
-    let prepared = commit_profile_change(
-        state,
-        transaction,
-        account_id,
-        &personal_id,
-        locked_name.zip(new_username),
-    )
-    .await?;
+    let prepared =
+        commit_profile_change(state, transaction, account_id, &personal_id, rename).await?;
     Ok(prepared.with_value(propagate))
 }
 
@@ -274,7 +272,7 @@ async fn commit_profile_change(
     transaction: &DatabaseTransaction,
     account_id: Uuid,
     personal_id: &str,
-    rename: Option<(String, TenantSlug)>,
+    rename: Option<TenantDetails>,
 ) -> Result<PreparedWrite<()>, ProfileError> {
     let profile_record = account_scoped_record(
         WriteOperation::ChangeProfile,
@@ -282,10 +280,9 @@ async fn commit_profile_change(
         "account",
         account_id,
     );
-    let Some((tenant_name, slug)) = rename else {
+    let Some(details) = rename else {
         return Ok(PreparedWrite::records((), vec![profile_record]));
     };
-    let details = TenantDetails::new(tenant_name, slug).map_err(TenantError::from)?;
     let mut outcome = state
         .library
         .run_write_in_transaction(transaction, async |write| {

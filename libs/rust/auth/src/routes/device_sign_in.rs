@@ -2,6 +2,7 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{FromRequestParts, Path, Request, State};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
+use lorebay_core::NamespaceIdentity;
 use lorebay_http::WriteOutcome;
 use lorebay_http::{ApiTime, ClientIp, IdempotencyKey};
 use lorebay_problem::ProblemDocument;
@@ -172,7 +173,7 @@ struct DeviceResponse {
     expires_at: ApiTime,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
-    namespaces: Option<Vec<DeviceNamespaceResponse>>,
+    namespaces: Option<Vec<NamespaceIdentity>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     step: Option<DeviceStepResponse>,
@@ -186,14 +187,6 @@ struct DeviceStepResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct DeviceNamespaceResponse {
-    id: String,
-    slug: String,
-    name: String,
-}
-
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
 struct DeviceDecisionResponse {
     /// Always `done`.
     outcome: WriteOutcome,
@@ -203,21 +196,7 @@ struct DeviceDecisionResponse {
 impl From<DeviceDetails> for DeviceResponse {
     fn from(details: DeviceDetails) -> Self {
         let (namespaces, step) = match details.target {
-            DeviceTarget::Namespaces(namespaces) => (
-                Some(
-                    namespaces
-                        .into_iter()
-                        .map(|tenant| {
-                            DeviceNamespaceResponse::builder()
-                                .id(tenant.id)
-                                .slug(tenant.slug)
-                                .name(tenant.name)
-                                .build()
-                        })
-                        .collect(),
-                ),
-                None,
-            ),
+            DeviceTarget::Namespaces(namespaces) => (Some(namespaces), None),
             DeviceTarget::Step(label) => (
                 None,
                 Some(DeviceStepResponse::builder().label(label).build()),

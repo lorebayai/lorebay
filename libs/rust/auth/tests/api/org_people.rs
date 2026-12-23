@@ -457,7 +457,7 @@ async fn org_role_change_returns_personal_namespace_refusal() -> Result<()> {
         assert_eq!(body["errors"][0]["field"], "role");
         assert_eq!(
             body["errors"][0]["detail"],
-            "Personal namespaces have no roles."
+            "A person's own org has no roles."
         );
         f.deleting_target(&bob).await?;
         Ok(())

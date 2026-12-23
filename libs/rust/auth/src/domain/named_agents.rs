@@ -9,7 +9,7 @@ use lorebay_core::{
     PersonalContextDelivery, PersonalContextError, SessionBinding, SessionDelivery, SessionSponsor,
     SessionStart, SessionStartMore, Space, SpaceError, SpaceIdentity, TenantError,
     VerifiedDeliveryCaller, Write, WriteOperation, admit_named_agent, and_list,
-    create_space_for_agent_in, deliver_join_session, is_admitted_agent, read_space,
+    create_space_for_agent_in, deliver_join_session, is_admitted_agent, namespace_name, read_space,
     rename_agent_memberships, reserve_link_token, space_address, space_for_join, valid_link_token,
 };
 use lorebay_http::{
@@ -3765,7 +3765,7 @@ async fn require_sponsored_manage_agents(
             &lorebay_core::ServerWordsInput::builder()
                 .agent(target.name.clone())
                 .sponsor(person.name)
-                .tenant(tenant.name)
+                .tenant(namespace_name(fresh_caller.tenant_kind, tenant.name).name)
                 .action("disconnect")
                 .build(),
         );

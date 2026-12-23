@@ -12,6 +12,7 @@ use super::key::{KeyKind, format_key};
 use super::people::people_names;
 use super::request_arrivals::NewArrival;
 use super::space_access::tenant_space;
+use super::tenants::namespace_name;
 use crate::domain::request_routing::next_leads;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{member, space, space_agent_approval, space_person_request};
@@ -263,7 +264,7 @@ pub async fn get_space_join_prompt_for_tool(
         prompt.connect_step = Some(super::join_prompt_connect::connect_step(
             state,
             tool,
-            &tenant.name,
+            &namespace_name(caller.tenant_kind, tenant.name).name,
             &prompt.mcp_address,
         ));
     }
