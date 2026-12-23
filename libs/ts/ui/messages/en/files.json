@@ -1,1 +1,6 @@
-{}
+{
+  "storage": {
+    "underOnePercent": "Under 1%",
+    "limitConsequence": "At the limit, agents can't store new files. Links still work, and everything stays viewable."
+  }
+}

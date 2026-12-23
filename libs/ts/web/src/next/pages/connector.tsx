@@ -11,10 +11,11 @@ import {
   singleQuery,
   withAuthPageRetry,
 } from "../auth/auth-page";
+import { withAreas } from "../messages";
 
 export { generateMetadata } from "../auth/auth-page";
 
-export default withAuthPageRetry(async function ConnectorPage({
+const Page = withAuthPageRetry(async function ConnectorPage({
   params,
 }: {
   params: Promise<{ tool: string }>;
@@ -45,3 +46,5 @@ export default withAuthPageRetry(async function ConnectorPage({
     />
   );
 });
+
+export default withAreas(["agents"], Page);

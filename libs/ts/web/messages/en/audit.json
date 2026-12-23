@@ -1,1 +1,5 @@
-{}
+{
+  "hidden": {
+    "events": "{events, plural, one {# event} other {# events}} in {spaces, plural, one {# private space} other {# private spaces}}"
+  }
+}

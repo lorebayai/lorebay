@@ -1,3 +1,4 @@
+import { englishTranslator } from "./translator";
 import type { GoalConfirmation } from "../api/goal-confirmation";
 import type { InboxDecision } from "../api/requests";
 import { routePath } from "../routes";
@@ -703,7 +704,7 @@ export function stepUpReceipt(
   return {
     title,
     actor: stepUpActor,
-    channel: stepUpChannel(request.openedFrom),
+    channel: stepUpChannel(englishTranslator, request.openedFrom),
     time: "10:42",
     detail,
   };

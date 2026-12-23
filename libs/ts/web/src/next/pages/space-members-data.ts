@@ -225,6 +225,7 @@ function authorizedRole(item: SpaceMemberGroup): SpaceMemberRole {
 }
 
 function projectAgent(
+  locale: string,
   entry: SpaceMemberAgent,
   sponsorRole: SpaceMemberRole,
   timeZone: string,
@@ -256,8 +257,10 @@ function projectAgent(
     status,
     ...(tone ? { tone } : {}),
     reason: "",
-    ...(joinedIso ? { joined: noticeDate(joinedIso, timeZone, clock) } : {}),
-    ...(leftIso ? { left: noticeDate(leftIso, timeZone, clock) } : {}),
+    ...(joinedIso
+      ? { joined: noticeDate(locale, joinedIso, timeZone, clock) }
+      : {}),
+    ...(leftIso ? { left: noticeDate(locale, leftIso, timeZone, clock) } : {}),
   };
 }
 
@@ -267,11 +270,12 @@ export function rosterRows(
   options: {
     reader?: string;
     role?: SpaceMemberRole | null;
+    locale: string;
     timeZone: string;
     clock: number;
   },
 ): RosterPerson[] {
-  const { reader, role, timeZone, clock } = options;
+  const { reader, role, locale, timeZone, clock } = options;
 
   // The `former: true` query also returns active people who have removed agents without `item.former`.
   const formerAgentsBySponsor = new Map<string, RosterAgent[]>();
@@ -281,7 +285,7 @@ export function rosterRows(
       if (item.agents.length > 0) {
         const list = formerAgentsBySponsor.get(item.person.id) ?? [];
         for (const agent of item.agents) {
-          list.push(projectAgent(agent, sponsorRole, timeZone, clock));
+          list.push(projectAgent(locale, agent, sponsorRole, timeZone, clock));
         }
         formerAgentsBySponsor.set(item.person.id, list);
       }
@@ -293,10 +297,10 @@ export function rosterRows(
         username: item.person.username,
         name: item.person.name,
         role: viewRole(item.role),
-        joined: noticeDate(item.former.joined_at, timeZone, clock),
-        left: noticeDate(item.former.left_at, timeZone, clock),
+        joined: noticeDate(locale, item.former.joined_at, timeZone, clock),
+        left: noticeDate(locale, item.former.left_at, timeZone, clock),
         agents: item.agents.map((agent) =>
-          projectAgent(agent, sponsorRole, timeZone, clock),
+          projectAgent(locale, agent, sponsorRole, timeZone, clock),
         ),
         mayRemove: false,
       },
@@ -312,9 +316,9 @@ export function rosterRows(
       username: item.person.username,
       name: item.person.name,
       role: viewRole(item.role),
-      joined: noticeDate(item.joined_at, timeZone, clock),
+      joined: noticeDate(locale, item.joined_at, timeZone, clock),
       agents: item.agents.map((agent) =>
-        projectAgent(agent, sponsorRole, timeZone, clock),
+        projectAgent(locale, agent, sponsorRole, timeZone, clock),
       ),
       ...(formerAgents?.length ? { formerAgents } : {}),
       roleChoices: roleChoicesFor(role, item.role, {

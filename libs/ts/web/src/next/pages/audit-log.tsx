@@ -16,6 +16,7 @@ import { readAllPeople } from "../../server/people-data";
 import { endSessionOnRefusal } from "../../server/session";
 import type { AuditFilterChoice } from "../../views/people/audit-log/model";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
 import { AuditLogClient, AuditLogFailure } from "./audit-log-client";
 import { auditEvent } from "./audit-projection";
 import { auditInput, auditQuery, type AuditQuery } from "./audit-query";
@@ -95,7 +96,7 @@ function whoChoices(people: readonly Person[]): AuditFilterChoice[] {
     .sort((a, b) => a.label.localeCompare(b.label));
 }
 
-export default async function AuditLogPage({
+async function AuditLogPage({
   searchParams,
 }: {
   searchParams: Promise<Search>;
@@ -180,3 +181,5 @@ export default async function AuditLogPage({
     </>
   );
 }
+
+export default withAreas(["agents", "audit"], AuditLogPage);

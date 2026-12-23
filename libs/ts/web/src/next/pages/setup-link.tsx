@@ -1,3 +1,4 @@
+import { getLocale } from "next-intl/server";
 import { getProfile, getSetupLink, type SetupLink } from "../../api/accounts";
 import { isReleased, releasedSurfaces } from "../../capabilities";
 import { call, WebApiError } from "../../server/caller";
@@ -27,13 +28,14 @@ import {
   authRequest,
   withAuthPageRetry,
 } from "../auth/auth-page";
+import { withAreas } from "../messages";
 import { NewPasswordClient, SetupLinkRefused } from "./new-password-client";
 import { SetupLinkClient } from "./setup-link-client";
 import { SignUpPageContent } from "./sign-up";
 
 export { generateMetadata } from "../auth/auth-page";
 
-export default withAuthPageRetry(async function SetupLinkPage() {
+const Page = withAuthPageRetry(async function SetupLinkPage() {
   const access = await gate("setup_link");
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   const { path, url } = await authRequest();
@@ -105,6 +107,7 @@ async function signedInSetupLink(code: string, viewer: SetupLinkViewer) {
   const timeZone = postedOffer?.timeZone ?? profile?.time_zone ?? "UTC";
   const email = postedOffer?.email ?? profile?.email ?? undefined;
   const id = link?.id;
+  const locale = await getLocale();
 
   async function confirmAction(
     previous: ConfirmSetupLinkResult | null,
@@ -116,7 +119,7 @@ async function signedInSetupLink(code: string, viewer: SetupLinkViewer) {
 
   return (
     <SetupLinkClient
-      initial={link && offerDraft(link, timeZone, [], email)}
+      initial={link && offerDraft(locale, link, timeZone, [], email)}
       initialRefusal={refusal}
       canSend={discovery.capabilities.notifier_channels.includes("email")}
       acceptAction={setupLinkAccept(
@@ -126,3 +129,5 @@ async function signedInSetupLink(code: string, viewer: SetupLinkViewer) {
     />
   );
 }
+
+export default withAreas(["account"], Page);

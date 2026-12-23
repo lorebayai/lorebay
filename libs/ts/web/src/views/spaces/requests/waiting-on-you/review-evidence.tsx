@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale, useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import {
   CheckPip,
@@ -595,6 +596,7 @@ export function KnowledgeProposal({
   decline?: ReturnType<KnowledgeReviewActions["decline"]>;
   suspended?: boolean;
 }) {
+  const t = useTranslations();
   const [declining, setDeclining] = useState(false);
   const heading = useRef<HTMLButtonElement>(null);
   const declineButton = useRef<HTMLButtonElement>(null);
@@ -741,7 +743,7 @@ export function KnowledgeProposal({
                 form={{
                   label: "Why decline?",
                   variant: "optional",
-                  options: declineKnowledge,
+                  options: declineKnowledge(t),
                   duplicatePlaceholder: "Enter the entry key",
                   submit: "Decline change",
                 }}
@@ -913,9 +915,12 @@ const cadences = {
 
 const noBudget = "No budget";
 
-function budgetAmount({ amount, unit }: { amount: number; unit: string }) {
+function budgetAmount(
+  locale: string,
+  { amount, unit }: { amount: number; unit: string },
+) {
   return unit === "usd"
-    ? money(amount)
+    ? money(locale, amount)
     : `${amount.toLocaleString("en-US")} ${unit}`;
 }
 
@@ -955,6 +960,7 @@ export function GoalProposal({
   review: Extract<DecisionReview, { kind: "goal" | "goal-terms" }>;
   showPreview?: boolean;
 }) {
+  const locale = useLocale();
   const Title = headingTags[headingLevel];
   const Sub = headingTags[headingLevel === 2 ? 3 : 4];
   if (review.kind === "goal-terms") {
@@ -972,7 +978,7 @@ export function GoalProposal({
               term: "Budget",
               description: terms.budget ? (
                 <>
-                  {budgetAmount(terms.budget)}
+                  {budgetAmount(locale, terms.budget)}
                   {terms.period && ` per ${terms.period.replaceAll("_", " ")}`}
                   <p>
                     <TermWords value={terms.budget.words} />

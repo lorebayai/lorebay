@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   Accordion,
   AccordionHeader,
@@ -163,6 +164,7 @@ export function FocusedReview({
   approveAll?: boolean;
   outcome?: WriteOutcome;
 }) {
+  const t = useTranslations();
   const inheritedBase = useContext(FrameWebBase);
   const base = context.webBase ?? inheritedBase;
   const { navigation } = context;
@@ -887,7 +889,7 @@ export function FocusedReview({
         else closeComments();
       }}
     >
-      {commentLauncher(comments)}
+      {commentLauncher(t, comments)}
     </Button>
   );
   const commentsPanel = comments && commentsOpen && !phone && (

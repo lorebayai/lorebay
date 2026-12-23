@@ -12,11 +12,12 @@ import {
   singleQuery,
   withAuthPageRetry,
 } from "../auth/auth-page";
+import { withAreas } from "../messages";
 import { SignInUsernameClient } from "./sign-in-username-client";
 
 export { generateMetadata } from "../auth/auth-page";
 
-export default withAuthPageRetry(async function SignInUsernamePage() {
+const Page = withAuthPageRetry(async function SignInUsernamePage() {
   const access = await gate("sign_in_username");
   const { path, url } = await authRequest();
   const supplied = singleQuery(url.searchParams, "next");
@@ -46,3 +47,5 @@ export default withAuthPageRetry(async function SignInUsernamePage() {
     />
   );
 });
+
+export default withAreas(["account"], Page);

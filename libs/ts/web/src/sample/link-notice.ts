@@ -1,3 +1,4 @@
+import { englishTranslator } from "./translator";
 import { world } from "@lorebay/ui/story-data";
 import { routePath } from "../routes";
 import type { AppFrameProps } from "../shell/app-frame";
@@ -132,6 +133,7 @@ function proposalNotice(
 ): LinkNoticeSample {
   return {
     ...requestNotice(
+      englishTranslator,
       read,
       read.key,
       `${namespace}/${read.space.slug}`,
@@ -186,7 +188,13 @@ const refundChangeLink =
   sampleBases.web + routePath("request_link", { token: "b7Qm2xK9tR" });
 
 export const requestShortLink = {
-  ...requestNotice(refundChange, refundChangeLink, undefined, readerId),
+  ...requestNotice(
+    englishTranslator,
+    refundChange,
+    refundChangeLink,
+    undefined,
+    readerId,
+  ),
   address: refundChangeLink,
   frame: "standalone",
   back: { href: sampleBases.web + routePath("start") },
@@ -195,6 +203,7 @@ export const requestShortLink = {
 export const reversingShortLink = {
   ...requestShortLink,
   ...requestNotice(
+    englishTranslator,
     {
       ...refundChange,
       proposals: [
@@ -425,7 +434,14 @@ export const removedEntry = {
     title: vendorList.title,
     space: opsRead.name,
   },
-  change: removedChange(dana.name, "2026-11-19T10:00:00Z", "UTC", goalNow),
+  change: removedChange(
+    englishTranslator,
+    "en",
+    dana.name,
+    "2026-11-19T10:00:00Z",
+    "UTC",
+    goalNow,
+  ),
   address: knowledgeAddress(world.org.slug, opsRead.slug, vendorList.path),
   frame: "shell",
   appFrame: readerFrame(opsRead.id, true, 0),
@@ -439,6 +455,8 @@ export const longRemovedEntry = {
     space: longSpaceRead.name,
   },
   change: removedChange(
+    englishTranslator,
+    "en",
     world.worstCase.long.name,
     "2025-12-19T10:00:00Z",
     "UTC",
@@ -460,7 +478,7 @@ export const earlierVersion = {
     title: refundPolicy.title,
     space: opsRead.name,
   },
-  change: newerChange(5, 2),
+  change: newerChange(englishTranslator, 5, 2),
   address: knowledgeAddress(
     world.org.slug,
     opsRead.slug,

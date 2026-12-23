@@ -25,6 +25,7 @@
     "./next/not-found": "./src/next/not-found.tsx",
     "./next/shell-not-found": "./src/next/shell-not-found.tsx",
     "./next/error": "./src/next/error.tsx",
+    "./next/messages": "./src/next/messages.tsx",
     "./next/instrumentation": "./src/next/instrumentation.ts",
     "./next/request-config": "./src/next/request-config.ts"
   },

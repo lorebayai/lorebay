@@ -12,6 +12,7 @@ use typed_builder::TypedBuilder;
 use crate::constants::{CLI_CANCELLED, DETAIL, NOTICE};
 
 use crate::args::OutputMode;
+use crate::device::Ending;
 use crate::error::{Failure, Result};
 
 pub(crate) trait Render: Debug {
@@ -42,6 +43,8 @@ pub(crate) struct Outcome {
     pub grouped_next: Vec<(String, String)>,
     #[builder(default = None)]
     pub delivery: Option<(&'static str, Value)>,
+    #[builder(default = None)]
+    pub ending: Option<Ending>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -75,6 +78,7 @@ impl Outcome {
             next: None,
             grouped_next: Vec::new(),
             delivery: None,
+            ending: None,
         }
     }
 
@@ -154,6 +158,7 @@ impl Outcome {
             next: self.next,
             grouped_next: self.grouped_next,
             delivery: self.delivery,
+            ending: None,
         }
     }
 

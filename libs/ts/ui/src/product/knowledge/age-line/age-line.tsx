@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import {
   ageHistogramWords,
   countWaitAges,
@@ -23,6 +24,7 @@ export function AgeLine({
   render,
   ...props
 }: AgeLineProps) {
+  const t = useTranslations();
   const waits = hours.filter((hours) => Number.isFinite(hours) && hours >= 0);
   if (!waits.length) return null;
   const age = waits.reduce((oldest, wait) => Math.max(oldest, wait), 0);
@@ -34,9 +36,11 @@ export function AgeLine({
         : `${String(Math.floor(age / 24))} d`;
   const counts = countWaitAges(waits.map((wait) => wait * 60));
   const nonEmpty = Object.entries(counts).filter(([, count]) => count > 0);
-  const [oldestWords, ...bucketWords] = ageHistogramWords(counts, oldest).split(
-    " · ",
-  );
+  const [oldestWords, ...bucketWords] = ageHistogramWords(
+    t,
+    counts,
+    oldest,
+  ).split(" · ");
   return renderElement(
     "div",
     mergeProps(

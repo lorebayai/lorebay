@@ -11,8 +11,6 @@ use crate::helpers::{
 #[tokio::test]
 async fn space_use_sets_space_for_later_commands() {
     let server = Server::signed_in().await;
-    // The harness's sign-in names no person; one the CLI saves does.
-    server.login().await;
     let kept = create(&server, "Annual plans").await;
     let other = create(&server, "Other").await;
     let agent = server.agent("Harbor").await;
@@ -24,11 +22,12 @@ async fn space_use_sets_space_for_later_commands() {
     let used = server.run(&["space", "use", &kept, "--json"]).await;
     assert_success(&used);
     let detail = "Commands on this device act in Annual plans unless --space names another.";
-    assert_eq!(
-        body(&used),
-        json!({"namespace": "team", "space": kept, "name": "Annual plans", "detail": detail})
-    );
-    let used = server.run(&["space", "use", &kept]).await;
+    let id = server.credentials()["kept_space"]["id"].clone();
+    let expected = json!({"namespace": "team", "id": id, "space": kept,
+        "name": "Annual plans", "detail": detail});
+    assert_eq!(body(&used), expected);
+    let by_id = id.as_str().unwrap();
+    let used = server.run(&["space", "use", by_id]).await;
     assert_eq!(String::from_utf8_lossy(&used.stdout), format!("{detail}\n"));
     for key in ["T-1", "#T-1"] {
         assert_eq!(

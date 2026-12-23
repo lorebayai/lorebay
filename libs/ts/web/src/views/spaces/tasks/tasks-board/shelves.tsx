@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale } from "#translator";
 import { Card } from "@lorebay/ui/card";
 import { CheckPip, type CheckPipState } from "@lorebay/ui/check-pips";
 import { Meter, MeterIndicator, MeterTrack } from "@lorebay/ui/meter";
@@ -109,6 +110,7 @@ function ShelfGoal({
   name: string;
   phone: boolean;
 }) {
+  const locale = useLocale();
   if (!goal) return <h3 className={shelves.goalName}>{name}</h3>;
   const failed = goal.checks.find((check) => check.state === "failed");
   const budget = !phone && "budget" in goal ? goal.budget : undefined;
@@ -140,14 +142,14 @@ function ShelfGoal({
             <span>
               Spend{" "}
               <bdi>
-                {money(budget.used)} of {money(budget.cap)}
+                {money(locale, budget.used)} of {money(locale, budget.cap)}
               </bdi>
             </span>
             <div className={shelves.goalSpend}>
               <Meter
                 className={shelves.spendMeter}
                 aria-label="Budget spent"
-                aria-valuetext={`${money(budget.used)} of ${money(budget.cap)}, ahead of today`}
+                aria-valuetext={`${money(locale, budget.used)} of ${money(locale, budget.cap)}, ahead of today`}
                 value={budget.used}
                 max={budget.cap}
               >

@@ -1,3 +1,4 @@
+import { englishTranslator } from "./translator";
 import { routePath } from "../routes";
 import { ageText } from "../views/spaces/requests/request";
 import { requiredFixture } from "./required-fixture";
@@ -1067,7 +1068,7 @@ export function filesResultTask(
     waiter: status === "to review" ? lead.reviewer : undefined,
     version: lead.submittedVersion ?? lead.version,
     result: lead.filename,
-    age: ageText(lead.days * 1440),
+    age: ageText(englishTranslator, lead.days * 1440),
     minutes: lead.days * 1440,
   };
 }

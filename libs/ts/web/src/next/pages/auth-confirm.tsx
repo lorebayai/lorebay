@@ -19,11 +19,12 @@ import {
   singleQuery,
   withAuthPageRetry,
 } from "../auth/auth-page";
+import { withAreas } from "../messages";
 import { AuthConfirmClient, InvalidAuthLink } from "./auth-confirm-client";
 
 export { generateMetadata } from "../auth/auth-page";
 
-export default withAuthPageRetry(async function AuthConfirmPage() {
+const Page = withAuthPageRetry(async function AuthConfirmPage() {
   const { url } = await authRequest();
   const code = opaqueCode.safeParse(singleQuery(url.searchParams, "code"));
   const kind = confirmationKind.safeParse(
@@ -70,3 +71,5 @@ export default withAuthPageRetry(async function AuthConfirmPage() {
     />
   );
 });
+
+export default withAreas(["account"], Page);

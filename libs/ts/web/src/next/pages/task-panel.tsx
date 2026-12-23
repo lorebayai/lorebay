@@ -1,7 +1,8 @@
+import { withAreas } from "../messages";
 import type { Search } from "./query-values";
 import { TaskRoute, type TaskParams } from "./task";
 
-export default function TaskPanelPage({
+function TaskPanelPage({
   params,
   searchParams,
 }: {
@@ -12,3 +13,17 @@ export default function TaskPanelPage({
     <TaskRoute params={params} searchParams={searchParams} layout="panel" />
   );
 }
+
+export default withAreas(
+  [
+    "agents",
+    "comments",
+    "files",
+    "goals",
+    "knowledge",
+    "requests",
+    "spaces",
+    "tasks",
+  ],
+  TaskPanelPage,
+);

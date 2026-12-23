@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { IconButton } from "@lorebay/ui/icon-button";
 import {
   SettingsLayout,
@@ -169,6 +170,7 @@ export function SettingsFrame({
   children,
   ...frame
 }: SettingsFrameProps) {
+  const t = useTranslations();
   const webBase = useContext(FrameWebBase);
   const controller = useContext(FrameContext);
   const frameRoot = useRef<HTMLDivElement>(null);
@@ -350,7 +352,9 @@ export function SettingsFrame({
 
   const indexSections: SettingsIndexSection[] = visibleNamespace.flatMap(
     ({ id, route }) => {
-      const section = namespaceSettingsSections.find((core) => core.id === id);
+      const section = namespaceSettingsSections(t).find(
+        (core) => core.id === id,
+      );
       const href =
         activeNamespace &&
         basedRouteHref(webBase, route, { namespace: activeNamespace.slug });

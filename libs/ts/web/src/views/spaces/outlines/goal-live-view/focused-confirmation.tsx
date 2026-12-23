@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { FocusedPage } from "@lorebay/ui/focused-page";
@@ -87,6 +88,7 @@ function ScopedConfirmation({
   scope: ReturnType<typeof useStepUpScope>;
   spaceId: string;
 }) {
+  const t = useTranslations();
   const { request } = view;
   const { subject } = request;
   const {
@@ -135,7 +137,7 @@ function ScopedConfirmation({
         action,
         operation: action === "confirm" ? "confirm_goal" : "not_yet_goal",
         version: preview.revision,
-        channel: stepUpChannel(request.openedFrom),
+        channel: stepUpChannel(t, request.openedFrom),
         ...(action === "confirm" ? { passes: checked } : {}),
         reason: words || undefined,
       } as const;

@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import type { NoticeChange } from "../shell/link-notice/link-notice-view";
 
 function yearIn(date: Date, timeZone: string): string {
@@ -8,12 +9,13 @@ function yearIn(date: Date, timeZone: string): string {
 
 /** Formats a date as "Nov 19", with the year only outside the current one, in the reader's zone. */
 export function noticeDate(
+  locale: string,
   iso: string,
   timeZone: string,
   now = Date.now(),
 ): string {
   const date = new Date(iso);
-  return new Intl.DateTimeFormat("en-US", {
+  return new Intl.DateTimeFormat([locale, "en"], {
     month: "short",
     day: "numeric",
     year:
@@ -25,6 +27,8 @@ export function noticeDate(
 }
 
 export function removedChange(
+  t: Translate,
+  locale: string,
   by: string,
   at: string,
   timeZone: string,
@@ -32,16 +36,25 @@ export function removedChange(
 ): NoticeChange {
   return {
     kind: "removed",
-    title: "Removed.",
-    detail: `It was removed by ${by} · ${noticeDate(at, timeZone, now)}. Its History stays at this address.`,
+    title: t("web.account.linkChange.removed"),
+    detail: t("web.account.linkChange.removedBy", {
+      name: by,
+      date: noticeDate(locale, at, timeZone, now),
+    }),
   };
 }
 
-export function newerChange(newest: number, version: number): NoticeChange {
+export function newerChange(
+  t: Translate,
+  newest: number,
+  version: number,
+): NoticeChange {
   return {
     kind: "version",
-    title: `v${String(newest)} is newer.`,
-    detail: `This link is for v${String(version)}.`,
+    title: t("web.account.linkChange.newer", { version: String(newest) }),
+    detail: t("web.account.linkChange.linkIsFor", {
+      version: String(version),
+    }),
   };
 }
 

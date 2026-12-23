@@ -1,3 +1,4 @@
+import { englishTranslator } from "./translator";
 import type { DecisionDetails } from "../views/spaces/requests/request";
 import { ageText } from "../views/spaces/requests/request";
 import { routePath } from "../routes";
@@ -747,7 +748,7 @@ function scaledReviewTasks(): Task[] {
       waiter,
       waiterId,
       ask: reason,
-      age: ageText(minutes),
+      age: ageText(englishTranslator, minutes),
       minutes,
     };
   });
