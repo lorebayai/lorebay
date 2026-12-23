@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 
+import type { Surface } from "../../api/discovery";
 import { createSpace, joinSpace, spaceVisibility } from "../../api/spaces";
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
@@ -27,9 +28,10 @@ const joinSchema = joinSpace.input.extend({
 const unavailable =
   "Lorebay couldn’t get the result of this change. Try again.";
 
-async function requireNamespacePage() {
+async function requireReleased(...surfaces: Surface[]) {
   await requireViewer(await requestAddress());
-  if (!isReleased("namespace_page", await readReleasedSurfaces()))
+  const released = await readReleasedSurfaces();
+  if (!surfaces.some((surface) => isReleased(surface, released)))
     throw new WebApiError(
       403,
       "access.denied",
@@ -55,7 +57,7 @@ export async function createSpaceAction(
   if (!checked.success) return { ok: false, code: "rejected" };
   const { idempotencyKey, ...spaceInput } = checked.data;
   const result = await answerAction(async () => {
-    await requireNamespacePage();
+    await requireReleased("namespace_page");
     const space = await call(createSpace, spaceInput, { idempotencyKey });
     return { slug: space.slug };
   }, unavailable);
@@ -91,7 +93,7 @@ export async function joinSpaceAction(input: z.input<typeof joinSchema>) {
   if (!checked.success) return { ok: false as const, code: "rejected" };
   const { idempotencyKey, ...scope } = checked.data;
   return answerAction(async () => {
-    await requireNamespacePage();
+    await requireReleased("namespace_page", "space_pages");
     await call(joinSpace, scope, { idempotencyKey });
   }, unavailable);
 }

@@ -237,6 +237,13 @@ export function NamespaceClient({
         },
       }));
       if (result.code === "not_found.generic") router.refresh();
+    } catch (error) {
+      // A gateway error page rejects the action, and the join may have landed.
+      setJoins((current) => ({
+        ...current,
+        [id]: { kind: "unknown", message: unavailable },
+      }));
+      throw error;
     } finally {
       joining.current.delete(id);
     }
