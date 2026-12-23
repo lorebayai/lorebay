@@ -1657,6 +1657,7 @@ async fn mixed_departure_plan(
     other: &Caller,
 ) -> Result<([CreatedTask; 2], CreatedTask, Caller)> {
     let claimant = fixture.agent_named(other, "Previous claimant").await;
+    let keeper = fixture.agent_named(other, "Keeping claimant").await;
     let parent = new_work(fixture, planner, SPACE, "Cascade parent").await?;
     let child = planned_for(fixture, planner, &parent).await?;
     fixture
@@ -1670,6 +1671,10 @@ async fn mixed_departure_plan(
     fixture
         .state
         .run_write(async |write| claim_task(write, &claimant, target(&held)).await)
+        .await?;
+    fixture
+        .state
+        .run_write(async |write| claim_task(write, &keeper, target(&sibling)).await)
         .await?;
     let not_needed = "not needed".to_owned().try_into()?;
     fixture
@@ -1693,7 +1698,7 @@ async fn mixed_departure_plan(
         })
         .await?;
     remove_agent(&fixture.state, other, SPACE, claimant.agent()?, true).await?;
-    assert_eq!(fixture.read(&sibling).await.task.state, TaskState::Planned);
+    assert_eq!(fixture.read(&sibling).await.task.state, TaskState::Working);
     assert_eq!(fixture.read(&held).await.task.state, TaskState::Canceled);
     Ok(([parent, child], foreign, claimant))
 }

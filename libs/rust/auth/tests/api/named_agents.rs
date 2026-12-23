@@ -7169,22 +7169,24 @@ async fn setup_check_sign_in(
     Ok((auth, person, team, other, conn, browser))
 }
 
+async fn session_start_get(
+    auth: &lorebay_auth::AuthState,
+    conn: &Value,
+    path: &str,
+) -> Result<Value> {
+    response_json(
+        auth_request(auth, Method::GET, path, Value::Null, Some(token(conn)?)).await?,
+        StatusCode::OK,
+    )
+    .await
+}
+
 #[tokio::test]
 async fn check_session_start_resolves_agent_and_space_without_side_effects() -> Result<()> {
     with_database(async |db| {
         let (auth, _person, team, _other, conn, browser) = setup_check_sign_in(db).await?;
-        let sole = response_json(
-            auth_request(
-                &auth,
-                Method::GET,
-                "/namespaces/org-a/session-start?check=true",
-                Value::Null,
-                Some(token(&conn)?),
-            )
-            .await?,
-            StatusCode::OK,
-        )
-        .await?;
+        let sole =
+            session_start_get(&auth, &conn, "/namespaces/org-a/session-start?check=true").await?;
         assert_eq!(sole["agent"]["name"], "Harbor");
 
         let waiting = join_new_agent(
@@ -7200,29 +7202,30 @@ async fn check_session_start_resolves_agent_and_space_without_side_effects() -> 
             .as_str()
             .context("tern ID")?;
         for agent_query in [tern_id, "Tern"] {
-            let checked = response_json(
-                auth_request(
-                    &auth,
-                    Method::GET,
-                    &format!(
-                        "/namespaces/org-a/session-start?check=true&agent_id={agent_query}&space=team"
-                    ),
-                    Value::Null,
-                    Some(token(&conn)?),
-                )
-                .await?,
-                StatusCode::OK,
-            )
-            .await?;
+            let path = format!(
+                "/namespaces/org-a/session-start?check=true&agent_id={agent_query}&space=team"
+            );
+            let checked = session_start_get(&auth, &conn, &path).await?;
             assert_eq!(checked["agent"]["id"], tern_id);
             assert_eq!(checked["agent"]["name"], "Tern");
             assert_eq!(checked["space"]["id"], team.space.id);
             assert_eq!(checked["space"]["slug"], "team");
         }
 
-        let plain = start(&auth, token(&conn)?, "").await?;
-        assert_eq!(plain["agents"].as_array().context("selection")?.len(), 2);
-        assert!(plain.get("agent").is_none());
+        for path in [
+            "/namespaces/org-a/session-start",
+            "/namespaces/org-a/session-start?check=true",
+        ] {
+            let plain = session_start_get(&auth, &conn, path).await?;
+            assert_eq!(plain["agents"].as_array().context("selection")?.len(), 2);
+            assert_eq!(
+                plain["instruction"],
+                "This tool is connected as Harbor and Tern; ask alice which one this chat is."
+            );
+            assert!(plain.get("agent").is_none());
+            assert!(plain.get("spaces").is_none());
+            assert!(plain.get("tasks").is_none());
+        }
         Ok(())
     })
     .await

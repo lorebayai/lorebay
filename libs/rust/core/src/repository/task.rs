@@ -397,6 +397,11 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
     }
 
     pub async fn lock_ids(&self, ids: &[Uuid]) -> Result<(), DbErr> {
+        self.lock_ids_with(ids, LockType::NoKeyUpdate).await?;
+        Ok(())
+    }
+
+    pub async fn lock_no_key_update(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         self.lock_ids_with(ids, LockType::NoKeyUpdate).await
     }
 
@@ -414,19 +419,20 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         query.all(self.connection).await
     }
 
-    async fn lock_ids_with(&self, ids: &[Uuid], lock: LockType) -> Result<(), DbErr> {
-        if ids.is_empty() {
-            return Ok(());
+    async fn lock_ids_with(&self, ids: &[Uuid], lock: LockType) -> Result<Vec<Model>, DbErr> {
+        let unique = super::unique_uuids(ids);
+        let mut rows = Vec::new();
+        for chunk in unique.chunks(super::RESULT_BATCH) {
+            let mut query = self
+                .query()
+                .filter(Column::Id.is_in(chunk.iter().copied()))
+                .order_by_asc(Column::Id);
+            if self.connection.get_database_backend() == DbBackend::Postgres {
+                query = query.lock(lock);
+            }
+            rows.extend(query.all(self.connection).await?);
         }
-        let mut query = self
-            .query()
-            .filter(Column::Id.is_in(ids.iter().copied()))
-            .order_by_asc(Column::Id);
-        if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock(lock);
-        }
-        query.all(self.connection).await?;
-        Ok(())
+        Ok(rows)
     }
 
     pub async fn by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
@@ -491,6 +497,24 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
     pub async fn lock_open_under_goal(&self, goal_id: Uuid) -> Result<Vec<Model>, DbErr> {
         self.open_under_goal_with(goal_id, Some(LockType::NoKeyUpdate))
             .await
+    }
+
+    pub async fn open_child_ids(&self, parents: &[Uuid]) -> Result<Vec<Uuid>, DbErr> {
+        let unique = super::unique_uuids(parents);
+        let mut rows = Vec::new();
+        for chunk in unique.chunks(super::RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .select_only()
+                    .column(Column::Id)
+                    .filter(Column::ParentId.is_in(chunk.iter().copied()))
+                    .filter(Column::State.is_in(["planned", "working", "waiting"]))
+                    .into_tuple::<Uuid>()
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
     }
 
     async fn open_under_goal_with(
