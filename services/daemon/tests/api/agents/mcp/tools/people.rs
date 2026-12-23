@@ -157,7 +157,8 @@ async fn assert_directory_filters(server: &Server, viewer: &Value) {
 #[tokio::test]
 async fn list_people_carries_caps_for_named_space_caller_may_add_to() {
     let server = two_people().await;
-    let owner = server.tokens().await;
+    // Alice is the org admin, so Bob is the owner who has to name the space.
+    let owner = login(&server, "bob").await;
     let team = create_space(&server, &owner, "Team").await;
     let agent = authorize_for(&server, &owner, "Directory agent").await;
     let named = json!({"space_id": team["id"]});

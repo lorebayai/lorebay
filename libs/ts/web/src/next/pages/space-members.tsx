@@ -57,10 +57,12 @@ async function readSpaceMembers(
     readFrameTimeZone(),
     readDiscovery(),
     availableRoles !== undefined
-      ? readAllPeople(spaceScope.namespace, page.space.id).catch((error: unknown) => {
-          endSessionOnRefusal(error, address);
-          return [] as Person[];
-        })
+      ? readAllPeople(spaceScope.namespace, page.space.id).catch(
+          (error: unknown) => {
+            endSessionOnRefusal(error, address);
+            return [] as Person[];
+          },
+        )
       : Promise.resolve([] as Person[]),
   ]);
 
