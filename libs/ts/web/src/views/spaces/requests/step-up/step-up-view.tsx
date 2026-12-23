@@ -160,7 +160,7 @@ function Frame({
       width={wide ? "wide" : "standard"}
       brand={<Logo size="lg" />}
       title={
-        <h1 ref={heading} tabIndex={heading ? -1 : undefined}>
+        <h1 ref={heading} tabIndex={heading ? -1 : undefined} dir="auto">
           {isolateValues(title)}
         </h1>
       }
@@ -876,13 +876,13 @@ function RelayScreen({
                 <div>
                   <dt>{relay.actor.name}’s reply</dt>
                   <dd>
-                    <q>{relay.reply}</q>
+                    <q dir="auto">{relay.reply}</q>
                   </dd>
                 </div>
                 <div>
                   <dt>{relay.agent.name} read it as</dt>
                   <dd>
-                    <q>{relay.reading}</q>
+                    <q dir="auto">{relay.reading}</q>
                   </dd>
                 </div>
               </dl>
