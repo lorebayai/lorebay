@@ -8,6 +8,8 @@ milliseconds, `now_millis`, the injectable `Clock` and `SystemClock`,
 puts in `Parts`, `Surface`, the name of a part of the product that release gates
 turn on or off, and the `Unsupported` error a port's adapter returns for an
 operation it doesn't offer.
+`Reference` tells whether a caller typed an ID or a name, `is_id_shaped` marks the text no name
+may have, and `same_record` resolves an ID and a name sent together.
 Hidden-text classification is shared by text writes and file extracts.
 `RESERVED_WORDS` and `is_reserved` define reserved first path segments.
 The cursor codec also encodes keyset positions bound to a list, a caller

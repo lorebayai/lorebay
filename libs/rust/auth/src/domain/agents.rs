@@ -27,7 +27,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::access::{AccessError, linked_caller_person};
-use super::authorization::{AuthorizationError, validate_agent_name};
+use super::authorization::{AuthorizationError, refuse_id_shaped_agent_name, validate_agent_name};
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::encode_random_id;
 use super::personal_context::is_personal_tool;
@@ -1546,7 +1546,7 @@ fn parse_prompt_name(raw_name: Option<String>) -> Result<String, AgentError> {
             detail: "Give the agent's new name.".to_owned(),
         });
     }
-    match validate_agent_name(&name) {
+    match validate_agent_name(&name).and_then(|()| refuse_id_shaped_agent_name(&name)) {
         Ok(()) => Ok(name),
         Err(AuthorizationError::AgentNameTooLong) => Err(AgentError::InvalidInput {
             field: "name",

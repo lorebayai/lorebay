@@ -266,7 +266,7 @@ impl ServerConfig {
 
     fn validate_org(&self) -> Result<(), SectionsError> {
         let slug_reason = format!(
-            "use a nonreserved slug of 1 to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens"
+            "use a nonreserved slug of 1 to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens, not shaped like an ID"
         );
         if let Some(slug) = &self.org.slug {
             TenantSlug::try_from(slug.clone()).map_err(|_| invalid("org.slug", slug_reason))?;

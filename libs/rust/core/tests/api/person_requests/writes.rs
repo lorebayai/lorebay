@@ -2885,17 +2885,7 @@ async fn contributor_vs_owner_knowledge(fixture: &Fixture) -> anyhow::Result<()>
     let bob = person(fixture, "bob").await?;
     member(fixture, "bob", SpaceRole::Contributor).await?;
     let (restored, deleted) = seed_owner_direct_knowledge(fixture).await?;
-    let uuid_path = "550e8400-e29b-41d4-a716-446655440000";
-    direct_entry(
-        fixture
-            .state
-            .run_write(async |write| {
-                create_knowledge_entry(write, &fixture.person, SPACE, new_entry(uuid_path)?).await
-            })
-            .await?,
-    )?;
-    let mut submitted = submit_contributor_knowledge(fixture, &bob, &restored, &deleted).await?;
-    submitted.extend(submit_contributor_uuid_path_actions(&fixture.state, &bob, uuid_path).await?);
+    let submitted = submit_contributor_knowledge(fixture, &bob, &restored, &deleted).await?;
     let removal = submitted
         .iter()
         .find(|(_, action)| *action == PersonRequestAction::Delete)
@@ -3150,55 +3140,6 @@ async fn submit_contributor_entry_actions(
             proposed_outcome(deleted_rollback)?,
             PersonRequestAction::Change,
         ),
-    ])
-}
-
-async fn submit_contributor_uuid_path_actions(
-    state: &lorebay_core::LibraryState,
-    bob: &Caller,
-    uuid_path: &str,
-) -> anyhow::Result<Vec<(SubmittedPersonRequest, PersonRequestAction)>> {
-    let reference_target =
-        || VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(uuid_path.to_owned())?, 1);
-    let edit = state
-        .run_write(async |write| {
-            let changes = KnowledgeChanges::new(
-                None,
-                DisplayNameChange::Keep,
-                Some("UUID path summary".into()),
-                None,
-                None,
-            )?;
-            change_knowledge_entry(write, bob, SPACE, reference_target()?, changes).await
-        })
-        .await?;
-    let moved = state
-        .run_write(async |write| {
-            move_knowledge_entry(
-                write,
-                bob,
-                SPACE,
-                reference_target()?,
-                "Moved/UuidPath".into(),
-            )
-            .await
-        })
-        .await?;
-    let rollback = state
-        .run_write(async |write| {
-            roll_back_knowledge_entry(write, bob, SPACE, reference_target()?, 1).await
-        })
-        .await?;
-    let deleted = state
-        .run_write(async |write| {
-            delete_knowledge_entry(write, bob, SPACE, reference_target()?).await
-        })
-        .await?;
-    Ok(vec![
-        (proposed_outcome(edit)?, PersonRequestAction::Change),
-        (proposed_outcome(moved)?, PersonRequestAction::Change),
-        (proposed_outcome(rollback)?, PersonRequestAction::Change),
-        (proposed_outcome(deleted)?, PersonRequestAction::Delete),
     ])
 }
 
