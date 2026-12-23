@@ -1,5 +1,6 @@
+import type { Translate } from "@lorebay/ui/messages";
 import type { ReactNode } from "react";
-import { getLocale } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 
 import {
   SettingsSection,
@@ -184,9 +185,11 @@ async function requestNotice(
       : call(getNamespace, { namespace }).then((read) => read.person_id),
   ]);
   const link = requestLink(request.link);
+  const t = await getTranslations();
   return link
-    ? noticeForRequest(request, link, undefined, readerPersonId)
+    ? noticeForRequest(t, request, link, undefined, readerPersonId)
     : noticeForRequest(
+        t,
         request,
         request.key ?? request.id,
         request.space ? `${namespace}/${request.space.slug}` : undefined,
@@ -207,9 +210,12 @@ async function knowledgeNotice(
   ]);
   const current = newest ?? entry;
   const opened = entry.version ?? r;
+  const t = await getTranslations();
   const change =
     current.kind === "deletion" && current.applied_by && current.applied_at
       ? removedChange(
+          t,
+          await getLocale(),
           current.applied_by,
           current.applied_at,
           await readFrameTimeZone(),
@@ -217,7 +223,7 @@ async function knowledgeNotice(
       : opened !== undefined &&
           current.version != null &&
           current.version > opened
-        ? newerChange(current.version, opened)
+        ? newerChange(t, current.version, opened)
         : undefined;
   return {
     object: {
@@ -291,13 +297,14 @@ function spaceNotice(
 
 /** The server's sentence wins, then a removal, then a newer version than the link names. */
 function shortChange(
+  t: Translate,
   link: { notice?: string | null; version?: number; latest_version?: number },
   own: Notice["change"],
 ): Notice["change"] {
   if (link.notice) return serverChange(link.notice);
   if (own?.kind === "removed") return own;
   if (link.version && link.latest_version && link.version < link.latest_version)
-    return newerChange(link.latest_version, link.version);
+    return newerChange(t, link.latest_version, link.version);
   return own;
 }
 
@@ -376,6 +383,7 @@ async function shortNotice(
     };
   }
   const space = await readSpace(scope.namespace, scope.space);
+  const t = await getTranslations();
   if (link.kind === "file") {
     const fileQuery = new URLSearchParams(query);
     if (!fileQuery.has("v") && link.version !== undefined) {
@@ -388,7 +396,10 @@ async function shortNotice(
       link.key ?? link.id,
       fileQuery,
     );
-    return { ...notice, change: notice.change ?? shortChange(link, undefined) };
+    return {
+      ...notice,
+      change: notice.change ?? shortChange(t, link, undefined),
+    };
   }
   // Other explained links may name a version that's gone.
   const read = link.notice ? new URLSearchParams() : query;
@@ -402,7 +413,7 @@ async function shortNotice(
           link.key ?? link.id,
           read,
         );
-  return { ...notice, change: shortChange(link, notice.change) };
+  return { ...notice, change: shortChange(t, link, notice.change) };
 }
 
 async function resolveNotice(

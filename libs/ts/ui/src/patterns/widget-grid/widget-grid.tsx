@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   GripVertical,
   LayoutGrid,
@@ -280,7 +281,8 @@ export function WidgetGrid({
   const galleryOpen = canShowGallery && galleryState === "open";
   const galleryEpoch = transaction.current;
   const phone = variant === "phone" || (compactOnNarrow && compactGrid);
-  const text = { ...widgetGridLabels(context, spaceName), ...labels };
+  const t = useTranslations();
+  const text = { ...widgetGridLabels(t, context, spaceName), ...labels };
   const definitionFor = (id: string) =>
     Object.hasOwn(widgets, id) ? widgets[id] : undefined;
   const titleOf = (item: WidgetGridItem) =>

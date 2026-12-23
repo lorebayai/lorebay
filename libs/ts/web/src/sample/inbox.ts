@@ -1,3 +1,4 @@
+import { englishTranslator } from "./translator";
 import type { GoalListRequest } from "../views/spaces/goals/goals-list/goals-list-model";
 import type { InboxUpdate } from "../api/notifications";
 import type {
@@ -587,7 +588,7 @@ export function stateRequests(
           blocking: index % 8 === 0,
           question: writeSubject?.(subject) ?? subject,
           minutes,
-          age: ageText(minutes),
+          age: ageText(englishTranslator, minutes),
         };
       }),
     ];
@@ -623,6 +624,7 @@ export function stateRequests(
         return {
           ...request,
           target: spaceOnlyTarget(
+            englishTranslator,
             request.target.spaceId,
             request.asker,
             request.kind,
@@ -1198,7 +1200,7 @@ export function activityTime(minutes: number) {
   return {
     day:
       day === 25 ? "Today" : day === 24 ? "Yesterday" : dayFormat.format(date),
-    label: ageText(minutes),
+    label: ageText(englishTranslator, minutes),
     clock: timeFormat.format(date),
     dateTime: date.toISOString(),
   };

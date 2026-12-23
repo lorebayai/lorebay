@@ -324,7 +324,7 @@ export const LengthRefusal: Story = {
     const scope = within(canvasElement);
     scope.getByRole("button", { name: "Post comment" }).click();
     await scope.findByText(/A comment holds up to 5,000 characters/u, {
-      selector: '[data-tone="danger"] div',
+      selector: '[data-tone="danger"] *',
     });
   },
 };

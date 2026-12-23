@@ -429,14 +429,17 @@ pub(super) fn target(rest: &[&str]) -> Result<Target> {
     })
 }
 
+pub(super) fn is_task_id(text: &str) -> bool {
+    text.len() == TASK_ID_CHARS
+        && matches!(text.as_bytes().first(), Some(b'0'..=b'7'))
+        && text.bytes().all(|byte| TASK_ID_ALPHABET.contains(&byte))
+}
+
 fn task_key_or_id(text: &str) -> Result<String> {
     if let Some(key) = canonical_key(text, 'T') {
         return Ok(key);
     }
-    let valid_id = text.len() == TASK_ID_CHARS
-        && matches!(text.as_bytes().first(), Some(b'0'..=b'7'))
-        && text.bytes().all(|byte| TASK_ID_ALPHABET.contains(&byte));
-    valid_id
+    is_task_id(text)
         .then(|| text.to_owned())
         .ok_or_else(Failure::not_found)
 }

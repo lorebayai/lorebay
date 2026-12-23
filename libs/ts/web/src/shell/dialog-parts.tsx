@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import {
   Dialog,
@@ -61,6 +62,7 @@ export function Choice<Value extends string>({
   /** Shows the label before the chosen value. */
   named?: boolean;
 }) {
+  const t = useTranslations();
   const selected = choices.find((choice) => choice.value === value);
   return (
     <Select<Value | string>
@@ -103,7 +105,9 @@ export function Choice<Value extends string>({
             </SelectItem>
           ))}
         </SelectList>
-        {search && <SelectEmpty>No matches</SelectEmpty>}
+        {search && (
+          <SelectEmpty>{t("web.shell.dialogParts.noMatches")}</SelectEmpty>
+        )}
       </SelectContent>
     </Select>
   );
@@ -192,9 +196,10 @@ export function DialogCancel({
   onClick: () => void;
   phone: boolean;
 }) {
+  const t = useTranslations();
   return (
     <Button size={phone ? "touch" : "lg"} variant="ghost" onClick={onClick}>
-      Cancel
+      {t("web.shell.dialogParts.cancel")}
     </Button>
   );
 }

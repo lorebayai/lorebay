@@ -12,19 +12,14 @@ use crate::{
     space_of_target,
 };
 
-/// Reports whether an agent has a host-declined join and no active membership in `tenant_id`.
-pub async fn is_host_declined_agent(
+/// Reports whether an agent was ever admitted to a space in `tenant_id`; erased spaces don't count.
+pub async fn is_admitted_agent(
     transaction: &DatabaseTransaction,
     tenant_id: &str,
     agent_id: uuid::Uuid,
 ) -> anyhow::Result<bool> {
     let memberships = agent_memberships_in_tenant(transaction, tenant_id, agent_id).await?;
-    if memberships.iter().any(|row| row.state == "active") {
-        return Ok(false);
-    }
-    Ok(declined_host_space(transaction, &memberships)
-        .await?
-        .is_some())
+    Ok(memberships.iter().any(|row| row.admitted_at.is_some()))
 }
 
 /// Checks a named agent's explicit space access before admission fallbacks run.

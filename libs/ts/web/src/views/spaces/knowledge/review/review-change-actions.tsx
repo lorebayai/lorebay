@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { ActorMark } from "@lorebay/ui/actor-mark";
 import { Button } from "@lorebay/ui/button";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
@@ -83,6 +84,7 @@ export function ReviewChangeActions({
   onMarkViewed: (id: string) => void;
   editOnApprove?: boolean;
 }) {
+  const t = useTranslations();
   const { id, kind, stale, staleRevision, withdrawn } = change;
   const decision = decisions[id];
   if (decidedElsewhere) return null;
@@ -141,7 +143,7 @@ export function ReviewChangeActions({
           form={{
             label: "Why decline?",
             variant: "optional",
-            options: declineKnowledge,
+            options: declineKnowledge(t),
             placeholder: "Write a reason",
             duplicatePlaceholder: "Entry name or key",
             hint: `Your reason goes back to ${agent}.`,

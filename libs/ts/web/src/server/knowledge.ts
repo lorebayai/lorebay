@@ -1,3 +1,4 @@
+import { getLocale } from "next-intl/server";
 import "server-only";
 
 import { notFound } from "next/navigation";
@@ -216,7 +217,11 @@ function cloneTree(folder: Folder): Folder {
   };
 }
 
-export function projectEntry(entry: KnowledgeEntry, timeZone: string): Entry {
+export function projectEntry(
+  locale: string,
+  entry: KnowledgeEntry,
+  timeZone: string,
+): Entry {
   const segments = entry.path.split("/").filter(Boolean);
   const slug = segments.at(-1) ?? entry.key;
   const proposed = entry.state === "proposed";
@@ -224,7 +229,7 @@ export function projectEntry(entry: KnowledgeEntry, timeZone: string): Entry {
     entry.kind === "deletion" && entry.applied_by && entry.applied_at
       ? {
           name: entry.applied_by,
-          date: noticeDate(entry.applied_at, timeZone),
+          date: noticeDate(locale, entry.applied_at, timeZone),
         }
       : undefined;
   const writtenBy =
@@ -234,7 +239,7 @@ export function projectEntry(entry: KnowledgeEntry, timeZone: string): Entry {
     entry.applied_at
       ? {
           name: entry.applied_by,
-          date: noticeDate(entry.applied_at, timeZone),
+          date: noticeDate(locale, entry.applied_at, timeZone),
         }
       : undefined;
   return {
@@ -340,6 +345,7 @@ async function readEntryIfPresent(
 }
 
 function mapHistoryVersion(
+  locale: string,
   item: KnowledgeVersionItem,
   timeZone: string,
   folderLabel: string,
@@ -351,7 +357,7 @@ function mapHistoryVersion(
     return {
       n: item.version,
       person: item.applied_by,
-      date: noticeDate(item.applied_at, timeZone),
+      date: noticeDate(locale, item.applied_at, timeZone),
       kind: "erased",
     };
   }
@@ -365,7 +371,7 @@ function mapHistoryVersion(
         : undefined,
     from: isDeletion ? deletionFallback?.from : undefined,
     person: item.applied_by,
-    date: noticeDate(item.applied_at, timeZone),
+    date: noticeDate(locale, item.applied_at, timeZone),
     kind: isDeletion ? "removed" : item.request_key ? "approved" : "written",
   };
 }
@@ -427,6 +433,7 @@ async function resolveEntryAddress(
   requestedVersion: number | undefined,
   timeZone: string,
 ): Promise<ResolvedKnowledge | undefined> {
+  const locale = await getLocale();
   if (segments.length >= 2 && segments.at(-1) === "history") {
     const parentSegments = segments.slice(0, -1);
     const parentFolder = folderPathAt(tree, parentSegments);
@@ -477,7 +484,10 @@ async function resolveEntryAddress(
       );
       const reads = new Map<number, VersionRead>(readEntries);
 
-      const { root, entry } = mergeEntry(tree, projectEntry(current, timeZone));
+      const { root, entry } = mergeEntry(
+        tree,
+        projectEntry(locale, current, timeZone),
+      );
       const path = entry.canonicalPath ?? [];
       const levels = levelsAt(root, path);
       const folderLabel =
@@ -508,6 +518,7 @@ async function resolveEntryAddress(
         currentVersion: current.version ?? undefined,
         versions: sorted.map((item) =>
           mapHistoryVersion(
+            locale,
             item,
             timeZone,
             folderLabel,
@@ -540,7 +551,7 @@ async function resolveEntryAddress(
         : undefined;
     const { root, entry } = mergeEntry(
       tree,
-      projectEntry(requestedEntry, timeZone),
+      projectEntry(locale, requestedEntry, timeZone),
     );
     return {
       mode: "entry",
@@ -555,7 +566,10 @@ async function resolveEntryAddress(
 
   const current = await call(readKnowledge, { ...scope, entry: entryPath });
   if (current.path.toLowerCase() !== entryPath.toLowerCase()) return undefined;
-  const { root, entry } = mergeEntry(tree, projectEntry(current, timeZone));
+  const { root, entry } = mergeEntry(
+    tree,
+    projectEntry(locale, current, timeZone),
+  );
   return {
     mode: "entry",
     root,

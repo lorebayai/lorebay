@@ -6,6 +6,8 @@ import {
   renderElement,
   type PartProps,
 } from "@ui-sdk/react/primitive";
+import { useTranslations } from "#translator";
+import type { Translate } from "../../../messages";
 import { cx } from "../../styles/cx";
 import styles from "./age-histogram.module.css";
 
@@ -29,18 +31,32 @@ export interface AgeHistogramLabels {
   valueColumn: string;
 }
 
-export const ageHistogramLabels: AgeHistogramLabels = {
-  buckets: {
-    today: { tick: "today", label: "Waiting under 1 day" },
-    oneToThreeDays: { tick: "1–3 d", label: "Waiting 1 to 3 days" },
-    fourToSevenDays: { tick: "4–7 d", label: "Waiting 4 to 7 days" },
-    older: { tick: "older", label: "Waiting longer than 7 days" },
-  },
-  oldest: (age) => `oldest ${age}`,
-  caption: "By how long they have waited",
-  periodColumn: "Waiting",
-  valueColumn: "Items",
-};
+export function ageHistogramLabels(t: Translate): AgeHistogramLabels {
+  return {
+    buckets: {
+      today: {
+        tick: t("ui.patterns.ageHistogram.todayTick"),
+        label: t("ui.patterns.ageHistogram.todayRange"),
+      },
+      oneToThreeDays: {
+        tick: t("ui.patterns.ageHistogram.oneToThreeDaysTick"),
+        label: t("ui.patterns.ageHistogram.oneToThreeDaysRange"),
+      },
+      fourToSevenDays: {
+        tick: t("ui.patterns.ageHistogram.fourToSevenDaysTick"),
+        label: t("ui.patterns.ageHistogram.fourToSevenDaysRange"),
+      },
+      older: {
+        tick: t("ui.patterns.ageHistogram.olderTick"),
+        label: t("ui.patterns.ageHistogram.olderRange"),
+      },
+    },
+    oldest: (age) => t("ui.patterns.ageHistogram.oldest", { age }),
+    caption: t("ui.patterns.ageHistogram.caption"),
+    periodColumn: t("ui.patterns.ageHistogram.periodColumn"),
+    valueColumn: t("ui.patterns.ageHistogram.valueColumn"),
+  };
+}
 
 export type AgeHistogramProps = Omit<
   PartProps<"div">,
@@ -95,11 +111,12 @@ function nonEmptyBucketPoints(
 
 /** Summarize the oldest wait and the buckets with items in display order. */
 export function ageHistogramWords(
+  t: Translate,
   counts: AgeHistogramCounts,
   oldest?: string,
   labels?: Partial<AgeHistogramLabels>,
 ): string {
-  const text = { ...ageHistogramLabels, ...labels };
+  const text = { ...ageHistogramLabels(t), ...labels };
   const words = oldest ? [text.oldest(oldest)] : [];
   for (const { tick, value } of nonEmptyBucketPoints(counts, text.buckets)) {
     words.push(`${tick} ${countFormat.format(value)}`);
@@ -108,12 +125,13 @@ export function ageHistogramWords(
 }
 
 export function ageHistogramTable(
+  t: Translate,
   counts: Readonly<AgeHistogramCounts>,
   valueColumn?: string,
   labels?: Partial<AgeHistogramLabels>,
 ): FigureTableData {
-  const text = { ...ageHistogramLabels, ...labels };
-  return barSeriesTable(bucketPoints(counts, text.buckets), {
+  const text = { ...ageHistogramLabels(t), ...labels };
+  return barSeriesTable(t, bucketPoints(counts, text.buckets), {
     caption: text.caption,
     periodColumn: text.periodColumn,
     valueColumn: valueColumn ?? text.valueColumn,
@@ -133,12 +151,13 @@ export function AgeHistogram({
   render,
   ...props
 }: AgeHistogramProps) {
-  const text = { ...ageHistogramLabels, ...labels };
+  const t = useTranslations();
+  const text = { ...ageHistogramLabels(t), ...labels };
   const points = nonEmptyBucketPoints(counts, text.buckets);
   const wordsOnly = variant === "words";
   const oldestText = oldest ? text.oldest(oldest) : undefined;
   const summary = wordsOnly
-    ? [name, ageHistogramWords(counts, oldest, labels)]
+    ? [name, ageHistogramWords(t, counts, oldest, labels)]
         .filter(Boolean)
         .join(", ")
     : undefined;

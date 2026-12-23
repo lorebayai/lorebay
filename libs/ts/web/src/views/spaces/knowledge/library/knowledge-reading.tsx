@@ -1,3 +1,4 @@
+import { useLocale } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { type RouteNavigation } from "../../../../shell/route-navigation";
 import { Reading } from "@lorebay/ui/reading";
@@ -51,11 +52,13 @@ export function KnowledgeReading({
   spaceName?: string;
   provenanceOpen?: boolean;
 }) {
+  const locale = useLocale();
   if (entry.removed) {
     return (
       <section className={styles.removed}>
         <p>
-          Removed by {entry.removed.name} · {displayDate(entry.removed.date)}
+          Removed by {entry.removed.name} ·{" "}
+          {displayDate(locale, entry.removed.date)}
         </p>
         <Button
           variant="secondary"
@@ -110,7 +113,7 @@ export function KnowledgeReading({
             ? broken
               ? `${String(broken)} ${broken === 1 ? "link" : "links"} broken`
               : "Links broken"
-            : `Review date passed${entry.reviewBy ? ` · ${displayDate(entry.reviewBy).replaceAll(" ", " ")}` : ""}`,
+            : `Review date passed${entry.reviewBy ? ` · ${displayDate(locale, entry.reviewBy).replaceAll(" ", " ")}` : ""}`,
         action: flag === "broken-links" ? "Fix links" : "Mark up to date",
         onFix: canFix
           ? () => {
@@ -145,9 +148,9 @@ export function KnowledgeReading({
       byline={{
         approver: approved && {
           ...approved,
-          date: displayDate(approved.isoDate ?? approved.date),
+          date: displayDate(locale, approved.isoDate ?? approved.date),
         },
-        provenance: provenanceFor(entry),
+        provenance: provenanceFor(locale, entry),
         defaultProvenanceOpen: provenanceOpen,
         activity:
           activity && !entry.proposed

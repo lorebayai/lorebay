@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import type { FilterField, FilterSelections } from "@lorebay/ui/filter-bar";
 import { z } from "zod";
 
@@ -568,14 +569,17 @@ export function registryPageChoices({
 
 const resolvedRequestStates = new Set(["approved", "rejected", "resolved"]);
 
-export function pastRequest(item: ResolvedAgentRequest): RegistryPastRequest {
+export function pastRequest(
+  t: Translate,
+  item: ResolvedAgentRequest,
+): RegistryPastRequest {
   const { resolution } = item;
   const verb =
     operationVerb(resolution.decision) ??
     (resolution.outcome.trim() || "Resolved");
   const title =
     item.target?.title ??
-    spaceOnlyTarget(item.space?.id ?? "", item.asker.name, "Approval").title;
+    spaceOnlyTarget(t, item.space?.id ?? "", item.asker.name, "Approval").title;
   return {
     id: item.id,
     kind: item.kind,

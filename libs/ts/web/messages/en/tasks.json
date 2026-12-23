@@ -1,1 +1,18 @@
-{}
+{
+  "fileVersion": {
+    "draft": "Draft",
+    "liveLink": "Live link",
+    "numbered": "Version {version}"
+  },
+  "fileKind": {
+    "document": "Document",
+    "email": "Email",
+    "sheet": "Spreadsheet",
+    "link": "Link",
+    "deck": "Slide deck",
+    "image": "Image",
+    "video": "Video",
+    "pdf": "PDF",
+    "archive": "Archive"
+  }
+}

@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale } from "#translator";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import {
@@ -226,6 +227,7 @@ function HealthContents({
   onSelected: (ids: readonly string[]) => void;
   marks: ReturnType<typeof useHealthMarks>;
 }) {
+  const locale = useLocale();
   const [localFlag, setFlag] = useState("all");
   const [localFolder, setFolder] = useState("all");
   const flag = flagValue ?? localFlag;
@@ -486,7 +488,7 @@ function HealthContents({
                       : `${String(part.count)} ${part.count === 1 ? part.singular : part.label.toLowerCase()}`;
                   const reviewDate =
                     part.id === "due" && entry.reviewBy
-                      ? `${words} · ${displayDate(entry.reviewBy)}`
+                      ? `${words} · ${displayDate(locale, entry.reviewBy)}`
                       : undefined;
                   return (
                     <li key={`${entry.id}:${part.id}`}>
@@ -530,7 +532,7 @@ function HealthContents({
                           {reviewDate && entry.reviewBy && (
                             <VisuallyHidden>
                               {" "}
-                              · {displayDate(entry.reviewBy)}
+                              · {displayDate(locale, entry.reviewBy)}
                             </VisuallyHidden>
                           )}
                         </span>

@@ -1,8 +1,9 @@
+import { withAreas } from "../messages";
 import { ConsentPageContent } from "./consent";
 
 export { generateMetadata } from "../auth/auth-page";
 
-export default async function ConsentLinkPage({
+async function ConsentLinkPage({
   params,
 }: {
   params: Promise<{ token: string }>;
@@ -10,3 +11,5 @@ export default async function ConsentLinkPage({
   const { token } = await params;
   return <ConsentPageContent token={token} />;
 }
+
+export default withAreas(["account", "agents"], ConsentLinkPage);

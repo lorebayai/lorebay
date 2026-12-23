@@ -1,5 +1,6 @@
 "use client";
 
+import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
 import {
   CommentComposer,
@@ -71,9 +72,15 @@ export function commentCount(record: RecordComments) {
   );
 }
 
-export function commentLauncher(record: RecordComments, joiner = " · ") {
+export function commentLauncher(
+  t: Translate,
+  record: RecordComments,
+  joiner = " · ",
+) {
   const count = commentCount(record);
-  return count === undefined ? "Comments" : `Comments${joiner}${String(count)}`;
+  return count === undefined
+    ? t("web.comments.launcher.bare")
+    : t("web.comments.launcher.counted", { joiner, count: String(count) });
 }
 
 type Layout = "entry" | "result" | "file" | "proposal";

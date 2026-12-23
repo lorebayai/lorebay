@@ -610,6 +610,30 @@ impl Server {
         self.process.0.wait().unwrap();
     }
 
+    pub async fn add_users(&mut self, usernames: &[&str]) {
+        self.stop();
+        let path = self.directory.path().join("users.json");
+        let mut users: Vec<Value> = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let hash = users[0]["password_hash"].clone();
+        users.extend(
+            usernames
+                .iter()
+                .map(|username| json!({"username": username, "password_hash": hash})),
+        );
+        fs::write(&path, serde_json::to_string(&users).unwrap()).unwrap();
+        self.process = Daemon::start(&self.directory);
+        assert!(
+            ready(
+                &self.client,
+                &format!("{}{}", self.url, self.api_prefix),
+                &self.internal_url,
+                &mut self.process,
+                &self.username
+            )
+            .await
+        );
+    }
+
     pub async fn remove_second_user(&mut self) {
         self.stop();
         let path = self.directory.path().join("users.json");
@@ -687,6 +711,17 @@ impl Drop for Server {
 }
 
 impl DeviceSigningIn {
+    /// The result, read while the command may still be running.
+    pub async fn result_line(&mut self) -> String {
+        let stdout = self.login.child.stdout.as_mut().unwrap();
+        let mut line = String::new();
+        timeout(WAIT, BufReader::new(stdout).read_line(&mut line))
+            .await
+            .unwrap()
+            .unwrap();
+        line
+    }
+
     pub async fn start(mut child: Child) -> Self {
         let mut stderr = BufReader::new(child.stderr.take().unwrap());
         let mut lines: Vec<String> = Vec::new();

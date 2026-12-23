@@ -8,6 +8,7 @@ import { gate } from "../../server/gate";
 import { endSessionOnRefusal } from "../../server/session";
 import { viewStateKey } from "../../shell/route-navigation";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
 import {
@@ -42,7 +43,7 @@ async function readTasks(scope: Params, search: TasksSearch, address: string) {
   } as const;
 }
 
-export default async function TasksPage({
+async function TasksPage({
   params,
   searchParams,
 }: {
@@ -94,3 +95,8 @@ export default async function TasksPage({
     </>
   );
 }
+
+export default withAreas(
+  ["agents", "files", "goals", "requests", "spaces", "tasks"],
+  TasksPage,
+);

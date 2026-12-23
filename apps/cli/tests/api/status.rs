@@ -578,6 +578,8 @@ async fn profile_change_carries_on_with_kept_entry_when_untagged_in_use_is_dropp
     server.login_in(&personal).await;
     let mut untagged_old = sign_in_entry(&server, &personal);
     untagged_old["device"] = json!("old-device");
+    // Signing in over it would end it.
+    fs::remove_file(server.home().join(CREDENTIALS_FILE)).unwrap();
     server.login_in(&personal).await;
     server.enable_username_changes().await;
     let mid = format!("{personal}-mid");

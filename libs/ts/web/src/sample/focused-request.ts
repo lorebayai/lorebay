@@ -1,3 +1,4 @@
+import { englishTranslator } from "./translator";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
 import { agent, world } from "@lorebay/ui/story-data";
@@ -265,7 +266,7 @@ export const focusedRecoverySample = {
 };
 
 const workingTask = taskRecord("T-47");
-const workingQuestion = knowledgeProposalName({
+const workingQuestion = knowledgeProposalName(englishTranslator, {
   requested_by: focusedQuill.sponsor,
   requester_agent_name: focusedQuill.actor.name,
   target: null,
