@@ -5,19 +5,19 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use chrono::TimeDelta;
+use chrono::{TimeDelta, Utc};
 use futures_util::future::{BoxFuture, ready};
 use futures_util::stream::BoxStream;
 use futures_util::{FutureExt, StreamExt};
-use lorebay_auth::display_revisions_in;
+use lorebay_auth::{display_revisions_in, raise_display_revision_in};
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, Applied, Caller, Event, HandlerFailure, Hint, KnowledgeTarget,
-    LiveBus, LiveBusCapabilities, LiveMessage, LogHandler, NewKnowledgeEntry, OrgRole, Presence,
-    RecordRef, TenantKind, VersionedKnowledgeTarget, create_knowledge_entry,
-    delete_knowledge_entry,
+    Actor, ActorChannel, ActorKind, Applied, Caller, Event, EventWake, HandlerFailure, Hint,
+    KnowledgeTarget, LiveBus, LiveBusCapabilities, LiveMessage, LogHandler, NewKnowledgeEntry,
+    OrgRole, Presence, RecordRef, Scope, TenantKind, VersionedKnowledgeTarget,
+    create_knowledge_entry, delete_knowledge_entry,
 };
 use lorebay_database::{Database, DatabaseTimeout, WriteError, is_database_timeout};
-use lorebay_live::InProcessLiveBus;
+use lorebay_live::{Frame, Hub, InProcessLiveBus, ScopeCheck, StreamScopes};
 use lorebay_notifications::{
     HostKind, InboxQuery, InboxUpdate, KindGroup, MarkError, MarkOperationError,
     NotificationConsumer, NotificationReader, NotificationType, RecipientDirectory, TypeRegistry,
@@ -28,6 +28,7 @@ use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, DeriveIden};
 use serde_json::{Value, json};
 use tokio::time::timeout;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::helpers::{
@@ -495,6 +496,46 @@ async fn mark_read_raises_display_revision_and_sends_it_on_inbox_hint() -> Resul
     .await
 }
 
+struct EveryScope;
+
+impl ScopeCheck for EveryScope {
+    fn check<'a>(&'a self, scopes: &'a [Scope]) -> BoxFuture<'a, Result<Vec<bool>>> {
+        Box::pin(ready(Ok(vec![true; scopes.len()])))
+    }
+}
+
+#[tokio::test]
+async fn mark_read_sends_display_before_earlier_mark_seen_hint_arrives() -> Result<()> {
+    with_database(async |db| {
+        let database = &db.database;
+        let harness = InboxHarness::new(db).await?;
+        let account = harness.account;
+        let bus = Arc::new(InProcessLiveBus::default());
+        let update = project_account(db, bus.clone(), account, harness.tenant).await?;
+        bus.drain(database, Duration::ZERO).await?;
+        let stop = CancellationToken::new();
+        let hub = Hub::start(bus.clone(), EventWake::default(), stop.clone()).await?;
+        let scopes = StreamScopes::builder().account_id(account).build();
+        let ends_at = Utc::now() + TimeDelta::minutes(5);
+        let mut feed = hub.open(scopes, Arc::new(EveryScope), ends_at);
+        // A `mark_seen` commits its revision before its hint is published.
+        database
+            .write(async |tx| raise_display_revision_in(tx, account).await)
+            .await?;
+
+        mark_read(database, &*bus, account, &[update.id]).await?;
+
+        let frame = timeout(WAIT, feed.next()).await?.context("stream closed")?;
+        stop.cancel();
+        assert!(
+            matches!(&frame, Frame::Hints(hints) if hints[0].1.contains("display")),
+            "{frame:?}"
+        );
+        Ok(())
+    })
+    .await
+}
+
 #[derive(DeriveIden)]
 enum Notification {
     Generation,
@@ -569,9 +610,20 @@ async fn assert_inbox_hint(
     stream: &mut BoxStream<'static, LiveMessage>,
     account: Uuid,
 ) -> Result<()> {
+    let message = timeout(WAIT, stream.next()).await?.context("no message")?;
+    let sent: Vec<_> = take_hints(message)?
+        .into_iter()
+        .map(|hint| (hint.scope, hint.kinds))
+        .collect();
+    let kinds = BTreeSet::from(["display".to_owned(), "inbox".to_owned()]);
     assert_eq!(
-        hints_for(stream, "inbox", 1).await?,
-        BTreeSet::from([account]),
+        sent,
+        [(
+            Scope::Account {
+                account_id: account
+            },
+            kinds
+        )],
         "a mark publishes to the update's account"
     );
     Ok(())

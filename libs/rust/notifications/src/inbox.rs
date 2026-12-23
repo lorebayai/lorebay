@@ -263,7 +263,8 @@ pub(crate) async fn mark_in(
         let revision = raise_display_revision_in(tx, account_id).await?;
         let hint = Hint {
             scope: Scope::Account { account_id },
-            kinds: BTreeSet::from([INBOX_KIND.to_owned()]),
+            // The revision makes a stream drop older display hints still on their way, so send `display` too.
+            kinds: BTreeSet::from(["display".to_owned(), INBOX_KIND.to_owned()]),
         };
         bus.publish(tx, &[hint.with_display_revision(revision)])
             .await
