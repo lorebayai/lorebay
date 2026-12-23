@@ -147,17 +147,29 @@ export function TaskClient({
     [baseTask, verdictOverride],
   );
   const finished = task.state === "done";
+  // A closed side panel keeps its task mounted.
+  const onScreen = layout === "page" || panelOpen;
   // Opening a finished task reads its results, which New for you and the Tasks list go by.
   // A result can reach the Inbox after the page opened; its hint rereads `first`.
   useEffect(() => {
-    if (!finished) return;
-    void markTaskOpenedAction({
-      namespaceId,
-      task: task.task_id,
-    }).then((marked) => {
-      if (marked.ok && marked.value > 0) refresh();
-    });
-  }, [finished, first, namespaceId, refresh, task.task_id]);
+    if (!finished || !onScreen) return;
+    // A background tab is not on screen until it is shown.
+    const mark = () => {
+      if (document.visibilityState !== "visible") return;
+      document.removeEventListener("visibilitychange", mark);
+      void markTaskOpenedAction({
+        namespaceId,
+        task: task.task_id,
+      }).then((marked) => {
+        if (marked.ok && marked.value > 0) refresh();
+      });
+    };
+    document.addEventListener("visibilitychange", mark);
+    mark();
+    return () => {
+      document.removeEventListener("visibilitychange", mark);
+    };
+  }, [finished, first, namespaceId, onScreen, refresh, task.task_id]);
   const source = {
     webBase,
     namespace: scene.namespace,
