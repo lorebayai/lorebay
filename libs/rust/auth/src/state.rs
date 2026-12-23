@@ -13,8 +13,8 @@ use typed_builder::TypedBuilder;
 
 use crate::rate_limit::FixedRateLimit;
 use crate::{
-    AccountStore, BotCheck, ClientDocumentSource, Config, Identity, NoBotCheck, SignUpPolicy,
-    TokenVerifier, default_client_document_source,
+    AccountStore, BotCheck, ClientDocumentSource, Config, Identity, NoBotCheck, SignInMethod,
+    SignUpPolicy, TokenVerifier, default_client_document_source,
 };
 
 /// Holds the bootstrap org's ID once startup has made or found it.
@@ -86,6 +86,8 @@ pub struct AuthState {
     #[builder(default = Arc::new(NoBotCheck))]
     pub(crate) bot_check: Arc<dyn BotCheck>,
     pub(crate) client_document_source: Arc<dyn ClientDocumentSource>,
+    #[builder(default = Vec::new())]
+    pub(crate) sign_in_methods: Vec<Arc<dyn SignInMethod>>,
     pub clock: Arc<dyn Clock>,
     pub agent_timers: AgentSignInTimers,
     pub config: Config,
@@ -153,6 +155,11 @@ pub fn state(parts: &Parts) -> Result<AuthState> {
                 .unwrap_or_else(|| Arc::new(NoBotCheck)),
         )
         .client_document_source(client_document_source(parts)?)
+        .sign_in_methods(
+            parts
+                .get::<Vec<Arc<dyn SignInMethod>>>()
+                .unwrap_or_default(),
+        )
         .clock(parts.get::<Arc<dyn Clock>>().context("missing Clock")?)
         .agent_timers(
             parts

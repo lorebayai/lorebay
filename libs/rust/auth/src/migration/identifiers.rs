@@ -273,6 +273,13 @@ pub(super) enum TokenSigningKey {
 }
 
 #[derive(DeriveIden)]
+pub(super) enum SignInAttemptReceipt {
+    Key,
+    ReceivedAt,
+    Table,
+}
+
+#[derive(DeriveIden)]
 pub(super) enum SignUpAllowlist {
     AddressKey,
     CreatedAt,

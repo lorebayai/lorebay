@@ -3,6 +3,7 @@ use std::iter::once;
 use anyhow::{Result, ensure};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::TwoTenants;
 use crate::{AuthKind, PersonHandle, RunningServer, TokenHandle};
@@ -110,6 +111,7 @@ async fn signed_out_routes(
         }
         record(ledger, "POST", "/v1/me/bot-checks");
     }
+    sign_in_attempts(server, ledger, advertised).await?;
     let response = server
         .request(Method::GET, "/v1/me/setup-links/by-code?code=unknown", None)
         .send()
@@ -117,6 +119,28 @@ async fn signed_out_routes(
     let (status, code) = server.host.setup_links().refusal();
     problem(response, status, code).await?;
     record(ledger, "GET", "/v1/me/setup-links/by-code");
+    Ok(())
+}
+
+// A check counts nothing, so it leaves the sweep's address unlimited.
+async fn sign_in_attempts(
+    server: &RunningServer,
+    ledger: &mut Ledger,
+    advertised: &Value,
+) -> Result<()> {
+    if advertised["surfaces"]
+        .as_array()
+        .is_some_and(|surfaces| surfaces.contains(&json!("sign_in")))
+    {
+        let response = server
+            .request(Method::POST, "/v1/me/sign-in-attempts", None)
+            .header("Idempotency-Key", Uuid::now_v7().to_string())
+            .json(&json!({"login":"nobody"}))
+            .send()
+            .await?;
+        ensure!(response.status() == StatusCode::OK, "sign-in attempt check");
+        record(ledger, "POST", "/v1/me/sign-in-attempts");
+    }
     Ok(())
 }
 

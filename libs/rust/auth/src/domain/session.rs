@@ -32,7 +32,7 @@ use crate::entity::{account, session};
 use crate::fresh_sign_in::{FreshProof, bind_challenge};
 use crate::hosted::DeviceHeaders;
 use crate::inbound::{AccountEvent, AccountEventKind, InboundError, append_account_event};
-use crate::rate_limit::{RateLimitError, reset_rate_limit};
+use crate::rate_limit::{RateLimitError, SIGN_IN_PREFIX, reset_rate_limit};
 use crate::repository::account::AccountRepository;
 use crate::repository::device::{DeviceRepository, DeviceUpsert};
 use crate::repository::session::SessionRepository;
@@ -210,6 +210,17 @@ pub(crate) async fn create_password_session(
     Ok(created)
 }
 
+/// Clears the failed password sign-ins counted against a client address.
+pub(crate) async fn reset_address_limit(
+    state: &AuthState,
+    address: IpAddr,
+) -> Result<(), SessionError> {
+    let address_key = state.identity.address_limit_key(SIGN_IN_PREFIX, address);
+    reset_rate_limit(state.identity.rate_limits.as_ref(), &address_key)
+        .await
+        .map_err(rate_limit_unavailable)
+}
+
 fn map_attempt_error(state: &AuthState, error: PasswordAttemptError) -> SessionError {
     match error {
         PasswordAttemptError::CheckedRateLimit(error) => rate_limit_error(state, error),
@@ -372,7 +383,7 @@ pub(crate) fn retry_at(clock: &dyn Clock, retry_after: Duration) -> anyhow::Resu
     ))
 }
 
-fn rate_limit_error(state: &AuthState, error: RateLimitError) -> SessionError {
+pub(super) fn rate_limit_error(state: &AuthState, error: RateLimitError) -> SessionError {
     match error {
         RateLimitError::Exceeded { retry_after } => {
             match retry_at(state.clock.as_ref(), retry_after) {
@@ -389,7 +400,7 @@ fn rate_limit_error(state: &AuthState, error: RateLimitError) -> SessionError {
     }
 }
 
-fn rate_limit_unavailable(error: RateLimitError) -> SessionError {
+pub(super) fn rate_limit_unavailable(error: RateLimitError) -> SessionError {
     match error {
         RateLimitError::Unavailable(error) => {
             SessionError::Internal(error.context("sign-in rate limiter is unavailable"))
