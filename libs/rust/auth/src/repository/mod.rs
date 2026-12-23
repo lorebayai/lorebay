@@ -1,7 +1,9 @@
-use sea_orm::sea_query::{Expr, ExprTrait, Iden, IntoCondition, Query, SimpleExpr};
+use sea_orm::sea_query::{
+    Expr, ExprTrait, Iden, IntoCondition, LockBehavior, LockType, Query, SimpleExpr,
+};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbErr, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder,
-    QuerySelect, TryGetable,
+    ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, IntoActiveModel, QueryFilter,
+    QueryOrder, QuerySelect, Select, TryGetable,
 };
 use uuid::Uuid;
 
@@ -29,6 +31,20 @@ pub(crate) mod sign_up_allowlist;
 pub(crate) mod token_signing_key;
 
 pub(crate) use oauth_client::*;
+
+/// The row `query` finds, locked for a write; none when another transaction holds it.
+pub(super) async fn one_unless_held<E: EntityTrait>(
+    connection: &impl ConnectionTrait,
+    query: Select<E>,
+) -> Result<Option<E::Model>, DbErr> {
+    if connection.get_database_backend() == DbBackend::Postgres {
+        query.lock_with_behavior(LockType::NoKeyUpdate, LockBehavior::SkipLocked)
+    } else {
+        query
+    }
+    .one(connection)
+    .await
+}
 
 pub(super) fn no_refresh_history(
     fk_col: history_entity::Column,

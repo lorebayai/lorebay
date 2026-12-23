@@ -51,6 +51,13 @@ impl MigrationTrait for Migration {
                 [Member::AccountId, Member::CreatedAt, Member::SpaceId],
             ))
             .await?;
+        manager
+            .create_index(index(
+                "member_tenant_id_account_id_space_id_idx",
+                Member::Table,
+                [Member::TenantId, Member::AccountId, Member::SpaceId],
+            ))
+            .await?;
         manager.create_table(space_slug()).await?;
         manager.create_table(agent_departure_notice()).await?;
         manager

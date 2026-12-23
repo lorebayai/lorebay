@@ -29,6 +29,7 @@ import {
   type RouteNavigation,
 } from "../../../shell/route-navigation";
 import { OfflineNotice, PageListState } from "../../../shell/state-view";
+import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
 import {
   followPeopleLink,
   formatCount,
@@ -369,7 +370,11 @@ export function AuditLogView({
       aria-label="Audit log"
       data-phone={phone || undefined}
     >
-      {availability === "stale" && <OfflineNotice onRetry={onRetry} />}
+      {availability === "stale" ? (
+        <OfflineNotice onRetry={onRetry} />
+      ) : (
+        <FrameOfflineNotice />
+      )}
       <div
         className={styles.filters}
         role="group"

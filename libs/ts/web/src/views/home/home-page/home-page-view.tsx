@@ -43,6 +43,7 @@ import { HomeGoals as GoalList } from "@lorebay/ui/goals";
 import { Link } from "@lorebay/ui/link";
 import { Notice } from "@lorebay/ui/notice";
 import { PageHeader } from "@lorebay/ui/page-header";
+import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
 import { Pagination } from "@lorebay/ui/pagination";
 import { HomeSinceYouLooked } from "@lorebay/ui/since-you-looked";
 import { Skeleton } from "@lorebay/ui/skeleton";
@@ -72,6 +73,7 @@ import {
   widget,
   widgetKind,
   type WidgetKind,
+  takesSpaces,
 } from "./catalog";
 import {
   EditablePins,
@@ -120,6 +122,7 @@ import {
   compareGoals,
   compareAgents,
   filterChanges,
+  agentInSpace,
   matchesAgent,
   matchesGoal,
   orderRequests,
@@ -147,6 +150,8 @@ export type HomeSpaceWidget = {
 export interface HomePageViewProps {
   spaceWidgets?: Readonly<Partial<Record<string, HomeSpaceWidget>>>;
   frame?: HomeFrame;
+  /** The host page already draws the app shell, so the view draws only Home. */
+  embedded?: boolean;
   navigation: RouteNavigation;
   namespaceId: string;
   webBase?: string;
@@ -154,6 +159,8 @@ export interface HomePageViewProps {
   singleKeyShortcuts?: boolean;
   state?: HomeState;
   preferences?: Readonly<Record<string, Preferences>>;
+  /** What the layout saved, until the person picks something else in a widget's menu. */
+  savedPreferences?: Readonly<Record<string, Preferences>>;
   onPreferencesChange?: (id: string, preferences: Preferences) => void;
   phone?: boolean;
   mode?: HomeMode;
@@ -170,13 +177,16 @@ export interface HomePageViewProps {
   layout: HomeLayout;
   edit?: HomeEdit;
   onStartEdit?: (panel: HomePanel) => void;
-  onTemplateChange?: (id: string, scope: HomeActionScope) => void;
+  /** A promise that rejects says the change was not saved. */
+  onTemplateChange?: (id: string, scope: HomeActionScope) => unknown;
   onLayoutChange?: HomeLayoutChange;
   onOpenAddress?: (href: string) => void;
   onRefresh?: () => void;
   onRetryWidget?: (kind: WidgetKind) => void;
   widgetStates?: Partial<Record<WidgetKind, HomeWidgetStatus>>;
   leftSpace?: { itemId: string; name: string };
+  /** Items limited only to spaces the person has left; each shrinks to one line. */
+  leftItems?: ReadonlySet<string>;
   notices?: {
     setup?: boolean;
     template?: "decide";
@@ -213,6 +223,8 @@ export interface HomePageViewProps {
   hostWidget?: Readonly<Record<string, ReactNode>>;
   setupCardLine?: ReactNode;
   homeEmpty?: ReactNode;
+  /** Kinds this server serves; the others are neither drawn nor offered. */
+  offered?: (kind: WidgetKind) => boolean;
 }
 const fullListPageSize = 8;
 const memberWidgetKinds: readonly WidgetKind[] = [
@@ -437,6 +449,7 @@ function EditLayoutButton({
       className={css.editLayout}
       variant="ghost"
       leadingIcon={SlidersHorizontal}
+      data-home-edit-start=""
       onClick={() => {
         onStartEdit(null);
       }}
@@ -458,9 +471,30 @@ function Greeting({ text, name }: { text: string; name: string }) {
   );
 }
 
+/** Edit layout and its end unmount the control in use; focus follows to the next one. */
+function useEditFocus(editing: boolean) {
+  const was = useRef(editing);
+  useEffect(() => {
+    if (was.current === editing) return;
+    was.current = editing;
+    if (document.activeElement !== document.body) return;
+    document
+      .querySelector<HTMLElement>(
+        editing
+          ? '[data-home-edit-target="templates"]'
+          : "[data-home-edit-start]",
+      )
+      ?.focus({ preventScroll: true });
+  }, [editing]);
+}
+
+/** A save the server refuses for a reason the reader can act on; its message is shown. */
+export class SaveRefused extends Error {}
+
 export function HomePageView(props: HomePageViewProps) {
   const inheritedBase = useContext(FrameWebBase);
   const base = props.webBase ?? inheritedBase;
+  useEditFocus(Boolean(props.edit));
   const [error, setError] = useState<{
     namespaceId: string;
     message: string;
@@ -516,7 +550,7 @@ export function HomePageView(props: HomePageViewProps) {
   return (
     <PinUndoScope>
       <FrameWebBase.Provider value={base}>
-        {frame ? (
+        {frame && !props.embedded ? (
           <div className={css.host}>
             <AppFrame
               {...frame}
@@ -550,6 +584,7 @@ export function HomePageView(props: HomePageViewProps) {
 }
 
 function HomePageContent({
+  embedded,
   spaceWidgets,
   frame,
   navigation,
@@ -559,6 +594,7 @@ function HomePageContent({
   webBase: base = "",
   state = "ready",
   preferences,
+  savedPreferences,
   onPreferencesChange,
   phone = false,
   mode = "ready",
@@ -581,6 +617,7 @@ function HomePageContent({
   onRetryWidget,
   widgetStates,
   leftSpace,
+  leftItems,
   notices,
   onDismissNotice,
   spaces,
@@ -607,6 +644,7 @@ function HomePageContent({
   hostWidget,
   setupCardLine,
   homeEmpty,
+  offered,
   actionError,
   setActionError,
 }: HomePageViewProps & {
@@ -638,13 +676,15 @@ function HomePageContent({
   const currentGoals = projectedCurrentGoals.filter(({ space }) =>
     allowedSpace(space),
   );
-  const roster = projectedRoster.filter(({ space }) => allowedSpace(space));
+  const roster = projectedRoster.filter((agent) =>
+    agentInSpace(agent, allowedSpace),
+  );
   const seen = isReleased("seen_state", navigation.released);
   const recentChanges = seen
     ? projectedChanges.filter(({ space }) => allowedSpace(space))
     : [];
   const [localPrefs, setLocalPrefs] = useState<Record<string, Preferences>>({});
-  const prefs = preferences ?? localPrefs;
+  const prefs = preferences ?? { ...savedPreferences, ...localPrefs };
   const optionData = {
     goals,
     widgets: projectedWidgets,
@@ -748,12 +788,16 @@ function HomePageContent({
       let saved = false;
       try {
         saved = (await run()) !== false;
-      } catch {
+      } catch (error) {
         if (
           mounted.current &&
           (saveSessionId === undefined || saveSessionId === saveSession.current)
         )
-          setActionError("Couldn’t save this change. Try again.");
+          setActionError(
+            error instanceof SaveRefused
+              ? error.message
+              : "Couldn’t save this change. Try again.",
+          );
       } finally {
         pending.current.delete(key);
         if (mounted.current) settle?.(saved);
@@ -766,6 +810,12 @@ function HomePageContent({
 
   function actionScope(): HomeActionScope {
     return { namespaceId, namespace: navigation.namespace };
+  }
+
+  function changeTemplate(id: string) {
+    const scope = actionScope();
+    if (onTemplateChange)
+      accept(`template:${id}`, () => onTemplateChange(id, scope));
   }
 
   function writeLayout(
@@ -1009,7 +1059,9 @@ function HomePageContent({
         : {
             kind: "waiting",
             count:
-              firstVisit && !open.length
+              firstVisit &&
+              !open.length &&
+              reading("waiting", null).state === "ready"
                 ? { state: "loading" }
                 : reading("waiting", open.filter(stillWaiting).length),
           },
@@ -1127,7 +1179,7 @@ function HomePageContent({
   function openRequest(request: Request) {
     if (!canDecide || !allowedSpace(request.target.spaceId)) return;
     rememberFocus();
-    if (request.options) {
+    if (request.options && queue.onAnswer) {
       if (phone) {
         setRead(undefined);
         setSheetRequest(request);
@@ -1220,6 +1272,7 @@ function HomePageContent({
     );
   }
   function widgetAllowed(kind: WidgetKind, item?: LayoutItem) {
+    if (offered && !offered(kind)) return false;
     if (kind === "waiting") return canAnswer;
     if (kind === "start") return canStart;
     if (kind === "changes") return seen;
@@ -1250,7 +1303,9 @@ function HomePageContent({
           (!widgetKind(item.kind) || widgetAllowed(item.kind, item)) &&
           !(
             item.kind === "done" &&
+            !leftItems?.has(item.id) &&
             !loading &&
+            widgetStates?.done?.state !== "failed" &&
             secondaryHidden(
               widgets,
               item.scope ?? (item.space ? [item.space] : undefined),
@@ -1258,7 +1313,12 @@ function HomePageContent({
               resultReview,
             )
           ) &&
-          !(item.kind === "waiting" && firstVisit && !loading && !hadWaiting),
+          !(
+            item.kind === "waiting" &&
+            firstVisit &&
+            !hadWaiting &&
+            reading("waiting", null).state === "ready"
+          ),
       );
   const galleryOptions = gallery.filter(
     ({ kind }) => widgetKind(kind) && widgetAllowed(kind),
@@ -1375,21 +1435,14 @@ function HomePageContent({
     const savedScopes = item.scope ?? (item.space ? [item.space] : []);
     const preference = prefs[item.id] ?? defaultPreferences;
     const subjectSpaceId =
-      kind === "cant-open"
-        ? item.subjectSpaceId
-        : kind === "storage"
-          ? storageSubject(item)
-          : kind === "changes"
-            ? item.subjectSpaceId
-            : undefined;
-    const scopes =
-      (kind === "storage" || kind === "cant-open") && subjectSpaceId
-        ? [subjectSpaceId]
-        : preference.space === undefined
-          ? savedScopes
-          : preference.space
-            ? [preference.space]
-            : [];
+      kind === "storage" ? storageSubject(item) : item.subjectSpaceId;
+    const scopes = subjectSpaceId
+      ? [subjectSpaceId]
+      : preference.space === undefined
+        ? savedScopes
+        : preference.space
+          ? [preference.space]
+          : [];
     const scoped = (space: string) => !scopes.length || scopes.includes(space);
     const sortedGoals = rowsFor(kind, scopes)
       .filter((goal) => matchesGoal(goal, preference))
@@ -1404,7 +1457,10 @@ function HomePageContent({
     const waitingRequests = promoted ? open : sortedRequests;
     const waitingLead = preview ? undefined : waitingRequests[0];
     const sortedAgents = roster
-      .filter((entry) => scoped(entry.space) && matchesAgent(entry, preference))
+      .filter(
+        (entry) =>
+          agentInSpace(entry, scoped) && matchesAgent(entry, preference),
+      )
       .sort((a, b) => compareAgents(a, b, preference.order));
     const current =
       kind === "changes" ? currentGoalSpace(subjectSpaceId, scopes) : undefined;
@@ -1412,13 +1468,14 @@ function HomePageContent({
       ? `Current goals in ${spaceName(current)}`
       : catalog[kind].title;
     const actionsUnavailable = widgetActionsUnavailable(kind);
-    const left = leftSpace?.itemId === item.id;
+    const leftName = leftSpace?.itemId === item.id ? leftSpace.name : undefined;
+    const left = leftName !== undefined || Boolean(leftItems?.has(item.id));
     const availability = preview ? "ready" : reading(kind, null).state;
     const status = widgetStates?.[kind];
     const staleAge = !preview && status?.state === "stale" ? status.age : null;
     const body = left ? (
       <div className={css.widgetMessage}>
-        <span>You left {leftSpace.name}</span>
+        <span>{leftName ? `You left ${leftName}` : "You left this space"}</span>
         <Button
           variant="secondary"
           disabled={!ready || !onLayoutChange}
@@ -1633,8 +1690,8 @@ function HomePageContent({
           onNavigate={navigation.onNavigate}
           prefs={preference}
           {...widgetOptions(t, kind, optionData)}
-          showSpaceFilter={!subjectSpaceId}
-          savedScopes={savedScopes}
+          showSpaceFilter={!left && !subjectSpaceId && takesSpaces(kind)}
+          savedScopes={left ? [] : savedScopes}
           onPrefs={
             left ||
             activeEdit ||
@@ -1861,7 +1918,8 @@ function HomePageContent({
               items={roster
                 .filter(
                   (item) =>
-                    scoped(item.space) && matchesAgent(item, preference),
+                    agentInSpace(item, scoped) &&
+                    matchesAgent(item, preference),
                 )
                 .sort((a, b) => compareAgents(a, b, preference.order))}
               render={(page) => (
@@ -2130,7 +2188,7 @@ function HomePageContent({
                     })}
                   </span>
                 </h1>
-                {(!frame || phone) &&
+                {(!frame || embedded || phone) &&
                   ready &&
                   canEdit &&
                   !activeEdit &&
@@ -2139,7 +2197,11 @@ function HomePageContent({
             )}
 
             {!activeEdit && saveNotice}
-            {offline && <OfflineNotice onRetry={onRefresh} />}
+            {offline ? (
+              <OfflineNotice onRetry={onRefresh} />
+            ) : (
+              state !== "stale" && <FrameOfflineNotice />
+            )}
             {state === "stale" && (
               <OfflineNotice onRetry={onRefresh}>
                 Home shows your last view.
@@ -2154,12 +2216,14 @@ function HomePageContent({
                 {ready && canEdit && (
                   <Button
                     variant="ghost"
-                    onClick={() =>
-                      notices.template &&
-                      isReleased("template_suggestions", navigation.released)
-                        ? onTemplateChange?.("decide", actionScope())
-                        : onStartEdit?.("templates")
-                    }
+                    onClick={() => {
+                      if (
+                        notices.template &&
+                        isReleased("template_suggestions", navigation.released)
+                      )
+                        changeTemplate("decide");
+                      else onStartEdit?.("templates");
+                    }}
                   >
                     {notices.template &&
                     isReleased("template_suggestions", navigation.released) ? (
@@ -2288,6 +2352,7 @@ function HomePageContent({
                   items={editing.layout.items}
                   setItems={changeDraft}
                   spaces={spaces}
+                  leftItems={leftItems}
                   title={(kind) =>
                     spaceWidgets?.[kind]?.title ??
                     (widgetKind(kind) ? catalog[kind].title : kind)
@@ -2341,6 +2406,7 @@ function HomePageContent({
                   (widgetKind(kind) ? catalog[kind].title : kind)
                 }
                 spaces={spaces}
+                leftItems={leftItems}
                 pinned={pinsInOrder(
                   pinRecords,
                   editing.layout.pinIds ?? pinIds,
@@ -2362,13 +2428,18 @@ function HomePageContent({
                 onClose={() => {
                   editing.onPanelChange(null);
                 }}
-                templates={templates}
+                templates={templates.map((entry) => ({
+                  ...entry,
+                  items: entry.items.filter(
+                    ({ kind }) => !widgetKind(kind) || widgetAllowed(kind),
+                  ),
+                }))}
                 template={editing.layout.id}
                 onTemplate={(id) => {
                   onTemplateChange?.(id, actionScope());
                 }}
                 gallery={galleryOptions}
-                itemCount={editing.layout.items.length}
+                itemCount={editing.itemCount ?? editing.layout.items.length}
                 onAdd={editing.onAdd}
                 spaces={spaces}
                 homeUpkeep={homeUpkeep}

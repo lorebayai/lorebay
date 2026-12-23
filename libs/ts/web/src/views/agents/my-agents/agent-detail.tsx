@@ -361,12 +361,14 @@ function AgentRecordCards({
       spaceId: identity.task.spaceId,
       params: { key: identity.task.key },
     });
-  const showFigures = isReleased("figures", navigation.released);
+  const showToday =
+    isReleased("figures", navigation.released) &&
+    Boolean(record.writes || identity.activity || identity.spendToday);
   const showTrackRecord = Boolean(
     identity.trackRecord && isReleased("track_record", navigation.released),
   );
   const hasUsage =
-    showFigures ||
+    showToday ||
     showTrackRecord ||
     filled(agentViewLines) ||
     Boolean(record.onStop);
@@ -704,7 +706,7 @@ function AgentRecordCards({
       </Card>
       {hasUsage && (
         <div className={layout.usage}>
-          {showFigures && (
+          {showToday && (
             <Card className={layout.card}>
               <CardTitle>Today</CardTitle>
               {record.writes && <p>{record.writes}</p>}
@@ -736,7 +738,7 @@ function AgentRecordCards({
               )}
             </Card>
           )}
-          {!showFigures && (filled(agentViewLines) || record.onStop) && (
+          {!showToday && (filled(agentViewLines) || record.onStop) && (
             <div className={layout.usageStack}>
               {agentViewLines}
               {record.onStop && (

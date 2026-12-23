@@ -35,6 +35,7 @@ import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { PageHeader } from "@lorebay/ui/page-header";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { SetupCard, type SetupCardProps } from "@lorebay/ui/setup-card";
 import { SidePanel } from "@lorebay/ui/side-panel";
 import { Skeleton } from "@lorebay/ui/skeleton";
@@ -527,6 +528,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
             )}
           </div>
           {props.spaceBanner}
+          {!props.notice && <FrameOfflineNotice />}
           {props.headline && <p>{props.headline}</p>}
         </div>
       )}

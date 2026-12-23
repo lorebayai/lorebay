@@ -9,7 +9,7 @@ use sea_orm::{DatabaseConnection, TransactionTrait};
 use typed_builder::TypedBuilder;
 
 use crate::caller_resolver::{VerifierParts, map_verification_refusal};
-use crate::domain::access::{PersonSignIn, verify_agent};
+use crate::domain::access::{AgentVerifyContext, PersonSignIn, save_use, verify_agent};
 use crate::domain::account_deletion::{refuse_deleted_account, refuse_deleted_identity};
 use crate::domain::person_sign_in::{self, LoginError};
 use crate::domain::session::{session_idle_cutoff, session_is_live};
@@ -164,14 +164,13 @@ async fn verify_outside_session(
         return map_verification_refusal(LoginError::SessionEnded);
     }
     let current_hour = truncate_hour(now);
-    if truncate_hour(wire_time(session.last_used_at)) != current_hour {
-        let write = parts.database.begin_write().await?;
-        SessionRepository::builder()
-            .connection(&write)
-            .build()
-            .touch(session.id, stored_time(current_hour)?)
-            .await?;
-        parts.database.commit_write(write).await?;
+    if truncate_hour(wire_time(session.last_used_at)) < current_hour {
+        save_use(&parts.database, async |write| {
+            let sessions = SessionRepository::builder().connection(write).build();
+            let hour = stored_time(current_hour)?;
+            Ok(sessions.touch(session.id, hour).await?)
+        })
+        .await;
     }
     Ok(Some(
         Verified::builder()
@@ -192,7 +191,8 @@ async fn verify_person_token(parts: &VerifierParts, claims: Claims) -> Result<Op
         .and_then(DateTime::from_timestamp_secs);
     let audiences = claims.aud.clone();
     let claim_tenant = claims.tenant_id.clone();
-    match person_sign_in::verify(&parts.database, claims, parts.clock.as_ref()).await {
+    let clock = parts.clock.as_ref();
+    match person_sign_in::verify(&parts.database, claims, clock).await {
         Ok(caller) => {
             if claim_tenant.as_deref() != Some(caller.tenant_id.as_str()) {
                 return Ok(None);
@@ -219,15 +219,13 @@ async fn verify_agent_token(parts: &VerifierParts, claims: Claims) -> Result<Opt
         .and_then(DateTime::from_timestamp_secs);
     let audiences = claims.aud.clone();
     let claim_tenant = claims.tenant_id.clone();
-    match verify_agent(
-        &parts.database,
-        claims,
-        parts.clock.as_ref(),
-        &parts.agent_timers,
-        &parts.server_words,
-    )
-    .await
-    {
+    let ctx = AgentVerifyContext::builder()
+        .clock(parts.clock.as_ref())
+        .timers(&parts.agent_timers)
+        .words(&parts.server_words)
+        .identity(parts.identity.as_ref())
+        .build();
+    match verify_agent(&parts.database, claims, &ctx).await {
         Ok(caller) => {
             if claim_tenant.as_deref() != Some(caller.tenant_id.as_str()) {
                 return Ok(None);

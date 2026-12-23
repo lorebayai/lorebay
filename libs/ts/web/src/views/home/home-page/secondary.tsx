@@ -12,6 +12,12 @@ import { Button } from "@lorebay/ui/button";
 import type { CantOpenProps } from "@lorebay/ui/cant-open";
 import type { ConnectedToolsProps } from "@lorebay/ui/connected-tools";
 import {
+  signInAgents,
+  toolStates,
+  toolStateWords,
+  type HomeTool,
+} from "./widget-order";
+import {
   HomeDoneLately,
   doneLatelyTotals,
   doneLatelyWeek,
@@ -113,7 +119,7 @@ export type HomeSecondaryData = {
     })[];
   };
   pinned: Pick<PinnedProps, "pins" | "onUnpin">;
-  tools: ConnectedToolsProps["records"];
+  tools: readonly HomeTool[];
   inaccessible: CantOpenProps["links"];
   storage?: Pick<StorageProps, "usage" | "breakdowns"> & {
     goalBreakdowns?: StorageProps["breakdowns"];
@@ -188,17 +194,16 @@ export function secondaryHidden(
   followAlong?: boolean,
   verdict?: Props["resultReview"],
 ) {
-  const scopeIds = scope?.length ? scope : undefined;
   const counts = doneLatelyTotals({
     today: data.today,
     weeks: data.done.weeks,
-    scopeIds,
+    scopeIds: scope,
   });
   return (
     !counts.goalsAchieved &&
     !counts.resultsAccepted &&
-    !acceptedThisWeek(data, scopeIds, followAlong).length &&
-    !(verdict === "accepted" && inScope(scopeIds, data.decidedResult?.space))
+    !acceptedThisWeek(data, scope, followAlong).length &&
+    !(verdict === "accepted" && inScope(scope, data.decidedResult?.space))
   );
 }
 
@@ -431,7 +436,7 @@ function Knowledge({
       <StatFigure
         name="Knowledge changes to decide"
         value={String(total)}
-        label={`to decide · oldest ${ageText(t, oldest)}`}
+        label={`to decide · oldest ${ageText(t, Math.floor(oldest))}`}
       />
       {(phone || preview || size !== "S") && (
         <Rows
@@ -632,13 +637,18 @@ function GetStarted({
   );
 }
 
-const toolStateOrder = [
-  "needs-sign-in",
-  "waiting-ok",
-  "unused",
-  "disconnected",
-  "live",
-];
+/** A sign-in nobody has used yet has no dates to show. */
+function usedWords({
+  firstUsed,
+  lastUsed,
+}: ConnectedToolsProps["records"][number]) {
+  return [
+    firstUsed && `First used ${firstUsed}`,
+    lastUsed && `Last used ${lastUsed}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 
 function Connected({
   size,
@@ -659,16 +669,20 @@ function Connected({
       (record) =>
         !readOnly &&
         (!filters?.state || record.status.state === filters.state) &&
-        (!filters?.agent || record.agent.name === filters.agent) &&
-        record.spaceIds.some((id) => inScope(scope, id)),
+        (!filters?.agent ||
+          signInAgents(record).some(({ name }) => name === filters.agent)) &&
+        // An agent still waiting for its first space has none to match.
+        (record.spaceIds.length
+          ? record.spaceIds.some((id) => inScope(scope, id))
+          : !scope),
     )
     .sort((a, b) =>
       order === "tool"
         ? a.name.localeCompare(b.name)
         : order === "agent"
           ? a.agent.name.localeCompare(b.agent.name)
-          : toolStateOrder.indexOf(a.status.state) -
-            toolStateOrder.indexOf(b.status.state),
+          : toolStates.indexOf(a.status.state) -
+            toolStates.indexOf(b.status.state),
     );
   const needsAttention = records.filter(
     ({ status }) => status.state !== "live",
@@ -678,7 +692,9 @@ function Connected({
   const connected = records.filter(
     ({ status }) => status.state !== "disconnected",
   );
-  const agents = new Set(connected.map((record) => record.agent.id)).size;
+  const agents = new Set(
+    connected.flatMap((record) => signInAgents(record).map(({ id }) => id)),
+  ).size;
   return (
     <>
       <StatFigure
@@ -702,21 +718,14 @@ function Connected({
             title: record.name,
             note: (
               <>
-                <Agent name={record.agent.name} contributors={contributors} />
-                {size === "L" && (
-                  <span>
-                    First used {record.firstUsed} · Last used {record.lastUsed}
-                  </span>
-                )}
+                {signInAgents(record).map(({ id, name }) => (
+                  <Agent key={id} name={name} contributors={contributors} />
+                ))}
+                {size === "L" && <span>{usedWords(record)}</span>}
                 {size === "M" && "note" in record && <span>{record.note}</span>}
               </>
             ),
-            mark:
-              "label" in record.status
-                ? record.status.label
-                : record.status.state === "live"
-                  ? "Connected"
-                  : "Needs sign-in",
+            mark: record.status.label ?? toolStateWords[record.status.state],
             open: offline
               ? undefined
               : () => {
@@ -725,8 +734,7 @@ function Connected({
                     [
                       record.machine,
                       "note" in record && record.note,
-                      `First used ${String(record.firstUsed)}`,
-                      `Last used ${String(record.lastUsed)}`,
+                      usedWords(record),
                     ]
                       .filter(Boolean)
                       .join(" · "),

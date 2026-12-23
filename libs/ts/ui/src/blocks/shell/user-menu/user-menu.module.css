@@ -355,6 +355,15 @@
   cursor: pointer;
 }
 
+.helpLine {
+  padding-block-end: var(--space-2xs);
+  padding-inline: calc(
+      var(--nav-item-padding) + var(--space-icon-md) + var(--space-xs)
+    )
+    var(--nav-item-padding);
+  font: var(--type-body-sm);
+}
+
 .indexRow:has(.indexSummary) {
   display: grid;
   grid-template-columns: var(--space-icon-md) minmax(0, 1fr);
