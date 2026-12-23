@@ -22,8 +22,11 @@ import {
 
 const noop = () => {};
 
+// Focus left elsewhere on the page stays where the reader put it.
 const takeFocus = (node: HTMLElement | null) => {
-  node?.focus();
+  const focused = document.activeElement;
+  const panel = node?.closest("[data-canvas-overlay], [role=dialog]");
+  if (focused === document.body || panel?.contains(focused)) node?.focus();
 };
 
 /** The props only the task page's result, review and history use. */
@@ -72,7 +75,7 @@ export function LiveRequest({
   // What the reader decided here stays theirs to read, and their own reply may
   // still be on its way when the request leaves.
   if (closed && !view.requestPending && !view.answerRecord && !receipt) {
-    const said = view.requestError ?? closed.outcome ?? "No longer waiting";
+    const said = closed.outcome ?? view.requestError ?? "No longer waiting";
     const notice: WaitingAction = {
       id: closed.id,
       actor: <Mark name={closed.asker} size="md" />,
@@ -93,9 +96,10 @@ export function LiveRequest({
     return variant === "dock" ? (
       <Dock
         action={notice}
-        open
+        open={props.decisionOpen ?? false}
         onOpenChange={(open) => {
-          if (!open) closed.close();
+          if (open) props.onDecisionOpenChange(true);
+          else closed.close();
         }}
       />
     ) : (

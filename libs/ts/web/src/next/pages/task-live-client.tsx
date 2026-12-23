@@ -222,12 +222,17 @@ export function TaskLiveClient({
   const current = held && waits.find(({ id }) => id === held.id);
   // An index being read again says nothing about what still waits.
   const closed = held && index && !current;
-  const outcome = closed
-    ? index.objects.find(
-        (row) => row.kind === "outcome" && row.record.id === held.id,
-      )
+  // Read oldest first, the newest rows may be in the open chapter only. A
+  // withdrawn request has an outcome nobody answered.
+  const settled = closed
+    ? [...index.objects, ...(body?.objects ?? [])].flatMap((row) =>
+        row.kind === "outcome" &&
+        row.record.id === held.id &&
+        row.record.resolution
+          ? [row.record]
+          : [],
+      )[0]
     : undefined;
-  const settled = outcome?.kind === "outcome" ? outcome.record : undefined;
   const settledBy = settled && decided(settled);
   const request =
     current ??
