@@ -175,9 +175,12 @@ impl Schedule<'_> {
     }
 
     async fn fill(&mut self) {
-        while self.builds.len() < self.state.settings().exports_at_once.get() {
+        while !self.context.is_stopping()
+            && self.builds.len() < self.state.settings().exports_at_once.get()
+        {
             let running = self.builds.len();
             match self.next_waiting().await {
+                Some(_) if self.context.is_stopping() => return,
                 Some(row) => {
                     self.building.insert(row.tenant_id);
                     let build = build(self.context, self.state, self.streams, row);
