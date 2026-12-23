@@ -1757,7 +1757,7 @@ async fn assert_removed_sponsor_arrivals_refused(
     assert_eq!(list_err.code(), "not_found.generic");
     let deliver_err = deliver_ordinary_arrivals(state, agent).await.unwrap_err();
     assert_eq!(deliver_err.code(), "not_found.generic");
-    let floor_err = record_session_start_floor(state, agent, 0)
+    let floor_err = record_session_start_floor(state, agent, 0, &[])
         .await
         .unwrap_err();
     assert_eq!(floor_err.code(), "not_found.generic");
