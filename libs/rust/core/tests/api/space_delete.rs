@@ -5,14 +5,15 @@ use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     AgentIdentity, AgentListFactsRequest, AgentStorage, Caller, ChangeConsumer, Entitlements,
-    Event, EventLog, EventWake, GoalChanges, GoalDrop, LibraryState, LinkAddress, NewAgentFileLink,
-    NewKnowledgeEntry, NewSpace, NewTask, PersonStorage, PursuitTarget, SPACE_DELETED, Space,
-    SpaceAccessError, SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError, StorageTotals,
-    TaskAccessError, TaskError, TaskTarget, archive_space, change_goal, change_space, claim_task,
-    create_knowledge_entry, create_space_as_owner, create_task, decide_agent_join, delete_space,
-    drop_goal, get_personal_context, link_agent_file, list_namespace_tasks, load_agent_list_facts,
-    plan_task, pursue_goal, read_agent_admissions, read_space, read_space_link, read_task,
-    remove_agent, restore_space, set_goal, space_storage_in,
+    Event, EventLog, EventWake, GoalChanges, GoalDrop, GoalVerdict, LibraryState, LinkAddress,
+    NewAgentFileLink, NewFinding, NewKnowledgeEntry, NewSpace, NewTask, PersonStorage,
+    PursuitTarget, SPACE_DELETED, Space, SpaceAccessError, SpaceChanges, SpaceError,
+    SpaceHoldScope, SpaceInputError, StorageTotals, TaskAccessError, TaskError, TaskTarget,
+    add_finding, archive_space, change_goal, change_space, claim_task, create_knowledge_entry,
+    create_space_as_owner, create_task, decide_agent_join, delete_space, drop_goal,
+    get_personal_context, link_agent_file, list_namespace_tasks, load_agent_list_facts, plan_task,
+    pursue_goal, read_agent_admissions, read_space, read_space_link, read_task, remove_agent,
+    restore_space, set_goal, space_storage_in,
 };
 use lorebay_core::{
     FILE_BYTES_FREED, applied_position, change_index_consumer, file_purge_functions, log_jobs,
@@ -538,6 +539,16 @@ async fn seed_goal_task_and_arrivals(f: &Fixture) {
         .run_write(async |write| change_goal(write, &f.person, SPACE, "G-1", changes).await)
         .await
         .unwrap();
+    let failure = NewFinding {
+        verdict: Some(GoalVerdict::Fail),
+        note: Some("The release is broken".into()),
+        wording_version: Some(1),
+        ..NewFinding::default()
+    };
+    f.state
+        .run_write(async |write| add_finding(write, &f.person, at, "C-1", failure.clone()).await)
+        .await
+        .unwrap();
     let drop = GoalDrop {
         reason: "Superseded before deletion".into(),
         confirm: true,
@@ -756,6 +767,12 @@ async fn assert_retained_short_link(f: &Fixture, space: &Space) {
             "space_goal_pursuit",
             "space_id",
             Expr::val(uid(&space.id)),
+            false,
+        ),
+        (
+            "space_goal_finding",
+            "tenant_id",
+            Expr::val(uid(&f.person.tenant_id)),
             false,
         ),
         (
