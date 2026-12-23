@@ -16,8 +16,8 @@ import {
   localAuthAction,
   opaqueCode,
   readAuthPreamble,
-  redirectAfterAuth,
   refused,
+  signedInAddress,
   type AuthFlow,
   type AuthState,
 } from "../auth/auth-action";
@@ -120,6 +120,6 @@ export async function secondStepAction(
           value: { kind: "backup_codes", codes: answer.backupCodes },
         };
       }
-      redirectAfterAuth(next);
+      redirect((await signedInAddress(next)).href, RedirectType.replace);
   }
 }
