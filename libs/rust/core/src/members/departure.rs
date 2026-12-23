@@ -18,13 +18,13 @@ use crate::domain::{
 use crate::entity::{member, space_person, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{
-    DepartureSpaces, GoalRepository, MemberRepository, PersonRepository, PersonRequestRepository,
-    SpaceRepository,
+    DepartureSpaces, GoalRepository, MemberRepository, OutsideAsker, PersonRepository,
+    PersonRequestRepository, SpaceRepository,
 };
 use crate::{
     AgentRemovalPreview, Caller, LibraryState, MEMBER_LEFT, MEMBER_REMOVED, PreviewPerson,
     SpaceAccessError, SpaceEntry, SpaceRole, Write, WriteOperation, end_org_sponsored_agent_work,
-    lock_tenant_for_person_change,
+    lock_tenant_for_person_change, withdraw_outside_requests,
 };
 
 use super::PersonMemberRoles;
@@ -702,13 +702,9 @@ async fn pass_departed_records(
     person: &str,
     cause: &str,
 ) -> Result<(), crate::PersonError> {
-    pass_ineligible_requests(
-        write,
-        tenant,
-        spaces,
-        require_stored_id(person)?,
-        (cause, None),
-    )
-    .await?;
+    let person = require_stored_id(person)?;
+    pass_ineligible_requests(write, tenant, spaces, person, (cause, None)).await?;
+    let asker = OutsideAsker::Person(person);
+    withdraw_outside_requests(write, tenant, asker, (cause, None)).await?;
     Ok(())
 }

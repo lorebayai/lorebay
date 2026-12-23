@@ -63,7 +63,7 @@ pub(crate) use member::{
 };
 pub(crate) use person::{PeopleAfter, PeopleQuery, PersonListRow, PersonRepository};
 pub(crate) use person_request::{
-    PersonRequestAfter, PersonRequestListRequest, PersonRequestRepository,
+    OutsideAsker, PersonRequestAfter, PersonRequestListRequest, PersonRequestRepository,
 };
 pub(crate) use personal_context::PersonalContextRepository;
 pub(crate) use short_link::ShortLinkRepository;

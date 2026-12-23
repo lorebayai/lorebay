@@ -304,7 +304,7 @@ fn list_spaces() -> (ToolName, Tool) {
 fn list_arrivals() -> (ToolName, Tool) {
     tool(
         ToolName::ListArrivals,
-        "List what arrived for this session since its last call: handoffs, answers, acceptances, returns and declines, cancellations, goal changes, drops and releases, and waiting requests, oldest first. Pass the last arrival id received as seen to acknowledge up to that item; items after seen are replayed if a response was lost.",
+        "List what arrived for this session since its last call: handoffs, answers, withdrawals, acceptances, returns and declines, cancellations, goal changes, drops and releases, and waiting requests, oldest first. Pass the last arrival id received as seen to acknowledge up to that item; items after seen are replayed if a response was lost.",
         json!({"seen":{"type":"string", "format":"uuid", "description":"Last arrival id received by this session."}}),
         &[],
         true,

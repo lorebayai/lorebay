@@ -366,6 +366,7 @@ pub(super) async fn read_operation_allowed(
                 space: None,
                 person_add: None,
                 new_agent: false,
+                host_kind: None,
             },
         )
         .await?

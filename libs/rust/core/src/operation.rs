@@ -718,6 +718,7 @@ impl LibraryState {
                 space: None,
                 person_add: Some(origin),
                 new_agent: false,
+                host_kind: None,
             },
         )
         .await
@@ -1049,6 +1050,7 @@ impl LibraryState {
                     space: space.as_ref(),
                     person_add: None,
                     new_agent: false,
+                    host_kind: None,
                 };
                 self.allow_call(handle.transaction(), &call)
                     .await?
@@ -1154,6 +1156,7 @@ impl LibraryState {
             space: None,
             person_add: None,
             new_agent: false,
+            host_kind: None,
         };
         if allowed(self.caller_policy.allow(transaction, &call).await?).is_err() {
             return Ok(false);
@@ -1236,6 +1239,7 @@ impl LibraryState {
                 person_add: (operation == WriteOperation::AddPerson)
                     .then_some(PersonAddVia::Caller),
                 new_agent: false,
+                host_kind: None,
             },
         )
         .await
@@ -1653,6 +1657,7 @@ impl<'a> Write<'a> {
             space: None,
             person_add,
             new_agent: false,
+            host_kind: None,
         };
         if let Err(refused) = self.state.allow_call(self.transaction, &call).await? {
             return Ok(Err(refused));
@@ -1767,6 +1772,7 @@ impl<'a> Write<'a> {
             space,
             person_add,
             new_agent: false,
+            host_kind: None,
         };
         if !(matches_asked || first)
             && let Err(refused) = self.state.allow_call(self.transaction, &call).await?
@@ -2277,6 +2283,7 @@ impl<'a> Write<'a> {
             space,
             person_add: None,
             new_agent,
+            host_kind: None,
         };
         let allowance = self
             .state
@@ -2338,6 +2345,35 @@ impl<'a> Write<'a> {
                 caller.agent = Some(agent);
             }
         }
+    }
+
+    pub(crate) fn record_count(&self) -> usize {
+        self.records.len()
+    }
+
+    /// Adds `metadata` to every event of the records made after the first `from`.
+    pub(crate) fn add_record_metadata(
+        &mut self,
+        from: usize,
+        metadata: &BTreeMap<String, serde_json::Value>,
+    ) {
+        for record in self.records.iter_mut().skip(from) {
+            record.metadata.extend(metadata.clone());
+            for transition in &mut record.work_transitions {
+                transition.metadata.extend(metadata.clone());
+            }
+        }
+    }
+
+    /// Records a setup link a decision's effect gives, in that decision's operation, with no event.
+    pub fn record_given_setup_link(&mut self, tenant: &str, id: Uuid) -> InterfaceResult<()> {
+        self.check_tenant(tenant)?;
+        self.record(
+            WriteOperation::CreateSetupLink,
+            tenant,
+            vec![object_refs("setup_link", id, None)],
+        );
+        Ok(())
     }
 
     /// Records callerless issuance as the transaction's only Core operation, with no event.

@@ -25,6 +25,7 @@ use super::super::helpers::{
     Fixture, Gates, Pause, SPACE, TIMEOUT, change_space_member_role, new_task, next_pid, page,
     target, with_postgres,
 };
+use super::host_kinds::{approve_outside, ask_outside, registered_people};
 use super::writes::{create, grants, member, person, proposal, rejection, role, submitted_hash};
 
 #[derive(Clone, Copy)]
@@ -1942,4 +1943,29 @@ async fn assert_reopened_departure_order(fixture: &Fixture, sponsored: bool) {
         current.details.proposals[0].status,
         PersonRequestStatus::Withdrawn
     );
+}
+
+#[tokio::test]
+async fn approve_request_and_removal_of_approver_finish_in_turn_for_kind_that_changes_people() {
+    with_postgres(async |fixture| approval_before_removal(fixture).await.unwrap()).await;
+}
+
+async fn approval_before_removal(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    let agent = fixture.agent_named(&bob, "Writer").await;
+    let paused = Pause::default();
+    let (state, _) = registered_people(fixture, Some(paused.gate()));
+    let id = ask_outside(&state, &agent, &bob).await?;
+    let approver = bob.clone();
+    let approval = tokio::spawn(async move { approve_outside(&state, &approver, &id).await });
+    paused.reached().await;
+    let (removing, mut pid) = fixture.state_reporting_pid();
+    let removal = depart(removing, bob);
+    fixture.wait_for_lock(next_pid(&mut pid).await).await;
+    paused.release();
+    timeout(TIMEOUT, approval).await???;
+    timeout(TIMEOUT, removal).await???;
+    Ok(())
 }

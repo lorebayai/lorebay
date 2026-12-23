@@ -33,6 +33,13 @@ use crate::entity::{
     space_knowledge_proposal as proposal, space_request_attachment_span as span, space_task,
 };
 
+/// Whose requests outside any space end with them.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum OutsideAsker {
+    Agent(Uuid),
+    Person(Uuid),
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct PersonRequestRepository<'a, C> {
@@ -429,6 +436,26 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
                             .add(spaces.filter(Column::TenantId, Column::SpaceId)),
                     ),
             )
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
+    /// The open requests an asker has outside any space, with those a held Not me may reopen.
+    pub async fn open_outside_spaces(
+        &self,
+        tenant: Uuid,
+        asker: OutsideAsker,
+    ) -> Result<Vec<Model>, DbErr> {
+        let asked = match asker {
+            OutsideAsker::Agent(agent) => Column::RequesterAgentId.eq(agent),
+            OutsideAsker::Person(person) => Column::RequestedBy.eq(person),
+        };
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SpaceId.is_null())
+            .filter(asked)
+            .filter(held_void_scope())
             .order_by_asc(Column::Id)
             .all(self.connection)
             .await

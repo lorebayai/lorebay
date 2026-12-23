@@ -162,6 +162,13 @@ pub async fn ask_request(
             ));
         }
     };
+    // A held Question settles later without the tenant lock a change to people needs.
+    if kind.changes_people() && (kind.form() != RequestForm::Approval || input.space.is_some()) {
+        return Err(invalid(
+            "kind",
+            "A kind that changes people asks only for an Approval outside a space.",
+        ));
+    }
     let target = input
         .space
         .as_deref()
@@ -268,6 +275,11 @@ pub(crate) fn inbox_destination(web_base: &str, namespace_slug: &str) -> String 
         "{}/inbox?namespace={namespace_slug}",
         web_base.trim_end_matches('/')
     )
+}
+
+/// Opens one request of no space in an Inbox address.
+pub(crate) fn inbox_with_request(inbox: &str, request: Uuid) -> String {
+    format!("{inbox}&request={request}")
 }
 
 pub(crate) async fn space_request_destination(
@@ -655,13 +667,8 @@ async fn persist_ask(
                 .map_err(anyhow::Error::from)?
                 .remove(&caller.tenant_id)
                 .ok_or(PersonRequestError::NotFound)?;
-            (
-                None,
-                Some(inbox_destination(
-                    &write.state().settings().web_base,
-                    &namespace.slug,
-                )),
-            )
+            let inbox = inbox_destination(&write.state().settings().web_base, &namespace.slug);
+            (None, Some(inbox_with_request(&inbox, row.id)))
         }
     };
     let request = person_request_result(

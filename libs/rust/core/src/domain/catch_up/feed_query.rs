@@ -1053,6 +1053,7 @@ pub(super) async fn allow_targets(
                 space: None,
                 person_add: None,
                 new_agent: false,
+                host_kind: None,
             })
             .collect::<Vec<_>>();
         let decisions = access

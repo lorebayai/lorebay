@@ -81,6 +81,7 @@ pub(super) async fn read_agent_waiting_in(
         space: None,
         person_add: None,
         new_agent: false,
+        host_kind: None,
     };
     state
         .allow_call(handle.transaction(), &call)
@@ -204,6 +205,7 @@ pub(super) async fn allow_waiting_space_policy(
                 space: None,
                 person_add: None,
                 new_agent: false,
+                host_kind: None,
             },
         )
         .await?
@@ -226,6 +228,7 @@ pub(super) async fn session_start_space_allowed(
                 space: None,
                 person_add: None,
                 new_agent: false,
+                host_kind: None,
             },
         )
         .await?

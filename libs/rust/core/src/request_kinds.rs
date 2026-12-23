@@ -1,13 +1,15 @@
 use std::fmt;
+use std::future::ready;
 use std::sync::Arc;
 
+use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::{ActorChannel, DecisionRequiredParts, Refusal, Write};
+use crate::{ActorChannel, ApprovalValue, Caller, DecisionRequiredParts, Refusal, Write};
 
 pub const CORE_REQUEST_KINDS: &[&str] = &[
     "question",
@@ -26,12 +28,34 @@ pub trait HostRequestKind: Send + Sync {
     fn blocking(&self) -> bool {
         false
     }
+    /// Takes the tenant for a person change before the request row; only for an Approval asked outside a space.
+    fn changes_people(&self) -> bool {
+        false
+    }
+    /// A kind that changes people locks its rows here on a person's Approve: after the tenant, before the request.
+    fn lock<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        _decision: &'a KindDecisionAsk<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<()>> {
+        ready(Ok(())).boxed()
+    }
+    /// What an open Approval shows only its parties on a read of it alone; takes no locks.
+    /// Everyone who can read the request reads its stored words, so only what they all need goes there.
+    fn details<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        _read: &'a KindReadAsk<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Option<KindDetails>>> {
+        ready(Ok(None)).boxed()
+    }
     /// A refusal leaves the request open without recording a decision or running its effect.
     fn check<'a>(
         &'a self,
         tx: &'a DatabaseTransaction,
         decision: &'a KindDecisionAsk<'a>,
     ) -> BoxFuture<'a, anyhow::Result<Option<Refusal>>>;
+    /// Must change nothing when nothing is left to change.
     fn effect<'a>(
         &'a self,
         write: &'a mut Write<'_>,
@@ -91,6 +115,28 @@ pub struct KindDecisionAsk<'a> {
     pub target: Option<&'a HostTarget>,
     pub option: Option<&'a str>,
     pub text: Option<&'a str>,
+    pub asking_agent: Option<Uuid>,
+}
+
+/// One of an open request's parties reading it.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KindReadAsk<'a> {
+    pub request_id: Uuid,
+    /// The decider, the sender or the asking agent; no one else is asked about.
+    pub reader: &'a Caller,
+    pub target: Option<&'a HostTarget>,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KindDetails {
+    /// Rows this reader gets after the request's own.
+    #[builder(default)]
+    pub values: Vec<ApprovalValue>,
+    /// Says nothing is left to change; only the decider gets it.
+    #[builder(default = None)]
+    pub already_holds: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]

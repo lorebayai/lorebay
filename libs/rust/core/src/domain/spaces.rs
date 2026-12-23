@@ -850,6 +850,7 @@ pub(super) async fn read_agent_session_start_spaces_in(
         space: None,
         person_add: None,
         new_agent: false,
+        host_kind: None,
     };
     state
         .allow_call(handle.transaction(), &call)

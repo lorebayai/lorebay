@@ -17,9 +17,10 @@ use super::knowledge::{
 use super::person_request_events::request_event_metadata;
 use super::person_request_input::{PersonRequestStatus, clean_rationale};
 use super::person_request_list::{
-    PersonRequestListItem, RequestProjectionMode, project_requests, project_requests_at,
+    PersonRequestListItem, RequestProjectionMode, RequestWords, project_requests,
+    project_requests_at,
 };
-use super::request_decide::{HoldAction, settle_held_voids};
+use super::request_decide::{HoldAction, host_target, settle_held_voids};
 use super::request_routing::{lock_request_space, next_leads};
 use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space, tenant_space};
 use super::spaces::{SpaceIdentity, space_identity};
@@ -38,8 +39,8 @@ use crate::repository::{
     PersonRequestRepository, RequestHoldRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
-    CallTarget, Caller, LibraryState, OperationHandle, TargetKind, TextSanitizer, Write,
-    WriteOperation,
+    CallTarget, Caller, KindReadAsk, LibraryState, OperationHandle, TargetKind, TextSanitizer,
+    Write, WriteOperation,
 };
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -149,7 +150,9 @@ pub async fn read_person_request(
             CallTarget::Space(space),
             async |handle| {
                 let item = ItemRef::parse(KeyKind::Request, key);
-                let (request, _) = request_in_space((handle, state), caller, space, item).await?;
+                let (mut request, _) =
+                    request_in_space((handle, state), caller, space, item).await?;
+                add_kind_details((handle, state), caller, &mut request).await?;
                 Ok(request)
             },
         )
@@ -167,7 +170,12 @@ pub async fn read_person_request_by_id(
             caller,
             "get_request",
             CallTarget::Object(TargetKind::Request, request_id),
-            async |handle| read_request_in_tenant((handle, state), caller, request_id).await,
+            async |handle| {
+                let (mut request, space) =
+                    read_request_in_tenant((handle, state), caller, request_id).await?;
+                add_kind_details((handle, state), caller, &mut request).await?;
+                Ok((request, space))
+            },
         )
         .await
 }
@@ -321,6 +329,55 @@ fn select_proposal_ids(
                 .collect()
         })
         .collect()
+}
+
+/// Adds what a server's kind shows only the parties of an open request, on a read of it alone.
+async fn add_kind_details(
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    caller: &Caller,
+    request: &mut PersonRequest,
+) -> Result<(), PersonRequestError> {
+    let details = &mut *request.details;
+    let Some(RequestWords::Approval(words)) = details.words.as_mut() else {
+        return Ok(());
+    };
+    if details.status != PersonRequestStatus::Pending {
+        return Ok(());
+    }
+    let waits_on = details.waits_on.as_ref();
+    let decider =
+        !caller.is_agent() && waits_on.is_some_and(|person| person.id == caller.person_id());
+    let Some(row) = PersonRequestRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_id(&details.id)
+        .await?
+    else {
+        return Ok(());
+    };
+    let party = if caller.is_agent() {
+        row.requester_agent_id == caller.agent_id()
+    } else {
+        decider || row.requested_by.to_string() == caller.person_id()
+    };
+    if !party {
+        return Ok(());
+    }
+    let kinds = &state.settings().request_kinds;
+    let Some(kind) = row.host_kind.as_deref().and_then(|name| kinds.get(name)) else {
+        return Ok(());
+    };
+    let target = host_target(&row)?;
+    let ask = KindReadAsk::builder()
+        .request_id(row.id)
+        .reader(caller)
+        .target(target.as_ref())
+        .build();
+    if let Some(shown) = kind.details(handle.transaction(), &ask).await? {
+        words.values.extend(shown.values);
+        details.already_holds = shown.already_holds.filter(|_| decider);
+    }
+    Ok(())
 }
 
 async fn read_request_in_tenant(

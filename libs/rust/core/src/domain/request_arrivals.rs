@@ -24,7 +24,8 @@ use crate::repository::{
     WaitingAccess, WaitingRequestRepository, unique_uuids,
 };
 use crate::{
-    CallContext, CallOperation, CallTarget, Caller, LibraryState, RequestAudience, ServerWordsInput,
+    CallContext, CallOperation, CallTarget, Caller, LibraryState, RequestAudience,
+    ServerWordsInput, Write,
 };
 
 use super::agent_names::agent_names;
@@ -38,7 +39,7 @@ use super::request_arrivals_format::{
     ArrivalLookups, FlippedCheck, format_acceptance, format_answer, format_cancellation,
     format_check_flipped, format_goal_changed, format_goal_dropped, format_handoff,
     format_pursuit_released, format_readable_request, format_sent_back, format_unreadable_request,
-    format_upstream_canceled,
+    format_upstream_canceled, format_withdrawal,
 };
 use super::request_decide::live_database_now;
 use super::request_not_me::apply_due_void;
@@ -298,6 +299,27 @@ impl NewArrival {
         )
     }
 
+    fn withdrawal(
+        (space_id, agent_id): (Option<Uuid>, Uuid),
+        request_id: Uuid,
+        created_at: DateTimeWithTimeZone,
+    ) -> Self {
+        Self {
+            space_id,
+            agent_id: Some(agent_id),
+            person_id: None,
+            kind: "withdrawal",
+            request_id: Some(request_id),
+            // A task's route would hold the words back until the agent claims it again.
+            task_id: None,
+            source_id: None,
+            actor_person_id: None,
+            captured_target: None,
+            version: None,
+            created_at,
+        }
+    }
+
     pub(super) fn request(
         space_id: Option<Uuid>,
         person_id: Uuid,
@@ -319,6 +341,23 @@ impl NewArrival {
             created_at,
         }
     }
+}
+
+/// Tells a request's asking agent of its withdrawal, unless that agent's own write made it.
+pub(super) fn queue_withdrawal(
+    write: &mut Write<'_>,
+    row: &space_person_request::Model,
+    now: DateTimeWithTimeZone,
+) {
+    let own = write.caller().and_then(Caller::agent_id);
+    let Some(agent) = row
+        .requester_agent_id
+        .filter(|&agent| row.kind != "agent_join" && own != Some(agent))
+    else {
+        return;
+    };
+    let item = NewArrival::withdrawal((row.space_id, agent), row.id, now);
+    write.queue_arrival(row.tenant_id, item);
 }
 
 /// Lists arrivals strictly after `seen` (or the session's stored watermark) without advancing the watermark past returned items.
@@ -531,6 +570,7 @@ async fn allow_arrivals_call(
                 space: None,
                 person_add: None,
                 new_agent: false,
+                host_kind: None,
             },
         )
         .await?
@@ -1258,7 +1298,7 @@ fn row_reaches_caller(
     }
     match row.kind.as_str() {
         "handoff" => handoff_reaches_caller(lookups, row),
-        "answer" => answer_reaches_caller(lookups, row),
+        "answer" | "withdrawal" => answer_reaches_caller(lookups, row),
         "cancellation" | "acceptance" => row
             .task_id
             .is_some_and(|id| lookups.tasks.contains_key(&id)),
@@ -1292,8 +1332,14 @@ fn space_reaches_non_request(
     if context.allowed_agent_spaces.contains(&space) {
         return true;
     }
+    if row.agent_id != Some(context.agent_id) {
+        return false;
+    }
+    // A space the agent has lost still tells it that its own request was withdrawn.
+    if row.kind == "withdrawal" {
+        return true;
+    }
     row.kind == "answer"
-        && row.agent_id == Some(context.agent_id)
         && row
             .request_id
             .and_then(|id| lookups.requests.get(&id))
@@ -1442,6 +1488,7 @@ fn render_agent_row(
     match row.kind.as_str() {
         "handoff" => format_handoff(row, lookups),
         "answer" => Ok(format_answer(row, lookups)),
+        "withdrawal" => Ok(format_withdrawal(row, lookups)),
         "cancellation" => Ok(format_cancellation(row, lookups)),
         "acceptance" => Ok(format_acceptance(row, lookups)),
         "upstream_canceled" => Ok(format_upstream_canceled(row, lookups)),
