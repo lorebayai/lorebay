@@ -98,6 +98,7 @@ export const PhoneInlineStepActions: Story = {
 };
 
 export const RecordDrawer: Story = {
+  tags: ["rtl"],
   args: { variant: "record", footer: true },
 };
 
