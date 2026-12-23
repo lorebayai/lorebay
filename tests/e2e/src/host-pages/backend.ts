@@ -277,6 +277,7 @@ export async function startBackend(
             knowledge: 0,
             files: 0,
           },
+          member_preview: [],
         })),
         next_cursor: null,
       });
