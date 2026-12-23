@@ -186,10 +186,6 @@ fn writes_succeed_through_the_server_on_both_backends() {
         .unwrap();
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one scenario over every kind of server write"
-)]
 async fn assert_server_writes() {
     let mut fixture = Fixture::new().await;
     let router = signed_in_server(&mut fixture).await;
@@ -204,24 +200,7 @@ async fn assert_server_writes() {
     let carol = sign_in_config(fixture.config.clone(), "carol")
         .await
         .unwrap();
-    let space = expect_json(
-        &router,
-        (Method::POST, "/api/v1/namespaces/team/spaces"),
-        Some(json!({"name":"Bounded team"})),
-        (Some(&alice), None),
-        StatusCode::CREATED,
-    )
-    .await;
-    assert_eq!(space["name"], "Bounded team");
-    let space_slug = space["slug"].as_str().unwrap().to_owned();
-    expect_problem(
-        &router,
-        (Method::POST, "/api/v1/namespaces/team/spaces"),
-        Some(json!({"name":"Duplicate slug","slug":&space_slug})),
-        (Some(&alice), None),
-        (StatusCode::CONFLICT, "space.slug_taken"),
-    )
-    .await;
+    let space_slug = assert_space_creation(&router, &alice).await;
     let ids = list_people_ids(&router, &alice).await;
     promote_admin(&fixture, &ids["alice"]).await;
     assert_users_file_refusals(&router, &alice, &ids["bob"]).await;
@@ -253,6 +232,28 @@ async fn assert_server_writes() {
     .await;
     assert_pin_visibility(&fixture, &users_file, (&space_slug, &entry), &policy).await;
     fixture.close().await;
+}
+
+async fn assert_space_creation(router: &Router, alice: &str) -> String {
+    let space = expect_json(
+        router,
+        (Method::POST, "/api/v1/namespaces/team/spaces"),
+        Some(json!({"name":"Bounded team"})),
+        (Some(alice), None),
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(space["name"], "Bounded team");
+    let space_slug = space["slug"].as_str().unwrap().to_owned();
+    expect_problem(
+        router,
+        (Method::POST, "/api/v1/namespaces/team/spaces"),
+        Some(json!({"name":"Duplicate slug","slug":&space_slug})),
+        (Some(alice), None),
+        (StatusCode::CONFLICT, "space.slug_taken"),
+    )
+    .await;
+    space_slug
 }
 
 async fn rebuild_accounts_server(fixture: &mut Fixture, policy: &Arc<TestCallerPolicy>) -> Router {
