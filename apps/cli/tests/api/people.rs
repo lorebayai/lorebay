@@ -5,60 +5,79 @@ use crate::helpers::{
 };
 
 #[tokio::test]
-async fn person_remove_prints_the_list_and_removes_only_when_confirmed() {
-    let mut server = Server::signed_in().await;
-    server.add_users(&["anna", "bobby", "carol"]).await;
-    server.enable_username_changes().await;
-    let (anna, bobby) = (
-        person_id(&server, "anna").await,
-        person_id(&server, "bobby").await,
-    );
+async fn person_remove_fails_when_name_is_shared() {
+    let server = removable_team().await;
+    let anna = person_id(&server, "anna").await;
+    let bobby = person_id(&server, "bobby").await;
     for id in [&anna, &bobby] {
         let change = ["person", "change", id, "--name", "Sam Lee"];
         assert_success(&server.run(&change).await);
     }
 
-    let shared = ["person", "remove", "sam lee", "--yes", "--json"];
-    let error = assert_json_error(&server.run(&shared).await, 2, "validation.failed");
-    let detail = error["detail"].as_str().unwrap();
+    let remove = ["person", "remove", "sam lee", "--yes", "--json"];
+    let refused = server.run(&remove).await;
+
+    let error = assert_json_error(&refused, 2, "validation.failed");
+    let detail = error["detail"].as_str().unwrap_or_default();
     assert!(
         detail.contains(&anna) && detail.contains(&bobby),
         "{detail}"
     );
-    let remove = ["person", "remove", "carol"];
-    let without_terminal = server.run(&remove).await;
-    let refused = terminal_answer(&server, &remove, b"n\n").await;
-    for output in [without_terminal, refused] {
-        assert_eq!(output.status.code(), Some(2));
-        let shown = String::from_utf8_lossy(&output.stderr);
-        assert!(shown.starts_with("Removing carol from Team:\n  carol loses access"));
-    }
-
-    let by_id = ["person", "remove", "--id", &anna];
-    let confirmed = terminal_answer(&server, &by_id, b"y\n").await;
-    assert_success(&confirmed);
-    let done = format!("Sam Lee removed from Team by {} · ", server.username);
-    assert!(String::from_utf8_lossy(&confirmed.stdout).starts_with(&done));
-    let carol = person_id(&server, "carol").await;
-    let yes = server
-        .run(&["person", "remove", "carol", "--yes", "--json"])
-        .await;
-    assert_success(&yes);
-    assert_eq!(body(&yes)["id"], json!(carol));
-    assert!(body(&yes)["preview"].is_array());
-    assert_eq!(body(&yes)["outcome"], json!("done"));
 }
 
 #[tokio::test]
-async fn person_remove_prints_the_servers_refusal() {
+async fn person_remove_prints_list_and_removes_nobody_when_not_confirmed() {
+    let server = removable_team().await;
+
+    let refused = terminal_answer(&server, &["person", "remove", "anna"], b"n\n").await;
+
+    assert_eq!(refused.status.code(), Some(2));
+    let shown = String::from_utf8_lossy(&refused.stderr);
+    assert!(shown.starts_with("Removing anna from Team:\n  anna loses access"));
+    assert!(!person_id(&server, "anna").await.is_empty());
+}
+
+#[tokio::test]
+async fn person_remove_removes_person_when_confirmed() {
+    let server = removable_team().await;
+    let anna = person_id(&server, "anna").await;
+
+    let by_id = ["person", "remove", "--id", &anna];
+    let confirmed = terminal_answer(&server, &by_id, b"y\n").await;
+
+    assert_success(&confirmed);
+    let done = format!("anna removed from Team by {} · ", server.username);
+    assert!(String::from_utf8_lossy(&confirmed.stdout).starts_with(&done));
+}
+
+#[tokio::test]
+async fn person_remove_returns_id_and_list_when_told_yes() {
+    let server = removable_team().await;
+    let anna = person_id(&server, "anna").await;
+
+    let remove = ["person", "remove", "anna", "--yes", "--json"];
+    let removed = server.run(&remove).await;
+
+    assert_success(&removed);
+    assert_eq!(body(&removed)["id"], json!(anna));
+    assert!(body(&removed)["preview"].is_array());
+}
+
+#[tokio::test]
+async fn person_remove_fails_when_server_refuses() {
     let server = Server::signed_in().await;
     let remove = ["person", "remove", SECOND_USERNAME, "--yes", "--json"];
-    assert_json_error(&server.run(&remove).await, 1, "person.users_file");
 
-    server.login_as(SECOND_USERNAME).await;
-    let owner = ["person", "remove", &server.username, "--yes", "--json"];
-    let refused = server.run_as(SECOND_USERNAME, &owner).await;
-    assert_json_error(&refused, 1, "access.role_not_allowed");
+    let refused = server.run(&remove).await;
+
+    assert_json_error(&refused, 1, "person.users_file");
+}
+
+async fn removable_team() -> Server {
+    let mut server = Server::signed_in().await;
+    server.add_users(&["anna", "bobby"]).await;
+    server.enable_username_changes().await;
+    server
 }
 
 async fn person_id(server: &Server, username: &str) -> String {

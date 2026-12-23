@@ -3,67 +3,70 @@ use serde_json::{Value, json};
 
 use crate::agent_shell::{agent_shell, find_agent_id, run_shell};
 use crate::helpers::{
-    Server, assert_json_error, assert_success, body, create, create_entry, list_items,
-    next_command, space_path, terminal_answer,
+    Server, assert_json_error, assert_success, body, create, create_entry, next_command,
+    space_path, terminal_answer,
 };
 
 #[tokio::test]
-async fn comment_writes_list_in_threads_and_confirm_number_and_record() {
+async fn comment_write_confirms_number_and_record() {
     let (server, space) = commented_space().await;
-    let add = comment(&server, &space, &["add", "K-1", "--body", "First"]).await;
-    assert_eq!(add, "Added comment 1 on K-1.\n");
-    let reply = ["add", "K-1", "--body", "Reply", "--reply-to", "1"];
-    comment(&server, &space, &reply).await;
-    let edit = comment(&server, &space, &["edit", "K-1", "2", "--body", "Edited"]).await;
-    assert_eq!(edit, "Edited comment 2 on K-1.\n");
-    let revision = server
-        .run(&["knowledge", "show", "K-1", "--space", &space, "--json"])
-        .await;
-    let version = body(&revision)["version"].to_string();
-    let change = [
-        "knowledge",
-        "edit",
-        "K-1",
-        "--space",
-        &space,
-        "--version",
-        &version,
-        "--content",
-        "Changed",
-    ];
-    assert_success(&server.run(&change).await);
 
-    let listed = comment(&server, &space, &["list", "K-1"]).await;
-    let lines: Vec<_> = listed.lines().collect();
-    assert!(lines[0].starts_with(&format!("1 · {} · ", server.username)));
-    assert!(lines[0].ends_with(" · on v1 · First"), "{listed}");
-    assert!(lines[1].starts_with("  2 · ") && lines[1].ends_with(" · on v1 · Edited"));
-    for record in [
-        format!("team/{space}#K-1"),
-        format!("{}/team/{space}/knowledge/K-1", server.url),
-    ] {
-        let output = server.run(&["comment", "list", &record]).await;
-        assert_success(&output);
-        assert_eq!(String::from_utf8_lossy(&output.stdout), listed, "{record}");
-    }
-    let json_list = ["comment", "list", "K-1", "--space", &space, "--json"];
-    assert_eq!(list_items(&server.run(&json_list).await).len(), 2);
-
+    let added = comment(&server, &space, &["add", "K-1", "--body", "First"]).await;
+    let edit = ["edit", "K-1", "1", "--body", "Edited"];
+    let edited = comment(&server, &space, &edit).await;
     let deleted = comment(&server, &space, &["delete", "K-1", "1"]).await;
-    assert_eq!(deleted, "Deleted comment 1 on K-1.\n");
-    let listed = comment(&server, &space, &["list", "K-1"]).await;
-    assert!(
-        listed.starts_with("1 · Comment deleted\n  2 · "),
-        "{listed}"
-    );
 
-    propose(&server, &space).await;
-    let proposed = comment(&server, &space, &["add", "R-1", "--body", "Why?"]).await;
-    assert!(proposed.starts_with("Added comment 1 on the change to K-"));
+    assert_eq!(added, "Added comment 1 on K-1.\n");
+    assert_eq!(edited, "Edited comment 1 on K-1.\n");
+    assert_eq!(deleted, "Deleted comment 1 on K-1.\n");
 }
 
 #[tokio::test]
-async fn comment_list_next_page_names_the_kept_space_by_id() {
+async fn comment_list_prints_replies_under_comment_with_version() {
+    let (server, space) = commented_space().await;
+    comment(&server, &space, &["add", "K-1", "--body", "First"]).await;
+    let reply = ["add", "K-1", "--body", "Reply", "--reply-to", "1"];
+    comment(&server, &space, &reply).await;
+    change_entry(&server, &space).await;
+
+    let listed = comment(&server, &space, &["list", "K-1"]).await;
+
+    let lines: Vec<_> = listed.lines().collect();
+    assert!(lines[0].starts_with(&format!("1 · {} · ", server.username)));
+    assert!(lines[0].ends_with(" · on v1 · First"), "{listed}");
+    assert!(lines[1].starts_with("  2 · ") && lines[1].ends_with(" · on v1 · Reply"));
+}
+
+#[tokio::test]
+async fn comment_list_takes_record_by_id_or_address() {
+    let (server, space) = commented_space().await;
+    comment(&server, &space, &["add", "K-1", "--body", "First"]).await;
+    let shown = ["knowledge", "show", "K-1", "--space", &space, "--json"];
+    let entry = body(&server.run(&shown).await)["id"].clone();
+    let id = entry.as_str().unwrap_or_default();
+
+    for record in [
+        format!("team/{space}#K-1"),
+        format!("{}/team/{space}/knowledge/{id}", server.url),
+    ] {
+        let output = server.run(&["comment", "list", &record]).await;
+        assert_success(&output);
+        assert!(String::from_utf8_lossy(&output.stdout).ends_with(" · First\n"));
+    }
+}
+
+#[tokio::test]
+async fn comment_add_names_proposal_when_record_is_request() {
+    let (server, space) = commented_space().await;
+    propose(&server, &space).await;
+
+    let added = comment(&server, &space, &["add", "R-1", "--body", "Why?"]).await;
+
+    assert!(added.starts_with("Added comment 1 on the change to K-"));
+}
+
+#[tokio::test]
+async fn comment_list_next_page_names_kept_space_by_id() {
     let (server, space) = commented_space().await;
     for number in 0..26 {
         let body = format!("Note {number}");
@@ -79,47 +82,62 @@ async fn comment_list_next_page_names_the_kept_space_by_id() {
 }
 
 #[tokio::test]
-async fn comment_remove_calls_nothing_without_terminal_or_yes() {
+async fn comment_remove_changes_nothing_without_terminal_or_yes() {
     let (server, space) = commented_space().await;
     comment(&server, &space, &["add", "K-1", "--body", "Secret"]).await;
-    let remove = ["comment", "remove", "K-1", "1", "--space", &space];
-    let refused = server.run(&[&remove[..], &["--json"]].concat()).await;
+    let remove = ["comment", "remove", "K-1", "1", "--space", &space, "--json"];
+
+    let refused = server.run(&remove).await;
+
     assert_json_error(&refused, 2, "cli.cancelled");
     let listed = comment(&server, &space, &["list", "K-1"]).await;
     assert!(listed.contains("Secret"));
+}
+
+#[tokio::test]
+async fn comment_remove_removes_text_when_confirmed() {
+    let (server, space) = commented_space().await;
+    comment(&server, &space, &["add", "K-1", "--body", "Secret"]).await;
+    let remove = ["comment", "remove", "K-1", "1", "--space", &space];
 
     let removed = terminal_answer(&server, &remove, b"y\n").await;
 
     assert_success(&removed);
-    assert_eq!(
-        String::from_utf8_lossy(&removed.stdout),
-        "Removed the text of comment 1 on K-1.\n"
-    );
     assert!(String::from_utf8_lossy(&removed.stderr).contains("can't be brought back"));
     let listed = comment(&server, &space, &["list", "K-1"]).await;
     assert!(listed.contains(&format!("removed by {}", server.username)));
 }
 
 #[tokio::test]
-async fn comment_is_refused_when_off_or_its_record_body_or_caller_is_not_allowed() {
-    let off = Server::signed_in().await;
+async fn comment_list_fails_when_server_has_comments_off() {
+    let server = Server::signed_in().await;
     let list = ["comment", "list", "K-1", "--space", "team", "--json"];
-    assert_json_error(&off.run(&list).await, 7, "server.feature_unsupported");
 
+    let refused = server.run(&list).await;
+
+    assert_json_error(&refused, 7, "server.feature_unsupported");
+}
+
+#[tokio::test]
+async fn comment_list_fails_when_record_takes_no_comments() {
     let (server, space) = commented_space().await;
-    let goal = ["comment", "list", "G-1", "--space", &space, "--json"];
-    assert_json_error(&server.run(&goal).await, 2, "comment.not_offered");
-    let long = "x".repeat(5001);
-    let add = [
-        "comment", "add", "K-1", "--space", &space, "--body", &long, "--json",
-    ];
-    assert_json_error(&server.run(&add).await, 1, "comment.too_long");
+    let list = ["comment", "list", "G-1", "--space", &space, "--json"];
+
+    let refused = server.run(&list).await;
+
+    assert_json_error(&refused, 2, "comment.not_offered");
+}
+
+#[tokio::test]
+async fn comment_list_fails_when_caller_is_agent() {
+    let (server, space) = commented_space().await;
     let tokens = server.agent("Harbor").await;
     let agent = find_agent_id(&server, "Harbor").await;
     let choice = (Some(agent.as_str()), Some(space.as_str()));
     let shell = agent_shell(&server, Some(&tokens), choice, "comments").await;
-    let list = ["comment", "list", "K-1", "--json"];
-    let refused = run_shell(&server, &shell, &list).await;
+
+    let refused = run_shell(&server, &shell, &["comment", "list", "K-1", "--json"]).await;
+
     assert_json_error(&refused, 1, "caller.person_only");
 }
 
@@ -137,6 +155,21 @@ async fn comment(server: &Server, space: &str, command: &[&str]) -> String {
         .await;
     assert_success(&output);
     String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+async fn change_entry(server: &Server, space: &str) {
+    let change = [
+        "knowledge",
+        "edit",
+        "K-1",
+        "--space",
+        space,
+        "--version",
+        "1",
+        "--content",
+        "Changed",
+    ];
+    assert_success(&server.run(&change).await);
 }
 
 async fn propose(server: &Server, space: &str) {

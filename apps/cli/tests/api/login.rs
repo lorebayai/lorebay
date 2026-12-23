@@ -248,7 +248,7 @@ async fn login_completes_while_browser_launcher_waits() {
 }
 
 #[tokio::test]
-async fn login_again_ends_the_replaced_sign_in_and_no_other_devices() {
+async fn login_ends_only_replaced_sign_in() {
     let server = Server::start().await;
     server.login().await;
     let other_device = server.credentials();
@@ -263,26 +263,34 @@ async fn login_again_ends_the_replaced_sign_in_and_no_other_devices() {
 }
 
 #[tokio::test]
-async fn login_replaces_by_org_id_not_by_its_address() {
+async fn login_ends_replaced_sign_in_when_org_address_changed() {
     let server = Server::start().await;
     server.login().await;
     let mut renamed = server.credentials();
     renamed["namespace"] = json!("old-address");
     server.save_credentials(&renamed);
+
     server.login().await;
+
     assert_eq!(whoami(&renamed).await, StatusCode::UNAUTHORIZED);
+}
 
-    let mut previous_holder = server.credentials();
-    previous_holder["namespace_id"] = json!("0190a1b2-0000-7000-8000-000000000000");
-    server.save_credentials(&previous_holder);
+#[tokio::test]
+async fn login_keeps_sign_in_of_another_org_under_same_address() {
+    let server = Server::start().await;
+    server.login().await;
+    let mut other_org = server.credentials();
+    other_org["namespace_id"] = json!("0190a1b2-0000-7000-8000-000000000000");
+    server.save_credentials(&other_org);
+
     server.login().await;
 
-    assert_eq!(whoami(&previous_holder).await, StatusCode::OK);
+    assert_eq!(whoami(&other_org).await, StatusCode::OK);
     assert_success(&server.run(&["agent", "list"]).await);
 }
 
 #[tokio::test]
-async fn login_succeeds_when_the_replaced_sign_in_cant_be_ended() {
+async fn login_succeeds_when_replaced_sign_in_cannot_be_ended() {
     let server = Server::start().await;
     server.login().await;
     let mut unreachable = server.credentials();

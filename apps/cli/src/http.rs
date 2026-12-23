@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 use httpdate::parse_http_date;
 use reqwest::header::ACCEPT;
 use reqwest::header::RETRY_AFTER;
-use tokio::time::{Instant, sleep, timeout_at};
+use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use lorebay_types::Secret;
 use reqwest::redirect::Policy;
@@ -518,9 +518,8 @@ impl Http {
     }
 
     /// Ends a sign-in already dropped from this device; says whether it is ended.
-    pub async fn end_dropped(&self, sign_in: CliSignIn) -> bool {
-        let deadline = Instant::now() + END_DROPPED_LIMIT;
-        match timeout_at(deadline, self.delete_dropped(sign_in)).await {
+    pub async fn end_dropped(&self, sign_in: CliSignIn, limit: Duration) -> bool {
+        match timeout(limit, self.delete_dropped(sign_in)).await {
             Ok(Ok(())) => true,
             Ok(Err(error)) => already_ended(&error),
             Err(_) => false,
@@ -779,7 +778,6 @@ const DEFAULT_WRITE_RETRY_DELAY: Duration = Duration::from_secs(1);
 const WRITE_RETRY_LIMIT: Duration = Duration::from_secs(60);
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const END_DROPPED_LIMIT: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(35);
 const DOWNLOAD_IDLE_TIMEOUT: Duration = Duration::from_secs(35);
 

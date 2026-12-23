@@ -1,3 +1,4 @@
+use std::env;
 use std::io;
 use std::time::Duration;
 
@@ -107,7 +108,9 @@ pub(crate) fn show_code(uri: &str, complete: &str, code: &str) -> Result<()> {
 const ACCESS_DENIED: &str = "access_denied";
 const AUTHORIZATION_PENDING: &str = "authorization_pending";
 const EXPIRED_TOKEN: &str = "expired_token";
+const DEFAULT_END_SIGN_IN_SECONDS: u64 = 5;
 const DEFAULT_INTERVAL_SECONDS: u64 = 5;
+const END_SIGN_IN_TIMEOUT_ENV: &str = "LOREBAY_END_SIGN_IN_TIMEOUT_SECONDS";
 const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 const DEVICE_NAME_MAX_CHARS: usize = 100;
 const SLOW_DOWN: &str = "slow_down";
@@ -252,6 +255,7 @@ fn last_or_asked_server(store: &Store) -> Result<String> {
 
 /// Saves only once the server has named the person and the namespace.
 async fn save_named(store: &Store, http: &Http, mut sign_in: CliSignIn) -> Result<Outcome> {
+    let end_limit = end_sign_in_limit()?;
     let (record, person) = read_named(&sign_in.namespace, async |path: String| {
         http.get_unsaved(&sign_in, &path).await
     })
@@ -272,14 +276,27 @@ async fn save_named(store: &Store, http: &Http, mut sign_in: CliSignIn) -> Resul
         let _lock = store.lock().await?;
         store.save(sign_in)?
     };
-    end_replaced(http, replaced).await?;
+    end_replaced(http, replaced, end_limit).await?;
     Ok(Outcome::sentence(body, detail))
 }
 
-async fn end_replaced(http: &Http, replaced: Vec<CliSignIn>) -> Result<()> {
+/// How long signing in waits for the server to end the sign-in it replaced.
+fn end_sign_in_limit() -> Result<Duration> {
+    let Some(value) = env::var_os(END_SIGN_IN_TIMEOUT_ENV) else {
+        return Ok(Duration::from_secs(DEFAULT_END_SIGN_IN_SECONDS));
+    };
+    let seconds = value.to_str().and_then(|text| text.parse().ok());
+    let seconds = seconds.filter(|seconds| *seconds > 0).ok_or_else(|| {
+        let detail = format!("{END_SIGN_IN_TIMEOUT_ENV} must be whole seconds above zero.");
+        Failure::local(CLI_USAGE, detail)
+    })?;
+    Ok(Duration::from_secs(seconds))
+}
+
+async fn end_replaced(http: &Http, replaced: Vec<CliSignIn>, limit: Duration) -> Result<()> {
     let mut all_ended = true;
     for earlier in replaced {
-        all_ended &= http.end_dropped(earlier).await;
+        all_ended &= http.end_dropped(earlier, limit).await;
     }
     if !all_ended {
         output::hint(
