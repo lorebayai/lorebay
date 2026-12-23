@@ -18,6 +18,7 @@ impl MigrationTrait for Migration {
         create_attachment_spans(manager).await?;
         create_hold_indexes(manager).await?;
         manager.create_table(knowledge_proposal()).await?;
+        manager.create_table(knowledge_proposal_revision()).await?;
         create_request_relay(manager).await?;
         manager.create_table(agent_approval()).await?;
         manager.create_table(assignment()).await?;
@@ -530,6 +531,77 @@ fn knowledge_proposal_action() -> Condition {
                 .add(Expr::col(SpaceKnowledgeProposal::NewContent).is_null())
                 .add(Expr::col(SpaceKnowledgeProposal::NewRule).is_null()),
         )
+}
+
+fn knowledge_proposal_revision() -> TableCreateStatement {
+    use SpaceKnowledgeProposalRevision as R;
+    let mut table = Table::create()
+        .table(R::Table)
+        .col(uuid(R::ProposalId))
+        .col(big_integer(R::Revision))
+        .col(uuid(R::TenantId))
+        .col(big_integer_null(R::BaseVersion))
+        .col(text_null(R::BasePath))
+        .col(text_null(R::BaseDisplayName))
+        .col(boolean(R::Remove))
+        .col(text_null(R::Rationale))
+        .col(boolean(R::ClearDisplayName))
+        .col(text_null(R::NewPath))
+        .col(text_null(R::NewDisplayName))
+        .col(text_null(R::NewSummary))
+        .col(text_null(R::NewContent))
+        .col(boolean_null(R::NewRule))
+        .col(uuid(R::AuthorPersonId))
+        .col(uuid_null(R::AuthorAgentId))
+        .col(timestamp_with_time_zone(R::WrittenAt))
+        .primary_key(
+            Index::create()
+                .name("space_knowledge_proposal_revision_pkey")
+                .col(R::ProposalId)
+                .col(R::Revision),
+        )
+        .check((
+            "space_knowledge_proposal_revision_revision_check",
+            Expr::col(R::Revision).gte(1),
+        ))
+        .to_owned();
+    knowledge_proposal_revision_checks(&mut table);
+    table
+        .foreign_key(&mut composite_fk(
+            "space_knowledge_proposal_revision_tenant_id_proposal_id_fkey",
+            R::Table,
+            (R::TenantId, R::ProposalId),
+            SpaceKnowledgeProposal::Table,
+            (SpaceKnowledgeProposal::TenantId, SpaceKnowledgeProposal::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_knowledge_proposal_revision_tenant_id_author_fkey",
+            R::Table,
+            (R::TenantId, R::AuthorPersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ));
+    table
+}
+
+fn knowledge_proposal_revision_checks(table: &mut TableCreateStatement) {
+    use SpaceKnowledgeProposalRevision as R;
+    for (name, column, max) in [
+        ("base_path", R::BasePath, 200),
+        ("base_display_name", R::BaseDisplayName, 200),
+        ("rationale", R::Rationale, 200),
+        ("new_path", R::NewPath, 200),
+        ("new_display_name", R::NewDisplayName, 200),
+        ("new_summary", R::NewSummary, 120),
+        ("new_content", R::NewContent, 50000),
+    ] {
+        table.check((
+            Alias::new(format!("space_knowledge_proposal_revision_{name}_check")),
+            Expr::col(column)
+                .is_null()
+                .or(length(column).between(1, max)),
+        ));
+    }
 }
 
 fn knowledge_version() -> TableCreateStatement {

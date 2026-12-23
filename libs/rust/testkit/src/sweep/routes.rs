@@ -316,6 +316,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/revisions",
     ),
+    (
+        "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/revisions",
+    ),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks"),
     (
         "POST",

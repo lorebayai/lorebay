@@ -9,6 +9,7 @@ use crate::helpers::{
 };
 use crate::tasks::helpers::{create as create_task, space_member};
 
+use super::arrivals::connect_shared_agent;
 use super::helpers::*;
 use crate::idempotency;
 
@@ -94,6 +95,7 @@ async fn assert_final_revision(
     let web_record = read(server, person, &request_key(1)).await;
     assert_mcp_revision_record(server, &web_record, third, false, &first["from_task_id"]);
     assert_list_attribution(server, peer, third).await;
+    assert_kept_revisions(server, person, third).await;
     refuse_other_decisions(server, person, &web_record).await;
     let approved = approve_revision(server, person, &request_key(1), 3).await;
     assert_eq!(approved["proposals"][0]["status"], "approved");
@@ -104,6 +106,27 @@ async fn assert_final_revision(
 
     refuse_decided_revision(server, peer, first).await;
     assert_clear_and_keep_name_preview(server, person).await;
+}
+
+async fn assert_kept_revisions(server: &Server, person: &Value, third: &Value) {
+    let path = format!("{}/revisions", by_key(&request_key(1)));
+    let proposal = third["proposals"][0]["id"].as_str().unwrap();
+    let kept = list_page(server, person, &path, &[("proposal_id", proposal)]).await;
+    let items = kept["items"].as_array().unwrap();
+    let revisions: Vec<_> = items.iter().map(|item| &item["revision"]).collect();
+    assert_eq!(revisions, [3, 2, 1]);
+    assert_eq!(items[0]["author"]["name"], "alice");
+    assert_eq!(items[0]["agent"]["name"], "Submitting agent");
+    assert_eq!(millis(&items[0]["at"]), third["proposals"][0]["revised_at"]);
+    assert_eq!(items[2]["content"], "[secret removed by Lorebay]");
+
+    let outsider = login(server, "bob").await;
+    let bot = connect_shared_agent(server, person).await;
+    let path = format!("{path}?proposal_id={proposal}");
+    for caller in [&outsider, &bot] {
+        let response = request(server, caller, Method::GET, &path, Value::Null).await;
+        assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+    }
 }
 
 async fn assert_clear_and_keep_name_preview(server: &Server, person: &Value) {

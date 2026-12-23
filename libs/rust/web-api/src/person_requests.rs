@@ -8,9 +8,9 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::DateTime;
 use lorebay_core::{
-    AgentWaitingRequestsPage, ApprovePersonRequestOutcome, CallTarget, RequestDecision,
-    RequestHold, RequestReceipts, RequestResolution, RequestWords, SpaceError, StepUpWait,
-    WriteCall, WriteOperation, Written, list_agent_waiting_requests, write_once,
+    AgentIdentity, AgentWaitingRequestsPage, ApprovePersonRequestOutcome, CallTarget,
+    RequestDecision, RequestHold, RequestReceipts, RequestResolution, RequestWords, SpaceError,
+    StepUpWait, WriteCall, WriteOperation, Written, list_agent_waiting_requests, write_once,
 };
 use lorebay_core::{
     DeclineReason, DuplicateEntryRef, InboxOrder, InboxPlace, InboxRequestFilters,
@@ -20,14 +20,14 @@ use lorebay_core::{
     PersonRequestRejection, PersonRequestRevision, PersonRequestSource, PersonRequestStatus,
     PersonRequestTarget, PersonRequestWrite, RequestAcknowledgement, RequestAsker,
     RequestAssignment, RequestFold, RequestHandOff, RequestHandOffKind, RequestHeldUp,
-    RequestState, RevisedPersonRequest, SubmittedPersonRequest, TaskTarget,
+    RequestRevision, RequestState, RevisedPersonRequest, SubmittedPersonRequest, TaskTarget,
     VersionedKnowledgeTarget, WaitingRequestFilters, WaitingRequestOrder, WaitingRequestView,
     WaitingRequestsPage, approve_person_request, decode_task_id, list_inbox_requests,
-    list_person_requests, list_waiting_requests, prepare_person_request_withdrawal,
-    read_person_request, read_person_request_after_withdrawal, read_person_request_by_proposal_id,
-    read_person_request_in_namespace, read_space, read_submitted_person_requests, read_task,
-    record_pickup_if_needed, reject_person_request, revise_person_request, submit_person_requests,
-    withdraw_person_request,
+    list_person_requests, list_request_revisions, list_waiting_requests,
+    prepare_person_request_withdrawal, read_person_request, read_person_request_after_withdrawal,
+    read_person_request_by_proposal_id, read_person_request_in_namespace, read_space,
+    read_submitted_person_requests, read_task, record_pickup_if_needed, reject_person_request,
+    revise_person_request, submit_person_requests, withdraw_person_request,
 };
 use lorebay_http::{ApiTime, IdempotencyError, Page, PageQuery};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
@@ -133,6 +133,73 @@ pub(crate) struct ProposalPath {
 pub(crate) struct ListQuery {
     status: Option<String>,
     keyword: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
+#[into_params(parameter_in = Query)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct RevisionsQuery {
+    proposal_id: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct RequestRevisionResponse {
+    request_id: String,
+    proposal_id: String,
+    revision: i64,
+    current: bool,
+    author: PersonRequestPerson,
+    #[schema(required = true)]
+    agent: Option<AgentIdentity>,
+    at: ApiTime,
+    remove: bool,
+    #[schema(required = true)]
+    rule: Option<bool>,
+    #[schema(required = true)]
+    path: Option<String>,
+    #[schema(required = true)]
+    name: Option<String>,
+    clear_name: bool,
+    #[schema(required = true)]
+    summary: Option<String>,
+    #[schema(required = true)]
+    content: Option<String>,
+    #[schema(required = true)]
+    rationale: Option<String>,
+    #[schema(required = true)]
+    base_version: Option<i64>,
+    #[schema(required = true)]
+    base_path: Option<String>,
+    #[schema(required = true)]
+    base_name: Option<String>,
+}
+
+impl TryFrom<RequestRevision> for RequestRevisionResponse {
+    type Error = ApiProblem;
+
+    fn try_from(revision: RequestRevision) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
+            .request_id(revision.request_id)
+            .proposal_id(revision.proposal_id)
+            .revision(revision.revision)
+            .current(revision.current)
+            .author(revision.author)
+            .agent(revision.agent)
+            .at(api_time(revision.at)?)
+            .remove(revision.remove)
+            .rule(revision.rule)
+            .path(revision.path)
+            .name(revision.name)
+            .clear_name(revision.clear_name)
+            .summary(revision.summary)
+            .content(revision.content)
+            .rationale(revision.rationale)
+            .base_version(revision.base_version)
+            .base_path(revision.base_path)
+            .base_name(revision.base_name)
+            .build())
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -1224,6 +1291,51 @@ pub(crate) async fn submit<S: WebApiState>(
 }
 
 #[utoipa::path(
+    get,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/revisions",
+    operation_id = "list_request_revisions",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        ("request" = String, Path, description = "The request's key or ID"),
+        RevisionsQuery,
+        PageQuery,
+    ),
+    responses(
+        (status = 200, body = Page<RequestRevisionResponse>),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "A refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+    )
+)]
+pub(crate) async fn revisions<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<RequestPath>,
+    page: PageQuery,
+    ApiQuery(query): ApiQuery<RevisionsQuery>,
+) -> Result<Json<Page<RequestRevisionResponse>>, ApiProblem> {
+    let page = list_request_revisions(
+        state.library(),
+        &caller,
+        &path.space,
+        &path.request,
+        &query.proposal_id,
+        page_options(&page),
+    )
+    .await?;
+    Ok(Json(api_page(page)?))
+}
+
+#[utoipa::path(
     post,
     path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/revisions",
     operation_id = "revise_request",
@@ -1973,7 +2085,7 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
         )
         .route(
             "/namespaces/{namespace}/spaces/{space}/requests/{request}/revisions",
-            post(revise::<S>),
+            get(revisions::<S>).post(revise::<S>),
         )
         .route(
             "/namespaces/{namespace}/spaces/{space}/knowledge/propose",

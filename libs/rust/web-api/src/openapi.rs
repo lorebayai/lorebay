@@ -83,6 +83,7 @@ use crate::{
     person_requests::list,
     person_requests::read,
     person_requests::revise,
+    person_requests::revisions,
     person_requests::withdraw,
     person_requests::withdraw_namespace,
     person_requests::submit,

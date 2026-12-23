@@ -5,6 +5,7 @@ use typed_builder::TypedBuilder;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{clean_changes, ensure_path_available};
 use super::person_request_apply::{LockedProposalChild, lock_parent_child};
+use super::person_request_revisions::revision_of;
 use super::person_requests::{person_request_result, unknown_request};
 use super::time::now_millis;
 use super::{
@@ -12,10 +13,14 @@ use super::{
     SpaceIdentity,
 };
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
-use crate::entity::{space_knowledge, space_knowledge_proposal, space_person_request};
+use crate::entity::{
+    space_knowledge, space_knowledge_proposal, space_knowledge_proposal_revision,
+    space_person_request,
+};
 use crate::operation::object_refs;
 use crate::repository::{
-    KnowledgeProposalRepository, KnowledgeRepository, PersonRequestRepository,
+    KnowledgeProposalRepository, KnowledgeProposalRevisionRepository, KnowledgeRepository,
+    PersonRequestRepository,
 };
 use crate::{CallTarget, Caller, TargetKind, TextSanitizer, Write, WriteOperation};
 
@@ -124,6 +129,7 @@ async fn revise_in_space(
     let changes = changes
         .map(|changes| clean_changes(changes, &mut sanitizer, &location))
         .transpose()?;
+    let superseded = revision_of(&proposal);
     let (proposal, was_outdated) =
         refresh_proposal(write, caller, proposal, changes, &entry).await?;
     let mut refs = object_refs("request", parent.id, Some(parent_space_id));
@@ -132,7 +138,7 @@ async fn revise_in_space(
         write,
         caller,
         (&mut parent, parent_space_id),
-        (proposal, &entry),
+        (superseded, proposal, &entry),
     )
     .await?;
     let result = person_request_result(
@@ -163,8 +169,17 @@ async fn persist_revised_proposal(
     write: &mut Write<'_>,
     caller: &Caller,
     (parent, parent_space_id): (&mut space_person_request::Model, uuid::Uuid),
-    (proposal, entry): (space_knowledge_proposal::Model, &space_knowledge::Model),
+    (superseded, proposal, entry): (
+        space_knowledge_proposal_revision::Model,
+        space_knowledge_proposal::Model,
+        &space_knowledge::Model,
+    ),
 ) -> Result<(), PersonRequestError> {
+    KnowledgeProposalRevisionRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .insert(superseded)
+        .await?;
     let proposal = KnowledgeProposalRepository::builder()
         .connection(write.transaction())
         .build()

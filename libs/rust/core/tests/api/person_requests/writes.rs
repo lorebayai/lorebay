@@ -17,8 +17,8 @@ use lorebay_core::{
     change_space_role_cap, change_task, claim_task, create_knowledge_entry, create_space_as_owner,
     create_space_as_owner_in, create_task, decode_task_id, delete_knowledge_entry, delete_task,
     deliver_ordinary_arrivals, finish_task, list_arrivals, list_knowledge_versions,
-    move_knowledge_entry, person_by_id, plan_task, read_events, read_knowledge_entry,
-    read_person_request, read_role, read_space, read_task, read_task_outline,
+    list_request_revisions, move_knowledge_entry, person_by_id, plan_task, read_events,
+    read_knowledge_entry, read_person_request, read_role, read_space, read_task, read_task_outline,
     record_session_start_floor, reject_person_request, remove_person, remove_person_as,
     remove_space_member, revise_person_request, roll_back_knowledge_entry, rule_knowledge,
     submit_person_request, submit_person_requests, withdraw_person_request,
@@ -736,6 +736,116 @@ async fn refuse_stale_and_wrong_child(
         2
     );
     Ok(())
+}
+
+#[tokio::test]
+async fn list_request_revisions_keeps_each_superseded_revision() {
+    with_postgres(async |fixture| superseded_revisions(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| superseded_revisions(fixture).await.unwrap()).await;
+}
+
+async fn superseded_revisions(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (key, submitted) = proposed_content_change(fixture).await?;
+    let id = submitted.person_request.details.id.clone();
+    let proposal = submitted.proposal_ids[0].clone();
+    let revise = async |changes| {
+        fixture
+            .state
+            .run_write(async |write| {
+                let revision = PersonRequestRevision {
+                    proposal_id: proposal.clone(),
+                    changes,
+                };
+                revise_person_request(write, &fixture.agent, SPACE, &id, revision).await
+            })
+            .await
+    };
+    revise(Some(content_and_summary("Second", Some("Revised"))?)).await?;
+    fixture
+        .state
+        .run_write(async |write| {
+            let changes = content_and_summary("Landed", None)?;
+            let target = versioned_target(&key, 1)?;
+            change_knowledge_entry(write, &fixture.person, SPACE, target, changes).await
+        })
+        .await?;
+    revise(None).await?;
+
+    let read = async |caller: &Caller, cursor: Option<String>| {
+        let page = PageOptions::builder()
+            .page_size(2_u64)
+            .cursor(cursor)
+            .build();
+        list_request_revisions(&fixture.state, caller, SPACE, &id, &proposal, page).await
+    };
+    let first = read(&fixture.person, None).await?;
+    let last = read(&fixture.person, first.next_cursor.clone()).await?;
+    assert_eq!(last.next_cursor, None);
+    let items: Vec<_> = first.items.into_iter().chain(last.items).collect();
+    let kept: Vec<_> = items
+        .iter()
+        .map(|item| {
+            assert_eq!(item.author.id, fixture.agent.person_id);
+            assert_eq!(item.agent, fixture.agent.agent);
+            assert!(item.at > 0);
+            assert_eq!(item.rationale.as_deref(), Some("Improve the guide"));
+            (
+                (item.revision, item.current, item.base_version),
+                (item.content.as_deref(), item.summary.as_deref()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            ((3, true, Some(2)), (Some("Second"), Some("Revised"))),
+            ((2, false, Some(1)), (Some("Second"), Some("Revised"))),
+            ((1, false, Some(1)), (Some("First"), None)),
+        ]
+    );
+    let outsider = person(fixture, "outsider").await?;
+    let refused = read(&outsider, None).await.unwrap_err();
+    assert_eq!(refused.code(), "space.not_found");
+    Ok(())
+}
+
+async fn proposed_content_change(
+    fixture: &Fixture,
+) -> anyhow::Result<(String, SubmittedPersonRequest)> {
+    let created = fixture
+        .state
+        .run_write(async |write| {
+            create_knowledge_entry(write, &fixture.person, SPACE, new_entry("Guide")?).await
+        })
+        .await?;
+    let key = direct_entry(created)?.entry.key;
+    let submitted = fixture
+        .state
+        .run_write(async |write| {
+            let content = PersonRequestContent::Change {
+                target: versioned_target(&key, 1)?,
+                changes: content_and_summary("First", None)?,
+                rationale: Some("Improve the guide".to_owned()),
+            };
+            let source = PersonRequestSource::Space(SPACE);
+            submit_person_request(write, &fixture.agent, source, content).await
+        })
+        .await?;
+    Ok((key, submitted))
+}
+
+fn content_and_summary(
+    content: &str,
+    summary: Option<&str>,
+) -> Result<KnowledgeChanges, lorebay_core::KnowledgeInputError> {
+    KnowledgeChanges::new(
+        None,
+        DisplayNameChange::Keep,
+        summary.map(str::to_owned),
+        Some(content.into()),
+        None,
+    )
 }
 
 #[tokio::test]

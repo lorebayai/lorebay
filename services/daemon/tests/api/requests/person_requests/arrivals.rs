@@ -744,7 +744,7 @@ async fn add_space_member_as(
     .await;
 }
 
-async fn connect_shared_agent(server: &Server, owner: &Value) -> Value {
+pub(super) async fn connect_shared_agent(server: &Server, owner: &Value) -> Value {
     let client = server
         .register_client_with(json!({
             "client_name": "Shared bot",
