@@ -48,34 +48,7 @@ impl Routers {
         roles: &[ProcessRole],
     ) -> Self {
         let public = public_routes(&state, host_routes.clone(), http);
-        let (api, web) = branches(&state, host_routes, Listener::Internal);
-        let internal = api
-            .merge(web)
-            .merge(internal_auth_routes(&state))
-            .merge(verified_internal_routes(
-                &state,
-                WEB_API_SURFACE,
-                gate(
-                    lorebay_web_api::seen_state_routes(),
-                    &state,
-                    SEEN_STATE_SURFACE,
-                    Some(WEB_API_SURFACE),
-                ),
-            ))
-            .merge(verified_internal_routes(
-                &state,
-                WEB_API_SURFACE,
-                gate(
-                    lorebay_web_api::home_routes(),
-                    &state,
-                    HOME_SURFACE,
-                    Some(WEB_API_SURFACE),
-                ),
-            ))
-            .merge(
-                Router::new().route("/openapi.json", openapi_route(state.documents.full.clone())),
-            )
-            .with_state(state.clone());
+        let internal = internal_routes(&state, host_routes);
         Self {
             public: private_headers(finish(problems(public, &state), ready.clone())),
             internal: private_headers(finish(
@@ -221,6 +194,34 @@ fn public_routes(state: &AppState, host_routes: Vec<HostRoute>, http: &Config) -
             .map_or_else(|| unknown.clone(), |(_, router)| router.clone());
         router.oneshot(request)
     }))
+}
+
+fn internal_routes(state: &AppState, host_routes: Vec<HostRoute>) -> Router {
+    let (api, web) = branches(state, host_routes, Listener::Internal);
+    api.merge(web)
+        .merge(internal_auth_routes(state))
+        .merge(verified_internal_routes(
+            state,
+            WEB_API_SURFACE,
+            gate(
+                lorebay_web_api::seen_state_routes(),
+                state,
+                SEEN_STATE_SURFACE,
+                Some(WEB_API_SURFACE),
+            ),
+        ))
+        .merge(verified_internal_routes(
+            state,
+            WEB_API_SURFACE,
+            gate(
+                lorebay_web_api::home_routes(),
+                state,
+                HOME_SURFACE,
+                Some(WEB_API_SURFACE),
+            ),
+        ))
+        .merge(Router::new().route("/openapi.json", openapi_route(state.documents.full.clone())))
+        .with_state(state.clone())
 }
 
 fn origin_routes(state: &AppState, host_routes: Vec<HostRoute>) -> Vec<(Url, Router<AppState>)> {
