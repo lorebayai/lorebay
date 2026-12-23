@@ -371,15 +371,16 @@ export default function FrameRoute({
   // The stream outlives a navigation, so the new page can have been read before a hint arrives.
   const drawn = useRef(latestNavigation());
   type Shows = (page: typeof entry, at: typeof match) => boolean;
-  const missed = useRef<[during: object, shows: Shows][]>([]);
+  // Keyed by hint, since a navigation that keeps the path never draws a route to clear them.
+  const missed = useRef(new Map<string, [during: object, shows: Shows]>());
   const refreshIfMissed = useEffectEvent(() => {
     drawn.current = latestNavigation();
-    const stale = missed.current.some(
+    const stale = [...missed.current.values()].some(
       ([during, shows]) =>
         during === drawn.current &&
         (shows(entry, match) || shows(panelEntry, panelMatch)),
     );
-    missed.current = [];
+    missed.current.clear();
     if (stale) refresh();
   });
   useLayoutEffect(() => {
@@ -627,7 +628,10 @@ export default function FrameRoute({
         );
       const during = latestNavigation();
       if (!openingFailed && !resync && during !== drawn.current)
-        missed.current.push([during, (page, at) => shows(kind, page, at)]);
+        missed.current.set(JSON.stringify([kind, scopes]), [
+          during,
+          (page, at) => shows(kind, page, at),
+        ]);
       const pageShowsHint =
         !openingFailed &&
         !resync &&
