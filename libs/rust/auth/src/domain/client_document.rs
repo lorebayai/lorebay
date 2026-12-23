@@ -3,14 +3,16 @@ use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, SystemTime};
 
-use lorebay_types::{Bases, unix_millis};
-use sea_orm::Set;
+use lorebay_http::RateLimitReservation;
+use lorebay_types::{Bases, hidden_chars, unix_millis};
 use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::{ActiveEnum, DatabaseTransaction, DeriveActiveEnum, EnumIter, Set};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use serde_json::{Map, Value};
 use tokio::sync::{Mutex as AsyncMutex, Semaphore};
 use typed_builder::TypedBuilder;
+use unicode_general_category::{GeneralCategory, get_general_category};
 use url::{Host, Url};
 use uuid::Uuid;
 
@@ -23,34 +25,34 @@ use crate::domain::{
 };
 use crate::entity::oauth_client::{ActiveModel, Model};
 use crate::rate_limit::{
-    DOCUMENT_ACCOUNT_PREFIX, DOCUMENT_HOST_PREFIX, FixedRateLimit, RateLimitError, check_rate_limit,
+    DOCUMENT_ACCOUNT_PREFIX, DOCUMENT_HOST_PREFIX, FixedRateLimit, RateLimitError,
 };
 use crate::repository::OAuthClientRepository;
 use crate::{AuthState, ClientDocumentFetchError};
 
 /// Why an app that identifies by a document can't connect.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, DeriveActiveEnum, EnumIter, Eq, PartialEq)]
+#[sea_orm(rs_type = "String", db_type = "Text")]
 pub(crate) enum AppRefusal {
+    #[sea_orm(string_value = "address")]
     Address,
+    #[sea_orm(string_value = "client_id_mismatch")]
     ClientIdMismatch,
+    #[sea_orm(string_value = "invalid_document")]
     InvalidDocument,
+    #[sea_orm(string_value = "redirect_uri_not_listed")]
     RedirectUriNotListed,
+    #[sea_orm(string_value = "response")]
     Response,
+    #[sea_orm(string_value = "too_large")]
     TooLarge,
+    #[sea_orm(string_value = "unreachable")]
     Unreachable,
 }
 
 impl AppRefusal {
-    pub(crate) fn cause(self) -> &'static str {
-        match self {
-            Self::Address => "address",
-            Self::ClientIdMismatch => "client_id_mismatch",
-            Self::InvalidDocument => "invalid_document",
-            Self::RedirectUriNotListed => "redirect_uri_not_listed",
-            Self::Response => "response",
-            Self::TooLarge => "too_large",
-            Self::Unreachable => "unreachable",
-        }
+    pub(crate) fn cause(self) -> String {
+        self.to_value()
     }
 
     pub(crate) fn sentence(self, host: Option<&str>) -> String {
@@ -80,6 +82,8 @@ impl AppRefusal {
 /// Keeps document reads to one per address and a few at once across the server.
 pub(crate) struct ClientDocumentReads {
     addresses: Mutex<HashMap<String, Weak<AddressTurn>>>,
+    // Addresses that just failed in passing, with when each may be read again.
+    resting: Mutex<HashMap<String, SystemTime>>,
     in_flight: Semaphore,
 }
 
@@ -87,6 +91,7 @@ impl Default for ClientDocumentReads {
     fn default() -> Self {
         Self {
             addresses: Mutex::default(),
+            resting: Mutex::default(),
             in_flight: Semaphore::new(READS_IN_FLIGHT),
         }
     }
@@ -114,21 +119,43 @@ impl ClientDocumentReads {
             .unwrap_or_else(PoisonError::into_inner);
         addresses.remove(client_id);
     }
+
+    fn rests(&self, client_id: &str, now: SystemTime) -> bool {
+        let resting = self.resting.lock().unwrap_or_else(PoisonError::into_inner);
+        resting.get(client_id).is_some_and(|until| now < *until)
+    }
+
+    fn rest(&self, client_id: &str, now: SystemTime) {
+        let mut resting = self.resting.lock().unwrap_or_else(PoisonError::into_inner);
+        resting.retain(|_, until| now < *until);
+        resting.insert(client_id.to_owned(), now + REST_AFTER_UNREACHABLE);
+    }
 }
 
-/// Refuses a document app whose stored document is switched off, refused or a day old.
+/// Refuses a document app that is switched off, or whose stored document was refused or is a day old.
 pub(crate) fn require_current_document(
     state: &AuthState,
     client: &Model,
 ) -> Result<(), AuthorizationError> {
-    let current = state.config.client_metadata_documents
-        && client
-            .metadata_fetched_at
-            .is_some_and(|at| age(state, at) < LAST_GOOD_FOR);
-    if client.metadata_url.is_some() && !current {
-        return Err(AuthorizationError::InvalidParameter("client_id"));
+    if client.metadata_url.is_none() {
+        return Ok(());
     }
-    Ok(())
+    if !state.config.client_metadata_documents {
+        return Err(AuthorizationError::NotFound);
+    }
+    if client
+        .metadata_fetched_at
+        .is_some_and(|at| age(state, at) < LAST_GOOD_FOR)
+    {
+        return Ok(());
+    }
+    // A copy that only got old has no stored cause: nothing renewed it.
+    let refusal = client
+        .metadata_refusal
+        .as_ref()
+        .and_then(|cause| AppRefusal::try_from_value(cause).ok())
+        .unwrap_or(AppRefusal::Unreachable);
+    Err(app_refused(refusal, document_host(client).as_deref()))
 }
 
 pub(crate) fn document_host(client: &Model) -> Option<String> {
@@ -167,33 +194,20 @@ pub(crate) async fn refresh_document_client(
     if age.is_some_and(|age| age < FRESH_FOR) {
         return Ok(());
     }
-    let read = match *failed {
-        Some(refusal) => Read::Refused(refusal),
-        None => {
-            let read = read_client(state, account_id, &url).await?;
-            if let Read::Refused(refusal) = read {
-                *failed = Some(refusal);
-                // Only the requests already waiting share a failure; a later one reads again.
-                state.identity.client_document_reads.end_turn(client_id);
-            }
-            read
-        }
-    };
     // The last good document serves through a limit or a passing failure.
     let usable = age.is_some_and(|age| age < LAST_GOOD_FOR);
-    match read {
+    let reads = &state.identity.client_document_reads;
+    if usable && reads.rests(client_id, state.clock.now()) {
+        return Ok(());
+    }
+    match read_in_turn(state, account_id, &url, &mut failed, usable).await? {
         Read::Stored => Ok(()),
         Read::Limited(_) | Read::Refused(AppRefusal::Unreachable) if usable => Ok(()),
         Read::Limited(retry_after) => Err(AuthorizationError::TooManyAppChecks {
             retry_after,
             retry_at: retry_at(state.clock.as_ref(), retry_after)?,
         }),
-        Read::Refused(refusal) => {
-            if refusal != AppRefusal::Unreachable {
-                forget_document(state, client_id).await?;
-            }
-            Err(app_refused(refusal, url.host_str()))
-        }
+        Read::Refused(refusal) => Err(app_refused(refusal, url.host_str())),
     }
 }
 
@@ -201,11 +215,17 @@ pub(crate) async fn refresh_document_client(
 type AddressTurn = AsyncMutex<Option<AppRefusal>>;
 
 const ADDRESS_MAX_BYTES: usize = 512;
+// Fillers that print as empty space but count as letters, marks or symbols.
+const BLANKS: [char; 6] = [
+    '\u{34f}', '\u{115f}', '\u{1160}', '\u{2800}', '\u{3164}', '\u{ffa0}',
+];
 const FRESH_FOR: Duration = Duration::from_secs(5 * 60);
 // The longest a stored document serves, to a consent page or a decision.
 const LAST_GOOD_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 const READS_IN_FLIGHT: usize = 8;
 const BUSY_RETRY: Duration = Duration::from_secs(60);
+// How long a good copy serves after a passing failure before the address is read again.
+const REST_AFTER_UNREACHABLE: Duration = Duration::from_secs(60);
 const READ_LIMIT_WINDOW: Duration = Duration::from_secs(60 * 60);
 // An account gets far fewer reads than a host, so one account can't use up a host's.
 const ACCOUNT_READS: u32 = 10;
@@ -320,6 +340,34 @@ async fn document_age(
     Ok(fetched_at.map(|at| age(state, at)))
 }
 
+/// Reads the address once for this request and the ones waiting on `failed`.
+async fn read_in_turn(
+    state: &AuthState,
+    account_id: Uuid,
+    url: &Url,
+    failed: &mut Option<AppRefusal>,
+    usable: bool,
+) -> Result<Read, AuthorizationError> {
+    if let Some(refusal) = *failed {
+        return Ok(Read::Refused(refusal));
+    }
+    let read = read_client(state, account_id, url).await?;
+    let Read::Refused(refusal) = read else {
+        return Ok(read);
+    };
+    let reads = &state.identity.client_document_reads;
+    if refusal != AppRefusal::Unreachable {
+        // Only the request that read forgets, before its turn ends, so a later copy stays.
+        forget_document(state, url.as_str(), refusal).await?;
+    } else if usable {
+        reads.rest(url.as_str(), state.clock.now());
+    }
+    *failed = Some(refusal);
+    // Only the requests already waiting share a failure; a later one reads again.
+    reads.end_turn(url.as_str());
+    Ok(Read::Refused(refusal))
+}
+
 async fn read_client(
     state: &AuthState,
     account_id: Uuid,
@@ -364,12 +412,42 @@ async fn read_client(
     }
 }
 
-/// How long to wait when the account or the document's host has no read left.
+/// How long to wait when the account or the document's host has no read left; such a read counts
+/// against neither.
 async fn over_limit(
     state: &AuthState,
     account_id: Uuid,
     host: &str,
 ) -> Result<Option<Duration>, AuthorizationError> {
+    let transaction = state.database.begin_write().await?;
+    let mut reservations = Vec::new();
+    let counted = count_read(state, &transaction, account_id, host, &mut reservations).await;
+    let outcome = match counted {
+        Ok(()) => state
+            .database
+            .commit_write(transaction)
+            .await
+            .map(|()| None)
+            .map_err(AuthorizationError::from),
+        Err(RateLimitError::Exceeded { retry_after }) => {
+            transaction.rollback().await?;
+            Ok(Some(retry_after))
+        }
+        Err(error) => Err(anyhow::Error::from(error).into()),
+    };
+    if !matches!(outcome, Ok(None)) {
+        release_reads(state, reservations).await;
+    }
+    outcome
+}
+
+async fn count_read(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+    host: &str,
+    reservations: &mut Vec<RateLimitReservation>,
+) -> Result<(), RateLimitError> {
     let identity = &state.identity;
     let account = (
         DOCUMENT_ACCOUNT_PREFIX,
@@ -383,13 +461,22 @@ async fn over_limit(
             NonZeroU32::new(reads).unwrap_or(NonZeroU32::MIN),
         );
         let key = identity.hash_key.limiter_key(prefix, &value);
-        match check_rate_limit(identity.rate_limits.as_ref(), &key, &window).await {
-            Ok(()) => {}
-            Err(RateLimitError::Exceeded { retry_after }) => return Ok(Some(retry_after)),
-            Err(error) => return Err(anyhow::Error::from(error).into()),
+        let store = identity.rate_limits.as_ref();
+        window
+            .reserve(store, transaction, &key, reservations)
+            .await?;
+    }
+    Ok(())
+}
+
+// A store outside the database keeps what a rolled-back transaction counted, until released.
+async fn release_reads(state: &AuthState, reservations: Vec<RateLimitReservation>) {
+    for reservation in reservations {
+        let store = &state.identity.rate_limits;
+        if let Err(error) = store.release_reservation(reservation).await {
+            tracing::warn!(%error, "could not release a client metadata document read");
         }
     }
-    Ok(None)
 }
 
 fn check_document(
@@ -415,9 +502,8 @@ fn check_document(
     };
     if !public
         || redirect_uris.is_empty()
-        || name.trim().is_empty()
         || name.len() > name_max_bytes
-        || name.chars().any(misleads)
+        || !is_readable_name(&name)
         || blank(&document.software_id)
         || blank(&document.software_version)
     {
@@ -432,20 +518,35 @@ fn check_document(
     Ok((name, metadata))
 }
 
-// Characters that hide, reorder or split the name a person reads before connecting.
+// A person approves an app by its name, so it must show, and hide, reorder or split nothing.
+fn is_readable_name(name: &str) -> bool {
+    hidden_chars(name).next().is_none()
+        && !name.chars().any(misleads)
+        && name.chars().any(is_visible)
+}
+
+// What `hidden_chars` lets through in running text. It alone judges the two joiners.
 fn misleads(character: char) -> bool {
-    character.is_control()
-        || matches!(
-            character,
-            '\u{ad}'
-                | '\u{61c}'
-                | '\u{200b}'
-                | '\u{200e}'
-                | '\u{200f}'
-                | '\u{2028}'..='\u{202e}'
-                | '\u{2060}'
-                | '\u{2066}'..='\u{2069}'
-                | '\u{feff}'
+    let unseen = matches!(
+        get_general_category(character),
+        GeneralCategory::Control
+            | GeneralCategory::Format
+            | GeneralCategory::LineSeparator
+            | GeneralCategory::ParagraphSeparator
+    );
+    BLANKS.contains(&character) || (unseen && !matches!(character, '\u{200c}' | '\u{200d}'))
+}
+
+fn is_visible(character: char) -> bool {
+    !character.is_whitespace()
+        && !matches!(
+            get_general_category(character),
+            GeneralCategory::EnclosingMark
+                | GeneralCategory::Format
+                | GeneralCategory::NonspacingMark
+                | GeneralCategory::PrivateUse
+                | GeneralCategory::SpacingMark
+                | GeneralCategory::Unassigned
         )
 }
 
@@ -467,6 +568,7 @@ async fn store_document(
         first_authorized_at: Set(None),
         metadata_url: Set(Some(client_id.to_owned())),
         metadata_fetched_at: Set(Some(now)),
+        metadata_refusal: Set(None),
     };
     let transaction = state.database.begin_write().await?;
     OAuthClientRepository::new(&transaction)
@@ -477,10 +579,14 @@ async fn store_document(
 }
 
 // A removed or refused document must not serve again, neither here nor at a decision.
-async fn forget_document(state: &AuthState, client_id: &str) -> Result<(), AuthorizationError> {
+async fn forget_document(
+    state: &AuthState,
+    client_id: &str,
+    refusal: AppRefusal,
+) -> Result<(), AuthorizationError> {
     let transaction = state.database.begin_write().await?;
     OAuthClientRepository::new(&transaction)
-        .forget_document(client_id)
+        .forget_document(client_id, refusal.cause())
         .await?;
     state.database.commit_write(transaction).await?;
     Ok(())

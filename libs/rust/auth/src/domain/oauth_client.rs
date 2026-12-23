@@ -85,6 +85,7 @@ pub(crate) async fn register_client(
         first_authorized_at: Set(None),
         metadata_url: Set(None),
         metadata_fetched_at: Set(None),
+        metadata_refusal: Set(None),
     };
     let transaction = database.begin_write().await?;
     OAuthClientRepository::new(&transaction)

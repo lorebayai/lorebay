@@ -13,6 +13,15 @@ use thiserror::Error;
 use tokio::net::lookup_host;
 use url::{Host, Url};
 
+/// Reads the client metadata document an app publishes at its `https` address.
+pub trait ClientDocumentSource: Send + Sync {
+    /// Returns the body of the document at `url`, at most 5 KiB.
+    fn fetch<'a>(
+        &'a self,
+        url: &'a Url,
+    ) -> BoxFuture<'a, Result<Vec<u8>, ClientDocumentFetchError>>;
+}
+
 /// Why a client metadata document could not be read.
 #[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
 pub enum ClientDocumentFetchError {
@@ -26,18 +35,6 @@ pub enum ClientDocumentFetchError {
     #[error("the address could not be reached")]
     Unreachable,
 }
-
-/// Reads the client metadata document an app publishes at its `https` address.
-pub trait ClientDocumentSource: Send + Sync {
-    /// Returns the body of the document at `url`, at most 5 KiB.
-    fn fetch<'a>(
-        &'a self,
-        url: &'a Url,
-    ) -> BoxFuture<'a, Result<Vec<u8>, ClientDocumentFetchError>>;
-}
-
-const MAX_DOCUMENT_BYTES: usize = 5 * 1024;
-const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The source that reads documents from public internet addresses only.
 pub fn default_client_document_source() -> anyhow::Result<Arc<dyn ClientDocumentSource>> {
@@ -58,6 +55,9 @@ pub fn default_client_document_source() -> anyhow::Result<Arc<dyn ClientDocument
         .build()?;
     Ok(Arc::new(PublicWeb(client)))
 }
+
+const MAX_DOCUMENT_BYTES: usize = 5 * 1024;
+const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
 
 struct PublicWeb(Client);
 
@@ -157,6 +157,13 @@ async fn read_document(mut response: Response) -> Result<Vec<u8>, ClientDocument
     if status != StatusCode::OK || !is_json(&response) {
         return Err(ClientDocumentFetchError::Response);
     }
+    // A declared size is refused before a slow body can hold one of the few reads in flight.
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_DOCUMENT_BYTES as u64)
+    {
+        return Err(ClientDocumentFetchError::TooLarge);
+    }
     let mut document = Vec::new();
     while let Some(chunk) = response
         .chunk()
@@ -184,10 +191,36 @@ fn is_json(response: &Response) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Error, ErrorKind};
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    use axum::body::{Bytes, HttpBody};
     use axum::http::Response as HttpResponse;
-    use reqwest::{Response, header};
+    use http_body::{Frame, SizeHint};
+    use reqwest::{Body, Response, header};
 
     use super::{ClientDocumentFetchError, is_public, read_document};
+
+    /// A body that may declare a length, then sends one chunk or drops the connection.
+    struct Sent(Option<u64>, Option<Bytes>);
+
+    impl HttpBody for Sent {
+        type Data = Bytes;
+        type Error = Error;
+
+        fn poll_frame(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<Option<Result<Frame<Bytes>, Error>>> {
+            let chunk = self.1.take().ok_or(ErrorKind::ConnectionReset.into());
+            Poll::Ready(Some(chunk.map(Frame::data)))
+        }
+
+        fn size_hint(&self) -> SizeHint {
+            self.0.map_or_else(SizeHint::default, SizeHint::with_exact)
+        }
+    }
 
     fn answer(status: u16, content_type: &str, bytes: usize) -> Response {
         Response::from(
@@ -233,6 +266,32 @@ mod tests {
         let document = read_document(answer(200, "application/cimd+json; charset=utf-8", 5120));
 
         assert_eq!(document.await.unwrap().len(), 5120);
+    }
+
+    #[tokio::test]
+    async fn read_document_refuses_a_body_over_the_limit_declared_or_not() {
+        let cases = [
+            Sent(Some(10_000_000), None),
+            Sent(None, Some(Bytes::from(vec![b'x'; 5121]))),
+        ];
+
+        for body in cases {
+            let declared = body.0;
+            let response = Response::from(
+                HttpResponse::builder()
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::wrap(body))
+                    .unwrap(),
+            );
+
+            let result = read_document(response).await;
+
+            assert_eq!(
+                result,
+                Err(ClientDocumentFetchError::TooLarge),
+                "{declared:?}"
+            );
+        }
     }
 
     #[tokio::test]

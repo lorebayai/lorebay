@@ -27,6 +27,9 @@ const APP: &str = "https://desktop.ledger.example/oauth/client.json";
 const CALLBACK: &str = "https://desktop.ledger.example/oauth/callback";
 const STALE: Duration = Duration::from_secs(5 * 60 + 1);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+const OTHERS: [&str; 10] = [
+    "bea", "cal", "dee", "eli", "fay", "gus", "hal", "ida", "jon", "kit",
+];
 
 /// Serves the documents a test publishes and counts the reads.
 #[derive(Default)]
@@ -41,7 +44,7 @@ struct Apps {
     harness: AuthHarness,
     state: AuthState,
     documents: Arc<Documents>,
-    alice: String,
+    session: String,
     elapsed: Duration,
 }
 
@@ -69,15 +72,17 @@ impl ClientDocumentSource for Documents {
     ) -> BoxFuture<'a, Result<Vec<u8>, ClientDocumentFetchError>> {
         async move {
             self.reads.fetch_add(1, Ordering::SeqCst);
-            self.entered.notify_one();
-            let _open = self.gate.read().await;
-            self.pages
+            // The answer is what the app served when the read arrived, however late it lands.
+            let page = self
+                .pages
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .get(url.as_str())
                 .cloned()
-                .unwrap_or(Err(ClientDocumentFetchError::Response))
-                .map(|document| document.to_string().into_bytes())
+                .unwrap_or(Err(ClientDocumentFetchError::Response));
+            self.entered.notify_one();
+            let _open = self.gate.read().await;
+            page.map(|document| document.to_string().into_bytes())
         }
         .boxed()
     }
@@ -88,7 +93,8 @@ impl Apps {
         let harness = AuthHarness::new(db).await?;
         let seed = Uuid::now_v7();
         harness.create_org(seed, "seed").await?;
-        let (_, mut parts) = harness.apply_org(seed, "seed", &["alice"]).await?;
+        let people = [&["alice"], OTHERS.as_slice()].concat();
+        let (_, mut parts) = harness.apply_org(seed, "seed", &people).await?;
         let documents = Arc::new(Documents::default());
         parts.insert(documents.clone() as Arc<dyn ClientDocumentSource>);
         let state = auth_state(&parts)?;
@@ -96,7 +102,7 @@ impl Apps {
             harness,
             state,
             documents,
-            alice: String::new(),
+            session: String::new(),
             elapsed: Duration::ZERO,
         };
         apps.advance(Duration::ZERO).await?;
@@ -107,8 +113,12 @@ impl Apps {
     async fn advance(&mut self, by: Duration) -> Result<()> {
         self.elapsed += by;
         self.harness.clock.set(SystemTime::now() + self.elapsed);
-        let session = create_browser_session(&self.state, "alice").await?;
-        self.alice = token(&session)?.to_owned();
+        self.sign_in("alice").await
+    }
+
+    async fn sign_in(&mut self, name: &str) -> Result<()> {
+        let session = create_browser_session(&self.state, name).await?;
+        self.session = token(&session)?.to_owned();
         Ok(())
     }
 
@@ -119,7 +129,7 @@ impl Apps {
         body: Value,
         expected: StatusCode,
     ) -> Result<Value> {
-        let response = auth_request(&self.state, method, path, body, Some(&self.alice)).await?;
+        let response = auth_request(&self.state, method, path, body, Some(&self.session)).await?;
         response_json(response, expected).await
     }
 
@@ -236,6 +246,9 @@ async fn get_sign_in_request_refuses_app_whose_document_cannot_be_used() -> Resu
         let large = "https://large.example/client.json";
         let secret = "https://secret.example/client.json";
         let address = "https://203.0.113.7/client.json";
+        let blank = "https://blank.example/client.json";
+        apps.documents
+            .publish(blank, document(blank, "\u{200c}", CALLBACK));
         apps.documents
             .publish(APP, document(APP, "Ledger Desktop", CALLBACK));
         apps.documents
@@ -258,6 +271,7 @@ async fn get_sign_in_request_refuses_app_whose_document_cannot_be_used() -> Resu
             (large, CALLBACK, "too_large", "large.example"),
             (secret, CALLBACK, "invalid_document", "secret.example"),
             (address, CALLBACK, "address", "203.0.113.7"),
+            (blank, CALLBACK, "invalid_document", "blank.example"),
         ] {
             let refused = apps
                 .consent(client, redirect, StatusCode::UNPROCESSABLE_ENTITY)
@@ -266,7 +280,7 @@ async fn get_sign_in_request_refuses_app_whose_document_cannot_be_used() -> Resu
             assert_eq!(refused["cause"], cause, "{client}");
             assert_eq!(refused["host"], host, "{client}");
         }
-        assert_eq!(apps.documents.reads(), 4);
+        assert_eq!(apps.documents.reads(), 5);
         Ok(())
     })
     .await
@@ -279,15 +293,17 @@ async fn get_sign_in_request_reads_document_again_once_it_is_five_minutes_old() 
         apps.documents
             .publish(APP, document(APP, "Ledger", CALLBACK));
         apps.consent(APP, CALLBACK, StatusCode::OK).await?;
-        apps.documents
-            .publish(APP, document(APP, "Ledger Desktop", CALLBACK));
+        apps.documents.publish(
+            APP,
+            document(APP, "Ledger \u{1f469}\u{200d}\u{1f4bb}", CALLBACK),
+        );
 
         let fresh = apps.consent(APP, CALLBACK, StatusCode::OK).await?;
         apps.advance(STALE).await?;
         let stale = apps.consent(APP, CALLBACK, StatusCode::OK).await?;
 
         assert_eq!(fresh["tool"]["name"], "Ledger");
-        assert_eq!(stale["tool"]["name"], "Ledger Desktop");
+        assert_eq!(stale["tool"]["name"], "Ledger \u{1f469}\u{200d}\u{1f4bb}");
         assert_eq!(apps.documents.reads(), 2);
         Ok(())
     })
@@ -327,19 +343,29 @@ async fn get_sign_in_request_refuses_removed_document_while_its_sign_in_refreshe
         apps.documents
             .publish(APP, document(APP, "Ledger Desktop", CALLBACK));
         apps.consent(APP, CALLBACK, StatusCode::OK).await?;
+        // A code and a document both last five minutes, so the codes are issued later.
+        apps.advance(Duration::from_secs(4 * 60)).await?;
         let code = apps.code(APP, CALLBACK).await?;
+        let unexchanged = apps.code(APP, CALLBACK).await?;
         let tokens = apps.exchange(APP, CALLBACK, &code, StatusCode::OK).await?;
         apps.documents
             .set(APP, Err(ClientDocumentFetchError::Response));
-        apps.advance(STALE).await?;
+        apps.advance(Duration::from_secs(61)).await?;
 
         let refused = apps
             .consent(APP, CALLBACK, StatusCode::UNPROCESSABLE_ENTITY)
             .await?;
-        apps.decide(APP, CALLBACK, StatusCode::UNPROCESSABLE_ENTITY)
+        let decided = apps
+            .decide(APP, CALLBACK, StatusCode::UNPROCESSABLE_ENTITY)
+            .await?;
+        let exchanged = apps
+            .exchange(APP, CALLBACK, &unexchanged, StatusCode::BAD_REQUEST)
             .await?;
 
         assert_eq!(refused["cause"], "response");
+        assert_eq!(decided["code"], "sign_in.app_refused");
+        assert_eq!(decided["cause"], "response");
+        assert_eq!(exchanged["error"], "invalid_grant");
         apps.refresh(APP, &tokens, StatusCode::OK).await?;
         Ok(())
     })
@@ -358,16 +384,22 @@ async fn get_sign_in_request_serves_last_document_for_a_day_when_reads_fail() ->
 
         apps.advance(STALE).await?;
         let kept = apps.consent(APP, CALLBACK, StatusCode::OK).await?;
+        apps.consent(APP, CALLBACK, StatusCode::OK).await?;
+        let rested = apps.documents.reads();
+        apps.advance(Duration::from_secs(61)).await?;
+        apps.consent(APP, CALLBACK, StatusCode::OK).await?;
         apps.advance(DAY).await?;
-        apps.decide(APP, CALLBACK, StatusCode::UNPROCESSABLE_ENTITY)
+        let decided = apps
+            .decide(APP, CALLBACK, StatusCode::UNPROCESSABLE_ENTITY)
             .await?;
         let refused = apps
             .consent(APP, CALLBACK, StatusCode::UNPROCESSABLE_ENTITY)
             .await?;
 
         assert_eq!(kept["tool"]["name"], "Ledger Desktop");
+        assert_eq!(decided["cause"], "unreachable");
         assert_eq!(refused["cause"], "unreachable");
-        assert_eq!(apps.documents.reads(), 3);
+        assert_eq!((rested, apps.documents.reads()), (2, 4));
         Ok(())
     })
     .await
@@ -400,6 +432,30 @@ async fn get_sign_in_request_reads_document_once_for_requests_that_arrive_togeth
             answer?;
         }
         assert_eq!(apps.documents.reads(), 2);
+
+        apps.documents
+            .set(APP, Err(ClientDocumentFetchError::Response));
+        apps.advance(STALE).await?;
+        let closed = apps.documents.gate.write().await;
+        let refused = StatusCode::UNPROCESSABLE_ENTITY;
+        let requests = join_all((0..3).map(|_| apps.consent(APP, CALLBACK, refused)));
+        let restore = async {
+            apps.documents.entered.notified().await;
+            let session = create_browser_session(&apps.state, "alice").await;
+            apps.documents
+                .publish(APP, document(APP, "Ledger Desktop", CALLBACK));
+            drop(closed);
+            session
+        };
+        let (answers, session) = join(requests, restore).await;
+
+        session?;
+        for answer in answers {
+            assert_eq!(answer?["cause"], "response");
+        }
+        apps.consent(APP, CALLBACK, StatusCode::OK).await?;
+        apps.decide(APP, CALLBACK, StatusCode::CREATED).await?;
+        assert_eq!(apps.documents.reads(), 4);
         Ok(())
     })
     .await
@@ -409,6 +465,19 @@ async fn get_sign_in_request_reads_document_once_for_requests_that_arrive_togeth
 async fn get_sign_in_request_limits_document_reads_when_account_made_ten() -> Result<()> {
     with_database(async |db| {
         let mut apps = Apps::new(db).await?;
+        // Ten others use up one host's reads; what it then refuses alice must cost her nothing.
+        for name in OTHERS.iter().chain(&["alice"]) {
+            apps.sign_in(name).await?;
+            let expected = if *name == "alice" {
+                StatusCode::TOO_MANY_REQUESTS
+            } else {
+                StatusCode::UNPROCESSABLE_ENTITY
+            };
+            for number in 0..10 {
+                let address = format!("https://busy.example/{name}-{number}.json");
+                apps.consent(&address, CALLBACK, expected).await?;
+            }
+        }
         apps.documents
             .publish(APP, document(APP, "Ledger Desktop", CALLBACK));
         apps.consent(APP, CALLBACK, StatusCode::OK).await?;
@@ -427,7 +496,7 @@ async fn get_sign_in_request_limits_document_reads_when_account_made_ten() -> Re
 
         assert_eq!(limited["code"], "sign_in.too_many_app_checks");
         assert!(limited["retry_at"].is_string(), "{limited}");
-        assert_eq!(apps.documents.reads(), 10);
+        assert_eq!(apps.documents.reads(), 110);
         Ok(())
     })
     .await

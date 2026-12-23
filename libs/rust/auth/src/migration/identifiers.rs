@@ -70,6 +70,7 @@ pub(super) enum OauthClient {
     Id,
     Metadata,
     MetadataFetchedAt,
+    MetadataRefusal,
     MetadataUrl,
     Table,
 }

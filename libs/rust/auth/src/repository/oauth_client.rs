@@ -62,6 +62,7 @@ impl<'a, C: ConnectionTrait> OAuthClientRepository<'a, C> {
                         Column::ClientName,
                         Column::Metadata,
                         Column::MetadataFetchedAt,
+                        Column::MetadataRefusal,
                     ])
                     .to_owned(),
             )
@@ -71,12 +72,17 @@ impl<'a, C: ConnectionTrait> OAuthClientRepository<'a, C> {
     }
 
     /// Stops a document app's stored copy from serving until it is read again.
-    pub(crate) async fn forget_document(&self, metadata_url: &str) -> Result<(), DbErr> {
+    pub(crate) async fn forget_document(
+        &self,
+        metadata_url: &str,
+        refusal: String,
+    ) -> Result<(), DbErr> {
         Entity::update_many()
             .col_expr(
                 Column::MetadataFetchedAt,
                 Expr::value(None::<DateTimeWithTimeZone>),
             )
+            .col_expr(Column::MetadataRefusal, Expr::value(refusal))
             .filter(Column::MetadataUrl.eq(metadata_url))
             .exec(self.connection)
             .await?;

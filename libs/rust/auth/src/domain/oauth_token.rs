@@ -16,6 +16,7 @@ use super::access::{
     lock_agent_graph,
 };
 use super::authorization::lists_redirect;
+use super::client_document::require_current_document;
 use super::device_sign_in::{DeviceError, exchange_device_code};
 use super::oauth_client::RegisteredClientMetadata;
 use super::person_sign_in::{
@@ -370,7 +371,8 @@ fn agent_sign_in_model(
 ) -> Result<ActiveModel, TokenError> {
     let metadata =
         RegisteredClientMetadata::parse(&client.metadata).map_err(anyhow::Error::from)?;
-    // A document's list can change between the consent and this first exchange.
+    // A document can be withdrawn, or change its list, between the consent and this first exchange.
+    require_current_document(state, &client).map_err(|_| TokenError::InvalidGrant)?;
     if !lists_redirect(&metadata, &code.redirect_uri) {
         return Err(TokenError::InvalidGrant);
     }

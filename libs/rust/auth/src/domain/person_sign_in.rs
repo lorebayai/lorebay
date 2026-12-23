@@ -135,7 +135,7 @@ pub struct Identity {
     pub(crate) account_changes: Arc<Notify>,
     #[builder(default = password_check_slots())]
     pub(crate) password_checks: Arc<Semaphore>,
-    #[builder(default)]
+    #[builder(default = Arc::default())]
     pub(crate) client_document_reads: Arc<ClientDocumentReads>,
     #[builder(default = None)]
     pub(crate) setup_link_used: Option<Arc<dyn SetupLinkUsedCallback>>,

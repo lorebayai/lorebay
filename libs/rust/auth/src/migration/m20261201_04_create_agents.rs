@@ -118,6 +118,16 @@ fn oauth_client() -> TableCreateStatement {
         .col(timestamp_with_time_zone_null(
             OauthClient::MetadataFetchedAt,
         ))
+        .col(text_null(OauthClient::MetadataRefusal))
+        .check((
+            "oauth_client_metadata_refusal_check",
+            Expr::col(OauthClient::MetadataRefusal).is_in([
+                "client_id_mismatch",
+                "invalid_document",
+                "response",
+                "too_large",
+            ]),
+        ))
         .to_owned()
 }
 
