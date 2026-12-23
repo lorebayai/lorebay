@@ -147,6 +147,8 @@ pub(crate) struct RevisionsQuery {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct RequestRevisionResponse {
     request_id: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     proposal_id: String,
     revision: i64,
     current: bool,
@@ -182,6 +184,7 @@ impl TryFrom<RequestRevision> for RequestRevisionResponse {
     fn try_from(revision: RequestRevision) -> Result<Self, Self::Error> {
         Ok(Self::builder()
             .request_id(revision.request_id)
+            .short_link(revision.short_link)
             .proposal_id(revision.proposal_id)
             .revision(revision.revision)
             .current(revision.current)

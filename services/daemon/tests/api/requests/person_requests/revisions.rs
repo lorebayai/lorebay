@@ -144,6 +144,8 @@ async fn assert_kept_revisions(server: &Server, person: &Value, third: &Value) -
     assert_eq!(revisions, [3, 2, 1]);
     assert_eq!(items[0]["author"]["name"], "alice");
     assert_eq!(items[0]["agent"]["name"], "Submitting agent");
+    assert!(third["short_link"].is_string());
+    assert_eq!(items[0]["short_link"], third["short_link"]);
     assert_eq!(millis(&items[0]["at"]), third["proposals"][0]["revised_at"]);
     assert_eq!(items[2]["content"], "[secret removed by Lorebay]");
 
