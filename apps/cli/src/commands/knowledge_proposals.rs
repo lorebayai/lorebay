@@ -14,15 +14,17 @@ use super::records::{self, RecordKind};
 use super::{Listing, next_page, read_page};
 
 /// Finds a proposal's space and ID from its ID, or from its request's key, address or short link,
-/// followed by `/K-<n>` when the request holds several proposals.
+/// followed by `/K-<n>` when the request holds several proposals. A request also gives the
+/// proposed entry's key.
 pub(super) async fn named(
     store: &Store,
     supplied: Option<&str>,
     proposal: &str,
-) -> Result<(Space, String)> {
+) -> Result<(Space, String, Option<String>)> {
     let id = proposal.rsplit_once('#').map_or(proposal, |(_, id)| id);
     if Uuid::parse_str(id).is_ok() {
-        return Space::item(store, supplied, proposal, KNOWLEDGE_GROUP);
+        let (space, id) = Space::item(store, supplied, proposal, KNOWLEDGE_GROUP)?;
+        return Ok((space, id, None));
     }
     let (request, entry) = match proposal.rsplit_once('/') {
         Some((request, key)) if key.starts_with("K-") && is_knowledge_key(key) => {
@@ -45,11 +47,13 @@ pub(super) async fn named(
             None,
         )
         .await?;
-    let id = one_of(&body, entry)?;
-    Ok((space, id))
+    let proposal = one_of(&body, entry)?;
+    let id = proposal["id"].as_str().ok_or_else(invalid_response)?;
+    let key = proposal["target"]["key"].as_str().map(str::to_owned);
+    Ok((space, id.to_owned(), key))
 }
 
-fn one_of(request: &Value, entry: Option<&str>) -> Result<String> {
+fn one_of<'a>(request: &'a Value, entry: Option<&str>) -> Result<&'a Value> {
     let proposals = request["proposals"]
         .as_array()
         .ok_or_else(invalid_response)?;
@@ -57,7 +61,7 @@ fn one_of(request: &Value, entry: Option<&str>) -> Result<String> {
         .iter()
         .filter(|proposal| entry.is_none_or(|key| proposal["target"]["key"] == key));
     match (matching.next(), matching.next()) {
-        (Some(only), None) => Ok(only["id"].as_str().ok_or_else(invalid_response)?.to_owned()),
+        (Some(only), None) => Ok(only),
         (Some(_), Some(_)) => Err(Failure::local(
             CLI_USAGE,
             "The request holds several changes; add the entry's key, such as R-15/K-3.",

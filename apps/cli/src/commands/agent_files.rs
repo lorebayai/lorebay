@@ -13,7 +13,7 @@ use crate::args::{AgentFileCommand, Page};
 use crate::constants::{AMBIGUOUS_RECORD, CLI_CONNECTION, CLI_USAGE, FILE_GROUP};
 use crate::credentials::Store;
 use crate::error::{Failure, Result};
-use crate::http::{Http, invalid_response};
+use crate::http::{Http, invalid_response, required_text};
 use crate::output::{self, Field, Fields, Outcome};
 
 use super::records::{self, RecordKind};
@@ -185,6 +185,31 @@ pub(super) async fn file_id_on_task(space: &Space, task: &str, name: &str) -> Re
     task_file_groups(&page, task)
         .find_map(|group| group["files"][0]["id"].as_str().map(str::to_owned))
         .ok_or_else(Failure::not_found)
+}
+
+/// Matches a file's name and a link's title or address, and refuses to pick among several.
+pub(super) async fn only_file_id_on_task(space: &Space, task: &str, name: &str) -> Result<String> {
+    let page = files_named_on_task(space, task, name).await?;
+    let files: Vec<_> = task_file_groups(&page, task)
+        .flat_map(|group| group["files"].as_array().into_iter().flatten())
+        .collect();
+    match files.as_slice() {
+        [] => Err(Failure::not_found()),
+        [only] => Ok(required_text(only, "id")?.to_owned()),
+        several => {
+            let choices: Vec<_> = several
+                .iter()
+                .filter_map(|file| file["key"].as_str().or_else(|| file["id"].as_str()))
+                .map(output::safe)
+                .collect();
+            let detail = format!(
+                "Several files on {task} are named {}; name one: {}.",
+                output::safe(name),
+                choices.join(", ")
+            );
+            Err(Failure::local(CLI_USAGE, detail))
+        }
+    }
 }
 
 pub(super) async fn exact_file_id_on_task(space: &Space, task: &str, name: &str) -> Result<String> {

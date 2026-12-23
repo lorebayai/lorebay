@@ -33,6 +33,10 @@ pub struct Model {
     pub fresh_challenge: Option<String>,
     #[sea_orm(column_type = "Text", nullable, unique)]
     pub refresh_token_hash: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub recovery_hash: Option<String>,
+    pub recovery_expires_at: Option<DateTimeWithTimeZone>,
+    pub recovery_key: Option<Uuid>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

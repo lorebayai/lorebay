@@ -6,14 +6,16 @@ use sea_orm::prelude::DateTimeWithTimeZone;
 use uuid::Uuid;
 
 use crate::entity::{
-    agent_arrival, space_goal, space_goal_pursuit, space_knowledge_proposal, space_person_request,
-    space_request_assignment, space_request_relay, space_task, space_task_verdict,
+    agent_arrival, space_goal, space_goal_finding, space_goal_pursuit, space_knowledge_proposal,
+    space_person_request, space_request_assignment, space_request_relay, space_task,
+    space_task_verdict,
 };
 use crate::{RequestAudience, ServerWordsInput};
 
 use super::agent_waiting::worded_request;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
+use super::notification_reads::format_month_day;
 use super::person_request_list::person as named_person;
 use super::request_arrivals::ArrivalItem;
 use super::request_decide::{decision_channel, decision_outcome};
@@ -21,12 +23,19 @@ use super::request_relays::relay_channel;
 use super::spaces::space_address;
 use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson};
 
+/// A finding that changed its check's state, with the check's number.
+pub(super) struct FlippedCheck {
+    pub finding: space_goal_finding::Model,
+    pub number: i64,
+}
+
 pub(super) struct ArrivalLookups<'a> {
     pub names: &'a HashMap<String, String>,
     pub space_slugs: &'a HashMap<Uuid, String>,
     pub tasks: &'a HashMap<Uuid, space_task::Model>,
     pub goals: &'a HashMap<Uuid, space_goal::Model>,
     pub pursuits: &'a HashMap<Uuid, space_goal_pursuit::Model>,
+    pub flips: &'a HashMap<Uuid, FlippedCheck>,
     pub requests: &'a HashMap<Uuid, space_person_request::Model>,
     pub assignments: &'a HashMap<Uuid, space_request_assignment::Model>,
     pub proposals: &'a HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
@@ -304,6 +313,37 @@ pub(super) fn format_goal_dropped(
     lookups: &ArrivalLookups<'_>,
 ) -> Option<ArrivalItem> {
     format_goal_notice(row, lookups, "goal_dropped")
+}
+
+pub(super) fn format_check_flipped(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    let FlippedCheck { finding, number } = lookups.flips.get(&row.source_id?)?;
+    let goal = lookups.goals.get(&finding.goal_id)?;
+    let goal_key = format_key(KeyKind::Goal, goal.number);
+    let address = goal_web_address(lookups, goal.space_id, &goal_key);
+    let words = if lookups.audience == RequestAudience::SharedChannel {
+        format!("A goal's check changed · open in Lorebay: {address}")
+    } else {
+        let actor = person_name(lookups.names, row.actor_person_id);
+        let change = if finding.state == "passed" {
+            format!("passed · {actor} checked this")
+        } else {
+            format!("failed · failure reported by {actor}")
+        };
+        format!(
+            "{} of {goal_key} {change} · {}",
+            format_key(KeyKind::Check, *number),
+            format_month_day(finding.created_at)
+        )
+    };
+    Some(goal_item(
+        row,
+        lookups,
+        ("check_flipped", None),
+        (goal_key, address, words),
+    ))
 }
 
 pub(super) fn format_pursuit_released(

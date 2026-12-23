@@ -102,6 +102,23 @@ impl WriteKey {
         })
     }
 
+    /// What this command line's unanswered write was bound to.
+    pub async fn saved_target(store: &Store, sign_in: &SignIn) -> Result<Option<WriteTarget>> {
+        let _lock = store.lock().await?;
+        store.with_state(sign_in.id, StateAccess::ReadOnly, |state| {
+            let command = command_arguments();
+            let target = state.and_then(|state| {
+                let pending = state.pending.iter().find(|pending| {
+                    pending.command == command
+                        && pending.kept_space == sign_in.kept_space
+                        && now().saturating_sub(pending.created_at) < RETENTION_SECONDS
+                })?;
+                pending.write_target.clone()
+            });
+            Ok((false, target))
+        })
+    }
+
     pub async fn begin_private(
         store: &Store,
         sign_in: &SignIn,
@@ -225,6 +242,14 @@ fn missing_write_entry(store: &Store) -> Failure {
     } else {
         Failure::login_required()
     }
+}
+
+/// A write that already holds another target sends nothing and keeps it.
+pub(crate) fn bound_elsewhere() -> Failure {
+    Failure::local(
+        CLI_CREDENTIALS,
+        "Another run of this command is changing something else, so nothing was sent. Run it again.",
+    )
 }
 
 fn another_command_finished() -> Failure {

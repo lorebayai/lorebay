@@ -6,6 +6,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use uuid::Uuid;
 
+use super::check_state::Board;
 use super::*;
 use crate::domain::TASK_REASON_MAX_CHARACTERS;
 use crate::domain::agent_departure::bounded_reason_name;
@@ -13,21 +14,23 @@ use crate::domain::key::{KeyKind, format_key};
 use crate::domain::request_arrivals::NewArrival;
 use crate::domain::stored::require_stored_id;
 use crate::entity::{
-    space_goal as goal, space_goal_check as check, space_goal_term_check as term_check,
-    space_goal_terms as terms, space_task,
+    space_goal as goal, space_goal_check as check, space_goal_finding as finding,
+    space_goal_term_check as term_check, space_goal_terms as terms, space_task,
 };
 use crate::{Caller, Write, people_names};
 
 pub(super) type Names = HashMap<String, String>;
 
-pub(super) async fn names<C: ConnectionTrait>(
+pub(super) async fn names<'a, C: ConnectionTrait>(
     tx: &C,
     tenant: &str,
-    rows: &[goal::Model],
+    (rows, findings): (&[goal::Model], impl Iterator<Item = &'a finding::Model>),
     terms: &[terms::Model],
     checks: &[term_check::Model],
 ) -> Result<Names, GoalError> {
-    let mut ids = HashSet::new();
+    let mut ids: HashSet<_> = findings
+        .map(|finding| finding.person_id.to_string())
+        .collect();
     for row in rows {
         ids.insert(row.owner_person_id.to_string());
         ids.extend(row.passed_from_person_id.map(|id| id.to_string()));
@@ -209,6 +212,7 @@ pub(super) fn checks(
     identities: &[check::Model],
     rows: &[term_check::Model],
     names: &Names,
+    board: &Board,
 ) -> Result<Vec<GoalCheck>, GoalError> {
     let numbers: HashMap<_, _> = identities.iter().map(|row| (row.id, row.number)).collect();
     rows.iter()
@@ -216,7 +220,7 @@ pub(super) fn checks(
             let number = numbers
                 .get(&row.check_id)
                 .ok_or_else(|| anyhow::anyhow!("Missing goal check identity"))?;
-            Ok(GoalCheck {
+            let mut check = GoalCheck {
                 id: row.check_id,
                 key: format_key(KeyKind::Check, *number),
                 wording: text(&row.wording, names)?,
@@ -228,15 +232,14 @@ pub(super) fn checks(
                     .transpose()?,
                 kind: enum_value(&row.kind)?,
                 target: target(row)?,
-                decider: row
-                    .decider_person_id
-                    .map(|id| person(names, id))
-                    .transpose()?,
-                state: "not_checked".into(),
-                state_line: "Not checked".into(),
+                decider: None,
+                state: String::new(),
+                state_line: String::new(),
                 reset: None,
                 findings: Vec::new(),
-            })
+            };
+            board.fill(&mut check, row, names)?;
+            Ok(check)
         })
         .collect()
 }

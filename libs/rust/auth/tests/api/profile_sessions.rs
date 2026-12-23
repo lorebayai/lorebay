@@ -6,11 +6,12 @@ use axum::Router;
 use axum::http::{Method, StatusCode};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use chrono::{DateTime, Utc};
 use lorebay_auth::{
-    AccountInbound, AuthState, ClaimsConfig, Config, OidcProvider, SecondStepPass, SessionsEnd,
-    SignInCapabilities, SignInKind, SignInMethod, SignUpMode,
+    AccountInbound, AuthState, ClaimsConfig, Config, FlowMode, OidcProvider, SecondStepPass,
+    SessionsEnd, SignInCapabilities, SignInKind, SignInMethod, SignUpMode,
 };
-use lorebay_http::IdempotencyKey;
+use lorebay_http::{ApiTime, IdempotencyKey};
 use lorebay_testkit::mark_passkey_session;
 use lorebay_types::{Clock, Secret};
 use serde_json::{Value, json};
@@ -440,6 +441,33 @@ async fn create_session_returns_validation_failed_when_hosted_provider_is_unlist
             "provider":"google"}),
         )
         .await?;
+        account.guard.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_session_returns_validation_failed_when_recovery_claim_names_provider() -> Result<()>
+{
+    with_database(async |db| {
+        let account = org_free_account(db).await?;
+        account.harness.store.set_recovery_mode(FlowMode::Hosted);
+        let auth = &account.harness.state;
+        let now = auth.clock.now().duration_since(UNIX_EPOCH)?.as_secs();
+        let link = account.issue(now, json!(["otp"]), now).await?;
+        let deadline = DateTime::<Utc>::from(auth.clock.now() + Duration::from_secs(1800));
+
+        let refusal = auth_json(
+            auth,
+            (Method::POST, "/me/sessions"),
+            json!({"method":"hosted", "provider":"google",
+                "recovery_expires_at":ApiTime(deadline)}),
+            Some(link.expose()),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await?;
+
+        assert_eq!(refusal["errors"][0]["field"], "provider", "{refusal}");
         account.guard.finish().await
     })
     .await

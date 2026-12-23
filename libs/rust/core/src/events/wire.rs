@@ -49,6 +49,11 @@ pub const GOAL_HEALTH_CHANGED: EventKind = EventKind {
     name: "goal.health_changed",
     version: 1,
 };
+/// Records finding.added.
+pub const FINDING_ADDED: EventKind = EventKind {
+    name: "finding.added",
+    version: 1,
+};
 /// Records goal.pursuit_started.
 pub const GOAL_PURSUIT_STARTED: EventKind = EventKind {
     name: "goal.pursuit_started",
@@ -424,6 +429,7 @@ const CORE_KINDS: &[EventKind] = &[
     GOAL_HEALTH_CHANGED,
     GOAL_PURSUIT_STARTED,
     GOAL_PURSUIT_RELEASED,
+    FINDING_ADDED,
     GOAL_SET,
     GOAL_OWNER_CHANGED,
     KNOWLEDGE_DISMISSED,
@@ -529,6 +535,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ChangeGoalGates => "ChangeGoalGates",
         WriteOperation::ChangeGoalHealth => "ChangeGoalHealth",
         WriteOperation::DropGoal => "DropGoal",
+        WriteOperation::AddFinding => "AddFinding",
         WriteOperation::PursueGoal => "PursueGoal",
         WriteOperation::ReleaseGoal => "ReleaseGoal",
         WriteOperation::ReopenGoal => "ReopenGoal",
@@ -551,6 +558,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ChangeMember => "ChangeMember",
         WriteOperation::ChangePerson => "ChangePerson",
         WriteOperation::ChangePersonGrants => "ChangePersonGrants",
+        WriteOperation::ChangePassword => "ChangePassword",
         WriteOperation::ChangeProfile => "ChangeProfile",
         WriteOperation::ChangeNotificationSettings => "ChangeNotificationSettings",
         WriteOperation::ChangeSpace => "ChangeSpace",
@@ -658,6 +666,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::AddPin => Some(PIN_ADDED),
         WriteOperation::ChangeGoal | WriteOperation::ChangeGoalGates => Some(GOAL_TERMS_CHANGED),
         WriteOperation::DropGoal => Some(GOAL_DROPPED),
+        WriteOperation::AddFinding => Some(FINDING_ADDED),
         WriteOperation::PursueGoal => Some(GOAL_PURSUIT_STARTED),
         WriteOperation::ReleaseGoal => Some(GOAL_PURSUIT_RELEASED),
         WriteOperation::ReopenGoal => Some(GOAL_REOPENED),
@@ -679,6 +688,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ChangeMember => Some(MEMBER_CHANGED),
         WriteOperation::ChangePerson => Some(PERSON_CHANGED),
         WriteOperation::ChangePersonGrants => Some(PERSON_GRANTS_CHANGED),
+        WriteOperation::ChangePassword => None,
         WriteOperation::ChangeProfile => None,
         WriteOperation::ChangeNotificationSettings => None,
         WriteOperation::ChangeSpace => Some(SPACE_CHANGED),
@@ -844,6 +854,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ChangeGoalGates
         | WriteOperation::ChangeGoalHealth
         | WriteOperation::DropGoal
+        | WriteOperation::AddFinding
         | WriteOperation::PursueGoal
         | WriteOperation::ReleaseGoal
         | WriteOperation::ReopenGoal
@@ -869,6 +880,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ChangeNotificationSettings
         | WriteOperation::ChangePerson
         | WriteOperation::ChangePersonGrants
+        | WriteOperation::ChangePassword
         | WriteOperation::ChangeProfile
         | WriteOperation::ChangeQuietFlags
         | WriteOperation::ChangeSpace
