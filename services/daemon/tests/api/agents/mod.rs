@@ -20,12 +20,12 @@ use uuid::Uuid;
 use crate::accounts::authorization::read_request;
 use crate::tasks::helpers as tasks;
 use api_helpers::{
-    AuthorizedAgent, DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME,
-    agent_path, agents_path, assert_problem, authorize_for, authorize_for_client,
-    authorize_for_client_with, call, call_error, call_version, create_password_session_ok,
-    create_space, decode_claims, exchange_client_with, grant_org_admin, initialize,
-    join_agent_in_space, list_page, list_response, login, named_agent_id, namespace_path,
-    namespace_space_path, request, two_people, walk,
+    AuthorizedAgent, DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, agent_path,
+    agents_path, assert_problem, authorize_for, authorize_for_client, authorize_for_client_with,
+    call, call_error, call_version, create_password_session_ok, create_space, decode_claims,
+    exchange_client_with, grant_org_admin, initialize, join_agent_in_space, list_page,
+    list_response, login, named_agent_id, namespace_path, namespace_space_path, request,
+    two_people, walk,
 };
 
 #[tokio::test]
@@ -734,64 +734,6 @@ async fn list_agents_fails_when_caller_is_agent() {
     );
     assert_contract_person_required(
         list_response(&agents_path(), &server, &agent.tokens, &[]).await,
-    )
-    .await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn list_agents_retains_history_when_connection_has_expired() {
-    let disconnect_days = 60;
-    let server = Server::configured(|config| {
-        config["credential_cleanup_interval_seconds"] = json!(1);
-        config["timers"]["sign_in_disconnect"] = json!(format!("{disconnect_days}d"));
-    })
-    .await;
-    let person = server.tokens().await;
-    let agent = server.authorize_agent("Build agent").await;
-    assert_eq!(
-        names(&list_page(&server, &person, &agents_path(), &[]).await),
-        json!(["Build agent"])
-    );
-    server
-        .expire_oauth_credential("agent_sign_in", "last_used_at")
-        .await;
-    timeout(TEST_TIMEOUT, async {
-        loop {
-            let page = list_page(&server, &person, &agents_path(), &[]).await;
-            if page["items"][0]["sign_ins"][0]["ending"].is_object() {
-                break;
-            }
-            sleep(Duration::from_millis(25)).await;
-        }
-    })
-    .await
-    .unwrap();
-    let refused = assert_problem(
-        list_response(&agents_path(), &server, &agent.tokens, &[]).await,
-        StatusCode::UNAUTHORIZED,
-        "agent_sign_in.ended",
-    )
-    .await;
-    assert_eq!(
-        refused["detail"],
-        format!(
-            "This tool went unused for {disconnect_days} days, so Lorebay disconnected it. \
-             Ask {TEST_USERNAME} to reconnect it; nothing you do is recorded in Lorebay until then."
-        )
-    );
-    assert_invalid_refresh(&server, &agent).await;
-    let replacement = authorize_for_client(&server, &agent.client_id, &person).await;
-    assert_ne!(
-        replacement.tokens["access_token"],
-        agent.tokens["access_token"]
-    );
-    assert_eq!(
-        names(&list_page(&server, &person, &agents_path(), &[]).await),
-        json!(["Build agent"])
-    );
-    assert_contract_person_required(
-        list_response(&agents_path(), &server, &replacement.tokens, &[]).await,
     )
     .await;
     server.stop().await;

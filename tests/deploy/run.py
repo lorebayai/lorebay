@@ -1058,13 +1058,21 @@ class Suite:
             restart()
             require(self.fingerprint() == original, "Rejected pair replaced TLS after restart")
             self.say("PASS certificate_rejection_keeps_live_pair_after_reload_and_restart " + diagnostic)
+
+        def expect_fingerprint(digest, message):
+            # Exiting nginx workers can still accept connections briefly after a reload.
+            deadline = time.monotonic() + 5
+            while self.fingerprint() != digest:
+                require(time.monotonic() < deadline, message)
+                time.sleep(0.1)
+
         replace("replacement.pem", "replacement.key")
-        replacement = self.fingerprint()
         expected = hashlib.sha256(ssl.PEM_cert_to_DER_cert((self.root / "replacement.pem").read_text())).hexdigest()
-        require(replacement == expected and replacement != original, "Replacement certificate was not served")
+        require(expected != original, "Replacement certificate was not served")
+        expect_fingerprint(expected, "Replacement certificate was not served")
         replace("certificate.pem", "key.pem")
         self.ready()
-        require(self.fingerprint() == original, "Supplied certificate was not restored")
+        expect_fingerprint(original, "Supplied certificate was not restored")
         self.say("PASS certificate_replacement_serves_new_pair_and_restores_supplied_pair")
 
     def compose_checks(self):

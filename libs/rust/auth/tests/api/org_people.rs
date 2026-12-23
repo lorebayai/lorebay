@@ -1,6 +1,5 @@
 use std::cell::RefCell;
 use std::pin::pin;
-use std::slice::from_ref;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,8 +10,8 @@ use futures_util::TryFutureExt;
 use lorebay_auth::{
     AccountInbound, AuthState, ChangedOrgPerson, CheckedOrgPerson, CreatedOrg, NewOrg,
     OrgPersonChange, OrgPersonError, OrgPersonTarget, PersonCaller, ProfileChange, VerifiedCaller,
-    WEB_API_SURFACE, active_org_admins_in, caller_resolver, change_org_person_checked_in,
-    change_org_person_in, change_profile, create_org, delete_account, org_members_in, org_role_in,
+    WEB_API_SURFACE, caller_resolver, change_org_person_checked_in, change_org_person_in,
+    change_profile, create_org, delete_account, org_members_in, org_role_in,
     previous_account_addresses_in,
 };
 use lorebay_core::OrgRole::{Admin, Member};
@@ -96,7 +95,6 @@ async fn org_role_read_returns_none_for_removed_person() -> Result<()> {
         );
         let role = org_role_in(&tx, tenant, person).await?;
         assert_eq!((role.role, role.active), (Some(OrgRole::Admin), true));
-        assert_eq!(active_org_admins_in(&tx, tenant).await?, from_ref(person));
         for person in [&other.person.id, "invalid"] {
             let role = org_role_in(&tx, tenant, person).await?;
             assert_eq!((role.role, role.active), (None, false));
@@ -115,7 +113,6 @@ async fn org_role_read_returns_none_for_removed_person() -> Result<()> {
                 .await?
                 .is_empty()
         );
-        assert!(active_org_admins_in(&connection, tenant).await?.is_empty());
         let members = org_members_in(&connection, tenant).await?;
         assert_eq!(members.len(), 1);
         assert_ne!(members[0].person_id, *person);
@@ -126,10 +123,10 @@ async fn org_role_read_returns_none_for_removed_person() -> Result<()> {
         let read = begin_read(state.database.connection()).await?;
         let role = org_role_in(&read, tenant, person).await?;
         assert_eq!((role.role, role.active), (None, false));
-        assert_eq!(
-            active_org_admins_in(&read, &other.tenant.id).await?,
-            from_ref(&other.person.id)
-        );
+        let other_members = org_members_in(&read, &other.tenant.id).await?;
+        assert!(other_members.iter().any(
+            |member| member.person_id == other.person.id && member.role == Some(OrgRole::Admin)
+        ));
         read.commit().await?;
         harness
             .delete_org(Uuid::parse_str(&other.tenant.id)?)
@@ -174,7 +171,6 @@ async fn member_read_returns_address_and_deleting_state_for_tenant_alone() -> Re
         let read = begin_read(state.database.connection()).await?;
         let role = org_role_in(&read, &alice.id, &personal.id).await?;
         assert_eq!((role.role, role.active), (None, true));
-        assert!(active_org_admins_in(&read, &alice.id).await?.is_empty());
         read.commit().await?;
         let mut expected = harness
             .people_in(&org.tenant.id)
@@ -751,8 +747,13 @@ impl RoleFixture {
         let id = self.target.to_string();
         let member = org_role_in(db, &self.org.id, &id).await?;
         assert_eq!((member.role, member.active), (role, role.is_some()));
-        let admins = active_org_admins_in(db, &self.org.id).await?;
-        assert_eq!(admins.contains(&id), role == Some(Admin));
+        let members = org_members_in(db, &self.org.id).await?;
+        assert_eq!(
+            members
+                .iter()
+                .any(|item| item.person_id == id && item.role == Some(Admin)),
+            role == Some(Admin)
+        );
         assert_eq!(self.person().await?.name, name);
         let records = self.h.snapshot_records();
         assert_eq!(

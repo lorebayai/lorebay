@@ -77,7 +77,7 @@ pub struct RouteCall {
     pub object_ids: Vec<Uuid>,
 }
 
-/// A SHA-256 digest of a canonical call or a bulk run's whole input.
+/// A SHA-256 digest of a canonical call.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RequestDigest([u8; 32]);
 
@@ -134,7 +134,6 @@ pub enum IdempotencyError {
 
 impl RequestDigest {
     /// Wraps the bytes of a SHA-256 digest the Host decoded from the wire.
-    /// Bulk registration stores the bytes exactly as given.
     pub fn from_bytes(bytes: [u8; 32]) -> Self {
         Self(bytes)
     }
@@ -313,8 +312,6 @@ enum CallerKind {
 #[derive(Clone, Debug, PartialEq, EnumIter, DeriveActiveEnum)]
 #[sea_orm(rs_type = "String", db_type = "Text")]
 pub(super) enum Mode {
-    #[sea_orm(string_value = "bulk")]
-    Bulk,
     #[sea_orm(string_value = "single")]
     Single,
 }

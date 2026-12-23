@@ -124,24 +124,6 @@ impl From<TenantError> for OrgPersonError {
     }
 }
 
-/// Lists only this live tenant's active admins, ordered by person ID.
-pub async fn active_org_admins_in<C: ConnectionTrait>(
-    connection: &C,
-    tenant: &str,
-) -> Result<Vec<String>, TenantError> {
-    require_live_tenant(connection, tenant).await?;
-    Ok(AccountPersonRepository { connection }
-        .active_roles(
-            require_stored_id(tenant)?,
-            None,
-            Some(OrgRole::Admin.as_str()),
-        )
-        .await?
-        .into_iter()
-        .map(|row| row.person_id.to_string())
-        .collect())
-}
-
 /// Reads active members in this live tenant, ordered by person ID; hosts control address disclosure.
 pub async fn org_members_in<C: ConnectionTrait>(
     connection: &C,
