@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useTransition } from "react";
 import { newIdempotencyKey } from "../../shell/action-result";
 import { useAppNavigate } from "../../shell/navigation";
 import { Opening } from "../../shell/opening";
@@ -144,7 +144,7 @@ export function FocusedRequestClient({
   const phone = phoneOverride ?? mediaPhone;
 
   const [tracked, setTracked] = useState(model);
-  const [closing, setClosing] = useState(false);
+  const [leaving, startLeaving] = useTransition();
   const [hold, setHold] = useState<ClientHold | undefined>(() =>
     clientHold(model?.hold),
   );
@@ -162,7 +162,6 @@ export function FocusedRequestClient({
   if (tracked !== model) {
     setTracked(model);
     if (tracked?.id !== model?.id) {
-      setClosing(false);
       setError(undefined);
       setErrorCode(undefined);
       setFailedWrite(undefined);
@@ -186,16 +185,17 @@ export function FocusedRequestClient({
   }, [hold, router]);
 
   const closeDrawer = useCallback(() => {
-    setClosing(true);
-    if (onClose) {
-      onClose();
-      return;
-    }
-    const next = new URLSearchParams(window.location.search);
-    next.delete("request");
-    const query = next.toString();
-    router.replace(query ? `${pathname}?${query}` : pathname, {
-      scroll: false,
+    startLeaving(() => {
+      if (onClose) {
+        onClose();
+        return;
+      }
+      const next = new URLSearchParams(window.location.search);
+      next.delete("request");
+      const query = next.toString();
+      router.replace(query ? `${pathname}?${query}` : pathname, {
+        scroll: false,
+      });
     });
   }, [onClose, pathname, router]);
 
@@ -414,7 +414,7 @@ export function FocusedRequestClient({
   const view = (
     <FocusedRequestView
       variant={variant}
-      open={variant === "drawer" ? !closing : undefined}
+      open={variant === "drawer" ? !leaving : undefined}
       onClose={variant === "drawer" ? closeDrawer : undefined}
       request={request}
       knowledgeReview={knowledgeReview}

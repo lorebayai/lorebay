@@ -67,7 +67,7 @@ under the signed-in reader's access.
 
 Hosts serving the account pages must set `logging.serverFunctions` to `false`
 in their Next.js configuration because development Server Function logs can
-include private form state such as the signup receipt.
+include private form state such as the signup receipt. Hosts also set `experimental.validateRSCRequestHeaders` to `false`: the proxy drops `Next-Url` when a page asks for its own address, and Next would otherwise answer each such request with a chain of redirects. This turns off Next's guard for shared caches, so keep every page `private, no-store`. A base path needs nothing more.
 
 | Variable | Meaning |
 | --- | --- |

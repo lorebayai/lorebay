@@ -7,6 +7,26 @@ export function relativeWebPath(base: string, path: string) {
   return withinBasePath(path, prefix) ? path.slice(prefix.length) || "/" : path;
 }
 
+export function decodeSegment(segment: string) {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+/** Whether two pathnames name one page, however each segment is percent-encoded. */
+export function samePath(left: string, right: string): boolean {
+  const segments = (path: string) =>
+    path.split("/").filter(Boolean).map(decodeSegment);
+  const others = segments(right);
+  const own = segments(left);
+  return (
+    own.length === others.length &&
+    own.every((segment, index) => segment === others[index])
+  );
+}
+
 export function navigationTarget(base: string, href: string, current: string) {
   const configured = new URL(base);
   const prefix = configured.pathname.replace(/\/+$/u, "");
