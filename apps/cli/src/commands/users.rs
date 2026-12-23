@@ -21,7 +21,7 @@ pub(super) async fn run(
         PersonCommand::Change { person, name, role } => change(store, &person, name, role).await,
         PersonCommand::Remove { person, id, yes } => {
             if let Some(agent) = &store.agent {
-                return agent_shell::refuse_person_only(store, agent, "person remove").await;
+                return agent_shell::refuse_person_only(store, agent, "person remove", None).await;
             }
             person_remove::run(store, person, id, yes, mode).await
         }
