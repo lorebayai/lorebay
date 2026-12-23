@@ -7,7 +7,9 @@
   "decline": {
     "duplicateOf": "Duplicate of…",
     "notNeeded": "Not needed",
-    "wrongApproach": "Wrong approach"
+    "wrongApproach": "Wrong approach",
+    "notTrue": "Not true",
+    "wrongPlace": "Wrong place"
   },
   "changeTag": {
     "incomplete": "Incomplete",
@@ -75,5 +77,9 @@
   },
   "decision": {
     "unavailable": "{brand} couldn’t record that decision. Try again."
+  },
+  "stepUp": {
+    "channel": "on the step-up page",
+    "channelFrom": "on the step-up page, opened from {from}"
   }
 }

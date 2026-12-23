@@ -55,12 +55,26 @@ export type ReasonDraft = {
 
 export const emptyReason: ReasonFieldValue = { selectedId: null, text: "" };
 
-export const declineKnowledge: readonly ReasonFieldOption[] = [
-  { id: "duplicate", label: "Duplicate of…" },
-  { id: "untrue", label: "Not true", value: "Not true" },
-  { id: "place", label: "Wrong place", value: "Wrong place" },
-  { id: "unneeded", label: "Not needed", value: "Not needed" },
-];
+export function declineKnowledge(t: Translate): readonly ReasonFieldOption[] {
+  return [
+    { id: "duplicate", label: t("web.requests.decline.duplicateOf") },
+    {
+      id: "untrue",
+      label: t("web.requests.decline.notTrue"),
+      value: "Not true",
+    },
+    {
+      id: "place",
+      label: t("web.requests.decline.wrongPlace"),
+      value: "Wrong place",
+    },
+    {
+      id: "unneeded",
+      label: t("web.requests.decline.notNeeded"),
+      value: "Not needed",
+    },
+  ];
+}
 export function declineResult(t: Translate): readonly ReasonFieldOption[] {
   return [
     { id: "duplicate", label: t("web.requests.decline.duplicateOf") },

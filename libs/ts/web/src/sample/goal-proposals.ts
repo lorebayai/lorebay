@@ -57,7 +57,7 @@ export function proposalWithDraft(
         ? undefined
         : draft.budget === proposal.budget?.limit
           ? proposal.budget
-          : { limit: draft.budget, words: { text: money(draft.budget) } },
+          : { limit: draft.budget, words: { text: money("en", draft.budget) } },
     checks: draft.checks.map(({ wording, proof }, index) => {
       const id = draft.checkRecords?.[index]?.id ?? `C-${String(index + 1)}`;
       const previous = proposal.checks.find((check) => check.id === id);

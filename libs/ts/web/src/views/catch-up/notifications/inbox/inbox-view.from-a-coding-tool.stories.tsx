@@ -1,3 +1,4 @@
+import { englishTranslator } from "../../../../sample/translator";
 import { Button } from "@lorebay/ui/button";
 import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import type { Meta, StoryObj } from "@storybook/react-vite";
@@ -34,7 +35,7 @@ import { stepUpChannel } from "../../../spaces/requests/step-up/model";
 import { StepUpView } from "../../../spaces/requests/step-up/step-up-view";
 
 type Landing = "receipt" | "offline" | "read-only";
-const channel = stepUpChannel("Claude Code");
+const channel = stepUpChannel(englishTranslator, "Claude Code");
 
 function OwnAgentStepUpStory({
   kind,

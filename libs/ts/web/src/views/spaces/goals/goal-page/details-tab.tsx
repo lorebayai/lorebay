@@ -62,7 +62,7 @@ function GoalSpend({
   agent,
 }: GoalSpendProps) {
   const locale = useLocale();
-  const format = (amount: number) => money(amount, currency);
+  const format = (amount: number) => money(locale, amount, currency);
   const elapsed = Math.max(1, elapsedDays(started, asOf));
   const daysToLimit =
     budgetUnitReportCount >= 2 && used !== undefined && used > 0

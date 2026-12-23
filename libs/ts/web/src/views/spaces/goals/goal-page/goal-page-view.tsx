@@ -155,11 +155,11 @@ function goalFacts(locale: string, props: GoalPageViewProps): Fact[] {
   if (spend)
     facts.push({
       label: spend.used === undefined ? "Budget" : "Spent",
-      value: money(spend.used ?? spend.limit, spend.currency),
+      value: money(locale, spend.used ?? spend.limit, spend.currency),
       detail:
         spend.used === undefined
           ? undefined
-          : `of ${money(spend.limit, spend.currency)}`,
+          : `of ${money(locale, spend.limit, spend.currency)}`,
       figure: (
         <FactMeter
           share={

@@ -236,7 +236,7 @@ function recordedTerms(
       ownership,
       ...(budget === undefined
         ? []
-        : [{ label: "Budget", value: money(budget) }]),
+        : [{ label: "Budget", value: money("en", budget) }]),
       ...(gates.length
         ? [{ label: "Ask before", value: gates.join(" · ") }]
         : []),
@@ -1082,7 +1082,7 @@ function GoalRecordStory({
         ? [
             {
               label: "Budget",
-              value: `${money(visible.spend.limit)} per ${visible.period}${details.spend?.reports.length ? "" : " · nothing reported"}`,
+              value: `${money("en", visible.spend.limit)} per ${visible.period}${details.spend?.reports.length ? "" : " · nothing reported"}`,
             },
           ]
         : []),

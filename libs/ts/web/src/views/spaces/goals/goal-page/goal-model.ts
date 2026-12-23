@@ -157,8 +157,8 @@ export function elapsedDays(start: string | number, end: string | number) {
   return utcDay(end) - utcDay(start);
 }
 
-export function money(amount: number, currency = "USD") {
-  return new Intl.NumberFormat("en-US", {
+export function money(locale: string, amount: number, currency = "USD") {
+  return new Intl.NumberFormat([locale, "en"], {
     style: "currency",
     currency,
     maximumFractionDigits: 2,
