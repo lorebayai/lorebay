@@ -479,17 +479,7 @@ impl Http {
 
     pub async fn refresh(&self, store: &Store, mut sign_in: CliSignIn) -> Result<CliSignIn> {
         on_bases(&sign_in.bases, &sign_in.token_endpoint)?;
-        let result = self
-            .tokens(
-                &sign_in.token_endpoint,
-                &[
-                    (RESOURCE, sign_in.bases.api.as_str()),
-                    (GRANT_TYPE, REFRESH_TOKEN),
-                    (CLIENT_ID_FIELD, CLIENT_ID),
-                    (REFRESH_TOKEN, sign_in.refresh_token.expose().as_str()),
-                ],
-            )
-            .await;
+        let result = self.refresh_grant(&sign_in).await;
         let tokens = match result {
             Ok(tokens) => tokens,
             Err(error) if error.is_ended() || error.body()[CODE] == INVALID_GRANT => {
@@ -512,6 +502,50 @@ impl Http {
         sign_in.expires_at = now().saturating_add(tokens.expires_in);
         store.update(&sign_in)?;
         Ok(sign_in)
+    }
+
+    async fn refresh_grant(&self, sign_in: &CliSignIn) -> Result<Tokens> {
+        self.tokens(
+            &sign_in.token_endpoint,
+            &[
+                (RESOURCE, sign_in.bases.api.as_str()),
+                (GRANT_TYPE, REFRESH_TOKEN),
+                (CLIENT_ID_FIELD, CLIENT_ID),
+                (REFRESH_TOKEN, sign_in.refresh_token.expose().as_str()),
+            ],
+        )
+        .await
+    }
+
+    /// Ends a sign-in already dropped from this device; says whether it is ended.
+    pub async fn end_dropped(&self, sign_in: CliSignIn) -> bool {
+        let deadline = Instant::now() + END_DROPPED_LIMIT;
+        match timeout_at(deadline, self.delete_dropped(sign_in)).await {
+            Ok(Ok(())) => true,
+            Ok(Err(error)) => already_ended(&error),
+            Err(_) => false,
+        }
+    }
+
+    // No tokens are saved and no retry key is kept: the entry is gone from the file.
+    async fn delete_dropped(&self, mut sign_in: CliSignIn) -> Result<()> {
+        let request = ApiRequest::builder()
+            .method(Method::DELETE)
+            .path(SIGN_IN_PATH)
+            .body(None)
+            .write(None)
+            .build();
+        if sign_in.expires_at > now() {
+            let auth = CallAuth::person(&sign_in);
+            match self.call(&auth, &request, &mut None).await {
+                Err(error) if can_refresh(&error) => {}
+                result => return result.map(drop),
+            }
+        }
+        on_bases(&sign_in.bases, &sign_in.token_endpoint)?;
+        sign_in.access_token = self.refresh_grant(&sign_in).await?.access_token;
+        let auth = CallAuth::person(&sign_in);
+        self.call(&auth, &request, &mut None).await.map(drop)
     }
 
     async fn call(
@@ -617,18 +651,18 @@ pub(crate) async fn logout(store: &Store) -> Result<()> {
     store.remove_sign_in(&sign_in)?;
     match result {
         Ok(_) => Ok(()),
-        Err(error)
-            if error.exit_code() == LOGIN_REQUIRED_EXIT
-                || error.is_ended()
-                || error.body()[CODE] == INVALID_GRANT =>
-        {
-            Ok(())
-        }
+        Err(error) if already_ended(&error) => Ok(()),
         Err(error) => {
             Err(error
                 .context("Local credentials removed; the sign-in was not ended on the server."))
         }
     }
+}
+
+fn already_ended(error: &Failure) -> bool {
+    error.exit_code() == LOGIN_REQUIRED_EXIT
+        || error.is_ended()
+        || error.body()[CODE] == INVALID_GRANT
 }
 
 pub(crate) fn on_bases(bases: &Bases, address: &str) -> Result<()> {
@@ -745,6 +779,7 @@ const DEFAULT_WRITE_RETRY_DELAY: Duration = Duration::from_secs(1);
 const WRITE_RETRY_LIMIT: Duration = Duration::from_secs(60);
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const END_DROPPED_LIMIT: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(35);
 const DOWNLOAD_IDLE_TIMEOUT: Duration = Duration::from_secs(35);
 

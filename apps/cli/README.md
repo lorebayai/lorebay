@@ -74,7 +74,7 @@ cargo run -p lorebay-cli -- open https://lorebay.example.com/acme/team/tasks/T-1
 cargo run -p lorebay-cli -- audit list --actor people --csv
 cargo run -p lorebay-cli -- logout
 ```
-Sign in per server/namespace (`--namespace`) via device code; `login` alone uses the last server or asks. A fresh sign-in opens the browser. In Claude Code and Codex shells, commands act as the agent (`--rationale` on `request create`/`change`/`delete`).
+Sign in per server/namespace (`--namespace`) via device code; `login` alone uses the last server or asks. A fresh sign-in opens the browser; signing in again on a device ends the sign-in it replaces. In Claude Code and Codex shells, commands act as the agent (`--rationale` on `request create`/`change`/`delete`).
 `--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available. Multiple task continuations go to stderr.
 `member list` nests agents in its Agents column and JSON. `--space` takes a slug or `<namespace>/<space>`.
 `request approve`/`decline` decide Approvals or Knowledge proposals (`approve`

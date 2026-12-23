@@ -48,6 +48,10 @@ pub(crate) struct SavedState {
 pub(crate) struct CliSignIn {
     pub id: Uuid,
     pub namespace: String,
+    /// The org keeps this when its address changes and another org takes the old one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub namespace_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[builder(default = None)]
     pub personal_account: Option<Uuid>,
@@ -237,6 +241,19 @@ pub(crate) struct CachedSpace {
     pub space_name: Option<String>,
 }
 
+impl CliSignIn {
+    fn is_replaced_by(&self, new: &Self) -> bool {
+        match &self.namespace_id {
+            Some(id) => new.namespace_id.as_ref() == Some(id),
+            // Sign-ins saved without an ID may name no person either.
+            None => {
+                self.namespace == new.namespace
+                    && (self.person_id.is_none() || self.person_id == new.person_id)
+            }
+        }
+    }
+}
+
 impl SignIn {
     pub fn lists(&self, surface: &str) -> bool {
         self.surfaces.iter().any(|listed| listed == surface)
@@ -345,6 +362,16 @@ impl Store {
                         .as_ref()
                         .is_none_or(|ns| ns == &entry.namespace)
             })
+            .collect();
+        // Of two sign-ins under one address, the later one is the org that holds it now.
+        let entries: Vec<_> = entries
+            .iter()
+            .enumerate()
+            .filter(|(index, entry)| {
+                let later = &entries[index + 1..];
+                !later.iter().any(|other| other.namespace == entry.namespace)
+            })
+            .map(|(_, entry)| *entry)
             .collect();
         match entries.as_slice() {
             [] => Ok(None),
@@ -490,19 +517,25 @@ impl Store {
         self.persist(&saved)
     }
 
-    pub fn save(&self, mut sign_in: CliSignIn) -> Result<()> {
+    /// Saves the sign-in and returns those it replaced that are to be ended on the server.
+    pub fn save(&self, mut sign_in: CliSignIn) -> Result<Vec<CliSignIn>> {
         let mut saved = self.read_saved()?.unwrap_or_default();
         let (replaced, others): (Vec<_>, Vec<_>) = saved.sign_ins.into_iter().partition(|entry| {
-            entry.bases.api == sign_in.bases.api && entry.namespace == sign_in.namespace
+            entry.bases.api == sign_in.bases.api && entry.is_replaced_by(&sign_in)
         });
         sign_in.kept_space = replaced
-            .into_iter()
+            .iter()
             .filter(|entry| entry.person_id == sign_in.person_id)
-            .find_map(|entry| entry.kept_space);
+            .find_map(|entry| entry.kept_space.clone());
         saved.sign_ins = others;
         saved.current_server = Some(sign_in.bases.api.clone());
         saved.sign_ins.push(sign_in);
-        self.persist(&saved)
+        self.persist(&saved)?;
+        // Without an ID the match was by address, which another org may have held.
+        let known = replaced
+            .into_iter()
+            .filter(|entry| entry.namespace_id.is_some());
+        Ok(known.collect())
     }
 
     pub fn update(&self, sign_in: &CliSignIn) -> Result<()> {

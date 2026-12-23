@@ -257,6 +257,7 @@ async fn save_named(store: &Store, http: &Http, mut sign_in: CliSignIn) -> Resul
     })
     .await?;
     sign_in.person_id = Some(required_text(&record, "person_id")?.to_owned());
+    sign_in.namespace_id = Some(required_text(&record, "id")?.to_owned());
     let person = required_text(&person, "name")?;
     let namespace = required_text(&record, "name")?;
     let web = Url::parse(&sign_in.bases.web).map_err(|_| invalid_response())?;
@@ -267,9 +268,25 @@ async fn save_named(store: &Store, http: &Http, mut sign_in: CliSignIn) -> Resul
         "server": host, "person": person, "namespace": namespace, "device": device,
         (DETAIL): detail,
     });
-    let _lock = store.lock().await?;
-    store.save(sign_in)?;
+    let replaced = {
+        let _lock = store.lock().await?;
+        store.save(sign_in)?
+    };
+    end_replaced(http, replaced).await?;
     Ok(Outcome::sentence(body, detail))
+}
+
+async fn end_replaced(http: &Http, replaced: Vec<CliSignIn>) -> Result<()> {
+    let mut all_ended = true;
+    for earlier in replaced {
+        all_ended &= http.end_dropped(earlier).await;
+    }
+    if !all_ended {
+        output::hint(
+            "The earlier sign-in on this device couldn't be ended. Sign it out in Settings, under Tokens.",
+        )?;
+    }
+    Ok(())
 }
 
 fn default_interval() -> u64 {
