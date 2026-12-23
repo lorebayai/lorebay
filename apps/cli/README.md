@@ -31,6 +31,7 @@ cargo run -p lorebay-cli -- space join-as-owner acme/payroll --yes
 cargo run -p lorebay-cli -- export --space acme/team --to ./team.zip
 cargo run -p lorebay-cli -- person list
 cargo run -p lorebay-cli -- person change <person-id> --role admin
+cargo run -p lorebay-cli -- person remove 'Ana Ruiz'
 cargo run -p lorebay-cli -- member list --space acme/team
 cargo run -p lorebay-cli -- member add alice --space acme/team
 cargo run -p lorebay-cli -- member change alice --role contributor --space acme/team
@@ -38,6 +39,7 @@ cargo run -p lorebay-cli -- member remove alice --space acme/team --yes
 cargo run -p lorebay-cli -- task list --own --person alice --agent '<agent-id>' --goal G-1 --state working --keyword review --space acme/team
 cargo run -p lorebay-cli -- task show T-1 --space acme/team --results
 cargo run -p lorebay-cli -- task history T-1 --space acme/team
+cargo run -p lorebay-cli -- comment add T-1 --body 'Looks good' --space acme/team
 cargo run -p lorebay-cli -- task cancel '<task-id>' --reason 'No longer needed' --yes --space acme/team
 cargo run -p lorebay-cli -- file list --space acme/team
 cargo run -p lorebay-cli -- file download F-1 --space acme/team --to ./downloads
@@ -72,8 +74,7 @@ cargo run -p lorebay-cli -- open https://lorebay.example.com/acme/team/tasks/T-1
 cargo run -p lorebay-cli -- audit list --actor people --csv
 cargo run -p lorebay-cli -- logout
 ```
-Sign in per server/namespace (`--namespace`) via device code; `login` alone uses the last server or asks.
-A fresh sign-in opens the browser. In Claude Code and Codex shells, commands act as the agent (`--rationale` on `request create`/`change`/`delete`).
+Sign in per server/namespace (`--namespace`) via device code; `login` alone uses the last server or asks. A fresh sign-in opens the browser. In Claude Code and Codex shells, commands act as the agent (`--rationale` on `request create`/`change`/`delete`).
 `--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available. Multiple task continuations go to stderr.
 `member list` nests agents in its Agents column and JSON. `--space` takes a slug or `<namespace>/<space>`.
 `request approve`/`decline` decide Approvals or Knowledge proposals (`approve`
@@ -88,8 +89,7 @@ Removal asks first in a terminal; elsewhere it needs `--yes`; last link is kept;
 Org spaces default to Open. `member add` uses the joining role unless you supply `--role`; `space change --adders contributors` lets Contributors add people.
 `space change --agent-ok` and `--agent-role` apply to future agent joins. `space rotate-join-code` leaves members connected.
 Downloads save in `--to`; `--replace` overwrites; no file upload/delete/trash. Knowledge targets also take paths. `--name` sets the name and `move --to` sets the path.
-Move and restore read the current revision. Edit, remove and Rule use `--version`. `--rule false` unmarks. Contributors propose and leads write.
-Rule approvals step up. `context` takes `--revision` and accepts text through `--body-file -`.
+Move and restore read the current revision. Edit, remove and Rule use `--version`. `--rule false` unmarks. Contributors propose and leads write. Rule approvals step up. `context` takes `--revision` and accepts text through `--body-file -`.
 
 ## Configuration
 

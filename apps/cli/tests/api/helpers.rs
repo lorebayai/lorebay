@@ -610,6 +610,30 @@ impl Server {
         self.process.0.wait().unwrap();
     }
 
+    pub async fn add_users(&mut self, usernames: &[&str]) {
+        self.stop();
+        let path = self.directory.path().join("users.json");
+        let mut users: Vec<Value> = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let hash = users[0]["password_hash"].clone();
+        users.extend(
+            usernames
+                .iter()
+                .map(|username| json!({"username": username, "password_hash": hash})),
+        );
+        fs::write(&path, serde_json::to_string(&users).unwrap()).unwrap();
+        self.process = Daemon::start(&self.directory);
+        assert!(
+            ready(
+                &self.client,
+                &format!("{}{}", self.url, self.api_prefix),
+                &self.internal_url,
+                &mut self.process,
+                &self.username
+            )
+            .await
+        );
+    }
+
     pub async fn remove_second_user(&mut self) {
         self.stop();
         let path = self.directory.path().join("users.json");
