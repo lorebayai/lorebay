@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::slice::from_ref;
 
-use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
+use sea_orm::{DatabaseTransaction, IntoActiveModel};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -11,7 +11,7 @@ use super::check_state::{
 };
 use super::health;
 use super::input::{TEXT_LIMIT, UNIT_LIMIT, clean, invalid};
-use super::pursuit::{PursuitTarget, enter, latest_row};
+use super::pursuit::{PursuitTarget, enter, latest_row, update_goal};
 use super::words::{self, Names};
 use super::{GoalError, GoalVerdict, NewFinding, NewGoalReading, RecordedFinding};
 use crate::domain::agent_file_links::LinkAddress;
@@ -49,7 +49,7 @@ pub async fn add_finding(
     require_wording(caller, &row, (number, worded), input.wording_version)?;
     let finding = new_finding(write, caller, &row, (number, worded), input).await?;
     let (finding, before) = insert_finding(write, finding).await?;
-    let updated = update_goal(write, &row, &draft, pursuit.as_ref()).await?;
+    let updated = update_goal(write, &row, pursuit.as_ref(), health::now(write)?).await?;
     record(write, caller, &row, (&finding, worded, &before));
     if before != finding.state
         && let Some(pursuit) = pursuer.filter(|p| caller.agent_id() != Some(p.agent_id))
@@ -347,31 +347,6 @@ async fn insert_finding(
     let before = previous.map_or_else(|| NOT_CHECKED.into(), |previous| previous.state);
     let finding = repository.insert(finding.into_active_model()).await?;
     Ok((finding, before))
-}
-
-/// Raises the goal's revision and derives its health from the checks' new states.
-async fn update_goal(
-    write: &mut Write<'_>,
-    row: &space_goal::Model,
-    draft: &Draft,
-    pursuit: Option<&space_goal_pursuit::Model>,
-) -> Result<space_goal::Model, GoalError> {
-    let now = health::now(write)?;
-    let standings = GoalFindingRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .states_at(&[(row.id, row.terms_version)])
-        .await?;
-    let derived = health::for_goal(row, &draft.terms, pursuit, &standings, now);
-    let mut active = row.clone().into_active_model();
-    active.revision = Set(row.revision + 1);
-    active.updated_at = Set(now.fixed_offset());
-    health::apply(write, row, &mut active, derived)?;
-    Ok(GoalRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .update(active)
-        .await?)
 }
 
 fn record(

@@ -230,7 +230,7 @@ pub async fn pursue_goal(
     }
     let now = health::now(write)?;
     let started = insert_pursuit(write, caller, &row, (agent, now)).await?;
-    let updated = update_goal(write, &row, &started, now).await?;
+    let updated = update_goal(write, &row, Some(&started), now).await?;
     let mut metadata = BTreeMap::from([("agent_id".into(), json!(agent))]);
     if let Some(previous) = latest.filter(|latest| latest.agent_id != agent) {
         metadata.insert("took_over_from".into(), json!(previous.agent_id));
@@ -270,7 +270,7 @@ pub async fn release_goal(
         ended_at: Some(now.fixed_offset()),
         ..current.clone()
     };
-    let updated = update_goal(write, &row, &ended, now).await?;
+    let updated = update_goal(write, &row, Some(&ended), now).await?;
     if !caller.is_agent() {
         queue_pursuer_notice(write, caller, "pursuit_released", (&current, None), now)?;
     }
@@ -443,10 +443,10 @@ async fn insert_pursuit(
 }
 
 /// Writes the goal's health and revision after its pursuit changed.
-async fn update_goal(
+pub(super) async fn update_goal(
     write: &mut Write<'_>,
     row: &space_goal::Model,
-    latest: &space_goal_pursuit::Model,
+    latest: Option<&space_goal_pursuit::Model>,
     now: DateTime<Utc>,
 ) -> Result<space_goal::Model, GoalError> {
     let terms = GoalTermsRepository::builder()
@@ -460,7 +460,7 @@ async fn update_goal(
         .build()
         .states_at(&[(row.id, row.terms_version)])
         .await?;
-    let derived = health::for_goal(row, &terms, Some(latest), &standings, now);
+    let derived = health::for_goal(row, &terms, latest, &standings, now);
     let mut active = row.clone().into_active_model();
     active.revision = Set(row.revision + 1);
     active.updated_at = Set(now.fixed_offset());
