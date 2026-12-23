@@ -62,6 +62,8 @@ export interface RosterPerson {
   agents: readonly RosterAgent[];
   formerAgents?: readonly RosterAgent[];
   capReason?: string;
+  /** Why the picker offers fewer roles to someone whose own role is below that limit. */
+  capNote?: string;
   roleChoices?: readonly RoleChoice[];
   lockReason?: string;
   mayRemove?: boolean;

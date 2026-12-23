@@ -556,7 +556,7 @@ function Roster({
             phone={phone}
             note={
               "lockReason" in record
-                ? (record.lockReason ?? record.capReason)
+                ? (record.lockReason ?? record.capReason ?? record.capNote)
                 : undefined
             }
             onChange={(role) => {
@@ -767,6 +767,13 @@ function Roster({
     </p>
   );
   const rowSet = filtered.slice(page * pageSize, (page + 1) * pageSize);
+  const refusalNotice = refusal && (
+    <Notice role="alert" tone="warning" className={css.notice}>
+      {refusal}
+    </Notice>
+  );
+  // The phone's record sheet covers the page, so the sheet says it.
+  const refusalInRecord = phone && Boolean(selectedPerson || selectedAgent);
   const list = (
     <div className={css.roster}>
       {rowSet.length ? (
@@ -1070,11 +1077,7 @@ function Roster({
           {receipt}
         </Notice>
       )}
-      {refusal && (
-        <Notice role="alert" tone="warning" className={css.notice}>
-          {refusal}
-        </Notice>
-      )}
+      {!refusalInRecord && refusalNotice}
       {rows.length > 0 && (
         <ListToolbar
           phone={phone}
@@ -1283,6 +1286,7 @@ function Roster({
                   receipt={receiptForAnswer}
                 />
               )}
+              {refusalInRecord && refusalNotice}
               <FactList
                 variant="detail"
                 valueStyle="plain"

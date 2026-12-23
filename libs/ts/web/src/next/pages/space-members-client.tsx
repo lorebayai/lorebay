@@ -262,6 +262,7 @@ export function SpaceMembersClient({
               action: "changeRole",
               targetName: person.name,
               spaceName: space.name,
+              agent: isAgent(person.id),
             },
           ),
         });
@@ -344,6 +345,10 @@ export function SpaceMembersClient({
     }
   }
 
+  function isAgent(id: string) {
+    return rows.some((entry) => entry.agents.some((agent) => agent.id === id));
+  }
+
   // A person is named by username; an agent by its ID and its sponsor's.
   function roleSubject(id: string) {
     for (const person of rows) {
@@ -391,6 +396,7 @@ export function SpaceMembersClient({
               action: "changeRole",
               targetName: target.name,
               spaceName: space.name,
+              agent: isAgent(target.id),
             },
           ),
         );
@@ -464,6 +470,7 @@ export function SpaceMembersClient({
               action: "changeRole",
               targetName: person.name,
               spaceName: space.name,
+              agent: isAgent(person.id),
             },
           ),
         });
@@ -534,7 +541,12 @@ export function SpaceMembersClient({
     dialog &&
     "id" in dialog &&
     removal?.refusal &&
-    !rows.some((entry) => entry.id === dialog.id && !entry.left)
+    !rows.some(
+      (entry) =>
+        !entry.left &&
+        (entry.id === dialog.id ||
+          entry.agents.some((agent) => agent.id === dialog.id)),
+    )
       ? removal.refusal
       : undefined;
 
