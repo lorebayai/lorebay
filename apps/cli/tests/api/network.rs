@@ -532,6 +532,7 @@ pub(super) const PROFILE_EMAIL_LINKS_SENT: u8 = 65;
 pub(super) const PROFILE_EMAIL_BROWSER_ONLY: u8 = 66;
 pub(super) const LOSE_PROFILE_EMAIL: u8 = 67;
 pub(super) const PROFILE_EMAIL_INVALID: u8 = 68;
+pub(super) const LOSE_PERSON_REMOVE: u8 = 69;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
@@ -792,6 +793,7 @@ fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
         && take_fault(&state.fault, LOSE_PIN_WRITE))
         || (headers.starts_with("DELETE ")
             && ((headers.contains("/members/") && take_fault(&state.fault, LOSE_MEMBER_REMOVE))
+                || (path.contains("/people/") && take_fault(&state.fault, LOSE_PERSON_REMOVE))
                 || (headers.contains("/personal-context")
                     && take_fault(&state.fault, LOSE_CONTEXT_DELETE))))
         || (headers.starts_with("PATCH ")

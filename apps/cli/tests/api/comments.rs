@@ -3,8 +3,8 @@ use serde_json::{Value, json};
 
 use crate::agent_shell::{agent_shell, find_agent_id, run_shell};
 use crate::helpers::{
-    Server, assert_json_error, assert_success, body, create, create_entry, next_command,
-    space_path, terminal_answer,
+    Server, add_namespace, assert_json_error, assert_success, body, create, create_entry,
+    next_command, space_path, terminal_answer,
 };
 
 #[tokio::test]
@@ -53,6 +53,23 @@ async fn comment_list_takes_record_by_id_or_address() {
         assert_success(&output);
         assert!(String::from_utf8_lossy(&output.stdout).ends_with(" · First\n"));
     }
+}
+
+#[tokio::test]
+async fn comment_list_takes_named_space_when_device_has_two_namespaces() {
+    let (server, space) = commented_space().await;
+    add_namespace(&server);
+
+    let list = [
+        "comment",
+        "list",
+        "K-1",
+        "--space",
+        &format!("team/{space}"),
+    ];
+    let listed = server.run(&list).await;
+
+    assert_success(&listed);
 }
 
 #[tokio::test]

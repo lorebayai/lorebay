@@ -1,8 +1,11 @@
+use std::sync::atomic::Ordering;
+
 use serde_json::{Value, json};
 
 use crate::helpers::{
     SECOND_USERNAME, Server, assert_json_error, assert_success, body, list_items, terminal_answer,
 };
+use crate::network::{LOSE_PERSON_REMOVE, Proxy};
 
 #[tokio::test]
 async fn person_remove_fails_when_name_is_shared() {
@@ -71,6 +74,26 @@ async fn person_remove_fails_when_server_refuses() {
     let refused = server.run(&remove).await;
 
     assert_json_error(&refused, 1, "person.users_file");
+}
+
+#[tokio::test]
+async fn person_remove_keeps_to_confirmed_person_when_name_passes_on_after_lost_reply() {
+    let mut proxy = Proxy::start().await;
+    proxy.login().await;
+    proxy.server.add_users(&["anna", "bobby"]).await;
+    proxy.server.enable_username_changes().await;
+    let bobby = person_id(&proxy.server, "bobby").await;
+    let remove = ["person", "remove", "anna", "--yes"];
+    proxy.fault.store(LOSE_PERSON_REMOVE, Ordering::SeqCst);
+    assert_eq!(proxy.server.run(&remove).await.status.code(), Some(8));
+    let rename = ["person", "change", &bobby, "--name", "anna"];
+    assert_success(&proxy.server.run(&rename).await);
+
+    let again = proxy.server.run(&remove).await;
+
+    assert_success(&again);
+    assert!(String::from_utf8_lossy(&again.stdout).contains("Someone else is now named anna"));
+    assert_eq!(person_id(&proxy.server, "bobby").await, bobby);
 }
 
 async fn removable_team() -> Server {

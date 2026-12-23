@@ -9,9 +9,9 @@ use uuid::Uuid;
 use crate::addressing;
 use crate::args::OutputMode;
 use crate::constants::{CLI_CONNECTION, NAMESPACES, PERSON_GROUP, VALIDATION_FAILED};
-use crate::credentials::{Session, Store};
+use crate::credentials::{Session, Store, WriteTarget};
 use crate::error::{Failure, Result};
-use crate::http::{Http, required_text};
+use crate::http::{Http, invalid_response, required_text};
 use crate::output::{self, Outcome};
 use crate::writes::WriteKey;
 
@@ -30,50 +30,120 @@ pub(super) async fn run(
             .clone()
             .filter(|given| Uuid::parse_str(given).is_ok())
     });
-    let (id, already_sent) = match named {
-        Some(id) => (id, false),
-        None => by_name(store, &session, &person.unwrap_or_default()).await?,
-    };
-    let path = api_path(&[NAMESPACES, &session.sign_in.namespace, PEOPLE, id.as_str()])?;
-    let http = Http::new()?;
-    let preview = if already_sent {
-        Value::Array(Vec::new())
-    } else {
-        preview(&http, &session, &path).await?
-    };
-    let namespace = read(&http, &session, &[]).await?;
-    let org = required_text(&namespace, "name")?;
-    let name = person_name(&http, &session, &id).await?;
-    let actor = person_name(&http, &session, required_text(&namespace, "person_id")?).await?;
-    if !already_sent {
-        print_list(&preview, mode, yes, &format!("Removing {name} from {org}:"))?;
-        if let Some(refusal) = items(&preview).find(|item| item["kind"] == "refusal") {
-            return Err(Failure::server(json!({
-                "code": refusal["code"],
-                "detail": refusal["sentence"],
-                "status": refusal["status"],
-                "exit_code": 1,
-                "preview": preview,
-            })));
-        }
-        if !yes {
-            output::confirm("Remove", &format!("{name} from {org}")).map_err(|error| {
-                if matches!(mode, OutputMode::Json) {
-                    error.local_with_preview(preview.clone())
-                } else {
-                    error
-                }
-            })?;
+    if let Some(id) = named {
+        return remove(&session, &id, None, (yes, mode)).await;
+    }
+    let write = WriteKey::begin_with_target(store, &session.sign_in).await?;
+    let name = person.unwrap_or_default();
+    let result = remove_named(&session, &name, &write, (yes, mode)).await;
+    let exit = result.as_ref().err().map_or(0, Failure::exit_code);
+    write.finish(store, exit).await?;
+    result
+}
+
+// A name can pass to someone else, so a removal sent before keeps the ID it was confirmed for.
+async fn remove_named(
+    session: &Session,
+    name: &str,
+    write: &WriteKey,
+    (yes, mode): (bool, OutputMode),
+) -> Result<Outcome> {
+    let found = people_named(&Http::new()?, session, name).await?;
+    if let Some(sent) = write.target(&session.store).await? {
+        let id = sent.id.to_string();
+        if !found.iter().any(|person| person["id"] == id.as_str()) {
+            let labels = labels(session, &id).await?;
+            let mut note = ". That finishes the removal sent before.".to_owned();
+            if !found.is_empty() {
+                let name = output::safe(name);
+                note.push_str(&format!(
+                    " Someone else is now named {name}; run this again to remove them."
+                ));
+            }
+            let sent = (Value::Array(Vec::new()), note.as_str());
+            return confirmed(session, &id, Some(write), &labels, sent).await;
         }
     }
-    let confirmed = json!({"confirm": true});
-    let done = http
-        .authorized(&session, Method::DELETE, &path, Some(&confirmed))
-        .await?;
-    let sentence = format!(
-        "{name} removed from {org} by {actor} · {}",
-        Local::now().format("%b %-d")
-    );
+    let id = only_one(&found, name)?;
+    remove(session, &id, Some(write), (yes, mode)).await
+}
+
+async fn remove(
+    session: &Session,
+    id: &str,
+    write: Option<&WriteKey>,
+    (yes, mode): (bool, OutputMode),
+) -> Result<Outcome> {
+    let preview = preview(&Http::new()?, session, &person_path(session, id)?).await?;
+    let labels = labels(session, id).await?;
+    let (org, name) = (&labels.org, &labels.name);
+    print_list(&preview, mode, yes, &format!("Removing {name} from {org}:"))?;
+    if let Some(refusal) = items(&preview).find(|item| item["kind"] == "refusal") {
+        return Err(Failure::server(json!({
+            "code": refusal["code"],
+            "detail": refusal["sentence"],
+            "status": refusal["status"],
+            "exit_code": 1,
+            "preview": preview,
+        })));
+    }
+    if !yes {
+        output::confirm("Remove", &format!("{name} from {org}")).map_err(|error| {
+            if matches!(mode, OutputMode::Json) {
+                error.local_with_preview(preview.clone())
+            } else {
+                error
+            }
+        })?;
+    }
+    if let Some(write) = write {
+        let id = Uuid::parse_str(id).map_err(|_| invalid_response())?;
+        let target = WriteTarget::builder().id(id).build();
+        write.bind_target(&session.store, target).await?;
+    }
+    confirmed(session, id, write, &labels, (preview, "")).await
+}
+
+struct Labels {
+    org: String,
+    name: String,
+    actor: String,
+}
+
+async fn labels(session: &Session, id: &str) -> Result<Labels> {
+    let http = Http::new()?;
+    let namespace = read(&http, session, &[]).await?;
+    let actor = required_text(&namespace, "person_id")?;
+    Ok(Labels {
+        org: required_text(&namespace, "name")?.to_owned(),
+        name: person_name(&http, session, id).await?,
+        actor: person_name(&http, session, actor).await?,
+    })
+}
+
+async fn confirmed(
+    session: &Session,
+    id: &str,
+    write: Option<&WriteKey>,
+    Labels { org, name, actor }: &Labels,
+    (preview, note): (Value, &str),
+) -> Result<Outcome> {
+    let http = Http::new()?;
+    let path = person_path(session, id)?;
+    let confirm = json!({"confirm": true});
+    let done = match write {
+        Some(write) => {
+            let call = (Method::DELETE, path.as_str());
+            http.authorized_keyed(session, call, Some(&confirm), write)
+                .await?
+        }
+        None => {
+            http.authorized(session, Method::DELETE, &path, Some(&confirm))
+                .await?
+        }
+    };
+    let day = Local::now().format("%b %-d");
+    let sentence = format!("{name} removed from {org} by {actor} · {day}{note}");
     let body = json!({
         "id": id,
         "preview": preview,
@@ -83,20 +153,16 @@ pub(super) async fn run(
     Ok(Outcome::sentence(body, sentence))
 }
 
+fn person_path(session: &Session, id: &str) -> Result<String> {
+    api_path(&[NAMESPACES, &session.sign_in.namespace, PEOPLE, id])
+}
+
 const PEOPLE: &str = "people";
 
-/// Finds the one person with this name, and whether an interrupted removal of them is to be resent.
-async fn by_name(store: &Store, session: &Session, name: &str) -> Result<(String, bool)> {
-    let http = Http::new()?;
-    let mut matches = people_named(&http, session, name, false).await?;
-    let mut already_sent = false;
-    if matches.is_empty() && WriteKey::has_pending(store, &session.sign_in, None).await? {
-        matches = people_named(&http, session, name, true).await?;
-        already_sent = true;
-    }
-    match matches.as_slice() {
+fn only_one(matches: &[Value], name: &str) -> Result<String> {
+    match matches {
         [] => Err(Failure::not_found()),
-        [only] => Ok((required_text(only, "id")?.to_owned(), already_sent)),
+        [only] => Ok(required_text(only, "id")?.to_owned()),
         several => {
             let mut lines = vec![format!(
                 "Several people are named {}. Run it again with --id and one of these.",
@@ -119,19 +185,14 @@ async fn by_name(store: &Store, session: &Session, name: &str) -> Result<(String
     }
 }
 
-async fn people_named(
-    http: &Http,
-    session: &Session,
-    name: &str,
-    former: bool,
-) -> Result<Vec<Value>> {
+async fn people_named(http: &Http, session: &Session, name: &str) -> Result<Vec<Value>> {
     let wanted = name.to_lowercase();
     let mut found = Vec::new();
     let mut cursor: Option<String> = None;
     loop {
         let mut query = form_urlencoded::Serializer::new(String::new());
         query.append_pair("find", name);
-        query.append_pair("former", &former.to_string());
+        query.append_pair("former", "false");
         if let Some(cursor) = &cursor {
             query.append_pair("cursor", cursor);
         }

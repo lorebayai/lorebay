@@ -5,9 +5,10 @@ use reqwest::Method;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::addressing::{Space, is_knowledge_key, resolve_sign_in_for_surface};
+use crate::addressing::{Space, is_knowledge_key};
 use crate::agent_shell;
 use crate::args::{CommentCommand, OutputMode, Page};
+use crate::commands::unsupported;
 use crate::constants::{
     CLI_CANCELLED, CLI_CONNECTION, CLI_USAGE, COMMENT_GROUP, COMMENTS_SURFACE, FILE_GROUP,
     KNOWLEDGE_GROUP, TASK_GROUP, VALIDATION_FAILED,
@@ -43,7 +44,6 @@ pub(super) async fn run(
     store: &Store,
     mode: OutputMode,
 ) -> Result<Outcome> {
-    resolve_sign_in_for_surface(store, COMMENT_GROUP, COMMENTS_SURFACE)?;
     if let Some(agent) = &store.agent {
         return agent_shell::refuse_person_only(store, agent, COMMENT_GROUP).await;
     }
@@ -216,8 +216,17 @@ async fn resolve(store: &Store, supplied: Option<&str>, input: &str) -> Result<R
     }
 }
 
+// Checked on the record's own sign-in: the device may hold sign-ins for several namespaces.
+fn require_comments(space: &Space) -> Result<()> {
+    if !space.session.sign_in.lists(COMMENTS_SURFACE) {
+        return Err(unsupported(&[COMMENT_GROUP.to_owned()]));
+    }
+    Ok(())
+}
+
 async fn proposal(store: &Store, supplied: Option<&str>, input: &str) -> Result<Record> {
     let (space, id, key) = knowledge_proposals::named(store, supplied, input).await?;
+    require_comments(&space)?;
     let key = key.ok_or_else(invalid_response)?;
     Ok(Record {
         space,
@@ -234,6 +243,7 @@ async fn read(space: &Space, path: &str) -> Result<Value> {
 
 async fn task_result(store: &Store, supplied: Option<&str>, item: &str) -> Result<Record> {
     let (space, task) = Space::item(store, supplied, item, TASK_GROUP)?;
+    require_comments(&space)?;
     let key = match records::canonical_key(&task, 'T') {
         Some(key) => key,
         None => {
@@ -256,6 +266,7 @@ async fn file(store: &Store, supplied: Option<&str>, item: &str) -> Result<Recor
         }
         _ => Space::item(store, supplied, item, FILE_GROUP)?,
     };
+    require_comments(&space)?;
     let file = match item.split_once('/') {
         Some((task, name)) => agent_files::file_id_on_task(&space, task, name).await?,
         None => item,
@@ -275,6 +286,7 @@ async fn file(store: &Store, supplied: Option<&str>, item: &str) -> Result<Recor
 
 async fn entry(store: &Store, supplied: Option<&str>, item: &str) -> Result<Record> {
     let (space, entry) = Space::item(store, supplied, item, KNOWLEDGE_GROUP)?;
+    require_comments(&space)?;
     let body = read(&space, &space.knowledge_path(&entry, None)?).await?;
     let key = required_text(&body, "key")?;
     Ok(Record {
