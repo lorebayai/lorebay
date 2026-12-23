@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 
 type Answer = { address: string; revision: number; value: unknown };
 
@@ -23,6 +23,7 @@ async function read(address: string, signal: AbortSignal) {
 /**
  * Reads each source's address on its own, again when `revision` changes, and keeps
  * the last answer while it rereads. A source no longer named is no longer read.
+ * `refresh` rereads the page, which gives a new revision.
  */
 export function useSources<Answers>(
   addresses: ReadonlyMap<keyof Answers & string, string>,
@@ -30,8 +31,10 @@ export function useSources<Answers>(
 ): {
   answers: Partial<Answers>;
   unanswered: Partial<Record<keyof Answers & string, Unanswered>>;
+  refresh: () => void;
 } {
   const router = useRouter();
+  const [refreshing, startRefresh] = useTransition();
   const [answered, setAnswered] = useState<Record<string, Answer>>({});
   const reads = useRef(
     new Map<
@@ -40,11 +43,26 @@ export function useSources<Answers>(
         address: string;
         revision: number;
         pending: boolean;
+        refused: boolean;
         controller: AbortController;
       }
     >(),
   );
-  const signedOut = useRef<number>(undefined);
+  const askedAt = useRef<number>(undefined);
+
+  function refresh() {
+    startRefresh(() => {
+      router.refresh();
+    });
+  }
+
+  // An answer counts only for the address asked now, so a source that left starts over.
+  const current = Object.entries(answered).filter(
+    ([source, { address }]) =>
+      addresses.get(source as keyof Answers & string) === address,
+  );
+  if (current.length < Object.keys(answered).length)
+    setAnswered(Object.fromEntries(current));
 
   useEffect(() => {
     const started = reads.current;
@@ -70,21 +88,29 @@ export function useSources<Answers>(
         continue;
       old?.controller.abort();
       const controller = new AbortController();
-      const started = { address, revision, pending: true, controller };
+      const refused = old?.refused ?? false;
+      const started = {
+        address,
+        revision,
+        pending: true,
+        refused,
+        controller,
+      };
       reads.current.set(source, started);
       void read(address, controller.signal).then(({ status, value }) => {
         if (controller.signal.aborted) return;
         started.pending = false;
-        // The server's next render leads an ended session to sign-in; ask for it once.
-        if (status === 401 && (signedOut.current ?? revision) === revision) {
-          if (signedOut.current === undefined) router.refresh();
-          signedOut.current = revision;
-          return;
-        }
+        started.refused = status === 401;
         setAnswered((all) => ({
           ...all,
           [source]: { address, revision, value },
         }));
+        // The server's next render leads an ended session to sign-in. A source refused twice
+        // running asks no more, so a page that renders anyway is not reread in a loop.
+        if (status === 401 && !refused && askedAt.current !== revision) {
+          askedAt.current = revision;
+          refresh();
+        }
       });
     }
   });
@@ -94,12 +120,14 @@ export function useSources<Answers>(
     const answer = answered[source];
     if (answer?.value === undefined)
       unanswered[source] =
-        answer?.address === address && answer.revision === revision
+        !refreshing &&
+        answer?.address === address &&
+        answer.revision === revision
           ? "failed"
           : "loading";
   }
   const answers = Object.fromEntries(
-    Object.entries(answered).map(([source, { value }]) => [source, value]),
+    current.map(([source, { value }]) => [source, value]),
   ) as Partial<Answers>;
-  return { answers, unanswered };
+  return { answers, unanswered, refresh };
 }

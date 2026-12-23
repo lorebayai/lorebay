@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useContext, useState, useTransition } from "react";
+import { useContext, useState } from "react";
 
 import type { Home, HomeLayoutAnswer, HomeWidgetAnswer } from "../../api/home";
 import { matchRoute } from "../../routes";
@@ -208,7 +208,6 @@ export function HomeClient({
   const { frame } = frameContext;
   const phone = usePhone();
   const router = useRouter();
-  const [, startRefresh] = useTransition();
   const [saved, setSaved] = useState(layout);
   const [served, setServed] = useState(layout);
   const [editing, setEditing] = useState<Editing>();
@@ -239,7 +238,11 @@ export function HomeClient({
     return address.href;
   }
 
-  const { answers, unanswered } = useSources<HomeAnswers>(
+  const {
+    answers,
+    unanswered,
+    refresh: retry,
+  } = useSources<HomeAnswers>(
     new Map(
       [...wantedSources()].map((source) => [source, sourceAddress(source)]),
     ),
@@ -433,12 +436,6 @@ export function HomeClient({
   for (const { view, source } of Object.values(homeWidgets)) {
     const state = source && unanswered[source];
     if (state) widgetStates[view] = { state };
-  }
-
-  function retry() {
-    startRefresh(() => {
-      router.refresh();
-    });
   }
 
   /** What an address opens, for links into this server's web only. */
