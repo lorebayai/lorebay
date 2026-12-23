@@ -120,6 +120,7 @@ type StagedProps = SharedProps & {
   /** Visible trigger label. An empty label uses the filter name on an icon button. */
   triggerLabel?: string;
   defaultOpen?: boolean;
+  onOpenChange?: (open: boolean) => void;
   /** Count results for the current draft, including any search applied by the caller. */
   getResultCount?: (value: FilterSelections) => number;
 };
@@ -374,6 +375,7 @@ function StagedFilterBar({
   labels: customLabels,
   triggerLabel = customLabels?.filters ?? defaultLabels.filters,
   defaultOpen = false,
+  onOpenChange,
   getResultCount,
 }: StagedProps) {
   const labels = { ...defaultLabels, ...customLabels };
@@ -399,6 +401,7 @@ function StagedFilterBar({
       onOpenChange={(next) => {
         if (next) setDraft(value);
         setOpen(next);
+        onOpenChange?.(next);
       }}
     >
       {triggerLabel ? (
