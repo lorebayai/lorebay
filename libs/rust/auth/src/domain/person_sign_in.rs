@@ -50,7 +50,7 @@ use super::token::{
 };
 use super::{primary_key, random_id};
 use crate::caller::PersonAccount;
-use crate::database_accounts::{DatabaseAccounts, canonical_login};
+use crate::database_accounts::{DatabaseAccounts, Login, canonical_login};
 use crate::entity::person_sign_in::{ActiveModel, Model};
 use crate::entity::{agent_sign_in, refresh_token_history, session as session_entity};
 use crate::rate_limit::{
@@ -69,6 +69,9 @@ use crate::{AccountStore, AuthState, Config, OrgTenant, OutsideTokens, SetupLink
 pub(super) const CLI_INACTIVITY_MILLIS: i64 = 90 * DAY_MILLIS;
 const REFRESH_REUSED_REASON: &str = "refresh_reused";
 const SIGNED_OUT_REASON: &str = "signed_out";
+
+/// The account a login names and when its password was set.
+pub(super) type PasswordAge = (Uuid, Option<DateTimeWithTimeZone>);
 
 #[derive(Debug, Error)]
 pub(crate) enum LoginError {
@@ -241,12 +244,17 @@ pub(super) enum PasswordAttemptError {
     WrongCredentials,
 }
 
+pub(super) fn holds_passwords(state: &AuthState) -> bool {
+    let store = state.identity.account_store.clone();
+    store.database_accounts().is_some()
+}
+
 pub(super) async fn check_password_attempt(
     state: &AuthState,
     address: IpAddr,
     username: &str,
     password: &Secret<String>,
-) -> Result<(LimiterKey, Uuid), PasswordAttemptError> {
+) -> Result<(LimiterKey, Uuid, Option<PasswordAge>), PasswordAttemptError> {
     let login = canonical_login(username);
     let address_key = state.identity.address_limit_key(SIGN_IN_PREFIX, address);
     let username_key = state
@@ -259,6 +267,10 @@ pub(super) async fn check_password_attempt(
     )
     .await
     .map_err(PasswordAttemptError::CheckedRateLimit)?;
+    // Read before the check, so it is never newer than the password the check verifies.
+    let age = password_age(state, &login)
+        .await
+        .map_err(|error| PasswordAttemptError::Internal(error.into()))?;
     let slot = Arc::clone(&state.identity.password_checks)
         .acquire_owned()
         .await
@@ -275,7 +287,20 @@ pub(super) async fn check_password_attempt(
     .map_err(|error| PasswordAttemptError::Internal(error.into()))??;
     let account_id = require_stored_id(&account_id)
         .map_err(|error| PasswordAttemptError::Internal(error.into()))?;
-    Ok((address_key, account_id))
+    Ok((address_key, account_id, age))
+}
+
+/// The account a login names now and when its password was set.
+async fn password_age(state: &AuthState, login: &Login) -> Result<Option<PasswordAge>, DbErr> {
+    if !holds_passwords(state) {
+        return Ok(None);
+    }
+    let row = AccountRepository::builder()
+        .connection(state.database.connection())
+        .build()
+        .login_row(login, &state.identity.hash_key)
+        .await?;
+    Ok(row.map(|(id, _, set_at)| (id, set_at)))
 }
 
 const PASSWORD_LIMIT_WINDOW: Duration = Duration::from_secs(900);

@@ -20,15 +20,14 @@ use super::access::AccessError;
 use super::account::account_scoped_record;
 use super::account_deletion::refuse_deleted_account;
 use super::person_sign_in::{
-    LoginError, PasswordAttemptError, check_password_attempt, issue_tokens, new_refresh_token,
-    token_audiences,
+    LoginError, PasswordAge, PasswordAttemptError, check_password_attempt, holds_passwords,
+    issue_tokens, new_refresh_token, token_audiences,
 };
 use super::primary_key;
 use super::stored::{DAY_MILLIS, stored_time, truncate_hour};
 use super::token::{TokenKind, TokenSubject};
 use super::write::{PreparedWrite, finish_write};
 use crate::AuthState;
-use crate::database_accounts::canonical_login;
 use crate::entity::{account, session};
 use crate::fresh_sign_in::{FreshProof, bind_challenge};
 use crate::hosted::DeviceHeaders;
@@ -42,8 +41,6 @@ use crate::repository::session::SessionRepository;
 const CLIENT_AGENT_MAX_BYTES: usize = 512;
 const DEVICE_ID_BYTES: usize = 32;
 const DEVICE_ID_CHARS: usize = 43;
-
-type PasswordAge = (Uuid, Option<DateTimeWithTimeZone>);
 
 /// The browser and system of a `Lorebay-Client-Agent` value, from the fixed list.
 pub fn parse_client_agent(agent: Option<&str>) -> (Option<&'static str>, Option<&'static str>) {
@@ -180,9 +177,7 @@ pub(crate) async fn create_password_session(
     state: &AuthState,
     input: PasswordSessionInput<'_>,
 ) -> Result<SessionCreated, SessionError> {
-    // Read before the check, so it is never newer than the password the check verifies.
-    let checked = password_set_at(state, &input.login).await?;
-    let (address_key, account_id) =
+    let (address_key, account_id, checked) =
         check_password_attempt(state, input.address, &input.login, &input.password)
             .await
             .map_err(|error| map_attempt_error(state, error))?;
@@ -213,24 +208,6 @@ pub(crate) async fn create_password_session(
         .await
         .map_err(rate_limit_unavailable)?;
     Ok(created)
-}
-
-fn holds_passwords(state: &AuthState) -> bool {
-    let store = state.identity.account_store.clone();
-    store.database_accounts().is_some()
-}
-
-/// The account a login names now and when its password was set.
-async fn password_set_at(state: &AuthState, login: &str) -> Result<Option<PasswordAge>, DbErr> {
-    if !holds_passwords(state) {
-        return Ok(None);
-    }
-    let row = AccountRepository::builder()
-        .connection(state.database.connection())
-        .build()
-        .login_row(&canonical_login(login), &state.identity.hash_key)
-        .await?;
-    Ok(row.map(|(id, _, set_at)| (id, set_at)))
 }
 
 /// Refuses a sign-in whose password changed since its check: that change's sign-outs missed it.
@@ -357,7 +334,6 @@ async fn insert_password_session(
             recovery_hash: Set(None),
             recovery_expires_at: Set(None),
             recovery_key: Set(None),
-            recovery_digest: Set(None),
         })
         .await?;
     Ok(())

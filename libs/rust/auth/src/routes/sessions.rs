@@ -237,6 +237,8 @@ pub(crate) async fn create(
         let device = device_headers(&headers)?;
         (read_json(request, &state).await?, device)
     };
+    // A gated field answers for its surface before any field is checked.
+    require_recovery_surface(&state, &request)?;
     let fresh_challenge = request
         .fresh_challenge
         .as_ref()
@@ -330,7 +332,6 @@ async fn create_hosted(
     request: &SessionFields,
     fresh_challenge: Option<Secret<&str>>,
 ) -> Result<Response, AuthProblem> {
-    let recovery_expires_at = recovery_claim(state, request)?;
     let forbidden = request
         .extra
         .keys()
@@ -342,7 +343,11 @@ async fn create_hosted(
         return Err(unaccepted_field(field));
     }
     let bearer = bearer(headers).ok_or_else(AuthProblem::unauthorized)?;
-    let recovery_expires_at = recovery_expires_at.map(parse_recovery_expiry).transpose()?;
+    let recovery_expires_at = request
+        .recovery_expires_at
+        .as_ref()
+        .map(parse_recovery_expiry)
+        .transpose()?;
     let hosted =
         start_hosted_session(state, &bearer, device, fresh_challenge, recovery_expires_at).await?;
     let status = if hosted.created {
@@ -379,19 +384,17 @@ fn unaccepted_password_member(request: &SessionFields) -> Option<&str> {
     request.extra.keys().next().map(String::as_str).or(claim)
 }
 
-/// The claim's raw value, refused first where the store does not run recovery.
-fn recovery_claim<'a>(
-    state: &AuthState,
-    request: &'a SessionFields,
-) -> Result<Option<&'a Value>, AuthProblem> {
-    let Some(claim) = &request.recovery_expires_at else {
-        return Ok(None);
-    };
+/// Refuses a hosted sign-in's recovery claim where this server takes none.
+fn require_recovery_surface(state: &AuthState, request: &SessionFields) -> Result<(), AuthProblem> {
+    let claimed = request.method == HOSTED_METHOD && request.recovery_expires_at.is_some();
     let released = &state.library.settings().released;
-    if !released.contains(Surface("recovery")) || recovery_flow(state) != Some(FlowMode::Hosted) {
+    if claimed
+        && (!released.contains(Surface("recovery"))
+            || recovery_flow(state) != Some(FlowMode::Hosted))
+    {
         return Err(feature_unsupported("recovery").into());
     }
-    Ok(Some(claim))
+    Ok(())
 }
 
 fn parse_recovery_expiry(value: &Value) -> Result<DateTime<Utc>, AuthProblem> {

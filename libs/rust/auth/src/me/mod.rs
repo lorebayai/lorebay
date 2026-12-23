@@ -33,7 +33,7 @@ where
     AuthState: FromRef<S>,
     S: Clone + Send + Sync + 'static,
 {
-    patch(password::change).layer(idempotency_layer())
+    patch(password::change)
 }
 
 /// Reads ways to sign in, mounted behind `web_api` and `sign_in_security`.

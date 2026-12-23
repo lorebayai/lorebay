@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::account::account_scoped_record;
 use super::email_change::{
-    CLAIM_TTL_MILLIS, HostedClaim, STORE_TIMEOUT, has_live_claim, set_claim,
+    CLAIM_TTL_MILLIS, HostedClaim, STORE_TIMEOUT, has_change_in_flight, has_live_claim, set_claim,
 };
 use super::primary_key;
 use super::profile::{ProfileError, lock_profile_account};
@@ -26,7 +26,7 @@ use crate::AuthState;
 use crate::account_store::{AccountChangeError, EndedCounts, FlowMode, PasswordChangeReason};
 use crate::database_accounts::{PasswordError, PasswordSet, PreparedPassword};
 use crate::database_accounts::{prepare_password, set_password_in};
-use crate::entity::session;
+use crate::entity::{account, session};
 use crate::inbound::sessions::SessionEndInput;
 use crate::inbound::{AccountInbound, SessionsEnd};
 use crate::repository::session::SessionRepository;
@@ -100,23 +100,51 @@ async fn set_on_server(
     state: &AuthState,
     input: &PasswordRecovery,
 ) -> Result<EndedCounts, PasswordChangeError> {
-    let connection = state.database.connection();
-    if let Some(outcome) = find_outcome(connection, &input.write).await? {
-        return ended_counts(&outcome);
+    let transaction = state.database.begin_write().await?;
+    let result = check_before_hashing(state, &transaction, input).await;
+    let replayed = finish_write(&state.library, transaction, result, "password check").await?;
+    if let Some(ended) = replayed {
+        return Ok(ended);
     }
-    // Refuses a missing proof before the cost of hashing; the write checks it again under lock.
-    let session = SessionRepository::builder()
-        .connection(connection)
-        .build()
-        .by_id(input.session_id)
-        .await?;
-    check_proof(state, session.as_ref(), input)?;
     let prepared = prepare_password(state, Some(input.account_id), input.password.clone())
         .await
         .map_err(password_refusal)?;
     let transaction = state.database.begin_write().await?;
     let result = set_in_write(state, &transaction, input, &prepared).await;
     finish_write(&state.library, transaction, result, "password recovery").await
+}
+
+/// Answers a repeat, and refuses a missing proof before the cost of hashing.
+async fn check_before_hashing(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    input: &PasswordRecovery,
+) -> Result<PreparedWrite<Option<EndedCounts>>, PasswordChangeError> {
+    let (_, replayed) = authorize_and_replay(state, transaction, input).await?;
+    if replayed.is_none() {
+        let session = SessionRepository::builder()
+            .connection(transaction)
+            .build()
+            .by_id(input.session_id)
+            .await?;
+        check_proof(state, session.as_ref(), input)?;
+    }
+    Ok(PreparedWrite::empty(replayed))
+}
+
+/// Locks the account and finds what a repeat answers, once the call passes its authorization.
+async fn authorize_and_replay(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    input: &PasswordRecovery,
+) -> Result<(account::Model, Option<EndedCounts>), PasswordChangeError> {
+    allow_call(state, transaction, input).await?;
+    let account = lock_profile_account(state, transaction, input.account_id, None).await?;
+    let replayed = find_outcome(transaction, &input.write)
+        .await?
+        .map(|outcome| ended_counts(&outcome))
+        .transpose()?;
+    Ok((account, replayed))
 }
 
 async fn set_in_write(
@@ -126,12 +154,13 @@ async fn set_in_write(
     prepared: &PreparedPassword,
 ) -> Result<PreparedWrite<EndedCounts>, PasswordChangeError> {
     // The run is claimed before the account lock to keep the lock order.
-    let run = match claim_write(transaction, &input.write).await? {
+    let claim = claim_write(transaction, &input.write).await?;
+    allow_call(state, transaction, input).await?;
+    lock_profile_account(state, transaction, input.account_id, None).await?;
+    let run = match claim {
         Claim::Recorded(outcome) => return Ok(PreparedWrite::empty(ended_counts(&outcome)?)),
         Claim::Fresh(run) => run,
     };
-    allow_call(state, transaction, input).await?;
-    lock_profile_account(state, transaction, input.account_id, None).await?;
     allow_write(state, transaction, input).await?;
     lock_proof(state, transaction, input).await?;
     if set_password_in(transaction, input.account_id, prepared).await? == PasswordSet::Unchanged {
@@ -190,29 +219,20 @@ async fn acquire(
     transaction: &DatabaseTransaction,
     input: &PasswordRecovery,
 ) -> Result<PreparedWrite<Acquired>, PasswordChangeError> {
-    allow_call(state, transaction, input).await?;
-    let account = lock_profile_account(state, transaction, input.account_id, None).await?;
-    if let Some(outcome) = find_outcome(transaction, &input.write).await? {
-        return Ok(PreparedWrite::empty(Acquired::Replayed(ended_counts(
-            &outcome,
-        )?)));
+    let (account, replayed) = authorize_and_replay(state, transaction, input).await?;
+    if let Some(ended) = replayed {
+        return Ok(PreparedWrite::empty(Acquired::Replayed(ended)));
     }
     let now_millis = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
-    // A recovery takes over an email change's claim, so email changes cannot hold a reset back.
-    if account.hosted_change_claim_for_password
-        && account
-            .hosted_change_claim_expires_at
-            .is_some_and(|expires_at| expires_at.timestamp_millis() > now_millis)
-    {
+    if has_change_in_flight(&account, stored_time(now_millis)?) {
         return Err(IdempotencyError::InProgress.into());
     }
     allow_write(state, transaction, input).await?;
     lock_proof(state, transaction, input).await?;
-    hold_proof(transaction, input.session_id, Some(&input.write)).await?;
+    hold_proof(transaction, input.session_id, Some(input.write.key.get())).await?;
     let claim = HostedClaim::builder()
         .id(primary_key())
         .expires_at(stored_time(now_millis + CLAIM_TTL_MILLIS)?)
-        .for_password(true)
         .build();
     set_claim(transaction, input.account_id, Some(claim)).await?;
     Ok(PreparedWrite::empty(Acquired::Claim(claim.id)))
@@ -306,43 +326,38 @@ fn check_proof(
 ) -> Result<(), PasswordChangeError> {
     let now = DateTime::<Utc>::from(state.clock.now());
     let key = input.write.key.get();
-    let session = session
-        .filter(|row| holds_proof(row, input.account_id, &input.reference_hash, key, now))
-        .ok_or(PasswordChangeError::Unproven)?;
-    // The store may have applied the body this key first sent, so another body cannot reuse it.
     if session
-        .recovery_digest
-        .as_deref()
-        .is_some_and(|held| held != input.write.digest.as_bytes())
+        .is_some_and(|row| holds_proof(row, input.account_id, &input.reference_hash, key, now))
     {
-        return Err(IdempotencyError::KeyReused.into());
+        return Ok(());
     }
-    Ok(())
+    Err(PasswordChangeError::Unproven)
 }
 
+// Credential cleanup shares the account lock and takes sessions by ID, so one alone first deadlocks.
 async fn lock_proof(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     input: &PasswordRecovery,
 ) -> Result<(), PasswordChangeError> {
-    let session = SessionRepository::builder()
+    let open = SessionRepository::builder()
         .connection(transaction)
         .build()
-        .lock_for_no_key_update(input.session_id)
+        .lock_open_for_account(input.account_id)
         .await?;
-    check_proof(state, session.as_ref(), input)
+    let session = open.iter().find(|row| row.id == input.session_id);
+    check_proof(state, session, input)
 }
 
-/// Reserves the proof for one key and body, or frees it.
+/// Reserves the proof for one key, or frees it.
 async fn hold_proof(
     transaction: &DatabaseTransaction,
     session_id: Uuid,
-    write: Option<&KeyedWrite>,
+    key: Option<Uuid>,
 ) -> Result<(), DbErr> {
     let row = session::ActiveModel {
         id: Unchanged(session_id),
-        recovery_key: Set(write.map(|write| write.key.get())),
-        recovery_digest: Set(write.map(|write| write.digest.as_bytes().to_vec())),
+        recovery_key: Set(key),
         ..Default::default()
     };
     SessionRepository::builder()
@@ -359,7 +374,6 @@ async fn spend_proof(transaction: &DatabaseTransaction, session_id: Uuid) -> Res
         id: Unchanged(session_id),
         recovery_hash: Set(None),
         recovery_key: Set(None),
-        recovery_digest: Set(None),
         ..Default::default()
     };
     SessionRepository::builder()

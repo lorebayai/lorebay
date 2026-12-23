@@ -1,21 +1,28 @@
-use std::time::{Duration, UNIX_EPOCH};
+use std::future::ready;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use axum::response::Response;
 use chrono::{DateTime, TimeDelta, Utc};
+use futures_util::FutureExt;
+use futures_util::future::BoxFuture;
 use lorebay_auth::{FlowMode, NewOrg, PasswordChangeReason, create_org, keyed_hash};
-use lorebay_core::{ActorChannel, TenantDetails, TenantSlug};
+use lorebay_core::{
+    AccountCall, ActorChannel, AllowAll, Allowance, CallContext, CallOperation, Caller,
+    CallerPolicy, Refusal, RefusalKind, TenantDetails, TenantSlug, WriteOperation,
+};
 use lorebay_http::{ApiTime, IdempotencyKey};
 use lorebay_types::Secret;
-use sea_orm::ConnectionTrait;
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
+use sea_orm::{ConnectionTrait, DatabaseTransaction};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::helpers::{
     TestDatabase, auth_json, auth_request, auth_request_with_headers, create_browser_session,
-    response_json, token, with_database,
+    hold_row, probe_nowait, response_json, token, wait_for_database_lock_waiters, with_database,
 };
 use super::driver::IdentityDriver;
 use super::email_change::{hosted_driver, outside_claims, sign_in_hosted};
@@ -26,6 +33,46 @@ struct Recovery {
     bearer: Secret<String>,
     claims: Value,
     reference: String,
+}
+
+/// A Host that stopped allowing password changes.
+struct NoPasswordChange;
+
+impl CallerPolicy for NoPasswordChange {
+    fn permissions<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        AllowAll.permissions(transaction, caller)
+    }
+
+    fn allow_account<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        call: &'a AccountCall,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        let answer = if call.operation == CallOperation::Write(WriteOperation::ChangePassword) {
+            Allowance::Refused(
+                Refusal::builder()
+                    .kind(RefusalKind::Rule)
+                    .code("test.password_refused")
+                    .sentence("Password changes are refused.")
+                    .build(),
+            )
+        } else {
+            Allowance::Allowed
+        };
+        ready(Ok(answer)).boxed()
+    }
+
+    fn allow<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        AllowAll.allow(transaction, call)
+    }
 }
 
 fn in_seconds(driver: &IdentityDriver, seconds: i64) -> Value {
@@ -98,6 +145,23 @@ async fn change(
 ) -> Result<Response> {
     let body = json!({"password": password, "recovery_reference": recovery.reference});
     patch_password(driver, recovery.bearer.expose(), body, key).await
+}
+
+async fn change_email(driver: &IdentityDriver, bearer: &Secret<String>) -> Result<Response> {
+    let key = IdempotencyKey::mint().get().to_string();
+    auth_request_with_headers(
+        driver.state(),
+        (Method::PATCH, "/me/profile"),
+        json!({"email": "new@example.com"}),
+        Some(bearer.expose()),
+        &[("Idempotency-Key", &key)],
+    )
+    .await
+}
+
+fn session_id(session: &Value) -> Result<Uuid> {
+    let id = session["session"]["id"].as_str().context("session")?;
+    Ok(Uuid::parse_str(id)?)
 }
 
 async fn assert_refused(response: Response, status: StatusCode, code: &str) -> Result<Value> {
@@ -278,6 +342,39 @@ async fn change_password_returns_feature_unsupported_when_branch_is_not_built() 
             patch_password(&driver, bearer.expose(), body, IdempotencyKey::mint()).await?;
         let status = StatusCode::UNPROCESSABLE_ENTITY;
         assert_refused(response, status, "validation.failed").await?;
+        // A key is checked only once a branch takes the call.
+        let response = auth_request_with_headers(
+            driver.state(),
+            (Method::PATCH, "/me/password"),
+            json!({"password": PASSWORD}),
+            Some(bearer.expose()),
+            &[("Idempotency-Key", "not-a-key")],
+        )
+        .await?;
+        let status = StatusCode::NOT_IMPLEMENTED;
+        assert_refused(response, status, "server.feature_unsupported").await?;
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn change_password_returns_second_step_required_when_recovery_session_awaits_it() -> Result<()>
+{
+    with_database(async |db| {
+        let driver = hosted_driver(db).await?;
+        let recovery = recover(&driver, "alice").await?;
+        driver.recording_store().require_second_step();
+        let reference = &recovery.reference;
+        for body in [
+            json!({"password": PASSWORD}),
+            json!({"password": PASSWORD, "recovery_reference": reference}),
+        ] {
+            let bearer = recovery.bearer.expose();
+            let response = patch_password(&driver, bearer, body, IdempotencyKey::mint()).await?;
+            let status = StatusCode::FORBIDDEN;
+            assert_refused(response, status, "session.second_step_required").await?;
+        }
         driver.finish().await
     })
     .await
@@ -337,8 +434,7 @@ async fn change_password_ends_other_credentials_and_keeps_agents() -> Result<()>
         let other = create_browser_session(driver.state(), "alice").await?;
         let (cli, agent) = driver.credentials("alice").await?;
         let current = create_browser_session(driver.state(), "alice").await?;
-        let session = current["session"]["id"].as_str().context("session")?;
-        seed_proof(&driver, Uuid::parse_str(session)?, "reference").await?;
+        seed_proof(&driver, session_id(&current)?, "reference").await?;
         driver.take_events();
 
         let body = json!({"password": PASSWORD, "recovery_reference": "reference"});
@@ -366,6 +462,63 @@ async fn change_password_ends_other_credentials_and_keeps_agents() -> Result<()>
 }
 
 #[tokio::test]
+async fn change_password_returns_policy_refusal_when_repeat_is_no_longer_allowed() -> Result<()> {
+    with_database(async |db| {
+        let driver = database_driver(db).await?;
+        let current = create_browser_session(driver.state(), "alice").await?;
+        seed_proof(&driver, session_id(&current)?, "reference").await?;
+        let body = json!({"password": PASSWORD, "recovery_reference": "reference"});
+        let key = IdempotencyKey::mint();
+        let done = patch_password(&driver, token(&current)?, body.clone(), key).await?;
+        response_json(done, StatusCode::OK).await?;
+
+        let repeat = auth_request_with_headers(
+            &driver.state_with_policy(Arc::new(NoPasswordChange))?,
+            (Method::PATCH, "/me/password"),
+            body,
+            Some(token(&current)?),
+            &[("Idempotency-Key", &key.get().to_string())],
+        )
+        .await?;
+        assert_refused(repeat, StatusCode::FORBIDDEN, "test.password_refused").await?;
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn change_password_waits_for_older_session_without_holding_later_one() -> Result<()> {
+    with_database(async |db| {
+        // Only Postgres locks rows.
+        let Some(observer) = &db.observer else {
+            return Ok(());
+        };
+        let driver = database_driver(db).await?;
+        let older = create_browser_session(driver.state(), "alice").await?;
+        let current = create_browser_session(driver.state(), "alice").await?;
+        let later = session_id(&current)?;
+        seed_proof(&driver, later, "reference").await?;
+        // Credential cleanup takes an account's sessions in ID order, so it can hold this one.
+        let older = ("id", session_id(&older)?);
+        let held = hold_row(observer, "session", older, LockType::NoKeyUpdate).await?;
+        let body = json!({"password": PASSWORD, "recovery_reference": "reference"});
+        let change = patch_password(&driver, token(&current)?, body, IdempotencyKey::mint());
+        let probe = async {
+            wait_for_database_lock_waiters(db.database.connection(), 1, |_| true).await?;
+            let later = ("id", later);
+            assert!(probe_nowait(observer, "session", later, LockType::NoKeyUpdate).await?);
+            held.commit().await?;
+            Ok::<_, anyhow::Error>(())
+        };
+        let (change, probe) = tokio::join!(change, probe);
+        probe?;
+        response_json(change?, StatusCode::OK).await?;
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
 async fn change_password_returns_in_progress_until_store_settles() -> Result<()> {
     with_database(async |db| {
         let driver = hosted_driver(db).await?;
@@ -384,14 +537,12 @@ async fn change_password_returns_in_progress_until_store_settles() -> Result<()>
         assert_refused(first, status, "idempotency.in_progress").await?;
         assert_unproven(change(&driver, &recovery, PASSWORD, IdempotencyKey::mint()).await?)
             .await?;
-        let reused = StatusCode::UNPROCESSABLE_ENTITY;
-        let other = change(&driver, &recovery, "another-password", key).await?;
-        assert_refused(other, reused, "idempotency.key_reused").await?;
-
-        let settled = change(&driver, &recovery, PASSWORD, key).await?;
-        response_json(settled, StatusCode::OK).await?;
-        let other = change(&driver, &recovery, "another-password", key).await?;
-        assert_refused(other, reused, "idempotency.key_reused").await?;
+        // The key stands for its first password, whatever comes with it next.
+        let settled = change(&driver, &recovery, "another-password", key).await?;
+        let done = response_json(settled, StatusCode::OK).await?;
+        let repeat = change(&driver, &recovery, "a-third-password", key).await?;
+        assert_eq!(response_json(repeat, StatusCode::OK).await?, done);
+        assert_password(&driver, "alice", PASSWORD).await?;
         driver.finish().await
     })
     .await
@@ -401,6 +552,7 @@ async fn change_password_returns_in_progress_until_store_settles() -> Result<()>
 async fn change_password_returns_in_progress_when_another_key_holds_claim() -> Result<()> {
     with_database(async |db| {
         let driver = hosted_driver(db).await?;
+        let (other, _, _) = sign_in_hosted(&driver, "alice").await?;
         let recovery = recover(&driver, "alice").await?;
         let (entered, resume) = driver.recording_store().hold_next_password_change();
         let first = change(&driver, &recovery, PASSWORD, IdempotencyKey::mint());
@@ -409,6 +561,8 @@ async fn change_password_returns_in_progress_when_another_key_holds_claim() -> R
             let response = change(&driver, &recovery, PASSWORD, IdempotencyKey::mint()).await?;
             let status = StatusCode::SERVICE_UNAVAILABLE;
             assert_refused(response, status, "idempotency.in_progress").await?;
+            let email = change_email(&driver, &other).await?;
+            assert_refused(email, status, "idempotency.in_progress").await?;
             let _ = resume.send(());
             Ok::<_, anyhow::Error>(())
         };
@@ -422,32 +576,26 @@ async fn change_password_returns_in_progress_when_another_key_holds_claim() -> R
 }
 
 #[tokio::test]
-async fn change_password_takes_over_claim_of_email_change() -> Result<()> {
+async fn change_password_returns_in_progress_when_email_change_holds_claim() -> Result<()> {
     with_database(async |db| {
         let driver = hosted_driver(db).await?;
         let (other, _, _) = sign_in_hosted(&driver, "alice").await?;
         let recovery = recover(&driver, "alice").await?;
         let (entered, resume) = driver.recording_store().hold_next_email_change();
-        let email_key = IdempotencyKey::mint().get().to_string();
-        let headers = [("Idempotency-Key", email_key.as_str())];
-        let email = auth_request_with_headers(
-            driver.state(),
-            (Method::PATCH, "/me/profile"),
-            json!({"email": "new@example.com"}),
-            Some(other.expose()),
-            &headers,
-        );
+        let email = change_email(&driver, &other);
         let reset = async {
             entered.await?;
             let response = change(&driver, &recovery, PASSWORD, IdempotencyKey::mint()).await?;
-            response_json(response, StatusCode::OK).await?;
+            let status = StatusCode::SERVICE_UNAVAILABLE;
+            assert_eq!(response.headers()["retry-after"], "1");
+            assert_refused(response, status, "idempotency.in_progress").await?;
             let _ = resume.send(());
             Ok::<_, anyhow::Error>(())
         };
         let (email, reset) = tokio::join!(email, reset);
         reset?;
-        let status = StatusCode::SERVICE_UNAVAILABLE;
-        assert_refused(email?, status, "idempotency.in_progress").await?;
+        response_json(email?, StatusCode::OK).await?;
+        assert!(driver.recording_store().password_changes().is_empty());
         driver.finish().await
     })
     .await
@@ -500,6 +648,28 @@ async fn create_session_returns_validation_failed_when_recovery_token_has_fresh_
         let problem = hosted_session(&driver, &bearer, deadline, status).await?;
         assert_eq!(problem["code"], "validation.failed");
         hosted_session(&driver, &bearer, None, StatusCode::CREATED).await?;
+        let deadline = Some(in_seconds(&driver, 1800));
+        let recorded = hosted_session(&driver, &bearer, deadline, StatusCode::OK).await?;
+        assert_eq!(recorded.get("recovery_reference"), None);
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_session_returns_session_ended_when_recovery_token_names_no_session() -> Result<()> {
+    with_database(async |db| {
+        let driver = hosted_driver(db).await?;
+        let mut claims = outside_claims(&driver, "alice", "password").await?;
+        claims
+            .as_object_mut()
+            .context("claims")?
+            .remove("platform_session");
+        let bearer = driver.issue(&claims).await?;
+        let deadline = Some(in_seconds(&driver, 1800));
+        let status = StatusCode::UNAUTHORIZED;
+        let problem = hosted_session(&driver, &bearer, deadline, status).await?;
+        assert_eq!(problem["code"], "session.ended");
         driver.finish().await
     })
     .await
@@ -535,7 +705,7 @@ async fn create_session_returns_feature_unsupported_outside_hosted_recovery() ->
         let problem = auth_json(
             &driver.state_without_recovery()?,
             (Method::POST, "/me/sessions"),
-            json!({"method": "hosted", "recovery_expires_at": deadline}),
+            json!({"method": "hosted", "recovery_expires_at": deadline, "fresh_challenge": 7}),
             Some(bearer.expose()),
             status,
         )
@@ -560,6 +730,8 @@ async fn create_session_returns_sign_in_failed_when_password_changes_after_check
             .check_password(None, "alice", &password)
             .await?
             .context("account")?;
+        let ways = driver.account_store().ways_to_sign_in(&account).await?;
+        let set_at = ways.password.and_then(|way| way.set_at).context("set at")?;
         let (checked, resume) = driver.recording_store().hold_next_password_check();
         let sign_in = auth_request(
             driver.state(),
@@ -570,7 +742,8 @@ async fn create_session_returns_sign_in_failed_when_password_changes_after_check
         );
         let change = async {
             checked.await?;
-            driver.set_time(driver.state().clock.now() + Duration::from_secs(1));
+            // As after the server's clock steps back.
+            driver.set_time(SystemTime::from(set_at));
             driver
                 .account_store()
                 .set_password(

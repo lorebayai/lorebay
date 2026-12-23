@@ -82,15 +82,14 @@ pub(crate) async fn start_hosted_session(
         .await?
         .ok_or(HostedSessionError::Unauthorized)?;
     let now = DateTime::<Utc>::from(state.clock.now());
-    let recovery = recovery_proof(state, &token, recovery_expires_at, now)?;
-    let (Some(session_key), Some(method)) = (token.session_key, token.method) else {
+    let (Some(session_key), Some(method)) = (&token.session_key, &token.method) else {
         return Err(HostedSessionError::SessionEnded);
     };
     if let Some(recorded) = find_recorded_session(
         state,
         &token.issuer,
         &token.subject,
-        &session_key,
+        session_key,
         now.timestamp_millis(),
     )
     .await?
@@ -104,6 +103,14 @@ pub(crate) async fn start_hosted_session(
     }) else {
         return Err(HostedSessionError::SessionEnded);
     };
+    // Only a session this call records can gain a proof.
+    let recovery = recovery_expires_at
+        .map(|deadline| recovery_proof(state, &token, deadline, now))
+        .transpose()?;
+    let session_key = session_key.clone();
+    let method = recovery
+        .as_ref()
+        .map_or_else(|| method.clone(), |_| RECOVERY_METHOD.to_owned());
     let outside = OutsideAccount::builder()
         .issuer(token.issuer)
         .subject(token.subject)
@@ -115,9 +122,6 @@ pub(crate) async fn start_hosted_session(
     let account_id = AccountInbound::new(state.clone())
         .ensure_account(outside)
         .await?;
-    let method = recovery
-        .as_ref()
-        .map_or(method, |_| RECOVERY_METHOD.to_owned());
     let sign_in = HostedSignIn::builder()
         .session_key(session_key)
         .method(method)
@@ -152,12 +156,9 @@ struct HostedSignIn<'a> {
 fn recovery_proof(
     state: &AuthState,
     token: &OutsideToken,
-    deadline: Option<DateTime<Utc>>,
+    deadline: DateTime<Utc>,
     now: DateTime<Utc>,
-) -> Result<Option<RecoveryProof>, HostedSessionError> {
-    let Some(deadline) = deadline else {
-        return Ok(None);
-    };
+) -> Result<RecoveryProof, HostedSessionError> {
     let latest = token
         .signed_in_at
         .filter(|_| token.qualifying.is_none())
@@ -165,8 +166,7 @@ fn recovery_proof(
     if latest.is_none_or(|latest| deadline <= now || deadline > latest) {
         return Err(HostedSessionError::RecoveryExpiry);
     }
-    let proof = mint(&state.identity.hash_key, deadline).map_err(anyhow::Error::from)?;
-    Ok(Some(proof))
+    Ok(mint(&state.identity.hash_key, deadline).map_err(anyhow::Error::from)?)
 }
 
 async fn commit_first_use(
@@ -379,7 +379,6 @@ async fn insert_session(
                 .as_ref()
                 .map(|proof| proof.expires_at.fixed_offset())),
             recovery_key: Set(None),
-            recovery_digest: Set(None),
         })
         .await?;
     Ok(id)

@@ -172,6 +172,8 @@ pub(super) struct RecordingAccountStore {
     password_check_hold: Arc<Mutex<CallHold>>,
     #[builder(default = Arc::default())]
     recovery_mode: Arc<Mutex<Option<FlowMode>>>,
+    #[builder(default = Arc::default())]
+    second_step_required: Arc<AtomicBool>,
 }
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
@@ -419,6 +421,11 @@ impl RecordingAccountStore {
             .unwrap_or_else(PoisonError::into_inner) = Some(mode);
     }
 
+    /// Holds every browser session at a second step it has not passed.
+    pub fn require_second_step(&self) {
+        self.second_step_required.store(true, Ordering::Release);
+    }
+
     fn recovery_mode(&self) -> Option<FlowMode> {
         *self
             .recovery_mode
@@ -439,6 +446,9 @@ impl AccountStore for RecordingAccountStore {
         let mut capabilities = self.inner.capabilities();
         if self.recovery_mode().is_some() {
             capabilities.features.push(AccountFeature::Recovery);
+        }
+        if self.second_step_required.load(Ordering::Acquire) {
+            capabilities.features.push(AccountFeature::SecondStep);
         }
         capabilities
     }
@@ -559,6 +569,9 @@ impl AccountStore for RecordingAccountStore {
         account_id: &'a str,
         session_id: &'a str,
     ) -> BoxFuture<'a, Result<SecondStep>> {
+        if self.second_step_required.load(Ordering::Acquire) {
+            return Box::pin(async { Ok(SecondStep::Required) });
+        }
         self.inner.second_step(credential, account_id, session_id)
     }
 

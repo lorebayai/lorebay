@@ -47,7 +47,6 @@ pub(crate) struct EmailChangeInput {
 pub(crate) struct HostedClaim {
     pub id: Uuid,
     pub expires_at: DateTime<FixedOffset>,
-    pub for_password: bool,
 }
 
 #[derive(Debug, Error)]
@@ -149,11 +148,17 @@ pub(crate) async fn set_claim(
             id: Unchanged(account_id),
             hosted_change_claim_id: Set(claim.map(|claim| claim.id)),
             hosted_change_claim_expires_at: Set(claim.map(|claim| claim.expires_at)),
-            hosted_change_claim_for_password: Set(claim.is_some_and(|claim| claim.for_password)),
             ..Default::default()
         })
         .await?;
     Ok(())
+}
+
+/// Whether an email or a password change is in flight at the account store.
+pub(crate) fn has_change_in_flight(account: &account::Model, now: DateTime<FixedOffset>) -> bool {
+    account
+        .hosted_change_claim_expires_at
+        .is_some_and(|expires_at| expires_at > now)
 }
 
 pub(crate) fn has_live_claim(
@@ -201,10 +206,7 @@ async fn acquire_in_tx(
     }
     let now_millis = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     let now = stored_time(now_millis)?;
-    if account
-        .hosted_change_claim_expires_at
-        .is_some_and(|expires_at| expires_at > now)
-    {
+    if has_change_in_flight(&account, now) {
         return Err(EmailChangeError::Idempotency(IdempotencyError::InProgress));
     }
     state
@@ -214,7 +216,6 @@ async fn acquire_in_tx(
     let claim = HostedClaim::builder()
         .id(primary_key())
         .expires_at(stored_time(now_millis + CLAIM_TTL_MILLIS)?)
-        .for_password(false)
         .build();
     set_claim(transaction, input.account_id, Some(claim)).await?;
     Ok(WriteDecision::Commit(PreparedWrite::empty(ActiveClaim {

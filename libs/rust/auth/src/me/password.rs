@@ -1,27 +1,29 @@
 use std::collections::BTreeMap;
+use std::time::SystemTime;
 
 use axum::Json;
 use axum::extract::{Request, State};
-use axum::http::HeaderMap;
+use axum::http::{Extensions, HeaderMap};
 use axum::response::{IntoResponse, Response};
 use lorebay_http::{
-    IdempotencyCaller, IdempotencyKey, RouteCall, WriteResult, feature_unsupported,
+    IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall, WriteResult,
+    check_idempotency_headers, feature_unsupported,
 };
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
-use serde_json::{Value, json};
+use serde_json::Value;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
+use uuid::Uuid;
 
 use super::sessions::{EndedCounts, SessionsEnded};
-use crate::AuthState;
 use crate::caller::{SignedInAccount, bearer};
-use crate::domain::named_agents::build_keyed_write;
 use crate::domain::password_change::{PasswordChangeError, PasswordRecovery, recover_password};
 use crate::domain::recovery_proof::{hash_reference, recovery_flow};
 use crate::oauth::no_store_headers;
 use crate::problem::{AuthProblem, field_problem, internal_problem, read_json};
 use crate::repository::session::SessionRepository;
+use crate::{AuthState, SecondStepRoute, verify_web_api_bearer};
 
 /// The documented body; the handler reads it by member to tell the branches apart.
 #[derive(Clone, Debug, ToSchema, TypedBuilder)]
@@ -44,7 +46,9 @@ pub(crate) struct ChangePasswordRequest {
         (status = 200, body = WriteResult<SessionsEnded>, headers(("Cache-Control" = String, description = "no-store"))),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; session.ended; caller.account_deleted", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.browser_only; session.fresh_sign_in_required; session.provider_sign_in_required; Host caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 402, description = "Host Entitlements refusal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.browser_only; session.fresh_sign_in_required; session.provider_sign_in_required; session.second_step_required; Host caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; password.unchanged; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -57,19 +61,19 @@ pub(crate) struct ChangePasswordRequest {
 pub(crate) async fn change(
     State(state): State<AuthState>,
     caller: Result<SignedInAccount, AuthProblem>,
-    key: Option<IdempotencyKey>,
     headers: HeaderMap,
     request: Request,
 ) -> Result<Response, AuthProblem> {
+    let presented = (&headers, request.extensions().clone());
     let mut body: BTreeMap<String, Secret<Value>> = read_json(request, &state).await?;
     let code = body.remove("code");
     let reference = body.remove("recovery_reference");
-    require_built_branch(&state, &caller, code.as_ref(), reference.as_ref()).await?;
+    require_built_branch(&state, presented, code.as_ref(), reference.as_ref()).await?;
     let Some(flow) = recovery_flow(&state) else {
         return Err(feature_unsupported("recovery").into());
     };
     let caller = caller?;
-    let Some(key) = key else {
+    let (Some(key), _) = check_idempotency_headers(&headers)? else {
         return Err(field_problem(
             "Idempotency-Key",
             "required",
@@ -84,26 +88,8 @@ pub(crate) async fn change(
     }
     let reference = reference.ok_or(PasswordChangeError::Unproven)?;
 
-    let hash_key = &state.identity.hash_key;
-    let reference_hash = hash_reference(hash_key, &reference);
-    // Keyed hashes let a changed body conflict without storing the password.
-    let digest_body = json!({
-        "password": hash_key.keyed_hash(PASSWORD_LABEL, password.expose()),
-        "recovery_reference": reference_hash,
-    });
-    let call = RouteCall::builder()
-        .method("PATCH")
-        .route("/v1/me/password")
-        .object_ids(vec![caller.account_id, caller.session_id])
-        .build();
-    let write = build_keyed_write(
-        IdempotencyCaller::Account(caller.account_id),
-        &digest_body,
-        key,
-        call,
-        state.clock.now(),
-    )
-    .map_err(|error| internal_problem(error.as_ref(), "password change claim"))?;
+    let reference_hash = hash_reference(&state.identity.hash_key, &reference);
+    let write = route_write(caller, key, state.clock.now())?;
     let recovery = PasswordRecovery::builder()
         .account_id(caller.account_id)
         .session_id(caller.session_id)
@@ -122,12 +108,10 @@ pub(crate) async fn change(
     Ok((no_store_headers(), Json(WriteResult::done(body))).into_response())
 }
 
-const PASSWORD_LABEL: &str = "auth.password_change";
-
 /// A code asks for a setup link's password and no proof for Settings, and neither is built.
 async fn require_built_branch(
     state: &AuthState,
-    caller: &Result<SignedInAccount, AuthProblem>,
+    (headers, extensions): (&HeaderMap, Extensions),
     code: Option<&Secret<Value>>,
     reference: Option<&Secret<Value>>,
 ) -> Result<(), AuthProblem> {
@@ -140,25 +124,53 @@ async fn require_built_branch(
         .into()),
         (Some(_), None) => Err(feature_unsupported("sign_in").into()),
         (None, Some(_)) => Ok(()),
-        (None, None) if is_recovery_session(state, caller).await? => Ok(()),
+        (None, None) if is_recovery_session(state, headers, extensions).await? => Ok(()),
         (None, None) => Err(feature_unsupported("sign_in_security").into()),
     }
 }
 
+/// Whether the bearer's session came from a recovery, its second step passed or not.
 async fn is_recovery_session(
     state: &AuthState,
-    caller: &Result<SignedInAccount, AuthProblem>,
+    headers: &HeaderMap,
+    mut extensions: Extensions,
 ) -> Result<bool, AuthProblem> {
-    let Ok(caller) = caller else {
+    extensions.insert(SecondStepRoute);
+    let Ok(Some(verified)) = verify_web_api_bearer(state, headers, &extensions).await else {
+        return Ok(false);
+    };
+    let Ok(session_id) = Uuid::parse_str(&verified.session) else {
         return Ok(false);
     };
     let session = SessionRepository::builder()
         .connection(state.database.connection())
         .build()
-        .by_id(caller.session_id)
+        .by_id(session_id)
         .await
         .map_err(|error| internal_problem(&error, "password change session"))?;
     Ok(session.is_some_and(|session| session.recovery_expires_at.is_some()))
+}
+
+/// The password is a secret, so the write digests its route alone and keeps no form of it.
+fn route_write(
+    caller: SignedInAccount,
+    key: IdempotencyKey,
+    now: SystemTime,
+) -> Result<KeyedWrite, AuthProblem> {
+    let call = RouteCall::builder()
+        .method("PATCH")
+        .route("/v1/me/password")
+        .object_ids(vec![caller.account_id, caller.session_id])
+        .build();
+    let digest = RequestDigest::route_only(&call)
+        .map_err(|error| internal_problem(&error, "password change claim"))?;
+    Ok(KeyedWrite::builder()
+        .caller(IdempotencyCaller::Account(caller.account_id))
+        .key(key)
+        .call(call)
+        .digest(digest)
+        .received_at(now)
+        .build())
 }
 
 fn string_field(field: &str, value: Option<Secret<Value>>) -> Result<Secret<String>, AuthProblem> {

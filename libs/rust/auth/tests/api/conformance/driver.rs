@@ -262,6 +262,10 @@ impl IdentityDriver {
         self.harness.with_released(self.state(), nothing)
     }
 
+    pub fn state_with_policy(&self, policy: Arc<dyn CallerPolicy>) -> Result<AuthState> {
+        self.harness.state_with_policy(policy)
+    }
+
     pub fn host_state<T: CallerPolicy + ChangeConsumer + 'static>(
         &self,
         host: Arc<T>,

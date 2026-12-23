@@ -37,8 +37,6 @@ pub struct Model {
     pub recovery_hash: Option<String>,
     pub recovery_expires_at: Option<DateTimeWithTimeZone>,
     pub recovery_key: Option<Uuid>,
-    #[sea_orm(column_type = "VarBinary(StringLen::None)", nullable)]
-    pub recovery_digest: Option<Vec<u8>>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -1,16 +1,17 @@
 use std::fmt::Display;
 use std::sync::{Arc, OnceLock, Weak};
+use std::time::SystemTime;
 
 use anyhow::{Context, Result, anyhow};
 use argon2::Params;
 use argon2::password_hash::phc::PasswordHash;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_core::{LibraryState, TenantSlug};
 use lorebay_database::{Database, begin_read};
 use lorebay_http::IdempotencyKey;
-use lorebay_types::{Clock, HashKey, Secret, now_millis};
+use lorebay_types::{Clock, HashKey, Secret, unix_millis};
 use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
 use tokio::sync::Semaphore;
@@ -67,6 +68,7 @@ pub enum PasswordSet {
 pub struct PreparedPassword {
     hash: Secret<String>,
     compared: Option<(Secret<String>, bool)>,
+    prepared_at: SystemTime,
 }
 
 impl Default for DatabaseAccounts {
@@ -154,7 +156,8 @@ impl DatabaseAccounts {
         let password = match account.password {
             Some(password) => {
                 let password = password_rule(&password)?;
-                Some(prepare_in_slot(&self.password_checks, password, None).await?)
+                let now = bound.clock.now();
+                Some(prepare_in_slot(&self.password_checks, password, None, now).await?)
             }
             None => None,
         };
@@ -269,10 +272,15 @@ impl AccountStore for DatabaseAccounts {
                 return Err(AccountChangeError::NotFound);
             };
             let bound = self.database().map_err(platform_failure)?;
-            let prepared =
-                prepare_for_account(&bound.database, &self.password_checks, Some(id), password)
-                    .await
-                    .map_err(password_change_error)?;
+            let prepared = prepare_for_account(
+                &bound.database,
+                &self.password_checks,
+                Some(id),
+                password,
+                bound.clock.now(),
+            )
+            .await
+            .map_err(password_change_error)?;
             let transaction = bound
                 .database
                 .begin_write()
@@ -381,6 +389,7 @@ pub async fn prepare_password(
         &state.identity.password_checks,
         account_id,
         password,
+        state.clock.now(),
     )
     .await
 }
@@ -420,9 +429,14 @@ async fn set_locked_password_in(
     {
         return Ok(PasswordSet::Unchanged);
     }
-    let now = stored_time(now_millis().map_err(|error| DbErr::Custom(error.to_string()))?)
-        .map_err(|error| DbErr::Custom(error.to_string()))?;
-    passwords.upsert(account_id, &prepared.hash, now).await?;
+    let millis =
+        unix_millis(prepared.prepared_at).map_err(|error| DbErr::Custom(error.to_string()))?;
+    let now = stored_time(millis)?;
+    // The time only moves forward, so a sign-in that checked the former password sees the change.
+    let set_at = stored.map_or(now, |(_, former)| {
+        now.max(former + TimeDelta::milliseconds(1))
+    });
+    passwords.upsert(account_id, &prepared.hash, set_at).await?;
     Ok(PasswordSet::Changed)
 }
 
@@ -489,6 +503,7 @@ async fn prepare_for_account(
     slots: &Arc<Semaphore>,
     account_id: Option<Uuid>,
     password: Secret<String>,
+    now: SystemTime,
 ) -> Result<PreparedPassword, PasswordError> {
     let password = password_rule(&password)?;
     let compared = match account_id {
@@ -501,13 +516,14 @@ async fn prepare_for_account(
         }
         None => None,
     };
-    prepare_in_slot(slots, password, compared).await
+    prepare_in_slot(slots, password, compared, now).await
 }
 
 async fn prepare_in_slot(
     slots: &Arc<Semaphore>,
     password: Secret<String>,
     current: Option<Secret<String>>,
+    prepared_at: SystemTime,
 ) -> Result<PreparedPassword, PasswordError> {
     let slot = Arc::clone(slots)
         .acquire_owned()
@@ -522,7 +538,11 @@ async fn prepare_in_slot(
             })
             .transpose()?;
         let hash = hash_password(password.expose())?;
-        Ok(PreparedPassword { hash, compared })
+        Ok(PreparedPassword {
+            hash,
+            compared,
+            prepared_at,
+        })
     })
     .await
     .map_err(anyhow::Error::from)?
