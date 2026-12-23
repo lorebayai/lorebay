@@ -63,7 +63,9 @@ async function fetchJoinPrompt(
     if (response.status === 401) return { ok: false, reload: true };
     if (!response.ok) return { ok: false };
     const parsed = joinPromptAnswer.safeParse(await response.json());
-    if (!parsed.success) return { ok: false };
+    if (!parsed.success || parsed.data.space.id !== spaceId) {
+      return { ok: false };
+    }
     return { ok: true, answer: parsed.data };
   } catch {
     return { ok: false };
