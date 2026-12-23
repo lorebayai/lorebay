@@ -97,6 +97,13 @@ export const ServedRelayedAnswer: Story = {
   },
 };
 
+export const ServedRelayedAnswerPhone: Story = {
+  ...ServedRelayedAnswer,
+  args: { ...ServedRelayedAnswer.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  name: "All · a relayed answer, as served · phone",
+};
+
 export const AllFiltered = {
   ...scenario("all-filtered"),
   name: "All · filtered",

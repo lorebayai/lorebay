@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import { world } from "@lorebay/ui/story-data";
-import { getInboxRequest } from "../api/requests";
+import { getInboxRequest, listInboxRequests } from "../api/requests";
 // eslint-disable-next-line no-restricted-imports -- Story fixture runs the page's projection over sample data.
 import {
   requestRowActivity,
@@ -23,6 +23,7 @@ const option = {
   id: "019ba8d1-c480-7c12-82c9-001970990005",
   label: "Tuesday morning",
 };
+const attribution = `relayed by ${agent.name}, which raised ${request.key}`;
 
 /** A question answered in chat, as the server sends it once the agent records the answer. */
 const relayedAnswer = {
@@ -45,7 +46,7 @@ const relayedAnswer = {
   holds_up: [],
   words: {
     question: "Which day should the launch email go out?",
-    options: [option],
+    options: [{ ...option, recommended: true }],
   },
   fold: null,
   agent_open_count: null,
@@ -76,7 +77,7 @@ const relayedAnswer = {
       },
       quote: "Send it Tuesday, before the webinar.",
       mapped_option: option,
-      attribution: null,
+      attribution,
     },
     not_me: {
       state: "available",
@@ -91,19 +92,21 @@ const relayedAnswer = {
 export const relayedAnswerId = request.id;
 
 export function relayedAnswerActivity() {
-  const row = getInboxRequest.answer.parse(relayedAnswer);
+  getInboxRequest.answer.parse(relayedAnswer);
+  const [row] = listInboxRequests.answer.parse({
+    as_of: answeredAt,
+    items: [{ ...relayedAnswer, position: request.id }],
+    next_cursor: null,
+  }).items;
+  if (!row) throw new Error("The All list left out the served relayed answer");
   const now = Date.parse(answeredAt) + 12 * 60_000;
   const scope = {
     namespace: world.org.slug,
     namespaceId: "019ba8d1-c480-7c12-82c9-001970990008",
     viewer: reader.id,
   };
-  const activity = requestRowActivity(
-    row,
-    requestView(row, scope, now),
-    now,
-    true,
-  );
-  // The story frame addresses its spaces by slug.
-  return { ...activity, space: "crew" };
+  const view = requestView(row, scope, now);
+  // The story frame keys its spaces by slug.
+  const target = { ...view.target, spaceId: "crew" };
+  return requestRowActivity(row, { ...view, target }, now, true);
 }

@@ -157,7 +157,10 @@ async function readAll(
   const nextRequests =
     requests && (r < rows.length || requests.next_cursor)
       ? {
-          after: rows[r - 1]?.position ?? requestCursor?.after,
+          after:
+            r < rows.length
+              ? (rows[r - 1]?.position ?? requestCursor?.after)
+              : (requests.next_cursor ?? undefined),
           asOf: requests.as_of,
         }
       : undefined;
