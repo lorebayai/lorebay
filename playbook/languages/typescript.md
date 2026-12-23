@@ -29,8 +29,8 @@
 - Each project's `eslint.config.js` must include `typescriptConfig` from the
   root `eslint.base.js`; Prettier uses the root `.prettierrc.json`. A project's
   own configs add only what that project needs.
-- Authors must run Prettier, ESLint and Stylelint on the changed files and
-  `moon run <project>:typecheck` for the changed packages, following
+- Authors must run Prettier and ESLint on the changed files, Stylelint where
+  the package has it, and `moon run <project>:typecheck`, following
   [contribution.md](../core/contribution.md#ci).
 - What a page saves in the browser must be kept by ID, as
   [rust.md](rust.md#ids-and-names) sets.

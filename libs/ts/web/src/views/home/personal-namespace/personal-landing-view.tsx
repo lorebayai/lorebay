@@ -87,7 +87,7 @@ function PersonalContent(props: PersonalLandingProps) {
       {personalSpaces ? (
         <Card className={css.startSpace}>
           <div className={css.setupSummary}>
-            <Seal pose="welcome" className={css.setupScene} />
+            <Seal pose="welcome" size="moment" className={css.setupScene} />
             <p>Create a space to bring in an agent or set a goal.</p>
           </div>
           {props.onCreateSpace && (

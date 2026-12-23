@@ -17,7 +17,7 @@ that uses SeaORM.
   on `sqlx` with `default-features = false` and `tls-rustls-aws-lc-rs`.
   SeaORM's `runtime-tokio-rustls` and sqlx's `tls-rustls` select ring and
   must not be enabled.
-- `Config`'s `database` section is lorebay-database's `DatabaseSettings`.
+- `Config`'s `database_url` becomes lorebay-database's `DatabaseOptions`.
 - `sea-orm-cli` runs at the version of the workspace's `sea-orm`.
 
 ## Layout
@@ -135,7 +135,8 @@ Queries use the first of these that can express them:
   `#[expect(clippy::disallowed_methods, reason = "...")]` on the narrowest
   item, with a reason naming the missing builder capability.
 - A new query seeks an index by its leading columns, `tenant_id` first where
-  the index has it. The pull request shows its plan, such as SQLite's
+  the table has it, except a lookup by primary key or a unique token. The pull
+  request shows its plan, such as SQLite's
   `EXPLAIN QUERY PLAN`; a `SCAN` of a stored table needs a reason, such as a
   retention sweep or a list read in index order.
 - Queries never run once per row when a bulk form exists: read with
@@ -151,8 +152,9 @@ Queries use the first of these that can express them:
   after the commit.
 - A read-modify-write locks the rows it changes with `lock_exclusive`
   (`FOR UPDATE`). Workers claim queued rows with `FOR UPDATE SKIP LOCKED`.
-- All writers of the same rows take their locks in one order. An insert also
-  locks each row it references, with `FOR KEY SHARE`.
+- All writers of the same rows take their locks in one order, which counts the
+  `FOR KEY SHARE` Postgres itself takes on each row a foreign key references.
+  A write takes that lock by hand only for a reference without a foreign key.
 - A lock on a row that other tables reference, taken without deleting the
   row or changing its key, is `FOR NO KEY UPDATE`, so inserts whose foreign
   keys reference the row do not wait for it.

@@ -33,8 +33,9 @@ const noWindowMessage = [
   message: "The web takes no message events.",
 }));
 const noHandPlacedEmptySeal = [
+  "JSXOpeningElement[name.name='Seal']:not(:has(> JSXAttribute[name.name='size']))",
   "JSXOpeningElement[name.name='Seal'] > JSXAttribute[name.name='size'][value.value='empty']",
-  "JSXOpeningElement[name.name='Seal']:has(> JSXAttribute[name.name='pose'][value.value='empty']):not(:has(> JSXAttribute[name.name='size']))",
+  "JSXOpeningElement[name.name='Seal'] > JSXAttribute[name.name='size'] > JSXExpressionContainer > Literal[value='empty']",
 ].map((selector) => ({
   selector,
   message:

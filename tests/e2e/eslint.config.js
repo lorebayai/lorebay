@@ -13,6 +13,8 @@ export default defineConfig([
         },
         { property: "skip", message: "Fix or delete the test." },
         { property: "fixme", message: "Fix or delete the test." },
+        { property: "fail", message: "Fix or delete the test." },
+        { property: "slow", message: "Fix or delete the test." },
       ],
     },
   },

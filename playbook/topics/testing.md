@@ -20,11 +20,11 @@ A change needs a test when it adds or changes:
 - a new API operation: one success path, plus its main refusal when that
   refusal guards a rule above.
 
-A bug fix needs one that fails before the fix, at the level where the bug
-showed. Every other change needs none: refactors, wording, configuration,
-wiring, a field added to a response, UI, tooling and docs. Before adding a
-test, look for one that already guards the rule. A pull request's test lines
-should stay below its other code lines.
+A bug fix in code with a test level needs one that fails before the fix, at
+the level where the bug showed; UI, tooling and docs have none. Every other
+change needs none: refactors, wording, configuration, wiring and a field added
+to a response. Before adding a test, look for one that already guards the
+rule. A pull request's test lines should stay below its other code lines.
 
 ## Levels
 
@@ -32,7 +32,7 @@ should stay below its other code lines.
 | --- | --- | --- | --- |
 | Integration | A lib's rules, or a service's own behavior | The project's `tests/` folder | Pull request CI |
 | E2E | That a user can reach a goal through the product | `tests/e2e/`, and a Host's own suite | Nightly |
-| Unit | One intricate pure function | Beside the function | Pull request CI |
+| Unit | One intricate pure function | Beside the function (`tests/unit/` in Python) | Pull request CI |
 
 Each rule is tested once, at the lowest level that can show it. A rule a lib
 enforces is tested in the lib. A service tests only what it adds: routes,
@@ -74,11 +74,11 @@ The project is a black box: its API is the only way in.
 
 ### Databases
 
-- A lib with tables runs on SQLite and on Postgres: its queries, locks and
-  visibility differ between them.
+- A lib with tables or database code runs on SQLite and on Postgres: its
+  queries, locks and visibility differ between them.
 - A service that supports both runs on SQLite on each push, and on Postgres
   before it merges.
-- A client, or a lib without tables, runs on one.
+- A client, or a lib without either, runs on one.
 
 ### Stability
 
@@ -124,6 +124,8 @@ The project is a black box: its API is the only way in.
   story sweep with `moon run tests/e2e:story-sweep`, which opens every story
   in light, dark and, where tagged, right-to-left, and fails on overflow, a
   console error or an axe violation. Journeys run once, with no retry.
+- Full runs happen on `main` for a batch of merges; whoever starts one finds
+  the pull request each failure belongs to.
 
 ## Unit tests
 
@@ -145,11 +147,11 @@ TypeScript `<file>.test.ts` beside it, in Python
 - A test that fails with no cause in the change under test is deleted, in a
   commit of its own, on its first such failure. It is not rerun until green,
   retried, ignored or given a longer timeout.
+- When it was the only guard of a rule under
+  [When a change needs a test](#when-a-change-needs-a-test), the pull request
+  that deletes it adds the smallest stable test of that rule.
 - A failed journey is the exception: it is neither rerun nor deleted before
   someone says whether the page or the test is wrong. A wrong page is a bug.
-- When it was the only guard of a rule under
-  [When a change needs a test](#when-a-change-needs-a-test), the same pull
-  request adds the smallest stable test of that rule.
 - A wrong test, or one that asserts what the design no longer says, is
   deleted, never updated. If the rule still needs a test, write a new one.
 

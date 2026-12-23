@@ -53,8 +53,9 @@ Every pull request must pass these jobs, then pass them again in the merge queue
 - `lint` passes when `lint-crates`, `lint-root` and `entities` pass: `lint-crates`
   runs workspace Clippy on Rust changes plus `crate-layers` and `request-card`;
   `lint-root` runs `root:lint` (formatting, Markdown links, root ESLint, npm
-  key-management SDK ban) and affected non-Rust `:lint`, `:check` and `:plugin`
-  tasks; `entities` runs affected `root:entities-check-*` tasks on Postgres 18.
+  key-management SDK ban) and affected non-Rust `:lint`, `:check`, `:plugin`
+  and `:stylelint` tasks; `entities` runs affected `root:entities-check-*`
+  tasks on Postgres 18.
 - `integration` runs the SQLite parts in [`.moon/ci-jobs.toml`](.moon/ci-jobs.toml)
   with `root:integration-batch` (`cli` also runs `cargo test --package lorebay-cli --bins --locked`).
   `integration-postgres` runs `server`, `core` and `libs` on Postgres 18 with

@@ -36,8 +36,8 @@
   font: var(--type-body-lg);
 }
 .setupSummary .setupScene {
+  --seal-moment-height: 96px;
   inline-size: 96px;
-  block-size: 96px;
   object-fit: contain;
 }
 .setupActions {

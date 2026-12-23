@@ -21,9 +21,8 @@ the design system's [DESIGN.md](../../libs/ts/ui/design/DESIGN.md).
 ## What a view may say
 
 - No page, error or message asks a person to run a command or open a terminal
-  to finish something. A command shows only in the CLI's own lines, on the
-  CLI's sign-in page and behind "Do it by hand" in a coding tool's connect
-  step, whose first way is a message to paste to the agent.
+  to finish something. Commands stand only on the CLI's own pages and in a
+  coding tool's connect steps.
 - A menu, tab, link or button leads only to something that works; what isn't
   built or released isn't shown.
 - A placeholder such as "person" never stands as someone's name.

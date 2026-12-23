@@ -66,9 +66,9 @@ Applies to every change in the repo. Issues follow [issues.md](issues.md).
 
 ## CI
 
-- Before pushing, run only the fast checks: format, ESLint and Stylelint on
-  the changed files, type checks of the changed projects, and the tests,
-  stories and journeys the change adds or edits, by name, on SQLite if they can.
+- Before pushing, run only the fast checks: format, ESLint and type checks of
+  what changed, Stylelint where the package has it, and the tests, stories and
+  journeys the change adds or edits, by name, on SQLite if they can.
 - CI runs the rest on each push and queued merge: Clippy, whole-project lint,
   builds, `deny` and the suites, on the databases
   [testing.md](../topics/testing.md#databases) sets. Run one of them locally

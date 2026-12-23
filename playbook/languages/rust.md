@@ -145,12 +145,14 @@
 ## Numbers are settings
 
 - A limit, timeout, interval, retention, lifetime, size, count or rate a
-  change adds must be a setting with a default; an empty configuration works.
-- Settings are grouped by what an owner thinks about, in the shared server
-  library. A crate must take only the values it reads, never the whole
-  configuration, another crate's section or the environment, and must check
-  them itself where it builds them, relations included. The top must hold no
-  other crate's rules.
+  change adds must be a setting. Each has a default, so a server starts
+  without it.
+- What the server reads is grouped in the shared server library by what an
+  operator thinks about; a client or a service of its own keeps its own. A
+  crate must take only the values it reads, never the whole configuration,
+  another crate's section or the environment, and must check them itself where
+  it builds them, relations included. The top must hold no other crate's
+  rules.
 - Such a number may be a named constant only when changing it breaks a
   protocol, a stored format, a cryptographic size, a third party's limit or
   correctness between servers. A one-line comment must say which. A text
@@ -168,7 +170,8 @@
 - Every API route, MCP tool and command a change adds that takes a name must
   take the ID too and return it. An ID that finds nothing must not be tried as
   a name, and an ID and a name of different records must be refused.
-- A slug or username a namespace gave up must not go to another namespace.
+- An org slug or username a namespace gave up must not go to another
+  namespace.
 - The author and the reviewer must answer: what happens after a rename, after
   a stranger asks for the old name, after the person leaves, and for someone
   in two organizations?

@@ -22,5 +22,6 @@ and must not import a crate or substitute source builds for release files.
   supplied authority without disabling certificate verification.
 - The deployment task sets `runInCI: false`. Run it with
   `moon run tests/deploy:deploy`.
-- A pull request that changes `deploy/` or `tests/deploy/` must run the
-  suite, and the run must pass before the pull request lands.
+- A pull request that changes `deploy/` or `tests/deploy/` needs a passing
+  `image-smoke.yml` run on its branch, which includes this suite, before it
+  lands.
