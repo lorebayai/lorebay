@@ -95,6 +95,7 @@ function applyVerdictOverride(
 
 export function TaskClient({
   layout,
+  namespaceId,
   scene,
   webBase,
   reader,
@@ -106,6 +107,7 @@ export function TaskClient({
   clock,
 }: {
   layout: "page" | "panel";
+  namespaceId: string;
   scene: SceneNavigation;
   webBase: string;
   reader: string | undefined;
@@ -148,12 +150,12 @@ export function TaskClient({
   useEffect(() => {
     if (!finished) return;
     void markTaskOpenedAction({
-      namespace: scene.namespace,
+      namespaceId,
       task: task.task_id,
     }).then((marked) => {
       if (marked.ok && marked.value > 0) refresh();
     });
-  }, [finished, refresh, scene.namespace, task.task_id]);
+  }, [finished, namespaceId, refresh, task.task_id]);
   const source = {
     webBase,
     namespace: scene.namespace,

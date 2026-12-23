@@ -3,7 +3,7 @@
 import { z } from "zod";
 
 import { markInboxRead } from "../../api/notifications";
-import { cancelTask, taskRef, type TaskDetail } from "../../api/tasks";
+import { cancelTask, taskId, taskRef, type TaskDetail } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
 import { requestAddress } from "../../server/address";
@@ -25,7 +25,7 @@ const cancelSchema = z.strictObject({
 
 const cancelPreview = z.tuple([z.string().regex(/\S/u)]);
 
-const openedSchema = z.strictObject({ namespace: liveSlug, task: taskRef });
+const openedSchema = z.strictObject({ namespaceId: z.uuidv7(), task: taskId });
 
 /** The canceled task, or the server's sentence a person confirms first. */
 type TaskCancelAnswer =
@@ -129,12 +129,15 @@ export async function markTaskOpenedAction(
 ): Promise<ActionResult<number>> {
   const checked = openedSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
+  const { namespaceId: namespace, task } = checked.data;
   return answerAction(async () => {
     await requireViewer(await requestAddress());
     if (!isReleased("inbox", await readReleasedSurfaces())) return 0;
-    const answer = await call(markInboxRead, checked.data, {
-      idempotencyKey: newIdempotencyKey(),
-    });
+    const answer = await call(
+      markInboxRead,
+      { namespace, task },
+      { idempotencyKey: newIdempotencyKey() },
+    );
     return answer.marked;
   }, "Lorebay couldn’t mark this result read.");
 }

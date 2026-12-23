@@ -31,7 +31,7 @@ type Params = { namespace: string; space: string };
 
 // The list leaves out a task Done past seven days, so an unopened one is read by itself.
 async function readUnopened(
-  scope: Params,
+  namespaceId: string,
   spaceId: string,
   { items }: TasksAnswer,
   query: TasksQuery,
@@ -41,29 +41,45 @@ async function readUnopened(
     endSessionOnRefusal(error, address);
     return undefined;
   };
-  const finished = await call(listInbox, {
-    namespace: scope.namespace,
-    space: spaceId,
-    new_work: true,
-    limit: 20,
-  }).catch(skip);
   const listed = new Map(items.map((task) => [task.task_id, task]));
   // Only the server can apply a filter to a task the list didn't give.
   const filtered = Object.values({ ...query, group: undefined }).some(Boolean);
-  const tasks = await Promise.all(
-    (finished?.items ?? []).map(async ({ record_id }) => {
-      if (!record_id) return undefined;
-      const task: TaskSummary | undefined =
-        listed.get(record_id) ??
-        (filtered
-          ? undefined
-          : await call(readTask, { ...scope, task: record_id }).catch(skip));
-      return task?.group === "done" || task?.group === null ? task : undefined;
-    }),
-  );
+  const unopened: TaskSummary[] = [];
+  let cursor: string | undefined;
+  // New for you also lists tasks of other groups, so one page may not hold 20 Done ones.
+  do {
+    const finished = await call(listInbox, {
+      namespace: namespaceId,
+      space: spaceId,
+      agent: query.agent,
+      new_work: true,
+      limit: 20,
+      cursor,
+    }).catch(skip);
+    const tasks = await Promise.all(
+      (finished?.items ?? []).map(async ({ record_id }) => {
+        if (!record_id) return undefined;
+        const task: TaskSummary | undefined =
+          listed.get(record_id) ??
+          (filtered
+            ? undefined
+            : await call(readTask, {
+                namespace: namespaceId,
+                space: spaceId,
+                task: record_id,
+              }).catch(skip));
+        return task?.group === "done" || task?.group === null
+          ? task
+          : undefined;
+      }),
+    );
+    unopened.push(...tasks.filter((task) => task !== undefined));
+    cursor = finished?.next_cursor ?? undefined;
+  } while (cursor && unopened.length <= 20);
   return {
-    unopened: tasks.filter((task) => task !== undefined),
-    moreUnopened: !!finished?.next_cursor,
+    unopened: unopened.slice(0, 20),
+    // A filtered list can't tell what else in the Inbox matches it.
+    moreUnopened: !filtered && unopened.length > 20,
   };
 }
 
@@ -80,7 +96,13 @@ async function readTasks(scope: Params, search: TasksSearch, address: string) {
     ),
   ]);
   const finished = isReleased("inbox", page.navigation.released)
-    ? await readUnopened(scope, page.space.id, answer, query, address)
+    ? await readUnopened(
+        page.namespace.id,
+        page.space.id,
+        answer,
+        query,
+        address,
+      )
     : { unopened: [], moreUnopened: false };
   return {
     kind: "open",

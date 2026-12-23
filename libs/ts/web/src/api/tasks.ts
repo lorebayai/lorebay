@@ -52,6 +52,8 @@ export type TaskDeclineReason = (typeof taskDeclineReasons)[number];
 
 const taskPath = scope.extend({ task: z.string() });
 
+export const taskId = z.string().regex(/^[0-7][0-9a-hjkmnp-tv-z]{25}$/u);
+
 /** A task's key or ID. */
 export const taskRef = z
   .string()
