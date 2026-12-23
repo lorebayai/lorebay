@@ -424,7 +424,7 @@ function AgentRecordCards({
                 tone={identity.tone}
                 nested
               />{" "}
-              asks, {request.age} ago
+              asks, <bdi>{request.age} ago</bdi>
             </p>
             <CardTitle level={3} variant="record">
               {request.question}
@@ -474,10 +474,10 @@ function AgentRecordCards({
                 label={record.workWord}
                 tone={statusTones[identity.status]}
               />{" "}
-              {record.workAge}
+              <bdi>{record.workAge}</bdi>
             </span>
           </div>
-          {identity.outcome && <p>{identity.outcome}</p>}
+          {identity.outcome && <p dir="auto">{identity.outcome}</p>}
           {prompt && (
             <div className={layout.line}>
               <AgentPromptCopy

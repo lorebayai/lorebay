@@ -35,11 +35,15 @@ function stripCodeFromAddress() {
   // A soft entry still needs its code for the challenge document's GET.
   if (challengeDocumentPending()) return;
   const url = new URL(window.location.href);
-  if (!url.searchParams.has("code")) return;
+  const secrets = ["code", "email"];
+  if (!secrets.some((name) => url.searchParams.has(name))) return;
   url.search = url.search
     .slice(1)
     .split("&")
-    .filter((pair) => !new URLSearchParams(pair).has("code"))
+    .filter((pair) => {
+      const query = new URLSearchParams(pair);
+      return !secrets.some((name) => query.has(name));
+    })
     .join("&");
   window.history.replaceState(window.history.state, "", url);
 }

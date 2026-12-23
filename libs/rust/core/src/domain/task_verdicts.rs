@@ -969,7 +969,8 @@ async fn persist_verdict(
             .await
             .map_err(task_relay_error)?;
     }
-    queue_acceptance_arrival(write, caller, (task, result_row), payload.verdict, now_db)?;
+    let decided = (inserted.id, payload.verdict);
+    queue_verdict_arrival(write, caller, (task, result_row), decided, now_db)?;
     TaskResultRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1032,25 +1033,40 @@ fn verdict_active_model(
     })
 }
 
-fn queue_acceptance_arrival(
+fn queue_verdict_arrival(
     write: &mut Write<'_>,
     caller: &Caller,
     (task, result_row): (&space_task::Model, &space_task_result::Model),
-    verdict: TaskReviewState,
+    (verdict_id, verdict): (Uuid, TaskReviewState),
     now: DateTimeWithTimeZone,
 ) -> Result<(), TaskError> {
-    if verdict == TaskReviewState::Accepted {
-        write.queue_arrival(
-            task.tenant_id,
-            NewArrival::acceptance(
-                (task.space_id, result_row.agent_id),
-                task.id,
-                result_row.version,
-                require_stored_id(caller.person_id())?,
-                now,
-            ),
-        );
-    }
+    let kind = match verdict {
+        TaskReviewState::Accepted => "acceptance",
+        // An agent that relayed a return or decline of its own result already knows of it.
+        TaskReviewState::ChangesRequested | TaskReviewState::Declined
+            if caller.agent_id() == Some(result_row.agent_id) =>
+        {
+            return Ok(());
+        }
+        TaskReviewState::ChangesRequested => "return",
+        TaskReviewState::Declined => "decline",
+        TaskReviewState::Unreviewed => return Ok(()),
+    };
+    let arrival = NewArrival::acceptance(
+        (task.space_id, result_row.agent_id),
+        task.id,
+        result_row.version,
+        require_stored_id(caller.person_id())?,
+        now,
+    );
+    write.queue_arrival(
+        task.tenant_id,
+        NewArrival {
+            kind,
+            source_id: Some(verdict_id),
+            ..arrival
+        },
+    );
     Ok(())
 }
 

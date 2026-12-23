@@ -105,7 +105,7 @@ export function TaskFilePreview({
         </h2>
         <p>{metadata}</p>
         {notice}
-        {summary && <p>{summary}</p>}
+        {summary && <p dir="auto">{summary}</p>}
       </header>
       {unavailable ? (
         <p className={styles.unavailable}>{unavailable}</p>

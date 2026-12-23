@@ -65,10 +65,10 @@ export function waitingRequest({
     actor,
     lead: (
       <>
-        {byline}
+        <bdi>{byline}</bdi>
         {!goalChange && ` ${verb}`}
         <br />
-        {request.age} ago
+        <bdi>{request.age} ago</bdi>
       </>
     ),
     title: goalChange ? <>{byline} proposes a change</> : request.question,
@@ -151,7 +151,7 @@ export function waitingConfirmation({
         {age && (
           <>
             <br />
-            {age} ago
+            <bdi>{age} ago</bdi>
           </>
         )}
       </>
@@ -161,7 +161,9 @@ export function waitingConfirmation({
     figure: unconfirmed === 0 && (
       <>
         <strong>
-          {checkCount} of {checkCount}
+          <bdi>
+            {checkCount} of {checkCount}
+          </bdi>
         </strong>{" "}
         checks pass
       </>

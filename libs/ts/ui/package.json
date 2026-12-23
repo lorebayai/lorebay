@@ -2,9 +2,16 @@
   "name": "@lorebay/ui",
   "private": true,
   "type": "module",
+  "imports": {
+    "#translator": {
+      "react-server": "next-intl",
+      "default": "use-intl"
+    }
+  },
   "exports": {
     "./styles.css": "./src/styles/styles.css",
     "./tokens": "./src/styles/tokens.ts",
+    "./messages": "./messages/index.ts",
     "./story-data": "./src/product/story-data/public.ts",
     "./scroll-edges": "./src/styles/scroll-edges.ts",
     "./icon": "./src/icon/index.ts",
@@ -281,11 +288,18 @@
     "@ui-sdk/core": "catalog:",
     "@ui-sdk/react": "catalog:",
     "lucide-react": "catalog:",
-    "qrcode-generator": "catalog:"
+    "qrcode-generator": "catalog:",
+    "use-intl": "catalog:"
   },
   "peerDependencies": {
+    "next-intl": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:"
+  },
+  "peerDependenciesMeta": {
+    "next-intl": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@storybook/addon-a11y": "catalog:",
@@ -296,6 +310,7 @@
     "@types/react-dom": "catalog:",
     "eslint": "catalog:",
     "eslint-plugin-react-hooks": "catalog:",
+    "next-intl": "catalog:",
     "prettier": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",

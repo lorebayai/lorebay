@@ -100,7 +100,8 @@ not be recorded."
 
 Look for an earlier task only when the person says to continue or names a
 planned task. Session start carries your held `working` and `waiting` tasks,
-including after compaction; list your own party's tasks, including those created
+including after compaction, and names once each task of yours returned or
+declined since the previous one; list your own party's tasks, including those created
 by the person's other agents, with `list_tasks` and `person` set to
 `caller_person`. For a named planned task, list claimable tasks and claim the
 one the person means with `claim_task`, even when another person or agent

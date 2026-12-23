@@ -49,6 +49,8 @@ pub(super) enum OAuthError {
     NotFound,
     #[error("registration rate limit exceeded")]
     RateLimited(u64),
+    #[error("refused registration rate limit exceeded")]
+    RefusedRateLimited(u64),
     #[error("{}", SERVER_TIMEOUT.title)]
     Timeout,
     #[error("{0}")]
@@ -132,7 +134,10 @@ impl From<DbErr> for OAuthError {
 
 impl From<OAuthClientError> for OAuthError {
     fn from(error: OAuthClientError) -> Self {
-        Self::internal(&error, "could not register OAuth client")
+        match error {
+            OAuthClientError::RateLimit(error) => error.into(),
+            error => Self::internal(&error, "could not register OAuth client"),
+        }
     }
 }
 
@@ -164,15 +169,15 @@ impl OAuthError {
     }
 
     fn details(&self) -> (StatusCode, &'static str, Cow<'_, str>) {
-        if let Self::TooManySignIns(detail) = self {
-            return (
-                StatusCode::BAD_REQUEST,
-                "invalid_grant",
-                Cow::Borrowed(detail.as_str()),
-            );
-        }
         let (status, code, description) = self.static_details();
-        (status, code, Cow::Borrowed(description))
+        let description = match self {
+            Self::RateLimited(seconds) | Self::RefusedRateLimited(seconds) => {
+                Cow::Owned(try_again(description, *seconds))
+            }
+            Self::TooManySignIns(detail) => Cow::Borrowed(detail.as_str()),
+            _ => Cow::Borrowed(description),
+        };
+        (status, code, description)
     }
 
     fn static_details(&self) -> (StatusCode, &'static str, &'static str) {
@@ -222,7 +227,8 @@ impl OAuthError {
                 "The request method is not supported.",
             ),
             Self::NotFound => (StatusCode::NOT_FOUND, "not_found.generic", "Not found"),
-            Self::RateLimited(_) => registration_rate_limit_details(),
+            Self::RateLimited(_) => registration_rate_limit_details(STORED_LIMIT_CAUSE),
+            Self::RefusedRateLimited(_) => registration_rate_limit_details(REFUSED_LIMIT_CAUSE),
             Self::Timeout => timeout_details(),
             Self::TooManySignIns(_) => invalid_grant_details(),
             Self::UnsupportedGrantType => (
@@ -249,7 +255,9 @@ impl IntoResponse for OAuthError {
             (status, no_store_headers(), body).into_response()
         };
         let wait = match self {
-            Self::RateLimited(seconds) | Self::DeviceRateLimited(seconds) => Some(seconds),
+            Self::RateLimited(seconds)
+            | Self::RefusedRateLimited(seconds)
+            | Self::DeviceRateLimited(seconds) => Some(seconds),
             _ => None,
         };
         if let Some(seconds) = wait
@@ -301,12 +309,20 @@ impl From<TenantError> for OAuthError {
     }
 }
 
-fn registration_rate_limit_details() -> (StatusCode, &'static str, &'static str) {
-    (
-        StatusCode::TOO_MANY_REQUESTS,
-        "slow_down",
-        "Too many registration attempts; retry after the indicated wait.",
-    )
+const STORED_LIMIT_CAUSE: &str = "Too many clients were registered from this network address.";
+const REFUSED_LIMIT_CAUSE: &str = "Too many invalid registrations came from this network address.";
+
+fn registration_rate_limit_details(
+    cause: &'static str,
+) -> (StatusCode, &'static str, &'static str) {
+    (StatusCode::TOO_MANY_REQUESTS, "slow_down", cause)
+}
+
+fn try_again(cause: &str, seconds: u64) -> String {
+    match seconds.div_ceil(60) {
+        1 => format!("{cause} Try again in 1 minute."),
+        minutes => format!("{cause} Try again in {minutes} minutes."),
+    }
 }
 
 fn invalid_redirect_uri_details() -> (StatusCode, &'static str, &'static str) {

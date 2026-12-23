@@ -6,7 +6,9 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use lorebay_http::ClientIp;
+use lorebay_types::LimiterKey;
 use serde::{Deserialize, Serialize};
+use tokio::time::timeout;
 use typed_builder::TypedBuilder;
 use url::{Host, Url};
 
@@ -14,10 +16,13 @@ use crate::AuthState;
 use crate::domain::{self, NewOAuthClient};
 use crate::oauth::error::{OAuthError, no_store_headers};
 use crate::oauth::{
-    AUTHORIZATION_CODE_GRANT, CODE_RESPONSE_TYPE, PUBLIC_CLIENT_AUTH_METHOD, REFRESH_TOKEN_GRANT,
-    RegistrationLimits,
+    AUTHORIZATION_CODE_GRANT, CODE_RESPONSE_TYPE, OAUTH_TIMEOUT, PUBLIC_CLIENT_AUTH_METHOD,
+    REFRESH_TOKEN_GRANT, RegistrationLimits,
 };
-use crate::rate_limit::{REGISTRATION_PREFIX, check_rate_limit};
+use crate::rate_limit::{
+    REGISTRATION_PREFIX, REGISTRATION_REFUSED_PREFIX, RateLimitError, check_rate_limit,
+    precheck_rate_limit,
+};
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -116,22 +121,30 @@ pub(super) async fn register(
     Extension(ClientIp(address)): Extension<ClientIp>,
     mut request: Request,
 ) -> Result<Response, OAuthError> {
-    DefaultBodyLimit::max(state.config.registration_body_limit_bytes).apply(&mut request);
-    let Json(metadata) = Json::<RegistrationRequest>::from_request(request, &state)
+    let key = |prefix| state.identity.address_limit_key(prefix, address);
+    let stored = key(REGISTRATION_PREFIX);
+    let refused = key(REGISTRATION_REFUSED_PREFIX);
+    // The route's deadline starts after the body, so this database read needs its own.
+    timeout(OAUTH_TIMEOUT, precheck_limits(&state, &stored, &refused))
         .await
-        .map_err(json_error)?;
-    // Counted after the body: the deadline starts there, and the limiter waits on the database.
-    check_rate_limit(
-        state.identity.rate_limits.as_ref(),
-        &state
-            .identity
-            .address_limit_key(REGISTRATION_PREFIX, address),
-        &state.identity.registration_window,
-    )
-    .await?;
-    metadata.validate(&RegistrationLimits::from(&state.config))?;
+        .map_err(|_| OAuthError::Timeout)??;
+    DefaultBodyLimit::max(state.config.registration_body_limit_bytes).apply(&mut request);
+    let read = match Json::<RegistrationRequest>::from_request(request, &state).await {
+        Ok(Json(metadata)) => metadata
+            .validate(&RegistrationLimits::from(&state.config))
+            .map(|()| metadata),
+        Err(error @ (JsonRejection::JsonSyntaxError(_) | JsonRejection::JsonDataError(_))) => {
+            Err(json_error(error))
+        }
+        // Over-size, cut-off and mistyped bodies are never read whole, so they aren't counted.
+        Err(error) => return Err(json_error(error)),
+    };
+    let metadata = match read {
+        Ok(metadata) => metadata,
+        Err(refusal) => return Err(count_refused(&state, &refused, refusal).await),
+    };
     let input = NewOAuthClient::try_from(&metadata)?;
-    let client_id = domain::register_client(&state.database, input, state.clock.as_ref()).await?;
+    let client_id = domain::register_client(&state, input, &stored).await?;
     let body = RegistrationResponse::builder()
         .client_id(client_id)
         .metadata(metadata)
@@ -145,6 +158,38 @@ struct RegistrationResponse {
     client_id: String,
     #[serde(flatten)]
     metadata: RegistrationRequest,
+}
+
+async fn precheck_limits(
+    state: &AuthState,
+    stored: &LimiterKey,
+    refused: &LimiterKey,
+) -> Result<(), OAuthError> {
+    let store = state.identity.rate_limits.as_ref();
+    precheck_rate_limit(store, refused)
+        .await
+        .map_err(refused_limit)?;
+    Ok(precheck_rate_limit(store, stored).await?)
+}
+
+async fn count_refused(state: &AuthState, key: &LimiterKey, refusal: OAuthError) -> OAuthError {
+    let counted = check_rate_limit(
+        state.identity.rate_limits.as_ref(),
+        key,
+        &state.identity.registration_window,
+    )
+    .await;
+    match counted {
+        Ok(()) => refusal,
+        Err(error) => refused_limit(error),
+    }
+}
+
+fn refused_limit(error: RateLimitError) -> OAuthError {
+    match OAuthError::from(error) {
+        OAuthError::RateLimited(seconds) => OAuthError::RefusedRateLimited(seconds),
+        error => error,
+    }
 }
 
 fn valid_redirect_uri(value: &str) -> bool {

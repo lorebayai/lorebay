@@ -56,13 +56,13 @@ async fn get_inbox_counts_answers_browser_session() {
         sessions.push(response.json::<Value>().await.unwrap());
     }
     let access = sessions[0]["access_token"].as_str().unwrap();
-    for namespace in ["team", TEST_USERNAME] {
-        wait_for_unread(&server, access, namespace, 1)
-            .await
-            .unwrap();
-    }
     let bob = sessions[1]["access_token"].as_str().unwrap();
-    wait_for_unread(&server, bob, "team", 1).await.unwrap();
+    // The users file raises no notice, so each gives the other a first update.
+    welcome(&server, access, "welcome-bob", "bob").await;
+    welcome(&server, bob, "welcome-alice", TEST_USERNAME).await;
+    for bearer in [access, bob] {
+        wait_for_unread(&server, bearer, "team", 1).await.unwrap();
+    }
     let alice = login(&server, TEST_USERNAME).await;
 
     let (server, second) = check_inbox_restart_and_erase(server, &users, &alice, bob)
@@ -78,6 +78,28 @@ async fn get_inbox_counts_answers_browser_session() {
         .unwrap();
     assert_inbox_caller_boundaries(&server, access, bob, second["slug"].as_str().unwrap()).await;
     assert_inbox_release_gate(server, access).await;
+}
+
+async fn welcome(server: &Server, browser: &str, slug: &str, member: &str) {
+    for (path, body) in [
+        (
+            "/v1/namespaces/team/spaces".to_owned(),
+            json!({"name": slug.replace('-', " ")}),
+        ),
+        (
+            format!("/v1/namespaces/team/spaces/{slug}/members"),
+            json!({"person": member, "role": "contributor"}),
+        ),
+    ] {
+        let response = server
+            .internal(Method::POST, &path, "127.0.0.1")
+            .bearer_auth(browser)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED, "{path}");
+    }
 }
 
 async fn assert_inbox_openapi(server: &Server) {
@@ -1281,7 +1303,7 @@ fn assert_digest_mail(mail: &RecordedMail, expected: &str) {
     assert!(
         mail.subject
             .as_deref()
-            .is_some_and(|s| s.to_ascii_lowercase().contains("digest"))
+            .is_some_and(|s| s.contains(" update"))
     );
     assert!(mail_contains(mail, expected));
     assert!(

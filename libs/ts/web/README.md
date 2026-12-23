@@ -5,17 +5,7 @@ list, the Web API client, the server half that holds the browser session, and
 the modules a host's route files re-export. A host wires one `Host` object exported by `@lorebay/web`.
 OSS hosts pass `ossSession` and `ossAuth` from `@lorebay/web/server`.
 
-Host pages call `gate(id)` with their own route ID before reading data. An admitted
-answer without a viewer renders outside the shell. Settings hosts re-export the
-`settings` and `namespace-settings` layouts and wrap signed-in sections and
-`LinkNoticeView` notices in `SettingsSection` from `@lorebay/web/shell`.
-Views receive `compact`. Account adapters also supply `guardChange`. After a successful shell read,
-render `DrawnNamespace` from `@lorebay/web/server` with the resolved namespace ID and request address.
-Page metadata joins shared matching, navigation, named search and refresh hints. Handlers stay outside the page table.
-`HostContext.surfaces` retains every released name, and endpoints accept host surface names.
-A role's optional `surface` controls its choices. A held role keeps its label when unavailable.
-`Slots.pageBanner` renders above signed-in content with a null space and the frame namespace (null in personal Settings and standalone start).
-Signed-in page redirects keep repeated query pairs within the web base, except destination-owned names and consumed controls.
+Host pages call `gate(id)` with their own route ID before reading data. An admitted answer without a viewer renders outside the shell. Settings hosts re-export the `settings` and `namespace-settings` layouts and wrap signed-in sections and `LinkNoticeView` notices in `SettingsSection` from `@lorebay/web/shell`. Views receive `compact`. Account adapters also supply `guardChange`. After a successful shell read, render `DrawnNamespace` from `@lorebay/web/server` with the resolved namespace ID and request address. Page metadata joins shared matching, navigation, named search and refresh hints. Handlers stay outside the page table. `HostContext.surfaces` retains every released name, and endpoints accept host surface names. A role's optional `surface` controls its choices. A held role keeps its label when unavailable. `Slots.pageBanner` renders above signed-in content with a null space and the frame namespace (null in personal Settings and standalone start). Signed-in page redirects keep repeated query pairs within the web base, except destination-owned names and consumed controls.
 
 ## Usage
 
@@ -69,6 +59,8 @@ Hosts serving the account pages must set `logging.serverFunctions` to `false`
 in their Next.js configuration because development Server Function logs can
 include private form state such as the signup receipt. Hosts also set `experimental.validateRSCRequestHeaders` to `false`: the proxy drops `Next-Url` when a page asks for its own address, and Next would otherwise answer each such request with a chain of redirects. This turns off Next's guard for shared caches, so keep every page `private, no-store`. A base path needs nothing more.
 
+Hosts alias `next-intl/config` to `@lorebay/web/next/request-config` under `turbopack.resolveAlias`. A Host lists the languages it words in `locales` and its own messages in `messages`, and words `roles`, `secondStepCodeRules` and a page's `searchName` in the locale each is given.
+
 | Variable | Meaning |
 | --- | --- |
 | `WEB__BASES__WEB` | Public base address for web pages. |
@@ -81,20 +73,25 @@ include private form state such as the signup receipt. Hosts also set `experimen
 
 ## Invariants
 
-`/auth/confirm` accepts four values for `kind`: `sign_up`, `sign_in`,
-`recovery` and `email_change`. Issuers, including host adapters that
-normalize links from an account store, supply both `code` and its purpose
-as `kind`. Only the Confirm action sends the code to the adapter. The
-account store validates the code for the stated purpose.
+`/auth/confirm` accepts four values for `kind`: `sign_up`, `sign_in`, `recovery` and `email_change`. Issuers, including host adapters that normalize links from an account store, supply both `code` and its purpose as `kind`. Only the Confirm action sends the code to the adapter. The account store validates the code for the stated purpose.
 
-Where discovery names a `bot_check`, every sign-up sends the challenge's
-token as `botCheck`: on `handOffSignUp`, and on `signIn` for an email link or
-a provider. The page checks only that a token is there. The adapter verifies
-it before it sends a link or starts the provider's sign-in. An email link or a
-provider on the sign-in page carries no token.
+Where discovery names a `bot_check`, every sign-up sends the challenge's token as `botCheck`: on `handOffSignUp`, and on `signIn` for an email link or a provider. The page checks only that a token is there. The adapter verifies it before it sends a link or starts the provider's sign-in. An email link or a provider on the sign-in page carries no token.
+
+Where sign-up is `hosted`, the form sends the email address alone, and the confirm page takes the name and password, printing `Host.passwordRule`. What an adapter must do is on the members of `WebAuth` in [src/server/auth.ts](src/server/auth.ts).
 
 When account creation returns a session, `handOffSignUp` sets its cookies and continues to the return path.
 When it sends a link, it answers `check_email` at the form's own address with an opaque `signUp` receipt.
 `run` returns Core's `sign_up`, kept out of addresses, logs and cookies. Change it passes the receipt back
 as `replaces`; both account pages' Send it again calls `resendConfirmation`, whose `email` is unverified:
 the adapter matches it to the receipt or the sign-in proof, and paces it. It bounds its calls in time.
+
+### Messages
+
+What people read comes from ICU MessageFormat catalogs, `messages/<locale>/<area>.json` here and in `@lorebay/ui`, for the languages the root `locales.json` lists. Root lint compares each with English and limits their compressed size.
+
+- A key is `<package>.<area>.<component>.<name>` in camelCase. A file reads only its own area's keys and `brand`, as full literals, with no namespace. Words from another area come through a function its owner exports, which takes the translator.
+- Components import `useTranslations` from `#translator`; async server components use `getTranslations` from `next-intl/server`.
+- Counts are ICU plurals. Markup and links inside a sentence are tags, filled with `t.rich`. The product name is `{brand}`.
+- A person's word sits in `<bdi>`, so a label that holds one is typed `ReactNode`; a plain string such as `aria-label` or `title` wraps it in U+2068 and U+2069.
+- A Host gives its catalogs from `Host.messages` under its own top-level key, types them by adding its English to the global `LorebayMessages` interface, lays another language over English with `withEnglish` from `@lorebay/ui/messages`, and checks them in its lint with `checkCatalogs` from `@lorebay/web/catalog-check`.
+- A Host's tasks take its `messages/**/*` and the root `locales.json` as inputs, and it passes `frame.pageNames` to `createPageRoutes` where it lists pages.

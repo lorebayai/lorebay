@@ -3,6 +3,7 @@ use lorebay_core::{
     Write, WriteOperation, lock_tenant_for_person_change, person_by_id,
 };
 use lorebay_http::{CALLER_ACCOUNT_DELETED, NOT_FOUND_GENERIC, SERVER_INTERNAL};
+use lorebay_types::is_id_shaped;
 use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -177,7 +178,7 @@ async fn add_target(
             .await?
     };
     let details = PersonDetails::new(join.username.clone(), join.name.clone())?;
-    let (id, details) = if let Some(link) = &link {
+    let (id, details, stored_username) = if let Some(link) = &link {
         let person = person_by_id(
             write.transaction(),
             &join.tenant_id.to_string(),
@@ -191,10 +192,15 @@ async fn add_target(
         (
             link.person_id,
             PersonDetails::new(join.username.clone(), person.name)?,
+            Some(person.username),
         )
     } else {
-        (primary_key(), details)
+        (primary_key(), details, None)
     };
+    // A person coming back keeps their username; any other is new.
+    if stored_username.as_ref() != Some(&join.username) && is_id_shaped(&join.username) {
+        return Err(PersonError::InvalidName.into());
+    }
     let input = OrgJoin::builder()
         .account_id(join.target_account_id)
         .tenant_id(join.caller.tenant_id.as_str())

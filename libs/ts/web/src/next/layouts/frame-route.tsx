@@ -211,8 +211,8 @@ export default function FrameRoute({
   panel?: ReactNode;
 }) {
   const pages = useMemo(
-    () => createPageRoutes(frame.hostPages),
-    [frame.hostPages],
+    () => createPageRoutes(frame.hostPages, frame.pageNames),
+    [frame.hostPages, frame.pageNames],
   );
   const pathname = usePathname();
   const router = useRouter();

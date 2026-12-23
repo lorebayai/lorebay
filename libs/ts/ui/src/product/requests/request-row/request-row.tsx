@@ -164,19 +164,20 @@ export function RequestRow({
       </bdi>
     </span>
   ) : (
-    <span className={styles.meta}>
-      <bdi>{space}</bdi>
-    </span>
+    <span className={styles.meta}>{space}</span>
   );
   const tags = <RequestChip kind={kind} blocking={blocking} />;
   const quote = (
     <p className={styles.quote} dir="auto">
-      “{isolateValues(question)}”
+      “<bdi>{isolateValues(question)}</bdi>”
     </p>
   );
   const interim = meanwhile && (
     <p className={styles.meta} dir="auto">
-      Meanwhile: <bdi>“{isolateValues(meanwhile)}”</bdi>
+      Meanwhile:{" "}
+      <bdi>
+        “<bdi>{isolateValues(meanwhile)}</bdi>”
+      </bdi>
     </p>
   );
   const amount = figure && (
@@ -232,7 +233,7 @@ export function RequestRow({
             )}
             <span className={styles.ageInline}>
               {" "}
-              · <LtrValue>{shortAge}</LtrValue>
+              · <bdi>{shortAge}</bdi>
             </span>
           </div>
           <p className={styles.question} dir="auto">
@@ -266,7 +267,7 @@ export function RequestRow({
           {figure && <LtrValue>{figure}</LtrValue>}
         </span>
         <span className={styles.homeAge}>
-          <LtrValue>{shortAge}</LtrValue>
+          <bdi>{shortAge}</bdi>
         </span>
         {(actionContent || openButton) && (
           <div className={styles.homeActions} ref={firstAction}>
@@ -307,7 +308,7 @@ export function RequestRow({
         <div className={styles.head}>
           {tags}
           <span className={styles.age}>
-            <LtrValue>{age}</LtrValue>
+            <bdi>{age}</bdi>
           </span>
         </div>
         {quote}
@@ -326,7 +327,7 @@ export function RequestRow({
           {tags}
           {reference}
           <span className={styles.age}>
-            <LtrValue>{age}</LtrValue>
+            <bdi>{age}</bdi>
           </span>
         </div>
         <div className={styles.inboxMain}>

@@ -132,7 +132,7 @@ export interface MembersViewProps {
   >;
   leaveId?: string;
   joinPrompt?: string;
-  receipt?: string;
+  receipt?: ReactNode;
   refusal?: string;
   confirmPending?: boolean;
   confirmError?: string;

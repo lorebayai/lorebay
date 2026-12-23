@@ -125,6 +125,7 @@ export function ReasonField({
         <Textarea
           className={styles.textarea}
           ref={textarea}
+          dir="auto"
           rows={3}
           maxLength={maxLength}
           disabled={disabled}

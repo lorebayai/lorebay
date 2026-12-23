@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice::from_ref;
-use std::str;
 use std::sync::Arc;
 use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
@@ -614,7 +613,8 @@ async fn assert_mailgun_requests(server: &MockServer) -> Result<()> {
         .context("missing Mailgun requests")?;
     assert_eq!(requests.len(), 2);
     for request in &requests {
-        let body = str::from_utf8(&request.body)?;
+        // The inline logo makes the body binary.
+        let body = String::from_utf8_lossy(&request.body);
         for (field, value) in [
             ("from", "Lorebay <security@lorebay.example.com>"),
             ("to", TEST_ADDRESS),
@@ -622,6 +622,7 @@ async fn assert_mailgun_requests(server: &MockServer) -> Result<()> {
         ] {
             assert!(body.contains(&format!("name=\"{field}\"\r\n\r\n{value}\r\n")));
         }
+        assert!(body.contains("name=\"inline\"; filename=\"lorebay-logo.png\""));
         assert!(!body.contains("h:List-Unsubscribe"));
     }
     Ok(())

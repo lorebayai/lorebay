@@ -236,3 +236,33 @@ export const PlainTextAfter: Story = {
     </Card>
   ),
 };
+
+const arabicRule = [
+  "## مراجعة سياسة الاسترداد",
+  "تحتاج المبالغ فوق $250 إلى موافقة قائد الفريق.",
+  "Splitting a refund does not get around the cap.",
+  "- اكتب اسم القائد في ملاحظة الطلب #4821.\n- Store credit counts toward the cap.",
+  "> نحتاج إلى مراجعة المبلغ مع الفريق قبل الموافقة.",
+].join("\n\n");
+
+export const RightToLeft = {
+  tags: ["rtl"],
+  args: {
+    notice: undefined,
+    changes: [
+      {
+        body: {
+          before: arabicRule,
+          after: arabicRule.replace("$250", "$640"),
+        },
+        byline: <strong>ليلى منصور</strong>,
+      },
+    ],
+  },
+} satisfies Story;
+
+export const RightToLeftPhone = {
+  ...RightToLeft,
+  tags: ["rtl"],
+  globals: { viewport: { value: "phone", isRotated: false } },
+} satisfies Story;

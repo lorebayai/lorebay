@@ -23,6 +23,7 @@ import {
   type FileListRowProps,
 } from "../file-list-row/file-list-row";
 import css from "./file-shelf.module.css";
+import { LtrValue } from "../../../primitives/ltr-value";
 
 export type FileShelfItem = {
   id: string;
@@ -152,7 +153,9 @@ export function FileShelf({
                 fit="wide"
                 draft={draft}
               />
-              <span className={css.count}>+{number.format(stack.more)}</span>
+              <span className={css.count}>
+                <LtrValue>+{number.format(stack.more)}</LtrValue>
+              </span>
             </span>
           ) : (
             <span className={css.cover}>
@@ -169,10 +172,14 @@ export function FileShelf({
                 <span className={css.byline}>
                   {author}
                   {state && <FileStatus>{state}</FileStatus>}
-                  {reviewAge && <small className={css.age}>{reviewAge}</small>}
+                  {reviewAge && (
+                    <small className={css.age}>
+                      <bdi>{reviewAge}</bdi>
+                    </small>
+                  )}
                 </span>
               )}
-              {note && <small>{note}</small>}
+              {note && <small dir="auto">{note}</small>}
             </>
           );
 

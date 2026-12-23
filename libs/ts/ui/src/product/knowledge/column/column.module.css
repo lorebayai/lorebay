@@ -88,6 +88,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .column .row:is([aria-current], [aria-expanded="true"]) .rowTitle {

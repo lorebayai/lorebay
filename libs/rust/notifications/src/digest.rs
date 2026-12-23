@@ -53,11 +53,19 @@ pub struct DigestAsk {
     pub updates: DigestUpdates,
 }
 
-/// The requests before the Inbox and the changed goals after it.
+/// The requests before the Inbox and, after it, the changed goals under each space's name.
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct DigestContributions {
     pub requests: Vec<RenderedText>,
+    pub goals: Vec<DigestSpace>,
+}
+
+/// One space's changed goals, headed by the space's name.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct DigestSpace {
+    pub name: String,
     pub goals: Vec<RenderedText>,
 }
 

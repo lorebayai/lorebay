@@ -490,7 +490,7 @@ export function AgentView({
             waiting.onOpenChange(false);
           }}
         >
-          <p>{inline.question}</p>
+          <p dir="auto">{inline.question}</p>
           <InlineDecision
             request={inline}
             phone={phone}

@@ -1,5 +1,6 @@
 import { host } from "@host";
 import { Notice } from "@lorebay/ui/notice";
+import { getLocale } from "next-intl/server";
 
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
@@ -126,6 +127,7 @@ export default async function FeedPage({
     seen,
     viewerId,
   } = result.value;
+  const locale = await getLocale();
   return (
     <>
       <DrawnNamespace id={namespace.id} address={address} />
@@ -144,7 +146,7 @@ export default async function FeedPage({
             <>
               {discovery &&
                 host.slots.spaceBanner?.(
-                  slotContext(discovery, namespace, space),
+                  slotContext(discovery, namespace, space, locale),
                 )}
               {space.state === "archived" ? (
                 <Notice>This space is archived.</Notice>

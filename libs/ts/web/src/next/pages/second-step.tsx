@@ -1,6 +1,8 @@
 import { notFound, redirect } from "next/navigation";
 
 import { host } from "@host";
+import { getLocale } from "next-intl/server";
+
 import { WebApiError } from "../../server/caller";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import { gate } from "../../server/gate";
@@ -75,7 +77,7 @@ export default withAuthPageRetry(async function SecondStepPage() {
         next,
       )}
       nextHref={onward.href}
-      codeRules={host.secondStepCodeRules}
+      codeRules={host.secondStepCodeRules?.(await getLocale())}
     />
   );
 });

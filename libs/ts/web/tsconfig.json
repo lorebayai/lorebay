@@ -7,6 +7,7 @@
   },
   "include": [
     "src/**/*",
+    "messages/**/*",
     "test/**/*",
     ".storybook/**/*",
     "../ui/src/assets.d.ts"
