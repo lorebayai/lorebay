@@ -20,7 +20,7 @@ use crate::Write;
 use crate::entity::{
     agent_arrival as arrival, agent_departure_notice as notice, member, space,
     space_agent_approval as approval, space_checkpoint as checkpoint, space_goal as goal,
-    space_goal_check as goal_check, space_goal_pursuit as pursuit,
+    space_goal_check as goal_check, space_goal_finding as finding, space_goal_pursuit as pursuit,
     space_goal_term_check as term_check, space_goal_terms as terms, space_hold as hold,
     space_knowledge as knowledge, space_knowledge_proposal as proposal,
     space_knowledge_version as knowledge_version, space_person_request as request,
@@ -28,7 +28,8 @@ use crate::entity::{
     space_request_assignment as assignment, space_request_attachment_span as span,
     space_request_hold as request_hold, space_request_relay as relay,
     space_request_rotation as rotation, space_search_name as search_name, space_slug as slug,
-    space_task as task, space_task_result as result, space_task_result_decision as decision,
+    space_task as task, space_task_blocker as blocker, space_task_knowledge as task_knowledge,
+    space_task_result as result, space_task_result_decision as decision,
     space_task_result_deliverable as deliverable, space_task_result_open_note as note,
     space_task_verdict as verdict, space_task_verified_item as item,
     space_task_verified_outcome as outcome,
@@ -193,7 +194,7 @@ pub(super) async fn end_space_access(
 
 const MAX_PURGE_ROWS: u64 = 1_000;
 const PART: &str = "core.space_rows";
-pub(super) const PURGE_STEPS: usize = 34;
+pub(super) const PURGE_STEPS: usize = 35;
 
 struct SpaceRowsPurge;
 
@@ -272,36 +273,42 @@ pub(super) async fn purge_space_batch(
     // The purge cursor persists these step numbers across restarts.
     let delete = match step {
         0..=3 => request_relation_batch(id, step, limit),
-        4..=12 => request_and_knowledge_batch(id, step, limit),
+        4..=8 | 10..=12 => request_and_knowledge_batch(id, step, limit),
+        9 => return clear_knowledge_versions(tx, id, limit).await,
         13..=21 => task_child_batch(id, step, limit),
         22 => return clear_task_links(tx, id, limit).await,
         23 => delete_batch(task::Entity, task::Column::SpaceId.eq(id), limit),
         24 => delete_batch(
+            finding::Entity,
+            finding::Column::GoalId.in_subquery(goal_ids(id)),
+            limit,
+        ),
+        25 => delete_batch(
             term_check::Entity,
             term_check::Column::GoalId.in_subquery(goal_ids(id)),
             limit,
         ),
-        25 => delete_batch(
+        26 => delete_batch(
             goal_check::Entity,
             goal_check::Column::GoalId.in_subquery(goal_ids(id)),
             limit,
         ),
-        26 => delete_batch(
+        27 => delete_batch(
             terms::Entity,
             terms::Column::GoalId.in_subquery(goal_ids(id)),
             limit,
         ),
-        27 => delete_batch(pursuit::Entity, pursuit::Column::SpaceId.eq(id), limit),
-        28 => delete_batch(goal::Entity, goal::Column::SpaceId.eq(id), limit),
-        29 => delete_batch(hold::Entity, hold::Column::SpaceId.eq(id), limit),
-        30 => delete_batch(member::Entity, member::Column::SpaceId.eq(id), limit),
-        31 => delete_batch(slug::Entity, slug::Column::SpaceId.eq(id), limit),
-        32 => delete_batch(
+        28 => delete_batch(pursuit::Entity, pursuit::Column::SpaceId.eq(id), limit),
+        29 => delete_batch(goal::Entity, goal::Column::SpaceId.eq(id), limit),
+        30 => delete_batch(hold::Entity, hold::Column::SpaceId.eq(id), limit),
+        31 => delete_batch(member::Entity, member::Column::SpaceId.eq(id), limit),
+        32 => delete_batch(slug::Entity, slug::Column::SpaceId.eq(id), limit),
+        33 => delete_batch(
             search_name::Entity,
             search_name::Column::SpaceId.eq(id),
             limit,
         ),
-        33 => delete_batch(space::Entity, space::Column::Id.eq(id), limit),
+        34 => delete_batch(space::Entity, space::Column::Id.eq(id), limit),
         _ => return Err(DbErr::Custom("Unknown space purge step".into())),
     };
     Ok(tx.execute(&delete).await?.rows_affected())
@@ -356,15 +363,6 @@ fn request_and_knowledge_batch(id: Uuid, step: usize, limit: u64) -> DeleteState
         ),
         7 => delete_batch(notice::Entity, notice::Column::SpaceId.eq(id), limit),
         8 => delete_batch(proposal::Entity, proposal::Column::SpaceId.eq(id), limit),
-        9 => delete_batch(
-            knowledge_version::Entity,
-            knowledge_version::Column::KnowledgeId.in_subquery(ids(
-                knowledge::Entity,
-                knowledge::Column::Id,
-                knowledge::Column::SpaceId.eq(id),
-            )),
-            limit,
-        ),
         10 => delete_batch(knowledge::Entity, knowledge::Column::SpaceId.eq(id), limit),
         11 => delete_batch(
             context_proposal::Entity,
@@ -421,7 +419,39 @@ fn task_child_batch(id: Uuid, step: usize, limit: u64) -> DeleteStatement {
     }
 }
 
+// Tasks' Knowledge links go before the entries and tasks they name.
+async fn clear_knowledge_versions(
+    tx: &DatabaseTransaction,
+    id: Uuid,
+    limit: u64,
+) -> Result<u64, DbErr> {
+    let links = delete_batch(
+        task_knowledge::Entity,
+        task_knowledge::Column::SpaceId.eq(id),
+        limit,
+    );
+    let removed = tx.execute(&links).await?.rows_affected();
+    if removed != 0 {
+        return Ok(removed);
+    }
+    let versions = delete_batch(
+        knowledge_version::Entity,
+        knowledge_version::Column::KnowledgeId.in_subquery(ids(
+            knowledge::Entity,
+            knowledge::Column::Id,
+            knowledge::Column::SpaceId.eq(id),
+        )),
+        limit,
+    );
+    Ok(tx.execute(&versions).await?.rows_affected())
+}
+
 async fn clear_task_links(tx: &DatabaseTransaction, id: Uuid, limit: u64) -> Result<u64, DbErr> {
+    let blockers = delete_batch(blocker::Entity, blocker::Column::SpaceId.eq(id), limit);
+    let removed = tx.execute(&blockers).await?.rows_affected();
+    if removed != 0 {
+        return Ok(removed);
+    }
     let scope = task::Column::SpaceId.eq(id).and(
         task::Column::ParentId
             .is_not_null()

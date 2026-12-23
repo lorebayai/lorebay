@@ -8,7 +8,8 @@ use uuid::Uuid;
 
 use crate::addressing::{Space, resolve_sign_in};
 use crate::args::{
-    GoalChange, GoalCommand, GoalFilters, GoalGate, GoalReference, GoalSet, OutputMode, Page,
+    GoalChange, GoalCheck, GoalCommand, GoalFilters, GoalGate, GoalReference, GoalSet, OutputMode,
+    Page,
 };
 use crate::constants::{CLI_USAGE, GOAL_GROUP, GOAL_STATE_INVALID, NAMESPACES, VALIDATION_FAILED};
 use crate::credentials::{Store, WriteTarget};
@@ -31,6 +32,7 @@ pub(super) async fn run(
         GoalCommand::Change(options) => {
             change(store, *options, goal_matches(matches, "change")?).await
         }
+        GoalCommand::Check(options) => check(store, options).await,
         GoalCommand::Drop {
             target,
             reason,
@@ -42,9 +44,10 @@ pub(super) async fn run(
         GoalCommand::Gate(options) => {
             change_gates(store, options, goal_matches(matches, "gate")?).await
         }
+        GoalCommand::Pursue(target) => pursuit_write(store, &target, "pursue", None).await,
         GoalCommand::Release { target, reason } => {
-            let (space, goal) = goal_named(store, &target).await?;
-            release(&space, &goal, &reason).await
+            let body = json!({"reason": reason});
+            pursuit_write(store, &target, "release", Some(&body)).await
         }
         GoalCommand::Reopen(target) => {
             let (space, goal) = goal_named(store, &target).await?;
@@ -473,18 +476,47 @@ async fn drop_goal(
     ))
 }
 
-async fn release(space: &Space, goal: &str, reason: &str) -> Result<Outcome> {
-    let path = space.path(&[GOALS, goal, "release"])?;
+/// Starts or ends an agent's work on a goal.
+async fn pursuit_write(
+    store: &Store,
+    target: &GoalReference,
+    verb: &str,
+    request: Option<&Value>,
+) -> Result<Outcome> {
+    let (space, goal) = goal_named(store, target).await?;
+    let path = space.path(&[GOALS, &goal, verb])?;
     let body = Http::new()?
-        .authorized(
-            &space.session,
-            Method::POST,
-            &path,
-            Some(&json!({"reason": reason})),
-        )
+        .authorized(&space.session, Method::POST, &path, request)
         .await?;
     let mut lines = vec![record_line(&body)];
     lines.extend(pursuit_line(&body));
+    Ok(Outcome::new(
+        body,
+        GoalLines::builder().lines(lines).build(),
+    ))
+}
+
+async fn check(store: &Store, options: GoalCheck) -> Result<Outcome> {
+    let (space, goal) = goal_named(store, &options.target).await?;
+    let reading = match &options.reading {
+        Some(text) => {
+            let (value, unit) = measurement(text)?;
+            Some(json!({"value": value, "unit": (!unit.is_empty()).then_some(unit)}))
+        }
+        None => None,
+    };
+    let verdict = match (options.pass, options.fail) {
+        (true, _) => Some("pass"),
+        (_, true) => Some("fail"),
+        _ => None,
+    };
+    let request = json!({"verdict": verdict, "reading": reading, "evidence": options.evidence,
+        "note": options.note, "wording_version": options.wording_version});
+    let path = space.path(&[GOALS, &goal, "checks", &options.check, "findings"])?;
+    let body = Http::new()?
+        .authorized(&space.session, Method::POST, &path, Some(&request))
+        .await?;
+    let lines = vec![display_value(&body["say"])];
     Ok(Outcome::new(
         body,
         GoalLines::builder().lines(lines).build(),
@@ -660,7 +692,7 @@ fn valid_username(value: &str) -> bool {
 async fn set(store: &Store, options: GoalSet, matches: &ArgMatches) -> Result<Outcome> {
     parse_due(&options.due)?;
     let budget = options.budget.as_deref().map(parse_budget).transpose()?;
-    let space = Space::resolve(store, &options.space, GOAL_GROUP)?;
+    let space = Space::required(store, options.space.as_deref(), GOAL_GROUP)?;
     let mut people = People::builder().build();
     let mut checks = checks(matches)?;
     bind_people(&space, &mut people, &mut checks).await?;

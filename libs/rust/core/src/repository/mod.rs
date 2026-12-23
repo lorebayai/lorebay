@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 
-use sea_orm::sea_query::{CaseStatement, Expr, IntoColumnRef};
+use lorebay_storage::{ScopeKind, scope_has_tombstone};
+use sea_orm::sea_query::{CaseStatement, Expr, ExprTrait, IntoColumnRef};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, Select,
@@ -46,7 +47,7 @@ pub(crate) use agent_file::{
     AgentFileRepository, SpaceFileAfter, SpaceFileListRequest, TaskFileAfter, task_file_rank,
     visible_files_query,
 };
-pub(crate) use agent_file_version::{AgentFileVersionRepository, live_versions};
+pub(crate) use agent_file_version::{AgentFileVersionRepository, NamedVersion, live_versions};
 pub(crate) use checkpoint::CheckpointRepository;
 pub(crate) use comment::{CommentRecordKey, CommentRepository, CommentThreadSize, CommentVersions};
 pub(crate) use comment_target::{CommentTargetRepository, lock_comments};
@@ -58,7 +59,7 @@ pub(crate) use knowledge_version::{KnowledgeVersionRepository, KnowledgeVersionR
 pub use member::SpaceMemberCounts;
 pub(crate) use member::{
     GroupedPersonRecord, GroupedRosterAfter, GroupedRosterQuery, MemberRemovalActor,
-    MemberRepository, agent_active_spaces, reader_active_spaces,
+    MemberRepository, agent_active_spaces, readable_spaces_subquery, reader_active_spaces,
 };
 pub(crate) use person::{PeopleAfter, PeopleQuery, PersonListRow, PersonRepository};
 pub(crate) use person_request::{
@@ -66,7 +67,9 @@ pub(crate) use person_request::{
 };
 pub(crate) use personal_context::PersonalContextRepository;
 pub(crate) use short_link::ShortLinkRepository;
-pub(crate) use space::{OutsideSpaceRow, SpaceRepository, current_identity_query};
+pub(crate) use space::{
+    OutsideSpaceRow, SpaceRepository, current_identity_query, outside_space_ids,
+};
 pub(crate) use space_agent_delivery::{
     DeliveryKey, SpaceAgentDeliveryRepository, delivery_active_update, pair_columns,
 };
@@ -75,6 +78,8 @@ pub(crate) use task::{
     GoalFilter, NamespaceTaskAfter, NamespaceTaskQuery, TaskListFilter, TaskRepository,
     TaskSnapshot,
 };
+pub(crate) use task_blocker::TaskBlockerRepository;
+pub(crate) use task_knowledge::TaskKnowledgeRepository;
 pub(crate) use task_outline::{ResultSectionTimes, TaskOutlineRepository};
 pub(crate) use task_result::TaskResultRepository;
 pub(crate) use task_result_decision::TaskResultDecisionRepository;
@@ -112,6 +117,7 @@ mod pin;
 pub(crate) use pin::{PinLockRepository, PinRepository};
 mod search_name;
 use search_name::{NameKind, SearchNameRepository};
+pub(crate) use search_name::{NameRows, SearchNames, SearchRow, SearchSpaces, current_name};
 mod short_link;
 mod space;
 mod space_agent_delivery;
@@ -122,6 +128,8 @@ pub(crate) use space_hold::{
 };
 mod space_slug;
 mod task;
+mod task_blocker;
+mod task_knowledge;
 mod task_outline;
 mod task_result;
 mod task_result_decision;
@@ -143,6 +151,25 @@ pub(crate) use request_rotation::RequestRotationRepository;
 
 mod waiting_request;
 pub(crate) use waiting_request::*;
+
+/// Leaves out rows under a tombstone of any scope they belong to; `columns` run tenant to version.
+pub(crate) fn outside_erased_scopes<E: EntityTrait>(
+    query: Select<E>,
+    columns: [E::Column; 5],
+) -> Select<E> {
+    [
+        ScopeKind::Tenant,
+        ScopeKind::Space,
+        ScopeKind::Record,
+        ScopeKind::File,
+        ScopeKind::Version,
+    ]
+    .into_iter()
+    .zip(columns)
+    .fold(query, |query, (kind, column)| {
+        query.filter(scope_has_tombstone(kind, column.into_expr()).not())
+    })
+}
 
 pub(crate) async fn count_by_space<E, C>(
     connection: &C,
@@ -272,8 +299,10 @@ mod goal;
 pub(crate) use goal::{GoalPageQuery, GoalRepository, goal_rank};
 
 mod goal_check;
+mod goal_finding;
 mod goal_pursuit;
 pub(crate) use goal_check::GoalCheckRepository;
+pub(crate) use goal_finding::{CheckStanding, GoalFindingRepository};
 pub(crate) use goal_pursuit::GoalPursuitRepository;
 
 mod goal_terms;

@@ -23,7 +23,7 @@ pub(crate) enum AgentCommand {
         #[arg(help = "Agent ID, or its name among agents waiting for an OK")]
         agent: String,
         #[arg(long, help = "Namespace and space, such as team/build")]
-        space: String,
+        space: Option<String>,
     },
     /// Disconnect an agent from this namespace and all its spaces.
     Disconnect {
@@ -59,7 +59,7 @@ pub(crate) enum AgentCommand {
         #[arg(long, help = "Sponsor username or person ID; requires manage_agents")]
         sponsor: Option<String>,
         #[arg(long, help = "Namespace and space, such as team/build")]
-        space: String,
+        space: Option<String>,
         #[arg(long, help = "Confirm without prompting")]
         yes: bool,
     },
@@ -106,7 +106,7 @@ pub(crate) enum AgentFileCommand {
     /// List one page of a space's files by task, or one task's files.
     List {
         #[arg(long, help = "Space slug or <namespace>/<space>")]
-        space: String,
+        space: Option<String>,
         #[arg(long, help = "Show only the files of one task, by key or ID")]
         task: Option<String>,
         #[command(flatten)]
@@ -161,6 +161,8 @@ pub(crate) enum AuditCommand {
 pub(crate) enum GoalCommand {
     /// Change a goal's terms and checks.
     Change(Box<GoalChange>),
+    /// Record a pass, a failure or a reading on a goal's check.
+    Check(GoalCheck),
     /// Drop a goal with a reason, keeping it read-only.
     Drop {
         #[command(flatten)]
@@ -181,6 +183,8 @@ pub(crate) enum GoalCommand {
         #[command(flatten)]
         page: Page,
     },
+    /// Start working on a goal, as the agent in this shell.
+    Pursue(GoalReference),
     /// Take the pursuing agent off a goal.
     Release {
         #[command(flatten)]
@@ -264,6 +268,28 @@ pub(crate) struct GoalChange {
 
 #[derive(Clone, Debug, Args, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[command(group(ArgGroup::new("result").required(true).args(["pass", "fail", "reading"])))]
+pub(crate) struct GoalCheck {
+    #[command(flatten)]
+    pub target: GoalReference,
+    #[arg(help = "Check key or ID")]
+    pub check: String,
+    #[arg(long, help = "Record a pass")]
+    pub pass: bool,
+    #[arg(long, help = "Record a failure")]
+    pub fail: bool,
+    #[arg(long, help = "Measurement on a target check, such as \"117 ms\"")]
+    pub reading: Option<String>,
+    #[arg(long, help = "Link that shows the result")]
+    pub evidence: Option<String>,
+    #[arg(long, help = "What you saw; from a person only")]
+    pub note: Option<String>,
+    #[arg(long, help = "Wording version of the check you read")]
+    pub wording_version: Option<i64>,
+}
+
+#[derive(Clone, Debug, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct GoalGate {
     #[command(flatten)]
     pub target: GoalReference,
@@ -312,7 +338,7 @@ pub(crate) struct GoalFilters {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct GoalSet {
     #[arg(long, help = "Space slug or namespace/space")]
-    pub space: String,
+    pub space: Option<String>,
     #[arg(long, help = "Outcome to achieve")]
     pub outcome: String,
     #[arg(long, help = "Deadline in YYYY-MM-DD")]
@@ -392,9 +418,9 @@ pub(crate) enum Command {
     Login {
         #[arg(
             long,
-            help = "Server host or one of its addresses, such as lorebay.example.com"
+            help = "Server host or one of its addresses; defaults to the last one, else asks"
         )]
-        server: String,
+        server: Option<String>,
         #[arg(long, help = "Print the sign-in URL instead of opening a browser")]
         no_browser: bool,
         #[arg(
@@ -445,6 +471,16 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: ProfileCommand,
     },
+    /// Find spaces, goals, tasks, Knowledge entries and files by name or key.
+    Search {
+        #[arg(required = true, help = "Words of a name, or a key such as T-41")]
+        words: Vec<String>,
+        #[arg(
+            long,
+            help = "Space whose hits come first, as a slug or namespace/space"
+        )]
+        space: Option<String>,
+    },
     /// Manage your spaces.
     Space {
         #[command(subcommand)]
@@ -468,7 +504,7 @@ pub(crate) enum ContextCommand {
         #[arg(value_name = "UUID", help = "Proposal UUID to approve")]
         proposal: Uuid,
         #[arg(long, help = "Space slug or <namespace>/<space>")]
-        space: String,
+        space: Option<String>,
         #[arg(long, value_name = "UUID", help = "Current Personal context revision")]
         revision: Uuid,
     },
@@ -477,14 +513,14 @@ pub(crate) enum ContextCommand {
         #[arg(value_name = "UUID", help = "Proposal UUID to decline")]
         proposal: Uuid,
         #[arg(long, help = "Space slug or <namespace>/<space>")]
-        space: String,
+        space: Option<String>,
         #[arg(long, value_name = "UUID", help = "Current Personal context revision")]
         revision: Uuid,
     },
     /// Delete your Personal context in a space after preview and confirmation.
     Delete {
         #[arg(long, help = "Space slug or <namespace>/<space>")]
-        space: String,
+        space: Option<String>,
         #[arg(long, value_name = "UUID", help = "Current Personal context revision")]
         revision: Uuid,
         #[arg(long, help = "Confirm deletion without prompting")]
@@ -493,7 +529,7 @@ pub(crate) enum ContextCommand {
     /// Suggest a replacement Personal context for the person you serve.
     Propose {
         #[arg(long, help = "Space slug or <namespace>/<space>")]
-        space: String,
+        space: Option<String>,
         #[arg(long, value_name = "UUID", help = "Current Personal context revision")]
         revision: Uuid,
         #[command(flatten)]
@@ -508,7 +544,7 @@ pub(crate) enum ContextCommand {
         #[arg(long, help = "One-line summary of the entry")]
         summary: String,
         #[arg(long, help = "Space slug or <namespace>/<space>")]
-        space: String,
+        space: Option<String>,
         #[arg(long, value_name = "UUID", help = "Current Personal context revision")]
         revision: Uuid,
         #[arg(long, help = "Confirm sharing without prompting")]
@@ -517,7 +553,7 @@ pub(crate) enum ContextCommand {
     /// Save Personal context text in a space.
     Set {
         #[arg(long, help = "Space slug or <namespace>/<space>")]
-        space: String,
+        space: Option<String>,
         #[arg(long, value_name = "UUID", help = "Current Personal context revision")]
         revision: Uuid,
         #[command(flatten)]
@@ -532,7 +568,7 @@ pub(crate) enum ContextCommand {
     /// Read Personal context and any pending suggestion in a space.
     Show {
         #[arg(long, help = "Space slug or <namespace>/<space>")]
-        space: String,
+        space: Option<String>,
     },
 }
 
@@ -662,7 +698,7 @@ pub(crate) enum KnowledgeCommand {
     /// List one page of entries and folders.
     List {
         #[arg(long, help = "Space to list entries from")]
-        space: String,
+        space: Option<String>,
         #[arg(help = "Folder path; omit to list the root")]
         folder: Option<String>,
         #[command(flatten)]
@@ -717,7 +753,7 @@ pub(crate) enum KnowledgeCommand {
     /// List the space's Rules and their shares of the Rules limit.
     Rules {
         #[arg(long, help = "Space to list Rules from")]
-        space: String,
+        space: Option<String>,
         #[command(flatten)]
         page: Page,
     },
@@ -735,7 +771,7 @@ pub(crate) enum KnowledgeCommand {
         .args(["content", "content_file"])))]
     Write {
         #[arg(long, help = "Space to write the entry in")]
-        space: String,
+        space: Option<String>,
         #[arg(help = "Entry path, such as deploy/staging.md")]
         path: String,
         #[arg(long, help = "Display name override")]
@@ -751,7 +787,7 @@ pub(crate) enum KnowledgeCommand {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct ProposalListOptions {
     #[arg(long, help = "Space to list open proposals from")]
-    pub space: String,
+    pub space: Option<String>,
     #[arg(long, value_enum, help = "Group open proposals by batch or folder")]
     pub by: Option<ProposalGrouping>,
     #[arg(long, help = "Filter to one proposal request by key or ID")]
@@ -788,7 +824,7 @@ pub(crate) enum MemberCommand {
     /// Add a person to a space.
     Add {
         #[arg(long, help = "Space to add the person to")]
-        space: String,
+        space: Option<String>,
         #[arg(help = "Username of the person to add")]
         username: String,
         #[arg(
@@ -801,7 +837,7 @@ pub(crate) enum MemberCommand {
     /// Change a person or sponsored agent's role.
     Change {
         #[arg(long, help = "Space containing the member")]
-        space: String,
+        space: Option<String>,
         #[arg(
             value_name = "MEMBER",
             help = "Username of the person or name or ID of the agent"
@@ -817,14 +853,14 @@ pub(crate) enum MemberCommand {
     /// List one page of people and their agents.
     List {
         #[arg(long, help = "Space to list members from")]
-        space: String,
+        space: Option<String>,
         #[command(flatten)]
         page: Page,
     },
     /// Remove a person and their agents after preview and confirmation.
     Remove {
         #[arg(long, help = "Space to remove the person from")]
-        space: String,
+        space: Option<String>,
         #[arg(help = "Username of the person to remove")]
         username: String,
         #[arg(long, help = "Confirm removal without prompting")]
@@ -894,7 +930,7 @@ pub(crate) enum PersonRequestCommand {
         .args(["content", "content_file"])))]
     Create {
         #[arg(long, help = "Space to propose the entry in")]
-        space: String,
+        space: Option<String>,
         #[arg(help = "Entry path, such as deploy/staging.md")]
         path: String,
         #[arg(long, help = "Display name override")]
@@ -1180,6 +1216,11 @@ pub(crate) enum SpaceCommand {
         #[arg(help = "Space slug, such as team")]
         space: String,
     },
+    /// Set the space later commands on this device act in.
+    Use {
+        #[arg(help = "Space slug or <namespace>/<space>")]
+        space: String,
+    },
 }
 
 #[derive(Clone, Debug, Subcommand)]
@@ -1211,8 +1252,8 @@ pub(crate) enum PersonCommand {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum ProfileCommand {
-    /// Change your name, username or time zone.
-    #[command(group(ArgGroup::new("profile_changes").required(true).multiple(true).args(["name", "username", "time_zone"])))]
+    /// Change your name, username, time zone or email.
+    #[command(group(ArgGroup::new("profile_changes").required(true).multiple(true).args(["name", "username", "time_zone", "email"])))]
     Change {
         #[arg(long, help = "New name")]
         name: Option<String>,
@@ -1220,6 +1261,8 @@ pub(crate) enum ProfileCommand {
         username: Option<String>,
         #[arg(long, value_name = "ZONE", help = "New IANA time zone")]
         time_zone: Option<String>,
+        #[arg(long, value_name = "ADDRESS", help = "New email address")]
+        email: Option<String>,
     },
     /// Show your name, username, email and time zone.
     Show,
@@ -1238,7 +1281,7 @@ pub(crate) enum PinCommand {
     /// List a space's pins in order.
     List {
         #[arg(long)]
-        space: String,
+        space: Option<String>,
         #[arg(long, value_enum)]
         kind: Option<PinKind>,
         #[command(flatten)]
@@ -1350,7 +1393,7 @@ pub(crate) enum TaskCommand {
     /// List a space's tasks in their groups, a page of each.
     List {
         #[arg(long, help = "Space to list tasks from")]
-        space: String,
+        space: Option<String>,
         #[command(flatten)]
         page: Page,
         #[command(flatten)]

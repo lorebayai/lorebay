@@ -14,11 +14,13 @@ use super::agent_members::AgentMembershipError;
 use super::goals::end_departed_pursuits;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
+use super::request_arrivals::NewArrival;
 use super::request_routing::{departing_requests, lock_held_void_entries};
 use super::space_access::tenant_space;
 use super::space_hold::HoldEpisodes;
 use super::stored::{require_stored_id, stored_id, stored_time};
-use super::task_leases::{flags, record_flag_change, task_claim, task_episodes};
+use super::task_leases::{cancel_target, flags, record_flag_change, task_claim, task_episodes};
+use super::task_links::queue_upstream_canceled;
 use crate::entity::{
     member, space, space_agent_approval, space_goal, space_goal_pursuit, space_person,
     space_person_request, space_request_hold, space_task,
@@ -347,9 +349,14 @@ async fn apply_departure_with_reasons(
     }
     let mut counts = rows.counts();
     counts.work_transitions = rows.transitions(&input.cause);
-    end_tasks(write, tenant, &rows, input, space_reasons).await?;
+    let canceled = end_tasks(write, tenant, &rows, input, space_reasons).await?;
     let reasons = (input.reason.as_str(), space_reasons);
     end_departed_pursuits(write, tenant, &rows.pursuits, reasons).await?;
+    // An archived space tells no one of new work.
+    if input.cause != "space_archived" {
+        queue_departure_cancellations(write, tenant, &rows, input)?;
+        queue_upstream_canceled(write, tenant, &canceled).await?;
+    }
     let requests = rows.requests.iter().map(|row| row.id).collect::<Vec<_>>();
     let actor = input
         .actor_id
@@ -1474,7 +1481,7 @@ async fn end_tasks(
     rows: &DepartureRows,
     input: &AgentDepartureInput,
     space_reasons: &BTreeMap<Uuid, String>,
-) -> Result<(), AgentMembershipError> {
+) -> Result<Vec<Uuid>, AgentMembershipError> {
     let transaction = write.transaction();
     let now = stored_time(input.now)?;
     let mut model = space_task::ActiveModel {
@@ -1520,7 +1527,40 @@ async fn end_tasks(
     model.state = Set("planned".into());
     model.ended_at = Set(None);
     repo.end_departed_tasks(&returned, model, true).await?;
-    record_departure_flags(write, tenant, &rows.tasks, input.now).await
+    record_departure_flags(write, tenant, &rows.tasks, input.now).await?;
+    Ok(canceled.into_values().flatten().collect())
+}
+
+fn queue_departure_cancellations(
+    write: &mut Write<'_>,
+    tenant: &str,
+    rows: &DepartureRows,
+    input: &AgentDepartureInput,
+) -> Result<(), AgentMembershipError> {
+    // A removed agent cannot read the space, so a row for it would only surface if it rejoined.
+    if input.membership == AgentMembershipEffect::Remove {
+        return Ok(());
+    }
+    let tenant = require_stored_id(tenant)?;
+    let actor = input
+        .actor_id
+        .as_deref()
+        .map(require_stored_id)
+        .transpose()?;
+    let now = stored_time(input.now)?;
+    let held = rows
+        .tasks
+        .iter()
+        .filter(|task| !rows.returns(task) && task.holder.is_some());
+    for task in held {
+        let (Some(agent), session) = cancel_target(task) else {
+            continue;
+        };
+        let arrival =
+            NewArrival::cancellation((task.space_id, agent), task.id, actor, session, now);
+        write.queue_arrival(tenant, arrival);
+    }
+    Ok(())
 }
 
 async fn record_departure_flags(

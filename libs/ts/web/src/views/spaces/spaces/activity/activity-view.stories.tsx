@@ -22,11 +22,13 @@ export const CaughtUpPhone: Story = {
 };
 
 export const Default: Story = {
+  tags: ["rtl"],
   name: "Unseen in this space",
   args: { state: "default", activity: true },
 };
 
 export const DefaultPhone: Story = {
+  tags: ["rtl"],
   name: "Unseen in this space on a phone",
   args: { state: "default", phone: true, activity: true },
   globals: { viewport: { value: "phone", isRotated: false } },

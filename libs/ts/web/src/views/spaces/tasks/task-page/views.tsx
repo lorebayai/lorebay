@@ -127,9 +127,9 @@ export type FailedContent = {
 export type PlannedContent = {
   brief?: string;
   status?: string;
-  blockedBy?: TaskReference;
-  blocks?: TaskReference;
-  knowledge?: Reference;
+  blockedBy?: readonly TaskReference[];
+  blocks?: readonly TaskReference[];
+  knowledge?: readonly (Reference & { removed?: boolean })[];
 };
 
 export type DeliveredContent = {
@@ -847,7 +847,7 @@ function ReportedReason({
   if (!actor)
     return (
       <div className={css.sentence}>
-        <p>{words}</p>
+        <p dir="auto">{words}</p>
       </div>
     );
   return (
@@ -991,8 +991,12 @@ export function PlannedView({
 }) {
   if (!content) return null;
   const { scene } = view;
+  const { blockedBy = [], blocks = [], knowledge = [] } = content;
   const body =
-    content.brief || content.blockedBy || content.blocks || content.knowledge;
+    content.brief ||
+    blockedBy.length > 0 ||
+    blocks.length > 0 ||
+    knowledge.length > 0;
   return (
     <TwoTabs
       view={view}
@@ -1003,7 +1007,10 @@ export function PlannedView({
       {body && (
         <div className={css.now} data-phone={view.phone || undefined}>
           {content.brief && (
-            <div className={css.sentence}>
+            <div
+              className={css.sentence}
+              data-long={content.brief.length > 200 || undefined}
+            >
               <Mark name={scene.agent} size="lg" />
               <p>
                 <small>
@@ -1015,10 +1022,15 @@ export function PlannedView({
               </p>
             </div>
           )}
-          {content.blockedBy && (
+          {blockedBy.length > 0 && (
             <ol className={css.path} aria-label="What comes first">
               <li>
-                <TaskReferenceRow item={content.blockedBy} />
+                {blockedBy.map((item) => (
+                  <TaskReferenceRow
+                    key={`${item.href} ${item.label}`}
+                    item={item}
+                  />
+                ))}
               </li>
               <li aria-hidden="true">
                 <Icon icon={ArrowRight} />
@@ -1034,25 +1046,38 @@ export function PlannedView({
               </li>
             </ol>
           )}
-          {content.blocks && (
+          {blocks.length > 0 && (
             <section className={css.taskRefs} aria-label="Blocked tasks">
               <p>Blocked by this task</p>
-              <TaskReferenceRow item={content.blocks} />
+              {blocks.map((item) => (
+                <TaskReferenceRow
+                  key={`${item.href} ${item.label}`}
+                  item={item}
+                />
+              ))}
             </section>
           )}
-          {content.knowledge && (
+          {knowledge.length > 0 && (
             <ul className={css.references}>
-              <li>
-                <Link href={content.knowledge.href} className={css.reference}>
-                  <Icon icon={BookOpen} className={css.rowMark} />
-                  <span>
-                    <strong>{content.knowledge.label}</strong>
-                    <small>
-                      Knowledge <Name name={scene.agent} /> follows
-                    </small>
-                  </span>
-                </Link>
-              </li>
+              {knowledge.map((entry) => (
+                <li key={entry.label}>
+                  <Link href={entry.href} className={css.reference}>
+                    <Icon icon={BookOpen} className={css.rowMark} />
+                    <span>
+                      <strong>{entry.label}</strong>
+                      <small>
+                        {entry.removed ? (
+                          "Removed"
+                        ) : (
+                          <>
+                            Knowledge <Name name={scene.agent} /> follows
+                          </>
+                        )}
+                      </small>
+                    </span>
+                  </Link>
+                </li>
+              ))}
             </ul>
           )}
         </div>

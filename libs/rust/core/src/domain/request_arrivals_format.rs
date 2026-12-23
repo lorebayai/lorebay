@@ -6,14 +6,16 @@ use sea_orm::prelude::DateTimeWithTimeZone;
 use uuid::Uuid;
 
 use crate::entity::{
-    agent_arrival, space_goal, space_goal_pursuit, space_knowledge_proposal, space_person_request,
-    space_request_assignment, space_request_relay, space_task,
+    agent_arrival, space_goal, space_goal_finding, space_goal_pursuit, space_knowledge_proposal,
+    space_person_request, space_request_assignment, space_request_relay, space_task,
+    space_task_verdict,
 };
 use crate::{LibrarySettings, RequestAudience, ServerWordsInput};
 
 use super::agent_waiting::worded_request;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
+use super::notification_reads::format_month_day;
 use super::person_request_list::person as named_person;
 use super::request_arrivals::ArrivalItem;
 use super::request_decide::{decision_channel, decision_outcome};
@@ -22,6 +24,12 @@ use super::short_links::request_short_link;
 use super::spaces::space_address;
 use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson};
 
+/// A finding that changed its check's state, with the check's number.
+pub(super) struct FlippedCheck {
+    pub finding: space_goal_finding::Model,
+    pub number: i64,
+}
+
 pub(super) struct ArrivalLookups<'a> {
     pub settings: &'a LibrarySettings,
     pub names: &'a HashMap<String, String>,
@@ -29,10 +37,12 @@ pub(super) struct ArrivalLookups<'a> {
     pub tasks: &'a HashMap<Uuid, space_task::Model>,
     pub goals: &'a HashMap<Uuid, space_goal::Model>,
     pub pursuits: &'a HashMap<Uuid, space_goal_pursuit::Model>,
+    pub flips: &'a HashMap<Uuid, FlippedCheck>,
     pub requests: &'a HashMap<Uuid, space_person_request::Model>,
     pub assignments: &'a HashMap<Uuid, space_request_assignment::Model>,
     pub proposals: &'a HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
     pub relays: &'a HashMap<Uuid, space_request_relay::Model>,
+    pub verdicts: &'a HashMap<Uuid, space_task_verdict::Model>,
     pub agents: &'a HashMap<Uuid, String>,
     pub words_input: &'a ServerWordsInput,
     pub audience: RequestAudience,
@@ -158,19 +168,52 @@ pub(super) fn format_cancellation(
     let words = if shared {
         format!("A task was canceled · open in Lorebay: {address}")
     } else {
-        let decider = person_name(lookups.names, row.actor_person_id.or(task.state_changed_by));
+        // A cancellation Lorebay makes on its own has no person to name.
+        let by = row
+            .actor_person_id
+            .or(task.state_changed_by)
+            .map(|id| format!(" by {}", person_name(lookups.names, Some(id))))
+            .unwrap_or_default();
         let hhmm = hhmm_utc(row.created_at.with_timezone(&Utc));
         let reason = task
             .state_reason
             .as_deref()
             .filter(|value| !value.is_empty())
             .unwrap_or("canceled");
-        format!("{key} canceled by {decider} at {hhmm}: {reason}")
+        format!("{key} canceled{by} at {hhmm}: {reason}")
     };
     Some(
         ArrivalItem::builder()
             .id(row.id.to_string())
             .kind("cancellation")
+            .task_id(Some(encode_task_id(task.random_id)))
+            .key((!shared).then_some(key))
+            .address(Some(address))
+            .words(Some(words))
+            .at(ApiTime(row.created_at.with_timezone(&Utc)))
+            .build(),
+    )
+}
+
+pub(super) fn format_upstream_canceled(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    let task = lookups.tasks.get(&row.source_id?)?;
+    let blocker = lookups.tasks.get(&row.task_id?)?;
+    let key = format_key(KeyKind::Task, task.number);
+    let address = task_web_address(lookups, task.space_id, &key);
+    let shared = lookups.audience == RequestAudience::SharedChannel;
+    let words = if shared {
+        format!("A task needs a new plan · open in Lorebay: {address}")
+    } else {
+        let blocker = format_key(KeyKind::Task, blocker.number);
+        format!("{key} needs a new plan: {blocker}, which blocks it, was canceled.")
+    };
+    Some(
+        ArrivalItem::builder()
+            .id(row.id.to_string())
+            .kind("upstream_canceled")
             .task_id(Some(encode_task_id(task.random_id)))
             .key((!shared).then_some(key))
             .address(Some(address))
@@ -215,6 +258,62 @@ pub(super) fn format_acceptance(
     )
 }
 
+/// A returned or declined result, with the reviewer's reason.
+pub(super) fn format_sent_back(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    let task = lookups.tasks.get(&row.task_id?)?;
+    let verdict = lookups.verdicts.get(&row.source_id?)?;
+    let key = format_key(KeyKind::Task, task.number);
+    let address = task_web_address(lookups, task.space_id, &key);
+    let shared = lookups.audience == RequestAudience::SharedChannel;
+    let (verb, why) = if row.kind == "return" {
+        ("returned", return_reason(verdict))
+    } else {
+        ("declined", decline_reason(verdict, lookups))
+    };
+    let words = if shared {
+        format!("A task was {verb} · open in Lorebay: {address}")
+    } else {
+        let actor = person_name(lookups.names, row.actor_person_id);
+        let version = row.version?;
+        let hhmm = hhmm_utc(row.created_at.with_timezone(&Utc));
+        format!("{key} {verb} v{version} by {actor} at {hhmm}: {why}")
+    };
+    Some(
+        ArrivalItem::builder()
+            .id(row.id.to_string())
+            .kind(row.kind.clone())
+            .task_id(Some(encode_task_id(task.random_id)))
+            .key((!shared).then_some(key))
+            .address(Some(address))
+            .words(Some(words))
+            .at(ApiTime(row.created_at.with_timezone(&Utc)))
+            .build(),
+    )
+}
+
+fn return_reason(verdict: &space_task_verdict::Model) -> String {
+    let words = verdict.reason.clone().unwrap_or_default();
+    match &verdict.return_tag {
+        Some(tag) => format!("{} · {words}", tag.replace('_', " ")),
+        None => words,
+    }
+}
+
+fn decline_reason(verdict: &space_task_verdict::Model, lookups: &ArrivalLookups<'_>) -> String {
+    let reason = verdict.decline_reason.as_deref().unwrap_or_default();
+    let reason = reason.replace('_', " ");
+    match verdict
+        .decline_of_task_id
+        .and_then(|id| lookups.tasks.get(&id))
+    {
+        Some(target) => format!("{reason} of {}", format_key(KeyKind::Task, target.number)),
+        None => reason,
+    }
+}
+
 pub(super) fn format_goal_changed(
     row: &agent_arrival::Model,
     lookups: &ArrivalLookups<'_>,
@@ -227,6 +326,37 @@ pub(super) fn format_goal_dropped(
     lookups: &ArrivalLookups<'_>,
 ) -> Option<ArrivalItem> {
     format_goal_notice(row, lookups, "goal_dropped")
+}
+
+pub(super) fn format_check_flipped(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    let FlippedCheck { finding, number } = lookups.flips.get(&row.source_id?)?;
+    let goal = lookups.goals.get(&finding.goal_id)?;
+    let goal_key = format_key(KeyKind::Goal, goal.number);
+    let address = goal_web_address(lookups, goal.space_id, &goal_key);
+    let words = if lookups.audience == RequestAudience::SharedChannel {
+        format!("A goal's check changed · open in Lorebay: {address}")
+    } else {
+        let actor = person_name(lookups.names, row.actor_person_id);
+        let change = if finding.state == "passed" {
+            format!("passed · {actor} checked this")
+        } else {
+            format!("failed · failure reported by {actor}")
+        };
+        format!(
+            "{} of {goal_key} {change} · {}",
+            format_key(KeyKind::Check, *number),
+            format_month_day(finding.created_at)
+        )
+    };
+    Some(goal_item(
+        row,
+        lookups,
+        ("check_flipped", None),
+        (goal_key, address, words),
+    ))
 }
 
 pub(super) fn format_pursuit_released(

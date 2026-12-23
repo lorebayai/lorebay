@@ -1,0 +1,489 @@
+use std::collections::HashMap;
+
+use chrono::NaiveDate;
+use sea_orm::{DatabaseTransaction, DbErr};
+use uuid::Uuid;
+
+use super::pursuit::named_agents;
+use super::words::{Names, api_time, person};
+use super::{
+    GoalAgent, GoalCheck, GoalDecider, GoalError, GoalEvidence, GoalFinding, GoalFindingSource,
+    GoalInPlace, GoalReading,
+};
+use crate::domain::notification_reads::format_month_day;
+use crate::domain::space_access::AuthorizedSpace;
+use crate::entity::{space_goal, space_goal_finding, space_goal_term_check};
+use crate::repository::{
+    GoalFindingRepository, GoalTermCheckRepository, MemberRepository, unique_uuids,
+};
+use crate::{LibraryState, PersonRef, SpaceRole};
+
+pub(super) const CLAIMED_PASS: &str = "claimed_pass";
+pub(super) const FAILED: &str = "failed";
+pub(super) const NOT_CHECKED: &str = "not_checked";
+pub(super) const PASSED: &str = "passed";
+/// A run of failures names the weekday it began while that is less than this long ago.
+const WEEKDAY_DAYS: i64 = 7;
+
+/// Why a judgment check's named decider can't decide it now.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Absence {
+    Left,
+    Viewer,
+}
+
+/// A goal's findings, with what their checks and words need.
+pub(super) struct Board {
+    /// The last finding of each check on each wording.
+    latest: Vec<space_goal_finding::Model>,
+    recent: Vec<space_goal_finding::Model>,
+    setters: HashMap<Uuid, space_goal_finding::Model>,
+    /// The checks as worded when the findings were recorded.
+    pub(super) worded: Vec<space_goal_term_check::Model>,
+    agents: HashMap<Uuid, GoalAgent>,
+    absent: HashMap<Uuid, Absence>,
+    owner: Uuid,
+    space: String,
+    today: NaiveDate,
+}
+
+impl Board {
+    /// Reads the findings behind a goal's checks at a terms version, and `named` ones beside them.
+    pub(super) async fn load(
+        (tx, state): (&DatabaseTransaction, &LibraryState),
+        row: &space_goal::Model,
+        space: &AuthorizedSpace,
+        (checks, version): (&[space_goal_term_check::Model], i64),
+        named: &[space_goal_finding::Model],
+    ) -> Result<Self, GoalError> {
+        let repository = GoalFindingRepository::builder().connection(tx).build();
+        let latest = repository.latest_by_wording(row.id).await?;
+        let recent = repository.recent(row.id, version).await?;
+        let ids: Vec<_> = latest
+            .iter()
+            .filter_map(|finding| finding.state_finding_id)
+            .collect();
+        let setters: HashMap<_, _> = repository
+            .by_ids(&unique_uuids(&ids))
+            .await?
+            .into_iter()
+            .map(|finding| (finding.id, finding))
+            .collect();
+        let shown = || recent.iter().chain(setters.values()).chain(named);
+        let mut wordings: Vec<_> = shown()
+            .map(|finding| (row.id, finding.wording_version))
+            .collect();
+        wordings.sort_unstable();
+        wordings.dedup();
+        let worded = GoalTermCheckRepository::builder()
+            .connection(tx)
+            .build()
+            .for_versions(&wordings)
+            .await?;
+        let agents: Vec<_> = shown().filter_map(|finding| finding.agent_id).collect();
+        let tenant = row.tenant_id.to_string();
+        let agents = named_agents(
+            (tx, state),
+            &tenant,
+            &[row.space_id],
+            &unique_uuids(&agents),
+        )
+        .await?;
+        // A repeat may name the decider of an earlier wording.
+        let absent = absent_deciders(tx, row.space_id, &[checks, &worded].concat()).await?;
+        Ok(Self {
+            latest,
+            recent,
+            setters,
+            worded,
+            agents,
+            absent,
+            owner: row.owner_person_id,
+            space: space.space.name.clone(),
+            today: state.read_time().date_naive(),
+        })
+    }
+
+    /// Every finding whose author the board may name.
+    pub(super) fn findings(&self) -> impl Iterator<Item = &space_goal_finding::Model> {
+        self.recent.iter().chain(self.setters.values())
+    }
+
+    /// Fills in what the findings say about one check.
+    pub(super) fn fill(
+        &self,
+        check: &mut GoalCheck,
+        row: &space_goal_term_check::Model,
+        names: &Names,
+    ) -> Result<(), GoalError> {
+        let on = |finding: &&space_goal_finding::Model| finding.check_id == row.check_id;
+        let current = self
+            .latest
+            .iter()
+            .filter(on)
+            .find(|finding| finding.wording_version == row.wording_version);
+        check.state = current.map_or(NOT_CHECKED, |finding| &finding.state).into();
+        check.reset = if check.state == NOT_CHECKED {
+            self.latest
+                .iter()
+                .filter(on)
+                .filter(|finding| {
+                    finding.wording_version < row.wording_version && finding.state == PASSED
+                })
+                .max_by_key(|finding| finding.wording_version)
+                .map(|finding| {
+                    Ok::<_, GoalError>(format!(
+                        "passed {} on version {}",
+                        format_month_day(self.setter(finding)?.created_at),
+                        finding.wording_version
+                    ))
+                })
+                .transpose()?
+        } else {
+            None
+        };
+        check.decider = row
+            .decider_person_id
+            .map(|named| self.decider(named, names))
+            .transpose()?;
+        check.state_line = match current.filter(|finding| finding.state != NOT_CHECKED) {
+            Some(finding) => {
+                let setter = self.setter(finding)?;
+                let author = self.author(setter, names)?;
+                state_words(setter, self.worded(setter)?, &author)?
+            }
+            None => match &check.reset {
+                Some(reset) => reset.clone(),
+                None => unchecked_words(row, check.decider.as_ref())?,
+            },
+        };
+        check.findings = self
+            .recent
+            .iter()
+            .filter(on)
+            .map(|finding| self.finding(finding, names))
+            .collect::<Result<_, _>>()?;
+        Ok(())
+    }
+
+    pub(super) fn finding(
+        &self,
+        row: &space_goal_finding::Model,
+        names: &Names,
+    ) -> Result<GoalFinding, GoalError> {
+        let attributed = person(names, row.person_id)?;
+        let source = match row.agent_id {
+            Some(id) => {
+                let agent = self.agent(id)?;
+                GoalFindingSource {
+                    by: PersonRef {
+                        id,
+                        name: agent.name.clone(),
+                    },
+                    vendor: (!agent.vendor.is_empty()).then(|| agent.vendor.clone()),
+                    sponsor: Some(attributed),
+                }
+            }
+            None => GoalFindingSource {
+                by: attributed,
+                vendor: None,
+                sponsor: None,
+            },
+        };
+        let evidence = has_evidence(row).then(|| GoalEvidence {
+            link: row.evidence_link.clone(),
+            note: row.evidence_note.clone(),
+            file: None,
+            by: source.by.clone(),
+            at: api_time(row.created_at),
+        });
+        Ok(GoalFinding {
+            id: row.id,
+            check: row.check_id,
+            wording_version: row.wording_version,
+            source,
+            independent: row.independent,
+            verdict: row.verdict.clone(),
+            reading: row
+                .reading_value
+                .zip(row.reading_unit.clone())
+                .map(|(value, unit)| GoalReading {
+                    value,
+                    unit,
+                    meets_target: row.verdict == PASSED,
+                }),
+            sets_state: row.sets_state,
+            evidence,
+            recorded_at: api_time(row.created_at),
+            words: self.words(row, names)?,
+        })
+    }
+
+    /// A finding's display line, and the line for its whole run when it ends one.
+    pub(super) fn words(
+        &self,
+        row: &space_goal_finding::Model,
+        names: &Names,
+    ) -> Result<String, GoalError> {
+        let mut words = if let Some(since) = row.failing_since.filter(|_| row.failures > 1) {
+            let since = since.to_utc().date_naive();
+            let format = if (self.today - since).num_days() < WEEKDAY_DAYS {
+                "%a"
+            } else {
+                "%b %-d"
+            };
+            format!("Failed {}× since {}", row.failures, since.format(format))
+        } else {
+            self.entry_words(row, names)?
+        };
+        if row.agent_id.is_some() && !has_evidence(row) {
+            words.push_str(" · no evidence linked");
+        }
+        Ok(words)
+    }
+
+    /// How one finding reads apart from any run of failures it ends.
+    pub(super) fn entry_words(
+        &self,
+        row: &space_goal_finding::Model,
+        names: &Names,
+    ) -> Result<String, GoalError> {
+        let worded = self.worded(row)?;
+        let author = self.author(row, names)?;
+        let newer_reading = row
+            .reading_value
+            .zip(row.reading_unit.as_ref())
+            .filter(|_| row.state_finding_id.is_some_and(|setter| setter != row.id));
+        Ok(if worded.kind == "judgment" && !row.sets_state {
+            let is = if row.verdict == FAILED {
+                "it isn't"
+            } else {
+                "it's"
+            };
+            format!("{author} says {is} ready")
+        } else if let Some((value, unit)) = newer_reading {
+            let day = format_month_day(row.created_at);
+            format!("{author} reports {value} {unit} · {day}")
+        } else {
+            state_words(row, worded, &author)?
+        })
+    }
+
+    /// The check as worded when the finding was recorded.
+    pub(super) fn worded(
+        &self,
+        finding: &space_goal_finding::Model,
+    ) -> Result<&space_goal_term_check::Model, GoalError> {
+        self.worded
+            .iter()
+            .find(|row| row.check_id == finding.check_id && row.version == finding.wording_version)
+            .ok_or_else(|| anyhow::anyhow!("Missing the finding's check").into())
+    }
+
+    pub(super) fn author(
+        &self,
+        finding: &space_goal_finding::Model,
+        names: &Names,
+    ) -> Result<String, GoalError> {
+        Ok(match finding.agent_id {
+            Some(id) => self.agent(id)?.name.clone(),
+            None => person(names, finding.person_id)?.name,
+        })
+    }
+
+    /// The name of the person who decides a judgment check now.
+    pub(super) fn deciding_name(
+        &self,
+        row: &space_goal_term_check::Model,
+        names: &Names,
+    ) -> Result<String, GoalError> {
+        let named = row
+            .decider_person_id
+            .ok_or_else(|| anyhow::anyhow!("Missing judgment decider"))?;
+        Ok(person(names, deciding(named, self.owner, &self.absent))?.name)
+    }
+
+    fn agent(&self, id: Uuid) -> Result<&GoalAgent, GoalError> {
+        self.agents
+            .get(&id)
+            .ok_or_else(|| anyhow::anyhow!("Missing finding agent").into())
+    }
+
+    fn setter(
+        &self,
+        finding: &space_goal_finding::Model,
+    ) -> Result<&space_goal_finding::Model, GoalError> {
+        finding
+            .state_finding_id
+            .and_then(|id| self.setters.get(&id))
+            .ok_or_else(|| anyhow::anyhow!("Missing the finding that set a state").into())
+    }
+
+    fn decider(&self, named: Uuid, names: &Names) -> Result<GoalDecider, GoalError> {
+        let decider = person(names, named)?;
+        let in_place = self
+            .absent
+            .get(&named)
+            .map(|absence| {
+                let by = person(names, self.owner)?;
+                let why = match absence {
+                    Absence::Left => format!("{} left {}", decider.name, self.space),
+                    Absence::Viewer => {
+                        format!("{} became a Viewer of {}", decider.name, self.space)
+                    }
+                };
+                let words = format!("{} decides in {}'s place · {why}", by.name, decider.name);
+                Ok::<_, GoalError>(GoalInPlace { by, words })
+            })
+            .transpose()?;
+        Ok(GoalDecider {
+            id: decider.id,
+            name: decider.name,
+            in_place,
+        })
+    }
+}
+
+/// The named deciders who are no longer Contributors or higher in the space.
+pub(super) async fn absent_deciders(
+    tx: &DatabaseTransaction,
+    space: Uuid,
+    checks: &[space_goal_term_check::Model],
+) -> Result<HashMap<Uuid, Absence>, DbErr> {
+    let named: Vec<_> = checks
+        .iter()
+        .filter_map(|check| check.decider_person_id)
+        .collect();
+    let named = unique_uuids(&named);
+    let members = MemberRepository::builder()
+        .connection(tx)
+        .build()
+        .active_sponsors_in_spaces(&[space], &named)
+        .await?;
+    Ok(named
+        .into_iter()
+        .filter_map(|person| {
+            let member = members.iter().find(|member| member.account_id == person);
+            match member {
+                None => Some((person, Absence::Left)),
+                Some(member) if member.role == SpaceRole::Viewer.as_str() => {
+                    Some((person, Absence::Viewer))
+                }
+                Some(_) => None,
+            }
+        })
+        .collect())
+}
+
+/// The named decider while they can decide, otherwise the goal's owner.
+pub(super) fn deciding(named: Uuid, owner: Uuid, absent: &HashMap<Uuid, Absence>) -> Uuid {
+    if absent.contains_key(&named) {
+        owner
+    } else {
+        named
+    }
+}
+
+/// Fills a new finding's state and run of failures from the check's last one on the same wording.
+pub(super) fn advance(
+    previous: Option<&space_goal_finding::Model>,
+    row: &mut space_goal_finding::Model,
+) {
+    let failed = row.verdict == FAILED;
+    // Evidence that sets nothing neither starts nor continues a run of failures.
+    let counts = failed && row.sets_state;
+    let run = previous.filter(|previous| {
+        counts
+            && previous.sets_state
+            && previous.verdict == FAILED
+            && (previous.agent_id, previous.person_id) == (row.agent_id, row.person_id)
+    });
+    row.failures = if counts {
+        run.map_or(0, |run| run.failures) + 1
+    } else {
+        0
+    };
+    row.failing_since = counts.then(|| {
+        run.and_then(|run| run.failing_since)
+            .unwrap_or(row.created_at)
+    });
+    let (state, setter) = previous.map_or((NOT_CHECKED, None), |previous| {
+        (previous.state.as_str(), previous.state_finding_id)
+    });
+    let next = if !row.sets_state || (!failed && !has_evidence(row)) {
+        None
+    } else if failed {
+        Some(FAILED)
+    } else if row.independent {
+        Some(PASSED)
+    } else {
+        matches!(state, NOT_CHECKED | CLAIMED_PASS).then_some(CLAIMED_PASS)
+    };
+    row.state = next.unwrap_or(state).into();
+    row.state_finding_id = next.map_or(setter, |_| Some(row.id));
+}
+
+pub(super) fn has_evidence(row: &space_goal_finding::Model) -> bool {
+    row.evidence_link.is_some() || row.evidence_note.is_some()
+}
+
+/// A check's target, such as `at most 120 ms`.
+fn target_words(row: &space_goal_term_check::Model) -> Result<String, GoalError> {
+    let (Some(direction), Some(value), Some(unit)) =
+        (&row.target_direction, row.target_value, &row.target_unit)
+    else {
+        return Err(anyhow::anyhow!("Missing goal target fields").into());
+    };
+    let direction = if direction == "at_most" {
+        "at most"
+    } else {
+        "at least"
+    };
+    Ok(format!("{direction} {value} {unit}"))
+}
+
+/// How a check reads when this finding set its state.
+fn state_words(
+    finding: &space_goal_finding::Model,
+    worded: &space_goal_term_check::Model,
+    author: &str,
+) -> Result<String, GoalError> {
+    let failed = finding.verdict == FAILED;
+    let day = format_month_day(finding.created_at);
+    if let Some((value, unit)) = finding.reading_value.zip(finding.reading_unit.as_ref()) {
+        let reading = format!("{value} {unit} · {}", target_words(worded)?);
+        return Ok(if finding.independent {
+            format!("{reading} · {author} checked this · {day}")
+        } else {
+            format!("{author} reports {reading}")
+        });
+    }
+    Ok(match (worded.kind.as_str(), failed) {
+        ("judgment", true) => format!("{author} decided it isn't ready · {day}"),
+        ("judgment", false) => format!("{author} decided it's ready · {day}"),
+        (_, true) => format!("failure reported by {author}"),
+        (_, false) if finding.independent => format!("{author} checked this · {day}"),
+        (_, false) => format!("{author} says it passes"),
+    })
+}
+
+/// How a check reads before any finding on its wording sets a state.
+fn unchecked_words(
+    row: &space_goal_term_check::Model,
+    decider: Option<&GoalDecider>,
+) -> Result<String, GoalError> {
+    Ok(match row.kind.as_str() {
+        "target" => format!("No reading yet · {}", target_words(row)?),
+        "judgment" => {
+            let decider = decider.ok_or_else(|| anyhow::anyhow!("Missing judgment decider"))?;
+            match &decider.in_place {
+                Some(in_place) => format!(
+                    "{} decides in {}'s place · not decided yet",
+                    in_place.by.name, decider.name
+                ),
+                None => format!("{} decides · not decided yet", decider.name),
+            }
+        }
+        _ => "Not checked".into(),
+    })
+}

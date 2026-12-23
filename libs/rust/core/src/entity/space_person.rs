@@ -34,6 +34,8 @@ pub struct Model {
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(has_many = "super::home_state::Entity")]
+    HomeState,
     #[sea_orm(has_many = "super::member::Entity")]
     Member,
     #[sea_orm(has_many = "super::space::Entity")]
@@ -42,6 +44,8 @@ pub enum Relation {
     SpaceAgentFile,
     #[sea_orm(has_many = "super::space_agent_file_version::Entity")]
     SpaceAgentFileVersion,
+    #[sea_orm(has_many = "super::space_goal_finding::Entity")]
+    SpaceGoalFinding,
     #[sea_orm(has_many = "super::space_goal_pursuit::Entity")]
     SpaceGoalPursuit,
     #[sea_orm(has_many = "super::space_goal_term_check::Entity")]
@@ -70,6 +74,12 @@ pub enum Relation {
     SpaceTenant,
 }
 
+impl Related<super::home_state::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::HomeState.def()
+    }
+}
+
 impl Related<super::member::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Member.def()
@@ -91,6 +101,12 @@ impl Related<super::space_agent_file::Entity> for Entity {
 impl Related<super::space_agent_file_version::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceAgentFileVersion.def()
+    }
+}
+
+impl Related<super::space_goal_finding::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceGoalFinding.def()
     }
 }
 

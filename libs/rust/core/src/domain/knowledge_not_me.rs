@@ -473,13 +473,16 @@ fn restore_changes(context: &TakeBackContext) -> Result<KnowledgeChanges, Person
     } else {
         DisplayNameChange::Keep
     };
-    Ok(KnowledgeChanges::new(
-        path,
+    let mut changes = KnowledgeChanges::new(
+        None,
         name,
         previous.summary.clone(),
         previous.content.clone(),
         None,
-    )?)
+    )?;
+    // The server's own stored path, which may predate a rule that a new path meets.
+    changes.path = path;
+    Ok(changes)
 }
 
 async fn open_reversal(

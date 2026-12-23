@@ -10,6 +10,8 @@ use axum::extract::FromRequestParts;
 use axum::http::Request;
 use axum::http::{Extensions, HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::DateTime;
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
@@ -22,7 +24,7 @@ use lorebay_auth::{
     CreatedOrg, InboundError, InviteOrgPersonError, NewAccount, NewOrg, OrgPersonInvitation,
     OrgPersonJoin, OrgRole, ProfileChange, SessionsEnd, SignUpMode, UsersFileAccounts, Verified,
     VerifiedCaller, WEB_API_SURFACE, add_org_person, caller_resolver, change_profile, create_org,
-    invite_org_person, remove_expired_credentials, rotate_signing_key, token_verifier,
+    invite_org_person, jobs, remove_expired_credentials, rotate_signing_key, token_verifier,
 };
 use lorebay_core::{
     ActorChannel, AllowAll, Allowance, CallContext, CallOperation, Caller, CallerError,
@@ -38,16 +40,20 @@ use lorebay_http::{
     ApiTime, AttemptLimit, Decision, ListenerKind, MemoryRateLimitStore, RateLimitCapabilities,
     RateLimitReservation, RateLimitStore, TargetNamespace, TransactionHit,
 };
-use lorebay_jobs::RunningJobs;
+use lorebay_jobs::{JobRunner, RunningJobs};
 use lorebay_storage::{KeyProvider, LocalKeyFile};
 use lorebay_types::{Bases, Clock, Parts, Secret, sha256_hex};
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, Statement, TransactionTrait};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, LockType, Query};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement,
+    TransactionTrait,
+};
 use serde_json::{Value, json};
+use tokio::spawn;
 use tokio::sync::Notify;
 use tokio::time::{sleep, timeout};
 use typed_builder::TypedBuilder;
-use url::Url;
+use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
 use crate::conformance::keys::CapturingKeys;
@@ -100,6 +106,134 @@ async fn org_free_person_reaches_me_routes_and_gets_not_found_on_foreign_namespa
         guard.finish().await?;
         Ok(())
     }).await
+}
+
+#[tokio::test]
+async fn create_session_suggests_username_when_name_claims_are_nested() -> Result<()> {
+    with_database(async |db| {
+        let claims = lorebay_auth::ClaimsConfig::builder()
+            .name(vec!["user_metadata".to_owned(), "name".to_owned()])
+            .build();
+        let extra = json!({"user_metadata": {"name": "Maya Chen"}});
+        let profile = first_hosted_profile(db, claims, extra).await?;
+        assert_eq!(profile["name"], "Maya Chen");
+        assert_eq!(profile["username"], "maya-chen");
+        assert_eq!(profile["username_confirmed"], false);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_session_skips_claim_when_it_holds_an_email_address() -> Result<()> {
+    assert_first_names(&[
+        (
+            json!({"preferred_username": "maya@acme.com", "name": "Maya Chen"}),
+            "Maya Chen",
+            "maya-chen",
+        ),
+        (
+            json!({"preferred_username": "mchen", "name": "maya@acme.com"}),
+            "mchen",
+            "mchen",
+        ),
+        (json!({"name": "maya@acme.com"}), "person", "person"),
+    ])
+    .await
+}
+
+#[tokio::test]
+async fn create_session_suggests_username_when_name_is_not_ascii() -> Result<()> {
+    assert_first_names(&[
+        (json!({"name": "José García"}), "José García", "jose-garcia"),
+        (json!({"name": "陈美"}), "陈美", "person"),
+    ])
+    .await
+}
+
+#[tokio::test]
+async fn create_session_cleans_display_name_when_claim_holds_hidden_characters() -> Result<()> {
+    assert_first_names(&[
+        (json!({"name": "\u{0}Zoe\n"}), "Zoe", "zoe"),
+        (json!({"name": "\u{202E}Maya\u{200F}"}), "Maya", "maya"),
+        (
+            json!({"name": "\u{200B}\u{200F}", "preferred_username": "mchen"}),
+            "mchen",
+            "mchen",
+        ),
+        (json!({"name": "می\u{200C}نا"}), "می\u{200C}نا", "person"),
+        (
+            json!({"name": "Maya 👩\u{200D}💻"}),
+            "Maya 👩\u{200D}💻",
+            "maya",
+        ),
+    ])
+    .await
+}
+
+/// Signs in one new person per row, each on a fresh database, and checks their names.
+async fn assert_first_names(rows: &[(Value, &str, &str)]) -> Result<()> {
+    for (extra, name, username) in rows {
+        with_database(async |db| {
+            let profile = first_hosted_profile(db, Default::default(), extra.clone()).await?;
+            assert_eq!(profile["name"], *name, "{extra}");
+            assert_eq!(profile["username"], *username, "{extra}");
+            Ok(())
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+/// Signs a new person in with a hosted token that also holds `extra`, and reads their profile.
+async fn first_hosted_profile(
+    db: &TestDatabase,
+    claims: lorebay_auth::ClaimsConfig,
+    extra: Value,
+) -> Result<Value> {
+    let mut harness = AuthHarness::new(db).await?;
+    let (issuer, guard) = identity_fixture::FakeIssuer::start().await?;
+    let key = identity_fixture::TestSigningKey::new("first-sign-in")?;
+    issuer.publish(&[&key]);
+    let store = Arc::new(identity_fixture::FakeHostedStore::new(issuer.url.clone()));
+    let config = lorebay_auth::Config::builder()
+        .hash_key(Secret::from("0".repeat(64)))
+        .sign_up(SignUpMode::Open)
+        .issuers(vec![issuer.config(claims)])
+        .build();
+    harness.configure(config, store.clone(), vec![]).await?;
+    store.bind(AccountInbound::new(harness.state.clone()))?;
+    let account = json!({"username":"maya","email":"m@example.com","password":"test-password"});
+    let created = store.request("create", account).await?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let mut token_claims = json!({"iss":issuer.url, "aud":"identity-conformance",
+        "sub":created["subject"], "sid":Uuid::now_v7().to_string(), "iat":now, "exp":now+3600,
+        "amr":["password"], "auth_time":now, "email":"m@example.com", "email_verified":true});
+    token_claims
+        .as_object_mut()
+        .context("claims object")?
+        .extend(extra.as_object().context("extra object")?.clone());
+    let bearer = issuer.issue(&key, &token_claims).await?;
+    let auth = &harness.state;
+    let body = json!({"method":"hosted"});
+    let session = auth_request(
+        auth,
+        Method::POST,
+        "/me/sessions",
+        body,
+        Some(bearer.expose()),
+    );
+    response_json(session.await?, StatusCode::CREATED).await?;
+    let profile = auth_request(
+        auth,
+        Method::GET,
+        "/me/profile",
+        Value::Null,
+        Some(bearer.expose()),
+    );
+    let profile = response_json(profile.await?, StatusCode::OK).await?;
+    guard.finish().await?;
+    Ok(profile)
 }
 
 #[expect(
@@ -5503,6 +5637,8 @@ async fn verify_dropped_commit_releases_memory_reservation(db: &TestDatabase) ->
     let i1 = auth_input_for(&auth, "org-a", &c1);
     read_sign_in_request(&auth, &tok, &i1).await?;
     install_oauth_code_commit_failure(db).await?;
+    // Registering the client debited too; take the permit it left.
+    debited.notified().now_or_never();
 
     let key = Uuid::now_v7().to_string();
     {
@@ -5937,4 +6073,201 @@ async fn rotate_signing_key_refuses_without_a_current_key_it_can_open() -> Resul
         Ok(())
     })
     .await
+}
+
+#[tokio::test]
+async fn sign_in_cleanup_job_removes_unused_clients_and_keeps_pending_clients() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let bearer = token(&browser)?;
+        let unused = response_json(
+            auth_request(
+                &auth,
+                Method::POST,
+                "/oauth/register",
+                json!({"client_name":"Unused","redirect_uris":[OAUTH_REDIRECT],"token_endpoint_auth_method":"none"}),
+                None,
+            ).await?,
+            StatusCode::CREATED,
+        ).await?["client_id"].as_str().context("unused client_id")?.to_owned();
+        let (pending, code) = register_and_authorize(&auth, bearer, "Pending").await?;
+        expire_client_created_at(&auth, &unused).await?;
+        expire_client_created_at(&auth, &pending).await?;
+        let unused_input = authorize_input(&auth, &unused, "org-a");
+        read_sign_in_request(&auth, bearer, &unused_input).await?;
+        let job = jobs(Duration::from_millis(50), Duration::from_secs(7 * 86_400))
+            .into_iter()
+            .find(|job| job.key() == "sign_in_cleanup")
+            .context("missing sign_in_cleanup job")?;
+        let runner = JobRunner::start(db.runner_settings(Arc::new(parts)), vec![job]).await?;
+        let path = authorize_query_path(&unused_input)?;
+        timeout(Duration::from_secs(10), async {
+            while auth_request(&auth, Method::GET, &path, Value::Null, Some(bearer)).await?.status() == StatusCode::OK {
+                sleep(Duration::from_millis(20)).await;
+            }
+            Ok::<_, anyhow::Error>(())
+        }).await??;
+        runner.stop().await;
+        read_sign_in_request(&auth, bearer, &authorize_input(&auth, &pending, "org-a")).await?;
+        response_json(
+            auth_request(&auth, Method::POST, "/oauth/token", json!({
+                "grant_type":"authorization_code", "client_id":pending, "code":code,
+                "redirect_uri":OAUTH_REDIRECT, "code_verifier":PKCE_VERIFIER
+            }), None).await?,
+            StatusCode::OK,
+        ).await?;
+        Ok(())
+    }).await
+}
+
+#[tokio::test]
+async fn authorize_client_keeps_first_code_when_cleanup_contends() -> Result<()> {
+    with_database(async |db| {
+        if db.database.backend() != Backend::Postgres {
+            return Ok(());
+        }
+        let harness = AuthHarness::new(db).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "team").await?;
+        let (auth, _) = harness.apply_org(org, "team", &["alice"]).await?;
+        let observer = db.observer.as_ref().context("missing observer")?;
+        let cli = cli_sign_in(&auth, "alice").await?;
+        let prior_refresh = cli["refresh_token"].as_str().context("rt")?;
+        response_json(refresh_oauth_response(&auth, "lorebay-cli", prior_refresh).await?, StatusCode::OK).await?;
+        set_refresh_history_epoch(&auth, prior_refresh).await?;
+        let client = response_json(
+            auth_request(&auth, Method::POST, "/oauth/register", json!({
+                "client_name":"Concurrent consent","redirect_uris":[OAUTH_REDIRECT],"token_endpoint_auth_method":"none"
+            }), None).await?,
+            StatusCode::CREATED,
+        ).await?["client_id"].as_str().context("client_id")?.to_owned();
+        expire_client_created_at(&auth, &client).await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let (auth_gate, cleanup_gate) = hold_cleanup_triggers(observer).await?;
+        let cleanup_auth = auth.clone();
+        let cleanup_task = spawn(async move { run_cleanup(&cleanup_auth).await });
+        wait_for_database_lock_waiters(auth.database.connection(), 1, |w| w[0].contains("refresh_token_history")).await?;
+        let bearer = token(&browser)?.to_owned();
+        let approval_auth = auth.clone();
+        let approval_input = authorize_input(&auth, &client, "team");
+        let approval_task = spawn(async move {
+            auth_request(&approval_auth, Method::POST, "/namespaces/team/sign-ins",
+                json!({"request": approval_input, "decision": "connect", "posts": false}), Some(&bearer)).await
+        });
+        wait_for_database_lock_waiters(auth.database.connection(), 2, |w| {
+            w.iter().any(|q| q.contains("refresh_token_history")) && w.iter().any(|q| q.contains("oauth_code"))
+        }).await?;
+        cleanup_gate.commit().await?;
+        wait_for_database_lock_waiters(auth.database.connection(), 2, |w| {
+            w.iter().any(|q| q.contains("oauth_code")) && w.iter().any(|q| q.contains("oauth_client"))
+        }).await?;
+        auth_gate.commit().await?;
+        cleanup_task.await??;
+        let approval = response_json(approval_task.await??, StatusCode::CREATED).await?;
+        let redirect = Url::parse(approval["redirect"].as_str().context("redirect")?)?;
+        let code = redirect.query_pairs().find(|(k, _)| k == "code").context("code")?.1.into_owned();
+        let tokens = response_json(
+            auth_request(&auth, Method::POST, "/oauth/token", json!({
+                "grant_type":"authorization_code", "client_id":client, "code":code,
+                "redirect_uri":OAUTH_REDIRECT, "code_verifier":PKCE_VERIFIER
+            }), None).await?,
+            StatusCode::OK,
+        ).await?;
+        join_agent_setup(&auth, token(&browser)?, (&tokens, "Concurrent agent")).await?;
+        Ok(())
+    }).await
+}
+
+fn authorize_input(auth: &AuthState, client_id: &str, namespace: &str) -> Value {
+    json!({
+        "client_id": client_id, "redirect_uri": OAUTH_REDIRECT, "response_type": "code",
+        "code_challenge": PKCE_CHALLENGE, "code_challenge_method": "S256",
+        "resource": format!("{}/{}", auth.bases.mcp.as_str().trim_end_matches('/'), namespace)
+    })
+}
+
+fn authorize_query_path(input: &Value) -> Result<String> {
+    let mut query = form_urlencoded::Serializer::new(String::new());
+    for (key, value) in input
+        .as_object()
+        .context("missing authorization arguments")?
+    {
+        query.append_pair(key, value.as_str().context("non-string argument")?);
+    }
+    Ok(format!("/me/sign-in-requests/authorize?{}", query.finish()))
+}
+
+async fn expire_client_created_at(auth: &AuthState, client_id: &str) -> Result<()> {
+    let uuid = Uuid::from_slice(&URL_SAFE_NO_PAD.decode(client_id)?)?;
+    let tx = auth.database.begin_write().await?;
+    let updated = tx
+        .execute(
+            Query::update()
+                .table(Alias::new("oauth_client"))
+                .value(
+                    Alias::new("created_at"),
+                    DateTime::UNIX_EPOCH.fixed_offset(),
+                )
+                .and_where(Expr::col(Alias::new("client_id")).eq(uuid)),
+        )
+        .await?;
+    auth.database.commit_write(tx).await?;
+    assert_eq!(updated.rows_affected(), 1);
+    Ok(())
+}
+
+async fn set_refresh_history_epoch(auth: &AuthState, refresh_token: &str) -> Result<()> {
+    let tx = auth.database.begin_write().await?;
+    let updated = tx
+        .execute(
+            Query::update()
+                .table(Alias::new("refresh_token_history"))
+                .value(
+                    Alias::new("expires_at"),
+                    DateTime::UNIX_EPOCH.fixed_offset(),
+                )
+                .and_where(Expr::col(Alias::new("token_hash")).eq(sha256_hex(refresh_token))),
+        )
+        .await?;
+    auth.database.commit_write(tx).await?;
+    assert_eq!(updated.rows_affected(), 1);
+    Ok(())
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaQuery has no trigger builder for pausing uncommitted authorization or cleanup"
+)]
+async fn hold_cleanup_triggers(
+    observer: &DatabaseConnection,
+) -> Result<(DatabaseTransaction, DatabaseTransaction)> {
+    observer
+        .execute_unprepared(
+            "CREATE FUNCTION hold_authorization_code() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN PERFORM pg_advisory_xact_lock(284303); RETURN NEW; END $$;
+             CREATE TRIGGER hold_authorization_code BEFORE INSERT ON oauth_code
+             FOR EACH ROW EXECUTE FUNCTION hold_authorization_code();
+             CREATE FUNCTION hold_credential_cleanup() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN PERFORM pg_advisory_xact_lock(284304); RETURN NULL; END $$;
+             CREATE TRIGGER hold_credential_cleanup BEFORE DELETE ON refresh_token_history
+             FOR EACH STATEMENT EXECUTE FUNCTION hold_credential_cleanup()",
+        )
+        .await?;
+    let auth_tx = observer.begin().await?;
+    auth_tx
+        .query_one(
+            Query::select().expr(Func::cust(Alias::new("pg_advisory_xact_lock")).arg(284303_i64)),
+        )
+        .await?;
+    let cleanup_tx = observer.begin().await?;
+    cleanup_tx
+        .query_one(
+            Query::select().expr(Func::cust(Alias::new("pg_advisory_xact_lock")).arg(284304_i64)),
+        )
+        .await?;
+    Ok((auth_tx, cleanup_tx))
 }

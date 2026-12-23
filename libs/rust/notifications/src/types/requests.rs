@@ -174,15 +174,25 @@ impl TypeHandler for Waiting {
     }
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
-        let request = context.request.as_deref()?;
-        let view = View::read(fields, context, request)?;
-        let trigger = Trigger::parse(fields.text(TRIGGER)?)?;
-        let actor = fields.optional_uuid(ACTOR_PERSON_ID)?;
-        let actor = context.name(actor).unwrap_or("someone");
-        let from = context.name(request.passed_from).unwrap_or("someone");
-        let subject = view.waiting_subject(trigger, actor, from);
-        Some(view.text(subject, context))
+        let (view, headline) = waiting(fields, context)?;
+        Some(view.text(headline.subject, headline.holds_words, context))
     }
+
+    fn email_text(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
+        let (view, headline) = waiting(fields, context)?;
+        Some(view.text(headline.heading, headline.holds_words, context))
+    }
+}
+
+fn waiting<'a>(fields: &'a Fields, context: &'a RenderContext) -> Option<(View<'a>, Headline)> {
+    let request = context.request.as_deref()?;
+    let view = View::read(fields, context, request)?;
+    let trigger = Trigger::parse(fields.text(TRIGGER)?)?;
+    let actor = fields.optional_uuid(ACTOR_PERSON_ID)?;
+    let actor = context.name(actor).unwrap_or("someone");
+    let from = context.name(request.passed_from).unwrap_or("someone");
+    let headline = view.waiting_headline(trigger, actor, from);
+    Some((view, headline))
 }
 
 struct Reminder;
@@ -203,18 +213,31 @@ impl TypeHandler for Reminder {
     }
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
-        let request = context.request.as_deref()?;
-        let view = View::read(fields, context, request)?;
-        let due = fields.text(AT)?.parse::<DateTime<Utc>>().ok()?;
-        let since = waiting_since(request.waiting_since, due, &context.zone);
-        let subject = format!(
-            "Still waiting on you since {since}: {}'s {} on {}",
-            view.asker,
-            view.kind_word,
-            view.on()
-        );
-        Some(view.text(subject, context))
+        let (view, headline) = reminder(fields, context)?;
+        Some(view.text(headline.subject, headline.holds_words, context))
     }
+
+    fn email_text(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
+        let (view, headline) = reminder(fields, context)?;
+        Some(view.text(headline.heading, headline.holds_words, context))
+    }
+}
+
+fn reminder<'a>(fields: &'a Fields, context: &'a RenderContext) -> Option<(View<'a>, Headline)> {
+    let request = context.request.as_deref()?;
+    let view = View::read(fields, context, request)?;
+    let due = fields.text(AT)?.parse::<DateTime<Utc>>().ok()?;
+    let since = waiting_since(request.waiting_since, due, &context.zone);
+    let (asker, word) = (view.asker, view.kind_word);
+    let headline = Headline {
+        subject: format!(
+            "Still waiting on you since {since}: {asker}'s {word} on {}",
+            view.on()
+        ),
+        heading: format!("Still waiting on you since {since}: {asker}'s {word}"),
+        holds_words: false,
+    };
+    Some((view, headline))
 }
 
 fn event_kind(event: &Event) -> Option<&str> {
@@ -241,6 +264,14 @@ fn request_fields(event: &Event, kind: &str) -> Option<BTreeMap<String, Value>> 
         (SPACE_ID.into(), json!(event.refs.space_id)),
         (KIND.into(), json!(kind)),
     ]))
+}
+
+/// The mail's subject line and the shorter heading over its body, each a whole sentence.
+struct Headline {
+    subject: String,
+    heading: String,
+    /// Whether both hold the asker's words in full.
+    holds_words: bool,
 }
 
 struct View<'a> {
@@ -290,42 +321,65 @@ impl<'a> View<'a> {
         }
     }
 
-    fn waiting_subject(&self, trigger: Trigger, actor: &str, from: &str) -> String {
-        let request = self.request;
+    fn waiting_headline(&self, trigger: Trigger, actor: &str, from: &str) -> Headline {
         let (asker, word, place) = (self.asker, self.kind_word, &self.place);
-        let title = request.target_title.as_deref();
-        match trigger {
-            Trigger::Created => {
-                let words = cut(&request.words);
-                match self.kind {
-                    QUESTION => format!("{asker} asks you: \"{words}\" · {}", self.on()),
-                    APPROVAL => {
-                        format!("{asker} asks you to approve: {words} · {}", self.on())
+        let title = self.request.target_title.as_deref();
+        let (subject, heading) = match trigger {
+            Trigger::Created => return self.asked_headline(),
+            Trigger::HandedOff => (
+                format!("{actor} handed you {asker}'s {word} on {}", self.on()),
+                format!("{actor} handed you {asker}'s {word}"),
+            ),
+            Trigger::Reassigned => (
+                format!("{actor} reassigned you {asker}'s {word} on {}", self.on()),
+                format!("{actor} reassigned you {asker}'s {word}"),
+            ),
+            Trigger::PassedOn => (
+                match title {
+                    Some(title) => {
+                        format!("{asker}'s {word} on {title} passed to you from {from} · {place}")
                     }
-                    _ => match title {
-                        Some(title) => {
-                            format!("{asker} asks you to unblock {title}: \"{words}\" · {place}")
-                        }
-                        None => format!("{asker} asks you to unblock {place}: \"{words}\""),
-                    },
-                }
-            }
-            Trigger::HandedOff => {
-                format!("{actor} handed you {asker}'s {word} on {}", self.on())
-            }
-            Trigger::Reassigned => {
-                format!("{actor} reassigned you {asker}'s {word} on {}", self.on())
-            }
-            Trigger::PassedOn => match title {
-                Some(title) => {
-                    format!("{asker}'s {word} on {title} passed to you from {from} · {place}")
-                }
-                None => format!("{asker}'s {word} on {place} passed to you from {from}"),
-            },
+                    None => format!("{asker}'s {word} on {place} passed to you from {from}"),
+                },
+                format!("{asker}'s {word} passed to you from {from}"),
+            ),
+        };
+        Headline {
+            subject,
+            heading,
+            holds_words: false,
         }
     }
 
-    fn text(&self, subject: String, context: &RenderContext) -> RenderedText {
+    fn asked_headline(&self) -> Headline {
+        let (asker, place) = (self.asker, &self.place);
+        let words = cut(&self.request.words);
+        let (subject, heading) = match (self.kind, self.request.target_title.as_deref()) {
+            (QUESTION, _) => (
+                format!("{asker} asks you: \"{words}\" · {}", self.on()),
+                format!("{asker} asks you: \"{words}\""),
+            ),
+            (APPROVAL, _) => (
+                format!("{asker} asks you to approve: {words} · {}", self.on()),
+                format!("{asker} asks you to approve: {words}"),
+            ),
+            (_, Some(title)) => (
+                format!("{asker} asks you to unblock {title}: \"{words}\" · {place}"),
+                format!("{asker} asks you to unblock {title}: \"{words}\""),
+            ),
+            (_, None) => {
+                let whole = format!("{asker} asks you to unblock {place}: \"{words}\"");
+                (whole.clone(), whole)
+            }
+        };
+        Headline {
+            subject,
+            heading,
+            holds_words: words == one_line(&self.request.words),
+        }
+    }
+
+    fn text(&self, subject: String, holds_words: bool, context: &RenderContext) -> RenderedText {
         let request = self.request;
         let target = match (&request.target_key, self.in_space, &request.target_title) {
             (Some(key), true, Some(title)) => format!("{key} {title}"),
@@ -337,13 +391,11 @@ impl<'a> View<'a> {
         } else {
             format!("{} · {} · {target}", request.provenance, self.place)
         };
-        let mut lines = vec![
-            header,
-            format!(
-                "\"{}\"",
-                format_email_quote(&request.words, BODY_WORDS_LIMIT)
-            ),
-        ];
+        let mut lines = vec![header];
+        if !holds_words {
+            let quote = format_email_quote(&request.words, BODY_WORDS_LIMIT);
+            lines.push(format!("\"{quote}\""));
+        }
         if self.kind == QUESTION && !request.options.is_empty() {
             lines.push(format!(
                 "Options: {}, or an answer in your own words.",
@@ -360,13 +412,12 @@ impl<'a> View<'a> {
             Verb::Answer => "Answer in Lorebay",
             Verb::Open => "Open in Lorebay",
         };
-        let sentence = format!("Open the {} in Lorebay.", self.kind_word);
         RenderedText {
             subject: one_line(&subject),
             preheader: None,
             lines,
             action: Some(Action {
-                sentence,
+                sentence: String::new(),
                 link: Some(Link {
                     label: label.into(),
                     url: request.link.clone(),

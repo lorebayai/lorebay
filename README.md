@@ -12,17 +12,16 @@ forwards every web page, including OAuth consent, to `@lorebay/app`.
 and both reach the server over HTTPS.
 
 On the server host, follow [the deployment guides](deploy/README.md) to run
-`lorebayd` behind nginx HTTPS, as a systemd service or with Docker Compose. The
+`lorebayd` behind nginx HTTPS, as systemd services or with Docker Compose. The
 installer qualifies x86_64 Debian 12 and Ubuntu 26.04; Linux musl archives are
 also available for manual use on x86_64 and aarch64. Supply the users file,
 domain, certificate, key and private data path, and optionally the org name
-and slug. The installer checks the selected archive against the release's
+and slug. The installer checks the selected archives against the release's
 `SHA256SUMS`. Back up the data directory only while `lorebayd` is stopped.
 
-Web pages, agent consent and browser-assisted device sign-in require the
-`@lorebay/app` web process, provided by Docker Compose or a two-process setup
-with `web_process_url` configured. The native install runs only `lorebayd`
-and serves no page.
+Both installation guides run `lorebayd` and the `@lorebay/app` web process to
+serve pages, agent consent and browser-assisted device sign-in; the native
+install requires Node.js 26 on the host.
 
 On each person's machine, get `lorebay` from the same release on Linux, using
 `lorebay-$(uname -m)-unknown-linux-musl.tar.gz`, check it against `SHA256SUMS`,
@@ -53,8 +52,9 @@ Every pull request must pass these jobs, then pass them again in the merge queue
 - `lint` passes when `lint-crates`, `lint-root` and `entities` pass: `lint-crates`
   runs workspace Clippy on Rust changes plus `crate-layers` and `request-card`;
   `lint-root` runs `root:lint` (formatting, Markdown links, root ESLint, npm
-  key-management SDK ban) and affected non-Rust `:lint`, `:check` and `:plugin`
-  tasks; `entities` runs affected `root:entities-check-*` tasks on Postgres 18.
+  key-management SDK ban) and affected non-Rust `:lint`, `:check`, `:plugin`
+  and `:stylelint` tasks; `entities` runs affected `root:entities-check-*`
+  tasks on Postgres 18.
 - `integration` runs the SQLite parts in [`.moon/ci-jobs.toml`](.moon/ci-jobs.toml)
   with `root:integration-batch` (`cli` also runs `cargo test --package lorebay-cli --bins --locked`).
   `integration-postgres` runs `server`, `core` and `libs` on Postgres 18 with

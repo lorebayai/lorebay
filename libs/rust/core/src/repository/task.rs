@@ -22,7 +22,9 @@ use super::request_hold::{
     PickDeadlines, RequestHoldRepository, effective_request_status, effective_waits_on,
 };
 use super::space::addressable_space;
-use super::{DepartureSpaces, NameKind, SearchNameRepository};
+use super::{
+    DepartureSpaces, NameKind, SearchNameRepository, TaskBlockerRepository, TaskKnowledgeRepository,
+};
 use crate::domain::id::decode_task_id;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::domain::{GroupPosition, GroupQuery, LapseCursor, TaskGroup};
@@ -50,6 +52,9 @@ pub(crate) struct NamespaceTaskQuery<'a> {
     pub agent_id: Option<Uuid>,
     #[builder(default = None)]
     pub holder: Option<Uuid>,
+    /// Also lists these tasks while their result stays returned or declined.
+    #[builder(default = &[])]
+    pub sent_back: &'a [Uuid],
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -554,6 +559,17 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .await
     }
 
+    pub async fn by_numbers(&self, space_id: &str, numbers: &[i64]) -> Result<Vec<Model>, DbErr> {
+        if numbers.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.query()
+            .filter(Column::SpaceId.eq(stored_id(space_id)))
+            .filter(Column::Number.is_in(numbers.iter().copied()))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn namespace_spaces(
         &self,
         query: &NamespaceTaskQuery<'_>,
@@ -807,7 +823,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         Ok(row)
     }
 
-    pub async fn delete(&self, id: Uuid) -> Result<(), DbErr> {
+    pub async fn delete(&self, tenant_id: Uuid, id: Uuid) -> Result<(), DbErr> {
         for column in [Column::ParentId, Column::CancelOf] {
             Entity::update_many()
                 .col_expr(column, Expr::value(Option::<Uuid>::None))
@@ -815,6 +831,18 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
                 .exec(self.connection)
                 .await?;
         }
+        TaskBlockerRepository::builder()
+            .connection(self.connection)
+            .tenant_id(tenant_id)
+            .build()
+            .delete_for_task(id)
+            .await?;
+        TaskKnowledgeRepository::builder()
+            .connection(self.connection)
+            .tenant_id(tenant_id)
+            .build()
+            .delete_for_task(id)
+            .await?;
         let rows = Entity::delete_many()
             .filter(Column::Id.eq(id))
             .exec_with_returning(self.connection)
@@ -1205,18 +1233,28 @@ fn newest_first(
 const NAMESPACE_SPACE_BATCH: usize = 500;
 
 fn namespace_query(select: Select<Entity>, query: &NamespaceTaskQuery<'_>) -> Select<Entity> {
-    let mut select = select
+    let select = select
         .join(JoinType::InnerJoin, Relation::Space.def())
         .filter(space::Column::TenantId.eq(stored_id(query.tenant_id)))
         .filter(
             Column::SpaceId.in_subquery(readable_spaces_subquery(query.person_id, query.agent_id)),
         )
-        .filter(Column::PersonId.eq(stored_id(query.person_id)))
-        .filter(Column::State.is_in(["working", "waiting"]));
+        .filter(Column::PersonId.eq(stored_id(query.person_id)));
+    let mut open = Condition::all().add(Column::State.is_in(["working", "waiting"]));
     if let Some(holder) = query.holder {
-        select = select.filter(Column::Holder.eq(holder));
+        open = open.add(Column::Holder.eq(holder));
     }
-    select
+    let mut listed = Condition::any().add(open);
+    if !query.sent_back.is_empty() {
+        let standing = task_result::Column::ReviewState.is_in(["changes_requested", "declined"]);
+        listed = listed.add(
+            Condition::all()
+                .add(Column::Id.is_in(query.sent_back.iter().copied()))
+                .add(Column::State.eq("done"))
+                .add(result_state_exists(standing)),
+        );
+    }
+    select.filter(listed)
 }
 
 fn keyword_match(backend: DbBackend, keyword: &str) -> Condition {

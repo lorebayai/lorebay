@@ -9,6 +9,7 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::insert_batched;
 use crate::entity::agent_arrival::{ActiveModel, Column, Entity, Model};
 use crate::entity::{agent_arrival_ack, agent_arrival_counter};
 
@@ -66,13 +67,7 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
     }
 
     pub async fn insert_many(&self, models: Vec<ActiveModel>) -> Result<(), DbErr> {
-        if models.is_empty() {
-            return Ok(());
-        }
-        Entity::insert_many(models)
-            .exec_without_returning(self.connection)
-            .await?;
-        Ok(())
+        insert_batched::<Entity, _>(self.connection, models).await
     }
 
     pub async fn max_seq(&self, tenant_id: Uuid) -> Result<i64, DbErr> {
@@ -103,6 +98,40 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
             let floor = self.max_seq(key.tenant_id).await?;
             self.insert_ack_if_absent(key, (floor, floor), now).await?;
         }
+        Ok(())
+    }
+
+    /// Return and decline rows no session start has named yet, oldest first.
+    pub async fn unnamed_sent_back(
+        &self,
+        tenant_id: Uuid,
+        agent_id: Uuid,
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(sent_back_scope(tenant_id, agent_id))
+            .filter(Column::Acknowledged.eq(false))
+            .order_by_asc(Column::Seq)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn mark_sent_back_named(
+        &self,
+        tenant_id: Uuid,
+        agent_id: Uuid,
+        ids: &[Uuid],
+    ) -> Result<(), DbErr> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        // Delivery never acknowledges agent-route rows, so the flag is free to record the naming.
+        Entity::update_many()
+            .col_expr(Column::Acknowledged, Expr::value(true))
+            .filter(sent_back_scope(tenant_id, agent_id))
+            .filter(Column::Route.eq("agent"))
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .exec(self.connection)
+            .await?;
         Ok(())
     }
 
@@ -458,6 +487,13 @@ fn session_scope(key: AckSessionKey<'_>) -> Condition {
         .add(Column::Route.eq("session"))
         .add(Column::TargetSignInId.eq(key.sign_in_id))
         .add(Column::TargetSessionKey.eq(key.session_key))
+}
+
+fn sent_back_scope(tenant_id: Uuid, agent_id: Uuid) -> Condition {
+    Condition::all()
+        .add(Column::TenantId.eq(tenant_id))
+        .add(Column::AgentId.eq(agent_id))
+        .add(Column::Kind.is_in(["return", "decline"]))
 }
 
 fn audience_scope(agent: Uuid, person: Uuid) -> Condition {

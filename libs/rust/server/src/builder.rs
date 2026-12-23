@@ -12,20 +12,21 @@ use anyhow::{Context, Error, Result, anyhow};
 use axum::Router;
 use axum::extract::FromRef;
 use lorebay_auth::{
-    AccountStore, AllowlistChange, AllowlistError, AuthState, BotCheck, ConfirmLinkEmail,
-    DatabaseAccounts, Identity, OrgTenant, PeopleSource, SetupLinkUsedCallback, SignInMethod,
-    SignUpPolicy, UsersFileAccountMap, UsersFileAccounts, account_purge_functions,
-    change_allowlist_in, default_account_store, default_bot_check, default_sign_in_methods,
-    default_sign_up_policy, rotate_signing_key, space_purge_functions, token_verifier,
+    AccountStore, AllowlistChange, AllowlistError, AuthState, ConfirmLinkEmail, DatabaseAccounts,
+    Identity, OrgTenant, PeopleSource, SetupLinkUsedCallback, SignInMethod, SignUpPolicy,
+    UsersFileAccountMap, UsersFileAccounts, account_purge_functions, change_allowlist_in,
+    default_account_store, default_bot_check, default_sign_in_methods, default_sign_up_policy,
+    rotate_signing_key, space_purge_functions, token_verifier,
 };
 use lorebay_config::DiagnosticLevel;
 use lorebay_core::{
     AllowAll, AuditLog, CallerPolicy, ChangeConsumer, Entitlements, EventLog, EventWake,
     EventWakeJob, FileStreams, HostRequestKind, LibraryState, LiveBus, RequestKinds,
-    comment_purge_functions, default_entitlements, export_location_owners, export_purge_functions,
-    file_location_owners, file_purge_functions, log_jobs, moment_fact_purge_functions,
-    personal_context_purge_function, pin_purge_functions, record_deletion_purge_functions,
-    register_positions, render_job_location_owners, render_job_purge_functions,
+    WidgetKindEntry, WidgetKinds, comment_purge_functions, default_entitlements,
+    export_location_owners, export_purge_functions, file_location_owners, file_purge_functions,
+    home_purge_functions, log_jobs, moment_fact_purge_functions, personal_context_purge_function,
+    pin_purge_functions, record_deletion_purge_functions, register_positions,
+    render_job_location_owners, render_job_purge_functions,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::{
@@ -72,6 +73,7 @@ use crate::openapi;
 use crate::preview_grants::{PreviewGrantKeys, preview_grant_purge_functions};
 use crate::refusals::{
     check_problem_codes, check_public_routes, check_request_kinds, check_routes, check_server_jobs,
+    check_widget_kinds,
 };
 use crate::release_gates::released;
 use crate::router::Routers;
@@ -101,6 +103,7 @@ pub struct ServerBuilder {
     notification_types: Vec<NotificationType>,
     problem_codes: Vec<ErrorCode>,
     request_kinds: Vec<Arc<dyn HostRequestKind>>,
+    widget_kinds: Vec<WidgetKindEntry>,
     purge_functions: Vec<Arc<dyn PurgeFunction>>,
     routes: Vec<HostRoute>,
     openapi: Option<OpenApi>,
@@ -148,6 +151,7 @@ impl Server {
             notification_types: Vec::new(),
             problem_codes: Vec::new(),
             request_kinds: Vec::new(),
+            widget_kinds: Vec::new(),
             purge_functions: Vec::new(),
             routes: Vec::new(),
             openapi: None,
@@ -206,6 +210,12 @@ impl ServerBuilder {
     /// Registers host kinds; duplicate names refuse startup.
     pub fn request_kinds(mut self, kinds: Vec<Arc<dyn HostRequestKind>>) -> Self {
         self.request_kinds = kinds;
+        self
+    }
+
+    /// Registers host widget kinds for Home, each named `<prefix>.<name>`; duplicates refuse startup.
+    pub fn widget_kinds(mut self, kinds: Vec<WidgetKindEntry>) -> Self {
+        self.widget_kinds = kinds;
         self
     }
 
@@ -314,12 +324,6 @@ impl ServerBuilder {
     /// configuration and wrap. Existing accounts sign in without asking it.
     pub fn sign_up_policy(mut self, policy: Arc<dyn SignUpPolicy>) -> Self {
         self.parts.insert(policy);
-        self
-    }
-
-    /// Overrides the configured bot check for signed-out account flows and discovery.
-    pub fn bot_check(mut self, bot_check: Arc<dyn BotCheck>) -> Self {
-        self.parts.insert(bot_check);
         self
     }
 
@@ -485,6 +489,7 @@ impl ServerBuilder {
         check_public_routes(&self.routes, &bases)?;
         check_problem_codes(&self.problem_codes)?;
         check_request_kinds(&self.request_kinds)?;
+        check_widget_kinds(&self.widget_kinds)?;
         Ok(bases)
     }
 
@@ -585,9 +590,7 @@ impl ServerBuilder {
     }
 
     fn load_bot_check(&mut self) {
-        if self.parts.get::<Arc<dyn BotCheck>>().is_none() {
-            self.parts.insert(default_bot_check(&self.config.bot_check));
-        }
+        self.parts.insert(default_bot_check(&self.config.bot_check));
     }
 
     /// Registers every change consumer and the wake they share; returns the log consumers' jobs and the wake's.
@@ -677,6 +680,7 @@ impl ServerBuilder {
                 space_purge_functions(),
                 comment_purge_functions(),
                 pin_purge_functions(),
+                home_purge_functions(),
                 render_job_purge_functions(),
                 preview_grant_purge_functions(),
                 file_purge_functions(entitlements.clone(), events),
@@ -1039,6 +1043,7 @@ impl ServerBuilder {
             .kinds();
         settings.render_source_url = self.config.previews.render_source_url.clone();
         settings.request_kinds = RequestKinds::from(self.request_kinds.clone());
+        settings.widget_kinds = WidgetKinds::from(self.widget_kinds.clone());
         settings.task_timers = self
             .parts
             .get::<lorebay_core::TaskTimers>()

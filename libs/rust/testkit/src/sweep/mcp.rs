@@ -10,6 +10,7 @@ use super::{Ledger, text};
 pub const TOOLS: &[&str] = &[
     "accept_task",
     "add_checkpoint",
+    "add_finding",
     "ask_approval",
     "ask_question",
     "cancel_task",
@@ -204,6 +205,8 @@ pub(super) fn arguments(name: &str, target: &Target) -> Value {
         }
         "get_goal" | "pursue_goal" => json!({"goal_id":target.goal["id"]}),
         "release_goal" => json!({"goal_id":target.goal["id"], "reason":"foreign release"}),
+        "add_finding" => json!({"goal_id":target.goal["id"],
+            "check_id":target.goal["terms"]["checks"][0]["id"], "verdict":"pass"}),
         "get_knowledge" => json!({"entry_id":target.entry["id"]}),
         "get_file" | "get_file_url" => json!({"file_id":target.file["id"]}),
         "upload_file" => json!({"task_id":target.task["task_id"], "name":"foreign.txt",

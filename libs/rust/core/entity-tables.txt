@@ -44,6 +44,8 @@ space_request_rotation
 space_search_name
 space_slug
 space_task
+space_task_blocker
+space_task_knowledge
 space_task_result
 space_task_result_decision
 space_task_result_deliverable
@@ -60,3 +62,8 @@ space_goal_terms
 space_goal_check
 space_goal_term_check
 space_goal_pursuit
+home_state
+home_widget
+home_pin
+home_open
+space_goal_finding

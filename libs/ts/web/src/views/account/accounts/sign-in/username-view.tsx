@@ -8,7 +8,7 @@ import {
   FieldLabel,
 } from "@lorebay/ui/field";
 import { SlugInput } from "@lorebay/ui/slug-field";
-import { useId, useState } from "react";
+import { useId, useState, useSyncExternalStore } from "react";
 import {
   AccountAlert,
   AccountFocused,
@@ -32,6 +32,8 @@ export function usernameWebBase(webBase: string): string {
   return webBase.replace(/^https?:\/\//u, "").replace(/\/+$/u, "");
 }
 
+const unchanging = () => () => {};
+
 export function UsernameView({
   suggestion,
   webBase,
@@ -43,6 +45,11 @@ export function UsernameView({
 }: UsernameViewProps) {
   const id = useId();
   const [username, setUsername] = useState(suggestion);
+  const timeZone = useSyncExternalStore(
+    unchanging,
+    () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+    () => "",
+  );
   const nextSuggestion = refusal?.suggestion;
   const disabled = busy || offline;
   const canSubmit = !disabled && username.trim().length > 0;
@@ -73,6 +80,7 @@ export function UsernameView({
           if (canSubmit) onSubmit(username.trim());
         }}
       >
+        {controls && <input type="hidden" name="timeZone" value={timeZone} />}
         <Field name="username" invalid={Boolean(refusal)}>
           <FieldLabel>Username</FieldLabel>
           <SlugInput

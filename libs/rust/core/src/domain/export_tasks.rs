@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use std::collections::HashMap;
 
 use anyhow::{Context, Result};
@@ -15,6 +16,7 @@ use super::people::people_names;
 use super::space_hold::HoldEpisodes;
 use super::spaces::space_identity;
 use super::task_leases::{TaskTimers, agent_silent_flag, task_episodes_since};
+use super::task_links::load_task_links;
 use super::task_results::{ResultVersionContext, hydrate_results_for_tasks, result_version};
 use super::task_review::{TaskReviewContext, apply_task_review};
 use super::task_verdicts::{VerdictResultMeta, build_verdicts_by_result};
@@ -74,13 +76,13 @@ pub(super) async fn read_tasks(
     };
     let next = last.id;
     let tenant = last.tenant_id;
-    project_tasks(handle, state, (tenant, space), rows, next).await
+    project_tasks(handle, state, (tenant, space, db_now), rows, next).await
 }
 
 async fn project_tasks(
     handle: OperationHandle<'_>,
     state: &LibraryState,
-    (tenant, space): (Uuid, Uuid),
+    (tenant, space, db_now): (Uuid, Uuid, DateTime<Utc>),
     rows: Vec<task::Model>,
     next: Uuid,
 ) -> Result<(Vec<ExportTask>, Option<Uuid>)> {
@@ -114,12 +116,20 @@ async fn project_tasks(
         settings: state.settings(),
     };
     let mut checkpoints = load_checkpoints(tx, &rows, &agents).await?;
+    let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
+    let lease = state.settings().task_timers.claim_lease;
+    let tenant = rows.first().map(|row| row.tenant_id).unwrap_or_default();
+    let mut links = load_task_links((state, None), tx, (tenant, &ids), (db_now, lease)).await?;
     let entries = rows
         .into_iter()
         .map(|row| {
+            let linked = links.remove(&row.id).unwrap_or_default();
             let history = checkpoints.remove(&row.id).unwrap_or_default();
             let last_call = row.holder.and_then(|id| last_calls.get(&id).copied());
-            results.project(row, history, last_call, (&context, &people, &agents))
+            let mut entry =
+                results.project(row, history, last_call, (&context, &people, &agents))?;
+            linked.apply(&mut entry.task);
+            Ok(entry)
         })
         .collect::<Result<_>>()?;
     Ok((entries, Some(next)))

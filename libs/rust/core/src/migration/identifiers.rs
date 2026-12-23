@@ -462,6 +462,7 @@ pub(super) enum SpaceTenantSlug {
 #[derive(Clone, Copy, DeriveIden)]
 pub(super) enum SpaceTask {
     AgentId,
+    Brief,
     CancelCode,
     CancelOf,
     CancelWords,
@@ -885,6 +886,31 @@ pub(super) enum SpaceGoal {
 }
 
 #[derive(DeriveIden, Clone, Copy)]
+pub(super) enum SpaceGoalFinding {
+    AgentId,
+    CheckId,
+    CreatedAt,
+    EvidenceLink,
+    EvidenceNote,
+    FailingSince,
+    Failures,
+    GoalId,
+    Id,
+    Independent,
+    Number,
+    PersonId,
+    ReadingUnit,
+    ReadingValue,
+    SetsState,
+    State,
+    StateFindingId,
+    Table,
+    TenantId,
+    Verdict,
+    WordingVersion,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
 pub(super) enum SpaceGoalPursuit {
     AgentId,
     CreatedAt,
@@ -951,4 +977,25 @@ pub(super) enum SpaceGoalTermCheck {
     Version,
     Wording,
     WordingVersion,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceTaskBlocker {
+    BlockedById,
+    CreatedAt,
+    SpaceId,
+    Table,
+    TaskId,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceTaskKnowledge {
+    CreatedAt,
+    KnowledgeId,
+    Position,
+    SpaceId,
+    Table,
+    TaskId,
+    TenantId,
 }

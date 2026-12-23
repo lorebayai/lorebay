@@ -139,9 +139,9 @@ async fn assert_pin_moves(server: &Server, space: &str, file: &str, link: &str) 
 }
 
 async fn assert_pin_uuid_addresses(server: &Server, space: &str, file_id: &str) {
-    let entry = create_entry(server, space, file_id, "UUID path", "Guide").await;
+    let entry = create_entry(server, space, "by-id", "By ID", "Guide").await;
     let base = format!("{}/team/{space}", server.url);
-    let entry_address = format!("{base}/knowledge/{file_id}");
+    let entry_address = format!("{base}/knowledge/{}", field(&entry, "id"));
     for (verb, args) in [
         ("add", vec![]),
         ("move", vec!["--to", "1"]),

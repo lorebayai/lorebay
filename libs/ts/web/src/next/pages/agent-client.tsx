@@ -33,6 +33,7 @@ import { FrameWebBase } from "../../shell/app-frame";
 import { copyText } from "../../shell/copy-text";
 import { FrameContext } from "../../shell/frame-context";
 import { basedRouteHref } from "../../shell/route-navigation";
+import { useAppRefresh } from "../../shell/navigation";
 import { AgentView } from "../../views/agents/agent-view/agent-view";
 import { AgentPromptCopy } from "../../views/agents/join-prompt/join-view";
 import { agentDetail, type AgentPageFacts } from "./agents-data";
@@ -58,14 +59,14 @@ type PromptModalState =
       kind: "stop" | "follow_up";
       title: string;
       prompt?: string;
-      error?: string;
+      error?: ReactNode;
     }
   | {
       kind: "retry" | "rename";
       title: string;
       value: string;
       prompt?: string;
-      error?: string;
+      error?: ReactNode;
       loading?: boolean;
     };
 
@@ -121,6 +122,7 @@ export default function AgentClient({
   agentViewLines?: ReactNode;
 }) {
   const router = useRouter();
+  const refresh = useAppRefresh();
   const pagePhone = usePhone();
   const panelPhone = useSidePanelPhone();
   const phone = layout === "panel" ? panelPhone : pagePhone;
@@ -133,6 +135,12 @@ export default function AgentClient({
     setReceipt((previous) => ({ id: (previous?.id ?? 0) + 1, message }));
   }, []);
   const [offline, setOffline] = useState(false);
+  // Try again keeps the notice until the server sends the record again.
+  const [drawn, setDrawn] = useState(detail);
+  if (drawn !== detail) {
+    setDrawn(detail);
+    setOffline(false);
+  }
   const [promptModal, setPromptModal] = useState<PromptModalState>();
   const requestSeq = useRef(0);
 
@@ -153,10 +161,11 @@ export default function AgentClient({
     };
   }, []);
 
+  // Bulk disconnect reloads after writes that were dropped, too.
   const refreshRecord = useCallback(() => {
-    router.refresh();
+    refresh();
     return Promise.resolve();
-  }, [router]);
+  }, [refresh]);
 
   const {
     selection: disconnectSelection,
@@ -184,7 +193,7 @@ export default function AgentClient({
       kind: AgentPromptKind,
       params?: { task?: string; name?: string },
     ): Promise<
-      { ok: true; prompt: string } | { ok: false; message: string }
+      { ok: true; prompt: string } | { ok: false; message: ReactNode }
     > => {
       const promptPath =
         basedRouteHref(webBase, "home") !== undefined
@@ -235,9 +244,14 @@ export default function AgentClient({
           return {
             ok: false,
             message:
-              kind === "retry"
-                ? `${detail.name} has no failed task with that key or ID.`
-                : "That agent couldn’t be found.",
+              kind === "retry" ? (
+                <>
+                  <bdi>{detail.name}</bdi> has no failed task with that key or
+                  ID.
+                </>
+              ) : (
+                "That agent couldn’t be found."
+              ),
           };
         }
         if (response.status === 401) {
@@ -605,14 +619,7 @@ export default function AgentClient({
       record={record}
       navigation={navigation}
       backHref={backHref}
-      offline={
-        offline
-          ? () => {
-              setOffline(false);
-              router.refresh();
-            }
-          : undefined
-      }
+      offline={offline ? refresh : undefined}
       readOnlyNote={
         mapped.isSponsor
           ? undefined

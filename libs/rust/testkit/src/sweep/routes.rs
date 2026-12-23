@@ -35,6 +35,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/release",
     ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/checks/{check}/findings",
+    ),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
     (
@@ -43,9 +47,21 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     ("GET", "/v1/namespaces/{namespace}/goals"),
     ("GET", "/v1/namespaces/{namespace}/changes"),
+    ("GET", "/v1/namespaces/{namespace}/search"),
     ("GET", "/v1/namespaces/{namespace}/feed"),
     ("GET", "/v1/namespaces/{namespace}/since-you-looked"),
     ("POST", "/v1/namespaces/{namespace}/mark-seen"),
+    ("GET", "/v1/namespaces/{namespace}/home/layout"),
+    ("POST", "/v1/namespaces/{namespace}/home/layout"),
+    ("PATCH", "/v1/namespaces/{namespace}/home/layout"),
+    ("POST", "/v1/namespaces/{namespace}/home/layout/restore"),
+    ("POST", "/v1/namespaces/{namespace}/home/opens"),
+    ("PATCH", "/v1/namespaces/{namespace}/home/template"),
+    ("PATCH", "/v1/namespaces/{namespace}/home/pins"),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/home/suggestions/{suggestion}/hide",
+    ),
     (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/mark-seen",
@@ -485,6 +501,7 @@ impl Target {
             .replace("{task}", text(&self.task, "key")?)
             .replace("{item}", "V-1")
             .replace("{goal}", text(&self.goal, "key")?)
+            .replace("{check}", "C-1")
             .replace("{entry}", text(&self.entry, "key")?)
             .replace("{key}", text(&self.entry, "key")?)
             .replace("{request}", text(&self.request, "key")?)
@@ -497,7 +514,8 @@ impl Target {
             .replace("{agent}", &self.agent_id)
             .replace("{sign_in}", &self.sign_in_id)
             .replace("{export}", "019b0200-0000-7000-8000-000000000099")
-            .replace("{update}", "up_7k2m"))
+            .replace("{update}", "up_7k2m")
+            .replace("{suggestion}", "setup_line"))
     }
 
     pub async fn snapshot(&self, server: &RunningServer) -> Result<Vec<Value>> {
@@ -662,11 +680,15 @@ pub async fn namespace_routes(
         released("inbox"),
         released("feed"),
         released("seen_state"),
+        released("home"),
     );
     for (method, template) in NAMESPACE_ROUTES {
         let mut path = target.path(template)?;
         if *method == "GET" && template.ends_with("/exports") {
             path.push_str(&format!("?space={}", text(&target.space, "slug")?));
+        }
+        if template.ends_with("/search") {
+            path.push_str("?q=Private");
         }
         if template.ends_with("/since-you-looked") {
             path.push_str("?read=changed_spaces");
@@ -700,6 +722,14 @@ pub async fn namespace_routes(
     Ok(())
 }
 
+pub(super) fn finding_body() -> Value {
+    json!({"verdict":"pass", "evidence":"https://example.com/sweep", "wording_version":1})
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one body per swept route keeps every payload explicit"
+)]
 fn namespace_payload(
     request: reqwest::RequestBuilder,
     method: &Method,
@@ -730,6 +760,14 @@ fn namespace_payload(
         request.json(&json!({"reviewer": target.person_id}))
     } else if template.ends_with("/verify") {
         request.json(&json!({"pass":true,"note":"foreign verify"}))
+    } else if template.ends_with("/home/layout") && *method == Method::PATCH
+        || template.ends_with("/home/pins")
+    {
+        request.json(&json!({"remove":"01900000-0000-7000-8000-000000000001"}))
+    } else if template.ends_with("/home/template") {
+        request.json(&json!({"template":"balanced"}))
+    } else if template.ends_with("/home/opens") {
+        request.json(&json!({"kind":"task"}))
     } else if template.ends_with("/mark-seen") {
         request.json(&json!({"mark":{"kind":"records","records":[target.task["task_id"]]}}))
     } else if template.ends_with("/inbox/mark-read") {
@@ -742,6 +780,8 @@ fn namespace_payload(
         request.json(&json!({"reason":"Not needed","confirm":true}))
     } else if *method == Method::POST && template.ends_with("/goals/{goal}/release") {
         request.json(&json!({"reason":"foreign release"}))
+    } else if template.ends_with("/findings") {
+        request.json(&finding_body())
     } else if *method == Method::POST && template.ends_with("/goals") {
         request.json(&goal_body())
     } else if *method == Method::POST && template.ends_with("/pins") {
@@ -979,7 +1019,7 @@ async fn namespace_response(
     target: &Target,
     route: (&Method, &str, bool),
     kind: AuthKind,
-    config: (SetupLinks, bool, bool, bool),
+    config: (SetupLinks, bool, bool, bool, bool),
 ) -> Result<()> {
     if let Some((status, code)) = namespace_problem(target, route, kind, config) {
         problem(response, status, code).await?;
@@ -988,11 +1028,25 @@ async fn namespace_response(
     denied(response, kind).await
 }
 
+/// The release flag of a Display state route, which only a browser session calls.
+fn display_state_released(template: &str, (seen, home): (bool, bool)) -> Option<bool> {
+    if template.contains("/home/") {
+        return Some(home);
+    }
+    (template.ends_with("/since-you-looked") || template.ends_with("/mark-seen")).then_some(seen)
+}
+
 fn namespace_problem(
     target: &Target,
     (method, template, public): (&Method, &str, bool),
     kind: AuthKind,
-    (setup_links, inbox_released, feed_released, seen_released): (SetupLinks, bool, bool, bool),
+    (setup_links, inbox_released, feed_released, seen_released, home_released): (
+        SetupLinks,
+        bool,
+        bool,
+        bool,
+        bool,
+    ),
 ) -> Option<(StatusCode, &'static str)> {
     if template.ends_with("/sign-ins/current/claim-renewals") {
         return Some((StatusCode::UNAUTHORIZED, "auth.unauthorized"));
@@ -1020,8 +1074,8 @@ fn namespace_problem(
     if public && (template.ends_with("/inbox/counts") || template.ends_with("/inbox/mark-read")) {
         return Some((StatusCode::NOT_FOUND, "not_found.generic"));
     }
-    if template.ends_with("/since-you-looked") || template.ends_with("/mark-seen") {
-        return match (public, seen_released, kind) {
+    if let Some(released) = display_state_released(template, (seen_released, home_released)) {
+        return match (public, released, kind) {
             (true, _, _) => Some((StatusCode::NOT_FOUND, "not_found.generic")),
             (_, false, _) => Some((StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported")),
             (_, _, AuthKind::BrowserSession) => None,

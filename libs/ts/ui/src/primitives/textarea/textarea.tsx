@@ -35,6 +35,7 @@ export function Textarea({
 
   return (
     <UiTextarea
+      dir="auto"
       {...mergeProps(focusOriginProps, props)}
       autoResize={autoResize}
       rows={rows}

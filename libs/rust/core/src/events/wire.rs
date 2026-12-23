@@ -49,6 +49,11 @@ pub const GOAL_HEALTH_CHANGED: EventKind = EventKind {
     name: "goal.health_changed",
     version: 1,
 };
+/// Records finding.added.
+pub const FINDING_ADDED: EventKind = EventKind {
+    name: "finding.added",
+    version: 1,
+};
 /// Records goal.pursuit_started.
 pub const GOAL_PURSUIT_STARTED: EventKind = EventKind {
     name: "goal.pursuit_started",
@@ -240,7 +245,8 @@ pub const MEMBER_LEFT: EventKind = EventKind {
     name: "member.left",
     version: 1,
 };
-/// `AddPerson`: a moment for the person.
+/// `AddPerson`: a moment for the person. A setup-link join holds `metadata.setup_link` and,
+/// when a person gave the link, `metadata.issued_by`.
 pub const PERSON_ADDED: EventKind = EventKind {
     name: "person.added",
     version: 1,
@@ -423,6 +429,7 @@ const CORE_KINDS: &[EventKind] = &[
     GOAL_HEALTH_CHANGED,
     GOAL_PURSUIT_STARTED,
     GOAL_PURSUIT_RELEASED,
+    FINDING_ADDED,
     GOAL_SET,
     GOAL_OWNER_CHANGED,
     KNOWLEDGE_DISMISSED,
@@ -528,6 +535,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ChangeGoalGates => "ChangeGoalGates",
         WriteOperation::ChangeGoalHealth => "ChangeGoalHealth",
         WriteOperation::DropGoal => "DropGoal",
+        WriteOperation::AddFinding => "AddFinding",
         WriteOperation::PursueGoal => "PursueGoal",
         WriteOperation::ReleaseGoal => "ReleaseGoal",
         WriteOperation::ReopenGoal => "ReopenGoal",
@@ -601,6 +609,13 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::LinkFile => "LinkFile",
         WriteOperation::MarkInboxRead => "MarkInboxRead",
         WriteOperation::MarkSeen => "MarkSeen",
+        WriteOperation::AddHomeOpen => "AddHomeOpen",
+        WriteOperation::ChangeHomeLayout => "ChangeHomeLayout",
+        WriteOperation::ChangeHomePins => "ChangeHomePins",
+        WriteOperation::ChangeHomeTemplate => "ChangeHomeTemplate",
+        WriteOperation::CreateHomeLayout => "CreateHomeLayout",
+        WriteOperation::HideHomeSuggestion => "HideHomeSuggestion",
+        WriteOperation::RestoreHomeLayout => "RestoreHomeLayout",
         WriteOperation::MarkUnusedAgentSignIn => "MarkUnusedAgentSignIn",
         WriteOperation::OkAgent => "OkAgent",
         WriteOperation::WithdrawPersonRequest => "WithdrawPersonRequest",
@@ -650,6 +665,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::AddPin => Some(PIN_ADDED),
         WriteOperation::ChangeGoal | WriteOperation::ChangeGoalGates => Some(GOAL_TERMS_CHANGED),
         WriteOperation::DropGoal => Some(GOAL_DROPPED),
+        WriteOperation::AddFinding => Some(FINDING_ADDED),
         WriteOperation::PursueGoal => Some(GOAL_PURSUIT_STARTED),
         WriteOperation::ReleaseGoal => Some(GOAL_PURSUIT_RELEASED),
         WriteOperation::ReopenGoal => Some(GOAL_REOPENED),
@@ -718,6 +734,13 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::JoinSpaceAsOwner => None,
         WriteOperation::LinkFile => Some(FILE_LINKED),
         WriteOperation::MarkInboxRead | WriteOperation::MarkSeen => None,
+        WriteOperation::AddHomeOpen
+        | WriteOperation::ChangeHomeLayout
+        | WriteOperation::ChangeHomePins
+        | WriteOperation::ChangeHomeTemplate
+        | WriteOperation::CreateHomeLayout
+        | WriteOperation::HideHomeSuggestion
+        | WriteOperation::RestoreHomeLayout => None,
         WriteOperation::MarkUnusedAgentSignIn => None,
         WriteOperation::OkAgent => Some(AGENT_OK_GIVEN),
         WriteOperation::WithdrawPersonRequest | WriteOperation::WithdrawRequest => {
@@ -829,6 +852,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ChangeGoalGates
         | WriteOperation::ChangeGoalHealth
         | WriteOperation::DropGoal
+        | WriteOperation::AddFinding
         | WriteOperation::PursueGoal
         | WriteOperation::ReleaseGoal
         | WriteOperation::ReopenGoal
@@ -907,6 +931,13 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::LinkFile
         | WriteOperation::MarkInboxRead
         | WriteOperation::MarkSeen
+        | WriteOperation::AddHomeOpen
+        | WriteOperation::ChangeHomeLayout
+        | WriteOperation::ChangeHomePins
+        | WriteOperation::ChangeHomeTemplate
+        | WriteOperation::CreateHomeLayout
+        | WriteOperation::HideHomeSuggestion
+        | WriteOperation::RestoreHomeLayout
         | WriteOperation::MarkUnusedAgentSignIn
         | WriteOperation::PassPersonRequest
         | WriteOperation::ProposePersonalContext

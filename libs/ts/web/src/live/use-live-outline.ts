@@ -20,6 +20,7 @@ import {
   requestDeadline,
   type Work,
 } from "./live-outline";
+import { isDroppedConnection } from "../shell/action-result";
 import { outlinePresence } from "./live-outline-presence";
 import type { LiveHint } from "./live-stream";
 
@@ -170,6 +171,22 @@ function createSession(page: LiveOutlinePage, base: string) {
     }
   }
 
+  // A dropped connection leaves the access check pending, for the reconnect to repeat.
+  function fail(error: unknown, checkingAccess: boolean) {
+    const unanswered =
+      isDroppedConnection(error) ||
+      (error instanceof OutlineFailure && error.unanswered);
+    if (
+      (checkingAccess && !unanswered) ||
+      (error instanceof OutlineFailure && error.refused)
+    ) {
+      refuse();
+      return;
+    }
+    if (checkingAccess) clearAccessTimer();
+    show({ status: "offline" });
+  }
+
   async function pump() {
     if (!attached() || active || (!state.visible && !pending.access)) return;
     const paused = state.paused;
@@ -251,11 +268,7 @@ function createSession(page: LiveOutlinePage, base: string) {
     } catch (error) {
       failed = !signal.aborted;
       if (lifecycle !== "disposed") pending = combineWork(pending, work);
-      if (attached() && failed) {
-        if (work.access || (error instanceof OutlineFailure && error.refused))
-          refuse();
-        else show({ status: "offline" });
-      }
+      if (attached() && failed) fail(error, work.access);
     } finally {
       active = undefined;
       if (!failed) void pump();

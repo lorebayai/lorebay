@@ -1657,7 +1657,7 @@ async fn record_sponsored_verdicts(server: &Server, (alice, bob): (&Value, &Valu
 
 async fn assert_sponsor_updates(server: &Server, alice: &Value) -> String {
     let token = alice["access_token"].as_str().unwrap();
-    let decline = "bob declined T-2's result v1 · Team";
+    let decline = "bob declined Research agent's result v1 on T-2 · Team";
     let inbox = wait_for_inbox_update(server, token, &namespace_path(RESULT_UPDATES), |item| {
         item["text"] == decline
     })
@@ -1686,12 +1686,18 @@ async fn assert_sponsor_updates(server: &Server, alice: &Value) -> String {
             [decline, "T-2"],
             delivered("T-2"),
             [
-                "alice accepted T-1's result v2 · alice's own agent's work · Team",
+                "alice accepted Research agent's result v2 on T-1 · alice's own agent's work · Team",
                 "T-1"
             ],
             delivered("T-1"),
-            ["bob requested changes on T-1's result v1 · Team", "T-1"],
-            ["bob accepted T-1's result v1 · Team", "T-1"],
+            [
+                "bob requested changes on Research agent's result v1 on T-1 · Team",
+                "T-1"
+            ],
+            [
+                "bob accepted Research agent's result v1 on T-1 · Team",
+                "T-1"
+            ],
             delivered("T-1"),
         ])
     );

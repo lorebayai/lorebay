@@ -426,7 +426,10 @@ function MyAgentsClientInNamespace({
             : "Contributor",
   }));
 
-  const canCreateSpace = permissions.includes("write_content");
+  const canCreateSpace =
+    permissions.includes("write_content") &&
+    (namespace.kind !== "personal" ||
+      isReleased("personal_spaces", frameContext.frame.released));
   const setupSpaceName =
     memberSpaces.find(({ role }) => role !== "viewer")?.name ??
     memberSpaces[0]?.name;
@@ -500,14 +503,12 @@ function MyAgentsClientInNamespace({
     model: FocusedRequestModel,
     version: number,
   ) => {
-    const undone = await networkResult(
-      () =>
-        sendDecision(
-          model.writeTarget,
-          { kind: "undo", version },
-          newIdempotencyKey(),
-        ),
-      requestUnavailable,
+    const undone = await networkResult(() =>
+      sendDecision(
+        model.writeTarget,
+        { kind: "undo", version },
+        newIdempotencyKey(),
+      ),
     );
     if (!undone.ok) {
       setReceipt(undone.detail ?? requestUnavailable);
@@ -598,9 +599,8 @@ function MyAgentsClientInNamespace({
     if (!model || roster.offline) return;
     const intent = decisionIntent(model, verb, answer, details);
     if (!intent) return;
-    const result = await networkResult(
-      () => sendDecision(model.writeTarget, intent, newIdempotencyKey()),
-      requestUnavailable,
+    const result = await networkResult(() =>
+      sendDecision(model.writeTarget, intent, newIdempotencyKey()),
     );
     if (!result.ok) {
       setReceipt(result.detail ?? requestUnavailable);

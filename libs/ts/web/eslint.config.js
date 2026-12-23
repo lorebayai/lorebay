@@ -23,6 +23,11 @@ const noSample = {
   regex: "^\\.{1,2}/(?:\\.\\./)*sample(?:/|$)",
   message: "Only stories import story fixtures.",
 };
+// `#translator` picks next-intl or use-intl by where the component renders.
+const noIntl = {
+  regex: "^next-intl(?:/|$)|^use-intl(?!/core$)(?:/|$)",
+  message: "Import from #translator.",
+};
 const noWindowMessage = [
   "CallExpression[callee.object.name=/^(window|globalThis|self)$/][callee.property.name='addEventListener'][arguments.0.value='message']",
   "CallExpression[callee.type='Identifier'][callee.name='addEventListener'][arguments.0.value='message']",
@@ -31,6 +36,15 @@ const noWindowMessage = [
 ].map((selector) => ({
   selector,
   message: "The web takes no message events.",
+}));
+const noHandPlacedEmptySeal = [
+  "JSXOpeningElement[name.name='Seal']:not(:has(> JSXAttribute[name.name='size']))",
+  "JSXOpeningElement[name.name='Seal'] > JSXAttribute[name.name='size'][value.value='empty']",
+  "JSXOpeningElement[name.name='Seal'] > JSXAttribute[name.name='size'] > JSXExpressionContainer > Literal[value='empty']",
+].map((selector) => ({
+  selector,
+  message:
+    'Use EmptyState with reason="seal" for an empty list or list error; a full page takes size="moment".',
 }));
 const discoveryImportMessage =
   "Views gate on capabilities and released surfaces; import only type Surface or type Capabilities from api or api/discovery.";
@@ -155,20 +169,20 @@ export default defineConfig([
     {
       files: ["src/views/**"],
       ignores: ["**/*.stories.tsx"],
-      patterns: [noNext, ...noServer, noSample],
+      patterns: [noNext, noIntl, ...noServer, noSample],
     },
     {
       files: ["src/views/**/*.stories.tsx"],
-      patterns: [noNext, ...noServer],
+      patterns: [noNext, noIntl, ...noServer],
     },
     {
       files: ["src/shell/**"],
       ignores: ["**/*.stories.tsx"],
-      patterns: [noNextButNavigation, ...noServer, noSample],
+      patterns: [noNextButNavigation, noIntl, ...noServer, noSample],
     },
     {
       files: ["src/shell/**/*.stories.tsx"],
-      patterns: [noNextButNavigation, ...noServer],
+      patterns: [noNextButNavigation, noIntl, ...noServer],
     },
     {
       files: [
@@ -200,7 +214,11 @@ export default defineConfig([
           message: "Read configuration through src/server/config.ts.",
         },
       ],
-      "no-restricted-syntax": ["error", ...noWindowMessage],
+      "no-restricted-syntax": [
+        "error",
+        ...noWindowMessage,
+        ...noHandPlacedEmptySeal,
+      ],
     },
   },
   {

@@ -1,9 +1,21 @@
 "use client";
 
 import { Button } from "@lorebay/ui/button";
+import { createContext, useContext, useLayoutEffect } from "react";
 import css from "./state-view.module.css";
 
+/** Counts the offline notices on screen, so the frame draws its own only where a page has none. */
+export const CountOfflineNotice = createContext<(() => () => void) | null>(
+  null,
+);
+
+/** The frame's retry while it's offline, for a view that covers the frame's notice. */
+export const FrameOfflineRetry = createContext<(() => void) | null>(null);
+
 export function OfflineRetry({ onRetry }: { onRetry?: () => void }) {
+  const count = useContext(CountOfflineNotice);
+  useLayoutEffect(() => count?.(), [count]);
+
   function reload() {
     window.location.reload();
   }

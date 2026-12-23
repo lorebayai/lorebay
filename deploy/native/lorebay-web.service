@@ -1,0 +1,20 @@
+[Unit]
+Description=Lorebay web pages
+After=network.target
+
+[Service]
+Type=exec
+DynamicUser=true
+WorkingDirectory=/opt/lorebay/web
+EnvironmentFile=/etc/lorebay/web.env
+ExecStart=@NODE@ apps/app/server.js
+Restart=on-failure
+RestartSec=3
+# Next exits 143 on clean SIGTERM and waits on open live streams.
+TimeoutStopSec=10
+SuccessExitStatus=143
+UMask=0077
+InaccessiblePaths=/etc/nginx/lorebay-tls @USERS@
+
+[Install]
+WantedBy=multi-user.target

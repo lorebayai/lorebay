@@ -89,8 +89,13 @@ function Note({
         {(title || number !== undefined) && (
           <div className={css.noteHead}>
             <strong>
-              {title}
-              {age && <span className={css.age}> · {age}</span>}
+              <bdi>{title}</bdi>
+              {age && (
+                <span className={css.age}>
+                  {" "}
+                  · <bdi>{age}</bdi>
+                </span>
+              )}
             </strong>
             {number !== undefined && (
               <span className={css.askNumber} aria-hidden="true">

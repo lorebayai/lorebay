@@ -88,7 +88,7 @@ impl TypeHandler for SpaceNotice {
                 };
                 let action = Action {
                     sentence: format!("Open {space} in Lorebay."),
-                    link: None,
+                    link: context.space_page(space_id, "", format!("Open {space}")),
                 };
                 Some(RenderedText::sentence(words, Some(action)))
             }
@@ -97,20 +97,31 @@ impl TypeHandler for SpaceNotice {
                 if actor_id.is_some() {
                     words.push_str(&format!(" by {}", actor.unwrap_or("someone")));
                 }
-                let keys = canceled_keys(fields);
-                if !keys.is_empty() {
-                    words.push_str(&format!(" · {} canceled", join_keys(&keys)));
+                if let Some(note) = canceled_note(&canceled_keys(fields)) {
+                    words.push_str(&note);
                 }
-                Some(RenderedText::sentence(words, None))
+                Some(RenderedText::sentence(
+                    words,
+                    Action::button(context.home_link()),
+                ))
             }
             Self::JoinedThroughReach => Some(RenderedText::sentence(
                 format!(
                     "{} joined {space} as an Owner through reach into every space",
                     actor.unwrap_or("Someone")
                 ),
-                None,
+                Action::button(context.space_page(space_id, "", format!("Open {space}"))),
             )),
         }
+    }
+}
+
+/// One whole phrase per count, so each can move to a message catalog.
+pub(super) fn canceled_note(keys: &[&str]) -> Option<String> {
+    match keys {
+        [] => None,
+        [key] => Some(format!(" · your agent's {key} canceled")),
+        keys => Some(format!(" · your agents' {} canceled", join_keys(keys))),
     }
 }
 

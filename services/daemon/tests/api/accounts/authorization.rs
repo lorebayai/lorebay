@@ -1,9 +1,7 @@
 use std::collections::HashMap;
-use std::time::Duration;
 
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
-use tokio::time::{sleep, timeout};
 use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
@@ -200,69 +198,6 @@ async fn get_sign_in_request_fails_when_redirect_uri_is_not_registered() {
             authorization_request(client["client_id"].as_str().unwrap(), requested, &server);
         assert_rejected_by_both(&server, input, &tokens, "redirect_uri").await;
     }
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn get_sign_in_request_fails_when_unused_client_was_removed() {
-    let server =
-        Server::configured(|config| config["credential_cleanup_interval_seconds"] = json!(1)).await;
-    let unused = server.register_client("Unused").await;
-    let revoked = server.authorize_agent("Revoked").await;
-    let pending = server.register_client("Pending").await;
-    let person = create_password_session_ok(&server, DEVICE_A).await;
-    let cli = server.tokens().await;
-    let code = server
-        .approve_code_for(&pending, person["access_token"].as_str().unwrap(), None)
-        .await;
-    let listed = list(&server, &cli, &api("/namespaces/team/agents")).await;
-    let id = listed
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["name"] == "Revoked")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap();
-    let response = server
-        .json(
-            Method::POST,
-            &api(&format!("/namespaces/team/agents/{id}/disconnect")),
-            json!({"confirm":true}),
-            cli["access_token"].as_str(),
-        )
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let input = authorization_request(&unused, TOKEN_REDIRECT_URI, &server);
-    assert_eq!(
-        read_request(&server, input.clone(), Some(&person))
-            .await
-            .status(),
-        StatusCode::OK
-    );
-    server
-        .expire_oauth_credential("oauth_client", "created_at")
-        .await;
-    timeout(Duration::from_secs(15), async {
-        while read_request(&server, input.clone(), Some(&person))
-            .await
-            .status()
-            == StatusCode::OK
-        {
-            sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .unwrap();
-    assert_rejected_by_both(&server, input, &person, "client_id").await;
-    for client in [&revoked.client_id, &pending] {
-        let input = authorization_request(client, TOKEN_REDIRECT_URI, &server);
-        assert_eq!(
-            read_request(&server, input, Some(&person)).await.status(),
-            StatusCode::OK
-        );
-    }
-    successful_tokens(server.exchange_code(&pending, &code).await).await;
     server.stop().await;
 }
 
@@ -639,7 +574,7 @@ async fn authorization_keeps_tool_name_until_join_chooses_valid_name() {
 }
 
 #[tokio::test]
-async fn join_refuses_dot_segment_names_after_authorization() {
+async fn join_refuses_dot_segment_and_id_shaped_names_after_authorization() {
     let server = Server::start().await;
     let person = server.tokens().await;
     let space = create_space(&server, &person, "Team").await;
@@ -651,7 +586,7 @@ async fn join_refuses_dot_segment_names_after_authorization() {
         &[],
     )
     .await;
-    for name in [".", ".."] {
+    for name in [".", "..", "0190a7c4-7e1a-7c3a-9b1e-3f2a5d6c8e90"] {
         let client = server.register_client(name).await;
         let code = server.approve_code(&client).await;
         let tool = successful_tokens(server.exchange_code(&client, &code).await).await;

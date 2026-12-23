@@ -70,14 +70,16 @@ export function EmptyState({
           )}
           {reason === "filtered" ? (
             <div className={styles.description}>
-              {description}
+              <bdi>{description}</bdi>
               {description != null && action != null && " · "}
               {action}
             </div>
           ) : (
             <>
               {description != null && (
-                <div className={styles.description}>{description}</div>
+                <div className={styles.description} dir="auto">
+                  {description}
+                </div>
               )}
               {details}
               {action != null && <div className={styles.action}>{action}</div>}

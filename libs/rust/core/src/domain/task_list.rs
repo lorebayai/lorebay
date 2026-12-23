@@ -1,6 +1,7 @@
 use super::request_decide::live_database_now;
 use super::space_hold::HoldEpisodes;
 use super::task_leases::{TaskTimers, task_episodes};
+use super::task_links::blocked_flags;
 use std::collections::HashMap;
 
 use lorebay_types::{CursorBinding, SortKey};
@@ -201,6 +202,7 @@ pub(super) async fn summaries(
     let space_name = review_space_name(handle, &records, &latest_results).await?;
     let episodes = task_episodes(handle.transaction(), &records).await?;
     let empty = HoldEpisodes::default();
+    let mut blocked = blocked_flags((state, Some(caller)), handle.transaction(), &records).await?;
     records
         .into_iter()
         .map(|record| {
@@ -232,6 +234,7 @@ pub(super) async fn summaries(
                 &names,
                 true,
             )?;
+            task.flags.extend(blocked.remove(&id).into_iter().flatten());
             Ok(TaskSummary::from(task))
         })
         .collect()

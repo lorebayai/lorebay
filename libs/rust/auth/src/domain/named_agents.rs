@@ -32,7 +32,9 @@ use super::access::{
 };
 use super::agent_ending::{AgentEnding, agent_disconnected_sentence, person_name};
 use super::agent_session_start::discover_agent_caller;
-use super::authorization::{AuthorizationDecision, validate_agent_name};
+use super::authorization::{
+    AuthorizationDecision, refuse_id_shaped_agent_name, validate_agent_name,
+};
 use super::caller::VerifiedCaller;
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::tenant_deletion::end_agent_sign_ins;
@@ -2643,6 +2645,8 @@ async fn finish_join(
         ))
         .await;
     }
+    refuse_id_shaped_agent_name(&intent.input.name)
+        .map_err(|error| NamedAgentError::InvalidName(error.to_string()))?;
     if !carried.is_empty() {
         return Box::pin(hand_off_second_agent(write, caller, intent, None, &carried)).await;
     }
@@ -2668,6 +2672,8 @@ async fn rename_join(
     (named, carried): (Option<agent::Model>, Vec<agent::Model>),
     mut intent: JoinIntent,
 ) -> Result<JoinAttempt, NamedAgentError> {
+    refuse_id_shaped_agent_name(&intent.input.name)
+        .map_err(|error| NamedAgentError::InvalidName(error.to_string()))?;
     let target = carried
         .iter()
         .find(|agent| Some(agent.id.to_string()).as_ref() == intent.input.rename_of.as_ref())

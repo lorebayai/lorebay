@@ -5,6 +5,7 @@ pub use comments::comment_routes;
 pub use error::*;
 pub use feed::feed_routes;
 pub use files::{UploadSlots, routes as file_routes};
+pub use home::home_routes;
 pub use openapi::openapi;
 pub use pins::pin_routes;
 pub use preview_grants::{
@@ -13,6 +14,7 @@ pub use preview_grants::{
 pub use preview_route::preview_image_routes;
 pub use previews::preview_routes;
 pub use routes::*;
+pub use search::search_routes;
 pub use seen_state::seen_state_routes;
 pub use web_api_state::*;
 
@@ -24,6 +26,7 @@ mod extract;
 mod feed;
 mod files;
 mod goals;
+mod home;
 mod idempotency;
 mod knowledge;
 mod namespaces;
@@ -38,6 +41,7 @@ mod preview_route;
 mod previews;
 mod problems;
 mod routes;
+mod search;
 mod seen_state;
 mod space_members;
 mod spaces;

@@ -10,8 +10,8 @@ use lorebay_core::{
     PersonRequestContent, PersonRequestError, PersonRequestFilters, PersonRequestRejection,
     PersonRequestRevision, PersonRequestSource, PersonRequestStatus, SpaceRole,
     SubmittedPersonRequest, TaskTarget, TenantKind, VersionedKnowledgeTarget,
-    approve_person_request, change_person_grants, change_space_member_role, create_knowledge_entry,
-    delete_knowledge_entry, list_person_requests, read_knowledge_entry, read_person_request,
+    approve_person_request, change_person_grants, create_knowledge_entry, delete_knowledge_entry,
+    list_person_requests, read_knowledge_entry, read_person_request,
     read_person_request_by_proposal_id, reject_person_request, remove_person, remove_space_member,
     revise_person_request, submit_person_request,
 };
@@ -22,7 +22,8 @@ use uuid::Uuid;
 
 use super::super::events::{WAIT, eventually};
 use super::super::helpers::{
-    Fixture, Gates, Pause, SPACE, TIMEOUT, new_task, next_pid, page, target, with_postgres,
+    Fixture, Gates, Pause, SPACE, TIMEOUT, change_space_member_role, new_task, next_pid, page,
+    target, with_postgres,
 };
 use super::writes::{create, grants, member, person, proposal, rejection, role, submitted_hash};
 

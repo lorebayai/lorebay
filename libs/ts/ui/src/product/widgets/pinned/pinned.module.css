@@ -134,6 +134,9 @@
   font: var(--type-body-xs);
   line-height: 1.4;
   overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .actor[data-size="xs"] {
@@ -169,6 +172,9 @@
   font: var(--type-label-md);
   overflow-wrap: break-word;
   text-decoration: none;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .name::after {
@@ -257,6 +263,9 @@
   font: var(--type-label-md);
   text-overflow: ellipsis;
   white-space: nowrap;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .draft {

@@ -180,6 +180,113 @@ async fn list_arrivals_gives_one_acceptance_when_result_request_resolves() {
 }
 
 #[tokio::test]
+async fn list_arrivals_gives_return_and_decline_with_reviewer_reason() {
+    let (server, owner, agent) = fixture().await;
+    list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    let returned = create_task(&server, &agent, "team", "Returned work").await;
+    let declined = create_task(&server, &agent, "team", "Declined work").await;
+    finish_result(&server, &agent, &returned).await;
+    finish_result(&server, &agent, &declined).await;
+    return_result(&server, &owner, &returned).await;
+    decline_result(&server, &owner, &declined, &returned).await;
+    let arrived = list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    let duplicate = format!("duplicate of {}", returned["key"].as_str().unwrap());
+    for (index, kind, task, verb, why) in [
+        (
+            0,
+            "return",
+            &returned,
+            "returned v1 by alice at ",
+            "needs evidence · Add the error cases",
+        ),
+        (
+            1,
+            "decline",
+            &declined,
+            "declined v1 by alice at ",
+            duplicate.as_str(),
+        ),
+    ] {
+        let item = &arrived["items"][index];
+        assert_eq!(item["kind"], kind, "{arrived}");
+        assert_eq!(item["task_id"], task["task_id"]);
+        assert_eq!(item["key"], task["key"]);
+        assert!(item["address"].as_str().unwrap().contains("/tasks/T-"));
+        let words = item["words"].as_str().unwrap();
+        assert!(words.contains(verb) && words.ends_with(why), "{words}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn get_session_start_names_returned_and_declined_tasks_once() {
+    let (server, owner, agent) = fixture().await;
+    session_start(&server, &agent, "sess-a").await;
+    let returned = create_task(&server, &agent, "team", "Returned work").await;
+    let declined = create_task(&server, &agent, "team", "Declined work").await;
+    finish_result(&server, &agent, &returned).await;
+    finish_result(&server, &agent, &declined).await;
+    return_result(&server, &owner, &returned).await;
+    decline_result(&server, &owner, &declined, &returned).await;
+    let next = session_start(&server, &agent, "sess-b").await;
+    let text = next["text"].as_str().unwrap();
+    assert!(text.contains("Returned work · Team · Returned"), "{text}");
+    assert!(text.contains("Declined work · Team · Declined"), "{text}");
+    assert_eq!(next["tasks"].as_array().unwrap().len(), 2, "{next}");
+    let later = session_start(&server, &agent, "sess-c").await;
+    assert_eq!(later["tasks"], json!([]));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn get_session_start_names_cut_returned_tasks_at_next_start() {
+    let (server, owner, agent) = fixture().await;
+    for number in 0..10 {
+        let title = format!("{number} {}", "long ".repeat(39));
+        let task = create_task(&server, &agent, "team", title.trim_end()).await;
+        finish_result(&server, &agent, &task).await;
+        return_result(&server, &owner, &task).await;
+    }
+    let first = session_start(&server, &agent, "sess-b").await;
+    let next = session_start(&server, &agent, "sess-c").await;
+    let named = |start: &Value| start["tasks"].as_array().unwrap().len();
+    assert!(named(&first) < 10, "{first}");
+    assert_eq!(named(&first) + named(&next), 10, "{next}");
+    // The plugin adds each ID to its line and cuts the list from 2,000 bytes on.
+    let added = |task: &Value| format!(" (task_id: {})", task["task_id"].as_str().unwrap()).len();
+    let shown = first["text"].as_str().unwrap().len()
+        + first["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(added)
+            .sum::<usize>();
+    assert!(shown < 2000, "{first}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn list_arrivals_gives_cancellation_when_sponsor_becomes_viewer() {
+    let (server, owner, _) = fixture().await;
+    space_member(&server, &owner, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let agent = authorize_for(&server, &bob, "Bob helper").await;
+    join_agent_in_space(&server, &bob, &agent, "team", "Bob helper").await;
+    let task = session_task(&server, &agent, "sess-a").await;
+    space_member(&server, &owner, Method::PATCH, "viewer").await;
+    let arrived = list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    let item = &arrived["items"][0];
+    assert_eq!(item["kind"], "cancellation", "{arrived}");
+    assert_eq!(item["task_id"], task["task_id"]);
+    let words = item["words"].as_str().unwrap();
+    assert!(
+        words.contains("canceled by alice") && words.ends_with("bob became a Viewer of Team"),
+        "{words}"
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn list_arrivals_gives_each_session_only_its_held_tasks() {
     let (server, owner, agent) = fixture().await;
     let a = session_task(&server, &agent, "sess-a").await;
@@ -405,6 +512,19 @@ async fn list_arrivals_gives_shared_channel_generic_links() {
             assert!(item.get(field).is_none(), "{item}");
         }
     }
+    let task = create_task(&server, &agent, "team", "Shared work").await;
+    finish_result(&server, &agent, &task).await;
+    return_result(&server, &owner, &task).await;
+    let arrived = list_arrivals_mcp(&server, &agent, "shared", None).await;
+    let item = arrived["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["kind"] == "return")
+        .unwrap();
+    let words = item["words"].as_str().unwrap();
+    assert!(words.starts_with("A task was returned · open in Lorebay: "));
+    assert!(!words.contains("error cases") && item.get("key").is_none());
     server.stop().await;
 }
 
@@ -685,6 +805,38 @@ async fn accept_result(server: &Server, owner: &Value, task: &Value) {
         StatusCode::OK,
     )
     .await;
+}
+
+async fn return_result(server: &Server, owner: &Value, task: &Value) {
+    post_json(
+        server,
+        owner,
+        &task_path(task, "return"),
+        json!({"version":1,"reason":"Add the error cases","tag":"needs_evidence"}),
+        StatusCode::OK,
+    )
+    .await;
+}
+
+async fn decline_result(server: &Server, owner: &Value, task: &Value, duplicate: &Value) {
+    post_json(
+        server,
+        owner,
+        &task_path(task, "decline"),
+        json!({"version":1,"reason":"duplicate","of":duplicate["key"]}),
+        StatusCode::OK,
+    )
+    .await;
+}
+
+async fn session_start(server: &Server, agent: &Value, session: &str) -> Value {
+    call(
+        server,
+        agent,
+        "get_session_start",
+        json!({"session_id":session}),
+    )
+    .await
 }
 
 async fn list_arrivals_web(

@@ -82,9 +82,16 @@
   background: var(--color-outline-strong);
 }
 .windowName {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
   color: var(--color-on-surface-muted);
   font-size: var(--setup-picture-label-size);
   font-weight: 500;
+}
+.windowName > svg {
+  inline-size: 1.2em;
+  block-size: 1.2em;
 }
 .windowBody {
   position: relative;

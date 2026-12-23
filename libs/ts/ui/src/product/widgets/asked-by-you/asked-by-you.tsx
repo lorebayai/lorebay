@@ -242,7 +242,9 @@ function RequestRow({ record }: { record: AskedByYouRecord }) {
         who={recipient.name}
         title={recipient.name}
       />
-      <span className={styles.age}>{age}</span>
+      <span className={styles.age}>
+        <bdi>{age}</bdi>
+      </span>
     </li>
   );
 }
@@ -351,7 +353,7 @@ export function AskedByYou({
       <div className={styles.main}>
         <div className={styles.summary}>
           {!phone && (
-            <p className={styles.lead}>
+            <p className={styles.lead} dir="auto">
               {number.format(total)} {total === 1 ? "waits" : "wait"} on others.
             </p>
           )}

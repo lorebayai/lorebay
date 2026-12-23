@@ -20,12 +20,12 @@ use uuid::Uuid;
 use crate::accounts::authorization::read_request;
 use crate::tasks::helpers as tasks;
 use api_helpers::{
-    AuthorizedAgent, DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME,
-    agent_path, agents_path, assert_problem, authorize_for, authorize_for_client,
-    authorize_for_client_with, call, call_error, call_version, create_password_session_ok,
-    create_space, decode_claims, exchange_client_with, grant_org_admin, initialize,
-    join_agent_in_space, list_page, list_response, login, named_agent_id, namespace_path,
-    namespace_space_path, request, two_people, walk,
+    AuthorizedAgent, DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, agent_path,
+    agents_path, assert_problem, authorize_for, authorize_for_client, authorize_for_client_with,
+    call, call_error, call_version, create_password_session_ok, create_space, decode_claims,
+    exchange_client_with, grant_org_admin, initialize, join_agent_in_space, list_page,
+    list_response, login, named_agent_id, namespace_path, namespace_space_path, request,
+    two_people, walk,
 };
 
 #[tokio::test]
@@ -734,64 +734,6 @@ async fn list_agents_fails_when_caller_is_agent() {
     );
     assert_contract_person_required(
         list_response(&agents_path(), &server, &agent.tokens, &[]).await,
-    )
-    .await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn list_agents_retains_history_when_connection_has_expired() {
-    let disconnect_days = 60;
-    let server = Server::configured(|config| {
-        config["credential_cleanup_interval_seconds"] = json!(1);
-        config["timers"]["sign_in_disconnect"] = json!(format!("{disconnect_days}d"));
-    })
-    .await;
-    let person = server.tokens().await;
-    let agent = server.authorize_agent("Build agent").await;
-    assert_eq!(
-        names(&list_page(&server, &person, &agents_path(), &[]).await),
-        json!(["Build agent"])
-    );
-    server
-        .expire_oauth_credential("agent_sign_in", "last_used_at")
-        .await;
-    timeout(TEST_TIMEOUT, async {
-        loop {
-            let page = list_page(&server, &person, &agents_path(), &[]).await;
-            if page["items"][0]["sign_ins"][0]["ending"].is_object() {
-                break;
-            }
-            sleep(Duration::from_millis(25)).await;
-        }
-    })
-    .await
-    .unwrap();
-    let refused = assert_problem(
-        list_response(&agents_path(), &server, &agent.tokens, &[]).await,
-        StatusCode::UNAUTHORIZED,
-        "agent_sign_in.ended",
-    )
-    .await;
-    assert_eq!(
-        refused["detail"],
-        format!(
-            "This tool went unused for {disconnect_days} days, so Lorebay disconnected it. \
-             Ask {TEST_USERNAME} to reconnect it; nothing you do is recorded in Lorebay until then."
-        )
-    );
-    assert_invalid_refresh(&server, &agent).await;
-    let replacement = authorize_for_client(&server, &agent.client_id, &person).await;
-    assert_ne!(
-        replacement.tokens["access_token"],
-        agent.tokens["access_token"]
-    );
-    assert_eq!(
-        names(&list_page(&server, &person, &agents_path(), &[]).await),
-        json!(["Build agent"])
-    );
-    assert_contract_person_required(
-        list_response(&agents_path(), &server, &replacement.tokens, &[]).await,
     )
     .await;
     server.stop().await;
@@ -3363,26 +3305,6 @@ async fn assert_agent_detail_errors_before_admin(
     .await;
     assert_agent_not_found(get_agent_detail(server, bob, "/Alice%20only").await).await;
     assert_agent_not_found(get_agent_detail(server, bob, &format!("/{alice_id}")).await).await;
-    let bob_uuid_tok = authorize_for(server, bob, alice_id).await;
-    let bob_uuid_id = named_agent_id(server, &bob_uuid_tok).await;
-    let bob_detail: Value = get_agent_detail(server, bob, &format!("/{alice_id}"))
-        .await
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(bob_detail["id"], bob_uuid_id);
-    let bob_stop: Value = prompt_request(server, bob, alice_id, "?kind=stop")
-        .await
-        .json()
-        .await
-        .unwrap();
-    assert!(
-        bob_stop["prompt"]
-            .as_str()
-            .unwrap()
-            .contains(&format!("Stopping happens in {alice_id}'s own chat.")),
-        "{bob_stop}"
-    );
     let role_err = assert_problem(
         get_agent_detail(server, bob, "/Bob%20only?sponsor=bob").await,
         StatusCode::FORBIDDEN,
@@ -3426,8 +3348,6 @@ async fn assert_agent_detail_as_admin(server: &Server, alice: &Value) {
         .await
         .unwrap();
     assert_eq!(own_shared["id"], alice_shared["id"]);
-    assert_admin_uuid_name_precedence(server, alice, &all_items).await;
-
     for sponsor in ["bob", bob_id] {
         let resp =
             get_agent_detail(server, alice, &format!("/Shared%20name?sponsor={sponsor}")).await;
@@ -3454,7 +3374,7 @@ async fn assert_agent_detail_as_admin(server: &Server, alice: &Value) {
     .await;
 
     assert_personal_context_marks(server, alice, &all_items, bob_shared).await;
-    assert_uuid_name_and_weakest_strength(server, alice).await;
+    assert_weakest_vendor_strength(server, alice).await;
 }
 
 async fn assert_personal_context_marks(
@@ -3484,54 +3404,10 @@ async fn assert_personal_context_marks(
     }
 }
 
-async fn assert_admin_uuid_name_precedence(server: &Server, alice: &Value, all_items: &[Value]) {
-    let alice_only_id = all_items
-        .iter()
-        .find(|row| row["name"] == "Alice only")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap();
-    let bob_uuid_named = all_items
-        .iter()
-        .find(|row| row["name"] == alice_only_id)
-        .unwrap();
-    let precedence: Value = get_agent_detail(server, alice, &format!("/{alice_only_id}"))
-        .await
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(precedence["id"], alice_only_id);
-    assert_agent_not_found(
-        get_agent_detail(server, alice, &format!("/{alice_only_id}?sponsor=bob")).await,
-    )
-    .await;
-    let bob_uuid_id = bob_uuid_named["id"].as_str().unwrap();
-    let bob_by_id: Value = get_agent_detail(server, alice, &format!("/{bob_uuid_id}?sponsor=bob"))
-        .await
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(bob_by_id["id"], bob_uuid_id);
-}
-
 fn bob_id_in(items: &[Value]) -> &str {
     items.iter().find(|row| row["name"] == "Bob only").unwrap()["sponsor"]
         .as_str()
         .unwrap()
-}
-
-async fn assert_uuid_name_and_weakest_strength(server: &Server, alice: &Value) {
-    assert_uuid_agent_name(server, alice).await;
-    assert_weakest_vendor_strength(server, alice).await;
-}
-
-async fn assert_uuid_agent_name(server: &Server, alice: &Value) {
-    let uuid_name = "019b0200-0000-7000-8000-000000000099";
-    let uuid_agent = authorize_for(server, alice, uuid_name).await;
-    let uuid_id = named_agent_id(server, &uuid_agent).await;
-    let by_uuid_name = get_agent_detail(server, alice, &format!("/{uuid_name}")).await;
-    assert_eq!(by_uuid_name.status(), StatusCode::OK);
-    assert_eq!(by_uuid_name.json::<Value>().await.unwrap()["id"], uuid_id);
 }
 
 async fn assert_weakest_vendor_strength(server: &Server, alice: &Value) {
@@ -4325,24 +4201,8 @@ async fn assert_inaccessible_retry_and_bad_queries(
 
     let bob_agent_id = named_agent_id(server, &bob_agent).await;
     assert_agent_not_found(prompt_request(server, cli, &bob_agent_id, "?kind=stop").await).await;
-    let uuid_tok = authorize_only(server, cli, &bob_agent_id).await;
-    join_agent_in_space(server, cli, &uuid_tok, "space-a", &bob_agent_id).await;
-    let uuid_resp = prompt_request(
-        server,
-        cli,
-        &bob_agent_id,
-        "?kind=stop&task=ignored&name=..",
-    )
-    .await;
-    assert_eq!(uuid_resp.status(), StatusCode::OK);
-    let uuid_body: Value = uuid_resp.json().await.unwrap();
-    assert!(
-        uuid_body["prompt"]
-            .as_str()
-            .unwrap()
-            .contains(&bob_agent_id),
-        "{uuid_body}"
-    );
+    let stop = prompt_request(server, cli, agent_id, "?kind=stop&task=ignored&name=..").await;
+    assert_eq!(stop.status(), StatusCode::OK);
     assert_prompt_query_validation(server, cli, agent_id).await;
 }
 

@@ -262,6 +262,32 @@ pub async fn namespace_slugs_in(
         .collect())
 }
 
+/// Reads each space's `namespace/space` web path from the current slugs of both.
+pub async fn space_paths_in(
+    c: &impl ConnectionTrait,
+    ids: &[Uuid],
+) -> Result<BTreeMap<Uuid, String>, DbErr> {
+    let f = spslug::Column::RetainedAt.is_null();
+    let spaces = fetch!(
+        c,
+        spslug,
+        ids,
+        SpaceId,
+        [SpaceId, TenantId, Slug],
+        (Uuid, Uuid, String),
+        f
+    );
+    let tenants: Vec<_> = spaces.iter().map(|&(_, tenant, _)| tenant).collect();
+    let namespaces = namespace_slugs_in(c, &tenants).await?;
+    Ok(spaces
+        .into_iter()
+        .filter_map(|(space, tenant, slug)| {
+            let namespace = namespaces.get(&tenant)?;
+            Some((space, format!("{namespace}/{slug}")))
+        })
+        .collect())
+}
+
 /// Reads current display names by ID for people, spaces and tenants.
 pub async fn notification_names_in(
     c: &impl ConnectionTrait,

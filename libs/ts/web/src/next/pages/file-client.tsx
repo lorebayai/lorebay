@@ -15,6 +15,7 @@ import {
   sceneRouteHref,
   type RouteNavigation,
 } from "../../shell/route-navigation";
+import { useAppRefresh } from "../../shell/navigation";
 import { noticeDate } from "../../tables/notice-change";
 import type {
   FileCopy,
@@ -231,6 +232,7 @@ function FileDetailView({
   layout: "page" | "panel";
 }) {
   const router = useRouter();
+  const refresh = useAppRefresh();
   const { panelOpen } = useSpacePanelKept();
   const sidePanelPhone = useSidePanelPhone();
   const pagePhone = usePhone();
@@ -415,9 +417,7 @@ function FileDetailView({
         else window.location.assign(target);
       }}
       onDialog={noop}
-      onRetry={() => {
-        router.refresh();
-      }}
+      onRetry={refresh}
       onBack={() => {
         router.back();
       }}

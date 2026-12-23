@@ -24,7 +24,9 @@ mod person_requests;
 mod pins;
 mod profile;
 mod records;
+mod search;
 mod space_members;
+mod space_use;
 mod spaces;
 mod status;
 mod tasks;
@@ -66,8 +68,7 @@ pub(crate) async fn run(
             if let Some(agent) = &store.agent {
                 return agent_shell::refuse_login(&store, agent).await;
             }
-            device::login(&store, &server, no_browser).await?;
-            Ok(Outcome::completion("Signed in."))
+            device::login(&store, server, no_browser).await
         }
         Command::Member { command } => space_members::run(command, &store, mode).await,
         Command::Namespace { command } => namespaces::run(command, &store).await,
@@ -75,6 +76,7 @@ pub(crate) async fn run(
         Command::PersonRequest { command } => person_requests::run(command, &store, mode).await,
         Command::Pin { command } => pins::run(command, &store, mode).await,
         Command::Profile { command } => profile::run(command, &store).await,
+        Command::Search { words, space } => search::run(&store, &words, space.as_deref()).await,
         Command::Space { command } => spaces::run(command, &store, mode).await,
         Command::Status => status::run(&store).await,
         Command::Task { command } => tasks::run(command, &store).await,

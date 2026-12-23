@@ -335,7 +335,10 @@ function Stack({ stack, rootProps, sheet }: PresentationProps) {
             >
               <Icon icon={ChevronUp} />
               <span title={stack.name}>
-                {stack.name} <small>· {describe(stack, true)}</small>
+                <bdi>{stack.name}</bdi>{" "}
+                <small>
+                  · <bdi>{describe(stack, true)}</bdi>
+                </small>
               </span>
             </button>
             <StackContents stack={stack} gridRef={grid} />

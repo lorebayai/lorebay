@@ -775,8 +775,8 @@ async fn apply_person_request(
         summary = version.summary;
         body = version.content;
     }
-    let changes = KnowledgeChanges::new(
-        person_request.new_path.clone(),
+    let mut changes = KnowledgeChanges::new(
+        None,
         if person_request.clear_display_name {
             super::DisplayNameChange::Clear
         } else {
@@ -789,6 +789,8 @@ async fn apply_person_request(
         body,
         None,
     )?;
+    // Checked when it was proposed; a reversal's is the entry's own earlier path.
+    changes.path = person_request.new_path.clone();
     Ok(apply_changes(
         transaction,
         caller,

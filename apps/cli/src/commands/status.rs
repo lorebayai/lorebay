@@ -2,14 +2,14 @@ use chrono::{SecondsFormat, Utc};
 use reqwest::Method;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
-use url::{Url, form_urlencoded};
+use url::Url;
 
 use crate::agent_shell::{self, AgentShell};
 use crate::constants::{AGENT_NO_SPACE, CODE, DEFAULT_DEVICE_NAME, DETAIL, NAMESPACES};
 use crate::credentials::{Credential, Session, SignIn, Store};
-use crate::device::current_device_name;
+use crate::device::{current_device_name, read_named};
 use crate::error::{Failure, Result};
-use crate::http::{Discovery, Http, invalid_response, login_address};
+use crate::http::{Discovery, Http, invalid_response, login_address, required_text};
 use crate::links::authority;
 use crate::output::Outcome;
 
@@ -53,10 +53,10 @@ async fn agent_status(store: &Store, agent: &AgentShell) -> Result<Outcome> {
         .await
     {
         Ok(namespace) => {
-            let name = required(&namespace, "name")?.to_owned();
+            let name = required_text(&namespace, "name")?.to_owned();
             let record = json!({
-                "id": required(&namespace, "id")?,
-                "slug": required(&namespace, "slug")?,
+                "id": required_text(&namespace, "id")?,
+                "slug": required_text(&namespace, "slug")?,
                 "name": name,
             });
             (name, record)
@@ -84,20 +84,15 @@ async fn agent_status(store: &Store, agent: &AgentShell) -> Result<Outcome> {
 
 async fn signed_in(http: &Http, session: &Session, server: ServerSummary) -> Result<Outcome> {
     let namespace_slug = session.sign_in.namespace.as_str();
-    let path = api_path(&[NAMESPACES, namespace_slug])?;
-    let namespace = http.authorized(session, Method::GET, &path, None).await?;
-    let person_id = required(&namespace, "person_id")?;
-    let query = form_urlencoded::Serializer::new(String::new())
-        .append_pair("person_id", person_id)
-        .finish();
-    let path = api_path(&[NAMESPACES, namespace_slug, "people"])?;
-    let people = http
-        .authorized(session, Method::GET, &format!("{path}?{query}"), None)
-        .await?;
+    let (namespace, person) = read_named(namespace_slug, async |path: String| {
+        http.authorized(session, Method::GET, &path, None).await
+    })
+    .await?;
+    let person_id = required_text(&namespace, "person_id")?;
     // The server records a use only to the hour and returns it nowhere.
     let used = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
-    let person = required(&people["items"][0], "name")?;
-    let namespace_name = required(&namespace, "name")?;
+    let person = required_text(&person, "name")?;
+    let namespace_name = required_text(&namespace, "name")?;
     let Credential::Person(cli_sign_in) = &session.sign_in.credential else {
         return Err(invalid_response());
     };
@@ -111,19 +106,12 @@ async fn signed_in(http: &Http, session: &Session, server: ServerSummary) -> Res
     let body = json!({"server": server.record, "sign_in": {
         "kind": "cli_sign_in",
         "person": {"id": person_id, "name": person},
-        "namespace": {"id": required(&namespace, "id")?,
-            "slug": required(&namespace, "slug")?, "name": namespace_name},
+        "namespace": {"id": required_text(&namespace, "id")?,
+            "slug": required_text(&namespace, "slug")?, "name": namespace_name},
         "device": device,
         "last_used_at": used,
     }});
     Ok(Outcome::sentence(body, line).with_human_header(server.line))
-}
-
-fn required<'a>(record: &'a Value, field: &str) -> Result<&'a str> {
-    record[field]
-        .as_str()
-        .filter(|text| !text.is_empty())
-        .ok_or_else(invalid_response)
 }
 
 #[derive(Clone, Debug, TypedBuilder)]

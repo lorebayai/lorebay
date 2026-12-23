@@ -35,6 +35,7 @@ use lorebay_core::{
     read_space, read_task, record_deletion_purge_functions, remove_person, remove_space_member_in,
     report_agent_file, set_personal_context, space_of_target, start_agent_file_store,
 };
+use lorebay_core::{SpaceMember, change_space_member_role_in};
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
 use lorebay_http::RateLimitStore;
 use lorebay_renderer::PreviewKind;
@@ -1467,6 +1468,8 @@ fn test_settings(gates: &mut Gates) -> LibrarySettings {
         lorebay_core::SHORT_LINKS_SURFACE,
         lorebay_core::COMMENTS_SURFACE,
         lorebay_core::PINS_SURFACE,
+        lorebay_core::SEARCH_BY_KEY_SURFACE,
+        lorebay_core::SEARCH_BY_NAME_SURFACE,
     ]);
     if gates.personal_spaces {
         surfaces.insert(lorebay_core::PERSONAL_SPACES_SURFACE);
@@ -1696,4 +1699,18 @@ pub(super) async fn test_comment_count(fixture: &Fixture, to: CommentTarget<'_>)
         .await
         .unwrap()
         .count
+}
+
+pub async fn change_space_member_role(
+    state: &LibraryState,
+    caller: &Caller,
+    slug: &str,
+    username: &str,
+    role: SpaceRole,
+) -> Result<SpaceMember, SpaceMemberError> {
+    state
+        .run_retrying_write(async |write| {
+            change_space_member_role_in(write, caller, slug, (username, None), (role, true)).await
+        })
+        .await
 }

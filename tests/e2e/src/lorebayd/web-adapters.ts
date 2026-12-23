@@ -131,6 +131,8 @@ export async function webAdapters(
         inRequest(() => ossAuth.exchangeOidcCode(callback), callback.cookies),
       handOffSignUp: (form, setupLink) =>
         inRequest(() => ossAuth.handOffSignUp(form, setupLink)),
+      resendConfirmation: (form, cookies) =>
+        inRequest(() => ossAuth.resendConfirmation(form, cookies), cookies),
       recover: (form) => inRequest(() => ossAuth.recover(form)),
       resumeSecondStep: () => inRequest(() => ossAuth.resumeSecondStep()),
       verifySecondStep: (code) =>

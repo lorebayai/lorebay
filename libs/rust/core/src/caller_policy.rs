@@ -284,6 +284,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::AddRenditions
             | WriteOperation::ChangeGoalHealth
             | WriteOperation::DropGoal
+            | WriteOperation::AddFinding
             | WriteOperation::PursueGoal
             | WriteOperation::ReleaseGoal
             | WriteOperation::ReopenGoal
@@ -328,6 +329,13 @@ impl Entitlements for AllowAll {
             | WriteOperation::LinkFile
             | WriteOperation::MarkInboxRead
             | WriteOperation::MarkSeen
+            | WriteOperation::AddHomeOpen
+            | WriteOperation::ChangeHomeLayout
+            | WriteOperation::ChangeHomePins
+            | WriteOperation::ChangeHomeTemplate
+            | WriteOperation::CreateHomeLayout
+            | WriteOperation::HideHomeSuggestion
+            | WriteOperation::RestoreHomeLayout
             | WriteOperation::PassPersonRequest
             | WriteOperation::ProposePersonalContext
             | WriteOperation::RefuseAgentFile

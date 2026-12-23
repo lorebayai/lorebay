@@ -1749,18 +1749,10 @@ async fn ask_and_answer(fixture: &Fixture, task: &lorebay_core::CreatedTask) -> 
 }
 
 async fn seed_feed_space(fixture: &Fixture) -> Event {
-    let (other, _) = fixture
-        .state
-        .run_write(async |write| {
-            super::helpers::new_space(write, &fixture.person, "research").await
-        })
-        .await
-        .unwrap();
     fixture
         .state
         .run_write(async |write| {
-            let changes = SpaceChanges::new(None, None, Some(other.id), None, None)?;
-            change_space(write, &fixture.person, SPACE, changes).await
+            super::helpers::new_space(write, &fixture.person, "research").await
         })
         .await
         .unwrap();
@@ -2934,9 +2926,9 @@ async fn check_bounded_later_parts(fixture: &Fixture) {
     let batch: Vec<_> = (0..1_000)
         .map(|offset| feed_event(finished, base - TimeDelta::hours(offset)))
         .collect();
-    apply_batch(&fixture.runtime, handler, &batch)
-        .await
-        .unwrap();
+    for part in batch.chunks(100) {
+        apply_batch(&fixture.runtime, handler, part).await.unwrap();
+    }
     let first = list_feed(
         &fixture.state,
         &fixture.person,

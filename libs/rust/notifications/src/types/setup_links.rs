@@ -19,7 +19,7 @@ pub struct ConfirmLinkNotice;
 impl ConfirmLinkNotice {
     pub fn action(org: &str, url: Url) -> Action {
         Action::builder()
-            .sentence(format!("Open this link while signed in to join {org}."))
+            .sentence("Sign in to Lorebay first.")
             .link(Some(
                 Link::builder()
                     .label(format!("Join {org}"))

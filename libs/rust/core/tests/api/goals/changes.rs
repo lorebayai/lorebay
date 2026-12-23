@@ -7,7 +7,7 @@ use lorebay_core::{
 };
 
 use super::*;
-use crate::helpers::Gates;
+use crate::helpers::{Gates, change_space_member_role};
 use crate::task_claims::StepClock;
 
 pub(super) fn title_change(version: i64) -> GoalChanges {

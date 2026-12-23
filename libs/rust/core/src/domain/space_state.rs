@@ -271,6 +271,13 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | AddRenditions
         | MarkInboxRead
         | MarkSeen
+        | AddHomeOpen
+        | ChangeHomeLayout
+        | ChangeHomePins
+        | ChangeHomeTemplate
+        | CreateHomeLayout
+        | HideHomeSuggestion
+        | RestoreHomeLayout
         | MarkUnusedAgentSignIn
         | RemovePerson
         | RestoreSpace => ArchiveRule::Through,
@@ -292,6 +299,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | ChangeGoalGates
         | ChangeGoalHealth
         | DropGoal
+        | AddFinding
         | PursueGoal
         | ReleaseGoal
         | ReopenGoal
@@ -414,6 +422,13 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | AddRenditions
         | MarkInboxRead
         | MarkSeen
+        | AddHomeOpen
+        | ChangeHomeLayout
+        | ChangeHomePins
+        | ChangeHomeTemplate
+        | CreateHomeLayout
+        | HideHomeSuggestion
+        | RestoreHomeLayout
         | MarkUnusedAgentSignIn
         | RemovePerson => HoldRule::Through,
         ArchiveSpace
@@ -440,6 +455,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | ChangeGoalGates
         | ChangeGoalHealth
         | DropGoal
+        | AddFinding
         | PursueGoal
         | ReleaseGoal
         | ReopenGoal

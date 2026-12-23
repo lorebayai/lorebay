@@ -42,7 +42,6 @@ pub(crate) struct OrgMemberRow {
 #[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct OrgRoleRow {
-    pub person_id: Uuid,
     pub role: Option<String>,
 }
 

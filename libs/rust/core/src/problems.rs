@@ -6,9 +6,9 @@ use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem, Redacted};
 use serde_json::{Value, json};
 
 use crate::{
-    AgentMembershipError, CallerError, CommentError, KnowledgeError, PersonalContextError,
-    PersonalContextSharePreview, PinError, Refusal, RefusalKind, SpaceAccessError,
-    SpaceRoleCapError, SpaceRoleCapPreview, TenantError,
+    AgentMembershipError, CallerError, CommentError, HomeError, KnowledgeError,
+    PersonalContextError, PersonalContextSharePreview, PinError, Refusal, RefusalKind, SearchError,
+    SpaceAccessError, SpaceRoleCapError, SpaceRoleCapPreview, TenantError,
 };
 
 impl crate::ExportError {
@@ -200,6 +200,47 @@ impl CommentError {
             ),
         };
         Some(problem)
+    }
+}
+
+pub(crate) fn search_problem(error: &SearchError) -> Option<Problem> {
+    let detail = error.to_string();
+    Some(match error {
+        SearchError::Access(error) => return error.problem(),
+        SearchError::Busy => server_timeout(),
+        SearchError::Caller(error) => error.problem(),
+        SearchError::InvalidQuery => join_validation("q", "invalid", detail),
+        SearchError::Unsupported => lorebay_http::feature_unsupported("search"),
+        SearchError::Database(_) | SearchError::Internal(_) => return None,
+    })
+}
+
+impl HomeError {
+    /// Maps public Home refusals. Internal failures use the Host's error mapper.
+    pub fn problem(&self) -> Option<Problem> {
+        let detail = self.to_string();
+        Some(match self {
+            Self::Access(error) => return error.problem(),
+            Self::Caller(error) => error.problem(),
+            Self::Tenant(TenantError::Caller(error)) => error.problem(),
+            Self::Tenant(TenantError::NotFound) => {
+                let detail = Self::NotFound.to_string();
+                refusal("not_found.generic", 404, "Not found", 4, detail)
+            }
+            Self::Tenant(_) | Self::Database(_) | Self::Internal(_) => return None,
+            Self::BrowserOnly(_) => Problem::builder()
+                .code(lorebay_http::CALLER_BROWSER_ONLY)
+                .detail(detail)
+                .build(),
+            Self::NotFound => refusal("not_found.generic", 404, "Not found", 4, detail),
+            Self::LayoutChanged => refusal("home.layout_changed", 409, "Home changed", 1, detail),
+            Self::TooManyWidgets => {
+                refusal("home.too_many_widgets", 409, "Too many widgets", 1, detail)
+            }
+            Self::TooManyPins => refusal("home.too_many_pins", 409, "Too many pins", 1, detail),
+            Self::Invalid { field, .. } => join_validation(field, "invalid", detail),
+            Self::Unsupported => lorebay_http::feature_unsupported("home"),
+        })
     }
 }
 
@@ -582,12 +623,17 @@ impl crate::GoalError {
 
     fn conflict(&self) -> Option<(&'static str, u16, &'static str)> {
         Some(match self {
+            Self::CheckChanged(_) => ("goal.check_changed", 409, "Check changed"),
             Self::DeciderNotAllowed(_) => ("goal.decider_not_allowed", 409, "Decider not allowed"),
+            Self::NotJoined(_) => ("goal.not_joined", 409, "Not joined"),
             Self::NotPursuer(_) => ("goal.not_pursuer", 409, "Not the pursuer"),
+            Self::NotTargetCheck { .. } => ("goal.not_target_check", 409, "Not a target check"),
             Self::Pursued(_) => ("goal.pursued", 409, "Goal pursued"),
             Self::RoleNotAllowed(_) => ("access.role_not_allowed", 403, "Role not allowed"),
             Self::StateInvalid(_) => ("goal.state_invalid", 409, "Goal state invalid"),
-            Self::UnitMismatch { .. } => ("goal.unit_mismatch", 409, "Unit mismatch"),
+            Self::ReadingUnit { .. } | Self::UnitMismatch { .. } => {
+                ("goal.unit_mismatch", 409, "Unit mismatch")
+            }
             Self::VersionChanged { .. } => ("goal.version_changed", 409, "Goal version changed"),
             _ => return None,
         })

@@ -8,6 +8,7 @@ import {
   test as base,
   expect,
   type BrowserContext,
+  type BrowserContextOptions,
   type Page,
 } from "@playwright/test";
 import { discoverySchema, type Discovery } from "@lorebay/web/api";
@@ -62,7 +63,10 @@ interface TestFixtures {
     posting?: PostingChoice,
   ) => Promise<Agent>;
   /** Opens a browser context the test watches for policy violations and closes, from `storageState` when given. */
-  openContext: (storageState?: StorageState) => Promise<BrowserContext>;
+  openContext: (
+    storageState?: StorageState,
+    options?: BrowserContextOptions,
+  ) => Promise<BrowserContext>;
   /** Content-security-policy violations the test's browser contexts reported; the test fails on any. */
   policyViolations: string[];
   expectedListed: undefined;
@@ -252,10 +256,11 @@ const extended = base.extend<TestFixtures, TargetOptions & WorkerFixtures>({
   ],
   openContext: async ({ browser, policyViolations }, use) => {
     const contexts: BrowserContext[] = [];
-    await use(async (storageState) => {
-      const context = await browser.newContext(
-        storageState ? { storageState } : {},
-      );
+    await use(async (storageState, options) => {
+      const context = await browser.newContext({
+        ...options,
+        ...(storageState && { storageState }),
+      });
       watchPolicy(context, policyViolations);
       contexts.push(context);
       return context;

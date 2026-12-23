@@ -24,8 +24,8 @@ use crate::domain::stored::{require_stored_id, stored_id};
 use crate::entity::{space_goal, space_goal_check, space_goal_term_check, space_goal_terms};
 use crate::operation::object_refs;
 use crate::repository::{
-    GoalCheckRepository, GoalRepository, GoalTermCheckRepository, GoalTermsRepository,
-    PersonRepository, TaskRepository,
+    GoalCheckRepository, GoalFindingRepository, GoalRepository, GoalTermCheckRepository,
+    GoalTermsRepository, PersonRepository, TaskRepository,
 };
 use crate::{
     CallTarget, Caller, OperationAccess, OperationHandle, SpaceAccessError, SpaceEntry, SpaceError,
@@ -200,7 +200,9 @@ pub(super) async fn require_state(
     }
     let key = goal_key(row);
     let pursue = write.current_operation() == Some(WriteOperation::PursueGoal);
+    let finding = write.current_operation() == Some(WriteOperation::AddFinding);
     let detail = match row.state.as_str() {
+        "dropped" if finding => format!("{key} is dropped, so its checks take no findings."),
         "achieved" | "dropped" if pursue => {
             format!("{key} is {}, so no agent can work on it.", row.state)
         }
@@ -375,7 +377,7 @@ fn new_identity(
     })
 }
 
-fn check_index(
+pub(super) fn check_index(
     row: &space_goal::Model,
     draft: &Draft,
     identities: &[space_goal_check::Model],
@@ -455,7 +457,7 @@ fn stored_check(row: &space_goal_term_check::Model) -> Result<NewGoalCheck, Goal
     })
 }
 
-fn text_words(value: &Value) -> Result<String, GoalError> {
+pub(super) fn text_words(value: &Value) -> Result<String, GoalError> {
     Ok(value["parts"]
         .as_array()
         .ok_or_else(|| anyhow::anyhow!("Invalid goal text"))?
@@ -636,7 +638,12 @@ async fn save_version(
 ) -> Result<GoalWrite, GoalError> {
     let now = health::now(write)?;
     let latest = latest_row(write, row.id).await?;
-    let derived = health::for_goal(&row, &draft.terms, latest.as_ref(), now);
+    let standings = GoalFindingRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .states_at(&[(row.id, draft.terms.version)])
+        .await?;
+    let derived = health::for_goal(&row, &draft.terms, latest.as_ref(), &standings, now);
     let mut active = row.clone().into_active_model();
     active.title = Set(draft.terms.title);
     active.terms_version = Set(draft.terms.version);
