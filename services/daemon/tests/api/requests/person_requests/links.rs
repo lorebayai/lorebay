@@ -1,12 +1,14 @@
 use std::collections::HashSet;
 
 use reqwest::header::HeaderMap;
-use reqwest::{Method, StatusCode, header};
+use reqwest::{Method, Response, StatusCode, header};
 use serde_json::{Value, json};
 
+use crate::exports::browser_request;
 use crate::helpers::{
-    Server, authorize_for, call, create_space, join_agent_in_space, list, list_page, login,
-    namespace_path, namespace_space_path, request, two_people,
+    DEVICE_A, Server, authorize_for, call, create_password_session_for, create_password_session_ok,
+    create_space, join_agent_in_space, list, list_page, login, namespace_path,
+    namespace_space_path, request, two_people, two_people_with_personal_spaces,
 };
 use crate::space_members::helpers::pending_member_join;
 use crate::spaces::create_with_visibility;
@@ -129,6 +131,37 @@ async fn get_link_hides_request_of_archived_space_from_its_agent() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn get_link_hides_request_of_another_org() {
+    let server = two_people_with_personal_spaces().await;
+    let alice = create_password_session_ok(&server, DEVICE_A).await;
+    let spaces = "/v1/namespaces/alice/spaces";
+    let created =
+        browser_request(&server, &alice, Method::POST, spaces).json(&json!({"name":"Own"}));
+    body(created.send().await.unwrap(), StatusCode::CREATED).await;
+    let propose = format!("{spaces}/own/knowledge/propose");
+    let proposed =
+        browser_request(&server, &alice, Method::POST, &propose).json(&batch(creation("Hidden")));
+    let hidden = body(proposed.send().await.unwrap(), StatusCode::CREATED).await;
+    let link = token(&hidden["short_link"]);
+    let bob = create_password_session_for(&server, "bob", DEVICE_A).await;
+    let own = "/v1/namespaces/bob";
+    let namespace = browser_request(&server, &bob, Method::GET, own).send();
+    assert_eq!(namespace.await.unwrap().status(), StatusCode::OK);
+    let unknown = format!("{own}/links/zzzzzzzz");
+    let unknown = browser_request(&server, &bob, Method::GET, &unknown).send();
+    let unknown = answer(unknown.await.unwrap()).await;
+    assert_eq!(unknown.0, StatusCode::NOT_FOUND);
+    let foreign = format!("{own}/links/{link}");
+    let foreign = browser_request(&server, &bob, Method::GET, &foreign).send();
+    assert_eq!(answer(foreign.await.unwrap()).await, unknown);
+    let opened = browser_request(&server, &alice, Method::GET, &link_path(link)).send();
+    let opened = opened.await.unwrap();
+    assert_eq!(opened.status(), StatusCode::OK);
+    assert_eq!(opened.json::<Value>().await.unwrap()["id"], hidden["id"]);
+    server.stop().await;
+}
+
 fn token(short_link: &Value) -> &str {
     short_link.as_str().unwrap().rsplit_once('/').unwrap().1
 }
@@ -137,13 +170,16 @@ fn link_path(token: &str) -> String {
     namespace_path(&format!("/links/{token}"))
 }
 
-/// The status, the headers but `date`, and the body of a link read.
 async fn link_answer(
     server: &Server,
     caller: &Value,
     token: &str,
 ) -> (StatusCode, HeaderMap, String) {
-    let response = request(server, caller, Method::GET, &link_path(token), Value::Null).await;
+    answer(request(server, caller, Method::GET, &link_path(token), Value::Null).await).await
+}
+
+/// The status, the headers but `date`, and the body of a response.
+async fn answer(response: Response) -> (StatusCode, HeaderMap, String) {
     let status = response.status();
     let mut headers = response.headers().clone();
     headers.remove(header::DATE);
