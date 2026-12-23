@@ -14,6 +14,8 @@ use lorebay_types::{Bases, Clock, Parts, Released, Surface};
 use crate::ServerConfig;
 use crate::previews;
 
+const CREDENTIAL_CLEANUP_INTERVAL: Duration = Duration::from_secs(300);
+
 pub(crate) fn oss_jobs(config: &ServerConfig, clock: Arc<dyn Clock>) -> Vec<Arc<dyn Job>> {
     [
         lorebay_core::jobs(),
@@ -22,7 +24,7 @@ pub(crate) fn oss_jobs(config: &ServerConfig, clock: Arc<dyn Clock>) -> Vec<Arc<
                 .with_precise_rules(lorebay_core::retention_rules(&config.core)),
         )],
         lorebay_auth::jobs(
-            Duration::from_secs(config.credential_cleanup_interval_seconds),
+            CREDENTIAL_CLEANUP_INTERVAL,
             config.timers.oauth_client_unused,
         ),
     ]

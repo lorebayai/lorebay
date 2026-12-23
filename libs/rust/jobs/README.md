@@ -41,7 +41,7 @@ check this crate's entities. The Postgres scenarios use Docker.
 | --- | --- | --- |
 | `jobs.leases` | `in_process` | `in_process` holds leases within one process. `postgres` uses advisory locks shared by every participating process on the same database. |
 
-Hosts can use `default_job_leases` for the in-process adapter and share the
-adapter across runners in the same process. For `postgres`, the Host passes
+Hosts construct `InProcessLeases::default()` for the in-process adapter and
+share it across runners in the same process. For `postgres`, the Host passes
 its Postgres database URL to `PostgresLeases::new`. Opening a `PostgresLeases`
 session requires the `postgres` Cargo feature of `lorebay-database`.
