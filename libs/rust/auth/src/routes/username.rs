@@ -95,10 +95,10 @@ pub(crate) async fn accept(
     .await
     .map_err(problem)?;
 
-    let (account, username) = read_profile(&state, caller.account_id)
+    let profile = read_profile(&state, caller.account_id)
         .await
         .map_err(problem)?;
-    let account = AccountRecord::from_parts(account, username);
+    let account = AccountRecord::from_parts(profile, None).map_err(problem)?;
     let body = AcceptUsernameResponse::builder()
         .outcome(WriteOutcome::Done)
         .account(account)

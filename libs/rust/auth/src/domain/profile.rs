@@ -24,9 +24,17 @@ use super::stored::stored_time;
 use super::write::{PreparedWrite, finish_write};
 use crate::AuthState;
 use crate::account_store::AccountFeature;
-use crate::entity::{account, account_change};
+use crate::entity::{account, account_change, account_email_change};
 use crate::repository::account::AccountRepository;
 use crate::repository::account_change::{AccountChangeKind, AccountChangeRepository};
+use crate::repository::account_email_change::AccountEmailChangeRepository;
+
+#[derive(Clone, Debug)]
+pub(crate) struct ProfileSnapshot {
+    pub account: account::Model,
+    pub username: String,
+    pub email_change: Option<account_email_change::Model>,
+}
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -141,11 +149,11 @@ pub(crate) async fn change_profile_keyed(
     Ok(())
 }
 
-/// Reads the account row and its Personal namespace slug from the same snapshot.
+/// Reads the account row, its Personal namespace slug, and any live pending email change from one snapshot.
 pub(crate) async fn read_profile(
     state: &AuthState,
     account_id: Uuid,
-) -> Result<(account::Model, String), ProfileError> {
+) -> Result<ProfileSnapshot, ProfileError> {
     let transaction = begin_read(state.database.connection()).await?;
     let account = AccountRepository::builder()
         .connection(&transaction)
@@ -155,8 +163,18 @@ pub(crate) async fn read_profile(
         .ok_or(ProfileError::NotFound)?;
     refuse_deleted_account(&transaction, account.id).await?;
     let username = read_personal_slug(&transaction, account.namespace_tenant_id).await?;
+    let now = stored_time(unix_millis(state.clock.now()).map_err(anyhow::Error::from)?)?;
+    let email_change = AccountEmailChangeRepository::builder()
+        .connection(&transaction)
+        .build()
+        .live_by_account(account.id, now)
+        .await?;
     transaction.commit().await?;
-    Ok((account, username))
+    Ok(ProfileSnapshot {
+        account,
+        username,
+        email_change,
+    })
 }
 
 const MAX_NAME_CHARS: usize = 100;
@@ -330,7 +348,7 @@ pub(crate) fn validate_time_zone(value: &str) -> Result<String, ProfileError> {
         .ok_or(ProfileError::InvalidTimeZone)
 }
 
-async fn lock_profile_account(
+pub(crate) async fn lock_profile_account(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     account_id: Uuid,
