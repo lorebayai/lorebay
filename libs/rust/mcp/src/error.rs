@@ -367,7 +367,8 @@ impl From<KnowledgeError> for ToolError {
 impl From<PersonRequestError> for ToolError {
     fn from(error: PersonRequestError) -> Self {
         match error {
-            error @ PersonRequestError::ConfirmRequired { .. } => error
+            error @ (PersonRequestError::ConfirmRequired { .. }
+            | PersonRequestError::PreviewChanged { .. }) => error
                 .problem()
                 .map_or_else(Self::internal, Self::from_problem),
             error @ PersonRequestError::OwnParty { .. } => {

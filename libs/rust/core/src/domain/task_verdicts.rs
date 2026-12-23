@@ -957,7 +957,7 @@ async fn persist_verdict(
     TaskResultRepository::builder()
         .connection(write.transaction())
         .build()
-        .set_review(result_row.id, payload.verdict.as_str(), now_db, now_db)
+        .set_review(result_row.id, payload.verdict.as_str(), Some(now_db), now_db)
         .await?;
     let resolved_request_id = open_request.as_ref().map(|req| req.id);
     if let Some(req) = open_request {

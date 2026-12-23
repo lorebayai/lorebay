@@ -617,7 +617,8 @@ impl From<KnowledgeError> for ApiProblem {
 impl From<PersonRequestError> for ApiProblem {
     fn from(error: PersonRequestError) -> Self {
         match error {
-            error @ PersonRequestError::ConfirmRequired { .. } => error
+            error @ (PersonRequestError::ConfirmRequired { .. }
+            | PersonRequestError::PreviewChanged { .. }) => error
                 .problem()
                 .map(Into::into)
                 .unwrap_or_else(|| Self::internal(&error)),

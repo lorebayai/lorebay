@@ -27,9 +27,10 @@ use super::{Page, PageOptions, TaskError, TaskResult};
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::{space_person_request, space_task, space_task_result};
 use crate::repository::{
-    CheckpointRepository, PersonRequestRepository, TaskResultDecisionRepository,
-    TaskResultDeliverableRepository, TaskResultOpenNoteRepository, TaskResultRepository,
-    TaskVerdictRepository, TaskVerifiedItemRepository, TaskVerifiedOutcomeRepository,
+    CheckpointRepository, PersonRequestRepository, RequestRelayRepository,
+    TaskResultDecisionRepository, TaskResultDeliverableRepository, TaskResultOpenNoteRepository,
+    TaskResultRepository, TaskVerdictRepository, TaskVerifiedItemRepository,
+    TaskVerifiedOutcomeRepository,
 };
 use crate::{CallTarget, Caller, LibraryState, OperationHandle};
 
@@ -205,6 +206,11 @@ pub(super) async fn delete_results_for_task(
     if result_ids.is_empty() {
         return Ok(());
     }
+    RequestRelayRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_for_results(&result_ids)
+        .await?;
     verdicts.delete_for_results(&result_ids).await?;
     let item_repo = TaskVerifiedItemRepository::builder()
         .connection(transaction)

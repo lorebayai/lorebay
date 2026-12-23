@@ -82,15 +82,12 @@ impl<C: ConnectionTrait> TaskResultRepository<'_, C> {
         &self,
         id: Uuid,
         review_state: &str,
-        review_changed_at: DateTimeWithTimeZone,
+        review_changed_at: Option<DateTimeWithTimeZone>,
         updated_at: DateTimeWithTimeZone,
     ) -> Result<(), DbErr> {
         Entity::update_many()
             .col_expr(Column::ReviewState, Expr::value(review_state))
-            .col_expr(
-                Column::ReviewChangedAt,
-                Expr::value(Some(review_changed_at)),
-            )
+            .col_expr(Column::ReviewChangedAt, Expr::value(review_changed_at))
             .col_expr(Column::UpdatedAt, Expr::value(updated_at))
             .filter(Column::Id.eq(id))
             .exec(self.connection)

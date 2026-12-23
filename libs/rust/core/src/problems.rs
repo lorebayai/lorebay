@@ -595,14 +595,26 @@ impl crate::GoalError {
 }
 
 impl crate::PersonRequestError {
-    /// Preview of the effect of taking back a relayed approval.
+    /// Preview of the effect of taking back a relayed decision.
     pub fn problem(&self) -> Option<Problem> {
-        if let Self::ConfirmRequired { preview } = self {
-            let mut problem = join_validation("confirm", "required", self.to_string());
-            problem.preview = Some(vec![PreviewItem::Line(preview.clone())]);
-            Some(problem)
-        } else {
-            None
+        match self {
+            Self::ConfirmRequired { preview, .. } => {
+                let mut problem = join_validation("confirm", "required", self.to_string());
+                problem.preview = Some(preview.iter().cloned().map(PreviewItem::Line).collect());
+                Some(problem)
+            }
+            Self::PreviewChanged { preview, .. } => {
+                let mut problem = refusal(
+                    "request.preview_changed",
+                    409,
+                    "Preview changed",
+                    1,
+                    self.to_string(),
+                );
+                problem.preview = Some(preview.iter().cloned().map(PreviewItem::Line).collect());
+                Some(problem)
+            }
+            _ => None,
         }
     }
 }

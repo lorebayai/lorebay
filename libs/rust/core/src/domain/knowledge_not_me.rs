@@ -117,7 +117,8 @@ pub async fn not_me_knowledge(
     .await?;
     if !input.confirm {
         return Err(PersonRequestError::ConfirmRequired {
-            preview: take_back_preview(write, &context).await?,
+            noun: "approval",
+            preview: vec![take_back_preview(write, &context).await?],
         });
     }
     let words = relay_words(

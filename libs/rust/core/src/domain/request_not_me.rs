@@ -24,7 +24,8 @@ use crate::entity::{
 use crate::operation::object_refs;
 use crate::repository::{
     KnowledgeProposalRepository, MemberRepository, PersonRepository, PersonRequestRepository,
-    RequestHoldRepository, RequestRelayRepository, ResolvedPick, TaskRepository, TenantRepository,
+    RequestHoldRepository, RequestRelayRepository, ResolvedPick, TaskRepository,
+    TaskResultRepository, TaskVerdictRepository, TenantRepository,
 };
 use crate::repository::{KnowledgeRepository, RESULT_BATCH, SpaceRepository};
 
@@ -454,7 +455,17 @@ fn not_me_state(
             ),
         }));
         state.decision = Some(relay.id.to_string());
-        state.mode = Some("hold".into());
+        state.mode = Some(
+            if matches!(
+                relay.operation.as_str(),
+                "accept_task" | "return_task" | "decline_task"
+            ) {
+                "preview"
+            } else {
+                "hold"
+            }
+            .into(),
+        );
     }
     Ok(state)
 }
@@ -502,10 +513,14 @@ pub struct NotMeRequestInput {
     /// From the web: keep the decision by ending the held Not me.
     #[serde(default)]
     pub undo: Option<bool>,
+    #[serde(default)]
+    pub confirm: Option<bool>,
+    #[serde(default)]
+    pub preview: Option<Vec<String>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum NotMeStep {
+pub(super) enum NotMeStep {
     Hold,
     Undo,
     Void,
@@ -531,6 +546,15 @@ pub async fn not_me_request(
         .map_err(|_| super::request_ask::invalid("decision", "Provide a decision UUID."))?;
     let observed = not_me_parent(write, caller, target).await?;
     let relay = relay_for_void(write, caller, &observed, decision).await?;
+    if observed.kind == "result" {
+        return super::verdict_not_me::not_me_verdict(
+            write,
+            caller,
+            target,
+            (&relay, step, input),
+        )
+        .await;
+    }
     if observed.kind != "knowledge" {
         return not_me_decision(write, caller, target, (&relay, step, input.quote)).await;
     }
@@ -774,7 +798,7 @@ async fn not_me_decision(
 }
 
 /// Voids a relay and records it, once its request waits again.
-async fn record_void(
+pub(super) async fn record_void(
     write: &mut crate::Write<'_>,
     caller: &crate::Caller,
     (before, parent): (&request::Model, &request::Model),
@@ -805,7 +829,11 @@ fn void_fact(
         crate::REQUEST_DECISION_VOIDED,
         false,
     );
-    metadata.insert("waits_on_after".into(), serde_json::json!(parent.waits_on));
+    metadata.insert("after".into(), serde_json::json!(parent.status));
+    metadata.insert(
+        crate::REQUEST_WAITS_ON_AFTER.into(),
+        serde_json::json!((parent.status == "pending").then_some(parent.waits_on).flatten()),
+    );
     metadata.insert("decision".into(), serde_json::json!(decision));
     let refs = vec![object_refs("request", parent.id, parent.space_id)];
     (refs, metadata)
@@ -889,7 +917,7 @@ async fn declined_child(
     Ok((proposal, entry))
 }
 
-async fn not_me_result(
+pub(super) async fn not_me_result(
     write: &crate::Write<'_>,
     caller: &crate::Caller,
     parent: &request::Model,
@@ -906,7 +934,7 @@ async fn not_me_result(
     Ok(super::DecidedRequest { request, removed })
 }
 
-async fn locked_relay(
+pub(super) async fn locked_relay(
     write: &crate::Write<'_>,
     caller: &crate::Caller,
     request: Uuid,
@@ -926,10 +954,12 @@ async fn locked_relay(
 }
 
 /// What a decision is called where Not me names it.
-fn decision_noun(operation: Option<&str>) -> &'static str {
+pub(super) fn decision_noun(operation: Option<&str>) -> &'static str {
     match operation {
+        Some("accept_task") => "acceptance",
         Some("answer_request") => "answer",
         Some("approve_request") => "approval",
+        Some("return_task") => "request for changes",
         _ => "decline",
     }
 }
@@ -947,10 +977,12 @@ async fn relay_for_void(
         .await?;
     let person = stored_id(caller.person_id());
     let Some(relay) = relay.filter(|relay| Some(relay.person_id) == person) else {
+        let own_verdict = own_direct_verdict(write, observed, decision, person).await?;
         let decided_it = observed.decision_id == Some(decision)
             && observed.decided_by == person
             && observed.decided_channel.as_deref() != Some("relay");
         let own = decided_it
+            || own_verdict.is_some()
             || KnowledgeProposalRepository::builder()
                 .connection(write.transaction())
                 .build()
@@ -961,7 +993,11 @@ async fn relay_for_void(
                     child.decision_id == Some(decision) && child.decided_by == person
                 });
         return Err(if own {
-            let noun = decision_noun(observed.resolution_decision.as_deref());
+            let noun = decision_noun(
+                own_verdict
+                    .as_deref()
+                    .or(observed.resolution_decision.as_deref()),
+            );
             super::request_ask::invalid(
                 "decision",
                 &format!(
@@ -973,6 +1009,44 @@ async fn relay_for_void(
         });
     };
     Ok(relay)
+}
+
+async fn own_direct_verdict(
+    write: &crate::Write<'_>,
+    observed: &request::Model,
+    decision: Uuid,
+    person: Option<Uuid>,
+) -> Result<Option<&'static str>, PersonRequestError> {
+    if observed.kind != "result" {
+        return Ok(None);
+    }
+    let Some(task_id) = observed.from_task_id else {
+        return Ok(None);
+    };
+    let Some(verdict) = TaskVerdictRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_id(decision)
+        .await?
+        .filter(|row| Some(row.decided_by) == person && row.decided_channel != "relay")
+    else {
+        return Ok(None);
+    };
+    let Some(result) = TaskResultRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_id(verdict.task_result_id)
+        .await?
+        .filter(|row| row.task_id == task_id && row.version == observed.target_version)
+    else {
+        return Ok(None);
+    };
+    let _ = result;
+    Ok(Some(match verdict.verdict.as_str() {
+        "accepted" => "accept_task",
+        "changes_requested" => "return_task",
+        _ => "decline_task",
+    }))
 }
 
 async fn not_me_parent(
