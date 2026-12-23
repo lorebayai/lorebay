@@ -103,6 +103,8 @@ type SharedProps = {
   value: FilterSelections;
   onValueChange: (value: FilterSelections) => void;
   labels?: Partial<FilterBarLabels>;
+  /** A field's menu, or the staged sheet, opened or closed. */
+  onOpenChange?: (open: boolean) => void;
 };
 
 type InlineProps = SharedProps & {
@@ -120,7 +122,6 @@ type StagedProps = SharedProps & {
   /** Visible trigger label. An empty label uses the filter name on an icon button. */
   triggerLabel?: string;
   defaultOpen?: boolean;
-  onOpenChange?: (open: boolean) => void;
   /** Count results for the current draft, including any search applied by the caller. */
   getResultCount?: (value: FilterSelections) => number;
 };
@@ -166,12 +167,14 @@ function InlineField({
   onChange,
   onClear,
   removeLabel,
+  onOpenChange,
 }: {
   field: FilterField;
   value: readonly string[];
   onChange: (option: string, checked: boolean) => void;
   onClear: () => void;
   removeLabel: string;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const active = value.length > 0;
@@ -182,7 +185,7 @@ function InlineField({
       : `${field.label}: ${optionLabel(field, first)}${value.length > 1 ? ` +${String(value.length - 1)}` : ""}`;
   return (
     <div className={styles.field} data-active={active ? "" : undefined}>
-      <Menu presentation="popover">
+      <Menu presentation="popover" onOpenChange={onOpenChange}>
         <MenuTrigger
           render={
             <Button
@@ -254,6 +257,7 @@ function InlineFilterBar({
   getResultCount,
   labels: customLabels,
   children,
+  onOpenChange,
 }: InlineProps) {
   const labels = { ...defaultLabels, ...customLabels };
   const input = useRef<HTMLInputElement>(null);
@@ -339,6 +343,7 @@ function InlineFilterBar({
             update({ ...value, [field.id]: [] });
           }}
           removeLabel={labels.removeField(field.label)}
+          onOpenChange={onOpenChange}
         />
       ))}
       {children}

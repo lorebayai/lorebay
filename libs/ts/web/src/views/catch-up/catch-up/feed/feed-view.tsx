@@ -582,6 +582,7 @@ export function FeedView(props: FeedViewProps) {
               fields={filter.fields}
               value={filter.value}
               onValueChange={filter.onChange}
+              onOpenChange={filter.onOpenChange}
             />
             <Button
               variant="ghost"

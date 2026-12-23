@@ -534,8 +534,13 @@ export function FeedClient({
   const acknowledged = useRef(new Set<string>());
   const [receipt, setReceipt] = useState<string>();
   const [refreshFailed, setRefreshFailed] = useState(false);
-  const [actors, setActors] = useState<{ key: string; found: ActorSource }>();
-  const [sheet, setSheet] = useState(false);
+  const [actors, setActors] = useState<{
+    key: string;
+    data: FeedData;
+    found: ActorSource;
+  }>();
+  // Counts each time a filter opens.
+  const [opened, setOpened] = useState(0);
   const loadRequest = useRef<AbortController>(undefined);
   const refreshRequest = useRef<AbortController>(undefined);
   const reading = view.source !== data || Boolean(view.awaitingBulkRead);
@@ -557,7 +562,13 @@ export function FeedClient({
     },
   );
 
-  const readActors = useEffectEvent((signal: AbortSignal) =>
+  const readable = new Set((space ? [space] : spaces).map(({ id }) => id));
+  const readableKey = [...readable].sort().join(",");
+
+  const readActors = useEffectEvent((signal: AbortSignal) => {
+    const drawn = phone ? opened : expanded;
+    if (!(drawn || query.agent || query.person)) return;
+    if (actors?.key === readableKey && actors.data === data) return;
     readPage<{ actors: ActorSource }>(
       webBase,
       {
@@ -569,31 +580,28 @@ export function FeedClient({
       "actors",
       {},
       signal,
-    ),
-  );
-
-  const readable = new Set((space ? [space] : spaces).map(({ id }) => id));
-  const readableKey = [...readable].sort().join(",");
-
-  useEffect(() => {
-    if (
-      actors?.key === readableKey ||
-      !(expanded || sheet || query.agent || query.person)
-    )
-      return;
-    const controller = new AbortController();
-    readActors(controller.signal).then(
+    ).then(
       (answer) => {
-        setActors({ key: readableKey, found: answer.actors });
+        setActors({ key: readableKey, data, found: answer.actors });
       },
       () => {
         // The loaded rows' actors stay; opening the filter again reads again.
       },
     );
+  });
+
+  // Not on `data`: a refresh alone must not read the lists again.
+  useEffect(() => {
+    const controller = new AbortController();
+    readActors(controller.signal);
     return () => {
       controller.abort();
     };
-  }, [actors, readableKey, expanded, sheet, query.agent, query.person]);
+  }, [opened, readableKey, query.agent, query.person]);
+
+  function openFilter(open: boolean) {
+    if (open) setOpened((times) => times + 1);
+  }
 
   function cancelLoad() {
     loadRequest.current?.abort();
@@ -1158,20 +1166,19 @@ export function FeedClient({
     },
   };
 
-  const actorSource = [
-    ...data.actorSource,
-    ...[...shown.map(({ card }) => card), ...history].map(
-      ({ space, lines }) => ({
-        spaceId: space.id,
-        actors: lines
-          .flatMap(leaves)
-          .flatMap(({ actor }) => (actor ? [actor] : [])),
-      }),
-    ),
-  ];
+  const rowActors = [...shown.map(({ card }) => card), ...history].map(
+    ({ space, lines }) => ({
+      spaceId: space.id,
+      actors: lines
+        .flatMap(leaves)
+        .flatMap(({ actor }) => (actor ? [actor] : [])),
+    }),
+  );
+  // A later name wins, so the refreshed Feed's own come last.
   const allActors: ActorSource = [
-    ...actorSource,
+    ...rowActors,
     ...(actors?.found ?? []).filter(({ spaceId }) => readable.has(spaceId)),
+    ...data.actorSource,
   ];
   const spaceId = (slug?: string) =>
     slug ? (space?.id ?? spaces.find((s) => s.slug === slug)?.id) : undefined;
@@ -1243,9 +1250,10 @@ export function FeedClient({
       },
       expanded,
       onMore: () => {
+        openFilter(!expanded);
         expand(!expanded);
       },
-      onOpenChange: setSheet,
+      onOpenChange: openFilter,
     },
     days: groupDays(
       shown.map(({ card }) => card),
