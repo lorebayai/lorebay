@@ -324,6 +324,13 @@ async fn refuses_ask(fixture: &Fixture) -> anyhow::Result<()> {
         error,
         PersonRequestError::Validation { field: "kind", .. }
     ));
+    let unnamed = Caller {
+        agent_sign_in_id: Some(Uuid::now_v7().to_string()),
+        ..fixture.person.clone()
+    };
+    let error = ask_outside(&state, &unnamed, &fixture.person).await;
+    let error = error.unwrap_err().to_string();
+    assert_eq!(error, CallerError::AgentNotNamed.to_string());
     assert!(request_events(fixture).await?.is_empty());
     assert_invalid_host_target_kinds(&state, fixture).await?;
     assert_host_target_kind_constraint(fixture).await?;
@@ -994,6 +1001,28 @@ async fn names_decider(fixture: &Fixture) -> anyhow::Result<()> {
         .to_string();
     assert!(error.contains("Only bob can decide this"), "{error}");
     assert!(error.contains(&format!("&request={id}")), "{error}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_is_refused_in_space_when_kind_changes_people() {
+    with_postgres(async |fixture| approves_in_space(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| approves_in_space(fixture).await.unwrap()).await;
+}
+
+async fn approves_in_space(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (state, _) = registered(fixture, RequestForm::Approval);
+    let request = input(&fixture.person, RequestForm::Approval);
+    let asked = ask(&state, &fixture.agent, request).await?;
+    let id = asked.request.details.id;
+    // The server now says the kind changes people, with this request still open.
+    let (state, counts) = registered_people(fixture, None);
+    let error = approve_outside(&state, &fixture.person, &id)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "validation.failed");
+    assert_eq!(counts.effect.load(Ordering::SeqCst), 0);
     Ok(())
 }
 

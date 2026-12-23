@@ -2440,6 +2440,13 @@ async fn host_effect(
     let ask = host_ask(row, decider, decision, target.as_ref());
     let before = write.record_count();
     let adds_people = kind.changes_people() && decision.0 == WriteOperation::ApproveRequest;
+    // A decision in a space holds the tenant too weakly for a change to people.
+    if adds_people && row.space_id.is_some() {
+        return Err(invalid(
+            "kind",
+            "A kind that changes people is approved only outside a space.",
+        ));
+    }
     write.setup_link_tenant = adds_people.then(|| decider.tenant_id.to_string());
     let effect = kind.effect(write, &ask).await;
     write.setup_link_tenant = None;
