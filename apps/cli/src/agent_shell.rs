@@ -25,7 +25,7 @@ use uuid::Uuid;
 use crate::commands::api_path;
 use crate::constants::{
     AGENT_SHELL_ENV, AGENT_SHELLS_DIR, CALLER_PERSON_ONLY, CLAUDE_SESSION_ENV, CLI_LOGIN_REQUIRED,
-    CODEX_SESSION_ENV, HOME_FOLDER, NAMESPACES,
+    CODEX_SESSION_ENV, HOME_FOLDER, NAMESPACES, WEB_SURFACE,
 };
 use crate::credentials::{Bases, Credential, Session, SignIn, Store};
 use crate::error::{Failure, Result};
@@ -235,9 +235,10 @@ pub(crate) async fn refuse_person_only(
     web_page: Option<&str>,
 ) -> Result<Outcome> {
     let mut detail = format!("lorebay {command} runs only as a person.");
-    if let Some(page) = web_page {
+    let web = agent.bases.web.trim_end_matches('/');
+    let served = !web.is_empty() && agent.surfaces.iter().any(|name| name == WEB_SURFACE);
+    if let Some(page) = web_page.filter(|_| served) {
         let name = read_names(store, agent).await?.sponsor_name;
-        let web = agent.bases.web.trim_end_matches('/');
         detail = format!("{detail} {name} can do this in Lorebay: {web}{page}.");
     }
     Err(Failure::local(CALLER_PERSON_ONLY, detail))
