@@ -232,8 +232,9 @@ function PostingOptions({
 }) {
   const label = useId();
   const onlyYou = posting.value === "private";
-  // Set once, so a later pick never closes the fold under the person.
-  const [startsOpen] = useState(!onlyYou);
+  // Set once and kept, so a later pick never closes the fold under the person.
+  const [open, setOpen] = useState(!onlyYou);
+  if (!onlyYou && !open) setOpen(true);
   function pick(value: string | null) {
     if (
       posting.kind === "choose" &&
@@ -276,16 +277,28 @@ function PostingOptions({
         {options}
       </section>
     );
+  // Without script the pick changes under the line, so both of its texts are there for CSS.
+  const eitherAnswer = onlyYou || nativeForm !== undefined;
   return (
-    <details className={styles.posting} open={startsOpen || undefined}>
-      <summary>
-        {onlyYou && (
+    <details className={styles.posting} open={open || undefined}>
+      {/* Folded, a shared answer would leave the question with no answer in sight. */}
+      <summary
+        tabIndex={onlyYou ? undefined : -1}
+        onClick={
+          onlyYou
+            ? undefined
+            : (event) => {
+                event.preventDefault();
+              }
+        }
+      >
+        {eitherAnswer && (
           <span className={styles.onlyYou}>
             {words.onlyYou}{" "}
             <span className={styles.change}>{words.changePosting}</span>
           </span>
         )}
-        <span id={label} className={onlyYou ? styles.question : undefined}>
+        <span id={label} className={eitherAnswer ? styles.question : undefined}>
           {words.wherePosts}
         </span>
       </summary>
@@ -340,6 +353,7 @@ function Permissions({
   person,
   readOnly,
   destination,
+  native,
   defaultDetailsOpen,
   children,
 }: {
@@ -348,45 +362,51 @@ function Permissions({
   person?: string;
   readOnly?: boolean;
   destination: ConsentPostDestination;
+  /** The answer can change without script. */
+  native: boolean;
   defaultDetailsOpen?: boolean;
   /** The posting question, under the three rows. */
   children?: ReactNode;
 }) {
-  const shared = destination === "shared";
-  const relay = shared ? words.sharedRelay : words.privateRelay;
-  const receives = words.receives(tool.name, !shared);
   const returns =
     tool.returnsTo?.kind === "web"
       ? tool.returnsTo.domain
       : tool.returnsTo && words.computer;
+  // A pick without script can't redraw the page, so CSS shows the checked answer's words.
+  const byAnswer = (say: (shared: boolean) => ReactNode) =>
+    native ? (
+      <>
+        <span className={styles.ifPrivate}>{say(false)}</span>
+        <span className={styles.ifShared}>{say(true)}</span>
+      </>
+    ) : (
+      say(destination === "shared")
+    );
+  const work = (shared: boolean) => {
+    const relay = shared ? words.sharedRelay : words.privateRelay;
+    if (readOnly) return `${words.readsOnly(org)} ${relay}`;
+    return shared ? `${words.canWork} ${relay}` : words.canWorkAndRelay;
+  };
+  const receives = (shared: boolean) => {
+    const text = words.receives(tool.name, !shared);
+    return tool.terms ? (
+      <TermsLink href={tool.terms.href}>
+        {text}, {words.terms(tool.terms.vendor)}
+      </TermsLink>
+    ) : (
+      <>
+        {text}. {words.unknownTerms}
+      </>
+    );
+  };
 
   return (
-    <>
+    <div className={styles.answers}>
       <FocusedPagePermissions
         rows={[
           { id: "org", icon: ShieldCheck, content: words.worksOnly(org) },
-          {
-            id: "work",
-            icon: Layers,
-            content: readOnly
-              ? `${words.readsOnly(org)} ${relay}`
-              : shared
-                ? `${words.canWork} ${relay}`
-                : words.canWorkAndRelay,
-          },
-          {
-            id: "terms",
-            icon: BookOpen,
-            content: tool.terms ? (
-              <TermsLink href={tool.terms.href}>
-                {receives}, {words.terms(tool.terms.vendor)}
-              </TermsLink>
-            ) : (
-              <>
-                {receives}. {words.unknownTerms}
-              </>
-            ),
-          },
+          { id: "work", icon: Layers, content: byAnswer(work) },
+          { id: "terms", icon: BookOpen, content: byAnswer(receives) },
         ]}
       />
       {children}
@@ -398,18 +418,25 @@ function Permissions({
               ...(person ? ([[words.actsFor, person]] as const) : []),
               ...(returns ? ([[words.returnsTo, returns]] as const) : []),
               [words.worksIn, words.only(org)],
-              [words.posts, shared ? words.postsShared : words.postsPrivate],
+              [
+                words.posts,
+                byAnswer((shared) =>
+                  shared ? words.postsShared : words.postsPrivate,
+                ),
+              ],
               [
                 words.can,
                 <>
                   {readOnly ? words.onlyRead(org) : words.canDoWork}
-                  {shared ? `. ${relay}` : words.passOnAnswers}
+                  {byAnswer((shared) =>
+                    shared ? `. ${words.sharedRelay}` : words.passOnAnswers,
+                  )}
                 </>,
               ],
               [
                 words.receivesLabel,
                 <>
-                  {words.receivesDetail(!shared)}
+                  {byAnswer((shared) => words.receivesDetail(!shared))}
                   {tool.terms && (
                     <>
                       ,{" "}
@@ -425,7 +452,7 @@ function Permissions({
           />
         </DisclosurePanel>
       </Disclosure>
-    </>
+    </div>
   );
 }
 
@@ -447,6 +474,8 @@ function Prompt({
 }: ConsentPrompt) {
   const connect = request.kind === "connect";
   const destination = posting?.value ?? "private";
+  const nativeForm =
+    form?.native && posting?.kind === "choose" ? form.id : undefined;
   const disconnect = !myAgents
     ? words.disconnectByAgent
     : connect
@@ -551,13 +580,14 @@ function Prompt({
           person={connect ? undefined : request.person}
           readOnly={readOnly}
           destination={destination}
+          native={nativeForm !== undefined}
           defaultDetailsOpen={defaultDetailsOpen}
         >
           {posting && (
             <PostingOptions
               posting={posting}
               busy={busy}
-              nativeForm={form?.native ? form.id : undefined}
+              nativeForm={nativeForm}
             />
           )}
         </Permissions>

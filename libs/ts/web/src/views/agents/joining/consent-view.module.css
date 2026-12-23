@@ -62,6 +62,25 @@
   display: block;
 }
 
+/* Without script only a pointer can be kept from folding a shared answer away. */
+.posting:has(input[value="shared"]:checked) > summary {
+  cursor: default;
+  pointer-events: none;
+}
+
+.answers {
+  display: contents;
+}
+
+.ifShared,
+.answers:has(input[value="shared"]:checked) .ifPrivate {
+  display: none;
+}
+
+.answers:has(input[value="shared"]:checked) .ifShared {
+  display: inline;
+}
+
 /* An address has no spaces to wrap at; with enlarged text the shared title would cut it off. */
 .account {
   overflow-wrap: anywhere;
