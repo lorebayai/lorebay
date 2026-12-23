@@ -18,6 +18,7 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::accounts::authorization::read_request;
+use crate::spaces::create_with_visibility;
 use crate::tasks::helpers as tasks;
 use api_helpers::{
     AuthorizedAgent, DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME,
@@ -1270,7 +1271,7 @@ async fn list_agents_as_admin_hides_private_work() {
     authorize_for(&server, alice, "Alice's worker").await;
     let bob_agent = &authorize_for(&server, bob, "Bob's worker").await;
     assert_invalid_sponsor_queries(&server, alice).await;
-    let private_space = create_space(&server, bob, "Bob Private").await;
+    let private_space = create_with_visibility(&server, bob, "Bob Private", "private").await;
     let private_slug = private_space["slug"].as_str().unwrap();
     join_agent_in_space(&server, bob, bob_agent, private_slug, "Bob's worker").await;
     let task = tasks::create(&server, bob_agent, private_slug, "Secret task").await;
@@ -1285,8 +1286,13 @@ async fn list_agents_as_admin_hides_private_work() {
     assert_eq!(all_page["counts"]["sponsor"], expected_sponsors);
     assert_eq!(bob_row["sponsor_name"], "bob");
     assert!(bob_row["last_used_at"].is_string());
-    assert_eq!(bob_row["spaces"], json!([]));
-    assert_eq!(bob_row["private_spaces"], 2);
+    assert!(
+        bob_row["spaces"][0]["name"]
+            .as_str()
+            .unwrap()
+            .starts_with("Agent setup ")
+    );
+    assert_eq!(bob_row["private_spaces"], 1);
     assert_eq!(bob_row["status"], "working");
     assert_eq!(bob_row.get("current_task"), Some(&Value::Null));
     for filter in ["bob", bob_id] {
@@ -2080,12 +2086,17 @@ async fn assert_admin_space_filters(server: &Server, alice: &Value, private_slug
     }
 }
 
-async fn create_role_space(server: &Server, owner: &Value, name: &str, agent_role: &str) -> Value {
+async fn create_role_space(
+    server: &Server,
+    owner: &Value,
+    name: &str,
+    (agent_role, visibility): (&str, &str),
+) -> Value {
     let created = server
         .json(
             Method::POST,
             &namespace_path("/spaces"),
-            json!({"name": name, "agent_ok": false, "agent_role": agent_role}),
+            json!({"name": name, "agent_ok": false, "agent_role": agent_role, "visibility": visibility}),
             owner["access_token"].as_str(),
         )
         .await;
@@ -2094,10 +2105,17 @@ async fn create_role_space(server: &Server, owner: &Value, name: &str, agent_rol
 }
 
 async fn assert_private_reads_only_precedence(server: &Server, alice: &Value, bob: &Value) {
-    let bob_hidden_viewer = create_role_space(server, bob, "Bob Hidden Viewer", "viewer").await;
-    let bob_hidden_contrib =
-        create_role_space(server, bob, "Bob Hidden Contrib", "contributor").await;
-    let alice_vis_viewer = create_role_space(server, alice, "Alice Visible Viewer", "viewer").await;
+    let bob_hidden_viewer =
+        create_role_space(server, bob, "Bob Hidden Viewer", ("viewer", "private")).await;
+    let bob_hidden_contrib = create_role_space(
+        server,
+        bob,
+        "Bob Hidden Contrib",
+        ("contributor", "private"),
+    )
+    .await;
+    let alice_vis_viewer =
+        create_role_space(server, alice, "Alice Visible Viewer", ("viewer", "open")).await;
     let vis_slug = alice_vis_viewer["slug"].as_str().unwrap();
     let add_bob = request(
         server,
@@ -3032,9 +3050,9 @@ async fn seed_connection_spaces(
         )
         .await;
     assert_eq!(approval.status(), StatusCode::CREATED);
-    let viewer = create_role_space(server, alice, "Viewer Space", "viewer").await;
-    let contrib = create_role_space(server, alice, "Contrib Space", "contributor").await;
-    let capped = create_role_space(server, bob, "Capped Space", "contributor").await;
+    let viewer = create_role_space(server, alice, "Viewer Space", ("viewer", "open")).await;
+    let contrib = create_role_space(server, alice, "Contrib Space", ("contributor", "open")).await;
+    let capped = create_role_space(server, bob, "Capped Space", ("contributor", "open")).await;
     let add_alice = request(
         server,
         bob,
