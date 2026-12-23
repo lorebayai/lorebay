@@ -102,6 +102,14 @@ export const FilteredPhone: Story = {
   ...story("filtered", true),
   name: "Filtered · phone",
 };
+export const LateVerdict: Story = {
+  ...story("late-verdict"),
+  name: "Late verdict",
+};
+export const LateVerdictPhone: Story = {
+  ...story("late-verdict", true),
+  name: "Late verdict · phone",
+};
 export const Loading: Story = {
   ...story("loading"),
   name: "Loading",
