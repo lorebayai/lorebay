@@ -4,13 +4,14 @@ use lorebay_core::{
     Caller, Goal, GoalChanges, GoalCheck, GoalCheckChange, GoalCheckKind, GoalDirection, GoalError,
     GoalHealthValue, GoalQuery, GoalVerdict, LibraryState, NewFinding, NewGoalCheck,
     NewGoalReading, RecordedFinding, RemovalConfirmation, SpaceRole, add_finding, add_space_member,
-    change_goal, change_space_member_role, list_goals, read_finding, read_space, remove_agent,
-    remove_space_member, reopen_goal, set_goal,
+    change_goal, list_goals, read_finding, read_space, remove_agent, remove_space_member,
+    reopen_goal, set_goal,
 };
 
 use super::health::tick;
 use super::pursuit::{arrivals, assert_refused, at, clocked, drop_key, pursue, read, release};
 use super::*;
+use crate::helpers::change_space_member_role;
 use crate::task_claims::StepClock;
 
 const DAY: u64 = 24 * 3600;
