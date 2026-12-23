@@ -1916,7 +1916,7 @@ fn assert_personal_refusal(
     assert_eq!(error.code(), "tenant.personal_namespace");
     assert_eq!(
         error.to_string(),
-        "No one else can join Alex's personal namespace."
+        "Alex's org is only for Alex, so no one else can join it."
     );
     Ok(())
 }
@@ -2729,7 +2729,8 @@ async fn namespace_personal(fixture: &Fixture) -> anyhow::Result<()> {
     let namespace = read_namespace(&fixture.state, &personal, "alex-own").await?;
     assert_eq!(namespace.id, FIRST_TENANT_ID);
     assert_eq!(namespace.slug, "alex-own");
-    assert_eq!(namespace.name, "Alex");
+    assert_eq!(namespace.name, "Alex's org");
+    assert_eq!(namespace.person_name.as_deref(), Some("Alex"));
     assert_eq!(namespace.kind, TenantKind::Personal);
     assert_eq!(namespace.address, "http://localhost/alex-own");
     assert_eq!(namespace.role, None);

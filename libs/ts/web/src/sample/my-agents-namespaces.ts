@@ -1,6 +1,7 @@
 import { world } from "@lorebay/ui/story-data";
 import type { AgentRecord } from "../views/agents/my-agents/model";
 import type { MyAgentsViewProps } from "../views/agents/my-agents/my-agents-view";
+import { personalSpaceNamespace } from "./personal-space";
 import type { PersonalSpaceScope } from "./personal-space-route";
 
 export function personalAgentRoster({
@@ -37,7 +38,7 @@ export function storyNamespaceCounts(
     { slug: world.org.slug, name: world.org.name, count: organizationCount },
     {
       slug: world.me.personal,
-      name: "Personal namespace",
+      name: personalSpaceNamespace.name,
       count: personalCount,
     },
   ].filter(({ slug }) => slug !== currentId);

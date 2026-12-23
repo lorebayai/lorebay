@@ -54,12 +54,7 @@ async fn agent_status(store: &Store, agent: &AgentShell) -> Result<Outcome> {
     {
         Ok(namespace) => {
             let name = required_text(&namespace, "name")?.to_owned();
-            let record = json!({
-                "id": required_text(&namespace, "id")?,
-                "slug": required_text(&namespace, "slug")?,
-                "name": name,
-            });
-            (name, record)
+            (name, namespace_record(&namespace)?)
         }
         Err(Failure::Server { body, .. }) if body[CODE] == AGENT_NO_SPACE => (
             namespace_slug.to_owned(),
@@ -106,12 +101,24 @@ async fn signed_in(http: &Http, session: &Session, server: ServerSummary) -> Res
     let body = json!({"server": server.record, "sign_in": {
         "kind": "cli_sign_in",
         "person": {"id": person_id, "name": person},
-        "namespace": {"id": required_text(&namespace, "id")?,
-            "slug": required_text(&namespace, "slug")?, "name": namespace_name},
+        "namespace": namespace_record(&namespace)?,
         "device": device,
         "last_used_at": used,
     }});
     Ok(Outcome::sentence(body, line).with_human_header(server.line))
+}
+
+fn namespace_record(namespace: &Value) -> Result<Value> {
+    let mut record = json!({
+        "id": required_text(namespace, "id")?,
+        "slug": required_text(namespace, "slug")?,
+        "name": required_text(namespace, "name")?,
+        "kind": required_text(namespace, "kind")?,
+    });
+    if let Some(person_name) = namespace.get("person_name") {
+        record["person_name"] = person_name.clone();
+    }
+    Ok(record)
 }
 
 #[derive(Clone, Debug, TypedBuilder)]

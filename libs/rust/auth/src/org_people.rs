@@ -30,7 +30,7 @@ pub enum OrgPersonError {
     NotFound,
     #[error(transparent)]
     Person(#[from] PersonError),
-    #[error("Personal namespaces have no roles.")]
+    #[error("A person's own org has no roles.")]
     PersonalNamespaceRole,
     #[error("Only {tenant_name}'s admins change its people.")]
     RoleNotAllowed { tenant_name: String },

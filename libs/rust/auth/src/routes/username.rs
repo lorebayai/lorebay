@@ -22,7 +22,7 @@ use crate::problem::{AuthProblem, field_problem, internal_problem, read_json};
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AcceptUsernameRequest {
-    /// Nonempty username to confirm as the slug of the Personal namespace.
+    /// Nonempty username to confirm as the slug of the person's own org.
     #[schema(required = true, nullable = false, min_length = 1)]
     username: Option<String>,
 }

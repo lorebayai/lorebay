@@ -7,6 +7,7 @@ const namespace = z.object({
   slug: z.string(),
   name: z.string(),
   kind: z.enum(["org", "personal"]),
+  person_name: z.string().optional(),
 });
 
 export const listNamespaces = {

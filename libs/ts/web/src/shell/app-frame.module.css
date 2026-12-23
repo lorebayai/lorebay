@@ -44,6 +44,7 @@
 }
 
 .namespaceName {
+  display: block;
   min-inline-size: 0;
   max-inline-size: 100%;
   overflow: hidden;
@@ -52,6 +53,33 @@
   unicode-bidi: plaintext;
   text-align: -webkit-match-parent;
   text-align: match-parent;
+}
+
+.namespaceName[data-person] {
+  display: flex;
+  inline-size: fit-content;
+  white-space: pre;
+}
+
+.namespaceName[data-person] bdi {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.namespaceName[data-person="rail"] {
+  display: block;
+  inline-size: 100%;
+  white-space: normal;
+  text-align: center;
+}
+
+/* Leaves room for the "'s" that follows, so only "org" wraps below a cut name. */
+.namespaceName[data-person="rail"] bdi {
+  display: inline-block;
+  max-inline-size: calc(100% - 1.1ch);
+  vertical-align: bottom;
+  white-space: nowrap;
 }
 
 @media (hover: hover) and (pointer: fine) {

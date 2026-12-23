@@ -265,7 +265,7 @@ async fn assert_users_file_refusals(router: &Router, alice: &str, bob_id: &str) 
     .await;
     assert_eq!(
         body["detail"],
-        "Team's people come from its Users file, so remove them there."
+        "Our organization's people come from its Users file, so remove them there."
     );
     assert!(list_people_ids(router, alice).await.contains_key("bob"));
 
@@ -1064,7 +1064,7 @@ async fn assert_departure_preview(
     assert_eq!(
         preview["preview"],
         json!([
-            "Bob Park loses access to Team now; their work stays as a former member's.",
+            "Bob Park loses access to Our organization now; their work stays as a former member's.",
             {"kind":"requests","space_id":handoff.0,"space_name":"Handoff","count":1,
                 "recipient":{"id":ids["alice"],"username":"alice","name":"alice"}},
             {"kind":"requests","space_id":unassigned.0,"space_name":"Unassigned","count":1,"recipient":null},
@@ -1330,7 +1330,7 @@ async fn assert_self_leave(router: &Router, alice: &str, carol: &str, carol_id: 
     .await;
     assert_eq!(
         preview["preview"][0],
-        "You lose access to Team now; your work stays as a former member's."
+        "You lose access to Our organization now; your work stays as a former member's."
     );
     let left = expect_json(
         router,

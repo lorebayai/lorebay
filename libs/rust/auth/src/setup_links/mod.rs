@@ -102,7 +102,7 @@ pub enum SetupLinkError {
     NotOffered { org: String },
     #[error(transparent)]
     Person(#[from] PersonError),
-    #[error("No one else can join {name}'s personal namespace.")]
+    #[error("{name}'s org is only for {name}, so no one else can join it.")]
     PersonalNamespace { name: String },
 }
 

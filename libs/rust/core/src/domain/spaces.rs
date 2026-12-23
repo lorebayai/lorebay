@@ -131,9 +131,9 @@ pub enum SpaceInputError {
     NoChanges,
     #[error("Must not contain NUL bytes.")]
     NulByte(&'static str),
-    #[error("Spaces in a Personal namespace don't choose who adds people.")]
+    #[error("Spaces in a person's own org don't choose who adds people.")]
     PersonalAdders,
-    #[error("Spaces in a Personal namespace don't have visibility.")]
+    #[error("Spaces in a person's own org don't have visibility.")]
     PersonalVisibility,
     #[error("Give a slug: the name has no letters or digits to make one.")]
     SlugRequired,
