@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import base64
+import grp
 import hashlib
 import json
 import os
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
@@ -179,8 +181,15 @@ def node_executable():
         fail(
             f"Node.js path must be normalized and use only safe path characters: {node}"
         )
-    trusted_path(Path(node), "Node.js executable and its ancestors")
-    trusted_path(Path(node).resolve(), "Node.js executable and its ancestors")
+    label = "Node.js executable and its ancestors"
+    hop = Path(node)
+    while hop.is_symlink():
+        trusted_path(hop, label)
+        if hop.lstat().st_uid != 0:
+            fail(f"Node.js symlinks must be owned by root: {hop}")
+        hop = hop.parent / os.readlink(hop)
+    trusted_path(hop, label)
+    trusted_path(hop.resolve(), label)
     try:
         result = run_as_nobody(node, "--version")
     except OSError as error:
@@ -274,40 +283,46 @@ def release(args, directory):
     version = result.stdout.strip()
     if version != f"lorebayd {args.version.removeprefix('v')}":
         fail("Archive executable does not match the selected version")
-    with tarfile.open(directory / WEB_ARCHIVE) as archive:
-        has_server = False
-        for member in archive:
-            name = member.name.rstrip("/")
-            if (
-                not name
-                or member.name.startswith("/")
-                or any(part in ("", ".", "..") for part in name.split("/"))
-                or not (name == "LICENSE" or name == "web" or name.startswith("web/"))
+    try:
+        with tarfile.open(directory / WEB_ARCHIVE, "r:gz") as archive:
+            members = archive.getmembers()
+            # Listing stops at tar's end marker; only reading on checks gzip's CRC.
+            archive.fileobj.read()
+    except (tarfile.TarError, EOFError, OSError, zlib.error) as error:
+        fail(f"Web release archive is damaged or not gzip: {error}")
+    has_server = False
+    for member in members:
+        name = member.name.rstrip("/")
+        if (
+            not name
+            or member.name.startswith("/")
+            or any(part in ("", ".", "..") for part in name.split("/"))
+            or not (name == "LICENSE" or name == "web" or name.startswith("web/"))
+        ):
+            fail(f"Web release archive contains an unexpected entry: {member.name}")
+        if member.issym():
+            target = os.path.normpath(
+                os.path.join(os.path.dirname(name), member.linkname)
+            )
+            if member.linkname.startswith("/") or not (
+                target == "web" or target.startswith("web/")
             ):
-                fail(f"Web release archive contains an unexpected entry: {member.name}")
-            if member.issym():
-                target = os.path.normpath(
-                    os.path.join(os.path.dirname(name), member.linkname)
-                )
-                if member.linkname.startswith("/") or not (
-                    target == "web" or target.startswith("web/")
-                ):
-                    fail(
-                        f"Web release archive symlink escapes web directory: {member.name}"
-                    )
-            elif member.isfile() or member.isdir():
-                if member.mode & 0o7022:
-                    fail(
-                        f"Web release archive entry has unsafe mode {oct(member.mode)}: {member.name}"
-                    )
-                if name == "web/apps/app/server.js" and member.isfile():
-                    has_server = True
-            else:
                 fail(
-                    f"Web release archive contains an unsupported entry type: {member.name}"
+                    f"Web release archive symlink escapes web directory: {member.name}"
                 )
-        if not has_server:
-            fail("Web release archive must contain web/apps/app/server.js")
+        elif member.isfile() or member.isdir():
+            if member.mode & 0o7022:
+                fail(
+                    f"Web release archive entry has unsafe mode {oct(member.mode)}: {member.name}"
+                )
+            if name == "web/apps/app/server.js" and member.isfile():
+                has_server = True
+        else:
+            fail(
+                f"Web release archive contains an unsupported entry type: {member.name}"
+            )
+    if not has_server:
+        fail("Web release archive must contain web/apps/app/server.js")
 
 
 def nginx_preflight(domain):
@@ -371,6 +386,8 @@ def install(args):
             )
     if any(p.pw_name == "lorebay" for p in pwd.getpwall()):
         fail("An unmanaged lorebay account already exists")
+    if any(g.gr_name == "lorebay" for g in grp.getgrall()):
+        fail("An unmanaged lorebay group already exists")
     for managed in (CONFIG, INSTALL_DIRECTORY, TLS):
         if args.data == managed or managed in args.data.parents:
             fail(
@@ -392,11 +409,14 @@ def install(args):
             run("apt-get", "install", "-y", "--no-upgrade", "nginx")
         reject = nginx_preflight(args.domain)
         activated = False
-        user_created = False
+        account_owned = False
         created_data = []
         original_data = args.data.stat() if args.data.exists() else None
 
         def stop(signum, _frame):
+            # A second signal must not end the rollback.
+            for sig in previous:
+                signal.signal(sig, signal.SIG_IGN)
             raise SystemExit(128 + signum)
 
         previous = {
@@ -428,6 +448,8 @@ def install(args):
                 INSTALL_DIRECTORY / "deploy",
                 ignore=shutil.ignore_patterns("__pycache__"),
             )
+            # A stopped useradd can leave the account behind, so claim it first.
+            account_owned = True
             run(
                 "useradd",
                 "--system",
@@ -439,7 +461,6 @@ def install(args):
                 "/usr/sbin/nologin",
                 "lorebay",
             )
-            user_created = True
             account = pwd.getpwnam("lorebay")
             for parent in reversed(args.data.parents):
                 if not parent.exists():
@@ -561,8 +582,11 @@ def install(args):
                         )
                 for parent in reversed(created_data):
                     parent.rmdir()
-                if user_created:
-                    run("userdel", "lorebay")
+                if account_owned:
+                    if any(p.pw_name == "lorebay" for p in pwd.getpwall()):
+                        run("userdel", "lorebay")
+                    if any(g.gr_name == "lorebay" for g in grp.getgrall()):
+                        run("groupdel", "lorebay")
                 for path in (CONFIG, INSTALL_DIRECTORY, TLS):
                     shutil.rmtree(path, ignore_errors=True)
                 run("systemctl", "daemon-reload")

@@ -988,6 +988,11 @@ class Suite:
                     "&& ln -s /tmp/node-test/node /usr/local/bin/node",
                     "Node.js executable and its ancestors must be owned by root and not writable by group or others:",
                 ),
+                (
+                    "ln -s /usr/local/bin/node.real /tmp/node-test/hop "
+                    "&& ln -sfn /tmp/node-test/hop /usr/local/bin/node",
+                    "Node.js executable and its ancestors must be owned by root and not writable by group or others:",
+                ),
             )
             for setup, message in cases:
                 if setup:
@@ -1004,15 +1009,19 @@ class Suite:
 
     def native_interrupted_install(self, name):
         before = self.native_snapshot(name)
-        script = (
-            f"{shlex.join(self.install_command())} & pid=$!; "
-            'until [ -e /etc/lorebay/lorebayd.json ] || ! kill -0 "$pid" 2>/dev/null; do sleep 0.05; done; '
-            'kill -0 "$pid" 2>/dev/null || { wait "$pid"; exit 1; }; '
-            'kill -HUP "$pid"; wait "$pid"'
-        )
-        result = self.execute(name, "sh", "-c", script, check=False)
+        # The first curl runs after the services start, so the signals always land mid-install.
+        # Two are sent because a second signal must not end the rollback.
+        wrapper = '#!/bin/sh\nrm "$0"\nkill -HUP "$PPID"\nkill -HUP "$PPID"\nexec sleep 30\n'
+        setup = "mkdir /tmp/interrupt-bin && cat > /tmp/interrupt-bin/curl && chmod 0755 /tmp/interrupt-bin/curl"
+        self.execute(name, "sh", "-c", setup, input=wrapper)
+        try:
+            script = "PATH=/tmp/interrupt-bin:$PATH exec " + shlex.join(self.install_command())
+            result = self.execute(name, "sh", "-c", script, check=False)
+            fired = self.execute(name, "test", "!", "-e", "/tmp/interrupt-bin/curl", check=False).returncode == 0
+        finally:
+            self.execute(name, "rm", "-rf", "/tmp/interrupt-bin", check=False)
         require(
-            result.returncode == 129,
+            result.returncode == 129 and fired,
             f"Interrupted install exited {result.returncode}: {result.stdout}{result.stderr}",
         )
         after = self.native_snapshot(name)
