@@ -1407,6 +1407,14 @@ async fn authorize_repeat_target(
             }
             .into());
         }
+        if matches!(
+            operation,
+            WriteOperation::ChangeSpaceLayout
+                | WriteOperation::ChangeSpaceTemplate
+                | WriteOperation::RestoreSpaceLayout
+        ) {
+            super::space_layout::require_lead(&authorized)?;
+        }
         if operation == WriteOperation::RemoveComment {
             super::comments::require_removal_owner(&authorized)?;
         }
@@ -1810,10 +1818,6 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
             caller.person()?;
             Ok(RepeatAccess::Roles(&[SpaceRole::Owner]))
         }
-        ChangeSpaceLayout | ChangeSpaceTemplate | RestoreSpaceLayout => {
-            caller.person()?;
-            Ok(RepeatAccess::Roles(CHANGE_ROLES))
-        }
         CreateExport => {
             caller.person()?;
             Ok(RepeatAccess::Export)
@@ -1843,7 +1847,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         }
         MarkInboxRead | MarkSeen | RemoveComment | SetGoal | AddHomeOpen | ChangeHomeLayout
         | ChangeHomePins | ChangeHomeTemplate | CreateHomeLayout | HideHomeSuggestion
-        | RestoreHomeLayout => {
+        | RestoreHomeLayout | ChangeSpaceLayout | ChangeSpaceTemplate | RestoreSpaceLayout => {
             caller.person()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
         }

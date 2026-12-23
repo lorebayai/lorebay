@@ -5,8 +5,8 @@ use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use lorebay_core::{
     CallTarget, Caller, LayoutSave, SpaceLayout, Write, WriteCall, WriteOperation, Written,
-    change_space_layout, change_space_template, get_space_layout, read_space,
-    require_space_layouts, restore_space_layout, write_once,
+    change_space_layout, change_space_template, get_space_layout, require_space_layouts,
+    restore_space_layout, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteOutcome, WriteResult, idempotency_layer};
 use lorebay_problem::ProblemDocument;
@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
 
-use crate::extract::{ApiJson, ApiPath, ApiQuery};
-use crate::idempotency::keyed_write;
+use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
+use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::problems::ApiProblem;
 use crate::{ApiCaller, WebApiState};
 
@@ -103,7 +103,7 @@ pub(crate) async fn read<S: WebApiState>(
 )]
 pub(crate) async fn change<S: WebApiState>(
     State(state): State<S>,
-    ApiCaller(caller): ApiCaller,
+    NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
     key: Option<IdempotencyKey>,
     request: Request,
@@ -146,7 +146,7 @@ pub(crate) async fn change<S: WebApiState>(
 )]
 pub(crate) async fn template<S: WebApiState>(
     State(state): State<S>,
-    ApiCaller(caller): ApiCaller,
+    NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
     key: Option<IdempotencyKey>,
     request: Request,
@@ -192,7 +192,7 @@ pub(crate) async fn template<S: WebApiState>(
 )]
 pub(crate) async fn restore<S: WebApiState>(
     State(state): State<S>,
-    ApiCaller(caller): ApiCaller,
+    NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
     key: Option<IdempotencyKey>,
     request: Request,
@@ -240,7 +240,7 @@ async fn mutate<S: WebApiState>(
     let library = state.library();
     // The slug can move to another space, so a keyed write names the space it found by ID.
     let found = match key {
-        Some(_) => Some(read_space(library, caller, &path.space).await?.id),
+        Some(_) => Some(resolve_write_space(library, caller, &path.space, operation).await?),
         None => None,
     };
     let space = found.as_deref().unwrap_or(&path.space);

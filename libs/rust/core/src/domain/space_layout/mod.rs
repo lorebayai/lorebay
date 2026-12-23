@@ -8,9 +8,10 @@ use uuid::Uuid;
 
 use super::comments::PersonRef;
 use super::previews::browser_only_refusal;
+use super::space_access::AuthorizedSpace;
 use crate::{
     ActorChannel, Caller, CallerError, HomeFilters, LibraryState, OVERVIEW_SURFACE,
-    SpaceAccessError,
+    SpaceAccessError, SpaceRole,
 };
 
 pub use purge::space_layout_purge_functions;
@@ -82,6 +83,16 @@ pub enum SpaceLayoutError {
     },
     #[error("Space layouts are unavailable.")]
     Unsupported,
+}
+
+/// Only a space's Owners and Admins change its layout.
+pub(super) fn require_lead(space: &AuthorizedSpace) -> Result<(), SpaceAccessError> {
+    if matches!(space.role, SpaceRole::Owner | SpaceRole::Admin) {
+        return Ok(());
+    }
+    Err(SpaceAccessError::LayoutRoleRequired {
+        space: space.space.name.clone(),
+    })
 }
 
 fn invalid(field: &'static str, message: &'static str) -> SpaceLayoutError {

@@ -12,7 +12,8 @@ use uuid::Uuid;
 use super::read::{answer, check_page, find, saver};
 use super::templates::{self, BALANCED};
 use super::{
-    LayoutWidget, OVERVIEW_PAGE, SpaceLayout, SpaceLayoutError, invalid, require_space_layouts,
+    LayoutWidget, OVERVIEW_PAGE, SpaceLayout, SpaceLayoutError, invalid, require_lead,
+    require_space_layouts,
 };
 use crate::domain::home::{MAX_WIDGETS, offers};
 use crate::domain::id::primary_key;
@@ -24,7 +25,7 @@ use crate::entity::{space, space_layout as layout};
 use crate::repository::MemberRepository;
 use crate::{
     CallTarget, Caller, Hint, HomeFilters, OperationAccess, Scope, SpaceAccessError, SpaceEntry,
-    SpaceRole, WidgetKinds, Write, WriteOperation, lock_tenant_for_write, open_space,
+    WidgetKinds, Write, WriteOperation, lock_tenant_for_write, open_space,
 };
 
 /// Edit layout's whole save: the widgets in order, from the revision it was opened at.
@@ -273,11 +274,7 @@ async fn lead(
 ) -> Result<AuthorizedSpace, SpaceAccessError> {
     let access = OperationAccess::Read(write.handle());
     let found = check_space(access, caller, space, READ_ROLES).await?;
-    if !matches!(found.role, SpaceRole::Owner | SpaceRole::Admin) {
-        return Err(SpaceAccessError::LayoutRoleRequired {
-            space: found.space.name,
-        });
-    }
+    require_lead(&found)?;
     Ok(found)
 }
 
