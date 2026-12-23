@@ -12,10 +12,10 @@ import { samePath } from "../routes/web-address";
 import {
   accountDocumentHeaders,
   accountDocumentRoute,
-  endedSetupLink,
   projectAccountDiscovery,
   projectSetupLink,
   readSetupCode,
+  refusedSetupLink,
   routeReleased,
   writeAccountDocument,
   type AccountDocumentRoute,
@@ -217,8 +217,8 @@ async function authDocument(
     },
     code,
   ).then(projectSetupLink, (error: unknown) => {
-    const ended = endedSetupLink(error);
-    if (ended) return ended;
+    const refused = refusedSetupLink(error);
+    if (refused) return refused;
     throw error;
   });
   return { ...blocked, setup, challenge: setup.kind === "namespace" };

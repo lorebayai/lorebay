@@ -78,7 +78,7 @@ export type SetupLinkViewProps =
       offline?: boolean;
     })
   | { state: "already_in"; organization: string; message: string; href: string }
-  | SetupLinkRefusal
+  | (SetupLinkRefusal & { signInHref?: string })
   | { state: "loading" };
 
 export type SetupLinkRefusal = {
@@ -377,9 +377,21 @@ export function SetupLinkView(props: SetupLinkViewProps) {
         <AccountFocused
           title={refusalTitles[props.state]}
           titleSize="section"
+          actionLayout="stack"
           description={
             props.sentence && (
               <FocusedPageLead>{props.sentence}</FocusedPageLead>
+            )
+          }
+          primaryAction={
+            props.signInHref && (
+              <Button
+                size="lg"
+                variant="primary"
+                render={<a href={props.signInHref} />}
+              >
+                Sign in
+              </Button>
             )
           }
         />

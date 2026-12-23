@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { InvalidAuthLink } from "../pages/auth-confirm-client";
-import { SetupLinkEnded } from "../pages/new-password-client";
+import { endedSetupLink, SetupLinkRefused } from "../pages/new-password-client";
 
 const meta = {
   title: "Account/Accounts/Sign up/Invalid and ended links",
@@ -17,5 +17,5 @@ export const InvalidConfirmationLink: Story = {
 
 export const EndedSetupLink: Story = {
   name: "Setup link ended",
-  render: () => <SetupLinkEnded />,
+  render: () => <SetupLinkRefused state="ended" sentence={endedSetupLink} />,
 };

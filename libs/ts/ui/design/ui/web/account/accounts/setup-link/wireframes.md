@@ -86,10 +86,19 @@ The server's wait sentence appears above the resend row.
 
 The card shows the server's sentence for an expired or used setup link.
 An unavailable code shows the heading alone.
+Signed out, an ended, unavailable or refused link also offers Sign in.
 
 ## Ended on a phone
 
 The heading and the refusal wrap inside the card.
+
+## Ended signed out
+
+Sign in is the one action under the heading and the sentence.
+
+## Ended signed out on a phone
+
+Sign in fills the card's action row under the text.
 
 ## Not offered
 

@@ -17,6 +17,7 @@ const controls = {
 };
 const confirmControls = { action: fn() };
 const switchAccount = { action: fn() };
+const signInHref = sampleBases.web + routePath("sign_in");
 
 const offer = {
   organization: demo.org,
@@ -204,11 +205,22 @@ export const EndedPhone: Story = {
   name: "Ended on a phone",
   globals: phone,
 };
+export const EndedSignedOut: Story = {
+  ...Ended,
+  name: "Ended signed out",
+  args: { ...Ended.args, signInHref },
+};
+export const EndedSignedOutPhone: Story = {
+  ...EndedSignedOut,
+  name: "Ended signed out on a phone",
+  globals: phone,
+};
 export const NotOffered: Story = {
   name: "Not offered",
   args: {
     state: "not_offered",
     sentence: `${demo.org}'s people come from its Users file, so Lorebay gives no setup links here.`,
+    signInHref,
   },
 };
 export const NotOfferedPhone: Story = {
