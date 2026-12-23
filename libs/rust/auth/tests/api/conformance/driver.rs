@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::mem::take;
 use std::sync::atomic::AtomicUsize;
@@ -18,7 +19,7 @@ use lorebay_core::{
     CallerPolicy, ChangeConsumer, Entitlements, Event, OperationWriteRecord, Person, Tenant,
 };
 use lorebay_storage::{KeyProvider, LocalKeyFile};
-use lorebay_types::Secret;
+use lorebay_types::{Released, Secret};
 use sea_orm::DatabaseTransaction;
 use serde_json::Value;
 use tempfile::TempDir;
@@ -257,7 +258,8 @@ impl IdentityDriver {
     }
 
     pub fn state_without_recovery(&self) -> Result<AuthState> {
-        self.harness.without_recovery(self.state())
+        let nothing = Released::builder().surfaces(HashSet::new()).build();
+        self.harness.with_released(self.state(), nothing)
     }
 
     pub fn host_state<T: CallerPolicy + ChangeConsumer + 'static>(

@@ -10,15 +10,15 @@ use lorebay_core::{
     Caller, Goal, GoalCheckKind, GoalDirection, GoalError, GoalQuery, GoalState, NewGoal,
     NewGoalBudget, NewGoalCheck, NewGoalGate, NewGoalTarget, PageOptions, RemovalConfirmation,
     SpaceRole, SpaceRoleCapInput, TenantKind, add_space_member, archive_space,
-    change_space_member_role, change_space_role_cap, get_goal, list_goals, list_namespace_goals,
-    remove_person, remove_space_member, restore_space, set_goal,
+    change_space_role_cap, get_goal, list_goals, list_namespace_goals, remove_person,
+    remove_space_member, restore_space, set_goal,
 };
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::{Value, json};
 
 use super::helpers::{
-    Fixture, SPACE, TestCallerResolver, new_space, org_member, page, uid,
+    Fixture, SPACE, TestCallerResolver, change_space_member_role, new_space, org_member, page, uid,
     wait_for_database_lock_waiters, wait_for_events, with_postgres, with_sqlite,
 };
 

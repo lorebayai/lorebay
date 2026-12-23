@@ -9,11 +9,11 @@ use lorebay_core::{
     SpaceRole, TargetKind, TaskCancelCode, TaskCancelReason, TaskEnding, TaskFinishInput,
     TaskResultDraft, TaskResultInput, TaskState, TenantKind, WriteOperation, add_person,
     add_space_member, ask_question, authorize_repeat, cancel_task, change_person, change_space,
-    change_space_member_role, claim_task, create_knowledge_entry, create_space_as_owner,
-    create_task, decide_agent_join, finish_task, list_space_members, plan_task, pursue_goal,
-    read_agent_admissions, read_person_request, read_person_request_after_withdrawal,
-    read_person_request_by_id, read_person_request_in_namespace, read_space, remove_agent,
-    remove_space_member, set_goal, submit_person_request, withdraw_person_request,
+    claim_task, create_knowledge_entry, create_space_as_owner, create_task, decide_agent_join,
+    finish_task, list_space_members, plan_task, pursue_goal, read_agent_admissions,
+    read_person_request, read_person_request_after_withdrawal, read_person_request_by_id,
+    read_person_request_in_namespace, read_space, remove_agent, remove_space_member, set_goal,
+    submit_person_request, withdraw_person_request,
 };
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, LockType, Order, Query};
 use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};
@@ -26,8 +26,8 @@ use uuid::Uuid;
 
 use crate::goals::input;
 use crate::helpers::{
-    Fixture, Gates, Pause, Records, RefuseRead, SPACE, TIMEOUT, admit_agent, next_pid, org_member,
-    page, target, title, wait_for_events,
+    Fixture, Gates, Pause, Records, RefuseRead, SPACE, TIMEOUT, admit_agent,
+    change_space_member_role, next_pid, org_member, page, target, title, wait_for_events,
 };
 
 pub(super) async fn check(fixture: &Fixture) -> Result<()> {
@@ -807,7 +807,7 @@ async fn assert_sponsor_departure_words(fixture: &Fixture, canceled: &[String]) 
             lorebay_core::SpaceRole::Contributor,
         )
         .await?;
-        lorebay_core::change_space_member_role(
+        change_space_member_role(
             state,
             &observer,
             SPACE,

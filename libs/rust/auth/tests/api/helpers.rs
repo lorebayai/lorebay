@@ -39,9 +39,10 @@ use lorebay_core::{
     LibrarySettings, LibraryState, NewTenant, OperationWriteRecord, PERSONAL_SPACES_SURFACE,
     Person, PersonalContextAccess, PersonalContextJournal, RecordRef, Refs, RequestKinds,
     SHORT_LINKS_SURFACE, Tenant, TenantDetails, TenantKind, TenantSlug, WriteOperation,
-    WriteRecord, WriteScope, create_tenant, delete_tenant, people_in_tenant,
-    personal_context_purge_function, resolve_tenant_slug, tenants_by_id,
+    WriteRecord, WriteScope, change_space_member_role_in, create_tenant, delete_tenant,
+    people_in_tenant, personal_context_purge_function, resolve_tenant_slug, tenants_by_id,
 };
+use lorebay_core::{SpaceMember, SpaceMemberError, SpaceRole};
 use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{
     ClientIp, DatabaseRateLimitStore, IdempotencyKey, ListenerKind, MemoryRateLimitStore,
@@ -816,11 +817,11 @@ impl AuthHarness {
         )
     }
 
-    pub fn without_recovery(&self, state: &AuthState) -> Result<AuthState> {
+    pub fn with_released(&self, state: &AuthState, released: Released) -> Result<AuthState> {
         self.with_overrides(
             state,
             LibraryOverrides {
-                recovery_unreleased: true,
+                released: Some(released),
                 ..Default::default()
             },
         )
@@ -2355,7 +2356,7 @@ struct LibraryOverrides {
     request_kinds: Option<RequestKinds>,
     personal_context_erasure: Option<Arc<dyn PersonalContextJournal>>,
     personal_spaces: bool,
-    recovery_unreleased: bool,
+    released: Option<Released>,
 }
 
 impl Debug for LibraryOverrides {
@@ -2415,7 +2416,7 @@ fn build_library_state_with(
         request_kinds,
         personal_context_erasure,
         personal_spaces,
-        recovery_unreleased,
+        released,
     }: LibraryOverrides,
 ) -> Result<LibraryState> {
     let mut interfaces = LibraryInterfaces::builder()
@@ -2450,14 +2451,11 @@ fn build_library_state_with(
         .authorization_server("http://127.0.0.1:8080/api")
         .request_kinds(request_kinds.unwrap_or_default())
         .build();
-    let mut surfaces = HashSet::from([SHORT_LINKS_SURFACE]);
+    let mut surfaces = HashSet::from([SHORT_LINKS_SURFACE, Surface("recovery")]);
     if personal_spaces {
         surfaces.insert(PERSONAL_SPACES_SURFACE);
     }
-    if !recovery_unreleased {
-        surfaces.insert(Surface("recovery"));
-    }
-    settings.released = Released::builder().surfaces(surfaces).build();
+    settings.released = released.unwrap_or_else(|| Released::builder().surfaces(surfaces).build());
     LibraryState::new(settings, interfaces)
 }
 
@@ -2581,4 +2579,18 @@ pub(super) async fn read_sign_in_request(
     assert_eq!(response.status(), StatusCode::OK);
     let details = response_json(response, StatusCode::OK).await?;
     Ok(details)
+}
+
+pub(super) async fn change_space_member_role(
+    state: &LibraryState,
+    caller: &Caller,
+    slug: &str,
+    username: &str,
+    role: SpaceRole,
+) -> Result<SpaceMember, SpaceMemberError> {
+    state
+        .run_retrying_write(async |write| {
+            change_space_member_role_in(write, caller, slug, (username, None), (role, true)).await
+        })
+        .await
 }

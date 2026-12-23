@@ -2,14 +2,12 @@
 
 `lorebay-http` exports HTTP serving, readiness probes and Web API contracts.
 Its Web API contract layer provides Hosts with list pages, problem responses,
-route limits, listener layers, and full and public OpenAPI documents.
-`filter_openapi` selects operations by path and method, repairs local references,
-and drops unreachable components; `public_openapi` selects Public operations.
-`without_exit_codes`, or `omit_exit_codes` on one method, leaves `exit_code`
-out of the problems of routes only the web calls. Hosts
-use `idempotency_layer` to read idempotency headers
-and `claim_write` to record or replay committed writes. `register_bulk_run`
-registers a bulk run's items, and `claim_item` records or replays their writes.
+route limits, listener layers, and OpenAPI filtering. `filter_openapi` selects
+operations by path and method, repairs local references, and drops unreachable
+components. `without_exit_codes`, or `omit_exit_codes` on one method, leaves
+`exit_code` out of the problems of routes only the web calls. Hosts use
+`idempotency_layer` to read idempotency headers and `claim_write` to record or
+replay committed writes.
 The `RateLimitStore` port supports fixed windows and optional doubling waits.
 The default `MemoryRateLimitStore` shares counters among clones, and
 `DatabaseRateLimitStore` shares counts and waits across processes.
