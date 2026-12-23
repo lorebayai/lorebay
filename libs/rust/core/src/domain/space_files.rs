@@ -16,9 +16,7 @@ use super::agent_names::{agent_name, agent_names};
 use super::file_scan::classify_file_kind;
 use super::id::{decode_task_id, encode_task_id};
 use super::key::{ItemRef, KeyKind, format_key};
-use super::knowledge_proposals::{
-    KnowledgeProposalActor, KnowledgeProposalVendor, vendor_from_mark,
-};
+use super::knowledge_proposals::{KnowledgeProposalActor, KnowledgeProposalVendor};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::request_decide::live_database_now;
@@ -410,7 +408,7 @@ impl FileVersion {
             author: FileVersionAuthor::Agent {
                 id: agent.to_string(),
                 name: agent_name(names, agent)?,
-                vendor: marks.get(&agent).map(vendor_from_mark),
+                vendor: marks.get(&agent).map(KnowledgeProposalVendor::from),
                 for_person: FileVersionActor {
                     name: people.get(&person).cloned().ok_or_else(missing)?,
                     id: person,
