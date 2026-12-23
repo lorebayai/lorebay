@@ -20,7 +20,6 @@ import { Group, Modal, Row } from "@lorebay/ui/space-list";
 import { FileText } from "lucide-react";
 import { StateChip } from "@lorebay/ui/state-chip";
 import { StatusLine } from "@lorebay/ui/status-line";
-import { Dock } from "@lorebay/ui/dock";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { SidePanelActions } from "@lorebay/ui/side-panel";
 import { WaitingCard } from "@lorebay/ui/waiting-card";
@@ -55,6 +54,7 @@ import {
   DeliveredActs,
   NoReviewerCard,
   readOnlyRequest,
+  WaitingDock,
   ReviewDock,
   ReviewDockBody,
   ReviewStrip,
@@ -754,24 +754,12 @@ function TaskPage({
   );
   const reviewDock = reviewDockActive ? <ReviewDock view={view} /> : null;
   const dock = phone && !view.historyRequest && !reviewDock && (
-    <Dock
-      className={css.phoneDock}
+    <WaitingDock
+      view={view}
       action={waiting}
       pager={pager}
-      count={
-        action && view.requestPager && view.requestPager.total > 1
-          ? String(view.requestPager.total)
-          : undefined
-      }
+      counted={Boolean(action)}
       receipt={receipt}
-      animate={view.animateVerdict}
-      focusSheetTitle={Boolean(
-        view.decisionAsk &&
-        (view.decisionAsk.kind === "answer" ||
-          view.decisionAsk.kind === "approval"),
-      )}
-      open={view.showDecision}
-      onOpenChange={view.openDecision}
     />
   );
   const additionalActions = (

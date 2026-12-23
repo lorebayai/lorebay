@@ -4764,6 +4764,34 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             self.assertEqual(res.stderr, "")
             self.assertEqual(json.loads(res.stdout), {"access_token": None, "agent_id": None, "session": "s1", "space": None})
 
+    def test_cached_agent_used_once_on_session_start_and_restored_on_success(self):
+        nf = lambda q, _a, _n: (404, {"code": "not_found.generic", "detail": "It doesn't exist or you don't have access."}) if q.get("agent_id") == ["agent-old"] else (200, {"connection": "c-new", "next_step": "Join a space."})
+        with _fake_server_ctx(nf) as server, _hook_tmpdir() as tmp:
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            work = Path(tmp) / "work"
+            work.mkdir()
+            pre = lambda env, sid, tool: json.loads(_run_hook("pre-tool-use", {"session_id": sid, "tool_name": f"mcp__lorebay__{tool}", "tool_input": {}}, env).stdout)["hookSpecificOutput"]["updatedInput"]
+            for harness, setup_fn in (("claude", _setup_claude_env), ("codex", _setup_codex_env)):
+                for label, token in (("readable", "tok-2"), ("unreadable", None)):
+                    with self.subTest(harness=harness, token=label):
+                        env, state_dir = setup_fn(Path(tmp) / f"{harness}-{label}", mcp_url, token=token)
+                        _state_file(harness, state_dir, "choices").write_text(json.dumps({"version": 1, "folders": {os.path.realpath(work): {"server": mcp_url, "agent_id": "agent-old", "space_slug": "ops"}}}), encoding="utf-8")
+                        _run_hook("session-start", {"session_id": "s-new", "cwd": str(work), "source": "startup"}, env)
+                        expected_first = {"session_id": "s-new"} if token else {"session_id": "s-new", "agent_id": "agent-old"}
+                        self.assertEqual(pre(env, "s-new", "get_session_start"), expected_first)
+                        if not token:
+                            self.assertEqual(pre(env, "s-new", "get_session_start"), {"session_id": "s-new"})
+                        self.assertEqual(pre(env, "s-new", "list_spaces"), {"session_id": "s-new"})
+                        ans = subprocess.run([str(RUN_SH), "agent-sign-in", harness, mcp_url, "s-new"], stdin=subprocess.DEVNULL, text=True, capture_output=True, env=env, timeout=5.0, check=True)
+                        self.assertEqual((json.loads(ans.stdout)["agent_id"], json.loads(ans.stdout)["space"]), (None, None))
+                        _seed_session(harness, state_dir, "s-open", mcp_url, agent_id="agent-old", space_slug="ops")
+                        self.assertEqual(pre(env, "s-open", "get_session_start"), {"session_id": "s-open", "agent_id": "agent-old"})
+                        self.assertEqual(pre(env, "s-open", "get_session_start"), {"session_id": "s-open"})
+                        _run_hook("post-tool-use", _post_tool("s-open", work, "mcp__lorebay__get_session_start", {"session_id": "s-open"}, {"connection": "c-new", "next_step": "Join a space."}), env)
+                        self.assertEqual(pre(env, "s-open", "list_spaces"), {"session_id": "s-open"})
+                        _run_hook("post-tool-use", _post_tool("s-new", work, "mcp__lorebay__get_session_start", {"session_id": "s-new", "agent_id": "agent-2"}, {"agent": {"id": "agent-2", "name": "Tern"}, "space": {"id": "sp-2", "slug": "ops"}}), env)
+                        self.assertEqual(pre(env, "s-new", "list_spaces"), {"session_id": "s-new", "agent_id": "agent-2"})
+
 
 if __name__ == "__main__":
     unittest.main()

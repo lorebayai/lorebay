@@ -3,36 +3,28 @@ use std::sync::Arc;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use lorebay_core::Event;
+use lorebay_types::Surface;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::moments::{ACTOR_PERSON_ID, AGENT_ID, SPACE_ID, TENANT_ID};
 use super::spaces::{join_keys, key_list, value_keys};
 use super::{
-    Action, EmailPace, EmailRule, EventPolicy, Fields, NotificationClass, NotificationType,
+    Action, EmailPace, EmailRule, EventPolicy, Fields, Link, NotificationClass, NotificationType,
     RenderContext, RenderedText, TypeHandler, UpdateKind, moments,
 };
 use crate::zone::{short_date, zoned_time};
 
 const ACCESS_EMAIL_PHRASE: &str = "emails about changes to your access";
+const AGENT_VIEW: Surface = Surface("agent_view");
 const AGENTS_PATH: &str = "/agents";
 const AT: &str = "at";
 const RECEIPT: &str = "receipt";
 const SIGN_IN_ID: &str = "sign_in_id";
 
-pub(super) fn types() -> [NotificationType; 6] {
+pub(super) fn types() -> [NotificationType; 7] {
     [
-        NotificationType::builder()
-            .key("agents.new_sign_in")
-            .class(NotificationClass::Security)
-            .update_kind(Some(UpdateKind::Security))
-            .email(EmailRule::Always {
-                phrase: "security emails".into(),
-                pace: EmailPace::AtOnce,
-            })
-            .moments(BTreeMap::from([("agent_sign_in.created".into(), vec![1])]))
-            .handler(Arc::new(NewSignIn))
-            .build(),
+        security_type("agents.new_sign_in", "agent_sign_in.created", NewSignIn),
         NotificationType::builder()
             .key("agents.sign_in_unused")
             .class(NotificationClass::Transactional)
@@ -44,6 +36,11 @@ pub(super) fn types() -> [NotificationType; 6] {
             .moments(BTreeMap::from([("agent_sign_in.unused".into(), vec![1])]))
             .handler(Arc::new(SignInUnused))
             .build(),
+        security_type(
+            "agents.sign_in_cut_off",
+            "agent_sign_in.credential_reused",
+            SignInCutOff,
+        ),
         NotificationType::builder()
             .key("agents.disconnected")
             .class(NotificationClass::Activity { category: None })
@@ -75,6 +72,20 @@ pub(super) fn types() -> [NotificationType; 6] {
             SpaceDecision::OkGiven,
         ),
     ]
+}
+
+fn security_type(key: &str, moment: &str, handler: impl TypeHandler + 'static) -> NotificationType {
+    NotificationType::builder()
+        .key(key)
+        .class(NotificationClass::Security)
+        .update_kind(Some(UpdateKind::Security))
+        .email(EmailRule::Always {
+            phrase: "security emails".into(),
+            pace: EmailPace::AtOnce,
+        })
+        .moments(BTreeMap::from([(moment.into(), vec![1])]))
+        .handler(Arc::new(handler))
+        .build()
 }
 
 fn space_decision_type(
@@ -141,8 +152,7 @@ impl TypeHandler for NewSignIn {
         };
         let time = zoned_time(at, &context.zone);
         let line = format!("New sign-in for {agent}: {tool}{unverified} in {namespace} at {time}.");
-        // TODO(#448): link the agent's own page once a read gives its address.
-        let link = context.namespace_link(tenant_id, AGENTS_PATH, "Disconnect it");
+        let link = agent_link(context, tenant_id, fields.uuid(AGENT_ID), "Disconnect it");
         Some(RenderedText {
             subject: format!("New sign-in for {agent}"),
             preheader: None,
@@ -178,10 +188,7 @@ impl TypeHandler for SignInUnused {
     }
 
     fn agent(&self, event: &Event) -> Option<Uuid> {
-        let [only] = event.metadata.get(moments::AGENTS)?.as_array()?.as_slice() else {
-            return None;
-        };
-        only.as_str()?.parse().ok()
+        only_connection_agent(event)
     }
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
@@ -193,11 +200,7 @@ impl TypeHandler for SignInUnused {
             .parse::<DateTime<Utc>>()
             .ok()?;
         let date = short_date(disconnects_at, &context.zone)?;
-        let agents = parse_uuid_array(fields.0.get(moments::AGENTS)?)?;
-        let agent_names: Vec<_> = agents
-            .into_iter()
-            .filter_map(|id| context.name(Some(id)))
-            .collect();
+        let (_, agent_names) = connection_agents(fields, context)?;
         let owner = if agent_names.is_empty() {
             "Your sign-in".into()
         } else {
@@ -213,6 +216,56 @@ impl TypeHandler for SignInUnused {
             lines: vec![line],
             action: Some(Action {
                 sentence: "Open Agents in Lorebay to check or disconnect it.".into(),
+                link,
+            }),
+        })
+    }
+}
+
+struct SignInCutOff;
+
+impl TypeHandler for SignInCutOff {
+    fn fields(&self, event: &Event) -> Option<Fields> {
+        let agents = parse_uuid_array(event.metadata.get(moments::AGENTS)?)?;
+        Some(Fields(BTreeMap::from([
+            (SIGN_IN_ID.into(), json!(connection_id(event)?)),
+            (TENANT_ID.into(), json!(event.tenant_id?)),
+            (moments::AGENTS.into(), json!(agents)),
+            (AT.into(), json!(rfc3339(event.occurred_at))),
+        ])))
+    }
+
+    fn agent(&self, event: &Event) -> Option<Uuid> {
+        only_connection_agent(event)
+    }
+
+    fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
+        let tool = named(fields, context, SIGN_IN_ID, "your tool")?;
+        let tenant_id = fields.uuid(TENANT_ID)?;
+        let namespace = context.name(Some(tenant_id)).unwrap_or("your namespace");
+        let at = fields.text(AT)?.parse::<DateTime<Utc>>().ok()?;
+        let time = zoned_time(at, &context.zone);
+        let (agents, agent_names) = connection_agents(fields, context)?;
+        let for_agents = if agent_names.is_empty() {
+            String::new()
+        } else {
+            format!(" for {}", join_keys(&agent_names))
+        };
+        let subject = format!("Lorebay disconnected {tool}{for_agents}");
+        let line = format!(
+            "{subject} in {namespace} at {time}: its credentials were used again after being replaced."
+        );
+        let only_agent = match agents.as_slice() {
+            [only] => Some(*only),
+            _ => None,
+        };
+        let link = agent_link(context, tenant_id, only_agent, "Review sign-ins");
+        Some(RenderedText {
+            subject,
+            preheader: None,
+            lines: vec![line],
+            action: Some(Action {
+                sentence: format!("If you still use {tool}, reconnect it."),
                 link,
             }),
         })
@@ -409,6 +462,37 @@ impl TypeHandler for SpaceDecision {
         };
         Some(RenderedText::sentence(words, None))
     }
+}
+
+fn agent_link(
+    context: &RenderContext,
+    tenant_id: Uuid,
+    agent: Option<Uuid>,
+    label: &str,
+) -> Option<Link> {
+    match agent.filter(|_| (context.released)(AGENT_VIEW)) {
+        Some(id) => context.namespace_link(tenant_id, &format!("{AGENTS_PATH}/{id}"), label),
+        None => context.namespace_link(tenant_id, AGENTS_PATH, label),
+    }
+}
+
+fn only_connection_agent(event: &Event) -> Option<Uuid> {
+    let [only] = event.metadata.get(moments::AGENTS)?.as_array()?.as_slice() else {
+        return None;
+    };
+    only.as_str()?.parse().ok()
+}
+
+fn connection_agents<'a>(
+    fields: &Fields,
+    context: &'a RenderContext,
+) -> Option<(Vec<Uuid>, Vec<&'a str>)> {
+    let agents = parse_uuid_array(fields.0.get(moments::AGENTS)?)?;
+    let names = agents
+        .iter()
+        .filter_map(|id| context.name(Some(*id)))
+        .collect();
+    Some((agents, names))
 }
 
 fn named<'a>(

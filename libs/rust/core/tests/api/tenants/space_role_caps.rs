@@ -1,10 +1,10 @@
 use anyhow::Context;
 use lorebay_core::{
-    Caller, CreatedTask, NewSpace, PersonDetails, Position, SpaceChanges, SpaceMemberFilters,
-    SpaceRole, SpaceRoleCapError, SpaceRoleCapInput, SpaceRoleCapResult, TaskState, TenantKind,
-    add_person, add_space_member, archive_space, change_person, change_space,
-    change_space_role_cap, create_space, create_task, list_space_members, read_events, read_space,
-    restore_space,
+    AgentIdentity, Caller, CreatedTask, NewSpace, PersonDetails, Position, SpaceChanges,
+    SpaceMemberFilters, SpaceRole, SpaceRoleCapError, SpaceRoleCapInput, SpaceRoleCapResult,
+    TaskState, TenantKind, add_person, add_space_member, archive_space, change_person,
+    change_space, change_space_role_cap, create_space, create_task, list_space_members,
+    read_events, read_space, restore_space,
 };
 use lorebay_problem::PreviewItem;
 use serde_json::{Value, json};
@@ -250,6 +250,7 @@ async fn previews_without_writing(fixture: &Fixture) -> anyhow::Result<()> {
     let admin = space_with_admin(fixture).await?;
     let state = &fixture.state;
     let owner = &fixture.person;
+    join_waiting_agent(fixture).await?;
     let space = read_space(state, owner, SPACE).await?;
     let Err(error) = set_cap(fixture, Some(SpaceRole::Viewer), false).await else {
         anyhow::bail!("A cap requires confirmation");
@@ -273,6 +274,15 @@ async fn previews_without_writing(fixture: &Fixture) -> anyhow::Result<()> {
         record["new_owners"],
         json!([{"id": admin.person_id, "username": "bob", "name": "Bob Lange"}])
     );
+    let agents: Vec<_> = preview
+        .iter()
+        .filter_map(|item| match item {
+            PreviewItem::Record(record) if record["kind"] == "agent" => Some(&record["agent_name"]),
+            _ => None,
+        })
+        .collect();
+    let active = fixture.agent.agent.as_ref().context("agent")?;
+    assert_eq!(agents, [&json!(active.name)]);
     let unchanged = read_space(state, owner, SPACE).await?;
     assert_eq!(unchanged.role, SpaceRole::Owner);
     assert!(unchanged.space_role_cap.is_none());
@@ -280,6 +290,23 @@ async fn previews_without_writing(fixture: &Fixture) -> anyhow::Result<()> {
         read_space(state, &admin, SPACE).await?.role,
         SpaceRole::Admin
     );
+    Ok(())
+}
+
+async fn join_waiting_agent(fixture: &Fixture) -> anyhow::Result<()> {
+    let approval = SpaceChanges::new(None, None, None, Some(true), None)?;
+    fixture
+        .state
+        .run_write(async |write| change_space(write, &fixture.person, SPACE, approval).await)
+        .await?;
+    let waiting = Caller {
+        agent: Some(AgentIdentity {
+            id: Uuid::now_v7().to_string(),
+            name: "Waiting agent".into(),
+        }),
+        ..fixture.agent.clone()
+    };
+    fixture.join_agent(&waiting, SPACE).await;
     Ok(())
 }
 

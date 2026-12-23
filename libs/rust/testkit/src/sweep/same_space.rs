@@ -64,7 +64,7 @@ async fn promote(
             &format!("{members}/{}", person.username),
             Some(&actor.browser),
         )
-        .json(&json!({"role": role}))
+        .json(&json!({"role": role, "confirm": true}))
         .send()
         .await?;
     ensure!(

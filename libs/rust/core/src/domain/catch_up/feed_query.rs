@@ -14,7 +14,9 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use super::feed::{FeedError, FeedFilters, FeedIdentity, FeedKey, LIST_FEED, check_people_filters};
+use super::feed::{
+    FeedError, FeedFilters, FeedIdentity, FeedKey, FeedPageRequest, LIST_FEED, check_people_filters,
+};
 use super::grouping::LIVE_INSTANCE;
 use super::seen_reads::{HORIZON, OPERATION, Reader, Scan};
 use crate::domain::space_access::{
@@ -284,8 +286,7 @@ impl Selection {
         access: &FeedAccess<'_>,
         spaces: &[FeedSpace],
         filters: &FeedFilters,
-        boundary: Option<FeedKey>,
-        limit: usize,
+        page: &FeedPageRequest,
     ) -> Result<Self, FeedError> {
         let mut selection = Self {
             total: 0,
@@ -299,7 +300,7 @@ impl Selection {
                 space,
                 filters,
                 selection.requested.as_ref(),
-                (boundary, limit),
+                (page.boundary, page.limit + 1, page.total.is_some()),
             )
             .await?;
             selection.total += total;
@@ -452,7 +453,7 @@ async fn rank_space(
     space: &FeedSpace,
     filters: &FeedFilters,
     requested: Option<&HashMap<Uuid, RequestedCard>>,
-    (boundary, limit): (Option<FeedKey>, usize),
+    (boundary, limit, skip_total): (Option<FeedKey>, usize, bool),
 ) -> Result<(usize, Vec<FeedKey>), FeedError> {
     let mut cards = live_cards(access.tenant).filter(D::SpaceId.eq(space.identity.id));
     if let Some(ids) = requested {
@@ -485,6 +486,14 @@ async fn rank_space(
             }
         }
         if part.len() < BATCH as usize {
+            break;
+        }
+        // Seek starts at the newest card because hidden changes can sit above the cursor boundary.
+        if skip_total
+            && best.len() == limit
+            && let Some((Reverse((min_ms, _)), (_, last_at))) = best.peek().zip(part.last())
+            && *min_ms > last_at.timestamp_millis()
+        {
             break;
         }
         after = part.last().copied();

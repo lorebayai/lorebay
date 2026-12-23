@@ -11,7 +11,7 @@ use tokio::time::timeout;
 
 use super::{
     CREDENTIALS_FILE, PASSWORD, SECOND_USERNAME, Server, WAIT, assert_private_credentials,
-    assert_success, body, content_input, list_items, space_path,
+    assert_success, body, content_input, create_task, finish_attempts, list_items, space_path,
 };
 
 pub async fn run_with_tz(server: &Server, tz: &str, arguments: &[&str]) -> Output {
@@ -572,6 +572,64 @@ pub async fn assert_agent_list_delivery(
             .contains("You are working in Open.")
     );
     assert!(lines[26]["next"].is_string());
+    assert_agent_results_delivery(server, (a2, a3), (open, gated)).await;
+}
+
+async fn assert_agent_results_delivery(
+    server: &Server,
+    (a2, a3): (&Path, &Path),
+    (open, gated): (&str, &str),
+) {
+    let task_agent = server.agent("Result agent").await;
+    let task = create_task(server, open, &task_agent, "Result versions").await;
+    finish_attempts(server, open, &task, &[&task_agent]).await;
+    assert_success(&run_in_home(server, a2, &["context", "show", "--space", gated], None).await);
+    let plain_results = run_in_home(
+        server,
+        a2,
+        &["task", "show", "T-1", "--space", open, "--results"],
+        None,
+    )
+    .await;
+    assert_success(&plain_results);
+    let results_out = String::from_utf8_lossy(&plain_results.stdout);
+    let version_at = results_out.find("v1 · ").unwrap();
+    let delivery_at = results_out.find("You are working in Open.").unwrap();
+    assert!(version_at < delivery_at);
+    assert_success(
+        &run_in_home(
+            server,
+            a3,
+            &["context", "show", "--space", gated, "--json"],
+            None,
+        )
+        .await,
+    );
+    let json_results = run_in_home(
+        server,
+        a3,
+        &[
+            "task",
+            "show",
+            "T-1",
+            "--space",
+            open,
+            "--results",
+            "--json",
+        ],
+        None,
+    )
+    .await;
+    assert_success(&json_results);
+    let result_lines = stdout_json_lines(&json_results);
+    assert_eq!(result_lines.len(), 2);
+    assert_eq!(result_lines[0]["version"], 1);
+    assert!(
+        result_lines[1]["space_context"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("You are working in Open.")
+    );
 }
 
 pub async fn assert_agent_followed_by_delivery(

@@ -1,16 +1,19 @@
 use std::collections::{BTreeMap, HashSet};
+use std::iter::once;
 use std::slice::from_ref;
 
 use anyhow::Context;
 use serde_json::json;
 use uuid::Uuid;
 
+use crate::domain::key::{KeyKind, format_key};
+use crate::domain::request_routing::preview_recipients;
 use crate::domain::stored::stored_time;
 use crate::entity::{member, space_goal};
 use crate::members::goal_departure_roster;
 use crate::operation::object_refs;
 use crate::repository::GoalRepository;
-use crate::{GOAL_OWNER_CHANGED, SpaceAccessError, Write, WriteOperation};
+use crate::{GOAL_OWNER_CHANGED, PassingGoalPreview, SpaceAccessError, Write, WriteOperation};
 
 pub(crate) async fn pass_ineligible_goals(
     write: &mut Write<'_>,
@@ -24,7 +27,7 @@ pub(crate) async fn pass_ineligible_goals(
         write.transaction(),
         tenant,
         spaces,
-        departing,
+        (departing, None),
     )
     .await?;
     let eligible: HashSet<_> = roster
@@ -65,6 +68,41 @@ pub(crate) async fn pass_ineligible_goals(
         .context("Missing write operation")?;
     record_goal_transfers(write, (operation, tenant, cause), person, &transfers);
     Ok(())
+}
+
+/// Lists the person's goals and who would take them, refusing as the change itself would.
+pub(crate) async fn preview_passing_goals(
+    write: &Write<'_>,
+    tenant: &str,
+    space: Uuid,
+    (person, removing_lead): (Uuid, Option<Uuid>),
+) -> Result<Vec<PassingGoalPreview>, SpaceAccessError> {
+    let transaction = write.transaction();
+    let dropped = (None, Some(person));
+    let roster =
+        goal_departure_roster(write.state(), transaction, tenant, &[space], dropped).await?;
+    let goals = GoalRepository::builder()
+        .connection(transaction)
+        .build()
+        .owned_in_spaces(&[space], from_ref(&person))
+        .await?;
+    if goals.is_empty() {
+        return Ok(Vec::new());
+    }
+    let to = goal_successor(&roster, space, removing_lead)?;
+    let recipient = preview_recipients(transaction, tenant, once(to))
+        .await?
+        .remove(&to)
+        .context("Missing goal successor")?;
+    Ok(goals
+        .into_iter()
+        .map(|goal| PassingGoalPreview {
+            goal_id: goal.id.to_string(),
+            key: format_key(KeyKind::Goal, goal.number),
+            title: goal.title,
+            recipient: recipient.clone(),
+        })
+        .collect())
 }
 
 fn record_goal_transfers(

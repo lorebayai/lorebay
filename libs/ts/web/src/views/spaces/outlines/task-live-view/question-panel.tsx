@@ -49,7 +49,9 @@ function ScopedQuestion({
 }) {
   const answer = view.answers[question.id];
   const subject = taskQuestionBinding(view.namespace, question);
-  const own = question.answerer === view.scene.viewer;
+  const own = question.answererId
+    ? question.answererId === view.readerId
+    : question.answerer === view.scene.viewer;
   const canAnswer = view.canAnswer(question.id);
   const options = useRef<HTMLDivElement>(null);
   const receipt = useRef<HTMLDivElement>(null);

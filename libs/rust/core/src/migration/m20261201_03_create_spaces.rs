@@ -106,6 +106,7 @@ fn space() -> TableCreateStatement {
         .col(timestamp_with_time_zone_null(Space::ArchivedAt))
         .col(text_null(Space::Visibility))
         .col(text(Space::JoiningRole).default("contributor"))
+        .col(text(Space::Adders).default("leads"))
         .index(
             Index::create()
                 .name("space_tenant_id_id_key")
@@ -134,6 +135,10 @@ fn space_state_checks_and_key(table: &mut TableCreateStatement) {
         .check((
             "space_joining_role_check",
             Expr::col(Space::JoiningRole).is_in(["admin", "contributor", "viewer"]),
+        ))
+        .check((
+            "space_adders_check",
+            Expr::col(Space::Adders).is_in(["leads", "contributors"]),
         ))
         .check((
             "space_state_check",

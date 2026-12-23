@@ -46,7 +46,8 @@ type SceneRoute =
   | "goal_live"
   | "tasks"
   | "task"
-  | "task_live";
+  | "task_live"
+  | "request";
 
 export function sceneRouteHref(
   base: string,
@@ -66,7 +67,8 @@ export function sceneRouteHref(
       route === "goal_history" ||
       route === "goal_live" ||
       route === "task" ||
-      route === "task_live") &&
+      route === "task_live" ||
+      route === "request") &&
     !key
   )
     return;

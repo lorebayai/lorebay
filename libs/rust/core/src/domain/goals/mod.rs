@@ -10,7 +10,7 @@ use crate::{CallerError, SpaceAccessError, TenantError};
 
 pub(crate) use change::authorize_owner_repeat;
 pub use change::{change_goal, change_goal_gates};
-pub(crate) use departure::{goal_successor, pass_ineligible_goals};
+pub(crate) use departure::{goal_successor, pass_ineligible_goals, preview_passing_goals};
 pub use finish::{drop_goal, reopen_goal};
 pub use health_job::{CHANGE_GOAL_HEALTH_LEASE, ChangeGoalHealthJob, change_goal_health};
 pub(super) use pursuit::end_departed_pursuits;

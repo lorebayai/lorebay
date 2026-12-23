@@ -249,6 +249,8 @@ export interface TaskOutlineProps {
     renderChapter: (chapter: Chapter) => ReactNode;
     tally: (chapter: Chapter) => string;
     onChapter: (chapterId?: string) => void;
+    /** Set when chapters arrive by page; without it the list folds locally. */
+    more?: { has: boolean; loading: boolean; load: () => void };
   };
 }
 
@@ -259,15 +261,16 @@ function TaskOutline({ task }: TaskOutlineProps) {
   const earlier = oldest
     ? task.chapters.slice(0, -1)
     : task.chapters.slice(0, -1).reverse();
+  const more = task.more;
   const shown =
-    task.phone && !task.atEarlier && !expanded && !task.active
+    !more && task.phone && !task.atEarlier && !expanded && !task.active
       ? earlier.slice(0, 3)
       : earlier;
   return (
     <OutlineFrame task phone={task.phone}>
       <div className={local.taskOutlineMain}>
         <div className={local.taskOutlineCurrent}>{task.current}</div>
-        {earlier.length > 0 && (
+        {(earlier.length > 0 || more?.has) && (
           <section
             className={local.taskOutlineEarlier}
             aria-labelledby="task-earlier-chapters"
@@ -298,7 +301,9 @@ function TaskOutline({ task }: TaskOutlineProps) {
                   onChange: task.onChapter,
                 }}
               >
-                {task.renderChapter(chapter)}
+                {task.active === chapter.id
+                  ? task.renderChapter(chapter)
+                  : null}
               </OutlineChapter>
             ))}
             {earlier.length > shown.length && (
@@ -312,6 +317,19 @@ function TaskOutline({ task }: TaskOutlineProps) {
                 }}
               >
                 {earlier.length - shown.length} more chapters
+              </Button>
+            )}
+            {more?.has && (
+              <Button
+                size="page-action"
+                density="compact"
+                variant="ghost"
+                trailingIcon={ChevronRight}
+                disabled={more.loading}
+                focusableWhenDisabled
+                onClick={more.load}
+              >
+                {more.loading ? "Loading chapters…" : "More chapters"}
               </Button>
             )}
           </section>

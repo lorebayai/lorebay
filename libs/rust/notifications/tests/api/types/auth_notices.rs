@@ -141,13 +141,21 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
         &inbox_query(harness.account, harness.tenant, 10),
     )
     .await?;
-    assert_eq!(rows.len(), 5);
+    assert_eq!(rows.len(), 6);
     assert_eq!(
         rows.iter()
             .find(|row| row.event_id == removed.id)
             .context("retained removal Inbox")?
             .type_key,
         "agents.disconnected"
+    );
+    let cut_off = rows
+        .iter()
+        .find(|row| row.type_key == "agents.sign_in_cut_off")
+        .context("cut-off sign-in inbox row")?;
+    assert_eq!(
+        (cut_off.kind.as_deref(), cut_off.agent_id),
+        (Some("security"), Some(agent))
     );
     let created = rows
         .iter()
@@ -158,7 +166,7 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
         list_deliveries(db.database.connection(), harness.account)
             .await?
             .len(),
-        4
+        5
     );
     let words = super::render(&directory, created, Some((harness.account, harness.person))).await?;
     assert_eq!(words.subject, "New sign-in for Harbor");
@@ -172,7 +180,7 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
     let sent = until(async || {
         let rows = list_deliveries(db.database.connection(), harness.account).await?;
         Ok(
-            (rows.len() == 4 && rows.iter().all(|row| row.state == DeliveryState::Sent))
+            (rows.len() == 5 && rows.iter().all(|row| row.state == DeliveryState::Sent))
                 .then_some(rows),
         )
     })
@@ -180,7 +188,7 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
     jobs.stop().await;
     sent?;
     let mail = notifier.emails();
-    assert_eq!(mail.len(), 4);
+    assert_eq!(mail.len(), 5);
     assert_eq!(
         mail.iter()
             .filter(|mail| mail.text.contains("Harbor"))
@@ -190,6 +198,18 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
     assert_eq!(
         mail.iter()
             .filter(|mail| mail.text.contains("Your sign-in from Workbench"))
+            .count(),
+        1
+    );
+    assert_eq!(
+        mail.iter()
+            .filter(|mail| {
+                mail.text
+                    .contains("Lorebay disconnected Workbench for Renamed after the notice")
+                    && mail
+                        .text
+                        .contains("its credentials were used again after being replaced.")
+            })
             .count(),
         1
     );
@@ -482,13 +502,7 @@ async fn produce_lifecycle(
             .count(),
         3
     );
-    assert_eq!(
-        events
-            .iter()
-            .filter(|event| event.kind == "agent_sign_in.credential_reused")
-            .count(),
-        1
-    );
+    assert_credential_reused(&events, harness.person);
     let ended = events
         .iter()
         .find(|event| {
@@ -699,6 +713,7 @@ async fn check_admission_events(db: &TestDatabase) -> Result<()> {
     })
     .await?;
     assert_emitter_counts(&events);
+    assert_credential_reused(&events, harness.person);
     assert_admission_channels(&harness, &events, (&own, &other))?;
     let bob = lorebay_core::people_in_tenant(db.database.connection(), &harness.tenant.to_string())
         .await?
@@ -1167,11 +1182,7 @@ fn assert_emitter_counts(events: &[Event]) {
     for event in events.iter().filter(|event| {
         matches!(
             event.kind.as_str(),
-            "member.changed"
-                | "member.removed"
-                | "member.joined"
-                | "agent_sign_in.credential_reused"
-                | "agent_sign_in.disconnected"
+            "member.changed" | "member.removed" | "member.joined" | "agent_sign_in.disconnected"
         )
     }) {
         assert!(event.recipients.is_empty(), "{} is audit only", event.kind);
@@ -1201,6 +1212,16 @@ fn assert_emitter_counts(events: &[Event]) {
         1,
         "another actor's disconnect reaches the sponsor"
     );
+}
+
+fn assert_credential_reused(events: &[Event], sponsor: uuid::Uuid) {
+    let reused: Vec<_> = events
+        .iter()
+        .filter(|event| event.kind == "agent_sign_in.credential_reused")
+        .collect();
+    assert_eq!(reused.len(), 1);
+    assert_eq!(reused[0].recipients, [sponsor]);
+    assert!(reused[0].actor.is_none());
 }
 
 #[expect(
@@ -1392,6 +1413,15 @@ async fn agent_inbox(db: &TestDatabase, harness: &InboxHarness, events: &[Event]
             .count(),
         3
     );
+    let cut_off: Vec<_> = rows
+        .iter()
+        .filter(|row| row.type_key == "agents.sign_in_cut_off")
+        .collect();
+    assert_eq!(cut_off.len(), 1);
+    assert_eq!(
+        (cut_off[0].kind.as_deref(), cut_off[0].agent_id),
+        (Some("security"), None)
+    );
     assert!(!rows.iter().any(|row| matches!(
         row.type_key.as_str(),
         "spaces.removed" | "spaces.role_changed" | "agents.declined" | "agents.ok_given"
@@ -1400,8 +1430,8 @@ async fn agent_inbox(db: &TestDatabase, harness: &InboxHarness, events: &[Event]
         list_deliveries(db.database.connection(), harness.account)
             .await?
             .len(),
-        4,
-        "new sign-ins and an own disconnect receipt create email intents"
+        5,
+        "new sign-ins, an own disconnect receipt and a cut-off sign-in create email intents"
     );
     Ok(())
 }
