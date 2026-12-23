@@ -9,6 +9,7 @@ The shell around the pages is drawn in
 | Screen | What it is |
 | --- | --- |
 | [Create a space](create-a-space/overview.md) | Name a new space and choose who can find it. |
+| [Join a space](join-space/overview.md) | What someone who isn't a member sees at an Open space's address. |
 | [Members](members/overview.md) | A space's people and agents, their roles, and adding people. |
 | [Remove someone](remove-someone/overview.md) | Remove someone or make them a Viewer, and pass on their work. |
 | [Namespace page](org-spaces/overview.md) | Every space of a namespace you're in or could join. |
