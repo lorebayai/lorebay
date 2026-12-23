@@ -307,7 +307,7 @@ export const CopyingRefused: Story = {
     ).toBeVisible();
     await expect(
       context.canvasElement.ownerDocument.getSelection()?.toString(),
-    ).toMatch(/Crew launch.*Rowanfield/u);
+    ).toMatch(/space crew-launch in rowanfield/u);
   },
 };
 

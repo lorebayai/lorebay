@@ -2275,7 +2275,9 @@ here.
   under it until it's copied. Someone who isn't in the space reads "You’re
   not in this space yet." in place of both. An address with no object is
   titled "This page isn’t on the web yet", which is the whole message. A
-  notice never shows a command. Its one button is primary: "Open" and the
+  Settings page under another title, such as its name in the menu, says
+  "This page isn’t on the web yet." below it. A notice never shows a
+  command. Its one button is primary: "Open" and the
   space's name, or "Open Inbox" outside a space, and none where that would
   open the same notice. On a phone it spans the width. Outside the shell the
   notice is a FocusedPage card, and a page with neither to open goes "Go

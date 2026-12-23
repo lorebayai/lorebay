@@ -13,6 +13,9 @@ use url::{Host, Url};
 
 use crate::SignUpMode;
 
+/// A CLI sign-in unused for this long has ended.
+pub(crate) const CLI_INACTIVITY_SECONDS: u64 = 90 * 86_400;
+
 /// The server config's `identity` section.
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -90,6 +93,9 @@ pub struct Config {
     /// Whether apps can connect with a client metadata document, which the server reads over HTTPS.
     #[builder(default = true)]
     pub client_metadata_documents: bool,
+    /// Least time between saves of an agent sign-in's last use: whole seconds, `1s` to `3650d`.
+    #[builder(default = DEFAULT_AGENT_USE_SAVED_EVERY)]
+    pub agent_use_saved_every: Duration,
     #[builder(default = Vec::new(), setter(skip))]
     diagnostics: Vec<ConfigDiagnostic>,
     #[builder(default = false, setter(skip))]
@@ -154,6 +160,7 @@ impl Config {
         }
         FRESH_SIGN_IN_FOR.check(Some(self.fresh_sign_in_for))?;
         CLI_CODE_SIGN_IN_WITHIN.check(Some(self.cli_code_sign_in_within))?;
+        AGENT_USE_SAVED_EVERY.check(Some(self.agent_use_saved_every))?;
 
         let mut issuers = HashSet::new();
         for (index, issuer) in self.issuers.iter().enumerate() {
@@ -261,7 +268,8 @@ impl Default for Config {
 const DEFAULT_ACCESS_TOKEN_LIFETIME_SECONDS: u64 = 900;
 const DEFAULT_AGENT_SIGN_IN_LIMIT: u32 = 25;
 const DEFAULT_AGENT_SIGN_IN_RATE_LIMIT: u32 = 20;
-const DEFAULT_REFRESH_TOKEN_LIFETIME_SECONDS: u64 = 2_592_000;
+// A day past the unused limit, so an idle CLI sign-in ends as "unused", not "expired".
+const DEFAULT_REFRESH_TOKEN_LIFETIME_SECONDS: u64 = CLI_INACTIVITY_SECONDS + 86_400;
 const DEFAULT_REGISTRATION_RATE_LIMIT: u32 = 200;
 const DEFAULT_REGISTRATION_RATE_WINDOW_SECONDS: u64 = 3600;
 const DEFAULT_REGISTRATION_CLIENT_NAME_MAX_BYTES: usize = 256;
@@ -277,6 +285,7 @@ const DEFAULT_DEVICE_VERIFICATION_RATE_WINDOW_SECONDS: u64 = 60;
 const DEFAULT_SIGN_UP_RATE_LIMIT: u32 = 10;
 const DEFAULT_SIGN_UP_RATE_WINDOW_SECONDS: u64 = 3600;
 const DEFAULT_CLI_CODE_SIGN_IN_WITHIN: Duration = Duration::from_secs(12 * 3600);
+const DEFAULT_AGENT_USE_SAVED_EVERY: Duration = Duration::from_secs(60);
 const MAX_SIGN_IN_WINDOW: Duration = Duration::from_secs(3650 * 86400);
 const NONQUALIFYING_METHODS: &[&str] = &[
     "agent_sign_in",
@@ -305,6 +314,11 @@ const CLI_CODE_SIGN_IN_WITHIN: SignInWindow = SignInWindow {
     key: "identity.cli_code_sign_in_within",
     minimum: Duration::from_secs(1),
     default: DEFAULT_CLI_CODE_SIGN_IN_WITHIN,
+};
+const AGENT_USE_SAVED_EVERY: SignInWindow = SignInWindow {
+    key: "identity.agent_use_saved_every",
+    minimum: Duration::from_secs(1),
+    default: DEFAULT_AGENT_USE_SAVED_EVERY,
 };
 
 struct SignInWindow {
@@ -366,6 +380,7 @@ struct RawConfig {
     agent_sign_in_limit: FieldPresence,
     agent_sign_in_rate_limit: FieldPresence,
     client_metadata_documents: bool,
+    agent_use_saved_every: FieldPresence,
 }
 
 impl Default for RawConfig {
@@ -396,6 +411,7 @@ impl Default for RawConfig {
             agent_sign_in_limit: FieldPresence::Absent,
             agent_sign_in_rate_limit: FieldPresence::Absent,
             client_metadata_documents: base.client_metadata_documents,
+            agent_use_saved_every: FieldPresence::Absent,
         }
     }
 }
@@ -430,6 +446,7 @@ impl TryFrom<RawConfig> for Config {
             registration_redirect_uri_max_bytes: raw.registration_redirect_uri_max_bytes,
             registration_body_limit_bytes: raw.registration_body_limit_bytes,
             client_metadata_documents: raw.client_metadata_documents,
+            agent_use_saved_every: AGENT_USE_SAVED_EVERY.parse(raw.agent_use_saved_every)?,
             device_request_lifetime_seconds: raw.device_request_lifetime_seconds,
             device_poll_interval_seconds: raw.device_poll_interval_seconds,
             device_rate_limit: raw.device_rate_limit,

@@ -46,7 +46,7 @@ use super::helpers::{
     AuthHarness, OAUTH_REDIRECT, TestDatabase, UNVERIFIED, aligned_now, assert_personal_access,
     auth_json, auth_request, auth_request_with_headers, change_space_member_role, cli_sign_in,
     create_browser_session, hold_row, join_agent_setup, past_org_id, register_and_authorize,
-    register_and_authorize_with, resolve_agent, response_json, token, token_sid,
+    register_and_authorize_with, resolve_agent, response_json, token, token_sid, verify_token,
     wait_for_database_lock_waiters, wait_for_events, with_database,
 };
 use super::tokens::{exchange_code_response, token_caller};
@@ -3591,13 +3591,54 @@ async fn unused_connections_return_to_use_and_end_once_after_a_later_cycle() -> 
         )
         .await?;
         response_json(refused, StatusCode::BAD_REQUEST).await?;
-        activity_cleanup_races(db, &harness, &auth, &person).await?;
+        activity_and_racing_refresh_survive_cleanup(db, &harness, &auth, &person).await?;
         Ok(())
     })
     .await
 }
 
-async fn connection_history(
+#[tokio::test]
+async fn verify_token_keeps_unused_notice_when_its_use_predates_last_one() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let t0 = aligned_now()?;
+        harness.clock.set(t0);
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let person = cli_sign_in(&auth, "alice").await?;
+        let (client, code) = register_and_authorize(&auth, token(&person)?, "Slow clock").await?;
+        let exchanged = exchange_code_response(&auth, &client, &code).await?;
+        let tool = response_json(exchanged, StatusCode::OK).await?;
+        verify_token(&parts, token(&tool)?).await?;
+        harness.clock.set(t0 + Duration::from_secs(45 * 86_400));
+        super::tokens::run_cleanup(&auth).await?;
+        harness.take_records();
+
+        // A server whose clock is behind saves a use older than the saved one.
+        harness.clock.set(t0 - Duration::from_secs(1));
+        verify_token(&parts, token(&tool)?).await?;
+
+        harness.clock.set(t0 + Duration::from_secs(45 * 86_400 + 1));
+        super::tokens::run_cleanup(&auth).await?;
+        assert_unused_record(&harness, 0);
+        Ok(())
+    })
+    .await
+}
+
+async fn call_session_start(auth: &lorebay_auth::AuthState, tool: &Value) -> Result<Response> {
+    auth_request(
+        auth,
+        Method::GET,
+        "/namespaces/org-a/session-start",
+        Value::Null,
+        Some(token(tool)?),
+    )
+    .await
+}
+
+pub(super) async fn connection_history(
     auth: &lorebay_auth::AuthState,
     person: &Value,
     id: uuid::Uuid,
@@ -3859,9 +3900,9 @@ async fn declared_connection(
 
 #[expect(
     clippy::too_many_lines,
-    reason = "activity and refresh each overlap cleanup, followed by terminal cleanup"
+    reason = "a call before cleanup and a refresh beside it, followed by terminal cleanup"
 )]
-async fn activity_cleanup_races(
+async fn activity_and_racing_refresh_survive_cleanup(
     db: &super::helpers::TestDatabase,
     harness: &AuthHarness,
     original: &lorebay_auth::AuthState,
@@ -3883,42 +3924,30 @@ async fn activity_cleanup_races(
     for refresh in [false, true] {
         harness.clock.set(auth.clock.now() + Duration::from_secs(1));
         let at = auth.clock.now();
-        let (activity, cleanup) = (auth.clone(), auth.clone());
-        let credential = if refresh {
-            tool["refresh_token"]
+        // A call's check takes no lock, so only a refresh can queue behind cleanup.
+        let cleaned = if refresh {
+            let (activity, cleanup, client_id) = (auth.clone(), auth.clone(), client.clone());
+            let credential = tool["refresh_token"]
                 .as_str()
                 .context("refresh credential")?
-        } else {
-            token(&tool)?
-        }
-        .to_owned();
-        let client_id = client.clone();
-        let (accepted, cleaned) = super::tokens::race_with_parent_lock(
-            db,
-            &auth,
-            ("account", super::helpers::token_sub(person)?),
-            move || async move {
-                if refresh {
+                .to_owned();
+            let (accepted, cleaned) = super::tokens::race_with_parent_lock(
+                db,
+                &auth,
+                ("account", super::helpers::token_sub(person)?),
+                move || async move {
                     super::tokens::refresh_oauth_response(&activity, &client_id, &credential).await
-                } else {
-                    auth_request(
-                        &activity,
-                        Method::GET,
-                        "/namespaces/org-a/session-start",
-                        Value::Null,
-                        Some(&credential),
-                    )
-                    .await
-                }
-            },
-            move || async move { super::tokens::run_cleanup(&cleanup).await },
-        )
-        .await?;
+                },
+                move || async move { super::tokens::run_cleanup(&cleanup).await },
+            )
+            .await?;
+            tool = response_json(accepted, StatusCode::OK).await?;
+            cleaned
+        } else {
+            response_json(call_session_start(&auth, &tool).await?, StatusCode::OK).await?;
+            super::tokens::run_cleanup(&auth).await?
+        };
         assert_eq!(cleaned.agent_sign_ins, 0);
-        let accepted = response_json(accepted, StatusCode::OK).await?;
-        if refresh {
-            tool = accepted;
-        }
         let row = connection_history(&auth, person, sid).await?;
         assert_eq!(row["state"], "live");
         let called_at = serde_json::to_value(lorebay_http::ApiTime(
@@ -3937,26 +3966,8 @@ async fn activity_cleanup_races(
     harness
         .clock
         .set(auth.clock.now() + Duration::from_secs(20));
-    let (cleanup, activity) = (auth.clone(), auth.clone());
-    let bearer = token(&tool)?.to_owned();
-    let (ended, refused) = super::tokens::race_with_parent_lock(
-        db,
-        &auth,
-        ("account", super::helpers::token_sub(person)?),
-        move || async move { super::tokens::run_cleanup(&cleanup).await },
-        move || async move {
-            auth_request(
-                &activity,
-                Method::GET,
-                "/namespaces/org-a/session-start",
-                Value::Null,
-                Some(&bearer),
-            )
-            .await
-        },
-    )
-    .await?;
-    assert_eq!(ended.agent_sign_ins, 1);
+    assert_eq!(super::tokens::run_cleanup(&auth).await?.agent_sign_ins, 1);
+    let refused = call_session_start(&auth, &tool).await?;
     response_json(refused, StatusCode::UNAUTHORIZED).await?;
     let ending = connection_history(&auth, person, sid).await?["ending"].clone();
     assert_eq!(ending["reason"], "unused");
@@ -4913,9 +4924,9 @@ async fn seed_sign_in_order(
     let (used_once, _) = linked_sign_in(auth, &person, (&prompt, &agent)).await?;
     at(40);
     let never_newer = connection(auth, token(&person)?, "Never newer").await?;
-    at(50);
+    at(80);
     start(auth, token(&tool)?, "").await?;
-    at(60);
+    at(90);
     let mut tied = Vec::new();
     for _ in 0..2 {
         let (sid, _) = linked_sign_in(auth, &person, (&prompt, &agent)).await?;

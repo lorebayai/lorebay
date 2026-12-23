@@ -64,7 +64,7 @@ moon run root:entities-check-server
 | `help_email` | None | Email address for help, given by discovery to anyone who reaches the server; the web's "Email us" writes to it and isn't shown without it. Any other value refuses start |
 | `org.name`, `org.slug` | `Team`, `team` | Name and slug of the bootstrap org |
 | `org.bootstrap` | `true` | Creates or renames the org at start; off refuses a users file |
-| `identity` | 900s access tokens, 2592000s refresh tokens | Required `hash_key` (64 lowercase hex characters, shared across processes); token lifetimes, sign-in and registration limits |
+| `identity` | 900s access tokens, 7862400s refresh tokens | Required `hash_key` (64 lowercase hex characters, shared across processes); token lifetimes, sign-in and registration limits. A CLI sign-in ends after 90 days unused. The renewal lifetime is a day longer by default, so that rule decides while access tokens live less than a day; a shorter renewal lifetime ends an unused sign-in sooner |
 | `bot_check.provider`, `bot_check.site_key`, `bot_check.secret_key` | `none`, unset keys | `turnstile` and `hcaptcha` both require a site key and secret key. The server logs invalid settings and disables bot checks. |
 | `release.<surface>` | Surface default | Overrides for Core and host surfaces. Default-off surfaces include `comments`, `personal_spaces`, `previews` and `rich_previews`; enable previews with `release.previews`/`release.rich_previews`. With `release.pins = false` pin routes answer `501 server.feature_unsupported` and discovery and OpenAPI omit them. Unknown names are ignored and logged |
 | `audit` | `false` | On keeps an audit log for every org; a Personal namespace keeps none |
@@ -74,7 +74,7 @@ moon run root:entities-check-server
 | `http`, `telemetry` | Each crate's defaults | HTTP proxies and telemetry |
 | `notifier`, `notifications`, `previews` | Empty | Owning crate's config (`notifications`/`unsubscribe`/`inbox` on; `/v1/me/notification-settings` checks auth before email; `/inbox` & `{update}` `web_api`+`inbox`, counts & mark-read Internal, Public 404; `previews.grant_key`/`previews.grant_key_previous` take 64 lowercase hex chars, unset logs when `previews` is on and refuses grants with 500 and preview images with 403, invalid refuses start; `previews.renderer_url` is the renderer sidecar's origin, and `previews.render_source_url` the one it reads files from (default: the Render listener; a sidecar in its own container needs a `render_listen_address` it can reach and this key)) |
 | `timers.<name>` | `claim_lease=30m`, `quiet=4h`, `quiet_early=30m`, `request_reminder=4h`, `lapse=24h`, `digest=24h`, `sign_in_unused=45d`, `sign_in_disconnect=90d`, `sign_in_retention=30d`, `oauth_client_unused=7d` | Whole durations with `s`, `m`, `h` or `d`; 1 second to 3650 days |
-| `core.check_findings_shown` | `20` | Entries of finding history each goal check shows, newest first; a run of failures counts as one. A positive whole number |
+| `core.check_findings_shown`, `core.kept_slugs_max` | `20`, `10` | Entries of finding history each goal check shows, newest first, a run of failures counting as one; old addresses a namespace keeps, past which a change to a new one is refused. Positive whole numbers |
 
 Public answers 404 to `…/preview[/text]` and `…/preview-grants[/renewals]`.
 Public `/previews/…` answers carry no `exit_code`.

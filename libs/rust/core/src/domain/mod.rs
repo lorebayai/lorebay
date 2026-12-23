@@ -213,8 +213,8 @@ pub enum CallerError {
     },
     #[error("A session key must be at most 256 UTF-8 bytes.")]
     InvalidSession,
-    #[error("This tool is connected to {own} only. Connect it to {called} separately.")]
-    OtherNamespace { own: String, called: String },
+    #[error("This tool is connected to {own} only.")]
+    OtherNamespace { own: String },
     #[error("A person is required")]
     PersonRequired,
     /// The caller policy's or Entitlements' refusal.

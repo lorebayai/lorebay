@@ -672,6 +672,13 @@ export function isUnchecked(view: TaskView) {
   );
 }
 
+/** The line's message when nothing is checked: an accepted result no longer asks for a check. */
+export function uncheckedKey(view: TaskView) {
+  return view.scene.status === "accepted"
+    ? "web.tasks.seeTested"
+    : "web.tasks.notChecked";
+}
+
 function checksWords(view: TaskView) {
   return view.tested.length
     ? (view.verifiedCount ?? checkedWords(view.tested))
@@ -689,6 +696,8 @@ export function ChecksSummary({
   const t = useTranslations();
   const unchecked = isUnchecked(view);
   const words = unchecked ? t("web.tasks.notChecked") : checksWords(view);
+  // Only the line that opens the list changes; the list still says nothing was checked.
+  const line = unchecked ? t(uncheckedKey(view)) : words;
   const figure = view.tested.length > 0 && !unchecked;
   const [open, setOpen] = useState(
     Boolean(view.initialTested || view.initialCheck || view.initialTestedRow),
@@ -708,7 +717,7 @@ export function ChecksSummary({
     <span className={tested.body}>
       {figure && <Pips items={view.tested} />}
       {!view.tested.length && <span>Tested</span>}
-      <bdi>{words}</bdi>
+      <bdi>{line}</bdi>
       {unchecked && <Icon icon={ChevronRight} />}
     </span>
   );
@@ -728,7 +737,7 @@ export function ChecksSummary({
           variant="ghost"
           size="touch"
           className={[tested.summary, className].filter(Boolean).join(" ")}
-          aria-label={view.tested.length > 0 ? `Tested, ${words}` : undefined}
+          aria-label={view.tested.length > 0 ? `Tested, ${line}` : undefined}
           aria-haspopup="dialog"
           onClick={() => {
             setOpen(true);
@@ -771,7 +780,7 @@ export function ChecksSummary({
           <Button
             variant="ghost"
             className={[tested.summary, className].filter(Boolean).join(" ")}
-            aria-label={view.tested.length > 0 ? `Tested, ${words}` : undefined}
+            aria-label={view.tested.length > 0 ? `Tested, ${line}` : undefined}
           />
         }
       >

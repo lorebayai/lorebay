@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use axum::Router;
 use axum::body::{Body, Bytes, to_bytes};
 use axum::http::{Extensions, HeaderMap, Method, Request, StatusCode};
@@ -2578,6 +2578,32 @@ pub(super) async fn count_where(
 pub(super) fn aligned_now() -> Result<SystemTime> {
     let secs = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     Ok(UNIX_EPOCH + Duration::from_secs(secs))
+}
+
+/// One minute before an hour boundary: two minutes on, a call is due to save its use.
+pub(super) fn before_next_hour() -> Result<SystemTime> {
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    Ok(UNIX_EPOCH + Duration::from_secs(secs / 3600 * 3600 - 60))
+}
+
+/// Verifies `bearer` while another transaction holds the row its use is saved on.
+pub(super) async fn assert_verifies_without_waiting(
+    parts: &Parts,
+    bearer: &str,
+    observer: &DatabaseConnection,
+    (table, id): (&'static str, Uuid),
+) -> Result<()> {
+    let held = hold_row(observer, table, ("id", id), LockType::Update).await?;
+    // A save queued behind the held row shows as a lock waiter before the call returns.
+    tokio::select! {
+        verified = verify_token(parts, bearer) => assert!(verified?.is_some()),
+        waiting = wait_for_database_lock_waiters(observer, 1, |_| true) => {
+            waiting?;
+            bail!("the call waited for the held row");
+        }
+    }
+    held.rollback().await?;
+    Ok(())
 }
 
 pub(super) async fn read_sign_in_request(

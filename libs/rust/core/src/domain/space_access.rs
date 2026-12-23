@@ -273,11 +273,7 @@ async fn wrong_namespace_error(
     else {
         return Ok(TenantError::NotFound);
     };
-    Ok(CallerError::OtherNamespace {
-        own: own.name,
-        called: slug.to_owned(),
-    }
-    .into())
+    Ok(CallerError::OtherNamespace { own: own.name }.into())
 }
 
 pub async fn resolve_space(

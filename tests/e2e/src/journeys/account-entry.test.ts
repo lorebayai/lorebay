@@ -13,6 +13,7 @@ import {
   SetupLinkPage,
   SignUpPage,
 } from "../pages/account-entry";
+import { expectGenericPage } from "../pages/notices";
 import { SignInPage } from "../pages/sign-in";
 
 test("web/account/accounts: Sign up only where this server lets people in", async ({
@@ -61,11 +62,12 @@ test("web/account/accounts: Ask for a password reset only where the account stor
     return;
   }
   if (!test.needs("account.recovery")) {
-    // TODO(#675): expect no "Forgot your password?" link and no form at its address.
-    await test.step("a reset request where the account store offers none sends no link", async () => {
+    await test.step("the sign-in page offers no Forgot your password?, and its address is unknown", async () => {
+      await signInPage.open();
+      await signInPage.expectShown();
+      await signInPage.expectNoRecovery();
       await recovery.open();
-      await recovery.request(email);
-      await recovery.expectRefused();
+      await expectGenericPage(page);
     });
     return;
   }

@@ -32,8 +32,7 @@ use lorebay_core::{
     Person, PersonRequestContent, PersonRequestSource, PersonalContextAccess, Refusal, RefusalKind,
     SpaceJoinPrompt, SpaceRole, TaskFilters, TaskGroupQuery, Tenant, TenantDetails, TenantKind,
     TenantSlug, WriteOperation, add_space_member, create_space_as_owner, create_task,
-    get_space_join_prompt, list_task_groups, person_by_id, submit_person_request,
-    tenant_slug_availability, tenants_by_id, tenants_by_slug,
+    get_space_join_prompt, list_task_groups, person_by_id, submit_person_request, tenants_by_id,
 };
 use lorebay_database::{Backend, WRITE_BOUND};
 use lorebay_http::{
@@ -58,17 +57,20 @@ use uuid::Uuid;
 
 use crate::conformance::keys::CapturingKeys;
 
+use super::named_agents::connection_history;
+
 use super::helpers::{
     AuthHarness, InMemoryAccountMap, KeySource, MAX_RESPONSE_BODY_BYTES, OAUTH_REDIRECT,
     PKCE_CHALLENGE, PKCE_VERIFIER, SettableClock, TestDatabase, UNVERIFIED, agent_sign_in,
     aligned_now, approved_device_code, assert_agent_ended, assert_agent_ended_detail,
     assert_cli_ended, assert_cli_ended_http, assert_device_code_requires_fresh_sign_in,
-    assert_personal_access, auth_json, auth_request, auth_request_with_headers, cli_sign_in,
-    create_browser_session, decode_claims_payload, default_bases, future_org_id, hold_row,
-    join_agent_setup, load_users_into, past_org_id, pending_device_code, person_id_in,
-    read_sign_in_request, register_and_authorize, resolve_agent, response_json,
-    timers_with_retention, token, token_sid, token_sub, until, verify_token,
-    wait_for_database_lock_waiters, with_database, with_observed_sqlite,
+    assert_personal_access, assert_verifies_without_waiting, auth_json, auth_request,
+    auth_request_with_headers, before_next_hour, cli_sign_in, create_browser_session,
+    decode_claims_payload, default_bases, future_org_id, hold_row, join_agent_setup,
+    load_users_into, past_org_id, pending_device_code, person_id_in, read_sign_in_request,
+    register_and_authorize, resolve_agent, response_json, timers_with_retention, token, token_sid,
+    token_sub, until, verify_token, wait_for_database_lock_waiters, with_database,
+    with_observed_sqlite,
 };
 
 lorebay_testkit::identity_fixture!();
@@ -539,8 +541,8 @@ async fn token_outlives_username_rename() -> Result<()> {
             initial_bindings(&parts_a, alice_account, org_a, (&cli, &agent)).await?;
 
         rename_and_wait(db, &harness, alice_account, (org_a, &person_id), "alicia").await?;
-        assert!(harness.personal_tenant("alice").await.is_err());
-        let holder = claim_renamed_username(db, &harness, &auth_a).await?;
+        let bob_token = cli_sign_in(&auth_a, "bob").await?;
+        let holder = token_caller(&auth_a, token(&bob_token)?, "org-a").await?;
         verify_rename_identity(
             &auth_a,
             &parts_a,
@@ -935,55 +937,6 @@ async fn removed_history(harness: &AuthHarness) -> Result<(Uuid, Person)> {
     Ok((past_org, removed))
 }
 
-async fn claim_renamed_username(
-    db: &TestDatabase,
-    harness: &AuthHarness,
-    auth_a: &AuthState,
-) -> Result<Caller> {
-    let bob = account_id_of(harness, "bob").await?;
-    let original_personal = harness.personal_tenant("bob").await?;
-    change_profile(
-        &harness.state,
-        bob,
-        ProfileChange::builder()
-            .username(TenantSlug::try_from("alice".to_owned())?)
-            .build(),
-    )
-    .await?;
-    let bob_personal = harness.personal_tenant("alice").await?;
-    assert_eq!(bob_personal.id, original_personal.id);
-    let transaction = harness.state.database.connection().begin().await?;
-    assert!(
-        !tenant_slug_availability(
-            &transaction,
-            &TenantSlug::try_from("alice".to_owned())?,
-            TenantKind::Personal,
-        )
-        .await?
-        .available
-    );
-    transaction.commit().await?;
-    assert_ne!(bob_personal.id, harness.personal_tenant("alicia").await?.id);
-    let runner = harness.start_job(db).await?;
-    until(Duration::from_secs(10), async || {
-        let tx = harness.state.database.connection().begin().await?;
-        let free = tenant_slug_availability(
-            &tx,
-            &TenantSlug::try_from("bob".to_owned())?,
-            TenantKind::Personal,
-        )
-        .await?
-        .available;
-        tx.commit().await?;
-        Ok(free.then_some(()))
-    })
-    .await?;
-    runner.stop().await;
-    let bob_token = cli_sign_in(auth_a, "bob").await?;
-    let holder = token_caller(auth_a, token(&bob_token)?, "org-a").await?;
-    Ok(holder)
-}
-
 async fn verify_token_continuity(
     (auth_a, parts_a): (&AuthState, &Parts),
     (cli, agent): (&Value, &Value),
@@ -1128,18 +1081,6 @@ async fn verify_rename_identity(
         StatusCode::OK,
     )
     .await?;
-    response_json(
-        auth_request(
-            auth,
-            Method::GET,
-            "/namespaces/alice/people",
-            Value::Null,
-            Some(token(browser)?),
-        )
-        .await?,
-        StatusCode::NOT_FOUND,
-    )
-    .await?;
     let after = verify_token(parts, token(browser)?)
         .await?
         .context("missing browser after rename")?;
@@ -1225,20 +1166,6 @@ async fn rename_and_wait(
         let person = person_by_id(&tx, &org_a.to_string(), person_id).await?;
         tx.commit().await?;
         Ok(person.filter(|p| p.username == new_username).map(|_| ()))
-    })
-    .await?;
-    until(Duration::from_secs(10), async || {
-        let tx = harness.state.database.connection().begin().await?;
-        let free = tenant_slug_availability(
-            &tx,
-            &TenantSlug::try_from("alice".to_owned())?,
-            TenantKind::Personal,
-        )
-        .await?
-        .available;
-        let existing = tenants_by_slug(&tx, &["alice".to_owned()]).await?;
-        tx.commit().await?;
-        Ok((free && existing.is_empty()).then_some(()))
     })
     .await?;
     runner.stop().await;
@@ -2063,6 +1990,159 @@ async fn run_cleanup_and_end_sessions(
 }
 
 #[tokio::test]
+async fn verify_token_accepts_agent_when_its_sign_in_is_locked() -> Result<()> {
+    with_database(verify_agent_while_sign_in_is_held).await
+}
+
+#[tokio::test]
+async fn verify_token_accepts_agent_when_sqlite_is_locked() -> Result<()> {
+    with_observed_sqlite(verify_agent_while_sign_in_is_held).await
+}
+
+#[tokio::test]
+async fn verify_token_accepts_cli_without_waiting_when_its_sign_in_is_held() -> Result<()> {
+    with_database(async |db| {
+        // Only Postgres locks one row rather than the database.
+        let Some(observer) = db.observer.as_ref() else {
+            return Ok(());
+        };
+        let harness = AuthHarness::new(db).await?;
+        let t0 = before_next_hour()?;
+        harness.clock.set(t0);
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let cli = cli_sign_in(&auth, "alice").await?;
+        harness.clock.set(t0 + Duration::from_secs(120));
+        let row = ("person_sign_in", token_sid(&cli)?);
+        assert_verifies_without_waiting(&parts, token(&cli)?, observer, row).await
+    })
+    .await
+}
+
+// Holding a row on SQLite takes the database's write lock; plain `with_database` has no observer there.
+async fn verify_agent_while_sign_in_is_held(db: &TestDatabase) -> Result<()> {
+    let Some(observer) = db.observer.as_ref() else {
+        return Ok(());
+    };
+    let harness = AuthHarness::new(db).await?;
+    let t0 = aligned_now()?;
+    harness.clock.set(t0);
+    let org = past_org_id(1);
+    harness.create_org(org, "org-a").await?;
+    let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
+    let cli = cli_sign_in(&auth, "alice").await?;
+    let (_, agent) = agent_sign_in(&auth, token(&cli)?, "held-agent").await?;
+    let sid = token_sid(&agent)?;
+    let before = connection_history(&auth, &cli, sid).await?;
+
+    harness.clock.set(t0 + Duration::from_secs(120));
+    let held = hold_row(observer, "agent_sign_in", ("id", sid), LockType::Update).await?;
+    let verified = verify_token(&parts, token(&agent)?).await?;
+    held.rollback().await?;
+
+    assert!(verified.is_some());
+    let after = connection_history(&auth, &cli, sid).await?;
+    assert_eq!(after["last_used_at"], before["last_used_at"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn verify_token_ends_idle_cli_sign_in_when_first_try_is_rolled_back() -> Result<()> {
+    with_database(async |db| {
+        // Only Postgres rolls back a transaction that waits too long for a row.
+        let Some(observer) = db.observer.as_ref() else {
+            return Ok(());
+        };
+        let mut harness = AuthHarness::new(db).await?;
+        let config = Config::builder()
+            .hash_key(Secret::from("0".repeat(64)))
+            .access_token_lifetime_seconds(91_u64 * 86_400)
+            .build();
+        harness
+            .configure(config, harness.store.clone(), Vec::new())
+            .await?;
+        let t0 = aligned_now()?;
+        harness.clock.set(t0);
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let cli = cli_sign_in(&auth, "alice").await?;
+
+        harness.clock.set(t0 + Duration::from_secs(90 * 86_400));
+        let held = hold_row(
+            observer,
+            "account",
+            ("id", token_sub(&cli)?),
+            LockType::Update,
+        )
+        .await?;
+        tokio::try_join!(
+            assert_cli_ended(&parts, token(&cli)?, CliSignInEndReason::Unused),
+            release_after_first_try(observer, held),
+        )?;
+        Ok(())
+    })
+    .await
+}
+
+async fn release_after_first_try(
+    observer: &DatabaseConnection,
+    held: DatabaseTransaction,
+) -> Result<()> {
+    let first = until(Duration::from_secs(5), || async {
+        let waiting = lock_waiters(observer).await?;
+        Ok((!waiting.is_empty()).then_some(waiting))
+    })
+    .await?;
+    // Only the database's time limit can end that wait while the row is held.
+    until(Duration::from_secs(5), || async {
+        let waiting = lock_waiters(observer).await?;
+        Ok((!waiting.iter().any(|pid| first.contains(pid))).then_some(()))
+    })
+    .await?;
+    held.rollback().await?;
+    Ok(())
+}
+
+async fn lock_waiters(observer: &DatabaseConnection) -> Result<Vec<i32>> {
+    let waiting = observer
+        .query_all(
+            Query::select()
+                .column(Alias::new("pid"))
+                .from(Alias::new("pg_stat_activity"))
+                .and_where(
+                    Expr::col(Alias::new("datname")).eq(Func::cust(Alias::new("current_database"))),
+                )
+                .and_where(Expr::col(Alias::new("wait_event_type")).eq("Lock")),
+        )
+        .await?;
+    waiting
+        .into_iter()
+        .map(|row| row.try_get_by_index(0).map_err(Into::into))
+        .collect()
+}
+
+#[tokio::test]
+async fn refresh_token_succeeds_after_89_days_with_default_config() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let t0 = aligned_now()?;
+        harness.clock.set(t0);
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let cli = cli_sign_in(&auth, "alice").await?;
+        let refresh_token = cli["refresh_token"].as_str().context("refresh token")?;
+
+        harness.clock.set(t0 + Duration::from_secs(89 * 86_400));
+        rotate_str(&auth, Some("lorebay-cli"), refresh_token).await?;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn refresh_reuse_window_returns_successor_within_ten_seconds_and_ends_owner_at_ten_seconds()
 -> Result<()> {
     with_database(async |db| {
@@ -2701,12 +2781,11 @@ async fn assert_expired_history_keeps_refreshed_owners(
     harness.clock.set(t0 + Duration::from_secs(20 * 86_400));
     let (r2, _) = rotate_str(auth, Some("lorebay-cli"), &r1).await?;
     let (ar2, _) = rotate_str(auth, Some(&agent2_client), &ar1).await?;
-    harness.clock.set(t0 + Duration::from_secs(31 * 86_400));
-    assert_oauth_invalid_grant(refresh_oauth_response(auth, "lorebay-cli", &r0).await?).await?;
-    rotate_str(auth, Some("lorebay-cli"), &r2).await?;
     harness.clock.set(t0 + Duration::from_secs(80 * 86_400));
     let (ar3, _) = rotate_str(auth, Some(&agent2_client), &ar2).await?;
-    harness.clock.set(t0 + Duration::from_secs(91 * 86_400));
+    harness.clock.set(t0 + Duration::from_secs(92 * 86_400));
+    assert_oauth_invalid_grant(refresh_oauth_response(auth, "lorebay-cli", &r0).await?).await?;
+    rotate_str(auth, Some("lorebay-cli"), &r2).await?;
     assert_oauth_invalid_grant(refresh_oauth_response(auth, &agent2_client, &ar0).await?).await?;
     rotate_str(auth, Some(&agent2_client), &ar3).await?;
 
@@ -2851,15 +2930,15 @@ async fn assert_unreplayed_cleanup_removes_after_original_expiry(
     harness.clock.set(t0 + Duration::from_secs(20 * 86_400));
     let (cx2, _) = rotate_str(auth, Some("lorebay-cli"), &cx1).await?;
     let (ax2, _) = rotate_str(auth, Some(&agent2_client), &ax1).await?;
-    harness.clock.set(t0 + Duration::from_secs(31 * 86_400));
-    let cleaned_31d = run_cleanup(auth).await?;
-    assert!(cleaned_31d.refresh_token_history >= 2);
-    assert_oauth_invalid_grant(refresh_oauth_response(auth, "lorebay-cli", &cx0).await?).await?;
-    rotate_str(auth, Some("lorebay-cli"), &cx2).await?;
     harness.clock.set(t0 + Duration::from_secs(60 * 86_400));
     let (ax3, _) = rotate_str(auth, Some(&agent2_client), &ax2).await?;
-    harness.clock.set(t0 + Duration::from_secs(91 * 86_400));
-    assert!(run_cleanup(auth).await?.refresh_token_history >= 1);
+    // The agent's rows expire on day 90, the command line's on day 91.
+    harness.clock.set(t0 + Duration::from_secs(90 * 86_400));
+    assert!(run_cleanup(auth).await?.refresh_token_history >= 2);
+    harness.clock.set(t0 + Duration::from_secs(92 * 86_400));
+    assert!(run_cleanup(auth).await?.refresh_token_history >= 2);
+    assert_oauth_invalid_grant(refresh_oauth_response(auth, "lorebay-cli", &cx0).await?).await?;
+    rotate_str(auth, Some("lorebay-cli"), &cx2).await?;
     assert_oauth_invalid_grant(refresh_oauth_response(auth, &agent2_client, &ax0).await?).await?;
     rotate_str(auth, Some(&agent2_client), &ax3).await?;
 
