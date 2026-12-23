@@ -248,7 +248,9 @@
 }
 
 .arrow {
+  display: inline-block;
   margin-inline: var(--space-3xs);
+  scale: var(--inline-direction-sign) 1;
 }
 
 .body,

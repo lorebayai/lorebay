@@ -76,10 +76,10 @@ function FieldValue({ before, after, ltr }: FieldRevision) {
         →
       </span>
       <VisuallyHidden> becomes </VisuallyHidden>{" "}
-      {samePrefix && <>{value(before)} </>}
-      {addition && (
-        <DiffMark kind="addition">{value(addition.trimStart())}</DiffMark>
-      )}
+      <bdi dir={ltr ? "ltr" : "auto"}>
+        {samePrefix && `${before} `}
+        <DiffMark kind="addition">{addition.trimStart()}</DiffMark>
+      </bdi>
     </>
   );
 }
