@@ -21,7 +21,7 @@ import { acceptWords } from "./model";
 import { Pips, TaskLink } from "./frame";
 import { PinnedReview } from "./pinned-review";
 import { showsTested } from "./review-bar";
-import { TestedRows } from "./tested-popover";
+import { isUnchecked, TestedRows } from "./tested-popover";
 import { checkedWords, type TaskView } from "./use-task";
 import decisionCss from "./decision.module.css";
 import tabsCss from "./tabs.module.css";
@@ -126,12 +126,18 @@ export function TaskResultReview(
 }
 
 function TestedLabel({ view }: { view: TaskView }) {
+  const t = useTranslations();
+  const unchecked = isUnchecked(view);
   return (
     <span className={decisionCss.testedSummary}>
       <span>Tested</span>
       <span className={decisionCss.figure}>
-        <Pips items={view.tested} />
-        <bdi>{view.verifiedCount ?? checkedWords(view.tested)}</bdi>
+        {!unchecked && <Pips items={view.tested} />}
+        <bdi>
+          {unchecked
+            ? t("web.tasks.notChecked")
+            : (view.verifiedCount ?? checkedWords(view.tested))}
+        </bdi>
       </span>
     </span>
   );
