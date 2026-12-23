@@ -29,11 +29,21 @@ import time
 def _process_start() -> float:
     now = time.monotonic()
     try:
-        _, sep, rest = Path("/proc/self/stat").read_text(encoding="utf-8").rpartition(")")
-        if not sep:
-            return now
-        age = time.clock_gettime(time.CLOCK_BOOTTIME) - int(rest.split()[19]) / os.sysconf("SC_CLK_TCK")
-    except (OSError, ValueError, AttributeError, IndexError, ZeroDivisionError):
+        if sys.platform == "darwin":
+            proc_pidinfo = ctypes.CDLL(None).proc_pidinfo
+            proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+            proc_pidinfo.restype = ctypes.c_int
+            info = ctypes.create_string_buffer(136)
+            if proc_pidinfo(os.getpid(), 3, 0, info, 136) != 136:
+                return now
+            seconds, micros = (ctypes.c_uint64 * 2).from_buffer(info, 120)
+            age = time.time() - seconds - micros / 1e6
+        else:
+            _, sep, rest = Path("/proc/self/stat").read_text(encoding="utf-8").rpartition(")")
+            if not sep:
+                return now
+            age = time.clock_gettime(time.CLOCK_BOOTTIME) - int(rest.split()[19]) / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, AttributeError, IndexError, ZeroDivisionError, ctypes.ArgumentError):
         return now
     # hooks.json ends a hook at 3 s, so an age of a minute is a misread clock.
     return now - age if 0 <= age < 60 else now
