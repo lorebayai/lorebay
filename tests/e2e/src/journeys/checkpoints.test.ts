@@ -179,13 +179,34 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
       await watching.expectLiveCheckpoint("Moved checkpoint 3");
     });
 
+    const [spaces] = toolRecord<{ items: { caller_person_id: string }[] }>(
+      await laptop.call("list_spaces", {}),
+    ).items;
+    const to = spaces?.caller_person_id;
+
+    await test.step("the person's picked answer stays as a receipt", async () => {
+      toolRecord(
+        await toolWrite(laptop, "ask_question", {
+          task_id,
+          space_id: space.id,
+          to,
+          question: "Keep the old pages?",
+          options: [{ label: "Keep them" }, { label: "Move them" }],
+        }),
+      );
+      await taskPage.openLive(org.slug, space.slug, key);
+      await session.page.getByRole("button", { name: "Open question" }).click();
+      await session.page.getByRole("button", { name: "Move them" }).click();
+      // The answer is held for undo before it is sent.
+      await expect(session.page.locator("[data-canvas-overlay]")).toContainText(
+        "Answered · you · Move them",
+        { timeout: 30_000 },
+      );
+    });
+
     await test.step("a request answered by someone else doesn't turn into the next one", async () => {
-      const [spaces] = toolRecord<{ items: { caller_person_id: string }[] }>(
-        await laptop.call("list_spaces", {}),
-      ).items;
       for (const action of ["Publish the guides", "Publish the reference"]) {
         const asked = { task_id, space_id: space.id, action, values: [] };
-        const to = spaces?.caller_person_id;
         toolRecord(await toolWrite(laptop, "ask_approval", { ...asked, to }));
       }
       const elsewhere = await session.page.context().newPage();
@@ -196,7 +217,7 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
       await elsewhere.getByRole("button", open).click();
       await elsewhere.getByRole("button", { name: "Approve" }).click();
       const panel = session.page.locator("[data-canvas-overlay]");
-      await expect(panel).toContainText("No longer waiting");
+      await expect(panel).toContainText("Approved · you");
       await expect(panel).not.toContainText("Publish the reference");
       await elsewhere.close();
     });
