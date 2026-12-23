@@ -75,7 +75,8 @@ const keys = new Set(
   ),
 );
 const used = new Set();
-for (const root of ["libs/ts/ui/src", "libs/ts/web/src"])
+for (const root of ["libs/ts/ui/src", "libs/ts/web/src"]) {
+  const pkg = path.basename(path.dirname(root));
   for (const name of globSync("**/*.{ts,tsx}", { cwd: root })) {
     if (/(^|\/)(sample|story-data)\/|\.stories\.tsx$/.test(name)) continue;
     const literals = read(path.join(root, name)).matchAll(
@@ -85,12 +86,13 @@ for (const root of ["libs/ts/ui/src", "libs/ts/web/src"])
       const [from, area] = key.split(".");
       used.add(key);
       if (!keys.has(key)) problems.push(`${root}/${name}: no message ${key}`);
-      else if (area !== areaOf(name) && !baseAreas[from].includes(area))
+      else if (from !== pkg || area !== areaOf(name))
         problems.push(
-          `${root}/${name}: ${key} belongs to another area than ${areaOf(name)}`,
+          `${root}/${name}: ${key} is not one of ${pkg}.${areaOf(name)}'s keys`,
         );
     }
   }
+}
 for (const key of keys)
   if (!used.has(key) && !readWhole.some((prefix) => key.startsWith(prefix)))
     problems.push(`${key}: no source reads it`);
@@ -98,20 +100,21 @@ for (const key of keys)
 /** The areas each page of the web app is sent: its own and those of the layouts above it. */
 function routeAreas() {
   const app = "apps/app/src/app";
+  // Route folders hold brackets, which a glob pattern reads as character classes.
+  const layouts = globSync("**/layout.tsx", { cwd: app });
+  const areasOf = (file) => {
+    const web = read(path.join(app, file)).match(
+      /@lorebay\/web\/next\/([\w/-]+)/,
+    );
+    const list = web && read(`libs/ts/web/src/next/${web[1]}.tsx`);
+    const given = list?.match(/withAreas\(\s*\[([^\]]*)\]/)?.[1] ?? "";
+    return [...given.matchAll(/"(\w+)"/g)].map(([, area]) => area);
+  };
   return globSync("**/page.tsx", { cwd: app }).map((page) => {
-    const segments = page.split("/").slice(0, -1);
-    const files = segments
-      .map((_, at) => path.join(...segments.slice(0, at + 1), "layout.tsx"))
-      .concat("layout.tsx", page);
-    const areas = globSync(files, { cwd: app }).flatMap((file) => {
-      const web = read(path.join(app, file)).match(
-        /@lorebay\/web\/next\/([\w/-]+)/,
-      );
-      const list = web && read(`libs/ts/web/src/next/${web[1]}.tsx`);
-      const given = list?.match(/withAreas\(\s*\[([^\]]*)\]/)?.[1] ?? "";
-      return [...given.matchAll(/"(\w+)"/g)].map(([, area]) => area);
-    });
-    return { page, areas };
+    const above = layouts.filter((layout) =>
+      page.startsWith(layout.slice(0, -"layout.tsx".length)),
+    );
+    return { page, areas: [...above, page].flatMap(areasOf) };
   });
 }
 
