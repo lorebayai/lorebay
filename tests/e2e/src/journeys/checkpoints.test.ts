@@ -178,6 +178,28 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
       await taskPage.expectLiveCheckpoint("Moved checkpoint 3");
       await watching.expectLiveCheckpoint("Moved checkpoint 3");
     });
+
+    await test.step("a request answered by someone else doesn't turn into the next one", async () => {
+      const [spaces] = toolRecord<{ items: { caller_person_id: string }[] }>(
+        await laptop.call("list_spaces", {}),
+      ).items;
+      for (const action of ["Publish the guides", "Publish the reference"]) {
+        const asked = { task_id, space_id: space.id, action, values: [] };
+        const to = spaces?.caller_person_id;
+        toolRecord(await toolWrite(laptop, "ask_approval", { ...asked, to }));
+      }
+      const elsewhere = await session.page.context().newPage();
+      await taskPage.openLive(org.slug, space.slug, key);
+      await elsewhere.goto(session.page.url());
+      const open = { name: "Open question" };
+      await session.page.getByRole("button", open).click();
+      await elsewhere.getByRole("button", open).click();
+      await elsewhere.getByRole("button", { name: "Approve" }).click();
+      const panel = session.page.locator("[data-canvas-overlay]");
+      await expect(panel).toContainText("No longer waiting");
+      await expect(panel).not.toContainText("Publish the reference");
+      await elsewhere.close();
+    });
   } else {
     await record(3);
   }
