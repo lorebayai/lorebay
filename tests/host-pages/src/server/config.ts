@@ -13,6 +13,7 @@ const environment = z.object({
       "space_mode",
       "settings",
       "second-step",
+      "hosted",
     ])
     .default("rail"),
 });

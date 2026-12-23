@@ -170,6 +170,11 @@ export interface Host {
   readonly bases: Bases;
   readonly session: WebSession;
   readonly auth: WebAuth;
+  /** The account store's rule for a hosted sign-up; without it the page prints none and checks no length. */
+  readonly passwordRule?: {
+    readonly sentence: string;
+    readonly minLength: number;
+  };
   /** The sentence each code field of the second step's page states; unset, the fields state none. */
   readonly secondStepCodeRules?: (locale: string) => {
     readonly authenticator: string;

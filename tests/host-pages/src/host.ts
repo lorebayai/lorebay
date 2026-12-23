@@ -6,6 +6,7 @@ import {
   type NavMode,
 } from "@lorebay/web";
 import { coreRoles, getConfig, ossAuth, ossSession } from "@lorebay/web/server";
+import { hostedAccountAuth } from "./hosted-account";
 import { secondStepAuth } from "./second-step";
 import { getConfig as getFixtureConfig } from "./server/config";
 
@@ -26,9 +27,14 @@ export const host: Host = {
   },
   session: ossSession,
   get auth() {
-    return getFixtureConfig().WEB__FIXTURE__VARIANT === "second-step"
-      ? secondStepAuth
-      : ossAuth;
+    const variant = getFixtureConfig().WEB__FIXTURE__VARIANT;
+    if (variant === "hosted") return hostedAccountAuth;
+    return variant === "second-step" ? secondStepAuth : ossAuth;
+  },
+  get passwordRule() {
+    return getFixtureConfig().WEB__FIXTURE__VARIANT === "hosted"
+      ? { sentence: "Use at least 8 characters.", minLength: 8 }
+      : undefined;
   },
   get secondStepCodeRules() {
     return getFixtureConfig().WEB__FIXTURE__VARIANT === "second-step"

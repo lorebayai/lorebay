@@ -6,12 +6,15 @@ import { readAccountDiscovery, readDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import type { SetupLinkContext } from "../../server/auth";
 import { slotContext } from "../../slots";
+import { passwordRule } from "../../views/account/accounts/sign-up/account-validation";
 import { signUpAction } from "../actions/sign-up";
 import {
   challengeDelivery,
   documentBotCheck,
+  emailSignUpOffered,
   entryMethods,
   releasedEntryAddress,
+  signUpDrawn,
 } from "../auth/account-entry";
 import { returnPath } from "../auth/auth-action";
 import {
@@ -44,6 +47,18 @@ export async function SignUpPageContent({
   const released = releasedSurfaces(discovery);
   const hosted = modes.sign_up === "hosted";
   const signUp = policy ?? "closed";
+  const emailSignUp = emailSignUpOffered(discovery);
+  const offered = {
+    ...methods,
+    password: emailSignUp,
+    emailLink: emailSignUp && !setup && methods.emailLink,
+  };
+  const choices = setup ? [] : providers;
+  if (
+    signUpOffered(discovery, Boolean(setup)) &&
+    !signUpDrawn(discovery, Boolean(setup))
+  )
+    return <AuthLinkNotice access={{ address: url.href }} />;
   const botCheck = await documentBotCheck(
     signUpOffered(discovery, Boolean(setup)) ? config : null,
   );
@@ -57,12 +72,9 @@ export async function SignUpPageContent({
       signUp={signUp}
       setupLink={entry}
       hosted={hosted}
-      providers={setup ? [] : providers}
-      methods={{
-        ...methods,
-        password: !hosted,
-        emailLink: !setup && methods.emailLink,
-      }}
+      passwordRule={hosted ? host.passwordRule?.sentence : passwordRule}
+      providers={choices}
+      methods={offered}
       delivery={botCheck ? await challengeDelivery() : undefined}
       botCheck={botCheck}
       signInHref={releasedEntryAddress("sign_in", released, next)}
