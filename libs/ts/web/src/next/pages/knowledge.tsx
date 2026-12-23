@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 
 import { getKnowledgeRequest } from "../../api/knowledge";
 import { routePath } from "../../routes";
-import { decodePath, decodeSegment } from "../../routes/web-address";
+import { decodeSegment } from "../../routes/web-address";
 import { requestAddress, webAddress } from "../../server/address";
 import { redirectWithPageQuery } from "../../server/page-routes";
 import { call, WebApiError } from "../../server/caller";
@@ -73,9 +73,6 @@ async function redirectUnpublishedProposal(
 }
 
 async function readKnowledgePage(params: Params, search: Search) {
-  // Route params arrive percent-encoded, and the API client encodes them again.
-  const segments = decodePath(params.path ?? []);
-  if (!segments) notFound();
   const [{ frame }, page, timeZone] = await Promise.all([
     readFrameProjection(),
     readSpacePage({ namespace: params.namespace, space: params.space }),
@@ -87,7 +84,7 @@ async function readKnowledgePage(params: Params, search: Search) {
   const scope = { namespace: page.namespace.slug, space: page.space.slug };
   const resolvedBase = await resolveKnowledgeAddress({
     ...scope,
-    segments,
+    segments: params.path ?? [],
     requestedVersion,
     timeZone,
   });
@@ -163,10 +160,15 @@ export default async function KnowledgePage({
   searchParams: Promise<Search>;
 }) {
   const address = await requestAddress();
-  const [resolvedParams, resolvedSearch] = await Promise.all([
+  const [encodedParams, resolvedSearch] = await Promise.all([
     params,
     searchParams,
   ]);
+  // Next.js leaves the path percent-encoded, while entries and folders are named decoded.
+  const resolvedParams = {
+    ...encodedParams,
+    path: encodedParams.path?.map(decodeSegment),
+  };
   const result = await guardedRead(address, async () => {
     const access = await gate("knowledge");
     if (access.kind === "notice") return { kind: "notice" } as const;
@@ -206,7 +208,7 @@ export default async function KnowledgePage({
       ? {
           namespace: resolvedParams.namespace,
           space: resolvedParams.space,
-          path: resolvedParams.path.map(decodeSegment).join("/"),
+          path: resolvedParams.path.join("/"),
         }
       : {
           namespace: resolvedParams.namespace,

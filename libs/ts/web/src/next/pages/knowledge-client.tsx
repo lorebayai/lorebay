@@ -182,7 +182,7 @@ function resolveFolderSegments(
   if (!segments) {
     return {
       ok: false,
-      error: "Enter a folder name using letters or numbers.",
+      error: "Enter a folder name. A folder can’t be named “.” or “..”.",
     };
   }
   return { ok: true, segments };
