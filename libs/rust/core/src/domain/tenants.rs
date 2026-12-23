@@ -298,7 +298,7 @@ async fn move_slug(
     if !kept && slugs.count_old(tenant.id).await? >= u64::from(max.get()) {
         return Err(TenantError::SlugLimit {
             max,
-            name: tenant.name.clone(),
+            name: namespace_name(kind, tenant.name.clone()).name,
         });
     }
     claim_slug(transaction, slug, &id, kind).await?;

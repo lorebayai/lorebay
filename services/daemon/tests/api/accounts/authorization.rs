@@ -1746,6 +1746,31 @@ async fn browser_only_operation_refuses_an_agent() {
 }
 
 #[tokio::test]
+async fn agent_token_of_own_org_names_it_by_the_person_when_at_another_address() {
+    let server = two_people_with_personal_spaces().await;
+    let session = create_password_session_ok(&server, DEVICE_A).await;
+    let (_client, agent) = authorize_bound_agent(
+        &server,
+        AGENT_NAME,
+        session["access_token"].as_str().unwrap(),
+        &format!("{}/{TEST_USERNAME}", server.mcp_resource),
+        (TEST_USERNAME, None),
+    )
+    .await;
+    let detail = format!("This tool is connected to {TEST_USERNAME}'s org only.");
+    for slug in ["team", "nobody"] {
+        let path = api(&format!("/namespaces/{slug}"));
+        for response in [
+            request(&server, &agent, Method::GET, &path, Value::Null).await,
+            bound_mcp(&server, &agent, slug).await,
+        ] {
+            assert_eq!(response.json::<Value>().await.unwrap()["detail"], detail);
+        }
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn agent_token_at_another_org_names_its_org() {
     let server = two_people().await;
     let agent = server.authorize_agent(AGENT_NAME).await.tokens;
