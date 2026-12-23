@@ -196,6 +196,40 @@ async fn read_preview_draws_svg_text_and_loads_no_linked_file() {
 }
 
 #[tokio::test]
+async fn read_preview_draws_text_stills() {
+    let server = start_with_bob().await;
+    let (_, agent, task) = prepare(&server).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let code = b"```\na\nb\nc\n```\n";
+    let file = store_inline(&server, &agent, &task, "code.md", code).await;
+    let token = ready_grant(&server, &browser, &file).await;
+    let mut largest = None;
+    for (part, width) in &PARTS[..3] {
+        let response = get_rendition(&server, &token, part).await;
+        assert_eq!(response.headers()["content-type"], "image/png", "{part}");
+        let picture = image::load_from_memory(&response.bytes().await.unwrap()).unwrap();
+        assert_eq!((picture.width(), picture.height()), (*width, width * 3 / 4));
+        largest = Some(picture.to_luma8());
+    }
+    let inked: Vec<bool> = largest
+        .unwrap()
+        .rows()
+        .map(|mut row| row.any(|pixel| pixel[0] < 128))
+        .collect();
+    let lines = inked.windows(2).filter(|pair| !pair[0] && pair[1]).count();
+    assert_eq!(lines, 3);
+    for name in ["hidden.md", "hidden.txt"] {
+        let file = store_inline(&server, &agent, &task, name, b"<!-- secret -->").await;
+        let token = ready_grant(&server, &browser, &file).await;
+        let body = get_rendition(&server, &token, "still/960").await;
+        let picture = image::load_from_memory(&body.bytes().await.unwrap()).unwrap();
+        let blank = picture.to_rgb8().pixels().all(|pixel| pixel.0 == [255; 3]);
+        assert!(blank, "{name}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn read_preview_refuses_changed_tokens_and_ended_sessions() {
     let server = start_with_bob().await;
     let (_, agent, task) = prepare(&server).await;
