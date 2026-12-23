@@ -18,14 +18,16 @@ use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
 use super::person_request_apply::StepUpWait;
 use super::person_request_withdraw::PersonRequestTarget;
-use super::person_requests::{person_request_result, project_request_result, unknown_request};
+use super::person_requests::{
+    is_asking_agent, person_request_result, project_request_result, unknown_request,
+};
 use super::request_arrivals::queue_withdrawal;
 use super::request_ask::{clean_optional, invalid};
 use super::request_not_me::{record_hold, settle_void};
 use super::request_relays::{
     RelayAct, RelayContext, RelayTarget, kept_for_web, refusal_words, relay_channel, relay_context,
 };
-use super::request_routing::lock_request_space;
+use super::request_routing::{caller_error, lock_caller_for_people_change, lock_request_space};
 use super::space_access::{
     READ_ROLES, SpaceAccessError, SpaceRole, WRITE_ROLES, check_active_person,
 };
@@ -33,7 +35,7 @@ use super::space_state::{open_spaces, open_spaces_for};
 use super::stored::{require_stored_id, stored_id, stored_time};
 use super::{
     CHECKPOINT_MAX_CHARACTERS, PERSON_REQUEST_REASON_MAX_CHARACTERS, PersonRequest,
-    PersonRequestError, PersonRequestStatus, lock_tenant_for_person_change, lock_tenant_for_write,
+    PersonRequestError, PersonRequestStatus, lock_tenant_for_write,
 };
 use crate::entity::{space_person_request, space_request_hold, space_task};
 use crate::events::{
@@ -1146,7 +1148,7 @@ pub(super) async fn lock_decision_target(
                 None => {
                     lock_outside_space(write, caller, &discovered, operation).await?;
                     let row = lock_request_in_tenant(write, &caller.tenant_id, request).await?;
-                    if caller.is_agent() && row.requester_agent_id != caller.agent_id() {
+                    if caller.is_agent() && !is_asking_agent(caller, &row) {
                         return Err(PersonRequestError::NotFound);
                     }
                     Ok((row, None))
@@ -1171,12 +1173,12 @@ async fn lock_outside_space(
         .filter(|kind| kind.changes_people());
     // A person change locks the tenant before any request row, as removing a person does.
     match kind {
-        Some(_) => lock_tenant_for_person_change(write.transaction(), tenant)
+        Some(_) => lock_caller_for_people_change(write, caller).await.map(drop),
+        None => lock_tenant_for_write(write.transaction(), tenant)
             .await
-            .map(drop),
-        None => lock_tenant_for_write(write.transaction(), tenant).await,
+            .map_err(|err| SpaceAccessError::from(err).into()),
     }
-    .map_err(|err| unknown_request(SpaceAccessError::from(err).into()))?;
+    .map_err(unknown_request)?;
     check_active_person(write.handle(), caller)
         .await
         .map_err(|err| unknown_request(err.into()))?;
@@ -1692,11 +1694,18 @@ async fn ask_policy_about_kind(
     let Some(kind) = row.host_kind.as_deref() else {
         return Ok(());
     };
+    // The call's caller was read before any lock, so a role lost since then is read again.
+    let current = write
+        .state()
+        .read_caller(write.transaction(), caller)
+        .await
+        .map_err(caller_error)?
+        .ok_or(PersonRequestError::NotFound)?;
     let id = row.id.to_string();
     let target = CallTarget::Object(TargetKind::Request, &id);
-    let space = space_of_target(write.transaction(), caller, target).await?;
+    let space = space_of_target(write.transaction(), &current, target).await?;
     let call = CallContext {
-        caller,
+        caller: &current,
         operation: WriteOperation::ApproveRequest.into(),
         target,
         space: space.as_ref(),
@@ -2430,7 +2439,11 @@ async fn host_effect(
     let target = host_target(row)?;
     let ask = host_ask(row, decider, decision, target.as_ref());
     let before = write.record_count();
-    kind.effect(write, &ask).await?;
+    let adds_people = kind.changes_people() && decision.0 == WriteOperation::ApproveRequest;
+    write.setup_link_tenant = adds_people.then(|| decider.tenant_id.to_string());
+    let effect = kind.effect(write, &ask).await;
+    write.setup_link_tenant = None;
+    effect?;
     let mut approval = BTreeMap::from([("request".into(), serde_json::json!(row.id))]);
     if let Some(agent) = row.requester_agent_id {
         approval.insert("asked_by".into(), serde_json::json!(agent));

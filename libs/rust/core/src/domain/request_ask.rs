@@ -1,6 +1,7 @@
 use super::stored::stored_time;
 use chrono::{DateTime, Utc};
 use std::collections::BTreeSet;
+use std::fmt::Display;
 use std::slice::from_ref;
 
 use lorebay_http::ApiTime;
@@ -14,7 +15,7 @@ use uuid::Uuid;
 use super::key::{KeyKind, format_key};
 use super::person_requests::person_request_result;
 use super::request_decide::{is_task_holding_caller, request_event};
-use super::request_routing::lock_request_space;
+use super::request_routing::{lock_caller, lock_caller_for_people_change, lock_request_space};
 use super::space_access::{SpaceAccessError, WRITE_ROLES, check_active_person};
 use super::space_state::{SpaceEntry, open_space};
 use super::spaces::space_address;
@@ -184,7 +185,7 @@ pub async fn ask_request(
                 write,
                 caller,
                 (&input.to, input.task_id.as_ref()),
-                kind.form().as_str(),
+                kind.as_ref(),
             )
             .await?
         }
@@ -272,7 +273,7 @@ pub(crate) fn inbox_destination(web_base: &str, namespace_slug: &str) -> String 
 }
 
 /// Opens one request of no space in an Inbox address.
-pub(crate) fn inbox_with_request(inbox: &str, request: Uuid) -> String {
+pub(crate) fn inbox_with_request(inbox: &str, request: impl Display) -> String {
     format!("{inbox}&request={request}")
 }
 
@@ -539,11 +540,17 @@ async fn opening_in_tenant(
     write: &Write<'_>,
     caller: &Caller,
     (to, task): (&str, Option<&Secret<String>>),
-    kind: &str,
+    kind: &dyn HostRequestKind,
 ) -> Result<(space_person_request::Model, Option<space_task::Model>), PersonRequestError> {
-    lock_tenant_for_write(write.transaction(), &caller.tenant_id)
-        .await
-        .map_err(SpaceAccessError::from)?;
+    let caller = &if kind.changes_people() {
+        lock_caller_for_people_change(write, caller).await?
+    } else {
+        let locked = lock_caller(write, caller).await?;
+        lock_tenant_for_write(write.transaction(), &caller.tenant_id)
+            .await
+            .map_err(SpaceAccessError::from)?;
+        locked
+    };
     check_active_person(write.handle(), caller).await?;
     if task.is_some() {
         return Err(invalid(
@@ -566,7 +573,7 @@ async fn opening_in_tenant(
     let row = new_request(
         caller,
         (None, None),
-        (kind, None),
+        (kind.form().as_str(), None),
         recipient,
         stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
     )?;

@@ -5,7 +5,7 @@ use super::key::{KeyKind, format_key};
 use super::request_ask::{
     clean_text, inbox_with_request, invalid, space_request_destination, space_task_destination,
 };
-use super::{CHECKPOINT_MAX_CHARACTERS, PersonRequestError, agent_join_destination};
+use super::{CHECKPOINT_MAX_CHARACTERS, PersonRequestError, agent_join_destination, people_names};
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{space_knowledge, space_person_request, space_request_relay, space_task};
 use crate::repository::{
@@ -490,11 +490,14 @@ pub(super) async fn kept_for_web(
 ) -> Result<PersonRequestError, PersonRequestError> {
     let target = RelayTarget::Request(row);
     let words = refusal_words(write, caller, target, RelayAct::Decide).await?;
+    let waits_on = row.waits_on.map(|id| id.to_string());
+    let names = people_names(write.transaction(), &caller.tenant_id, waits_on.as_slice()).await?;
+    let person = waits_on
+        .and_then(|id| names.get(&id))
+        .map_or("its decider", String::as_str);
     Ok(PersonRequestError::RelayNotAllowed(format!(
         "{} Only {person} can decide this, at {}. Give {person} this link; a yes in chat doesn't count.",
-        words.prefix,
-        words.link,
-        person = words.person,
+        words.prefix, words.link,
     )))
 }
 

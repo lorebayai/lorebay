@@ -940,6 +940,7 @@ impl LibraryState {
             unchanged_person: None,
             write_limit_charged: false,
             join_new_agent: false,
+            setup_link_tenant: None,
             archived_removal: None,
             pending_arrival_moves: BTreeMap::new(),
             pending_arrivals: Vec::new(),
@@ -1429,6 +1430,8 @@ pub struct Write<'a> {
     first_authorized_caller: Option<Caller>,
     unchanged_person: Option<(String, String)>,
     pub(crate) join_new_agent: bool,
+    /// The tenant of the approval whose effect may give a setup link.
+    pub(crate) setup_link_tenant: Option<String>,
     /// The archived space a Host's removal may open while it runs.
     pub(crate) archived_removal: Option<Uuid>,
     pending_arrival_moves: BTreeMap<(Uuid, Uuid, Uuid), (Uuid, String)>,
@@ -2361,11 +2364,20 @@ impl<'a> Write<'a> {
 
     /// Records a setup link a decision's effect gives, in that decision's operation, with no event.
     pub fn record_given_setup_link(&mut self, tenant: &str, id: Uuid) -> InterfaceResult<()> {
-        self.check_tenant(tenant)?;
+        self.check_gives_setup_link(tenant)?;
         self.record(
             WriteOperation::CreateSetupLink,
             tenant,
             vec![object_refs("setup_link", id, None)],
+        );
+        Ok(())
+    }
+
+    /// Refuses a setup link outside the approval of a kind that changes people, in its tenant.
+    pub fn check_gives_setup_link(&self, tenant: &str) -> InterfaceResult<()> {
+        anyhow::ensure!(
+            self.setup_link_tenant.as_deref() == Some(tenant),
+            "Only the approval of a kind that changes people gives a setup link, in its tenant"
         );
         Ok(())
     }

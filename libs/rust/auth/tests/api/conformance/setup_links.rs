@@ -15,9 +15,9 @@ use lorebay_auth::{
 use lorebay_core::{
     ActorChannel, AllowAll, Allowance, AskHostRequest, CallContext, Caller, CallerPolicy,
     ChangeConsumer, Event, HostRequestKind, HostRequestWords, KindDecision, KindDecisionAsk,
-    KindOperation, PersonAddOffer, PersonAddVia, Preview, Refusal, RequestApproval, RequestForm,
-    RequestKinds, RouteAsk, TenantDetails, TenantKind, Write, WriteOperation,
-    approve_request_in_namespace, ask_request, remove_person,
+    KindOperation, PersonAddOffer, PersonAddVia, PersonRequestError, Preview, Refusal, RefusalKind,
+    RequestApproval, RequestForm, RequestKinds, RouteAsk, TenantDetails, TenantKind, Write,
+    WriteOperation, approve_request_in_namespace, ask_request, remove_person,
 };
 use lorebay_database::begin_read;
 use lorebay_types::Secret;
@@ -424,6 +424,21 @@ struct InviteKind {
     auth: AuthState,
     fails: AtomicBool,
     given: Mutex<Vec<Uuid>>,
+    people: bool,
+    /// Another organization to give the link in, in place of the request's.
+    elsewhere: Option<Uuid>,
+}
+
+impl InviteKind {
+    fn new(driver: &IdentityDriver) -> Self {
+        Self {
+            auth: driver.state().clone(),
+            fails: AtomicBool::new(false),
+            given: Mutex::default(),
+            people: true,
+            elsewhere: None,
+        }
+    }
 }
 
 impl HostRequestKind for InviteKind {
@@ -436,7 +451,7 @@ impl HostRequestKind for InviteKind {
     }
 
     fn changes_people(&self) -> bool {
-        true
+        self.people
     }
 
     fn decisions(&self) -> Vec<KindDecision> {
@@ -469,7 +484,8 @@ impl HostRequestKind for InviteKind {
         decision: &'a KindDecisionAsk<'a>,
     ) -> BoxFuture<'a, Result<()>> {
         async move {
-            let link = offer(decision.decider.tenant_id, OrgRole::Member);
+            let tenant = self.elsewhere.unwrap_or(decision.decider.tenant_id);
+            let link = offer(tenant, OrgRole::Member);
             let given = give_setup_link(&self.auth, write, link).await?;
             self.given.lock().await.push(given.id);
             anyhow::ensure!(!self.fails.swap(false, Ordering::SeqCst), "host failed");
@@ -480,27 +496,19 @@ impl HostRequestKind for InviteKind {
 }
 
 #[tokio::test]
-async fn setup_link_given_in_effect_of_request_commits_with_its_approval_alone() -> Result<()> {
+async fn approve_request_commits_setup_link_only_when_effect_succeeds() -> Result<()> {
     with_database(async |db| {
         let (driver, _, _, account) = fixture(db).await?;
         let kind = Arc::new(InviteKind {
-            auth: driver.state().clone(),
             fails: AtomicBool::new(true),
-            given: Mutex::default(),
+            ..InviteKind::new(&driver)
         });
         let kinds: Vec<Arc<dyn HostRequestKind>> = vec![kind.clone()];
-        let state = driver.state_with_kinds(RequestKinds::from(kinds))?;
+        let state = driver.state_with_kinds(Arc::new(AllowAll), RequestKinds::from(kinds))?;
         let (org, owner) = invite_owner(&state, account).await?;
-        let request = ask_invite(&state, &owner).await?;
-        let approve = async || {
-            let input = RequestApproval::default();
-            let library = &state.library;
-            library
-                .run_write(async |w| approve_request_in_namespace(w, &owner, &request, input).await)
-                .await
-        };
-        assert!(approve().await.is_err());
-        approve().await?;
+        let request = ask_invite(&state, &owner, &owner.person_id).await?;
+        assert!(approve(&state, &owner, &request).await.is_err());
+        approve(&state, &owner, &request).await?;
         let given = kind.given.lock().await.clone();
         let read = begin_read(state.database.connection()).await?;
         assert!(matches!(
@@ -512,6 +520,139 @@ async fn setup_link_given_in_effect_of_request_commits_with_its_approval_alone()
         Ok(())
     })
     .await
+}
+
+#[tokio::test]
+async fn approve_request_gives_no_setup_link_in_another_organization() -> Result<()> {
+    with_database(async |db| {
+        let (driver, _, other, account) = fixture(db).await?;
+        let kind = InviteKind {
+            elsewhere: Some(other),
+            ..InviteKind::new(&driver)
+        };
+        refuses_to_give(&driver, account, kind).await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn approve_request_gives_no_setup_link_when_kind_changes_no_people() -> Result<()> {
+    with_database(async |db| {
+        let (driver, _, _, account) = fixture(db).await?;
+        let kind = InviteKind {
+            people: false,
+            ..InviteKind::new(&driver)
+        };
+        refuses_to_give(&driver, account, kind).await
+    })
+    .await
+}
+
+async fn refuses_to_give(driver: &IdentityDriver, account: Uuid, kind: InviteKind) -> Result<()> {
+    let kind = Arc::new(kind);
+    let kinds: Vec<Arc<dyn HostRequestKind>> = vec![kind.clone()];
+    let state = driver.state_with_kinds(Arc::new(AllowAll), RequestKinds::from(kinds))?;
+    let (_, owner) = invite_owner(&state, account).await?;
+    let request = ask_invite(&state, &owner, &owner.person_id).await?;
+    assert!(approve(&state, &owner, &request).await.is_err());
+    assert!(kind.given.lock().await.is_empty());
+    Ok(())
+}
+
+/// Lets only an Admin approve a server's kind.
+struct AdminsApprove;
+
+impl CallerPolicy for AdminsApprove {
+    fn permissions<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        AllowAll.permissions(tx, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        let admin = call.caller.org_role == Some(OrgRole::Admin);
+        let allowance = if call.host_kind.is_none() || admin {
+            Allowance::Allowed
+        } else {
+            Allowance::Refused(
+                Refusal::builder()
+                    .kind(RefusalKind::Rule)
+                    .code("test.kind_refused")
+                    .sentence("Only an Admin invites people.")
+                    .build(),
+            )
+        };
+        Box::pin(async move { Ok(allowance) })
+    }
+}
+
+#[tokio::test]
+async fn approve_request_is_refused_when_approver_lost_role_after_sign_in() -> Result<()> {
+    with_database(async |db| {
+        let (driver, _, _, account) = fixture(db).await?;
+        let kinds: Vec<Arc<dyn HostRequestKind>> = vec![Arc::new(InviteKind::new(&driver))];
+        let kinds = RequestKinds::from(kinds);
+        let state = driver.state_with_kinds(Arc::new(AdminsApprove), kinds)?;
+        let (org, owner) = invite_owner(&state, account).await?;
+        let mut bob = join_as_member(&driver, &state, org).await?;
+        // The role the call signed in with, which Bob no longer has.
+        bob.org_role = Some(OrgRole::Admin);
+        let request = ask_invite(&state, &owner, &bob.person_id).await?;
+        let error = approve(&state, &bob, &request).await.unwrap_err();
+        assert_eq!(error.code(), "test.kind_refused");
+        Ok(())
+    })
+    .await
+}
+
+async fn join_as_member(driver: &IdentityDriver, state: &AuthState, org: Uuid) -> Result<Caller> {
+    let password = Secret::from("test-password".to_owned());
+    let store = driver.account_store();
+    let account = store.check_password(None, "bob", &password).await?;
+    let account = Uuid::parse_str(&account.context("bob")?)?;
+    let offer = NewSetupLink::builder()
+        .tenant_id(org)
+        .role(OrgRole::Member)
+        .email(Some("bob@example.com".to_owned()))
+        .build();
+    let link = create_setup_link(state, offer).await?;
+    let tx = state.database.begin_write().await?;
+    let accept = request(org, account, link.id, link.revision);
+    let joined = accept_setup_link_in_transaction(state, &tx, accept).await?;
+    let (SetupLinkJoined::Added(person) | SetupLinkJoined::AlreadyIn(person)) = joined.value.joined;
+    state
+        .library
+        .finish_write(tx, &joined.records, joined.rate_limit_reservation)
+        .await?;
+    Ok(Caller::builder()
+        .account_id(Some(account.to_string()))
+        .person_id(person.id)
+        .tenant_id(org.to_string())
+        .tenant_kind(TenantKind::Org)
+        .org_role(None)
+        .agent(None)
+        .agent_sign_in_id(None)
+        .channel(Some(ActorChannel::Web))
+        .build())
+}
+
+async fn approve(
+    state: &AuthState,
+    caller: &Caller,
+    request: &str,
+) -> Result<(), PersonRequestError> {
+    let input = RequestApproval::default();
+    state
+        .library
+        .run_write(async |w| approve_request_in_namespace(w, caller, request, input).await)
+        .await
+        .map(drop)
 }
 
 async fn invite_owner(state: &AuthState, account: Uuid) -> Result<(Uuid, Caller)> {
@@ -539,11 +680,11 @@ async fn invite_owner(state: &AuthState, account: Uuid) -> Result<(Uuid, Caller)
     Ok((org, owner))
 }
 
-async fn ask_invite(state: &AuthState, owner: &Caller) -> Result<String> {
+async fn ask_invite(state: &AuthState, owner: &Caller, to: &str) -> Result<String> {
     let ask = AskHostRequest {
         kind: "test.invite".into(),
         space: None,
-        to: owner.person_id.clone(),
+        to: to.to_owned(),
         target: None,
         words: HostRequestWords::Approval {
             action: "Invite one person".into(),

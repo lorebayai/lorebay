@@ -57,15 +57,16 @@ pub async fn create_setup_link_in_transaction(
 }
 
 /// Gives a setup link from the effect of a server's request kind, committing or rolling back with the decision.
-/// Only a kind that `changes_people` may call it, whose decision already holds the tenant for that.
+/// Fails unless a kind that `changes_people` is being approved in the link's tenant.
 pub async fn give_setup_link(
     state: &AuthState,
     write: &mut Write<'_>,
     link: NewSetupLink,
 ) -> Result<SetupLinkGiven, SetupLinkError> {
     let (link, email_key) = checked_link(state, link)?;
-    lock_offering_org(state, write.transaction(), link.tenant_id).await?;
     let tenant = link.tenant_id.to_string();
+    write.check_gives_setup_link(&tenant)?;
+    lock_offering_org(state, write.transaction(), link.tenant_id).await?;
     let given = give_link_in(state, write.transaction(), link, email_key).await?;
     write.record_given_setup_link(&tenant, given.id)?;
     Ok(given)

@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::key::{ItemRef, KeyKind};
 use super::person_request_events::request_event_metadata;
-use super::person_requests::{person_request_result, unknown_request};
+use super::person_requests::{is_asking_agent, person_request_result, unknown_request};
 use super::request_arrivals::queue_withdrawal;
 use super::request_arrivals_format::{request_name, withdrawal_reason};
 use super::request_ask::{clean_text, invalid};
@@ -586,7 +586,7 @@ async fn check_withdrawal_access(
                     error
                 }
             })?;
-        if caller.is_agent() && parent.requester_agent_id != caller.agent_id() {
+        if caller.is_agent() && !is_asking_agent(caller, parent) {
             return Err(SpaceAccessError::NotFound);
         }
     }

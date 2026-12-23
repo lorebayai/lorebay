@@ -356,7 +356,7 @@ async fn add_kind_details(
         return Ok(());
     };
     let party = if caller.is_agent() {
-        row.requester_agent_id == caller.agent_id()
+        is_asking_agent(caller, &row)
     } else {
         decider || row.requested_by.to_string() == caller.person_id()
     };
@@ -378,6 +378,13 @@ async fn add_kind_details(
         details.already_holds = shown.already_holds.filter(|_| decider);
     }
     Ok(())
+}
+
+/// An unnamed agent asked nothing, though a person's request names no agent either.
+pub(super) fn is_asking_agent(caller: &Caller, row: &person_request::Model) -> bool {
+    caller
+        .agent_id()
+        .is_some_and(|agent| row.requester_agent_id == Some(agent))
 }
 
 async fn read_request_in_tenant(
@@ -408,7 +415,7 @@ async fn read_request_in_tenant(
     super::space_access::check_active_person(handle, caller)
         .await
         .map_err(|err| unknown_request(err.into()))?;
-    if caller.is_agent() && caller.agent_id() != row.requester_agent_id {
+    if caller.is_agent() && !is_asking_agent(caller, &row) {
         return Err(PersonRequestError::NotFound);
     }
     let request = person_request_result(
