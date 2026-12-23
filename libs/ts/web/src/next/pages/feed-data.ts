@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { getAgent } from "../../api/agents";
+import { getNamespace } from "../../api/namespaces";
 import { listPeople } from "../../api/people";
 
 import {
@@ -55,10 +56,15 @@ export type FeedPage = {
 };
 type Actor = NonNullable<FeedCard["lines"][number]["actor"]>;
 export type ActorSource = {
-  space: string;
+  spaceId: string;
   actors: (Actor & { username?: string })[];
 }[];
-type RetainedCard = { card: FeedCard; unseen: string[]; markId?: string };
+type RetainedCard = {
+  card: FeedCard;
+  unseen: string[];
+  hasUnseen: boolean;
+  markId?: string;
+};
 export type RetainedRead = { items: RetainedCard[]; asOf?: string };
 
 export function feedQuery(
@@ -89,19 +95,19 @@ export async function readRetained(
   cards: string[],
   seen: boolean,
 ): Promise<RetainedRead> {
-  const [page, states] = await Promise.all([
-    call(listFeed, { ...scope, cards, limit: cards.length }),
-    seen
-      ? call(getCardStates, {
-          namespace: scope.namespace,
-          cards,
-          mutes: "apply",
-        })
-      : undefined,
-  ]);
+  // Cards first: a change that lands between the two reads then still counts as unseen.
+  const page = await call(listFeed, { ...scope, cards, limit: cards.length });
+  const states = seen
+    ? await call(getCardStates, {
+        namespace: scope.namespace,
+        cards,
+        mutes: "apply",
+      })
+    : undefined;
   const unseen = new Map(
     states?.items.map(({ id, unseen_changes }) => [id, unseen_changes]),
   );
+  const narrowed = Boolean(scope.agent || scope.person || scope.kind.length);
   const items = page.items.flatMap((card) => {
     const ids = card.requested_ids ?? [card.id];
     if (seen && !ids.some((id) => unseen.has(id))) return [];
@@ -113,9 +119,12 @@ export async function readRetained(
         covered?.length && covered.every((change) => displayed.has(change))
       );
     });
-    return [
-      { card, unseen: ids.flatMap((id) => unseen.get(id) ?? []), markId },
-    ];
+    const changed = ids.flatMap((id) => unseen.get(id) ?? []);
+    // Under a filter, a card's unseen changes may all be ones it hides.
+    const hasUnseen = narrowed
+      ? changed.some((id) => displayed.has(id))
+      : changed.length > 0;
+    return [{ card, unseen: changed, hasUnseen, markId }];
   });
   return { items, asOf: states?.as_of };
 }
@@ -127,11 +136,7 @@ async function seenItems(scope: FeedScope, items: FeedCard[]) {
     items.map(({ id }) => id),
     true,
   );
-  return states.flatMap(({ card, unseen }) =>
-    card.lines.some((line) => line.changes.some((id) => unseen.includes(id)))
-      ? []
-      : [card],
-  );
+  return states.flatMap(({ card, hasUnseen }) => (hasUnseen ? [] : [card]));
 }
 
 export async function readEarlier(
@@ -188,54 +193,56 @@ export async function readUnseen(
 
 async function spaceActors(
   namespace: string,
-  space: string,
+  space: { id: string; slug: string },
+  views: boolean[],
 ): Promise<ActorSource[number]> {
   const groups = await Promise.all(
-    [false, true].map((former) => walkMembers(namespace, space, former)),
+    views.map((former) => walkMembers(namespace, space.slug, former)),
   ).catch((error: unknown) => {
     const refused =
       error instanceof WebApiError && [403, 404].includes(error.status);
     if (refused) return [];
     throw error;
   });
-  return {
-    space,
-    actors: groups.flat().flatMap(({ person, agents }) => {
-      const { id, name, username } = person;
-      return [
-        { kind: "person" as const, id, name, username, sponsor: null },
-        ...agents
-          .filter(({ state }) => state !== "pending")
-          .map(({ agent }) => ({
-            kind: "agent" as const,
-            id: agent.id,
-            name: agent.name,
-            sponsor: { id, name },
-          })),
-      ];
-    }),
-  };
+  const actors = new Map<string, ActorSource[number]["actors"][number]>();
+  for (const { person, agents } of groups.flat()) {
+    const { id, name, username } = person;
+    actors.set(id, { kind: "person", id, name, username, sponsor: null });
+    for (const { agent, state } of agents)
+      if (state !== "pending")
+        actors.set(agent.id, {
+          kind: "agent",
+          id: agent.id,
+          name: agent.name,
+          sponsor: { id, name },
+        });
+  }
+  return { spaceId: space.id, actors: [...actors.values()] };
 }
 
 const ACTOR_SPACES_AT_ONCE = 8;
 
-/** Former members and removed agents too: the Feed keeps their changes. */
+/** Former members and removed agents too, except in Personal, as Members lists. */
 export async function readActors(namespace: string, space?: string) {
-  const spaces = space
-    ? [space]
-    : (
-        await Promise.all([
-          readAllSpaces(namespace),
-          readAllSpaces(namespace, "archived"),
-        ])
-      )
-        .flat()
-        .map(({ slug }) => slug);
+  const [{ kind }, ordinary, archived] = await Promise.all([
+    call(getNamespace, { namespace }),
+    readAllSpaces(namespace),
+    readAllSpaces(namespace, "archived"),
+  ]);
+  const byId = new Map(
+    [...ordinary, ...archived].map((item) => [item.id, item]),
+  );
+  const spaces = [...byId.values()].filter(
+    ({ slug }) => !space || slug === space,
+  );
+  const views = kind === "personal" ? [false] : [false, true];
   const actors: ActorSource = [];
   for (let next = 0; next < spaces.length; next += ACTOR_SPACES_AT_ONCE) {
     const batch = spaces.slice(next, next + ACTOR_SPACES_AT_ONCE);
     actors.push(
-      ...(await Promise.all(batch.map((slug) => spaceActors(namespace, slug)))),
+      ...(await Promise.all(
+        batch.map((item) => spaceActors(namespace, item, views)),
+      )),
     );
   }
   return actors;
@@ -255,7 +262,7 @@ export async function readFeed(
   ]);
   const actorSource = [...ordinary.items, ...(unfiltered?.items ?? [])].map(
     ({ space, lines }) => ({
-      space: space.slug,
+      spaceId: space.id,
       actors: lines.flatMap(({ actor }) => (actor ? [actor] : [])),
     }),
   );
@@ -282,7 +289,7 @@ export async function readFeed(
   ]);
   if (selectedAgent)
     actorSource.push({
-      space: scope.space ?? "",
+      spaceId: ordinary.space?.id ?? "",
       actors: [
         {
           kind: "agent",
@@ -294,7 +301,7 @@ export async function readFeed(
     });
   if (selectedPerson)
     actorSource.push({
-      space: scope.space ?? "",
+      spaceId: ordinary.space?.id ?? "",
       actors: [
         {
           kind: "person",

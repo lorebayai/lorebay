@@ -88,6 +88,11 @@ function rows(page: FeedPage): Row[] {
   }));
 }
 
+// News on a card that isn't drawn waits behind Show, markable when all of it shows.
+function arrived(card: FeedCard, markId?: string, asOf?: string): Row {
+  return { card, unseen: true, asOf: markId ? asOf : undefined, markId };
+}
+
 function combine(primary: Row[], retained: Row[]) {
   const ids = new Set<string>();
   const owned = new Set<string>();
@@ -216,14 +221,14 @@ function unanswered(ids: readonly string[], answers: readonly unknown[]) {
 function actorOptions(
   source: ActorSource,
   kind: "person" | "agent",
-  space?: string,
+  spaceId?: string,
   keep?: string,
 ) {
   // The second part tells apart people, or agents, who share a name.
   const found = new Map<string, { name: string; detail?: string }>();
   for (const group of source) {
     const add = (id: string, name: string, detail?: string) => {
-      if (space && group.space !== space && id !== keep) return;
+      if (spaceId && group.spaceId !== spaceId && id !== keep) return;
       found.set(id, { name, detail: detail ?? found.get(id)?.detail });
     };
     for (const actor of group.actors) {
@@ -248,6 +253,8 @@ function actorOptions(
     }))
     .sort((a, b) => a.label.localeCompare(b.label));
 }
+
+type CardRecord = FeedCard["lines"][number]["records"][number];
 
 function project(
   card: FeedCard,
@@ -363,13 +370,24 @@ function project(
     };
   }
 
-  const lines = card.lines.flatMap(leaves);
-  const reviews = new Map<
-    string,
-    { record: (typeof lines)[number]["records"][number]; state: string }
-  >();
-  for (const { counts, records } of lines) {
+  type Newest = { record: CardRecord; at: string };
+  const deliveries = new Map<string, Newest & { title: string }>();
+  const reviews = new Map<string, Newest & { state: string }>();
+  function keepNewest<T extends Newest>(found: Map<string, T>, next: T) {
+    const held = found.get(next.record.id);
+    const newer = held
+      ? (next.record.version ?? 0) - (held.record.version ?? 0) ||
+        Date.parse(next.at) - Date.parse(held.at)
+      : 1;
+    if (newer > 0) found.set(next.record.id, next);
+  }
+  for (const { counts, records, at, text } of card.lines.flatMap(leaves)) {
     const record = records[0];
+    if (!record) continue;
+    if (counts.result_delivered) {
+      const title = text.replace(/^result delivered: /u, "");
+      keepNewest(deliveries, { record, at, title });
+    }
     const state = counts.verdict_accepted
       ? "Accepted"
       : counts.verdict_declined
@@ -377,31 +395,9 @@ function project(
         : counts.task_returned
           ? "Returned"
           : undefined;
-    if (
-      state &&
-      record?.version &&
-      record.version > (reviews.get(record.id)?.record.version ?? 0)
-    )
-      reviews.set(record.id, { record, state });
+    if (state && record.version) keepNewest(reviews, { record, at, state });
   }
-  const delivery = lines.find(
-    (line) =>
-      line.counts.result_delivered &&
-      line.records[0]?.version ===
-        Math.max(
-          ...lines
-            .filter((line) => line.counts.result_delivered)
-            .map((line) => line.records[0]?.version ?? 0),
-        ),
-  );
-  const file = delivery?.records[0];
-  const title = delivery?.text.replace(/^result delivered: /u, "");
-  const review = file && reviews.get(file.id);
-  const shelfItem = (
-    record: NonNullable<typeof file>,
-    heading: string,
-    state?: string,
-  ) => ({
+  const shelfItem = (record: CardRecord, heading: string, state?: string) => ({
     id: record.id,
     title: heading,
     preview: { kind: "md" as const, head: heading, lines: [] },
@@ -409,30 +405,23 @@ function project(
     href: link(record),
   });
   const results = [
-    ...(file && title
-      ? [
-          shelfItem(
-            file,
-            title,
-            review?.record.version === file.version ? review.state : undefined,
-          ),
-        ]
-      : []),
-    // A late verdict's card has no delivery line to carry its state.
-    ...[...reviews.values()].flatMap(({ record, state }) =>
-      record.id !== file?.id && record.key
-        ? [
-            shelfItem(
-              record,
-              card.record.kind === "task" && card.record.id === record.id
-                ? card.record.title
-                : record.key,
-              state,
-            ),
-          ]
-        : [],
-    ),
-  ];
+    ...new Set([...deliveries.keys(), ...reviews.keys()]),
+  ].flatMap((id) => {
+    const delivery = deliveries.get(id);
+    const review = reviews.get(id);
+    const reviewed = review?.record.version ?? 0;
+    const delivered = delivery?.record.version ?? 0;
+    // A late verdict, or one on a newer version, has no delivery to sit on.
+    if (review?.record.key && (!delivery || reviewed > delivered)) {
+      const own = card.record.kind === "task" && card.record.id === id;
+      const heading = own ? card.record.title : review.record.key;
+      return [shelfItem(review.record, heading, review.state)];
+    }
+    const state = reviewed === delivered ? review?.state : undefined;
+    return delivery?.title
+      ? [shelfItem(delivery.record, delivery.title, state)]
+      : [];
+  });
 
   return {
     id: card.id,
@@ -545,7 +534,7 @@ export function FeedClient({
   const acknowledged = useRef(new Set<string>());
   const [receipt, setReceipt] = useState<string>();
   const [refreshFailed, setRefreshFailed] = useState(false);
-  const [actors, setActors] = useState<ActorSource>();
+  const [actors, setActors] = useState<{ key: string; found: ActorSource }>();
   const [sheet, setSheet] = useState(false);
   const loadRequest = useRef<AbortController>(undefined);
   const refreshRequest = useRef<AbortController>(undefined);
@@ -583,12 +572,19 @@ export function FeedClient({
     ),
   );
 
+  const readable = new Set((space ? [space] : spaces).map(({ id }) => id));
+  const readableKey = [...readable].sort().join(",");
+
   useEffect(() => {
-    if (actors || !(expanded || sheet || query.agent || query.person)) return;
+    if (
+      actors?.key === readableKey ||
+      !(expanded || sheet || query.agent || query.person)
+    )
+      return;
     const controller = new AbortController();
     readActors(controller.signal).then(
       (answer) => {
-        setActors(answer.actors);
+        setActors({ key: readableKey, found: answer.actors });
       },
       () => {
         // The loaded rows' actors stay; opening the filter again reads again.
@@ -597,7 +593,7 @@ export function FeedClient({
     return () => {
       controller.abort();
     };
-  }, [actors, expanded, sheet, query.agent, query.person]);
+  }, [actors, readableKey, expanded, sheet, query.agent, query.person]);
 
   function cancelLoad() {
     loadRequest.current?.abort();
@@ -650,14 +646,14 @@ export function FeedClient({
     const wanted = new Set(
       (data.asOf && !moreFailed ? results : [])
         .flatMap((batch) => batch?.items ?? [])
-        .flatMap(({ card, unseen }) => {
+        .flatMap(({ card, hasUnseen }) => {
           const ids = [card.id, ...(card.requested_ids ?? [])];
           const old = ids
             .flatMap((id) => [previous.get(id), held.get(id)])
             .filter((row) => row !== undefined);
           const updated =
             allowed(card) &&
-            changes(card).some((id) => unseen.includes(id)) &&
+            hasUnseen &&
             !ids.some((id) => latest.has(id)) &&
             old.length > 0 &&
             old.every(
@@ -726,7 +722,7 @@ export function FeedClient({
       }
     }
 
-    for (const { card, unseen, markId, asOf } of results.flatMap(
+    for (const { card, unseen, hasUnseen, markId, asOf } of results.flatMap(
       (batch) =>
         batch?.items.map((item) => ({ ...item, asOf: batch.asOf })) ?? [],
     )) {
@@ -741,10 +737,7 @@ export function FeedClient({
         resolved.set(id, card.id);
         if (id !== card.id && latest.delete(id)) stalePosition = true;
       }
-      const row = {
-        card,
-        unseen: changes(card).some((id) => unseen.includes(id)),
-      };
+      const row = { card, unseen: hasUnseen };
       const heldRow = held.get(card.id);
       const position = [page, old, heldRow].find(
         (candidate) =>
@@ -778,12 +771,27 @@ export function FeedClient({
             old,
             unseen,
           );
-      } else if (!row.unseen && view.earlier) earlier.push(card);
+      } else if (row.unseen) staged.push(arrived(card, markId, asOf));
+      else if (view.earlier) earlier.push(card);
     }
+    const unread = new Set(unanswered([...requested], results));
     for (const id of requested) {
-      if (latest.delete(id)) stalePosition = true;
+      if (!unread.has(id) && latest.delete(id)) stalePosition = true;
     }
-    for (const row of latest.values()) if (allowed(row.card)) place(row);
+    for (const row of latest.values()) {
+      const old = previous.get(row.card.id);
+      if (allowed(row.card))
+        place(row, old, old?.unseen ? changes(old.card) : []);
+    }
+    // A refused batch says nothing about its rows, so they stay as drawn.
+    for (const id of unread) {
+      if (!resolved.has(id)) resolved.set(id, id);
+      if (latest.has(id) || view.awaitingBulkRead) continue;
+      const kept = previous.get(id);
+      const waiting = held.get(id);
+      if (kept) ready.push(kept);
+      if (waiting) staged.push(waiting);
+    }
 
     const failed = moreFailed || results.some((batch) => !batch);
     const lostAccess =
@@ -799,12 +807,12 @@ export function FeedClient({
       ...history.map(({ id }) => id),
       ...view.missing,
     ]);
-    const missing = unanswered([...requested], results).filter((id) =>
-      historyIds.has(id),
-    );
+    const missing = [...unread].filter((id) => historyIds.has(id));
     const nextEarlier = view.earlier && {
       ...view.earlier,
-      items: earlier.sort(order),
+      items: combine(rows({ items: earlier, cursor: null }), []).map(
+        ({ card }) => card,
+      ),
     };
     draw({
       ...at,
@@ -986,14 +994,14 @@ export function FeedClient({
     const displayedChanges = new Set(
       [...displayed.values()].flatMap(({ card }) => changes(card)),
     );
+    const offScreen = (card: FeedCard) =>
+      allowed(card) &&
+      !displayed.has(card.id) &&
+      !changes(card).some((id) => displayedChanges.has(id));
     const newCard = (card: FeedCard) => {
       if (!allowed(card)) return false;
       if (earlier)
-        return (
-          !displayed.has(card.id) &&
-          !history.some(({ id }) => id === card.id) &&
-          !changes(card).some((id) => displayedChanges.has(id))
-        );
+        return offScreen(card) && !history.some(({ id }) => id === card.id);
       const old = displayed.get(card.id);
       return (
         !old || !old.asOf || version({ card: old.card }) !== version({ card })
@@ -1005,13 +1013,18 @@ export function FeedClient({
         cardStateQueries(current, ids, true),
         controller.signal,
       );
+      // A card read again may have merged into one already in Earlier.
+      const found = batches.flatMap((batch) =>
+        (batch?.items ?? []).flatMap((item) =>
+          offScreen(item.card) ? [{ ...item, asOf: batch?.asOf }] : [],
+        ),
+      );
       return {
-        items: batches.flatMap((batch) =>
-          (batch?.items ?? []).flatMap(({ card, unseen }) =>
-            newCard(card) && !changes(card).some((id) => unseen.includes(id))
-              ? [card]
-              : [],
-          ),
+        items: found.flatMap(({ card, hasUnseen }) =>
+          hasUnseen ? [] : [card],
+        ),
+        staged: found.flatMap(({ card, hasUnseen, markId, asOf }) =>
+          hasUnseen ? [arrived(card, markId, asOf)] : [],
         ),
         missing: unanswered(ids, batches),
       };
@@ -1020,11 +1033,12 @@ export function FeedClient({
     let cursor = earlier ? historyBase?.cursor : view.cursor;
     try {
       if (earlier && view.missing.length) {
-        const { items, missing } = await historyItems(view.missing);
+        const { items, staged, missing } = await historyItems(view.missing);
         if (controller.signal.aborted) return;
         draw((before) => ({
           ...before,
           missing,
+          staged: combine(staged, before.staged),
           earlier: before.earlier && {
             ...before.earlier,
             items: combine(
@@ -1064,6 +1078,7 @@ export function FeedClient({
         earlier
           ? {
               ...before,
+              staged: combine(first?.staged ?? [], before.staged),
               earlier: {
                 ...page,
                 items: combine(
@@ -1147,23 +1162,33 @@ export function FeedClient({
     ...data.actorSource,
     ...[...shown.map(({ card }) => card), ...history].map(
       ({ space, lines }) => ({
-        space: space.slug,
+        spaceId: space.id,
         actors: lines
           .flatMap(leaves)
           .flatMap(({ actor }) => (actor ? [actor] : [])),
       }),
     ),
   ];
-  const allActors: ActorSource = [...actorSource, ...(actors ?? [])];
+  const allActors: ActorSource = [
+    ...actorSource,
+    ...(actors?.found ?? []).filter(({ spaceId }) => readable.has(spaceId)),
+  ];
+  const spaceId = (slug?: string) =>
+    slug ? (space?.id ?? spaces.find((s) => s.slug === slug)?.id) : undefined;
   const fields = (["person", "agent"] as const).map((id) => ({
     id,
     label: id === "person" ? "Person" : "Agent",
     single: true,
-    options: actorOptions(allActors, id, query.space, query[id]),
+    options: actorOptions(allActors, id, spaceId(query.space), query[id]),
     optionsFor: space
       ? undefined
       : (value: Readonly<Record<string, readonly string[]>>) =>
-          actorOptions(allActors, id, value.space?.[0], value[id]?.[0]),
+          actorOptions(
+            allActors,
+            id,
+            spaceId(value.space?.[0]),
+            value[id]?.[0],
+          ),
   }));
 
   const props = {
@@ -1207,7 +1232,7 @@ export function FeedClient({
           // Core refuses an agent that isn't in the space.
           agent:
             nextSpace === query.space ||
-            actorOptions(allActors, "agent", nextSpace).some(
+            actorOptions(allActors, "agent", spaceId(nextSpace)).some(
               (option) => option.value === agent,
             )
               ? agent
