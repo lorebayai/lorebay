@@ -54,11 +54,14 @@ Repository orientation:
 - The release PR sets the workspace version, README and skill tags, every
   version-bound deployment reference; it merges last.
 - A maintainer runs `moon run services/daemon:deny apps/cli:deny` on
-  `main`'s head, then tags and pushes `v<version>`. The workflow checks
-  dependencies, smokes both images before any push, attests downloads and
-  the manifest, and drafts a release. Each pre-release image push needs the
-  user's word; a failure after any image push burns the version. The user
-  names the next version; never move or reuse tags.
+  `main`'s head, checks that Nightly passed on that commit, then tags and
+  pushes `v<version>`. The workflow checks dependencies, smokes both images,
+  and runs the nightly suite on the tagged commit and the deployment suite on
+  the release's files before any push. It then pushes both images, attests
+  downloads and the manifest, and drafts a release. After a flaky failure
+  before push, use **Re-run failed jobs**, which keeps the built files. Each
+  pre-release image push needs the user's word; a failure after any image push
+  burns the version. The user names the next version; never move or reuse tags.
 - A release's notes are the notes GitHub generates from the pull request
   titles since the last tag.
 
