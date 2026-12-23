@@ -1,0 +1,7 @@
+/* A long name takes the cut itself, so a one-line row keeps the logo after it. */
+.name {
+  display: inline-block;
+  max-inline-size: calc(100% - 3em);
+  overflow: clip;
+  text-overflow: ellipsis;
+}

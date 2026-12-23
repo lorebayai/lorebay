@@ -13,11 +13,11 @@ import {
 } from "../../../spaces/requests/hand-off/hand-off-view";
 import {
   needsStepUp,
-  requestByline,
   type DecisionDetails,
   type Receipt,
   type Request,
 } from "../../../spaces/requests/request";
+import { RequestByline } from "../../../spaces/requests/request-byline";
 import {
   RequestDetail,
   RequestReference,
@@ -358,9 +358,11 @@ export function InboxRecord({
                 words={requestWords(child)}
                 detail={
                   error ??
-                  (outcome
-                    ? `${outcome.verb} ${outcome.answer}`
-                    : requestByline(child))
+                  (outcome ? (
+                    `${outcome.verb} ${outcome.answer}`
+                  ) : (
+                    <RequestByline request={child} />
+                  ))
                 }
                 detailError={!!error}
                 detailSuffix={outcome || error ? undefined : child.note}

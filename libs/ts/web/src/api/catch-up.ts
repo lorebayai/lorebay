@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { liveSlug } from "../live/scope";
+import { vendor } from "./decision-review";
 import { endpoint, type Endpoint } from "./endpoint";
 
 const scope = z.object({
@@ -64,6 +65,7 @@ const feedLine = z.object({
     .extend({
       kind: z.enum(["person", "agent"]),
       sponsor: identity.pick({ id: true, name: true }).nullable(),
+      vendor: vendor.optional(),
     })
     .nullable(),
   text: z.string(),

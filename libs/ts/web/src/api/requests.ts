@@ -1,6 +1,10 @@
 import { z } from "zod";
 
-import { requestKnowledgeReview, selectedGoalChange } from "./decision-review";
+import {
+  requestKnowledgeReview,
+  selectedGoalChange,
+  vendor,
+} from "./decision-review";
 import type { Endpoint } from "./endpoint";
 
 const id = z.uuidv7();
@@ -224,15 +228,20 @@ const previewOnly = notMe.refine(
   (target) =>
     target.operation === "not_me_request" && target.mode === "preview",
 );
+export const asker = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("person"), id, name: z.string().optional() }),
+  named.extend({
+    kind: z.literal("agent"),
+    sponsor: id,
+    vendor: vendor.optional(),
+  }),
+]);
 const row = ref.extend({
   kind: z.string().min(1),
   verb,
   short_link: z.string().nullable().default(null),
   space: space.nullable(),
-  asker: z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("person"), id, name: z.string().optional() }),
-    named.extend({ kind: z.literal("agent"), sponsor: id }),
-  ]),
+  asker,
   waits_on: named.nullable(),
   target: z
     .object({
@@ -486,6 +495,7 @@ export const requestDetail = z.object({
   requested_by: z.string(),
   requester_agent_id: z.string().nullable(),
   requester_agent_name: z.string().nullable(),
+  asker: asker.optional(),
   waits_on: personRef.nullable(),
   created_at: time,
   target: requestTarget.nullable(),
