@@ -331,7 +331,8 @@ impl RenderContext {
     }
 
     pub(crate) fn home_link(&self) -> Option<Link> {
-        self.page_link("/home", "Open Home".into())
+        // The start page picks Home or the Inbox by what the server releases.
+        self.page_link("/", "Open Home".into())
     }
 
     pub(crate) fn namespace_page(&self, tenant: Uuid, label: String) -> Option<Link> {

@@ -79,7 +79,7 @@ async fn spaces_removed_writes_update_for_removed_person_only() -> Result<()> {
         );
         assert_eq!(
             link(&text),
-            Some("https://lorebay.example.com/team/home".into()),
+            Some("https://lorebay.example.com/team/".into()),
             "a removal leads to the reader's Home"
         );
         let other = list_inbox(

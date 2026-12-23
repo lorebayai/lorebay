@@ -426,7 +426,7 @@ impl Digest<'_> {
             self.all_updates(context)
         } else if self.personal {
             context
-                .namespace_link(self.tenant, "/home", "Open Home")
+                .namespace_link(self.tenant, "/", "Open Home")
                 .or_else(|| context.home_link())
         } else {
             context.namespace_page(self.tenant, format!("Open {}", self.namespace))

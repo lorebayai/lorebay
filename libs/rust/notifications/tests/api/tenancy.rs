@@ -212,14 +212,16 @@ async fn org_deletion_renders_from_kept_facts() -> Result<()> {
             .iter()
             .find(|email| email.class == EmailClass::Activity)
             .context("the Personal namespace's digest was sent")?;
-        for part in [&digest.text, &digest.html] {
+        for (part, home) in [
+            (&digest.text, "https://lorebay.example.com/team/\n"),
+            (&digest.html, "href=\"https://lorebay.example.com/team/\""),
+        ] {
             assert!(
                 part.contains(DELETION),
                 "a digest page renders the unread deletion from the moment's kept names"
             );
             assert!(
-                part.contains("new for you · Dec 4")
-                    && part.contains("https://lorebay.example.com/team/home"),
+                part.contains("new for you · Dec 4") && part.contains(home),
                 "a Personal digest is for the reader, and a deleted org links their Home"
             );
         }
