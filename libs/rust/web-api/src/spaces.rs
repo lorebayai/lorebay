@@ -5,7 +5,8 @@ use axum::http::StatusCode;
 use axum::routing::get;
 use axum::routing::{delete, post};
 use lorebay_core::{
-    AgentDeparture, AgentDepartureKey, CallTarget, WriteCall, WriteOperation, Written, write_once,
+    AgentDeparture, AgentDepartureKey, CallTarget, ConnectStep, JoinPromptRequest, WriteCall,
+    WriteOperation, Written, write_once,
 };
 use lorebay_core::{
     FoundSpace, ListedSpace, NewSpace, OpenSpace, Space, SpaceAdders, SpaceChanges,
@@ -409,6 +410,8 @@ pub(crate) struct JoinPromptResponse {
     join_code: String,
     mcp_address: String,
     prompt: String,
+    /// The message to paste into Claude Code or Codex; null for every other tool.
+    connect_message: Option<String>,
     connect_step: Option<String>,
     connected_tool: Option<String>,
 }
@@ -420,6 +423,7 @@ impl From<lorebay_core::SpaceJoinPrompt> for JoinPromptResponse {
             join_code: prompt.join_code,
             mcp_address: prompt.mcp_address,
             prompt: prompt.prompt,
+            connect_message: prompt.connect_message,
             connect_step: prompt.connect_step,
             connected_tool: prompt.connected_tool,
         }
@@ -431,6 +435,10 @@ impl From<lorebay_core::SpaceJoinPrompt> for JoinPromptResponse {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct JoinPromptQuery {
     tool: Option<String>,
+    /// Give the connect step even when the tool is already connected.
+    #[param(required = false)]
+    #[serde(default)]
+    connect_step: bool,
 }
 
 #[utoipa::path(get,path="/v1/namespaces/{namespace}/spaces/{space}/join-prompt",operation_id="get_join_prompt",params(JoinPromptQuery,("namespace"=String,Path),("space"=String,Path)),responses((status=200,body=JoinPromptResponse),(status=422,description="validation.failed",body=ProblemDocument)))]
@@ -449,7 +457,14 @@ pub(crate) async fn join_prompt<S: WebApiState>(
             state.library(),
             &caller,
             &path.space,
-            query.tool.as_deref(),
+            JoinPromptRequest::builder()
+                .tool(query.tool.as_deref())
+                .connect_step(if query.connect_step {
+                    ConnectStep::Always
+                } else {
+                    ConnectStep::UnlessLive
+                })
+                .build(),
             &live_tools,
         )
         .await?

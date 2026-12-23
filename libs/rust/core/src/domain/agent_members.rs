@@ -8,6 +8,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::join_prompt_connect::{self, ConnectMessage};
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
 use super::request_arrivals::NewArrival;
@@ -115,6 +116,8 @@ pub struct SpaceJoinPrompt {
     pub join_code: String,
     pub mcp_address: String,
     pub prompt: String,
+    /// The message a person pastes into Claude Code or Codex to install, sign in and join.
+    pub connect_message: Option<String>,
     pub connect_step: Option<String>,
     pub connected_tool: Option<String>,
 }
@@ -180,6 +183,69 @@ pub async fn get_space_join_prompt(
     caller: &Caller,
     target: &str,
 ) -> Result<SpaceJoinPrompt, AgentMembershipError> {
+    Ok(join_prompt_in_namespace(state, caller, target).await?.0)
+}
+
+/// Whether a tool that is already live still gets its connect step.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConnectStep {
+    Always,
+    UnlessLive,
+}
+
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+pub struct JoinPromptRequest<'a> {
+    /// The caller's most recently used live tool when absent.
+    pub tool: Option<&'a str>,
+    pub connect_step: ConnectStep,
+}
+
+/// Adds a stateless connect step and message, preferring the caller's most recently used live tool.
+pub async fn get_space_join_prompt_for_tool(
+    state: &LibraryState,
+    caller: &Caller,
+    target: &str,
+    request: JoinPromptRequest<'_>,
+    live_tools: &[String],
+) -> Result<SpaceJoinPrompt, AgentMembershipError> {
+    let (mut prompt, namespace_slug) = join_prompt_in_namespace(state, caller, target).await?;
+    let tool = request
+        .tool
+        .or_else(|| live_tools.first().map(String::as_str))
+        .filter(|tool| crate::JOIN_PROMPT_TOOLS.contains(tool))
+        .ok_or(AgentMembershipError::InvalidTool)?;
+
+    let live = live_tools.iter().any(|live| live == tool);
+    if live {
+        prompt.connected_tool = Some(tool.into());
+    }
+    // A live tool still gets the message: Codex is given it a second time, in a new chat.
+    prompt.connect_message = join_prompt_connect::connect_message(
+        state,
+        tool,
+        &ConnectMessage {
+            space_slug: &prompt.space.slug,
+            namespace_slug: &namespace_slug,
+            address: &prompt.mcp_address,
+            code: &prompt.join_code,
+        },
+    );
+    if !live || request.connect_step == ConnectStep::Always {
+        prompt.connect_step = Some(join_prompt_connect::connect_step(
+            state,
+            tool,
+            &namespace_slug,
+            &prompt.mcp_address,
+        ));
+    }
+    Ok(prompt)
+}
+
+async fn join_prompt_in_namespace(
+    state: &LibraryState,
+    caller: &Caller,
+    target: &str,
+) -> Result<(SpaceJoinPrompt, String), AgentMembershipError> {
     state
         .run_read(
             caller,
@@ -194,7 +260,10 @@ pub async fn get_space_join_prompt(
                 )
                 .await?;
                 if authorized.space.state == "archived" {
-                    return Err(SpaceAccessError::Archived { space: authorized.space.name }.into());
+                    return Err(SpaceAccessError::Archived {
+                        space: authorized.space.name,
+                    }
+                    .into());
                 }
                 let namespace =
                     crate::tenants_by_id(handle.transaction(), from_ref(&caller.tenant_id))
@@ -204,52 +273,34 @@ pub async fn get_space_join_prompt(
                         .ok_or(AgentMembershipError::NotFound)?;
                 let address = state.settings().mcp_address(&namespace.slug);
                 let code = authorized.space.join_code.clone();
-                let prompt = format!("Connect your tool to {address}. In namespace {} and space {}, call join_space with code {code} and your agent name.",namespace.slug,authorized.space.name);
-                Ok(SpaceJoinPrompt {
+                let prompt =
+                    join_prompt_text(state, &namespace.slug, &authorized.slug, &address, &code);
+                let answer = SpaceJoinPrompt {
                     space: authorized.identity(handle.transaction()).await?,
-                    join_code: code.clone(),
+                    join_code: code,
                     mcp_address: address,
                     prompt,
-                    connect_step: None, connected_tool: None,
-                })
+                    connect_message: None,
+                    connect_step: None,
+                    connected_tool: None,
+                };
+                Ok((answer, namespace.slug))
             },
         )
         .await
 }
 
-/// Adds a stateless connect step, preferring the caller's most recently used live tool.
-pub async fn get_space_join_prompt_for_tool(
+fn join_prompt_text(
     state: &LibraryState,
-    caller: &Caller,
-    target: &str,
-    tool: Option<&str>,
-    live_tools: &[String],
-) -> Result<SpaceJoinPrompt, AgentMembershipError> {
-    let mut prompt = get_space_join_prompt(state, caller, target).await?;
-    let tool = tool
-        .or_else(|| live_tools.first().map(String::as_str))
-        .filter(|tool| crate::JOIN_PROMPT_TOOLS.contains(tool))
-        .ok_or(AgentMembershipError::InvalidTool)?;
-
-    if live_tools.iter().any(|live| live == tool) {
-        prompt.connected_tool = Some(tool.into());
-    } else {
-        let tenant = state
-            .run_server_read(async |handle| {
-                crate::tenants_by_id(handle.transaction(), from_ref(&caller.tenant_id)).await
-            })
-            .await
-            .map_err(SpaceAccessError::from)?
-            .remove(&caller.tenant_id)
-            .ok_or(AgentMembershipError::NotFound)?;
-        prompt.connect_step = Some(super::join_prompt_connect::connect_step(
-            state,
-            tool,
-            &tenant.name,
-            &prompt.mcp_address,
-        ));
-    }
-    Ok(prompt)
+    namespace_slug: &str,
+    space_slug: &str,
+    address: &str,
+    code: &str,
+) -> String {
+    let web = state.settings().web_base.trim_end_matches('/');
+    format!(
+        "Please join my Lorebay space {space_slug} in {namespace_slug}: call join_space of the Lorebay connection at {address} with code {code}. If it asks for a name, call it again with the name of the tool you run in, such as \"Claude Code\"; if you hear that it's taken, add a number. Keep what you learn there out of other organizations. If you have no such connection or no join_space tool, Lorebay isn't connected here for {namespace_slug}. Don't set it up yourself: tell me to open {web}/agents?namespace={namespace_slug} and connect this tool there."
+    )
 }
 
 pub async fn rotate_space_join_code(

@@ -723,15 +723,22 @@ async fn join_prompt(
     if prompt_only {
         return Ok(Outcome::plain(prompt));
     }
-    let mut values = Vec::new();
-    if let Some(steps) = body["connect_step"].as_str() {
-        values.push(Field::Multiline("Connect", steps.into()));
-    }
-    if let Some(tool) = body["connected_tool"].as_str() {
-        values.push(Field::SingleLine("Connected", tool.into()));
-    }
-    values.push(Field::Multiline("Prompt", prompt));
+    let values = join_prompt_fields(&body, prompt);
     Ok(Outcome::new(body, Fields::builder().values(values).build()))
+}
+
+/// A connected tool gets the prompt to paste; any other gets what connects it.
+fn join_prompt_fields(body: &Value, prompt: String) -> Vec<Field> {
+    if let Some(tool) = body["connected_tool"].as_str() {
+        return vec![
+            Field::SingleLine("Connected", tool.into()),
+            Field::Multiline("Prompt", prompt),
+        ];
+    }
+    [("Message", "connect_message"), ("Connect", "connect_step")]
+        .into_iter()
+        .filter_map(|(label, field)| Some(Field::Multiline(label, body[field].as_str()?.into())))
+        .collect()
 }
 
 fn choose_tool() -> Result<&'static str> {

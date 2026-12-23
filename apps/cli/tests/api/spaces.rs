@@ -1042,16 +1042,7 @@ async fn assert_join_connect_steps(server: &Server, space: &str, codex_prompt: &
     assert!(
         body(codex_prompt)["connect_step"]
             .as_str()
-            .is_some_and(|step| {
-                step.contains("&& codex plugin add lorebay@lorebay && codex mcp add lorebay --url")
-                    && step.contains("$lorebay:stop-reminder [on|off]")
-                    && step
-                        .contains("$lorebay:choose [--agent <agent>] [--space <space>] [--folder]")
-                    && step.contains("$lorebay:clear-choice [--folder]")
-                    && step.contains("$lorebay:status")
-                    && step.contains("network_access = true")
-                    && step.contains("default_tools_approval_mode = \"approve\"")
-            })
+            .is_some_and(|step| step.contains("codex mcp add lorebay --url '"))
     );
     let claude = server
         .run(&[
@@ -1064,15 +1055,11 @@ async fn assert_join_connect_steps(server: &Server, space: &str, codex_prompt: &
         ])
         .await;
     assert_success(&claude);
-    assert!(body(&claude)["connect_step"].as_str().is_some_and(|step| {
-        step.contains("claude plugin install lorebay --marketplace")
-            && step.contains("--config mcp_url=")
-            && step.contains("/lorebay:stop-reminder [on|off]")
-            && step.contains("/lorebay:choose [--agent <agent>] [--space <space>] [--folder]")
-            && step.contains("/lorebay:clear-choice [--folder]")
-            && step.contains("/lorebay:status")
-            && !step.contains("claude mcp add")
-    }));
+    assert!(
+        body(&claude)["connect_message"]
+            .as_str()
+            .is_some_and(|message| message.contains("--config mcp_url='"))
+    );
 }
 
 #[expect(
@@ -1105,7 +1092,7 @@ async fn assert_prompt_in_terminal(server: &Server, space: &str) {
         .kill_on_drop(true)
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(b"4\n").await.unwrap();
+    child.stdin.take().unwrap().write_all(b"3\n").await.unwrap();
     let output = timeout(WAIT, child.wait_with_output())
         .await
         .unwrap()
@@ -1113,17 +1100,10 @@ async fn assert_prompt_in_terminal(server: &Server, space: &str) {
     assert_success(&output);
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(text.contains("Which tool?"), "{text}");
-    assert!(text.contains("codex plugin marketplace add"), "{text}");
-    assert!(
-        text.contains("&& codex plugin add lorebay@lorebay && codex mcp add lorebay --url"),
-        "{text}"
-    );
-    assert!(text.contains("network_access = true"), "{text}");
-    assert!(
-        text.contains("default_tools_approval_mode = \"approve\""),
-        "{text}"
-    );
-    assert!(text.contains("join_space"), "{text}");
+    let message = text.find("Please connect Codex to Lorebay").unwrap();
+    let steps = text.find("Run it in a terminal").unwrap();
+    assert!(message < steps, "{text}");
+    assert!(!text.contains("Prompt"), "{text}");
     let omitted = server.run(&["space", "join-prompt", space, "--json"]).await;
     assert_eq!(omitted.status.code(), Some(2));
 }
