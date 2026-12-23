@@ -42,7 +42,7 @@ that declares it posts in shared channels shows the question with that
 answer, which can't be changed. A tool that declares it posts privately
 isn't asked about.
 
-Adding Claude Code to Harbor, already on Claude app, and adding Tide as a
+Adding Claude Code to Harbor, already on Claude, and adding Tide as a
 second agent keep the rows and use Cancel and Add. Their last line reads
 "Disconnect the agent, or this tool alone, any time on My agents." Where the
 server doesn't offer My agents, every page ends "Ask your agent to

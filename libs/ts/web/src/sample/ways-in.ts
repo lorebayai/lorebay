@@ -278,7 +278,7 @@ export const consentFixture = {
       tone: "tint-1",
       harness: harbor.harness,
     },
-    connectedTool: "Claude app",
+    connectedTool: "Claude",
     asked: "just now",
   },
   addAgent: {

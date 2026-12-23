@@ -46,9 +46,8 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 const three = ["claude-app", "claude-code", "codex"] as const;
-const eight = [
+const seven = [
   ...three,
-  "chatgpt",
   "cursor",
   "copilot-cli",
   "gemini-cli",
@@ -61,10 +60,10 @@ export const LastPick: Story = {
   args: { defaultValue: "claude-app", lastPicked: "claude-app" },
 };
 export const Connected: Story = { args: { connected: ["claude-code"] } };
-export const EightTools: Story = { args: { available: eight } };
+export const SevenTools: Story = { args: { available: seven } };
 export const WorstCase: Story = {
   args: {
-    available: eight,
+    available: seven,
     defaultValue: "gemini-cli",
     connected: ["claude-code", "codex"],
     lastPicked: "gemini-cli",
@@ -72,7 +71,7 @@ export const WorstCase: Story = {
   globals: phoneViewport,
 };
 export const Disabled: Story = {
-  args: { available: eight, disabledTools: ["chatgpt", "claude-code"] },
+  args: { available: seven, disabledTools: ["cursor", "claude-code"] },
 };
 
 function serverOrigin(value: string) {
@@ -91,7 +90,7 @@ function serverOrigin(value: string) {
 function ConnectionExample({
   initialTool,
   organization = world.org,
-  available = eight,
+  available = seven,
   compact,
   defaultOpen,
   disabledTools,
@@ -138,6 +137,7 @@ function ConnectionExample({
       <ToolConnectionPopover
         className={styles.connectionSurface}
         organization={organization.name}
+        organizationSlug={organization.slug}
         available={available}
         initialTool={tool ?? undefined}
         disabledTools={disabledTools}

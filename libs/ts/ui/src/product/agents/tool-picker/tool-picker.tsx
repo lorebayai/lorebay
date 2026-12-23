@@ -9,7 +9,7 @@ import {
   Plug,
   SquareTerminal,
 } from "lucide-react";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../../icon";
 import {
   Accordion,
@@ -20,6 +20,7 @@ import {
 } from "../../../primitives/accordion";
 import { Button } from "../../../primitives/button";
 import { Card } from "../../../primitives/card";
+import { CopyButton as ValueCopyButton } from "../../../primitives/copy-button";
 import { Link } from "../../../primitives/link";
 import { PopoverContent, PopoverTitle } from "../../../primitives/popover";
 import { cx } from "../../../styles/cx";
@@ -27,7 +28,7 @@ import { ManualCopy } from "../../shared/manual-copy";
 import { HarnessLogo } from "../harness-logo";
 import styles from "./tool-picker.module.css";
 
-const chatTools = ["claude-app", "chatgpt"] as const;
+const chatTools = ["claude-app"] as const;
 const codingTools = [
   "claude-code",
   "codex",
@@ -41,8 +42,7 @@ type CodingToolId = (typeof codingTools)[number];
 export type ToolId = (typeof chatTools)[number] | CodingToolId | "other";
 
 const tools = {
-  "claude-app": { name: "Claude app", preview: "chat" },
-  chatgpt: { name: "ChatGPT", preview: "chat" },
+  "claude-app": { name: "Claude", preview: "chat" },
   "claude-code": { name: "Claude Code", preview: "terminal" },
   codex: { name: "Codex", preview: "terminal" },
   cursor: { name: "Cursor", preview: "editor" },
@@ -146,7 +146,9 @@ function nextStep(id: ToolId | null) {
   if (preview === "chat") return `Next: two pictures of ${name}'s settings.`;
   if (preview === "other")
     return "Next: Lorebay's address for agents, and how it signs in.";
-  return `Next: one command for ${name}.`;
+  if (id === "claude-code" || id === "codex")
+    return `Next: one message for ${name}.`;
+  return "Next: Lorebay's address for agents, and how it signs in.";
 }
 
 export interface ToolPickerProps {
@@ -332,6 +334,7 @@ function ToolRadio({
 export interface ToolConnectionPopoverProps {
   className?: string;
   organization: string;
+  organizationSlug: string;
   agentAddress: string;
   /** Commands are supplied by the caller for the current server. */
   commands: Partial<Record<CodingToolId, string>>;
@@ -348,6 +351,7 @@ export interface ToolConnectionPopoverProps {
 export function ToolConnectionPopover({
   className,
   organization,
+  organizationSlug,
   available = allTools,
   initialTool,
   disabledTools = [],
@@ -399,7 +403,7 @@ export function ToolConnectionPopover({
                     <ConnectionDetails
                       key={details.agentAddress}
                       id={id}
-                      organization={organization}
+                      organizationSlug={organizationSlug}
                       {...details}
                     />
                   </div>
@@ -436,7 +440,7 @@ export function ToolConnectionPopover({
 
 function ConnectionDetails({
   id,
-  organization,
+  organizationSlug,
   agentAddress,
   commands,
   skillHref,
@@ -444,7 +448,7 @@ function ConnectionDetails({
   pluginCommandsHref,
 }: Pick<
   ToolConnectionPopoverProps,
-  | "organization"
+  | "organizationSlug"
   | "agentAddress"
   | "commands"
   | "skillHref"
@@ -456,15 +460,15 @@ function ConnectionDetails({
       Lorebay's skill ›
     </Link>
   );
-  if (id === "claude-app" || id === "chatgpt") {
+  if (id === "claude-app") {
     return (
       <>
         <p>
           In {tools[id].name}'s settings, add a custom connector with this name
           and address.
         </p>
-        <CopyField label="connector name" value={`Lorebay · ${organization}`} />
-        <CopyField label="address for agents" value={agentAddress} />
+        <CopyValue label="Copy name" value={`Lorebay · ${organizationSlug}`} />
+        <CopyValue label="Copy address" value={agentAddress} />
         {skill}
       </>
     );
@@ -473,7 +477,7 @@ function ConnectionDetails({
     return (
       <>
         <p>Lorebay's address for agents:</p>
-        <CopyField label="address for agents" value={agentAddress} />
+        <CopyValue label="Copy address" value={agentAddress} />
         <div className={styles.detailsLinks}>
           {skill}
           {signInHref && (
@@ -491,7 +495,7 @@ function ConnectionDetails({
   return (
     <>
       <div className={styles.command}>
-        <CopyButton value={commands[id]} command />
+        <CommandCopy value={commands[id]} />
         <span>
           {plugin
             ? "installs Lorebay's plugin"
@@ -507,24 +511,27 @@ function ConnectionDetails({
   );
 }
 
-function CopyField({ value, label }: { value: string; label: string }) {
+function CopyValue({ value, label }: { value: string; label: string }) {
+  const text = useRef<HTMLSpanElement>(null);
   return (
-    <div className={styles.copyField}>
-      <code>{value}</code>
-      <CopyButton label={label} value={value} />
+    <div className={styles.copyValue}>
+      <span ref={text} dir="ltr">
+        {value}
+      </span>
+      <ValueCopyButton
+        iconOnly
+        size="sm"
+        label={label}
+        text={value}
+        selectionRef={text}
+        persistFailure
+        disabled={!value}
+      />
     </div>
   );
 }
 
-function CopyButton({
-  value,
-  label,
-  command,
-}: {
-  value?: string;
-  label?: string;
-  command?: boolean;
-}) {
+function CommandCopy({ value }: { value?: string }) {
   const [feedback, setFeedback] = useState<"success" | "error">();
   const [manualAttempt, setManualAttempt] = useState(0);
   useEffect(() => {
@@ -548,16 +555,13 @@ function CopyButton({
     }
   }
 
-  const manual = command && feedback === "error" && value;
-  const showError = feedback === "error" && !manual;
+  const manual = feedback === "error" && value;
 
   return (
     <>
       <Button
         type="button"
-        size={command ? "md" : "sm"}
-        leadingIcon={command ? Copy : undefined}
-        aria-label={label ? `Copy ${label}` : undefined}
+        leadingIcon={Copy}
         disabled={!value}
         successLabel="Copied"
         successful={feedback === "success"}
@@ -565,14 +569,10 @@ function CopyButton({
           void copy();
         }}
       >
-        {command ? "Copy the command" : "Copy"}
+        Copy the command
       </Button>
-      <span
-        className={styles.copyFeedback}
-        data-error={showError ? "" : undefined}
-        role="status"
-      >
-        {feedback === "success" ? "Copied" : showError ? "Could not copy" : ""}
+      <span className={styles.copyFeedback} role="status">
+        {feedback === "success" ? "Copied" : ""}
       </span>
       {manual && (
         <ManualCopy
