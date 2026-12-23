@@ -379,6 +379,9 @@
   line-height: 1.3;
   text-overflow: ellipsis;
   white-space: nowrap;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .item[data-variant="action"] .itemLabel {

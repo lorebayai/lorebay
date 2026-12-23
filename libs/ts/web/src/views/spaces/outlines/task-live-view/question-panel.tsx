@@ -139,7 +139,7 @@ function ScopedQuestion({
       context={
         <PersonLine name={question.asker} actor={view.actor(question.asker)}>
           {" "}
-          asks · {question.age}
+          asks · <bdi>{question.age}</bdi>
         </PersonLine>
       }
       actions={actions}
@@ -150,9 +150,9 @@ function ScopedQuestion({
             {" "}
             answered
           </PersonLine>
-          <strong>{answer.text}</strong>
+          <strong dir="auto">{answer.text}</strong>
           <span>
-            {answer.channel ?? "on the web"} · {answer.when}
+            {answer.channel ?? "on the web"} · <bdi>{answer.when}</bdi>
           </span>
         </div>
       ) : (

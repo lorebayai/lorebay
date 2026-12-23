@@ -131,6 +131,7 @@ pub struct Identity {
     pub(crate) rate_limits: Arc<dyn RateLimitStore>,
     pub(crate) hash_key: HashKey,
     pub(crate) registration_window: FixedRateLimit,
+    pub(crate) sign_up_window: FixedRateLimit,
     pub(crate) device_window: FixedRateLimit,
     pub(crate) device_verification_window: FixedRateLimit,
     #[builder(default = Arc::new(Notify::new()))]
@@ -186,6 +187,7 @@ impl Identity {
             .map_or_else(password_check_slots, |store| {
                 Arc::clone(&store.password_checks)
             });
+        let [registration, sign_up, device, device_verification] = rate_windows(config)?;
         Ok(Self::builder()
             .hash_key(hash_key)
             .org_tenant(org_tenant)
@@ -203,21 +205,10 @@ impl Identity {
                     .get::<Arc<dyn RateLimitStore>>()
                     .context("missing RateLimitStore")?,
             )
-            .registration_window(rate_window(
-                config.registration_rate_limit,
-                config.registration_rate_window_seconds,
-                "registration_rate_limit",
-            )?)
-            .device_window(rate_window(
-                config.device_rate_limit,
-                config.device_rate_window_seconds,
-                "device_rate_limit",
-            )?)
-            .device_verification_window(rate_window(
-                config.device_verification_rate_limit,
-                config.device_verification_rate_window_seconds,
-                "device_verification_rate_limit",
-            )?)
+            .registration_window(registration)
+            .sign_up_window(sign_up)
+            .device_window(device)
+            .device_verification_window(device_verification)
             .setup_link_used(parts.get::<Arc<dyn SetupLinkUsedCallback>>())
             .build())
     }
@@ -316,6 +307,32 @@ const fn non_zero(value: u32) -> NonZeroU32 {
         Some(value) => value,
         None => NonZeroU32::MIN,
     }
+}
+
+/// The registration, sign-up, device and device-verification windows, in that order.
+fn rate_windows(config: &Config) -> anyhow::Result<[FixedRateLimit; 4]> {
+    Ok([
+        rate_window(
+            config.registration_rate_limit,
+            config.registration_rate_window_seconds,
+            "registration_rate_limit",
+        )?,
+        rate_window(
+            config.sign_up_rate_limit,
+            config.sign_up_rate_window_seconds,
+            "sign_up_rate_limit",
+        )?,
+        rate_window(
+            config.device_rate_limit,
+            config.device_rate_window_seconds,
+            "device_rate_limit",
+        )?,
+        rate_window(
+            config.device_verification_rate_limit,
+            config.device_verification_rate_window_seconds,
+            "device_verification_rate_limit",
+        )?,
+    ])
 }
 
 fn password_address_limit() -> FixedRateLimit {

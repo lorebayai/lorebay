@@ -1,5 +1,6 @@
 import { Check } from "lucide-react";
 import type { ReactNode } from "react";
+import { VendorMark } from "../../../brand/vendor-mark";
 import { Icon } from "../../../icon";
 import { cx } from "../../../styles/cx";
 import styles from "./connector-diagrams.module.css";
@@ -32,7 +33,10 @@ function Chrome({ app }: { app: string }) {
         <i />
         <i />
       </span>
-      {app}
+      <span className={styles.app}>
+        <VendorMark vendor={app} kind="tool" tone="brand" />
+        {app}
+      </span>
     </span>
   );
 }

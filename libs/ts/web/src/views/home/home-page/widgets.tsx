@@ -40,6 +40,7 @@ import {
   type Option,
   type Preferences,
 } from "./widget-options";
+import { DotValues } from "@lorebay/ui/ltr-value";
 
 export function WidgetOptions({
   title,
@@ -525,7 +526,7 @@ export function WaitingContents({
               />
               <time>{first.age}</time>
             </div>
-            <h3 tabIndex={-1} data-home-question>
+            <h3 tabIndex={-1} data-home-question dir="auto">
               {first.question}
             </h3>
           </div>
@@ -578,7 +579,7 @@ export function WaitingContents({
             }}
             aria-label={`${String(more)} more in the Inbox`}
           >
-            <span>{more} more</span>
+            <span dir="auto">{more} more</span>
             <Icon icon={ChevronRight} />
           </a>
         </footer>
@@ -609,18 +610,17 @@ export function QuestionContext({
       </span>
       <RequestChip kind={request.kind} blocking={request.blocking} />
       <RequestLink href={href} onNavigate={onNavigate}>
-        {space?.name ?? request.target.spaceId}
-        {target && (
-          <>
-            {" · "}
-            {target.objectKey ? `${target.objectKey} · ` : ""}
-            {target.title}
-          </>
-        )}
+        <DotValues
+          values={[
+            space?.name ?? request.target.spaceId,
+            target?.objectKey,
+            target?.title,
+          ]}
+        />
       </RequestLink>
       {request.meanwhile && (
         <p>
-          Meanwhile, <bdi>{request.asker}</bdi>: {request.meanwhile}
+          Meanwhile, <bdi>{request.asker}</bdi>: <bdi>{request.meanwhile}</bdi>
         </p>
       )}
     </div>

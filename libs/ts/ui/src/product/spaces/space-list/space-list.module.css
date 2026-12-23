@@ -288,6 +288,9 @@
   white-space: nowrap;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 .mark {
   display: inline-flex;
@@ -534,6 +537,9 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    unicode-bidi: plaintext;
+    text-align: -webkit-match-parent;
+    text-align: match-parent;
   }
   .row:not([data-keep-end]) .rowButton > .mark > .markAge {
     overflow: visible;
@@ -547,6 +553,9 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    unicode-bidi: plaintext;
+    text-align: -webkit-match-parent;
+    text-align: match-parent;
   }
   .row:not([data-keep-end]) .chevron {
     grid-column: 4;
@@ -577,6 +586,9 @@
   overflow: hidden;
   overflow-wrap: anywhere;
   white-space: normal;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 @container rows (width < 560px) {
   .row[data-wrap-reason]:not(:where([data-row-role][data-keep-end]))
@@ -602,6 +614,9 @@
     text-overflow: ellipsis;
     white-space: normal;
     overflow-wrap: normal;
+    unicode-bidi: plaintext;
+    text-align: -webkit-match-parent;
+    text-align: match-parent;
   }
   .row[data-wrap-reason]:not(:where([data-row-role][data-keep-end]))
     .rowButton

@@ -41,6 +41,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .breadcrumb > strong {
@@ -49,6 +52,9 @@
   white-space: nowrap;
   color: var(--color-on-surface);
   font-weight: 600;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .breadcrumbIcon,

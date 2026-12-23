@@ -227,11 +227,15 @@ export function AddPeople({
             {selected.name}
           </p>
         )}
-        {already && <Notice>{selected.name} is already in this space.</Notice>}
+        {already && (
+          <Notice>
+            <bdi>{selected.name}</bdi> is already in this space.
+          </Notice>
+        )}
         {outside && (
           <>
             <Notice>
-              {name.trim()} is not in {org}.
+              <bdi>{name.trim()}</bdi> is not in <bdi>{org}</bdi>.
             </Notice>
             {addPeopleOutside?.({
               text: name.trim(),

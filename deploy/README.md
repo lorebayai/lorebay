@@ -14,9 +14,10 @@ ending and prints an Argon2id PHC hash; it starts no server and accepts no
 password argument. The users file is a YAML list or JSON array; each hash is
 the command's complete output. Usernames must be unique and use 3 to 63
 lowercase ASCII letters, digits or hyphens, starting and ending with a letter
-or digit. Reserved namespace names such as `inbox` are refused. A username
-must not collide with any current or retained namespace slug, including the
-default org slug `team`.
+or digit. Reserved namespace names such as `inbox` are refused, and so is a new
+username with the shape of an ID (a UUID); one that already has an account keeps
+working. A username must not collide with any current or retained namespace
+slug, including the default org slug `team`.
 All hashes in a file must share Argon2 parameters. Restart after editing the file. The configuration's `server_admins` names at least one of these usernames as a Server admin; each start makes them org admins.
 Changing a hash does not end existing sign-ins or agent sign-ins; to end them,
 remove the username, restart, add it back and restart.

@@ -406,7 +406,7 @@ export function WidgetGallery({
           >
             <div className={styles.groupHeading}>
               <h3 id={labelId}>{group.title}</h3>
-              <p>{group.question}</p>
+              <p dir="auto">{group.question}</p>
             </div>
             {group.widgets.map((widget) => {
               const recentlyAdded = added.has(widget.id);

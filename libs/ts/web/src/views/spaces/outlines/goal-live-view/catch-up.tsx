@@ -244,7 +244,7 @@ export function CatchUp({
               {step?.kind === "exception" && (
                 <>
                   <h2>Exception</h2>
-                  <p>{step.text}</p>
+                  <p dir="auto">{step.text}</p>
                 </>
               )}
               <p>

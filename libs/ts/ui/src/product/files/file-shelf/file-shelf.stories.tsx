@@ -4,6 +4,8 @@ import { PageHeader } from "../../../patterns/page-header";
 import { AgentMark } from "../../shared/agent-mark";
 import { FileReviewQueue, FileShelf, type FileShelfItem } from "./file-shelf";
 
+import { rightToLeft } from "../../story-data/right-to-left";
+
 const meta = { title: "Product/Files/FileShelf" } satisfies Meta;
 export default meta;
 type Story = StoryObj;
@@ -43,7 +45,7 @@ function Example({
         },
         {
           id: "deck",
-          title: "Launch deck",
+          title: long ? rightToLeft.titles.withQuote : "Launch deck",
           preview: { kind: "cover", file: { kind: "deck" } },
           note: "Version 3 is newer",
           onOpen: variant
@@ -90,7 +92,10 @@ function Example({
 
 export const Files: Story = { render: () => <Example /> };
 export const Empty: Story = { render: () => <Example empty /> };
-export const LongLabels: Story = { render: () => <Example long /> };
+export const LongLabels: Story = {
+  tags: ["rtl"],
+  render: () => <Example long />,
+};
 
 export const ReviewQueue: Story = { render: () => <Example review /> };
 export const LongReviewQueue: Story = { render: () => <Example review long /> };

@@ -2,6 +2,12 @@
   "name": "@lorebay/web",
   "private": true,
   "type": "module",
+  "imports": {
+    "#translator": {
+      "react-server": "next-intl",
+      "default": "use-intl"
+    }
+  },
   "exports": {
     ".": "./src/host.ts",
     "./views": "./src/views/index.ts",
@@ -9,6 +15,8 @@
     "./routes": "./src/routes/index.ts",
     "./api": "./src/api/index.ts",
     "./server": "./src/server/index.ts",
+    "./messages": "./messages/index.ts",
+    "./catalog-check": "./src/catalog-check.ts",
     "./conformance": "./src/server/conformance/index.ts",
     "./next/pages/*": "./src/next/pages/*.tsx",
     "./next/layouts/*": "./src/next/layouts/*.tsx",
@@ -17,18 +25,22 @@
     "./next/not-found": "./src/next/not-found.tsx",
     "./next/shell-not-found": "./src/next/shell-not-found.tsx",
     "./next/error": "./src/next/error.tsx",
-    "./next/instrumentation": "./src/next/instrumentation.ts"
+    "./next/instrumentation": "./src/next/instrumentation.ts",
+    "./next/request-config": "./src/next/request-config.ts"
   },
   "dependencies": {
     "@lorebay/ui": "workspace:*",
     "lucide-react": "catalog:",
     "next": "catalog:",
+    "next-intl": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
     "server-only": "catalog:",
+    "use-intl": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@formatjs/icu-messageformat-parser": "catalog:",
     "@storybook/addon-a11y": "catalog:",
     "@storybook/addon-docs": "catalog:",
     "@storybook/react-vite": "catalog:",

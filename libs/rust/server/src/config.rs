@@ -266,7 +266,7 @@ impl ServerConfig {
 
     fn validate_org(&self) -> Result<(), SectionsError> {
         let slug_reason = format!(
-            "use a nonreserved slug of 1 to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens"
+            "use a nonreserved slug of 1 to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens, not shaped like an ID"
         );
         if let Some(slug) = &self.org.slug {
             TenantSlug::try_from(slug.clone()).map_err(|_| invalid("org.slug", slug_reason))?;
@@ -297,6 +297,10 @@ impl ServerConfig {
                 self.identity.device_poll_interval_seconds,
             ),
             (
+                "identity.sign_up_rate_window_seconds",
+                self.identity.sign_up_rate_window_seconds,
+            ),
+            (
                 "identity.device_rate_window_seconds",
                 self.identity.device_rate_window_seconds,
             ),
@@ -318,6 +322,10 @@ impl ServerConfig {
             ));
         }
         for (key, value) in [
+            (
+                "identity.sign_up_rate_limit",
+                self.identity.sign_up_rate_limit,
+            ),
             (
                 "identity.device_rate_limit",
                 self.identity.device_rate_limit,

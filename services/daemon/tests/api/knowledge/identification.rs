@@ -34,48 +34,41 @@ async fn knowledge_paths_keep_identity_and_display_overrides_when_moved() {
     assert_knowledge_methods(&server, &alice).await;
     assert_rule_methods(&server, &alice, &root).await;
     assert_tree_refusals(&server, &alice).await;
-    assert_uuid_shaped_path(&server, &alice).await;
+    assert_id_shaped_path_refused(&server, &alice).await;
     server.stop().await;
 }
 
-async fn assert_uuid_shaped_path(server: &Server, alice: &Value) {
+async fn assert_id_shaped_path_refused(server: &Server, alice: &Value) {
     let root = knowledge_path();
-    let initial = "019b0200-0000-7000-8000-000000000099";
-    let moved = "019b0200-0000-7000-8000-000000000098";
-    let created = create(server, alice, initial, "UUID path", "Content").await;
-    assert_ne!(created["id"], initial);
-    assert_eq!(
-        read(server, alice, &format!("{root}/{initial}")).await,
-        created
-    );
-    let history = list_page(server, alice, &format!("{root}/{initial}/history"), &[]).await;
-    assert_eq!(history["items"].as_array().unwrap().len(), 1);
-    let updated = body(
+    let id = "019b0200-0000-7000-8000-000000000099";
+    let source = seed(server, alice, "kept").await;
+    let target = format!("{root}/{}/move", source["id"].as_str().unwrap());
+    assert_problem(
         request(
             server,
             alice,
             Method::POST,
-            &format!("{root}/{initial}/move"),
-            json!({"version":1,"to":moved}),
+            &target,
+            json!({"version":1,"to":id}),
         )
         .await,
-        StatusCode::OK,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
     )
     .await;
-    assert_eq!(updated["path"], moved);
-    assert_eq!(
-        read(server, alice, &format!("{root}/{moved}")).await,
-        updated
-    );
-    assert_eq!(
-        read(
+    assert_problem(
+        request(
             server,
             alice,
-            &format!("{root}/{}", moved.to_ascii_uppercase())
+            Method::GET,
+            &format!("{root}/{id}"),
+            Value::Null,
         )
         .await,
-        updated
-    );
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
 }
 
 async fn assert_tree_refusals(server: &Server, alice: &Value) {

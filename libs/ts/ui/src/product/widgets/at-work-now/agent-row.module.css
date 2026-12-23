@@ -204,6 +204,9 @@ button.agentRow {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .attribution {
@@ -241,6 +244,9 @@ button.agentRow {
   -webkit-line-clamp: 2;
   overflow-wrap: anywhere;
   white-space: normal;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .agentRow:is([data-plain], [data-wrap-line]) .rosterLine {

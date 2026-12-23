@@ -257,7 +257,7 @@ function WeekLead({
       : longWeekday.format(dayDate(first.day));
   const count = deadlines.length;
   return (
-    <p className={styles.lead}>
+    <p className={styles.lead} dir="auto">
       {digits.format(count)} {count === 1 ? "deadline" : "deadlines"}.{" "}
       <span>The first is {when}.</span>
     </p>

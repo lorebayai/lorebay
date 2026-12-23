@@ -2,6 +2,9 @@
 
 import { CircleCheck, CircleHelp, Plug, Terminal } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { VendorMark } from "../../../brand/vendor-mark";
+import type { ToolMark } from "../../../brand/vendor-mark/tool-marks";
+import { findTool } from "../../../brand/vendor-mark/vendors";
 import { Icon } from "../../../icon";
 import {
   Tooltip,
@@ -9,44 +12,11 @@ import {
   TooltipTrigger,
 } from "../../../primitives/tooltip";
 import { cx } from "../../../styles/cx";
-import { harnessMarks } from "./harness-marks";
 import styles from "./harness-logo.module.css";
-
-const harnesses = [
-  {
-    id: "claude-code",
-    name: "Claude Code",
-    mark: "claude",
-    aliases: ["claude"],
-  },
-  { id: "claude-app", name: "Claude app", mark: "claude", aliases: [] },
-  { id: "codex", name: "Codex", mark: "openai", aliases: ["codex cli"] },
-  { id: "chatgpt", name: "ChatGPT", mark: "openai", aliases: [] },
-  { id: "cursor", name: "Cursor", mark: "cursor", aliases: [] },
-  { id: "gemini-cli", name: "Gemini CLI", mark: "gemini", aliases: ["gemini"] },
-  {
-    id: "copilot-cli",
-    name: "Copilot CLI",
-    mark: "copilot",
-    aliases: ["copilot"],
-  },
-] as const;
 
 export function resolveHarness(harness?: string) {
   const name = harness?.trim() || "Custom client";
-  const key = name.toLowerCase();
-  const exact = harnesses.find(
-    (entry) =>
-      key === entry.id ||
-      key === entry.name.toLowerCase() ||
-      entry.aliases.some((alias) => key === alias),
-  );
-  const match =
-    exact ??
-    harnesses.find((entry) => key.startsWith(`${entry.name.toLowerCase()} `)) ??
-    harnesses.find((entry) =>
-      entry.aliases.some((alias) => key.startsWith(`${alias} `)),
-    );
+  const match = findTool(name);
   return { name: match?.name ?? name, mark: match?.mark };
 }
 
@@ -97,14 +67,7 @@ export function HarnessLogo({
     "data-variant": variant,
   };
   const glyph = mark ? (
-    <svg
-      className={styles.glyph}
-      viewBox="0 0 24 24"
-      fill="currentColor"
-      aria-hidden="true"
-    >
-      <path d={harnessMarks[mark]} />
-    </svg>
+    <VendorMark vendor={name} kind="tool" className={styles.glyph} />
   ) : (
     <Icon
       icon={/terminal|cli/i.test(name) ? Terminal : Plug}
@@ -164,7 +127,7 @@ interface HarnessTooltipProps {
   detail?: string;
   nested: boolean;
   markProps: {
-    "data-mark": keyof typeof harnessMarks | undefined;
+    "data-mark": ToolMark | undefined;
     "data-size": NonNullable<HarnessLogoProps["size"]>;
     "data-variant": NonNullable<HarnessLogoProps["variant"]>;
   };

@@ -212,7 +212,7 @@ async fn removal_reaches_the_personal_namespace() -> Result<()> {
         let rendered = render_removal(&directory, account, row, (tenant, actor)).await?;
         assert_eq!(
             rendered,
-            ["You were removed from Cartography by Sam · TK-A1 and TK-B2 canceled"],
+            ["You were removed from Cartography by Sam · your agents' TK-A1 and TK-B2 canceled"],
             "current names win over kept names"
         );
         let left = rows

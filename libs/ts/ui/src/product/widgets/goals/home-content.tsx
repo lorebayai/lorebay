@@ -41,11 +41,11 @@ const healths = new Map<string, DirectorySpace["goals"][number]>([
 function DateLeft({ due, day }: { due?: string; day: string }) {
   if (!due) return null;
   const days = Math.round((Date.parse(due) - Date.parse(day)) / 86_400_000);
-  if (!Number.isFinite(days)) return <span>{due}</span>;
+  if (!Number.isFinite(days)) return <span dir="auto">{due}</span>;
   if (!days) return <span>Due today</span>;
   const absolute = Math.abs(days);
   return (
-    <span>
+    <span dir="auto">
       {absolute} {absolute === 1 ? "day" : "days"}{" "}
       {days > 0 ? "left" : "overdue"}
     </span>
@@ -179,7 +179,7 @@ export function HomeGoals({
                   <DateLeft due={goal.due} day={day} />
                 )}
                 {detail && goal.reason && (
-                  <span>
+                  <span dir="auto">
                     {goal.reason.replace(
                       /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{1,2})\b/gu,
                       "$1\u00A0$2",
@@ -201,7 +201,9 @@ export function HomeGoals({
                     title={checksLabel}
                   >
                     <span>
-                      {passed} of {states.length}
+                      <bdi>
+                        {passed} of {states.length}
+                      </bdi>
                     </span>
                     <CheckPipsTrack
                       variant="pips"

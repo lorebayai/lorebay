@@ -2,7 +2,26 @@ use askama::{Error, Template};
 use typed_builder::TypedBuilder;
 use url::{Host, Url};
 
-use crate::{Category, EmailRule, NotificationClass, RenderedText};
+use crate::{Category, EmailRule, InlineImage, NotificationClass, RenderedText};
+
+/// The logo every email opens with: the light lockup at twice its shown size.
+pub(crate) const LOGO: InlineImage = InlineImage {
+    name: "lorebay-logo.png",
+    png: include_bytes!("../templates/email/lorebay-logo.png"),
+};
+
+/// What a digest shows in place of a notice's subject and lines.
+pub(crate) struct DigestBody {
+    pub(crate) title: String,
+    pub(crate) sections: Vec<DigestSection>,
+    /// When the digest comes and why, for the footer.
+    pub(crate) schedule: String,
+}
+
+pub(crate) struct DigestSection {
+    pub(crate) heading: Option<String>,
+    pub(crate) rows: Vec<DigestRow>,
+}
 
 pub(crate) struct DigestRow {
     pub(crate) title: String,
@@ -24,8 +43,10 @@ impl DigestRow {
 pub(crate) struct EmailContext<'a> {
     pub(crate) unsubscribe_page: Option<Url>,
     pub(crate) settings: Option<Url>,
+    /// Where the logo leads.
+    pub(crate) home: Option<Url>,
     pub(crate) relay_entries: &'a [RenderedText],
-    pub(crate) digest_rows: &'a [DigestRow],
+    pub(crate) digest: Option<&'a DigestBody>,
     pub(crate) request: Option<RequestWhy>,
 }
 
@@ -81,6 +102,16 @@ pub(crate) fn footer(
         }
         (
             NotificationClass::Activity {
+                category: Some(Category::Digest),
+            },
+            _,
+            _,
+        ) => vec![
+            "You're receiving this email because Digest email is on for your Lorebay account."
+                .into(),
+        ],
+        (
+            NotificationClass::Activity {
                 category: Some(category),
             },
             _,
@@ -94,18 +125,14 @@ pub(crate) fn footer(
 }
 
 fn request_footer(why: &RequestWhy) -> Vec<String> {
-    let chat = if why.has_chat {
-        " or in your own agent's chat"
-    } else {
-        ""
-    };
-    vec![
-        format!(
-            "Sent because this {} waits on you in {}.",
-            why.kind_word, why.namespace
-        ),
-        format!("Answer on the page{chat}."),
-    ]
+    let mut lines = vec![format!(
+        "Sent because this {} waits on you in {}.",
+        why.kind_word, why.namespace
+    )];
+    if why.has_chat {
+        lines.push("Answer on the page or in your own agent's chat.".into());
+    }
+    lines
 }
 
 /// Renders the plain-text and HTML parts with the footer links supplied for this category.
@@ -120,10 +147,13 @@ pub(crate) fn render_email(
                 NotificationClass::Activity { category } => category.map(category_label),
                 NotificationClass::Security | NotificationClass::Transactional => None,
             };
-            let lines = match &context.request {
+            let mut lines = match &context.request {
                 Some(why) => request_footer(why),
                 None => footer(&class, rule, reason),
             };
+            if let Some(digest) = context.digest {
+                lines.insert(0, digest.schedule.clone());
+            }
             (category, lines)
         }
         EmailFooter::RelayCopy => (None, vec![
@@ -134,9 +164,14 @@ pub(crate) fn render_email(
     };
     let data = Layout {
         rendered,
+        title: context
+            .digest
+            .map_or(&rendered.subject, |digest| &digest.title),
+        logo: LOGO.name,
+        home: context.home.as_ref(),
         footer: &footer,
         entries: context.relay_entries,
-        digest_rows: context.digest_rows,
+        sections: context.digest.map_or(&[][..], |digest| &digest.sections),
         unsubscribe: category
             .zip(context.unsubscribe_page.as_ref())
             .map(|(category, url)| UnsubscribeLink { category, url }),
@@ -182,9 +217,12 @@ struct HtmlLayout<'a> {
 
 struct Layout<'a> {
     rendered: &'a RenderedText,
+    title: &'a str,
+    logo: &'static str,
+    home: Option<&'a Url>,
     footer: &'a [String],
     entries: &'a [RenderedText],
-    digest_rows: &'a [DigestRow],
+    sections: &'a [DigestSection],
     unsubscribe: Option<UnsubscribeLink<'a>>,
     settings: Option<&'a Url>,
 }

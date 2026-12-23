@@ -15,9 +15,9 @@ use futures_util::future::{BoxFuture, ready};
 use futures_util::stream::BoxStream;
 use futures_util::{FutureExt, StreamExt};
 use lorebay_core::{
-    Applied, ChangeConsumer, Event, EventWake, FactsReader, HandlerFailure, Hint, LiveBus,
-    LiveBusCapabilities, LiveMessage, LogConsumerJob, LogHandler, Presence, Scope,
-    UNSUPPORTED_VERSION, moment_facts, parked_events,
+    Actor, ActorChannel, ActorKind, Applied, ChangeConsumer, Event, EventWake, FactsReader,
+    HandlerFailure, Hint, LiveBus, LiveBusCapabilities, LiveMessage, LogConsumerJob, LogHandler,
+    Presence, Scope, UNSUPPORTED_VERSION, moment_facts, parked_events,
 };
 use lorebay_database::{Database, DatabaseTimeout};
 use lorebay_jobs::{JobRunner, RunningJobs};
@@ -236,6 +236,7 @@ pub(super) struct Directory {
     pub memberships: HashMap<Uuid, Vec<(Uuid, Uuid)>>,
     pub names: Arc<RwLock<HashMap<Uuid, String>>>,
     pub slugs: HashMap<Uuid, String>,
+    pub space_paths: HashMap<Uuid, String>,
     pub kept: HashMap<Uuid, BTreeMap<Uuid, String>>,
     pub identical: HashSet<(Uuid, Uuid)>,
     pub identical_failure: Option<HandlerFailure>,
@@ -416,6 +417,14 @@ impl RecipientDirectory for Directory {
         Box::pin(ready(slugs))
     }
 
+    fn space_paths<'a>(
+        &'a self,
+        space_ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>> {
+        let paths = select(&self.space_paths, space_ids).into_iter().collect();
+        Box::pin(ready(Ok(paths)))
+    }
+
     fn identical_questions<'a>(
         &'a self,
         candidates: &'a [IdenticalAsk],
@@ -584,6 +593,14 @@ pub(super) fn fan_out(count: u128) -> Result<(Event, Directory)> {
     let mut event = moment("person.added", "AddPerson", Map::new())?;
     event.tenant_id = Some(Uuid::from_u128(999));
     event.recipients = accounts.keys().copied().collect();
+    // A person hears of joining only when someone else added them.
+    event.actor = Some(
+        Actor::builder()
+            .kind(ActorKind::Person)
+            .person_id(Uuid::from_u128(998))
+            .channel(ActorChannel::Web)
+            .build(),
+    );
     Ok((
         event,
         Directory {
