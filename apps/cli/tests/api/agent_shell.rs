@@ -1,8 +1,8 @@
 use std::env;
 use std::fs::{self, DirBuilder};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::process::{Output, Stdio};
+use std::process::{Command as StdCommand, Output, Stdio};
 use std::sync::atomic::Ordering;
 
 use reqwest::Method;
@@ -23,6 +23,7 @@ use crate::network::{LOSE_CONTEXT_WRITE, Proxy};
 const SENTENCE_A: &str = "Lorebay access through Claude Code has expired. Make one Lorebay call through MCP, then run this command again.";
 const SENTENCE_B: &str = "This session has no Lorebay agent yet. Call get_session_start through MCP, then run this command again.";
 const SENTENCE_C: &str = "This shell can't use its tool's Lorebay connection. Use MCP for this command, or start a new session.";
+const CODEX_SENTENCE_A: &str = "Lorebay access through Codex has expired. Make one Lorebay call through MCP, then run this command again.";
 
 struct ClaudeTool {
     cfg_dir: PathBuf,
@@ -78,86 +79,191 @@ impl ClaudeTool {
     }
 
     fn write_choice(&self, agent_id: Option<&str>, space: Option<&str>) {
-        if agent_id.is_none() && space.is_none() {
-            return;
-        }
-        let mut entry = json!({
-            "server": self.mcp_url,
-            "tenant": "team",
-            "namespace": "team",
-            "confirmed": true,
-        });
-        let mut snap = json!({"server": self.mcp_url});
-        if let Some(id) = agent_id {
-            entry["agent_id"] = json!(id);
-            snap["agent_id"] = json!(id);
-        }
-        if let Some(slug) = space {
-            entry["space_slug"] = json!(slug);
-            snap["space_slug"] = json!(slug);
-        }
-        let key = self.work_dir.to_string_lossy().into_owned();
-        let doc = json!({
-            "version": 1,
-            "repositories": {},
-            "folders": { key.clone(): entry },
-            "snapshots": { format!("folders:{key}"): snap },
-        });
-        fs::write(self.data_dir.join("choices.json"), doc.to_string()).unwrap();
+        write_choice(
+            &self.data_dir.join("choices.json"),
+            &self.mcp_url,
+            &self.work_dir,
+            (agent_id, space),
+        );
     }
 
     async fn start_session(&self, session_id: &str) -> Vec<(String, String)> {
         let env_file = self.data_dir.join(format!("{session_id}.env"));
         let _ = fs::remove_file(&env_file);
-        let run_sh = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../skill/hooks/run.sh")
-            .canonicalize()
-            .unwrap();
-        let skill_root = run_sh.parent().unwrap().parent().unwrap();
-        let path = env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_owned());
-        let payload = json!({
-            "session_id": session_id,
-            "cwd": self.work_dir,
-            "source": "startup",
-        });
-        let mut child = TokioCommand::new(&run_sh)
-            .arg("session-start")
-            .env_clear()
-            .env("PATH", &path)
-            .env("HOME", self.cfg_dir.parent().unwrap())
-            .env("CLAUDE_CONFIG_DIR", &self.cfg_dir)
-            .env("CLAUDE_PLUGIN_DATA", &self.data_dir)
-            .env("CLAUDE_PLUGIN_ROOT", skill_root)
-            .env("CLAUDE_ENV_FILE", &env_file)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(payload.to_string().as_bytes())
-            .await
-            .unwrap();
-        let output = timeout(WAIT, child.wait_with_output())
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "run.sh failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let vars = [
+            ("HOME", self.cfg_dir.parent().unwrap()),
+            ("CLAUDE_CONFIG_DIR", &self.cfg_dir),
+            ("CLAUDE_PLUGIN_DATA", &self.data_dir),
+            ("CLAUDE_ENV_FILE", &env_file),
+        ];
+        run_session_start(&vars, &self.work_dir, session_id).await;
         let pointer = read_exported_pointer(&env_file).await;
         vec![
             ("LOREBAY_AGENT_SHELL".to_owned(), pointer),
             ("CLAUDE_CODE_SESSION_ID".to_owned(), session_id.to_owned()),
-            ("PATH".to_owned(), path),
+            ("PATH".to_owned(), search_path()),
         ]
     }
+}
+
+struct CodexTool {
+    codex_home: PathBuf,
+    home: PathBuf,
+    lorebay_home: PathBuf,
+    mcp_url: String,
+    work_dir: PathBuf,
+}
+
+impl CodexTool {
+    fn new(server: &Server, mcp_url: &str, token: &str) -> Self {
+        let codex_home = server.directory.path().join("codex-home");
+        let home = server.directory.path().join("home");
+        fs::create_dir_all(&codex_home).unwrap();
+        fs::create_dir_all(&home).unwrap();
+        fs::write(
+            codex_home.join("config.toml"),
+            format!("[mcp_servers.lorebay]\nurl = \"{mcp_url}\"\n"),
+        )
+        .unwrap();
+        fs::write(
+            codex_home.join(".credentials.json"),
+            json!({"lorebay|test": {
+                "server_name": "lorebay",
+                "server_url": mcp_url,
+                "token_response": {"access_token": token},
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        Self {
+            codex_home,
+            home,
+            lorebay_home: server.home(),
+            mcp_url: mcp_url.to_owned(),
+            work_dir: fs::canonicalize(server.directory.path()).unwrap(),
+        }
+    }
+
+    async fn start_session(&self, session_id: &str) -> Vec<(String, String)> {
+        let data_dir = self.codex_home.join("plugins/data/lorebay-lorebay");
+        let vars = [
+            ("HOME", self.home.as_path()),
+            ("LOREBAY_HOME", &self.lorebay_home),
+            ("CODEX_HOME", &self.codex_home),
+            ("PLUGIN_DATA", &data_dir),
+            ("CLAUDE_PLUGIN_DATA", &data_dir),
+        ];
+        run_session_start(&vars, &self.work_dir, session_id).await;
+        codex_shell(session_id)
+    }
+}
+
+fn search_path() -> String {
+    env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_owned())
+}
+
+fn write_choice(file: &Path, mcp_url: &str, work_dir: &Path, choice: (Option<&str>, Option<&str>)) {
+    let (agent_id, space) = choice;
+    if agent_id.is_none() && space.is_none() {
+        return;
+    }
+    let mut entry = json!({
+        "server": mcp_url,
+        "tenant": "team",
+        "namespace": "team",
+        "confirmed": true,
+    });
+    let mut snap = json!({"server": mcp_url});
+    if let Some(id) = agent_id {
+        entry["agent_id"] = json!(id);
+        snap["agent_id"] = json!(id);
+    }
+    if let Some(slug) = space {
+        entry["space_slug"] = json!(slug);
+        snap["space_slug"] = json!(slug);
+    }
+    let key = work_dir.to_string_lossy().into_owned();
+    let doc = json!({
+        "version": 1,
+        "repositories": {},
+        "folders": { key.clone(): entry },
+        "snapshots": { format!("folders:{key}"): snap },
+    });
+    fs::write(file, doc.to_string()).unwrap();
+}
+
+async fn run_session_start(vars: &[(&str, &Path)], work_dir: &Path, session_id: &str) {
+    let run_sh = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../skill/hooks/run.sh")
+        .canonicalize()
+        .unwrap();
+    let skill_root = run_sh.parent().unwrap().parent().unwrap();
+    let payload = json!({
+        "session_id": session_id,
+        "cwd": work_dir,
+        "source": "startup",
+    });
+    let mut child = TokioCommand::new(&run_sh)
+        .arg("session-start")
+        .env_clear()
+        .env("PATH", search_path())
+        .env("CLAUDE_PLUGIN_ROOT", skill_root)
+        .envs(vars.iter().copied())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(payload.to_string().as_bytes())
+        .await
+        .unwrap();
+    let output = timeout(WAIT, child.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "run.sh failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn codex_shell(session_id: &str) -> Vec<(String, String)> {
+    vec![
+        ("CODEX_SESSION_ID".to_owned(), session_id.to_owned()),
+        ("PATH".to_owned(), search_path()),
+    ]
+}
+
+fn codex_pointer_file(server: &Server, session_id: &str) -> PathBuf {
+    server
+        .directory
+        .path()
+        .join("home/.lorebay/agent-shells")
+        .join(format!("{session_id}.json"))
+}
+
+fn write_codex_pointer(server: &Server, session_id: &str, contents: &str) {
+    let file = codex_pointer_file(server, session_id);
+    DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(file.parent().unwrap())
+        .unwrap();
+    fs::write(&file, contents).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+// The same pointer as Claude Code's, delivered as Codex's file.
+fn into_codex_pointer(claude_shell: &[(String, String)]) -> Value {
+    let mut pointer: Value = serde_json::from_str(&claude_shell[0].1).unwrap();
+    pointer["tool"] = json!("codex");
+    pointer
 }
 
 async fn read_exported_pointer(env_file: &Path) -> String {
@@ -753,6 +859,11 @@ async fn agent_shell_reads_token_again_once() {
     )["proposals"];
     assert!(proposals.as_array().unwrap().is_empty());
 
+    let codex = Uuid::now_v7().to_string();
+    let e_e = script_pointer(&server, &codex, scope, ("bad-2", &same));
+    write_codex_pointer(&server, &codex, &into_codex_pointer(&e_e).to_string());
+    assert_reread_login_required(&server, &codex_shell(&codex), &propose, CODEX_SENTENCE_A).await;
+
     let e_d = script_pointer(&server, "rd", scope, (valid, &same));
     assert_success(&run_shell(&server, &e_d, &propose).await);
     let updated = &body(
@@ -995,4 +1106,183 @@ async fn agent_shell_reuses_key_after_lost_reply() {
         &args,
     )
     .await;
+}
+
+#[tokio::test]
+async fn agent_shell_runs_as_agent_in_codex_shell() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Ops").await;
+    let tokens = server.agent("Quill").await;
+    let agent_id = find_agent_id(&server, "Quill").await;
+    let token = tokens["access_token"].as_str().unwrap();
+    let tool = CodexTool::new(&server, &mcp_team_url(&server).await, token);
+    fs::create_dir(server.directory.path().join("linked")).unwrap();
+    symlink("../linked", tool.home.join(".lorebay")).unwrap();
+    let choices = tool.codex_home.join("lorebay-choices.json");
+    let choice = (Some(agent_id.as_str()), Some(space.as_str()));
+    write_choice(&choices, &tool.mcp_url, &tool.work_dir, choice);
+    let env = tool.start_session(&Uuid::now_v7().to_string()).await;
+
+    let status = run_shell(&server, &env, &["status"]).await;
+    assert_success(&status);
+    let line = String::from_utf8_lossy(&status.stdout);
+    let signed_in = format!("Signed in as Quill (Codex) for {} in ", server.username);
+    assert!(line.contains(&signed_in), "{line}");
+    assert!(line.ends_with(" · through Codex's connection\n"), "{line}");
+    let status = run_shell(&server, &env, &["status", "--json"]).await;
+    assert_eq!(body(&status)["sign_in"]["tool"], "codex");
+
+    let rev = context_revision(&server, &space).await;
+    let propose = ["context", "propose", "--space", &space, "--revision", &rev];
+    let propose = [&propose[..], &["--text", "Agent note"]].concat();
+    assert_success(&run_shell(&server, &env, &propose).await);
+    let shown = server
+        .run(&["context", "show", "--space", &space, "--json"])
+        .await;
+    assert_eq!(body(&shown)["proposals"][0]["writer"]["name"], "Quill");
+
+    let login = run_shell(&server, &env, &["login", "--server", &server.url, "--json"]).await;
+    assert_eq!(
+        assert_json_error(&login, 1, "caller.person_only")["detail"],
+        format!(
+            "This shell runs as Quill (Codex) for {}, through Codex's connection. Agents sign in only as themselves.",
+            server.username
+        )
+    );
+}
+
+#[tokio::test]
+async fn agent_shell_uses_person_sign_in_when_codex_session_has_no_pointer() {
+    let server = Server::signed_in().await;
+    write_codex_pointer(&server, &Uuid::now_v7().to_string(), "{}");
+
+    let env = codex_shell(&Uuid::now_v7().to_string());
+    let shell = run_shell(&server, &env, &["status"]).await;
+
+    assert_success(&shell);
+    assert_eq!(shell.stdout, server.run(&["status"]).await.stdout);
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Broken {
+    ClaudeSessionToo,
+    ClaudeTool,
+    EmptyHome,
+    Fifo,
+    Huge,
+    Link,
+    LooseFile,
+    LooseFolder,
+    OtherSession,
+    Undecodable,
+    UppercaseId,
+}
+
+// Each row but the undecodable and FIFO ones leaves a pointer that would work without its check.
+fn break_codex_pointer(
+    server: &Server,
+    row: Broken,
+    working: (&str, &Value),
+    other: (&str, &Value),
+) -> Vec<(String, String)> {
+    let (session, pointer) = working;
+    let file = codex_pointer_file(server, session);
+    let _ = fs::remove_file(&file);
+    write_codex_pointer(server, session, &pointer.to_string());
+    let folder = file.parent().unwrap();
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut env = codex_shell(session);
+    match row {
+        Broken::ClaudeSessionToo => env.push(("CLAUDE_CODE_SESSION_ID".into(), session.into())),
+        Broken::ClaudeTool => {
+            let mut claude = pointer.clone();
+            claude["tool"] = json!("claude-code");
+            write_codex_pointer(server, session, &claude.to_string());
+        }
+        Broken::EmptyHome => env.push(("HOME".into(), String::new())),
+        Broken::Fifo => {
+            fs::remove_file(&file).unwrap();
+            let made = StdCommand::new("mkfifo")
+                .args(["-m", "600"])
+                .arg(&file)
+                .status();
+            assert!(made.unwrap().success());
+        }
+        Broken::Huge => {
+            let padded = format!("{pointer}{}", " ".repeat(64 * 1024));
+            write_codex_pointer(server, session, &padded);
+        }
+        Broken::Link => {
+            let target = folder.join("target.json");
+            fs::rename(&file, &target).unwrap();
+            symlink(&target, &file).unwrap();
+        }
+        Broken::LooseFile => {
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        Broken::LooseFolder => {
+            fs::set_permissions(folder, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        Broken::OtherSession => write_codex_pointer(server, session, &other.1.to_string()),
+        Broken::Undecodable => write_codex_pointer(server, session, "{bad"),
+        Broken::UppercaseId => {
+            let upper = session.to_uppercase();
+            write_codex_pointer(
+                server,
+                &upper,
+                &other.1.to_string().replace(other.0, &upper),
+            );
+            env = codex_shell(&upper);
+        }
+    }
+    env
+}
+
+#[tokio::test]
+async fn agent_shell_refuses_broken_codex_pointer() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Ops").await;
+    let tokens = server.agent("Quill").await;
+    let token = tokens["access_token"].as_str().unwrap();
+    let agent_id = find_agent_id(&server, "Quill").await;
+    let answer = format!("'{agent_id}'");
+    let scope = (agent_id.as_str(), space.as_str());
+    let [session, other] = [Uuid::now_v7().to_string(), Uuid::now_v7().to_string()];
+    let pointer = |id: &str| {
+        let shell = script_pointer(&server, id, scope, (token, &answer));
+        // A first answer the server takes, so only the broken part can refuse.
+        fs::write(server.directory.path().join(format!("cnt-{id}")), "1").unwrap();
+        into_codex_pointer(&shell)
+    };
+    let (working, elsewhere) = (pointer(&session), pointer(&other));
+    write_codex_pointer(&server, &session, &working.to_string());
+    assert_success(&run_shell(&server, &codex_shell(&session), &["status"]).await);
+
+    let cmd = ["request", "create", "p.md", "--space", &space];
+    let cmd = [&cmd[..], &["--summary", "S", "--content", "C", "--json"]].concat();
+    for row in [
+        Broken::ClaudeSessionToo,
+        Broken::ClaudeTool,
+        Broken::EmptyHome,
+        Broken::Fifo,
+        Broken::Huge,
+        Broken::Link,
+        Broken::LooseFile,
+        Broken::LooseFolder,
+        Broken::OtherSession,
+        Broken::Undecodable,
+        Broken::UppercaseId,
+    ] {
+        let env = break_codex_pointer(&server, row, (&session, &working), (&other, &elsewhere));
+        let err = assert_json_error(
+            &run_shell(&server, &env, &cmd).await,
+            3,
+            "cli.login_required",
+        );
+        assert_eq!(err["detail"], SENTENCE_C, "{row:?}");
+    }
+    let listed = server
+        .run(&["request", "list", "--space", &space, "--json"])
+        .await;
+    assert!(list_items(&listed).is_empty());
 }

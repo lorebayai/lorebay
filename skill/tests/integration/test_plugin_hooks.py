@@ -8,12 +8,14 @@ from pathlib import Path
 import re
 import shutil
 import socket
+import stat
 import subprocess
 import tempfile
 import threading
 import time
 import unittest
 import urllib.parse
+import uuid
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 RUN_SH = REPO_ROOT / "skill" / "hooks" / "run.sh"
@@ -4668,6 +4670,32 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 self.assertEqual(res.returncode, 0, res.stderr)
                 line = env_file.read_text(encoding="utf-8").strip()
                 self.assertTrue(line.startswith("export LOREBAY_AGENT_SHELL="))
+
+    def test_session_start_writes_codex_pointer_for_all_sources(self):
+        hooks = json.loads((REPO_ROOT / "skill" / "hooks" / "hooks.json").read_text(encoding="utf-8"))
+        groups = hooks["hooks"]["SessionStart"]
+        with _fake_server_ctx(lambda _q, _a, _n: (200, _named_session_start_payload())) as server, _hook_tmpdir() as tmp:
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            home, lorebay_home = Path(tmp) / "home", Path(tmp) / "missing" / "lorebay"
+            env, _ = _setup_codex_env(home, mcp_url)
+            env["LOREBAY_HOME"] = str(lorebay_home)
+            shells = home / ".lorebay" / "agent-shells"
+            folders = (shells.parent, shells, shells.parent / "agents", lorebay_home, lorebay_home / "agents")
+            for source in ("startup", "resume", "clear", "compact", "fork"):
+                session_id = str(uuid.uuid4())
+                matched = [g for g in groups if re.search(g["matcher"], source)]
+                cmd = matched[0]["hooks"][0]["command"].replace("${CLAUDE_PLUGIN_ROOT}", str(REPO_ROOT / "skill"))
+                res = subprocess.run(cmd, shell=True, input=json.dumps({"session_id": session_id, "cwd": tmp, "source": source}), text=True, capture_output=True, env=env, timeout=5.0, check=False)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                pointer_file = shells / f"{session_id}.json"
+                text = pointer_file.read_text(encoding="utf-8")
+                self.assertEqual(stat.S_IMODE(pointer_file.stat().st_mode), 0o600)
+                self.assertNotIn("tok-codex-secret", text)
+                self.assertEqual([stat.S_IMODE(folder.stat().st_mode) for folder in folders], [0o700] * 5)
+                shells.chmod(0o755)
+                ans = subprocess.run(json.loads(text)["command"], stdin=subprocess.DEVNULL, text=True, capture_output=True, env={"PATH": env["PATH"], "HOME": str(home), "CODEX_HOME": str(Path(tmp) / "other")}, timeout=5.0, check=True)
+                self.assertEqual(ans.stderr, "")
+                self.assertEqual(json.loads(ans.stdout), {"access_token": "tok-codex-secret", "agent_id": "a-1", "session": session_id, "space": "annual-plans"})
 
     def test_session_start_writes_agent_shell_pointer_when_server_unreachable(self):
         with socket.socket() as sock:

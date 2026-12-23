@@ -23,10 +23,10 @@ claude plugin install lorebay --marketplace https://github.com/lorebayai/lorebay
 ```
 
 For Codex, run the install and connect command (interactive Codex prompts once
-to trust the plugin's hooks), then update `~/.codex/config.toml` so
-`sandbox_mode` sits above the first `[table]` (allowing network uploads) and
-`default_tools_approval_mode` sits inside `[mcp_servers.lorebay]` (for
-non-interactive runs such as `codex exec`):
+to trust the plugin's hooks), add the settings below to `~/.codex/config.toml`,
+the first two above any `[table]`, then run `codex mcp login lorebay` so the
+plugin can read the sign-in. `codex exec` needs the approval mode.
+`writable_roots` lets `lorebay` save; add `$LOREBAY_HOME/agents` too, if set:
 
 ```bash
 codex plugin marketplace add https://github.com/lorebayai/lorebay.git --ref v0.1.4 && codex plugin add lorebay@lorebay && codex mcp add lorebay --url <mcp>
@@ -34,8 +34,10 @@ codex plugin marketplace add https://github.com/lorebayai/lorebay.git --ref v0.1
 
 ```toml
 sandbox_mode = "workspace-write"
+mcp_oauth_credentials_store = "file"
 [sandbox_workspace_write]
 network_access = true
+writable_roots = ["~/.lorebay/agents"]
 [mcp_servers.lorebay]
 url = "<mcp>"
 default_tools_approval_mode = "approve"
@@ -72,24 +74,22 @@ unreachable); toggle it per repository with `/lorebay:stop-reminder [on|off]` or
 `$lorebay:stop-reminder [on|off]`. On `SessionStart` or after a Lorebay tool
 call, it mints a renewal-only token in `${CLAUDE_PLUGIN_DATA}/renewal.json`
 (fallback `$CLAUDE_CONFIG_DIR/lorebay-renewal.json`) or
-`$CODEX_HOME/lorebay-renewal.json`, keeping claim renewals running after the
-15-minute access token expires.
+`$CODEX_HOME/lorebay-renewal.json`, so claims renew past the 15-minute token.
 
 `lorebay agent list` supplies stable IDs; `agent disconnect <agent-id>` ends a
 named agent and `agent disconnect-sign-in <sign-in-id>` ends a connection. When
 disconnected or unauthorized, reconnect via Claude Code's MCP menu or
 `codex mcp login lorebay`, then complete consent before recording work.
 
-A server using a private certificate authority, such as
-`https://lorebay.example.com:8443`, needs on each machine: a hosts entry
-`<server address> lorebay.example.com`, the CA certificate at a fixed path such
-as `~/.local/share/lorebay/ca.crt`, and a combined `bundle.pem` (`cat
+A server with a private certificate authority needs on each machine: a hosts
+entry `<server address> lorebay.example.com`, the CA certificate at a fixed path
+such as `~/.local/share/lorebay/ca.crt`, and a combined `bundle.pem` (`cat
 /etc/ssl/certs/ca-certificates.crt ca.crt > bundle.pem`) for `SSL_CERT_FILE`.
 
 Install the CLI and sign in with `lorebay login --device --server <url>`; see
 the [root README](../README.md#getting-started) and
-[apps/cli/README.md](../apps/cli/README.md). In Claude Code shells,
-`SessionStart` exports `LOREBAY_AGENT_SHELL` so the CLI runs as the agent.
+[apps/cli/README.md](../apps/cli/README.md). In Claude Code and Codex shells,
+`SessionStart` hands the CLI the agent's sign-in, so it runs as the agent.
 
 ## Configuration
 

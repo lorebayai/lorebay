@@ -5,7 +5,7 @@ use clap::error::ErrorKind;
 use clap::{CommandFactory, FromArgMatches};
 
 use crate::args::{Cli, Command, OutputMode};
-use crate::constants::{AGENT_SHELL_ENV, GATED_COMMANDS};
+use crate::constants::GATED_COMMANDS;
 use crate::error::{Failure, Result};
 
 mod addressing;
@@ -69,7 +69,7 @@ async fn main() -> ExitCode {
 
 fn help_command() -> clap::Command {
     let command = Cli::command();
-    if env::var_os(AGENT_SHELL_ENV).is_some() {
+    if !matches!(agent_shell::read_pointer(), Ok(None)) {
         return command;
     }
     let saved = credentials::Store::from_environment()
