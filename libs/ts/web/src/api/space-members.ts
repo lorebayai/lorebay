@@ -151,6 +151,7 @@ export const changeMember = endpoint({
   path: "/v1/namespaces/{namespace}/spaces/{space}/members/{member}",
   input: memberScope.extend({
     role: spaceRole,
+    confirm: z.boolean().optional(),
   }),
   answer: memberWriteAnswer,
   surface: "web_api",

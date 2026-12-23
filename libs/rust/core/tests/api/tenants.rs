@@ -3252,6 +3252,32 @@ async fn persisted_event_count(connection: &impl ConnectionTrait) -> anyhow::Res
 }
 
 #[tokio::test]
+async fn change_space_member_role_records_nothing_when_person_is_already_viewer() {
+    with_postgres(async |fixture| check_viewer_repeat(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| check_viewer_repeat(fixture).await.unwrap()).await;
+}
+
+async fn check_viewer_repeat(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let by = &fixture.person;
+    org_member(&fixture.state, &Default::default(), by, "ana", &[SPACE]).await;
+    let records = Records::default();
+    let recording = fixture.recording_state(&records);
+    for _ in 0..2 {
+        let changed =
+            lorebay_core::change_space_member_role(&recording, by, SPACE, "ana", SpaceRole::Viewer)
+                .await?;
+        assert_eq!(changed.role, SpaceRole::Viewer);
+    }
+    let committed = records.lock().map_err(|error| anyhow::anyhow!("{error}"))?;
+    assert_eq!(committed.len(), 2);
+    assert_eq!(committed[0].len(), 1);
+    assert_eq!(committed[0][0].operation, WriteOperation::ChangeMember);
+    assert!(committed[1].is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn visibility_and_joining_role_changes_leave_members_as_they_are() {
     with_postgres(async |fixture| check_access_settings(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| check_access_settings(fixture).await.unwrap()).await;

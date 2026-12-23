@@ -377,7 +377,7 @@ async fn assert_contributor_and_viewer_views(server: &Server, owner: &Value, cha
         owner,
         Method::PATCH,
         &format!("{}/members/charlie", namespace_space_path("team")),
-        json!({"role": "viewer"}),
+        json!({"role": "viewer", "confirm": true}),
     )
     .await;
     assert_eq!(viewer_res.status(), StatusCode::OK);

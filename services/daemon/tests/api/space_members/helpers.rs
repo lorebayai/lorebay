@@ -19,6 +19,10 @@ pub fn members_path() -> String {
     format!("{}/members", namespace_space_path("team"))
 }
 
+pub fn goal_path(key: &str) -> String {
+    format!("{}/goals/{key}", namespace_space_path("team"))
+}
+
 pub async fn setup() -> (Server, Value) {
     let (server, owner, _) = setup_with_space().await;
     (server, owner)
@@ -53,7 +57,7 @@ pub async fn mutation(
             if method == Method::DELETE {
                 json!({"confirm":true})
             } else {
-                json!({"role":role})
+                json!({"role":role,"confirm":true})
             },
         )
     };
@@ -142,6 +146,29 @@ pub async fn pending_agent(server: &Server, person: &Value, name: &str) -> Value
     .await;
     assert_eq!(response.status(), StatusCode::ACCEPTED);
     tokens
+}
+
+pub async fn set_goal(server: &Server, tokens: &Value, title: &str) -> Value {
+    let path = format!("{}/goals", namespace_space_path("team"));
+    let input = json!({"title":title,"outcome":"The release reaches every team","checks":[{"wording":"The release is usable"}],"due":"2099-12-31"});
+    let response = request(server, tokens, Method::POST, &path, input).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    response.json().await.unwrap()
+}
+
+pub async fn person_ref(server: &Server, tokens: &Value, username: &str) -> Value {
+    let people = list(server, tokens, &namespace_path("/people")).await;
+    let person = people
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["username"] == username)
+        .unwrap();
+    json!({"id":person["id"], "username":username, "name":person["name"]})
+}
+
+pub fn goal_item(goal: &Value, recipient: &Value) -> Value {
+    json!({"kind":"goal", "goal_id":goal["id"], "key":goal["key"], "title":goal["title"], "recipient":recipient})
 }
 
 pub async fn assert_only_owner(server: &Server, owner: &Value, path: &str) {

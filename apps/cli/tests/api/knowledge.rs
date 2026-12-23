@@ -225,6 +225,7 @@ async fn assert_viewer_rule_refusal(server: &Server, space: &str, reference: &st
                 space,
                 "--role",
                 "viewer",
+                "--yes",
             ])
             .await,
     );
