@@ -63,12 +63,12 @@ job recovers committed hints left unsent by a stopped writer.
 
 `routes` serves Internal-only namespace and space `changes` SSE routes for
 web sessions; their `read_ms_ago` query parameter, the milliseconds since the
-page's read began, sets `read_age`. `viewer_routes` serves task `viewers` and space `viewers?ids=...`
-reads. The latter accepts 1 to 20 task IDs, preserves their order and omits
-unreadable IDs. `state` requires `Hub` and `Released` in `Parts`. Hosts mount
-streams behind `live` and viewer reads behind `presence`, with `web_api`
-required for both. `StreamPresence::Withheld` keeps ordinary live-view hints
-while suppressing presence announcements and delivery.
+page's read began, sets `read_age`. `viewer_routes` serves task `viewers` and
+space `viewers?ids=...` reads. The latter accepts 1 to 20 task IDs, preserves
+their order and omits unreadable IDs. `state` requires `Hub` and `Released`
+in `Parts`. Hosts mount streams behind `live` and viewer reads behind
+`presence`, with `web_api` required for both. `StreamPresence::Withheld` keeps
+ordinary live-view hints while suppressing presence announcements and delivery.
 
 ## Configuration
 
