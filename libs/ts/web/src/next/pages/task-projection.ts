@@ -108,6 +108,14 @@ function day(at: string, { locale, now, timeZone }: TaskClock) {
   return formats(locale, timeZone).date(at, now);
 }
 
+function lapsedSince(at: string, { locale, now, timeZone }: TaskClock) {
+  const format = formats(locale, timeZone);
+  const clock = format.clock(at);
+  return format.isoDay(at) === format.isoDay(now)
+    ? clock
+    : `${format.date(at, now)}, ${clock}`;
+}
+
 function requestKind(kind: string) {
   const words = kind.replaceAll("_", " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
@@ -1038,6 +1046,7 @@ export function projectTask(
   const ask =
     waitingAsk(task, reader, clock, waitingRequest, requestHref) ??
     failedRetryAsk(task, isSponsor, clock, taskHref);
+  const claimLapsed = task.flags.some(({ kind }) => kind === "claim_lapsed");
   const scene: Scene = {
     id: task.task_id,
     spaceId: task.space.id,
@@ -1057,7 +1066,11 @@ export function projectTask(
     ],
     headline: result?.headline ?? undefined,
     ask,
-    claimLapsed: task.flags.some(({ kind }) => kind === "claim_lapsed"),
+    claimLapsed,
+    claimLapsedSince:
+      claimLapsed && task.claim?.lapsed && task.claim.lapses_at
+        ? lapsedSince(task.claim.lapses_at, clock)
+        : undefined,
     comments: 0,
   };
   const agents = [

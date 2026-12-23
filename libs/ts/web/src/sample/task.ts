@@ -410,6 +410,7 @@ Object.assign(variants, {
     ...scenes.working,
     why: "Updated 20 min ago",
     claimLapsed: true,
+    claimLapsedSince: "10:40",
     role: "admin",
   },
   "ended-without-result": {
