@@ -96,6 +96,8 @@ async fn space_rename_updates_name_and_about() {
             "private",
             "--joining-role",
             "admin",
+            "--adders",
+            "contributors",
             "--json",
         ])
         .await;
@@ -107,6 +109,7 @@ async fn space_rename_updates_name_and_about() {
     assert_eq!(expected["about"], "New about");
     assert_eq!(expected["visibility"], "private");
     assert_eq!(expected["settings"]["joining_role"], "admin");
+    assert_eq!(expected["settings"]["adders"], "contributors");
     assert_eq!(expected["role"], "owner");
     assert_eq!(expected["caller_person"], server.username);
     for reference in [&space, &qualified] {
@@ -119,7 +122,7 @@ async fn space_rename_updates_name_and_about() {
     assert_eq!(
         String::from_utf8(human.stdout).unwrap(),
         format!(
-            "Slug: {space}\nName: Renamed\nAbout: New about\nRole: owner\nAgent approval required: false\nAgent role: contributor\nVisibility: Private\nJoining role: admin\n"
+            "Slug: {space}\nName: Renamed\nAbout: New about\nRole: owner\nAgent approval required: false\nAgent role: contributor\nVisibility: Private\nJoining role: admin\nAdders: contributors\n"
         )
     );
     assert_space_opened(&server, &space, &expected).await;
