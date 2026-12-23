@@ -33,10 +33,8 @@ export function JoinSpaceClient({
     const key = (attempt.current ??= newIdempotencyKey());
     setOutcome({ kind: "pending" });
     try {
-      const result = await networkResult(
-        () =>
-          joinSpaceAction({ namespace, space: space.id, idempotencyKey: key }),
-        unavailable,
+      const result = await networkResult(() =>
+        joinSpaceAction({ namespace, space: space.id, idempotencyKey: key }),
       );
       // The refresh replaces this page with the space, so Join stays pending until then.
       if (result.ok) {

@@ -51,16 +51,6 @@ export function releasedRoles(
   );
 }
 
-/** The two Core org roles in the order every host lists them. */
-export const coreRoles: readonly HostRole[] = [
-  {
-    id: "admin",
-    label: "Admin",
-    description: "Manages people and the org's settings",
-  },
-  { id: "member", label: "Member", description: "Works in spaces" },
-];
-
 /** The release gates and page scope available to host content. */
 export interface HostContext {
   readonly surfaces: ReadonlySet<string>;
@@ -72,6 +62,8 @@ export interface HostContext {
     readonly permissions: ReadonlySet<string>;
   } | null;
   readonly space: { readonly id: string; readonly slug: string } | null;
+  /** The page's language, as a BCP 47 tag. */
+  readonly locale: string;
 }
 
 /** Reads and changes a host's own org roles through its Web API. */
@@ -149,7 +141,8 @@ export interface HostPageRoute {
   readonly frame: "shell" | "standalone";
   readonly nav?: "rail" | "spaces" | "tabs";
   readonly hints: readonly HintKind[];
-  readonly searchName?: string;
+  /** The page's name in `locale`; a page with one is listed in search. */
+  readonly searchName?: (locale: string) => string;
 }
 
 /** A host handler with a path and an optional release gate. */
@@ -169,16 +162,26 @@ export type NavMode = (ctx: HostContext) => {
 /** What a host passes the shared web. */
 export interface Host {
   readonly brand: Brand;
+  /** The languages the Host words its own pages in, as BCP 47 tags; must include `en`, the default. */
+  readonly locales?: readonly string[];
+  /** The Host's messages in one of `locales` or the test language `qaa`, under its own top-level key,
+   * never `web`, `ui` or `brand`. What it lacks or fails to load for a language reads in English. */
+  readonly messages?: (locale: string) => object | Promise<object>;
   readonly bases: Bases;
   readonly session: WebSession;
   readonly auth: WebAuth;
+  /** The account store's rule for a hosted sign-up; without it the page prints none and checks no length. */
+  readonly passwordRule?: {
+    readonly sentence: string;
+    readonly minLength: number;
+  };
   /** The sentence each code field of the second step's page states; unset, the fields state none. */
-  readonly secondStepCodeRules?: {
+  readonly secondStepCodeRules?: (locale: string) => {
     readonly authenticator: string;
     readonly backup: string;
   };
-  /** The org roles the role picker lists, in order. */
-  readonly roles: readonly HostRole[];
+  /** The org roles the role picker lists, in order, worded in `locale`. */
+  readonly roles: (locale: string) => readonly HostRole[];
   readonly roleAdapter?: HostRoleAdapter;
   readonly slots: Slots;
   readonly routes: readonly HostRoute[];
@@ -262,7 +265,10 @@ export function checkHost(host: Host): void {
     ids.add(id);
   }
 
-  if (host.roles[0]?.id !== "admin" || host.roles[1]?.id !== "member") {
+  if (host.locales && !host.locales.includes("en"))
+    problems.push("Host locales must include en.");
+  const [first, second] = host.roles("en");
+  if (first?.id !== "admin" || second?.id !== "member") {
     problems.push("Host roles must start with admin, then member.");
   }
 

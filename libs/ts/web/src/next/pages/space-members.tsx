@@ -1,4 +1,5 @@
 import { host } from "@host";
+import { getLocale } from "next-intl/server";
 
 import type { Person } from "../../api/people";
 import { requestAddress } from "../../server/address";
@@ -125,10 +126,12 @@ export default async function SpaceMembersPage({
     timeZone,
     clock,
   });
-  const ctx = slotContext(discovery, namespace, {
-    id: space.id,
-    slug: space.slug,
-  });
+  const ctx = slotContext(
+    discovery,
+    namespace,
+    { id: space.id, slug: space.slug },
+    await getLocale(),
+  );
 
   return (
     <>

@@ -1,10 +1,13 @@
 import type { ReactNode } from "react";
+import { getLocale } from "next-intl/server";
+
 import {
   SettingsSection,
   SettingsReadFailure,
 } from "../../shell/settings-section";
 import { settingsRouteScope } from "../../routes/settings";
 import { host } from "@host";
+import { readPageNames } from "../../server/page-names";
 import {
   redirectWithPageQuery,
   readPageRoutes,
@@ -171,7 +174,6 @@ async function requestNotice(
   namespace: string,
   space: string | undefined,
   reference: string,
-  shortLink?: string,
   spaceId?: string,
 ): Promise<Notice> {
   const page = await pageNamespace();
@@ -181,7 +183,7 @@ async function requestNotice(
       ? page.person_id
       : call(getNamespace, { namespace }).then((read) => read.person_id),
   ]);
-  const link = shortLink ?? requestLink(request.link);
+  const link = requestLink(request.link);
   return link
     ? noticeForRequest(request, link, undefined, readerPersonId)
     : noticeForRequest(
@@ -332,16 +334,25 @@ async function shortNotice(
     namespace: link.namespace.slug,
     space: link.space.slug,
   };
+  // A person decides a request on a page, never from a notice.
   if (link.kind === "request") {
-    const shortLink = webAddress(
-      host.bases,
-      routePath("request_link", { token }),
-    ).href;
-    return requestNotice(
-      link.namespace.slug,
-      scope?.space,
-      link.key ?? link.id,
-      shortLink,
+    let target: URL;
+    if (scope) {
+      target = webAddress(
+        host.bases,
+        routePath("request", { ...scope, key: link.id }),
+      );
+    } else {
+      target = webAddress(host.bases, routePath("inbox"));
+      // TODO(#1525): pass the namespace's ID once `?namespace=` takes one.
+      target.searchParams.set("namespace", link.namespace.slug);
+      target.searchParams.set("request", link.id);
+    }
+    redirectWithPageQuery(
+      host.bases.web,
+      target.href,
+      query,
+      scope ? ["namespace", "request"] : undefined,
     );
   }
   if (!scope) notFound();
@@ -415,7 +426,7 @@ async function resolveNotice(
   );
   const scope = { namespace, space: read.slug };
   if (requestRef)
-    return requestNotice(namespace, read.slug, requestRef, undefined, read.id);
+    return requestNotice(namespace, read.slug, requestRef, read.id);
   switch (id) {
     case "goal":
     case "goal_history":
@@ -472,11 +483,10 @@ export default async function LinkNoticePage({
   const entry = pageRoute(match.id, readPageRoutes());
   if (!entry) notFound();
   const { frame, audience } = entry;
+  const title = readPageNames(await getLocale())[match.id] ?? "Settings";
   const wrap = (children: ReactNode) =>
     settingsRouteScope(entry) ? (
-      <SettingsSection title={entry.searchName ?? "Settings"}>
-        {children}
-      </SettingsSection>
+      <SettingsSection title={title}>{children}</SettingsSection>
     ) : (
       children
     );
@@ -555,7 +565,7 @@ export default async function LinkNoticePage({
       <SettingsReadFailure
         detail={page.detail}
         retryHref={full.href}
-        sectionTitle={entry.searchName ?? "Settings"}
+        sectionTitle={title}
       />
     );
   if (page.kind === "failed")

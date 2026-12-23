@@ -1162,7 +1162,8 @@ async fn decide(
         .begin_operation(caller, operation, call_target)
         .await??;
     validate_answer_shape(caller, operation, &input)?;
-    let (mut row, role) = lock_decision_target(write, caller, target).await?;
+    // Boxed awaits keep a debug build's frames small enough for a 2 MiB stack.
+    let (mut row, role) = Box::pin(lock_decision_target(write, caller, target)).await?;
     let entry = role.map_or(SpaceEntry::Other, SpaceEntry::Target);
     refuse_before_settle(write, caller, &row, (operation, entry)).await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
@@ -1171,8 +1172,8 @@ async fn decide(
     } else {
         HoldAction::Keep
     };
-    let hold = settle_or_take_back(write, &mut row, now, action).await?;
-    super::task_leases::reconcile_request(write, &row).await?;
+    let hold = Box::pin(settle_or_take_back(write, &mut row, now, action)).await?;
+    Box::pin(super::task_leases::reconcile_request(write, &row)).await?;
     if row.status == "pending" {
         validate_decider(write, caller, &row, operation).await?;
     }
@@ -1180,7 +1181,13 @@ async fn decide(
     let quote = input.quote.take();
     let relay_target = RelayTarget::Request(&row);
     let act_name = relay_act(operation);
-    let relay = relay_context(write, caller, relay_target, (quote, act_name)).await?;
+    let relay = Box::pin(relay_context(
+        write,
+        caller,
+        relay_target,
+        (quote, act_name),
+    ))
+    .await?;
     let mut cleaner = TextSanitizer::new();
     clean_decision(&row, operation, &mut input, &mut cleaner)?;
     let mut removed = cleaner.into_removals();
@@ -1189,24 +1196,33 @@ async fn decide(
     if !repeated {
         validate_host_parts(write, &row, operation, &input)?;
         check_version(write, &row, input.version).await?;
-        act(
+        Box::pin(act(
             write,
             caller,
             &mut row,
             (operation, now),
             (input, hold, relay),
-        )
+        ))
         .await?;
     } else {
         write.finish_without_record();
     }
-    let request = project_request_result(
+    decided_response(write, caller, &row, removed).await
+}
+
+async fn decided_response(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+    removed: Vec<String>,
+) -> Result<DecidedRequest, PersonRequestError> {
+    let request = Box::pin(project_request_result(
         &caller.tenant_id,
         Some(caller),
         (write.handle(), write.state()),
-        &row,
+        row,
         write.pick_now().await?,
-    )
+    ))
     .await?;
     Ok(DecidedRequest { request, removed })
 }

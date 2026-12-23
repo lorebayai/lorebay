@@ -1,7 +1,6 @@
 "use client";
 
 import { Button } from "@lorebay/ui/button";
-import type { SignInProviderLogo } from "@lorebay/ui/oauth-buttons";
 import { useId, useState, type ReactNode } from "react";
 import {
   AccountAuthPanel,
@@ -39,6 +38,7 @@ export function signInNotice(
   onResend?: () => void,
   resendFailed?: boolean,
   resendForm?: string,
+  resendSentence?: string,
 ): AccountNotice {
   switch (refusal.kind) {
     case "wrong-credentials": {
@@ -59,7 +59,7 @@ export function signInNotice(
             {resendFailed && (
               <>
                 {" "}
-                <span>{retryMessage}</span>
+                <span>{resendSentence ?? retryMessage}</span>
               </>
             )}
           </>
@@ -78,7 +78,6 @@ export function signInNotice(
 export type SignInViewProps = {
   entry?: AccountEntry;
   providers: readonly AccountProvider[];
-  providerLogos?: Readonly<Record<string, SignInProviderLogo>>;
   methods: AccountMethods;
   initialDraft?: Partial<SignInDraft>;
   errors?: Partial<SignInDraft>;
@@ -98,6 +97,8 @@ export type SignInViewProps = {
   onResendConfirmation?: () => void;
   resendFailed?: boolean;
   resendForm?: string;
+  /** Why the resend failed, in the account store's words. */
+  resendSentence?: string;
   controls?: AccountFormControls;
   providerForm?: string;
   challengeField?: ReactNode;
@@ -106,7 +107,6 @@ export type SignInViewProps = {
 export function SignInView({
   entry,
   providers,
-  providerLogos,
   methods,
   initialDraft,
   errors,
@@ -126,6 +126,7 @@ export function SignInView({
   onResendConfirmation,
   resendFailed,
   resendForm,
+  resendSentence,
   controls,
   providerForm,
   challengeField,
@@ -148,6 +149,7 @@ export function SignInView({
       onResendConfirmation,
       resendFailed,
       resendForm,
+      resendSentence,
     );
   const showForm = methods.password || methods.emailLink;
   const recovery = (recoveryHref || onForgotPassword) && (
@@ -214,7 +216,6 @@ export function SignInView({
         <AccountProviders
           choices={providers}
           form={providerForm}
-          logos={providerLogos}
           busy={busy}
           disabled={offline}
           divider={showForm || methods.passkey}

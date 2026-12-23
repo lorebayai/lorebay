@@ -84,7 +84,7 @@ export function FocusedRequestRecovery({
           <span>{detail}</span>
           {unsentText && (
             <span className={css.unsentText}>
-              {unsentLabel ? `${unsentLabel}: ` : ""}“{unsentText}”
+              {unsentLabel ? `${unsentLabel}: ` : ""}“<bdi>{unsentText}</bdi>”
             </span>
           )}
         </div>

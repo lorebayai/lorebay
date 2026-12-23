@@ -1,9 +1,9 @@
 "use client";
 
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
-import { useRouter } from "next/navigation";
 
 import { AddressStateView } from "../../shell/not-found/address-state-view";
+import { useAppRefresh } from "../../shell/navigation";
 
 export default function FilePanelError({
   retry,
@@ -12,26 +12,20 @@ export default function FilePanelError({
   retry?: () => void;
   reset?: () => void;
 }) {
-  const router = useRouter();
+  const refresh = useAppRefresh();
   return (
     <AddressStateView
       state="error"
       headingLevel={2}
       phone={useSidePanelPhone()}
       title="This file didn’t load"
-      onRetry={
-        retry ??
-        reset ??
-        (() => {
-          router.refresh();
-        })
-      }
+      onRetry={retry ?? reset ?? refresh}
     />
   );
 }
 
 export function FilePanelFailure({ detail }: { detail?: string }) {
-  const router = useRouter();
+  const refresh = useAppRefresh();
   return (
     <AddressStateView
       state="error"
@@ -39,9 +33,7 @@ export function FilePanelFailure({ detail }: { detail?: string }) {
       phone={useSidePanelPhone()}
       title="This file didn’t load"
       detail={detail}
-      onRetry={() => {
-        router.refresh();
-      }}
+      onRetry={refresh}
     />
   );
 }

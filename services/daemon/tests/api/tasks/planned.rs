@@ -1,0 +1,233 @@
+use reqwest::{Method, StatusCode};
+use serde_json::{Value, json};
+
+use crate::helpers::{
+    NEWEST_VERSION, Server, assert_problem, authorize_for, call, create_space, invoke,
+    join_agent_in_space, knowledge_key, list_page, namespace_space_path, request, task_key,
+};
+use crate::knowledge::helpers as knowledge;
+
+use super::helpers::{SPACE, create, read, setup, tasks_path};
+
+#[tokio::test]
+async fn plan_task_links_blockers_and_knowledge_until_blocker_ends_done() {
+    let (server, person, agent) = setup().await;
+    let helper = authorize_for(&server, &person, "Helper agent").await;
+    let parent = create(&server, &agent, SPACE, "Parent").await;
+    let blocker = create(&server, &agent, SPACE, "Books").await;
+    knowledge::seed(&server, &person, "vendor-list").await;
+
+    let planned = plan_with(
+        &server,
+        &agent,
+        &parent,
+        json!({"title":"Suppliers","brief":"One list of every supplier.",
+            "blocked_by":[task_key(2)],"knowledge":["vendor-list"]}),
+    )
+    .await;
+
+    let task = read(&server, &person, &task_key(3)).await;
+    assert_eq!(task["brief"], "One list of every supplier.");
+    assert_eq!(task["blocked_by"][0]["key"], task_key(2));
+    assert_eq!(task["blocked_by"][0]["state"], "working");
+    assert_eq!(
+        task["knowledge"],
+        json!([{"path":"vendor-list","removed":false}])
+    );
+    assert_eq!(
+        read(&server, &person, &task_key(2)).await["blocks"][0]["key"],
+        task_key(3)
+    );
+    let listed = read_list(&server, &person).await;
+    assert_eq!(flag_kinds(&listed[&task_key(3)]), ["blocked"]);
+    let claim = format!("{}/{}/claim", tasks_path(), task_key(3));
+    let claimed = request(&server, &helper, Method::POST, &claim, json!({})).await;
+    assert_eq!(claimed.status(), StatusCode::OK);
+    let claimed: Value = claimed.json().await.unwrap();
+    assert_eq!(claimed["blocked_by"][0]["key"], task_key(2));
+
+    call(
+        &server,
+        &agent,
+        "finish_task",
+        json!({"task_id":blocker["task_id"],"state":"done","result":{"headline":"Closed"}}),
+    )
+    .await;
+    let task = read(&server, &person, planned["key"].as_str().unwrap()).await;
+    assert_eq!(flag_kinds(&task), Vec::<String>::new());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn plan_task_creates_nothing_when_brief_or_link_is_refused() {
+    let (server, person, agent) = setup().await;
+    create_space(&server, &person, "Other").await;
+    let parent = create(&server, &agent, SPACE, "Parent").await;
+    let far = authorize_for(&server, &person, "Far agent").await;
+    join_agent_in_space(&server, &person, &far, "other", "Far agent").await;
+    let elsewhere = create(&server, &far, "other", "Far").await;
+    knowledge::seed(&server, &person, "vendor-list").await;
+
+    for (extra, field) in [
+        (json!({"blocked_by":[elsewhere["task_id"]]}), "blocked_by"),
+        (json!({"knowledge":["unknown"]}), "knowledge"),
+        (json!({"knowledge":[knowledge_key(1)]}), "knowledge"),
+        (json!({"brief":"x".repeat(4001)}), "brief"),
+    ] {
+        let mut body = json!({"title":"Refused","parent":parent["task_id"]});
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let response = request(&server, &agent, Method::POST, &tasks_path(), body).await;
+        let problem = assert_problem(
+            response,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(problem["errors"][0]["field"], field);
+    }
+
+    assert_eq!(read_list(&server, &person).await.len(), 1);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn cancel_task_tells_planner_or_goal_pursuer_once_that_blocked_task_needs_new_plan() {
+    let (server, person, agent) = setup().await;
+    let holder = authorize_for(&server, &person, "Holder agent").await;
+    let parent = create(&server, &agent, SPACE, "Parent").await;
+    let blocker = create(&server, &holder, SPACE, "Books").await;
+    plan_with(
+        &server,
+        &agent,
+        &parent,
+        json!({"title":"Suppliers","blocked_by":[blocker["key"]]}),
+    )
+    .await;
+
+    cancel(&server, &holder, &blocker).await;
+
+    let task = read(&server, &person, &task_key(3)).await;
+    assert_eq!(flag_kinds(&task), ["upstream_canceled"]);
+    assert!(flag_kinds(&read_list(&server, &person).await[&task_key(3)]).is_empty());
+    let told = arrived(&server, &agent, &parent).await;
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0]["kind"], "upstream_canceled");
+    assert_eq!(told[0]["key"], task_key(3));
+    assert!(arrived(&server, &agent, &parent).await.is_empty());
+
+    let (goal_id, parent) = goal_parent(&server, &person, &agent).await;
+    let pursuer = authorize_for(&server, &person, "Pursuer agent").await;
+    let blocker = create(&server, &holder, SPACE, "Audit").await;
+    plan_with(
+        &server,
+        &agent,
+        &parent,
+        json!({"title":"Sign off","blocked_by":[blocker["key"]]}),
+    )
+    .await;
+    call(&server, &pursuer, "pursue_goal", json!({"goal_id":goal_id})).await;
+
+    cancel(&server, &holder, &blocker).await;
+
+    assert!(arrived(&server, &agent, &parent).await.is_empty());
+    let read = call(
+        &server,
+        &pursuer,
+        "get_task",
+        json!({"task_id":parent["task_id"]}),
+    );
+    assert_eq!(read.await["arrived"]["items"][0]["key"], task_key(6));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn read_task_follows_linked_knowledge_path_and_hides_removed_entry_from_agent() {
+    let (server, person, agent) = setup().await;
+    let parent = create(&server, &agent, SPACE, "Parent").await;
+    knowledge::seed(&server, &person, "vendor-list").await;
+    plan_with(
+        &server,
+        &agent,
+        &parent,
+        json!({"title":"Suppliers","knowledge":["vendor-list"]}),
+    )
+    .await;
+    let entry = knowledge::by_key(&knowledge_key(1));
+
+    knowledge::change(&server, &person, &entry, json!({"path":"suppliers"})).await;
+    let task = read(&server, &person, &task_key(2)).await;
+    assert_eq!(
+        task["knowledge"],
+        json!([{"path":"suppliers","removed":false}])
+    );
+    knowledge::delete(&server, &person, &entry).await;
+
+    let task = read(&server, &person, &task_key(2)).await;
+    assert_eq!(
+        task["knowledge"],
+        json!([{"path":"suppliers","removed":true}])
+    );
+    let task = read(&server, &agent, &task_key(2)).await;
+    assert_eq!(task["knowledge"], json!([]));
+    server.stop().await;
+}
+
+async fn goal_parent(server: &Server, person: &Value, agent: &Value) -> (Value, Value) {
+    let body = json!({"title":"Close the year","outcome":"Books closed",
+        "checks":[{"wording":"The books are closed"}],"due":"2099-12-31"});
+    let path = format!("{}/goals", namespace_space_path(SPACE));
+    let goal = request(server, person, Method::POST, &path, body).await;
+    assert_eq!(goal.status(), StatusCode::CREATED);
+    let goal_id = goal.json::<Value>().await.unwrap()["id"].clone();
+    let arguments = json!({"space_id":server.space_id(),"title":"Goal parent","goal_id":goal_id});
+    let parent = call(server, agent, "start_task", arguments).await;
+    (goal_id, parent)
+}
+
+async fn plan_with(server: &Server, agent: &Value, parent: &Value, mut body: Value) -> Value {
+    body["parent"] = parent["task_id"].clone();
+    let response = request(server, agent, Method::POST, &tasks_path(), body).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    response.json().await.unwrap()
+}
+
+async fn read_list(server: &Server, person: &Value) -> serde_json::Map<String, Value> {
+    let page = list_page(server, person, &tasks_path(), &[]).await;
+    page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| (item["key"].as_str().unwrap().to_owned(), item.clone()))
+        .collect()
+}
+
+fn flag_kinds(task: &Value) -> Vec<String> {
+    task["flags"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|flag| flag["kind"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+async fn cancel(server: &Server, holder: &Value, task: &Value) {
+    let reason = json!({"code":"not_needed","words":"The books are already closed."});
+    call(
+        server,
+        holder,
+        "cancel_task",
+        json!({"task_id":task["task_id"],"reason":reason}),
+    )
+    .await;
+}
+
+async fn arrived(server: &Server, agent: &Value, task: &Value) -> Vec<Value> {
+    let arguments = json!({"task_id":task["task_id"]});
+    let result = invoke(server, agent, "get_task", arguments, NEWEST_VERSION).await;
+    result["structuredContent"]["arrived"]["items"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}

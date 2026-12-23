@@ -17,10 +17,11 @@ import type { PageNamespace } from "./namespace";
 export function frameAvailability(
   discovery: Discovery,
   namespace: PageNamespace,
+  locale: string,
   inboxDenied = false,
 ) {
   const released = releasedSurfaces(discovery);
-  const mode = personalFrameMode(discovery, namespace);
+  const mode = personalFrameMode(discovery, namespace, locale);
   const pages = readPageRoutes();
   const entries = visibleModeEntries(mode, pages) ?? null;
   const restrictedTo = inboxDenied
@@ -44,12 +45,13 @@ export function frameAvailability(
 }
 
 export const personalFrameMode = cache(
-  (discovery: Discovery, namespace: PageNamespace) =>
+  (discovery: Discovery, namespace: PageNamespace, locale: string) =>
     host.restrictedTo?.({
       surfaces: releasedSurfaces(discovery),
       capabilities: discovery.capabilities,
       namespace,
       space: null,
+      locale,
     }),
 );
 

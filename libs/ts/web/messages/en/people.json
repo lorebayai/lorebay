@@ -1,0 +1,15 @@
+{
+  "roleChange": {
+    "passes": "<v>{key}</v> · passes to <v>{space}</v>’s Owner",
+    "openRequests": "{count, plural, one {# open request passes on} other {# open requests pass on}}",
+    "privateGoals": "{goals, plural, one {# goal} other {# goals}} in {spaces, plural, one {# private space · Its space’s Owner} other {# private spaces · Their spaces’ Owners}}",
+    "privateRequests": "{requests, plural, one {# request} other {# requests}} in {spaces, plural, one {# private space · Its space’s Owner} other {# private spaces · Their spaces’ Owners}}",
+    "nothing": "Nothing"
+  },
+  "roles": {
+    "adminLabel": "Admin",
+    "adminDescription": "Manages people and the org's settings",
+    "memberLabel": "Member",
+    "memberDescription": "Works in spaces"
+  }
+}

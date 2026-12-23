@@ -76,7 +76,7 @@ async function pollDigestLinks(
         (m) =>
           m.To?.some(
             (to) => to.Address.toLowerCase() === recipientEmail.toLowerCase(),
-          ) && /digest/iu.test(m.Subject),
+          ) && /(?:waiting on you|updates?|nothing new) · /u.test(m.Subject),
       );
       if (hit) {
         const [msgRes, hdrRes] = await Promise.all([

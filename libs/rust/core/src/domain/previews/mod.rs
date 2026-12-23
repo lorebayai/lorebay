@@ -1,3 +1,4 @@
+pub(crate) use backfill::PreviewBackfillJob;
 pub use consumer::previews_consumer;
 pub use dispatch::PreviewDispatchJob;
 pub use image_process::run_image_child;
@@ -12,6 +13,7 @@ pub use read::*;
 pub use render_source::read_render_source;
 pub use versions::*;
 
+mod backfill;
 mod code;
 mod consumer;
 mod csv_table;

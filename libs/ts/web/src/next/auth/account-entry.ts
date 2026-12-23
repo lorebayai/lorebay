@@ -44,6 +44,24 @@ export function releasedEntryAddress(
     return entryAddress(route, next);
 }
 
+/** A hosted server makes no account whose password nobody can reset. */
+export function emailSignUpOffered(discovery: AccountDiscovery) {
+  const modes = discovery.capabilities.flow_modes;
+  return (
+    modes.sign_up !== "hosted" ||
+    (Boolean(modes.recovery) &&
+      isReleased("recovery", releasedSurfaces(discovery)))
+  );
+}
+
+/** Whether the sign-up page has a way to draw: the email form, or without a setup link a provider. */
+export function signUpDrawn(discovery: AccountDiscovery, setup: boolean) {
+  return (
+    emailSignUpOffered(discovery) ||
+    (!setup && entryMethods(discovery).providers.length > 0)
+  );
+}
+
 export function entryMethods(discovery: AccountDiscovery) {
   const { sign_in_methods: methods } = discovery.capabilities;
   const released = releasedSurfaces(discovery);

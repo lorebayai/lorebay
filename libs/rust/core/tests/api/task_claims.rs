@@ -14,7 +14,9 @@ use tokio::sync::mpsc;
 
 use super::add_space_admin;
 use super::declined_duplicates::refused_state;
-use super::helpers::{Fixture, Gates, Pause, SPACE, next_pid, target, with_postgres};
+use super::helpers::{
+    Fixture, Gates, Pause, SPACE, change_space_member_role, next_pid, target, with_postgres,
+};
 
 #[tokio::test]
 async fn claim_task_refuses_second_agent_after_planned_task_is_claimed() {
@@ -1334,7 +1336,7 @@ async fn quiet_confirmation(fixture: &Fixture, clock: &Arc<StepClock>, other: &C
         .unwrap();
     let self_cancel_event = wait_task_event(fixture, "task.canceled", &self_abandoned.key).await;
     assert!(self_cancel_event.recipients.is_empty());
-    lorebay_core::change_space_member_role(&state, &fixture.person, SPACE, "bob", SpaceRole::Admin)
+    change_space_member_role(&state, &fixture.person, SPACE, "bob", SpaceRole::Admin)
         .await
         .unwrap();
     let admin = Caller {

@@ -93,7 +93,7 @@ export function DeletedAccountView(props: DeletedAccountViewProps) {
     <AccountFocused
       appearance="outcome"
       title={other ? "This account was deleted" : "Your account is deleted"}
-      trust={<Seal pose="approved" size="empty" />}
+      trust={<Seal pose="approved" size="moment" />}
       actionLayout="stack"
       status={
         props.state === "signed-out" ? "This browser has signed out" : undefined

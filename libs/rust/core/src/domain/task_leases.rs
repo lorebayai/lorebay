@@ -21,6 +21,7 @@ use super::request_arrivals::NewArrival;
 use super::space_hold::{EffectiveClaim, HoldEpisodes, effective_claim};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::task_access::{TaskAction, check_task, ended_refusal};
+use super::task_links::queue_upstream_canceled;
 use super::tasks::{TaskError, TaskTarget, TaskWrite};
 use super::tenants::lock_live_job_tenant;
 use crate::entity::{space, space_goal, space_person_request as request, space_task as task};
@@ -75,26 +76,30 @@ pub struct TaskClaim {
 }
 /// Derived warning or status flag kind on a task.
 ///
-/// `not_started` and `agent_silent` appear only on single-task reads, never in lists.
+/// `not_started`, `agent_silent` and `upstream_canceled` appear only on single-task reads, never in lists.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskFlagKind {
     /// Waiting task whose holding agent has made no recorded call for at least 24 hours.
     AgentSilent,
+    /// Open task blocked by a task that hasn't ended Done or Canceled.
+    Blocked,
     /// Working task whose claim lease has lapsed.
     ClaimLapsed,
     /// Planned task unstarted for at least 24 hours.
     NotStarted,
     /// Working task with no recent writes beyond its quiet threshold.
     Quiet,
+    /// Open task blocked by a canceled task, so its plan no longer holds.
+    UpstreamCanceled,
 }
 
 impl TaskFlagKind {
     /// Returns whether this flag kind is included in task list summaries.
     pub const fn shown_in_list(self) -> bool {
         match self {
-            Self::AgentSilent | Self::NotStarted => false,
-            Self::ClaimLapsed | Self::Quiet => true,
+            Self::AgentSilent | Self::NotStarted | Self::UpstreamCanceled => false,
+            Self::Blocked | Self::ClaimLapsed | Self::Quiet => true,
         }
     }
 }
@@ -171,11 +176,7 @@ pub async fn cancel_task(
     )
     .await?;
     confirm_abandoned(write, caller, &row, input.confirm).await?;
-    let target_agent = row.holder.or(row.agent_id);
-    let target_session = row
-        .holder
-        .filter(|holder| Some(*holder) == target_agent)
-        .and(row.holding_sign_in_id.zip(row.holding_session_key.clone()));
+    let (target_agent, target_session) = cancel_target(&row);
     let before = current_flags(write, &row, now).await?;
     super::task_state::change_state(
         &mut row,
@@ -198,6 +199,7 @@ pub async fn cancel_task(
     .await
     .map_err(anyhow::Error::from)?;
     record_cancel_arrival(write, caller, &row, (target_agent, target_session), now).await?;
+    queue_upstream_canceled(write, &caller.tenant_id, &[row.id]).await?;
     task_event(
         write,
         &caller.tenant_id,
@@ -206,6 +208,15 @@ pub async fn cancel_task(
         now,
     )?;
     super::tasks::task_write_response(write, caller, row, cleaner.into_removals()).await
+}
+
+/// The agent a cancellation is told to, and the session that held the task.
+pub(super) fn cancel_target(row: &task::Model) -> (Option<Uuid>, Option<(Uuid, String)>) {
+    let agent = row.holder.or(row.agent_id);
+    let session = row
+        .holder
+        .and(row.holding_sign_in_id.zip(row.holding_session_key.clone()));
+    (agent, session)
 }
 
 async fn record_cancel_arrival(
@@ -533,14 +544,14 @@ pub(super) async fn reconcile_wait(
     {
         *row = settled;
     }
-    apply_wait(write, row, at).await
+    Box::pin(apply_wait(write, row, at)).await
 }
 
 async fn apply_wait(write: &mut Write<'_>, row: &mut task::Model, at: i64) -> anyhow::Result<()> {
     if !matches!(row.state.as_str(), "working" | "waiting") {
         return Ok(());
     }
-    let next = wait_snapshot(write, row.id).await?;
+    let next = Box::pin(wait_snapshot(write, row.id)).await?;
     if !matches!(next.state.as_str(), "working" | "waiting") {
         return Ok(());
     }
@@ -556,11 +567,13 @@ async fn apply_wait(write: &mut Write<'_>, row: &mut task::Model, at: i64) -> an
         }
     }
     if *row != before {
-        row.clone()
-            .into_active_model()
-            .reset_all()
-            .update(write.transaction())
-            .await?;
+        Box::pin(
+            row.clone()
+                .into_active_model()
+                .reset_all()
+                .update(write.transaction()),
+        )
+        .await?;
         let tenant = task_tenant(write, row).await?;
         if before.state != row.state {
             task_event(
@@ -571,13 +584,13 @@ async fn apply_wait(write: &mut Write<'_>, row: &mut task::Model, at: i64) -> an
                 wire_time(row.state_changed_at),
             )?;
         }
-        let before_flags = current_flags(write, &before, write.now_millis()?).await?;
+        let before_flags = Box::pin(current_flags(write, &before, write.now_millis()?)).await?;
         let flag_at = if before.state == "waiting" && row.state == "working" {
             row.claim_lease_started_at.map_or(at, wire_time)
         } else {
             at
         };
-        flag_event(write, &tenant, row, &before_flags, flag_at).await?;
+        Box::pin(flag_event(write, &tenant, row, &before_flags, flag_at)).await?;
     }
     Ok(())
 }
@@ -604,7 +617,7 @@ pub(super) async fn reconcile_request(
         .decided_at
         .map(wire_time)
         .unwrap_or(wire_time(row.created_at));
-    reconcile_request_at(write, row, at, DueVoids::Settle).await
+    Box::pin(reconcile_request_at(write, row, at, DueVoids::Settle)).await
 }
 
 /// Takes the time from the caller: a reopened request keeps no decision time to read it from.
@@ -628,16 +641,18 @@ pub(super) async fn reconcile_request_at(
     };
     let before = task.state.clone();
     match due {
-        DueVoids::Leave => apply_wait(write, &mut task, at).await?,
-        DueVoids::Settle => reconcile_wait(write, &mut task, at).await?,
+        DueVoids::Leave => Box::pin(apply_wait(write, &mut task, at)).await?,
+        DueVoids::Settle => Box::pin(reconcile_wait(write, &mut task, at)).await?,
     }
     if row.blocking && task.state == "waiting" && row.created_at > task.last_activity_at {
         task.last_activity_at = row.created_at;
-        task.clone()
-            .into_active_model()
-            .reset_all()
-            .update(write.transaction())
-            .await?;
+        Box::pin(
+            task.clone()
+                .into_active_model()
+                .reset_all()
+                .update(write.transaction()),
+        )
+        .await?;
     }
     Ok((before != task.state).then(|| object_refs("task", task.id, Some(task.space_id))))
 }
@@ -775,6 +790,9 @@ async fn apply_lapse(
             .await?;
         if matches!(kind, TASK_FINISHED | TASK_CANCELED) {
             super::request_decide::withdraw_task_requests(write, (&tenant, None), &row).await?;
+        }
+        if kind == TASK_CANCELED {
+            queue_upstream_canceled(write, &tenant, &[row.id]).await?;
         }
         let after = current_flags_at(write, &row, end).await?;
         record_flag_change(write, &tenant, &row, (&before, &after), end)?;

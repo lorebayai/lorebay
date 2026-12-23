@@ -78,6 +78,16 @@ select {
   outline: none;
 }
 
+/* A quote keeps its closing punctuation; on an inline box this also isolates it. */
+q {
+  unicode-bidi: plaintext;
+}
+
+/* An empty box has no text to take a direction from, so it follows the page. */
+textarea[dir="auto"]:placeholder-shown {
+  direction: inherit;
+}
+
 /* Text with its own direction keeps the page's alignment edge; long prose starts at its own. */
 [dir="auto"]:where(
   :not(

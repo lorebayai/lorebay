@@ -1,9 +1,9 @@
 "use client";
 
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
-import { useRouter } from "next/navigation";
 
 import { AddressStateView } from "../../shell/not-found/address-state-view";
+import { useAppRefresh } from "../../shell/navigation";
 
 export default function AgentPanelError({
   retry,
@@ -12,27 +12,21 @@ export default function AgentPanelError({
   retry?: () => void;
   reset?: () => void;
 }) {
-  const router = useRouter();
+  const refresh = useAppRefresh();
   return (
     <AddressStateView
       state="error"
       headingLevel={2}
       phone={useSidePanelPhone()}
       title="This agent didn’t load"
-      onRetry={
-        retry ??
-        reset ??
-        (() => {
-          router.refresh();
-        })
-      }
+      onRetry={retry ?? reset ?? refresh}
     />
   );
 }
 
 /** Outage fallback rendered when an SSR agent panel read fails with a temporary error. */
 export function AgentPanelFailure({ detail }: { detail?: string }) {
-  const router = useRouter();
+  const refresh = useAppRefresh();
   return (
     <AddressStateView
       state="error"
@@ -40,9 +34,7 @@ export function AgentPanelFailure({ detail }: { detail?: string }) {
       phone={useSidePanelPhone()}
       title="This agent didn’t load"
       detail={detail}
-      onRetry={() => {
-        router.refresh();
-      }}
+      onRetry={refresh}
     />
   );
 }

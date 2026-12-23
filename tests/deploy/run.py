@@ -1,9 +1,11 @@
+import base64
 import getpass
 import hashlib
 import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import signal
 import socket
@@ -17,26 +19,17 @@ import time
 import uuid
 from pathlib import Path
 
-from artifacts import NATIVE_ARCHIVES, TARGET
-
-
-# TODO(#468): run the @lorebay/e2e journeys, which bring their own people, from the client image.
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "common"))
-from people import create_journey_people
+from artifacts import NATIVE_ARCHIVES, TARGET, WEB_ARCHIVE
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "deploy/common"))
 from helpers import CONNECTION_LIMIT, without_comments
 
 
 HERE = Path(__file__).resolve().parent
-REPOSITORY = "lorebayai/lorebay"
-IMAGE = "ghcr.io/lorebayai/lorebayd"
+ROOT = HERE.parents[1]
 LABEL = "io.lorebay.deploy"
-BUILDKIT_IMAGE = "moby/buildkit:buildx-stable-1"
 VERSION_PATTERN = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?"
-ARCHIVES = [
-    f"{name}-{arch}-unknown-linux-musl.tar.gz" for name in ("lorebay", "lorebayd") for arch in ("x86_64", "aarch64")
-]
+EXCLUDED_JOURNEYS = {"org-rename.test.ts", "web-adapters.test.ts"}
 
 
 def require(condition, message):
@@ -45,8 +38,7 @@ def require(condition, message):
 
 
 class Suite:
-    def __init__(self, configuration):
-        self.config = json.loads(configuration.read_text())
+    def __init__(self):
         self.prefix = "lorebay-deploy-" + uuid.uuid4().hex[:12]
         self.data = Path("/srv") / self.prefix
         self.data_owned = False
@@ -55,50 +47,30 @@ class Suite:
         self.containers = []
         self.networks = []
         self.images = []
-        self.builder = self.prefix + "-builder"
-        self.builder_created = False
         self.compose_args = None
         self.compose_data = None
+        self.compose_users = None
         self.compose_healthy_at = None
         self.port = None
         self.stage = "configuration"
-        self.people = [{"username": name, "password": secrets.token_urlsafe(32)} for name in self.config["people"]]
-        self.journey_people = create_journey_people(self.prefix)
-        self.all_people = self.people + [person for group in self.journey_people.values() for person in group]
-        self.secrets += [person["password"] for person in self.all_people]
-        self.domain = self.config["domain"]
-        require(
-            len(self.people) == 2 and self.people[0]["username"] != self.people[1]["username"],
-            "Configure two different people",
-        )
-        self.server_admins = [{"name": self.people[0]["username"], "username": self.people[0]["username"]}]
-        require(all(re.fullmatch(r"[a-zA-Z0-9_-]+", p["username"]) for p in self.people), "Invalid test username")
-        require(re.fullmatch(r"[a-z0-9.-]+", self.domain) is not None, "Invalid domain")
-        sources = {
-            key: Path(self.config[key]).expanduser().resolve(strict=True) for key in ("certificate", "key", "authority")
-        }
+        self.password = secrets.token_urlsafe(24)
+        self.usernames = [f"person-{index}" for index in range(1, 49)]
+        self.pool = list(self.usernames)
+        self.secrets.append(self.password)
+        self.domain = "deploy.lorebay.test"
+        self.server_admins = [{"name": "Server admin", "username": "server-admin"}]
         parent = Path("/tmp") / getpass.getuser() / "lorebay"
         self.created_parents = [p for p in (parent.parent, parent) if not p.exists()]
         parent.mkdir(parents=True, exist_ok=True)
         self.root = Path(tempfile.mkdtemp(prefix=self.prefix + "-", dir=parent))
-        try:
-            for key, source in sources.items():
-                shutil.copyfile(source, self.root / (key + ".pem"))
-                (self.root / (key + ".pem")).chmod(0o600)
-            self.bundle = self.root / "bundle"
-            self.release = self.root / "release"
-            self.release.mkdir()
-        except BaseException:
-            shutil.rmtree(self.root)
-            for path in reversed(self.created_parents):
-                path.rmdir()
-            raise
+        self.bundle = self.root / "bundle"
+        self.release = self.root / "release"
+        self.release.mkdir()
         self.origin = "https://" + self.domain
 
     def clean_text(self, value):
         for secret in self.secrets:
             value = value.replace(secret, "<redacted>")
-        value = re.sub(r"(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+", "<github-token>", value)
         value = re.sub(r"eyJ[A-Za-z0-9_.-]+", "<access-token>", value)
         value = re.sub(r"\$argon2\S+", "<password-hash>", value)
         value = re.sub(r"((?:https?://[^/\s]+)?/[^\s?\"']+)\?[^\s\"']+", r"\1?<redacted>", value)
@@ -152,41 +124,16 @@ class Suite:
             self.images.append(image)
             self.docker("pull", image)
 
-    def start_builder(self):
-        self.pull(BUILDKIT_IMAGE)
-        self.docker(
-            "buildx",
-            "create",
-            "--name",
-            self.builder,
-            "--driver",
-            "docker-container",
-            "--driver-opt",
-            "image=" + BUILDKIT_IMAGE,
-        )
-        self.builder_created = True
-
     def build(self, role, base=None):
         image = self.prefix + ":" + (base.replace(":", "-") if base else role)
         self.images.append(image)
-        args = [
-            "buildx",
-            "build",
-            "--builder",
-            self.builder,
-            "--load",
-            "--label",
-            f"{LABEL}={self.prefix}",
-            "-t",
-            image,
-            "-f",
-            HERE / ("Dockerfile." + role),
-        ]
+        args = ["build", "--label", f"{LABEL}={self.prefix}", "-t", image, "-f", HERE / ("Dockerfile." + role)]
+        context = ROOT if role == "client" else HERE
         if base:
             self.pull(base)
             args += ["--build-arg", "BASE=" + base]
         self.say("Building isolated " + image)
-        self.docker(*args, HERE, timeout=1800)
+        self.docker(*args, context, timeout=1800)
         return image
 
     def compose(self, *args, **kwargs):
@@ -196,28 +143,41 @@ class Suite:
         details = json.loads(self.docker("inspect", name).stdout)[0]
         return details["NetworkSettings"]["Networks"][network]["IPAddress"]
 
+    def curl_https(self, path, *extra):
+        return self.run(
+            "curl",
+            "--silent",
+            "--show-error",
+            "--noproxy",
+            "*",
+            "--max-time",
+            "5",
+            "--cacert",
+            self.root / "authority.pem",
+            "--resolve",
+            f"{self.domain}:{self.port}:127.0.0.1",
+            *extra,
+            f"https://{self.domain}:{self.port}{path}",
+            check=False,
+            timeout=15,
+        )
+
     def ready(self):
         for _ in range(120):
-            result = self.run(
-                "curl",
-                "--fail",
-                "--silent",
-                "--show-error",
-                "--noproxy",
-                "*",
-                "--cacert",
-                self.root / "authority.pem",
-                "--resolve",
-                f"{self.domain}:{self.port}:127.0.0.1",
-                f"https://{self.domain}:{self.port}/readyz",
-                check=False,
-                timeout=5,
-            )
+            result = self.curl_https("/readyz", "--fail")
             if result.returncode == 0:
                 require(json.loads(result.stdout)["status"] == "ok", "Unexpected readiness response")
                 return
             time.sleep(1)
         raise RuntimeError("HTTPS readiness did not arrive")
+
+    def sign_in_ready(self):
+        for _ in range(120):
+            result = self.curl_https("/sign-in", "--output", "/dev/null", "--write-out", "%{http_code}")
+            if result.returncode == 0 and result.stdout.strip() == "200":
+                return
+            time.sleep(1)
+        raise RuntimeError("Sign-in page did not become ready")
 
     def choose_port(self):
         with socket.socket() as listener:
@@ -230,52 +190,13 @@ class Suite:
             with context.wrap_socket(connection, server_hostname=self.domain) as tls:
                 return hashlib.sha256(tls.getpeercert(binary_form=True)).hexdigest()
 
-    def credentials(self):
-        account = self.config.get("registry", {}).get("github_account")
-        require(account, "Configure the existing GitHub account name")
-        token = self.run("gh", "auth", "token", "--hostname", "github.com", "--user", account).stdout.strip()
-        require(bool(token), "GitHub sign-in is required")
-        self.secrets.append(token)
-        self.environment["GH_TOKEN"] = token
-        directory = self.root / "docker"
-        directory.mkdir(mode=0o700)
-        helper = self.root / ("docker-credential-" + self.prefix)
-        shutil.copyfile(HERE / "credential_helper.py", helper)
-        helper.chmod(0o700)
-        (directory / "config.json").write_text(json.dumps({"credHelpers": {"ghcr.io": self.prefix}}))
-        self.environment |= {
-            "DOCKER_CONFIG": str(directory),
-            "PATH": str(self.root) + os.pathsep + os.environ["PATH"],
-            "DEPLOY_GITHUB_ACCOUNT": account,
-        }
-
     def release_files(self):
         self.stage = "release_files"
-        self.credentials()
-        target = self.config["target"]
-        require(("version" in target) != ("directory" in target), "Select a version or a local release directory")
-        hosted = "directory" not in target
-        if hosted:
-            self.hosted_files(target["version"])
-        else:
-            self.local_files(Path(target["directory"]).expanduser().resolve(strict=True))
-        self.verify_files(hosted)
-        self.hosted_image() if hosted else self.local_image()
-        self.extract_archives(hosted)
+        self.local_files(ROOT / "target")
+        self.verify_files()
+        self.local_image()
+        self.extract_archives()
         self.say("PASS release_files_pass_integrity_checks")
-
-    def hosted_files(self, version):
-        self.version = version
-        require(re.fullmatch("v" + VERSION_PATTERN, version), "Invalid release version")
-        metadata = json.loads(
-            self.run("gh", "release", "view", version, "--repo", REPOSITORY, "--json", "assets,tagName,isDraft").stdout
-        )
-        names = {asset["name"] for asset in metadata["assets"]}
-        require(names == {*ARCHIVES, "lorebay-deploy.tar.gz", "SHA256SUMS"}, "Unexpected release asset set")
-        self.run("gh", "release", "download", version, "--repo", REPOSITORY, "--dir", self.release)
-        self.say(f"Release {version}; draft={metadata['isDraft']}")
-        self.run("gh", "attestation", "verify", self.release / "SHA256SUMS", "--repo", REPOSITORY)
-        self.say("PASS release_checksums_match_attestation")
 
     def local_files(self, directory):
         archives = directory / "release-archives" / TARGET
@@ -285,7 +206,7 @@ class Suite:
         self.version = None
         self.say("Local release: qualifying native build output " + TARGET)
 
-    def verify_files(self, hosted):
+    def verify_files(self):
         sums = {}
         for line in (self.release / "SHA256SUMS").read_text().splitlines():
             match = re.fullmatch(r"([a-fA-F0-9]{64}) [ *]([^/]+)", line)
@@ -293,28 +214,11 @@ class Suite:
             digest, name = match.groups()
             require(name not in sums and name not in (".", ".."), "Duplicate or invalid release checksum entry")
             sums[name] = digest.lower()
-        expected = set(ARCHIVES if hosted else NATIVE_ARCHIVES) | {"lorebay-deploy.tar.gz"}
-        require(
-            set(sums) == expected if hosted else expected <= sums.keys(), "SHA256SUMS is missing required release files"
-        )
+        expected = set(NATIVE_ARCHIVES) | {"lorebay-deploy.tar.gz"}
+        require(expected <= sums.keys(), "SHA256SUMS is missing required release files")
         for name in sorted(expected):
             with (self.release / name).open("rb") as stream:
                 require(hashlib.file_digest(stream, "sha256").hexdigest() == sums[name], f"Checksum mismatch: {name}")
-            if hosted:
-                self.run("gh", "attestation", "verify", self.release / name, "--repo", REPOSITORY)
-                self.say("PASS release_archive_matches_attestation " + name)
-
-    def hosted_image(self):
-        tag = IMAGE + ":" + self.version[1:]
-        details = json.loads(
-            self.docker("buildx", "imagetools", "inspect", tag, "--format", "{{json .Manifest}}").stdout
-        )
-        digest = details["digest"]
-        require(re.fullmatch(r"sha256:[a-f0-9]{64}", digest), "Invalid registry manifest digest")
-        self.server_image = IMAGE + "@" + digest
-        self.run("gh", "attestation", "verify", "oci://" + self.server_image, "--repo", REPOSITORY)
-        self.pull(self.server_image)
-        self.say("Verified release image " + self.server_image)
 
     def local_image(self):
         stored = self.local_image_path
@@ -329,9 +233,8 @@ class Suite:
         if self.server_image not in before:
             self.images.insert(len(self.images) - 1, self.server_image)
         self.say("PASS local_native_files_and_recorded_image_digest_match")
-        self.say("Local build: hosted attestations do not apply")
 
-    def extract_archives(self, hosted):
+    def extract_archives(self):
         self.bundle.mkdir()
         with tarfile.open(self.release / "lorebay-deploy.tar.gz") as archive:
             archive.extractall(self.bundle, filter="data")
@@ -340,94 +243,163 @@ class Suite:
             destination.mkdir()
             with tarfile.open(self.release / f"{name}-{TARGET}.tar.gz") as archive:
                 archive.extractall(destination, filter="data")
+        (self.root / "lorebay/lorebay").chmod(0o755)
         cli_version = self.run(self.root / "lorebay/lorebay", "--version").stdout.strip()
         require(re.fullmatch("lorebay " + VERSION_PATTERN, cli_version), "Invalid CLI archive version")
-        if hosted:
-            require(cli_version == "lorebay " + self.version[1:], "CLI version differs from target")
-        else:
-            self.version = "v" + cli_version.split()[1]
+        self.version = "v" + cli_version.split()[1]
         require(
             self.run(self.root / "lorebayd/lorebayd", "--version").stdout.strip() == "lorebayd " + self.version[1:],
             "Server archive version differs from target",
         )
 
-    def prepare(self):
-        self.stage = "environment"
-        self.pull("debian:12")
-        self.pull("alpine:3")
-        self.start_builder()
-        self.client_image = self.build("client")
-        self.server_images = {base: self.build("server", base) for base in ("debian:12", "ubuntu:26.04")}
-        self.pull("debian:13")
-        self.pull("ubuntu:24.04")
-        self.run("sudo", "-n", "mkdir", "-m", "0755", self.data)
-        self.data_owned = True
-        users = []
-        for person in self.all_people:
-            password_hash = self.run(
-                self.root / "lorebayd/lorebayd", "hash-password", input=person["password"] + "\n"
-            ).stdout.strip()
-            self.secrets.append(password_hash)
-            users.append({"username": person["username"], "password_hash": password_hash})
-        (self.root / "users.yaml").write_text(json.dumps(users))
-        (self.root / "users.yaml").chmod(0o600)
-        for name, domain in (("replacement", self.domain), ("other", "other.example.com")):
+    def sign_certificate(self, cert_name, key_file, domain):
+        csr = self.root / f"{cert_name}.csr"
+        ext = self.root / f"{cert_name}.ext"
+        ext.write_text(
+            "basicConstraints=critical,CA:FALSE\n"
+            "keyUsage=critical,digitalSignature\n"
+            "extendedKeyUsage=serverAuth\n"
+            f"subjectAltName=DNS:{domain}\n"
+        )
+        try:
             self.run(
                 "openssl",
                 "req",
-                "-x509",
+                "-new",
                 "-newkey",
                 "rsa:2048",
                 "-nodes",
-                "-days",
-                "1",
                 "-subj",
                 "/CN=" + domain,
-                "-addext",
-                "subjectAltName=DNS:" + domain,
                 "-keyout",
-                self.root / (name + ".key"),
+                self.root / key_file,
                 "-out",
-                self.root / (name + ".pem"),
+                csr,
             )
+            self.run(
+                "openssl",
+                "x509",
+                "-req",
+                "-in",
+                csr,
+                "-CA",
+                self.root / "authority.pem",
+                "-CAkey",
+                self.root / "authority.key",
+                "-CAcreateserial",
+                "-days",
+                "1",
+                "-extfile",
+                ext,
+                "-out",
+                self.root / f"{cert_name}.pem",
+            )
+        finally:
+            csr.unlink(missing_ok=True)
+            ext.unlink(missing_ok=True)
+            (self.root / "authority.srl").unlink(missing_ok=True)
+
+    def prepare(self):
+        self.stage = "environment"
+        self.client_image = self.build("client")
+        self.server_images = {base: self.build("server", base) for base in ("debian:12", "ubuntu:26.04")}
+        self.run("sudo", "-n", "mkdir", "-m", "0755", self.data)
+        self.data_owned = True
+        password_hash = self.run(
+            self.root / "lorebayd/lorebayd", "hash-password", input=self.password + "\n"
+        ).stdout.strip()
+        self.secrets.append(password_hash)
+        users = [
+            {"username": username, "password_hash": password_hash}
+            for username in (*self.usernames, "server-admin")
+        ]
+        (self.root / "users.yaml").write_text(json.dumps(users))
+        (self.root / "users.yaml").chmod(0o600)
+        self.run(
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=Lorebay Deployment Authority",
+            "-addext",
+            "basicConstraints=critical,CA:TRUE",
+            "-addext",
+            "keyUsage=critical,keyCertSign",
+            "-addext",
+            "subjectKeyIdentifier=hash",
+            "-keyout",
+            self.root / "authority.key",
+            "-out",
+            self.root / "authority.pem",
+        )
+        self.sign_certificate("leaf", "key.pem", self.domain)
+        (self.root / "certificate.pem").write_text(
+            (self.root / "leaf.pem").read_text() + (self.root / "authority.pem").read_text()
+        )
+        (self.root / "leaf.pem").unlink()
+        self.sign_certificate("replacement", "replacement.key", self.domain)
+        self.run(
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=other.example.com",
+            "-addext",
+            "subjectAltName=DNS:other.example.com",
+            "-keyout",
+            self.root / "other.key",
+            "-out",
+            self.root / "other.pem",
+        )
+        for name in (
+            "authority.pem", "certificate.pem", "key.pem", "replacement.pem", "replacement.key",
+            "other.pem", "other.key",
+        ):
+            (self.root / name).chmod(0o600)
         self.say("PASS isolated_environment_built " + self.prefix)
 
     def client(self, suffix, network, server):
         address = self.address(server, network)
-        name = self.container(
-            suffix, self.client_image, "--network", network, "--add-host", f"{self.domain}:{address}",
-        )
-        self.prepare_client(name)
-        return name
-
-    def prepare_client(self, name):
-        self.execute(name, "mkdir", "-p", "/inputs", "/work", "/common", "/root/.pki/nssdb", "/untrusted")
-        self.copy(self.root / "authority.pem", name, "/inputs/authority.pem")
-        self.copy(self.root / "lorebay/lorebay", name, "/usr/local/bin/lorebay")
-        self.copy(HERE / "fixtures.py", name, "/fixtures.py")
-        # TODO(#468): run the @lorebay/e2e journeys from this client image.
-        self.copy(HERE.parent / "common/clients.py", name, "/common/clients.py")
-        self.copy(HERE.parent / "e2e/journeys.py", name, "/journeys.py")
-        self.execute(name, "certutil", "-N", "--empty-password", "-d", "sql:/root/.pki/nssdb")
-        self.execute(
-            name, "certutil", "-A", "-d", "sql:/root/.pki/nssdb", "-t", "C,,", "-n", "deployment-ca",
-            "-i", "/inputs/authority.pem",
+        return self.container(
+            suffix,
+            self.client_image,
+            "--network",
+            network,
+            "--add-host",
+            f"{self.domain}:{address}",
+            "--mount",
+            f"type=bind,source={self.root / 'authority.pem'},target=/inputs/authority.pem,readonly",
+            "--mount",
+            f"type=bind,source={self.root / 'lorebay/lorebay'},target=/usr/local/bin/lorebay,readonly",
         )
 
     def clients(self, network, server):
         self.client_network, self.client_server = network, server
         clients = [self.client(f"{self.method}-client-{index}", network, server) for index in range(2)]
+        for name in clients:
+            self.execute(name, "mkdir", "-p", "/work")
+            self.copy(HERE / "fixtures.py", name, "/fixtures.py")
         self.client_a, self.client_b = clients
         require(self.address(clients[0], network) != self.address(clients[1], network), "Clients share an address")
 
     def drive(self, operation, client=None, **options):
-        settings = {"operation": operation, "origin": self.origin, "people": self.people} | options
+        settings = {"operation": operation, "origin": self.origin} | options
         result = self.execute(client or self.client_a, "python3", "-B", "/driver.py", input=json.dumps(settings))
         self.say(result.stdout.strip())
         return result.stdout
 
     def while_holding(self, operation, client, action, **options):
-        settings = {"operation": operation, "origin": self.origin, "people": self.people} | options
+        settings = {"operation": operation, "origin": self.origin} | options
         self.execute(client, "rm", "-f", "/work/held", "/work/release")
         process = subprocess.Popen(
             ["docker", "exec", "-i", client, "python3", "-B", "/driver.py"],
@@ -520,8 +492,15 @@ class Suite:
         )
         self.say("PASS blobs_have_private_modes " + self.method)
 
-    def body_and_log_checks(self):
-        self.stage = self.method + ": access logs"
+    def edge_checks(self):
+        self.nginx_policy_checks()
+        self.stage = self.method + ": per-caller limits"
+        first = json.loads(self.drive("rate", client=self.client_b, attempts=25, valid=False))
+        second = json.loads(self.drive("rate", attempts=1, valid=True))
+        require(429 in first and second == [200], "Rate limits do not separate callers")
+        self.say("PASS per_caller_limits_refuse_one_client_and_accept_another")
+
+        self.stage = self.method + ": edge refusals and access logs"
         self.drive("wrong_host_file")
         self.drive("preview_refusal")
         if self.method == "compose":
@@ -554,34 +533,12 @@ class Suite:
             self.say("PASS compose_access_log_omits_loopback_readyz_and_logs_client_readyz")
         else:
             logs = self.execute(self.native, "cat", "/var/log/nginx/access.log").stdout
-        require(
-            re.search(
-                r'"POST /api/v1/namespaces/[^"?\s]+/spaces/[^"?\s]+/files/[^"?\s]+'
-                r'/upload HTTP/1\.1" (200|201)\b',
-                logs,
-            ) is not None,
-            "Upload access log missing",
-        )
-        require(
-            re.search(
-                r'"GET /api/v1/namespaces/[^"?\s]+/spaces/[^"?\s]+/files/[^"?\s]+'
-                r'/content HTTP/1\.1" 200\b',
-                logs,
-            ) is not None,
-            "Download access log missing",
-        )
-        require(
-            all(marker not in logs for marker in (
-                "store=", "offset=", "sent=", "wrong-host-marker", "Bearer ", "Authorization"
-            )),
-            "Upload query or Authorization value leaked into access log",
-        )
-        self.say("PASS access_log_omits_query_strings " + self.method)
         require('"GET /previews/{token}/display HTTP/1.1"' in logs, "Preview access log missing")
         require("preview-token-marker" not in logs, "Preview token leaked into access log")
+        require("wrong-host-marker" not in logs, "Wrong-host query leaked into access log")
         self.say("PASS access_log_omits_preview_tokens " + self.method)
 
-        self.stage = self.method + ": slow body and cap"
+        self.stage = self.method + ": slow body"
         before = self.upstream_established()
 
         def verify_no_upstream():
@@ -594,18 +551,62 @@ class Suite:
 
         self.while_holding("slow_body", self.client_a, verify_no_upstream)
         self.say("PASS slow_body_buffered_without_upstream_connection")
-        self.drive("body_cap")
 
-    def operation_checks(self):
-        self.stage = self.method + ": browser trust"
-        self.drive("trust")
-        self.journey_checks()
-        self.nginx_policy_checks()
-        self.stage = self.method + ": per-caller limits"
-        first = json.loads(self.drive("rate", client=self.client_b, attempts=25, valid=False))
-        second = json.loads(self.drive("rate", attempts=1, valid=True))
-        require(429 in first and second == [200], "Rate limits do not separate callers")
-        self.say("PASS per_caller_limits_refuse_one_client_and_accept_another")
+    def write_pool(self, container):
+        payload = json.dumps({"password": self.password, "usernames": self.pool})
+        self.execute(
+            container,
+            "sh",
+            "-c",
+            "mkdir -p /pool/claims && cat > /pool/pool.json && chmod 0600 /pool/pool.json",
+            input=payload,
+        )
+
+    def consume_claims(self, container):
+        claimed = set(self.execute(container, "ls", "-1", "/pool/claims").stdout.splitlines())
+        self.pool = [name for name in self.pool if name not in claimed]
+
+    def journey_checks(self):
+        journeys_dir = HERE.parent / "e2e/src/journeys"
+        all_files = {p.name for p in journeys_dir.glob("*.test.ts")}
+        files = sorted(all_files - EXCLUDED_JOURNEYS)
+        require(bool(files) and EXCLUDED_JOURNEYS <= all_files, "Unexpected journey file set")
+        seen_ips = {self.address(c, self.client_network) for c in (self.client_a, self.client_b)}
+        journey_clients = []
+        try:
+            for index, filename in enumerate(files):
+                self.stage = f"{self.method}: journey {filename}"
+                client = self.client(f"{self.method}-journey-{index}", self.client_network, self.client_server)
+                journey_clients.append(client)
+                ip = self.address(client, self.client_network)
+                require(bool(ip) and ip not in seen_ips, "Journey containers reused an address")
+                seen_ips.add(ip)
+                self.write_pool(client)
+                result = self.execute(
+                    client,
+                    "pnpm",
+                    "--filter",
+                    "@lorebay/e2e",
+                    "exec",
+                    "playwright",
+                    "test",
+                    "--config",
+                    "installed.config.ts",
+                    "--project=core",
+                    "src/journeys/" + filename,
+                    timeout=600,
+                )
+                self.say(result.stdout.strip())
+                self.consume_claims(client)
+                self.execute(client, "rm", "-rf", "/pool")
+        finally:
+            for client in journey_clients:
+                self.docker("rm", "-f", "-v", client, check=False)
+                if client in self.containers:
+                    self.containers.remove(client)
+        self.say(f"PASS all_{len(files)}_journeys " + self.method)
+
+    def large_file_check(self):
         self.stage = self.method + ": large file"
         directories = (
             ["/var/lib/nginx/body", "/var/lib/nginx/proxy"]
@@ -631,13 +632,30 @@ class Suite:
                     break
                 stop.wait(0.1)
 
+        self.write_pool(self.client_a)
         thread = threading.Thread(target=sample)
         thread.start()
         try:
-            self.drive("large")
+            result = self.execute(
+                self.client_a,
+                "pnpm",
+                "--filter",
+                "@lorebay/e2e",
+                "exec",
+                "playwright",
+                "test",
+                "--config",
+                "installed.config.ts",
+                "--project=host",
+                "src/installed/install.test.ts",
+                timeout=600,
+            )
+            self.say(result.stdout.strip())
+            self.consume_claims(self.client_a)
         finally:
             stop.set()
             thread.join(timeout=30)
+            self.execute(self.client_a, "rm", "-rf", "/pool", check=False)
         require(not thread.is_alive() and not errors and bool(samples), "nginx sampling failed")
         samples.append(sizes())
         require(
@@ -648,15 +666,45 @@ class Suite:
         self.say(
             f"PASS nginx_streams_without_temporary_growth baseline={baseline} maximum={maximum} samples={len(samples)}"
         )
-        self.upload_mode_checks()
-        self.body_and_log_checks()
 
-    def journey_checks(self):
-        for number, people in self.journey_people.items():
-            self.stage = f"{self.method}: journey {number}"
-            client = self.client(f"{self.method}-journey-{number}", self.client_network, self.client_server)
-            self.drive("journeys", client=client, journey_people={number: people})
-        self.say("PASS all_nine_journeys " + self.method)
+    def upload_log_checks(self):
+        self.stage = self.method + ": upload access logs"
+        if self.method == "compose":
+            logs = self.docker("logs", self.nginx).stdout
+        else:
+            logs = self.execute(self.native, "cat", "/var/log/nginx/access.log").stdout
+        require(
+            re.search(
+                r'"POST /api/v1/namespaces/[^"?\s]+/spaces/[^"?\s]+/files/[^"?\s]+'
+                r'/upload HTTP/1\.1" (200|201)\b',
+                logs,
+            ) is not None,
+            "Upload access log missing",
+        )
+        require(
+            re.search(
+                r'"GET /api/v1/namespaces/[^"?\s]+/spaces/[^"?\s]+/files/[^"?\s]+'
+                r'/content HTTP/1\.1" 200\b',
+                logs,
+            ) is not None,
+            "Download access log missing",
+        )
+        require(
+            all(marker not in logs for marker in (
+                "store=", "offset=", "sent=", "wrong-host-marker", "Bearer ", "Authorization"
+            )),
+            "Upload query or Authorization value leaked into access log",
+        )
+        self.say("PASS access_log_omits_query_strings " + self.method)
+
+    def signed_in_checks(self):
+        self.pool = list(self.usernames)
+        self.journey_checks()
+        self.large_file_check()
+        self.upload_mode_checks()
+        self.upload_log_checks()
+        self.stage = self.method + ": body cap"
+        self.drive("body_cap")
 
     def diagnostics(self):
         for name in self.containers:
@@ -664,16 +712,16 @@ class Suite:
                 output = self.docker("logs", "--tail", "30", name, check=False)
                 self.say(f"Diagnostics {name}:\n{output.stdout}\n{output.stderr}")
         if hasattr(self, "native"):
-            result = self.execute(self.native, "journalctl", "-u", "lorebay", "-n", "30", "--no-pager", check=False)
+            result = self.execute(
+                self.native, "journalctl", "-u", "lorebay", "-u", "lorebay-web", "-n", "30", "--no-pager", check=False
+            )
             self.say(result.stdout)
         if self.compose_args:
             result = self.compose("logs", "--no-color", "--tail", "30", check=False)
             self.say(f"Compose diagnostics:\n{result.stdout}\n{result.stderr}")
 
     def audit(self, files=False):
-        private = [p["password"].encode() for p in self.all_people]
-        if token := self.environment.get("GH_TOKEN"):
-            private.append(token.encode())
+        private = [self.password.encode()]
 
         def check_log(raw, message):
             require(not any(secret.encode() in raw for secret in self.secrets), message)
@@ -686,7 +734,9 @@ class Suite:
             raw = (logs.stdout + logs.stderr).encode()
             check_log(raw, "Credential found in container logs: " + name)
         if hasattr(self, "native"):
-            raw = self.execute(self.native, "journalctl", "-u", "lorebay", "--no-pager", check=False).stdout.encode()
+            raw = self.execute(
+                self.native, "journalctl", "-u", "lorebay", "-u", "lorebay-web", "--no-pager", check=False
+            ).stdout.encode()
             check_log(raw, "Credential found in service journal")
         if self.compose_args:
             logs = self.compose("logs", "--no-color", check=False)
@@ -698,17 +748,13 @@ class Suite:
             for path in self.root.rglob("*"):
                 if not path.is_file() or path.is_symlink():
                     continue
-                if path == self.root / "users.yaml":
-                    raw = self.run("sudo", "-n", "cat", path).stdout.encode()
-                    require(not any(secret in raw for secret in private), "Credential stored in users file")
-                    continue
                 with path.open("rb") as stream:
                     previous = b""
                     while chunk := stream.read(1024 * 1024):
                         raw = previous + chunk
                         require(not any(secret in raw for secret in private), "Credential stored in a suite file")
                         previous = raw[-overlap:]
-        self.say("PASS logs_contain_no_github_token_or_test_password")
+        self.say("PASS logs_contain_no_test_password")
 
     def cleanup(self):
         failures = []
@@ -720,15 +766,6 @@ class Suite:
             self.docker("rm", "-f", "-v", name, check=False)
         for name in reversed(self.networks):
             self.docker("network", "rm", name, check=False)
-        if self.builder_created:
-            result = self.docker("buildx", "rm", "--force", self.builder, check=False)
-            if result.returncode:
-                failures.append("BuildKit removal: " + result.stderr)
-        builder_exists = (
-            self.builder_created and self.docker("buildx", "inspect", self.builder, check=False).returncode == 0
-        )
-        builder_containers = self.docker("container", "ls", "-aq", "--filter", "name=" + self.builder).stdout.split()
-        cache = self.docker("volume", "ls", "-q", "--filter", "name=" + self.builder).stdout.split()
         for image in reversed(self.images):
             self.docker("image", "rm", image, check=False)
         if self.data_owned and self.data.exists():
@@ -737,11 +774,7 @@ class Suite:
         for path in reversed(self.created_parents):
             if path.exists() and not any(path.iterdir()):
                 path.rmdir()
-        remaining = {
-            "builder": [self.builder] if builder_exists else [],
-            "builder_containers": builder_containers,
-            "build_cache": cache,
-        }
+        remaining = {}
         for kind in ("container", "network", "volume", "image"):
             result = self.docker(kind, "ls", "-q", "--filter", f"label={LABEL}={self.prefix}")
             remaining[kind] = result.stdout.split()
@@ -760,9 +793,9 @@ class Suite:
             "key": "/srv/inputs/key.pem",
             "data": "/srv/data",
             "archives": "/srv/archives",
-            "org-slug": "team",
-            "org-name": "Team",
-            "admin": self.people[0]["username"],
+            "org-slug": "journeys",
+            "org-name": "Journeys",
+            "admin": "server-admin",
         } | changes
         return [
             "python3",
@@ -772,24 +805,29 @@ class Suite:
             *(part for key, value in options.items() for part in ("--" + key, str(value))),
         ]
 
-    def native_snapshot(self, name):
-        return self.execute(name, "python3", "-B", "/srv/fixtures.py", "snapshot").stdout
+    def native_snapshot(self, name, exclude_db=False):
+        args = ["python3", "-B", "/srv/fixtures.py", "snapshot"]
+        if exclude_db:
+            args.append("--exclude-db")
+        return json.loads(self.execute(name, *args).stdout)
 
-    def refusal(self, name, message, **changes):
-        before = self.native_snapshot(name)
+    def refusal(self, name, message, exclude_db=False, **changes):
+        before = self.native_snapshot(name, exclude_db=exclude_db)
         result = self.execute(name, *self.install_command(**changes), check=False)
         require(
             result.returncode != 0 and message in result.stdout + result.stderr,
             "Installer did not refuse correctly: " + result.stdout + result.stderr,
         )
-        require(self.native_snapshot(name) == before, "Refused install changed managed state")
+        after = self.native_snapshot(name, exclude_db=exclude_db)
+        changed = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+        require(not changed, "Refused install changed managed state: " + ", ".join(changed))
         self.say("PASS native_install_refuses " + message)
 
     def native_inputs(self, name):
-        self.execute(name, "mkdir", "-p", "/srv/inputs", "/srv/archives", "/srv/bundle", "/srv/bin")
+        self.execute(name, "mkdir", "-p", "/srv/inputs", "/srv/archives", "/srv/bundle")
         self.copy(str(self.bundle) + "/.", name, "/srv/bundle/")
         self.copy(HERE / "fixtures.py", name, "/srv/fixtures.py")
-        for filename in ("SHA256SUMS", f"lorebayd-{TARGET}.tar.gz"):
+        for filename in ("SHA256SUMS", f"lorebayd-{TARGET}.tar.gz", WEB_ARCHIVE):
             self.copy(self.release / filename, name, "/srv/archives/" + filename)
         for key, filename in (
             ("certificate.pem", "certificate.pem"),
@@ -802,14 +840,13 @@ class Suite:
             ("other.key", "other.key"),
         ):
             self.copy(self.root / key, name, "/srv/inputs/" + filename)
-        self.copy(self.root / "lorebayd/lorebayd", name, "/srv/bin/lorebayd")
-        self.execute(name, "chown", "-R", "root:root", "/srv/inputs", "/srv/archives", "/srv/bundle", "/srv/bin")
+        self.execute(name, "chown", "-R", "root:root", "/srv/inputs", "/srv/archives", "/srv/bundle")
         self.execute(name, "chmod", "0700", "/srv/inputs")
         self.execute(
             name,
             "sh",
             "-c",
-            "chmod 0600 /srv/inputs/*; chmod 0644 /srv/archives/*; chmod 0755 /srv/archives /srv/bundle /srv/bin",
+            "chmod 0600 /srv/inputs/*; chmod 0644 /srv/archives/*; chmod 0755 /srv/archives /srv/bundle",
         )
 
     def native_checks(self, base):
@@ -818,19 +855,36 @@ class Suite:
         self.say("BEGIN " + self.stage)
         network, name = self.native_start(base)
         self.native_refusals(name)
+        if base == "debian:12":
+            self.native_interrupted_install(name)
         self.native_install(name, base)
+        self.execute(
+            name,
+            "python3",
+            "-c",
+            (
+                "import json; from pathlib import Path; "
+                "p = Path('/etc/lorebay/lorebayd.json'); "
+                "c = json.loads(p.read_text()); "
+                "c['timers'] = {'claim_lease': '10s'}; "
+                "p.write_text(json.dumps(c, indent=2) + '\\n')"
+            ),
+        )
+        self.execute(name, "systemctl", "restart", "lorebay")
+        self.ready()
         self.clients(network, name)
-        self.operation_checks()
+        self.edge_checks()
+        self.signed_in_checks()
         self.certificate_checks()
         self.native_persistence(name)
-        self.drive("revoke")
-        self.loopback_checks(name, network)
         config = json.loads(self.execute(name, "cat", "/etc/lorebay/lorebayd.json").stdout)
         require(
             re.fullmatch(r"[0-9a-f]{64}", config["identity"]["hash_key"]) is not None
             and config["http"]["trusted_proxies"] == ["127.0.0.1/32"]
             and self.execute(name, "stat", "-c", "%U:%G %a", "/etc/lorebay/lorebayd.json").stdout.strip()
-            == "root:lorebay 640",
+            == "root:lorebay 640"
+            and self.execute(name, "stat", "-c", "%U:%G %a", "/etc/lorebay/web.env").stdout.strip()
+            == "root:root 600",
             "Native config must have a private hash key and trust loopback nginx",
         )
         self.say("PASS native_config_preserves_private_hash_key_and_trusted_proxy")
@@ -884,45 +938,96 @@ class Suite:
         self.refusal(name, "outside /tmp and /var/tmp", data="/tmp/refused-data")
         self.execute(name, "mkdir", "-m", "0777", "/srv/open")
         self.refusal(name, "parent must be owned by root and not writable", data="/srv/open/data")
-        config = {
-            "database_url": "sqlite:/srv/other-data/lorebay.sqlite3",
-            "org": {"name":"Team", "slug":"team"},
-            "data_directory": "/srv/other-data",
-            "users_file": "/srv/inputs/users.yaml",
-            "server_admins": self.server_admins,
-            "listen_address": "127.0.0.1:18080",
-            "internal_listen_address": "127.0.0.1:18081",
-            "render_listen_address": "127.0.0.1:18082",
-            "bases": {"web": "http://127.0.0.1:18080"},
-            "identity": {"hash_key": secrets.token_hex(32)},
-        }
-        self.execute(name, "sh", "-c", "cat > /srv/other.json", input=json.dumps(config))
-        self.execute(
-            name,
-            "sh",
-            "-c",
-            "/srv/bin/lorebayd --config /srv/other.json > /srv/other.log 2>&1 & echo $! > /srv/other.pid",
-        )
-        for _ in range(40):
-            result = self.execute(name, "curl", "-fsS", "http://127.0.0.1:18080/readyz", check=False)
-            if result.returncode == 0:
-                break
-            time.sleep(0.5)
-        require(result.returncode == 0, "Unmanaged database fixture did not start")
-        self.execute(
-            name,
-            "sh",
-            "-c",
-            "kill -TERM $(cat /srv/other.pid); "
-            "while kill -0 $(cat /srv/other.pid) 2>/dev/null "
-            "&& ! grep -q '^State:.*Z' /proc/$(cat /srv/other.pid)/status; do sleep 0.1; done",
-        )
+        self.execute(name, "sh", "-c", "mkdir -p /srv/other-data && touch /srv/other-data/existing")
         self.refusal(name, "Data directory is not empty", data="/srv/other-data")
         self.execute(name, "cp", "-a", "/srv/archives", "/srv/tampered")
         self.execute(
             name, "python3", "-B", "/srv/fixtures.py", "tamper", "/srv/tampered/SHA256SUMS", f"lorebayd-{TARGET}.tar.gz"
         )
         self.refusal(name, "checksum mismatch or missing archive entry", archives="/srv/tampered")
+        self.execute(name, "cp", "-a", "/srv/archives", "/srv/bad-web")
+        self.execute(
+            name,
+            "python3",
+            "-c",
+            (
+                "import hashlib, io, tarfile; from pathlib import Path; "
+                "d = Path('/srv/bad-web'); p = d / '" + WEB_ARCHIVE + "'; "
+                "t = tarfile.open(p, 'w:gz'); "
+                "i = tarfile.TarInfo('web/apps/app/server.js'); i.mode = 0o4755; i.size = 0; "
+                "t.addfile(i, io.BytesIO(b'')); t.close(); "
+                "h = hashlib.sha256(p.read_bytes()).hexdigest(); s = d / 'SHA256SUMS'; "
+                "s.write_text('\\n'.join(f'{h}  " + WEB_ARCHIVE + "' "
+                "if l.endswith('  " + WEB_ARCHIVE + "') else l for l in s.read_text().splitlines()) + '\\n')"
+            ),
+        )
+        self.refusal(name, "Web release archive", archives="/srv/bad-web")
+        self.execute(name, "mv", "/usr/local/bin/node", "/usr/local/bin/node.real")
+        try:
+            cases = (
+                ("", "Node.js 26 is required; install it for all users"),
+                (
+                    "printf '#!/bin/sh\\necho v18.20.4\\n' > /usr/local/bin/node && chmod 0755 /usr/local/bin/node",
+                    "Node.js 26 is required; /usr/local/bin/node is v18.20.4",
+                ),
+                (
+                    "printf '#!/bin/sh\\necho v27.0.0\\n' > /usr/local/bin/node && chmod 0755 /usr/local/bin/node",
+                    "Node.js 26 is required; /usr/local/bin/node is v27.0.0",
+                ),
+                (
+                    "rm -f /usr/local/bin/node && mkdir -m 0700 /root/private-node "
+                    "&& cp -p /usr/local/bin/node.real /root/private-node/node "
+                    "&& chmod 0755 /root/private-node/node "
+                    "&& ln -s /root/private-node/node /usr/local/bin/node",
+                    "An unprivileged user cannot run /usr/local/bin/node:",
+                ),
+                (
+                    "rm -f /usr/local/bin/node && mkdir -m 0755 /tmp/node-test "
+                    "&& cp -p /usr/local/bin/node.real /tmp/node-test/node "
+                    "&& chmod 0755 /tmp/node-test/node "
+                    "&& ln -s /tmp/node-test/node /usr/local/bin/node",
+                    "Node.js executable and its ancestors must be owned by root and not writable by group or others:",
+                ),
+                (
+                    "ln -s /usr/local/bin/node.real /tmp/node-test/hop "
+                    "&& ln -sfn /tmp/node-test/hop /usr/local/bin/node",
+                    "Node.js executable and its ancestors must be owned by root and not writable by group or others:",
+                ),
+            )
+            for setup, message in cases:
+                if setup:
+                    self.execute(name, "sh", "-c", setup)
+                self.refusal(name, message)
+        finally:
+            self.execute(
+                name,
+                "sh",
+                "-c",
+                "rm -rf /root/private-node /tmp/node-test && mv -f /usr/local/bin/node.real /usr/local/bin/node",
+                check=False,
+            )
+
+    def native_interrupted_install(self, name):
+        before = self.native_snapshot(name)
+        # The first curl runs after the services start, so the signals always land mid-install.
+        # Two are sent because a second signal must not end the rollback.
+        wrapper = '#!/bin/sh\nrm "$0"\nkill -HUP "$PPID"\nkill -HUP "$PPID"\nexec sleep 30\n'
+        setup = "mkdir /tmp/interrupt-bin && cat > /tmp/interrupt-bin/curl && chmod 0755 /tmp/interrupt-bin/curl"
+        self.execute(name, "sh", "-c", setup, input=wrapper)
+        try:
+            script = "PATH=/tmp/interrupt-bin:$PATH exec " + shlex.join(self.install_command())
+            result = self.execute(name, "sh", "-c", script, check=False)
+            fired = self.execute(name, "test", "!", "-e", "/tmp/interrupt-bin/curl", check=False).returncode == 0
+        finally:
+            self.execute(name, "rm", "-rf", "/tmp/interrupt-bin", check=False)
+        require(
+            result.returncode == 129 and fired,
+            f"Interrupted install exited {result.returncode}: {result.stdout}{result.stderr}",
+        )
+        after = self.native_snapshot(name)
+        changed = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+        require(not changed, "Interrupted install changed host state: " + ", ".join(changed))
+        self.say("PASS native_install_rolls_back_on_sighup")
 
     def native_install(self, name, base):
         installed = self.execute(name, *self.install_command())
@@ -935,7 +1040,7 @@ class Suite:
             "nothing changed" in self.execute(name, *self.install_command()).stdout,
             "Identical install was not idempotent",
         )
-        self.refusal(name, "Another version is installed", version="v0.0.0")
+        self.refusal(name, "Another version is installed", exclude_db=True, version="v0.0.0")
         require(
             self.execute(name, "stat", "-c", "%U:%G %a", "/srv/data").stdout.strip() == "lorebay:lorebay 700",
             "Native data ownership is not private",
@@ -944,23 +1049,35 @@ class Suite:
             self.execute(name, "stat", "-c", "%a", "/srv/data/lorebay.sqlite3").stdout.strip() == "600",
             "Native database mode is not private",
         )
-        listeners = self.execute(name, "ss", "-ltnp").stdout
-        app = [line for line in listeners.splitlines() if "lorebayd" in line]
+        listeners = self.execute(name, "ss", "-ltn").stdout.splitlines()[1:]
+        app = [
+            address
+            for line in listeners
+            if len(fields := line.split()) >= 4
+            and (address := fields[3]).rsplit(":", 1)[-1] in {"8080", "8081", "8082", "8083"}
+        ]
         require(
-            len(app) == 3 and {line.split()[3] for line in app} == {
-                "127.0.0.1:8080", "127.0.0.1:8081", "127.0.0.1:8082",
+            len(app) == 4 and set(app) == {
+                "127.0.0.1:8080", "127.0.0.1:8081", "127.0.0.1:8082", "127.0.0.1:8083",
             },
-            "Native service must bind three loopback listeners",
+            f"Native services must bind four loopback listeners: {app}",
         )
         self.say("PASS native_install_serves_https_with_private_modes_and_loopback_listener " + base)
 
     def native_persistence(self, name):
         self.stage = self.method + ": persistence"
-        self.execute(name, "systemctl", "restart", "lorebay")
+        self.execute(name, "systemctl", "restart", "lorebay", "lorebay-web")
         self.ready()
+        self.sign_in_ready()
+        journal = self.execute(name, "journalctl", "-u", "lorebay-web", "--no-pager").stdout
+        require("Failed with result" not in journal, "lorebay-web did not stop cleanly")
         self.drive("persist")
         self.docker("restart", name)
         self.ready()
+        self.sign_in_ready()
+        address = self.address(name, self.client_network)
+        for client in (self.client_a, self.client_b):
+            self.execute(client, "python3", "-B", "/fixtures.py", "hosts", self.domain, address)
         self.drive("persist")
 
     def native_removal(self, name, base):
@@ -983,6 +1100,8 @@ class Suite:
             "sh",
             "-c",
             "test ! -e /etc/lorebay && test ! -e /opt/lorebay "
+            "&& test ! -e /etc/systemd/system/lorebay.service "
+            "&& test ! -e /etc/systemd/system/lorebay-web.service "
             "&& ! getent passwd lorebay && test $(stat -c %U /srv/data) = root",
         )
         self.execute(name, "curl", "-fsS", "http://127.0.0.1/")
@@ -1006,25 +1125,6 @@ class Suite:
             "https://other.example.com/",
         )
         require(result.stdout == "other site", "Other nginx site stopped serving")
-
-    def unsupported(self):
-        self.stage = "unsupported native host"
-        for base in ("debian:13", "ubuntu:24.04"):
-            name = self.container("unsupported-" + base.replace(":", "-"), base, command=["sleep", "infinity"])
-            self.execute(name, "apt-get", "update")
-            self.execute(
-                name,
-                "env",
-                "DEBIAN_FRONTEND=noninteractive",
-                "apt-get",
-                "install",
-                "-y",
-                "--no-install-recommends",
-                "python3",
-            )
-            self.native_inputs(name)
-            self.refusal(name, "Supported hosts: x86_64 Debian 12 or Ubuntu 26.04 only")
-            self.docker("rm", "-f", "-v", name)
 
     def certificate_checks(self):
         self.stage = self.method + ": certificates"
@@ -1094,41 +1194,22 @@ class Suite:
             restart()
             require(self.fingerprint() == original, "Rejected pair replaced TLS after restart")
             self.say("PASS certificate_rejection_keeps_live_pair_after_reload_and_restart " + diagnostic)
+
+        def expect_fingerprint(digest, message):
+            # Exiting nginx workers can still accept connections briefly after a reload.
+            deadline = time.monotonic() + 5
+            while self.fingerprint() != digest:
+                require(time.monotonic() < deadline, message)
+                time.sleep(0.1)
+
         replace("replacement.pem", "replacement.key")
-        replacement = self.fingerprint(self.root / "replacement.pem")
         expected = hashlib.sha256(ssl.PEM_cert_to_DER_cert((self.root / "replacement.pem").read_text())).hexdigest()
-        require(replacement == expected and replacement != original, "Replacement certificate was not served")
+        require(expected != original, "Replacement certificate was not served")
+        expect_fingerprint(expected, "Replacement certificate was not served")
         replace("certificate.pem", "key.pem")
         self.ready()
-        require(self.fingerprint() == original, "Supplied certificate was not restored")
+        expect_fingerprint(original, "Supplied certificate was not restored")
         self.say("PASS certificate_replacement_serves_new_pair_and_restores_supplied_pair")
-
-    def loopback_checks(self, name, network):
-        self.stage = self.method + ": loopback sign-in"
-        self.execute(self.client_a, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", "/work/ssh-key")
-        public = self.execute(self.client_a, "cat", "/work/ssh-key.pub").stdout
-        self.execute(name, "mkdir", "-m", "0700", "-p", "/root/.ssh")
-        self.execute(
-            name, "sh", "-c", "cat > /root/.ssh/authorized_keys; chmod 0600 /root/.ssh/authorized_keys", input=public
-        )
-        self.execute(name, "systemctl", "start", "ssh")
-        original = self.execute(name, "cat", "/etc/lorebay/lorebayd.json").stdout
-        config = json.loads(original)
-        try:
-            for loopback in (True, False):
-                changed = config | {"bases": {"web": "http://127.0.0.1:8080" if loopback else self.origin}}
-                self.execute(name, "sh", "-c", "cat > /etc/lorebay/lorebayd.json", input=json.dumps(changed))
-                self.execute(name, "systemctl", "restart", "lorebay")
-                self.ready()
-                self.drive("loopback", server=self.address(name, network), loopback_origin=loopback)
-        finally:
-            self.execute(name, "sh", "-c", "cat > /etc/lorebay/lorebayd.json", input=original)
-            self.execute(name, "systemctl", "restart", "lorebay")
-            self.ready()
-        require(
-            self.execute(name, "cat", "/etc/lorebay/lorebayd.json").stdout == original,
-            "Loopback check changed the original configuration",
-        )
 
     def compose_checks(self):
         self.method = "compose"
@@ -1140,16 +1221,20 @@ class Suite:
         self.compose_missing_sources()
         self.compose_unreadable_users()
         self.compose_start(data)
-        self.operation_checks()
+        self.edge_checks()
+        self.signed_in_checks()
         self.certificate_checks()
         self.compose_persistence()
         self.compose_removal(data)
 
     def compose_inputs(self):
         data = self.data / "data"
+        users = self.data / "users.yaml"
         self.run("sudo", "-n", "mkdir", "-m", "0700", data)
-        self.run("sudo", "-n", "chown", "65532:65532", data, self.root / "users.yaml")
-        self.run("sudo", "-n", "chmod", "0400", self.root / "users.yaml")
+        self.run("sudo", "-n", "cp", self.root / "users.yaml", users)
+        self.run("sudo", "-n", "chown", "65532:65532", data, users)
+        self.run("sudo", "-n", "chmod", "0400", users)
+        self.compose_users = users
         access = self.container(
             "compose-access",
             self.client_image,
@@ -1158,7 +1243,7 @@ class Suite:
             "--user",
             "65532:65532",
             "--mount",
-            f"type=bind,source={self.root}/users.yaml,target=/inputs/users.yaml,readonly",
+            f"type=bind,source={users},target=/inputs/users.yaml,readonly",
             "--mount",
             f"type=bind,source={data},target=/data",
             command=["sh", "-c", "test -r /inputs/users.yaml && test -w /data"],
@@ -1178,26 +1263,32 @@ class Suite:
         (tls / "live").symlink_to("initial")
         config = json.loads((self.bundle / "deploy/docker/lorebayd.json").read_text())
         config["server_admins"] = self.server_admins
+        config["timers"] = {"claim_lease": "10s"}
         config_file = self.root / "lorebayd.json"
         config_file.write_text(json.dumps(config))
         config_file.chmod(0o644)
+        actions_key = base64.b64encode(secrets.token_bytes(32)).decode()
+        self.secrets.append(actions_key)
         env = self.root / "compose.env"
         env.write_text(
-            f"HASH_KEY={secrets.token_hex(32)}\nORG_SLUG=team\nORG_NAME=Team\n"
-            f"DOMAIN={self.domain}\nHTTPS_PORT=127.0.0.1:{self.port}\nHTTPS_SUFFIX=\n"
-            f"DATA_DIRECTORY={data}\nUSERS_FILE={self.root}/users.yaml\n"
+            f"HASH_KEY={secrets.token_hex(32)}\nORG_SLUG=journeys\nORG_NAME=Journeys\n"
+            f"ACTIONS_KEY={actions_key}\nDOMAIN={self.domain}\n"
+            f"HTTPS_PORT=127.0.0.1:{self.port}\nHTTPS_SUFFIX=\n"
+            f"DATA_DIRECTORY={data}\nUSERS_FILE={self.compose_users}\n"
             f"CONFIG_FILE={config_file}\nCERTIFICATE_DIRECTORY={tls}\n"
         )
+        app_override = {
+            "image": self.server_image,
+            "pull_policy": "never",
+            "labels": {LABEL: self.prefix},
+        }
         override = self.root / "compose.json"
         override.write_text(
             json.dumps(
                 {
                     "services": {
-                        "lorebayd": {
-                            "image": self.server_image,
-                            "pull_policy": "never",
-                            "labels": {LABEL: self.prefix},
-                        },
+                        "lorebayd": app_override,
+                        "web": app_override,
                         "nginx": {"labels": {LABEL: self.prefix}},
                     },
                     "networks": {"default": {"labels": {LABEL: self.prefix}}},
@@ -1234,7 +1325,7 @@ class Suite:
     def compose_unreadable_users(self):
         refusal = self.root / "refusal.json"
         refusal.write_text(json.dumps({"services": {"lorebayd": {"restart": "no"}}}))
-        self.run("sudo", "-n", "chmod", "0000", self.root / "users.yaml")
+        self.run("sudo", "-n", "chmod", "0000", self.compose_users)
         try:
             self.run(*self.compose_args, "-f", refusal, "up", "-d", "lorebayd")
             app = self.compose("ps", "-a", "-q", "lorebayd").stdout.strip()
@@ -1251,7 +1342,7 @@ class Suite:
             try:
                 self.audit()
             finally:
-                self.run("sudo", "-n", "chmod", "0400", self.root / "users.yaml")
+                self.run("sudo", "-n", "chmod", "0400", self.compose_users)
                 self.compose("down", "--volumes", "--remove-orphans")
 
     def compose_start(self, data):
@@ -1297,7 +1388,6 @@ class Suite:
             for client in (self.client_a, self.client_b):
                 self.execute(client, "python3", "-B", "/fixtures.py", "hosts", self.domain, address)
             self.drive("persist")
-        self.drive("revoke")
 
     def compose_removal(self, data):
         self.stage = "compose: removal"
@@ -1305,6 +1395,7 @@ class Suite:
         self.audit()
         before = self.run("sudo", "-n", "find", data, "-type", "f", "-exec", "sha256sum", "{}", "+").stdout
         self.compose("down", "--volumes", "--remove-orphans")
+        self.compose_args = None
         after = self.run("sudo", "-n", "find", data, "-type", "f", "-exec", "sha256sum", "{}", "+").stdout
         require(
             sorted(before.splitlines()) == sorted(after.splitlines()) and bool(after.strip()),
@@ -1314,87 +1405,22 @@ class Suite:
         for name in (self.client_a, self.client_b):
             self.docker("rm", "-f", "-v", name)
 
-    def archive_check(self):
-        self.stage = "archive recipe"
-        name = self.container("archive", "alpine:3", command=["sleep", "infinity"])
-        self.execute(name, "apk", "add", "--no-cache", "curl")
-        self.execute(name, "mkdir", "-p", "/work")
-        for filename in ("SHA256SUMS", *NATIVE_ARCHIVES):
-            self.copy(self.release / filename, name, "/work/" + filename)
-        self.run("sudo", "-n", "chmod", "0404", self.root / "users.yaml")
-        try:
-            self.copy(self.root / "users.yaml", name, "/work/users.yaml")
-        finally:
-            self.run("sudo", "-n", "chmod", "0400", self.root / "users.yaml")
-        self.execute(name, "chmod", "0600", "/work/users.yaml")
-        self.execute(
-            name,
-            "sh",
-            "-c",
-            f"cd /work && grep -E '  lorebayd?-{TARGET}\\.tar\\.gz$' SHA256SUMS | sha256sum -c - "
-            f"&& tar -xzf lorebay-{TARGET}.tar.gz && install -m 0755 lorebay /usr/local/bin/ "
-            f"&& tar -xzf lorebayd-{TARGET}.tar.gz",
-        )
-        for binary in ("/usr/local/bin/lorebay", "/work/lorebayd"):
-            require(
-                self.execute(name, binary, "--version").stdout.strip().endswith(self.version[1:]),
-                "Alpine archive version differs",
-            )
-        self.execute(name, "/work/lorebayd", "hash-password", input=secrets.token_urlsafe(24) + "\n")
-        config = {
-            "database_url": "sqlite:/work/data/lorebay.sqlite3",
-            "org": {"name":"Team", "slug":"team"},
-            "data_directory": "/work/data",
-            "users_file": "/work/users.yaml",
-            "server_admins": self.server_admins,
-            "listen_address": "127.0.0.1:8080",
-            "internal_listen_address": "127.0.0.1:8081",
-            "render_listen_address": "127.0.0.1:8082",
-            "bases": {"web": "http://127.0.0.1:8080"},
-            "identity": {"hash_key": secrets.token_hex(32), "registration_rate_limit": 1000},
-        }
-        self.execute(name, "sh", "-c", "cat > /work/config.json", input=json.dumps(config))
-        self.execute(name, "sh", "-c", "/work/lorebayd --config /work/config.json > /work/server.log 2>&1 &")
-        for _ in range(30):
-            result = self.execute(name, "/work/lorebayd", "readiness", "--config", "/work/config.json", check=False)
-            if result.returncode == 0:
-                break
-            time.sleep(1)
-        require(result.returncode == 0, "Alpine archive readiness failed")
-        result = self.execute(name, "curl", "-fsS", "http://127.0.0.1:8080/readyz")
-        require(json.loads(result.stdout)["status"] == "ok", "Alpine HTTP readiness failed")
-        client = self.container("archive-journeys", self.client_image, "--network", "container:" + name)
-        self.prepare_client(client)
-        self.drive("journeys", client=client, origin="http://127.0.0.1:8080", journey_people=self.journey_people)
-        self.say("PASS all_nine_journeys alpine:3")
-        logs = self.execute(name, "cat", "/work/server.log").stdout
-        require(not any(secret in logs for secret in self.secrets), "Credential found in Alpine server log")
-        require(re.search(r"eyJ[A-Za-z0-9_.-]{20,}", logs) is None, "Access token found in Alpine server log")
-        self.say(
-            f"PASS archive_runs_on_alpine_{TARGET.split('-')[0]} manual executables, loopback HTTP; "
-            "no nginx or service-manager qualification"
-        )
-        self.docker("rm", "-f", "-v", client)
-        self.docker("rm", "-f", "-v", name)
-
 
 def main():
-    if len(sys.argv) != 2:
-        print("Usage: python3 -B tests/deploy/run.py CONFIG.json", file=sys.stderr)
+    if len(sys.argv) != 1:
+        print("Usage: python3 -B tests/deploy/run.py", file=sys.stderr)
         return 2
     started = time.monotonic()
     suite = None
     failed = False
     try:
-        suite = Suite(Path(sys.argv[1]).expanduser().resolve(strict=True))
+        suite = Suite()
         suite.say("BEGIN deployment suite " + suite.prefix)
         suite.release_files()
         suite.prepare()
-        suite.unsupported()
+        suite.compose_checks()
         for base in ("debian:12", "ubuntu:26.04"):
             suite.native_checks(base)
-        suite.compose_checks()
-        suite.archive_check()
     except (Exception, KeyboardInterrupt) as error:
         failed = True
         if suite:

@@ -44,10 +44,10 @@ use uuid::Uuid;
 
 use super::helpers::{
     AuthHarness, OAUTH_REDIRECT, TestDatabase, UNVERIFIED, aligned_now, assert_personal_access,
-    auth_json, auth_request, auth_request_with_headers, cli_sign_in, create_browser_session,
-    hold_row, join_agent_setup, past_org_id, register_and_authorize, register_and_authorize_with,
-    resolve_agent, response_json, token, token_sid, wait_for_database_lock_waiters,
-    wait_for_events, with_database,
+    auth_json, auth_request, auth_request_with_headers, change_space_member_role, cli_sign_in,
+    create_browser_session, hold_row, join_agent_setup, past_org_id, register_and_authorize,
+    register_and_authorize_with, resolve_agent, response_json, token, token_sid,
+    wait_for_database_lock_waiters, wait_for_events, with_database,
 };
 use super::tokens::{exchange_code_response, token_caller};
 
@@ -1776,14 +1776,7 @@ async fn pending_join_reassigns_approval_when_space_lead_is_removed() -> Result<
             SpaceRole::Contributor,
         )
         .await?;
-        lorebay_core::change_space_member_role(
-            &auth.library,
-            &lead,
-            space,
-            "alice",
-            SpaceRole::Owner,
-        )
-        .await?;
+        change_space_member_role(&auth.library, &lead, space, "alice", SpaceRole::Owner).await?;
         let tool = connection(&auth, token(&alice)?, "Workbench").await?;
         let pending = join(
             &auth,
@@ -2517,14 +2510,7 @@ async fn agent_join_adds_sponsor_who_left_open_space() -> Result<()> {
         let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
         let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
         let joined = join(&auth, token(&tool)?, target, "Eve's agent", StatusCode::OK).await?;
-        lorebay_core::change_space_member_role(
-            &auth.library,
-            &owner,
-            target.0,
-            "eve",
-            SpaceRole::Admin,
-        )
-        .await?;
+        change_space_member_role(&auth.library, &owner, target.0, "eve", SpaceRole::Admin).await?;
         lorebay_core::remove_space_member(
             &auth.library,
             &sponsor,

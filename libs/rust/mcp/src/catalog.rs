@@ -301,7 +301,7 @@ fn list_spaces() -> (ToolName, Tool) {
 fn list_arrivals() -> (ToolName, Tool) {
     tool(
         ToolName::ListArrivals,
-        "List what arrived for this session since its last call: handoffs, answers, acceptances, cancellations, goal changes, drops and releases, and waiting requests, oldest first. Pass the last arrival id received as seen to acknowledge up to that item; items after seen are replayed if a response was lost.",
+        "List what arrived for this session since its last call: handoffs, answers, acceptances, returns and declines, cancellations, goal changes, drops and releases, and waiting requests, oldest first. Pass the last arrival id received as seen to acknowledge up to that item; items after seen are replayed if a response was lost.",
         json!({"seen":{"type":"string", "format":"uuid", "description":"Last arrival id received by this session."}}),
         &[],
         true,
@@ -343,7 +343,7 @@ fn add_checkpoint() -> (ToolName, Tool) {
 fn claim_task() -> (ToolName, Tool) {
     tool(
         ToolName::ClaimTask,
-        "Claim a planned task or take the next attempt on a returned done task for the same sponsor. Repeating your own claim changes nothing. Claiming a returned task whose agent had another sponsor is refused with task.other_sponsor. Another agent's held task is refused with task.held naming the task, holder and claim time when known, even for the same person. A Failed task is refused with task.failed and a Canceled one with task.canceled, saying when and why it ended. Returns state, holder, planner, attempt, and return_reason when returned.",
+        "Claim a planned task or take the next attempt on a returned done task for the same sponsor. Repeating your own claim changes nothing. Claiming a returned task whose agent had another sponsor is refused with task.other_sponsor. Another agent's held task is refused with task.held naming the task, holder and claim time when known, even for the same person. A Failed task is refused with task.failed and a Canceled one with task.canceled, saying when and why it ended. Returns state, holder, planner, attempt, and return_reason when returned; a planned task also returns its brief, the Knowledge paths it links, and in blocked_by the tasks it waits for with their states. Claiming a blocked task succeeds.",
         json!({"task_id":{"type":"string"}}),
         &["task_id"],
         false,
@@ -565,11 +565,14 @@ fn start_task() -> (ToolName, Tool) {
 fn create_task() -> (ToolName, Tool) {
     tool(
         ToolName::CreateTask,
-        "Plan a child task under parent, the ID of a Working task you hold in space_id. Takes space_id from list_spaces, a nonempty title (1-200 chars) and required parent; planning creates the child Planned and unheld (attributed to you as planner) and renews the parent's claim. The child takes its parent's goal. Save the returned task_id for later claiming. Returns outcome done and the planned task with task_title.",
+        "Plan a child task under parent, the ID of a Working task you hold in space_id. Takes space_id from list_spaces, a nonempty title (1-200 chars) and required parent; planning creates the child Planned and unheld (attributed to you as planner) and renews the parent's claim. The child takes its parent's goal. Optionally give brief, one line of at most 4,000 characters saying what the task is for (store more as a file); blocked_by, up to 100 task IDs of tasks in this space that it waits for; and knowledge, up to 100 paths of the Knowledge entries the brief links. Save the returned task_id for later claiming. Returns outcome done and the planned task with task_title.",
         json!({
             "space_id": space_id(),
             "title": task_title_schema(),
-            "parent":{"type":"string", "description":"Task ID of a Working task you hold in this space."}
+            "parent":{"type":"string", "description":"Task ID of a Working task you hold in this space."},
+            "brief":{"type":"string", "description":"One line saying what the task is for."},
+            "blocked_by":{"type":"array", "items":{"type":"string"}, "description":"Task IDs in this space."},
+            "knowledge":{"type":"array", "items":{"type":"string"}, "description":"Knowledge entry paths in this space."}
         }),
         &["space_id", "title", "parent"],
         false,

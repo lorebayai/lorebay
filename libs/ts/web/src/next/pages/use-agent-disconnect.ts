@@ -157,15 +157,13 @@ export function useAgentDisconnect({
       if (busy.current) return;
       busy.current = true;
       try {
-        const preview = await networkResult(
-          () =>
-            disconnectAgentAction({
-              namespace: namespaceSlug,
-              agent: target.id,
-              confirm: false,
-              idempotencyKey: newIdempotencyKey(),
-            }),
-          `Couldn’t preview disconnect for ${target.name}.`,
+        const preview = await networkResult(() =>
+          disconnectAgentAction({
+            namespace: namespaceSlug,
+            agent: target.id,
+            confirm: false,
+            idempotencyKey: newIdempotencyKey(),
+          }),
         );
         if (!preview.ok || preview.value.outcome !== "preview") {
           onReceipt(
@@ -201,15 +199,13 @@ export function useAgentDisconnect({
           },
           onClose: close,
           onConfirm: async () => {
-            const confirmed = await networkResult(
-              () =>
-                disconnectAgentAction({
-                  namespace: namespaceSlug,
-                  agent: target.id,
-                  confirm: true,
-                  idempotencyKey: confirmKey,
-                }),
-              "Couldn’t disconnect. Try again.",
+            const confirmed = await networkResult(() =>
+              disconnectAgentAction({
+                namespace: namespaceSlug,
+                agent: target.id,
+                confirm: true,
+                idempotencyKey: confirmKey,
+              }),
             );
             if (!confirmed.ok || confirmed.value.outcome !== "done") {
               if (confirmed.ok || confirmed.code !== "unavailable") {
@@ -255,15 +251,13 @@ export function useAgentDisconnect({
       }
 
       const previews = await runPool(liveTargets, 5, async (target) => {
-        const result = await networkResult(
-          () =>
-            disconnectAgentAction({
-              namespace: namespaceSlug,
-              agent: target.id,
-              confirm: false,
-              idempotencyKey: newIdempotencyKey(),
-            }),
-          `Couldn’t prepare ${target.name} for disconnect.`,
+        const result = await networkResult(() =>
+          disconnectAgentAction({
+            namespace: namespaceSlug,
+            agent: target.id,
+            confirm: false,
+            idempotencyKey: newIdempotencyKey(),
+          }),
         );
         return { target, result };
       });
@@ -330,15 +324,13 @@ export function useAgentDisconnect({
           for (let offset = 0; offset < pending.length; offset += 100) {
             const batch = pending.slice(offset, offset + 100);
             const outcomes = await runPool(batch, 4, async (target) => {
-              const confirmed = await networkResult(
-                () =>
-                  disconnectAgentAction({
-                    namespace: namespaceSlug,
-                    agent: target.id,
-                    confirm: true,
-                    idempotencyKey: target.confirmKey,
-                  }),
-                "Couldn’t disconnect. Try again.",
+              const confirmed = await networkResult(() =>
+                disconnectAgentAction({
+                  namespace: namespaceSlug,
+                  agent: target.id,
+                  confirm: true,
+                  idempotencyKey: target.confirmKey,
+                }),
               );
               return { target, confirmed };
             });
@@ -419,15 +411,13 @@ export function useAgentDisconnect({
       busy.current = true;
       const toolName = target.signIn.tool.name;
       try {
-        const preview = await networkResult(
-          () =>
-            disconnectSignInAction({
-              namespace: namespaceSlug,
-              signIn: target.signIn.id,
-              confirm: false,
-              idempotencyKey: newIdempotencyKey(),
-            }),
-          `Couldn’t preview disconnect for ${toolName}.`,
+        const preview = await networkResult(() =>
+          disconnectSignInAction({
+            namespace: namespaceSlug,
+            signIn: target.signIn.id,
+            confirm: false,
+            idempotencyKey: newIdempotencyKey(),
+          }),
         );
         if (!preview.ok || preview.value.outcome !== "preview") {
           onReceipt(
@@ -464,15 +454,13 @@ export function useAgentDisconnect({
           },
           onClose: close,
           onConfirm: async () => {
-            const confirmed = await networkResult(
-              () =>
-                disconnectSignInAction({
-                  namespace: namespaceSlug,
-                  signIn: target.signIn.id,
-                  confirm: true,
-                  idempotencyKey: confirmKey,
-                }),
-              `Couldn’t disconnect ${toolName}. Try again.`,
+            const confirmed = await networkResult(() =>
+              disconnectSignInAction({
+                namespace: namespaceSlug,
+                signIn: target.signIn.id,
+                confirm: true,
+                idempotencyKey: confirmKey,
+              }),
             );
             if (!confirmed.ok || confirmed.value.outcome !== "done") {
               if (confirmed.ok || confirmed.code !== "unavailable") {
@@ -583,17 +571,15 @@ export function useRegistryDisconnect({
         targets.length === 1 && targets[0]?.sponsorId === viewerId;
       const responses = await runPool(targets, 5, async (target) => ({
         target,
-        result: await networkResult(
-          () =>
-            disconnectAgentAction({
-              namespace: namespaceSlug,
-              agent: target.id,
-              sponsor: target.sponsorId,
-              confirm: false,
-              ...(singleOwn ? { stopPrompt: true } : {}),
-              idempotencyKey: newIdempotencyKey(),
-            }),
-          "Couldn’t check what disconnecting changes.",
+        result: await networkResult(() =>
+          disconnectAgentAction({
+            namespace: namespaceSlug,
+            agent: target.id,
+            sponsor: target.sponsorId,
+            confirm: false,
+            ...(singleOwn ? { stopPrompt: true } : {}),
+            idempotencyKey: newIdempotencyKey(),
+          }),
         ),
       }));
 
@@ -635,16 +621,14 @@ export function useRegistryDisconnect({
           const confirmKey =
             confirmKeys.current.get(target.id) ?? newIdempotencyKey();
           confirmKeys.current.set(target.id, confirmKey);
-          const confirmed = await networkResult(
-            () =>
-              disconnectAgentAction({
-                namespace: namespaceSlug,
-                agent: target.id,
-                sponsor: target.sponsorId,
-                confirm: true,
-                idempotencyKey: confirmKey,
-              }),
-            "Couldn’t disconnect. Try again.",
+          const confirmed = await networkResult(() =>
+            disconnectAgentAction({
+              namespace: namespaceSlug,
+              agent: target.id,
+              sponsor: target.sponsorId,
+              confirm: true,
+              idempotencyKey: confirmKey,
+            }),
           );
           return { target, confirmed };
         });

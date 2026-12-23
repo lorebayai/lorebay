@@ -12,9 +12,11 @@ import type {
 import { isReleased } from "../../capabilities";
 import { Opening } from "../../shell/opening";
 import {
+  basedRouteHref,
   sceneRouteHref,
   type SceneNavigation,
 } from "../../shell/route-navigation";
+import { useAppRefresh } from "../../shell/navigation";
 import {
   TaskPageView,
   type TaskPageViewProps,
@@ -113,6 +115,7 @@ export function TaskClient({
   clock: TaskClock;
 }) {
   const router = useRouter();
+  const refresh = useAppRefresh();
   const { panelOpen } = useSpacePanelKept();
   const pagePhone = usePhone();
   const panelPhone = useSidePanelPhone();
@@ -255,16 +258,14 @@ export function TaskClient({
   }, [task, readerHolds, activeWaitingRequest, waitingRequests, clock]);
   const cancel = useTaskCancel(source, canCancel, (canceled) => {
     if (canceled) setAnswered(canceled);
-    router.refresh();
+    refresh();
   });
   const decision = useTaskDecision(
     source,
     canAct,
     activeWaitingRequest?.id,
     initialHolds,
-    () => {
-      router.refresh();
-    },
+    refresh,
     clock.timeZone,
     reader,
   );
@@ -306,6 +307,15 @@ export function TaskClient({
     waitingRequest: activeWaitingRequest,
     taskHref: fullTaskHref,
     requestHref,
+    linkHrefs: {
+      task: (key) => sceneRouteHref(webBase, scene, "task", key),
+      knowledge: (path) =>
+        basedRouteHref(webBase, "knowledge", {
+          namespace: scene.namespace,
+          space: scene.spaceSlug,
+          path,
+        }),
+    },
     fileHref: (name, version) => spaceFileHref(webBase, scene, name, version),
     fileThumbnail: (file) => downloadUrl(file.id, file.version)?.url,
     downloadUrl,
@@ -325,9 +335,7 @@ export function TaskClient({
       onVersionChanged: (fromVersion) => {
         if (fromVersion > 0) pinVersion(fromVersion);
       },
-      onRefresh: () => {
-        router.refresh();
-      },
+      onRefresh: refresh,
     },
   );
   const versionConflict = review.conflict;
@@ -439,9 +447,7 @@ export function TaskClient({
             router.push(href, { scroll: false });
           }
         }}
-        onRetry={() => {
-          router.refresh();
-        }}
+        onRetry={refresh}
         stale={Boolean(staleVersion)}
         staleFromVersion={staleVersion?.fromVersion}
         reviewers={[]}
@@ -477,7 +483,7 @@ export function TaskClient({
           } else {
             selectLatest();
           }
-          router.refresh();
+          refresh();
         }}
         onVerdict={review.onVerdict}
         answerRecord={decision.answerRecord}

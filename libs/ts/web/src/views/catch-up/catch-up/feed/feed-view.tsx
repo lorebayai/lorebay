@@ -60,7 +60,7 @@ export type FeedItem = Omit<FeedEntryProps, "onOpen" | "actions"> & {
 };
 export type FeedDay = { day: string; cards: readonly FeedItem[] };
 export type FeedRecord = FeedItem & {
-  recordByline: string;
+  recordByline: ReactNode;
   decision?: {
     request: Request;
     decide?: Decide;
@@ -210,12 +210,14 @@ function Decision({
       <h3>{waitingLabel}</h3>
       <p className={css.asker}>
         <AgentMark name={request.asker} harness={undefined} nested />
-        <span>asks · {request.age}</span>
+        <span>
+          asks · <bdi>{request.age}</bdi>
+        </span>
       </p>
       <CardTitle level={3} variant="record">
         {request.question}
       </CardTitle>
-      {request.meanwhile && <p>{request.meanwhile}</p>}
+      {request.meanwhile && <p dir="auto">{request.meanwhile}</p>}
       {(decide || request.requiresStepUp || request.stepUpHref || outcome) && (
         <InlineDecision
           request={request}

@@ -2,18 +2,20 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, FixedOffset};
 use lorebay_storage::{Scope, ScopeKind, scope_has_tombstone};
-use sea_orm::sea_query::{Expr, ExprTrait, LockBehavior, LockType};
+use sea_orm::sea_query::{Expr, ExprTrait, JoinType, LockBehavior, LockType};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    FromQueryResult, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Select,
+    FromQueryResult, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, QueryTrait,
+    RelationTrait, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::outside_erased_scopes;
 use crate::FileVersionState;
 use crate::entity::{
     space_agent_file as file,
-    space_agent_file_version::{ActiveModel, Column, Entity, Model},
+    space_agent_file_version::{ActiveModel, Column, Entity, Model, Relation},
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -36,6 +38,18 @@ pub(crate) struct FileVersionHistoryRow {
     pub state: Option<String>,
 }
 
+/// A live version of a named file, without the columns that can be long.
+#[derive(Debug, FromQueryResult)]
+pub(crate) struct NamedVersion {
+    pub id: Uuid,
+    pub file_id: Uuid,
+    pub version_number: Option<i64>,
+    pub size: Option<i64>,
+    pub scanned: Option<bool>,
+    pub completed_at: DateTime<FixedOffset>,
+    pub file_name: String,
+}
+
 impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.insert(self.connection).await
@@ -51,6 +65,53 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
             query = query.lock_exclusive();
         }
         query.one(self.connection).await
+    }
+
+    /// Up to `limit` versions of named files outside erased scopes, newest completed first,
+    /// from past the `(completed_at, id)` of `before`.
+    pub async fn newest_named(
+        &self,
+        before: Option<(DateTime<FixedOffset>, Uuid)>,
+        limit: u64,
+    ) -> Result<Vec<NamedVersion>, DbErr> {
+        let mut query = outside_erased_scopes(
+            live_versions(),
+            [
+                Column::TenantId,
+                Column::SpaceId,
+                Column::TaskId,
+                Column::FileId,
+                Column::Id,
+            ],
+        );
+        if let Some((completed_at, id)) = before {
+            query = query.filter(
+                Expr::tuple([
+                    Expr::col((Entity, Column::CompletedAt)),
+                    Expr::col((Entity, Column::Id)),
+                ])
+                .lt(Expr::tuple([Expr::val(completed_at), Expr::val(id)])),
+            );
+        }
+        query
+            .join(JoinType::InnerJoin, Relation::SpaceAgentFile.def())
+            .filter(file::Column::FileName.is_not_null())
+            .select_only()
+            .columns([
+                Column::Id,
+                Column::FileId,
+                Column::VersionNumber,
+                Column::Size,
+                Column::Scanned,
+                Column::CompletedAt,
+            ])
+            .column(file::Column::FileName)
+            .order_by_desc(Column::CompletedAt)
+            .order_by_desc(Column::Id)
+            .limit(limit)
+            .into_model::<NamedVersion>()
+            .all(self.connection)
+            .await
     }
 
     pub async fn live_in_tenant(&self, tenant: Uuid, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {

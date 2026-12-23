@@ -4,16 +4,25 @@ import type { DirectorySpace } from "@lorebay/ui/space-card";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { SpacePageLoading } from "@lorebay/ui/space-list";
 import { useRouter } from "next/navigation";
-import { startTransition, useEffect, useRef, useState } from "react";
+import {
+  startTransition,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { newIdempotencyKey } from "../../shell/action-result";
 import {
   basedRouteHref,
   type RouteNavigation,
 } from "../../shell/route-navigation";
-import type {
-  CreateASpaceViewProps,
-  SpaceDraft,
+import { OverlayPresence } from "../../shell/overlay-presence";
+import { PersonalLandingView } from "../../views/home/personal-namespace/personal-landing-view";
+import {
+  CreateASpaceView,
+  type CreateASpaceViewProps,
+  type SpaceDraft,
 } from "../../views/spaces/spaces/create-a-space/create-a-space-view";
 import {
   OrgSpacesView,
@@ -27,6 +36,7 @@ import { words } from "./query-values";
 import type { FocusedRequestModel } from "./request-projection";
 import { useAddressQuery } from "./use-address-query";
 import { usePhone } from "./use-phone";
+import { useAppRefresh } from "../../shell/navigation";
 
 const keywordLimit = 200;
 const keywordCharacter = /\P{White_Space}/u;
@@ -53,6 +63,8 @@ export function NamespaceClient({
   spaces,
   query,
   focusedRequest,
+  personal,
+  spacesTabEmpty,
 }: {
   organization: string;
   namespace: string;
@@ -61,8 +73,11 @@ export function NamespaceClient({
   spaces: readonly DirectorySpace[];
   query: NamespaceQuery;
   focusedRequest?: FocusedRequestModel;
+  personal: boolean;
+  spacesTabEmpty?: ReactNode;
 }) {
   const router = useRouter();
+  const refresh = useAppRefresh();
   const phone = usePhone();
   const [dialog, setDialog] = useState<DirectoryDialogState | undefined>();
   const [creation, setCreation] = useState<CreationState>({ pending: false });
@@ -135,16 +150,19 @@ export function NamespaceClient({
     }
     const { key } = attempt.current;
     try {
-      const result = await networkResult(
-        () =>
-          createSpaceAction({
-            namespace,
-            name: draft.name,
-            slug: draft.slug,
-            visibility: draft.visibility === "Private" ? "private" : "open",
-            idempotencyKey: key,
-          }),
-        unavailable,
+      const result = await networkResult(() =>
+        createSpaceAction({
+          namespace,
+          name: draft.name,
+          slug: draft.slug,
+          // The server refuses any visibility in a Personal namespace.
+          visibility: personal
+            ? undefined
+            : draft.visibility === "Private"
+              ? "private"
+              : "open",
+          idempotencyKey: key,
+        }),
       );
       if (result.ok) {
         attempt.current = undefined;
@@ -212,9 +230,8 @@ export function NamespaceClient({
     setJoins((current) => ({ ...current, [id]: { kind: "pending" } }));
     setReceipt(undefined);
     try {
-      const result = await networkResult(
-        () => joinSpaceAction({ namespace, space: id, idempotencyKey: key }),
-        unavailable,
+      const result = await networkResult(() =>
+        joinSpaceAction({ namespace, space: id, idempotencyKey: key }),
       );
       if (result.ok) {
         joinKeys.current.delete(id);
@@ -249,75 +266,120 @@ export function NamespaceClient({
     }
   }
 
+  function changeDialog(next?: DirectoryDialogState) {
+    if (!pending.current && next?.kind === "create")
+      setCreation({ pending: false });
+    setDialog(next);
+  }
+
+  const pushed = {
+    ...navigation,
+    onNavigate: (href: string) => {
+      router.push(href);
+    },
+  };
+  const create = {
+    personal,
+    pending: creation.pending,
+    refusal: creation.refusal,
+    addressUnavailable,
+  };
+
   return (
     <>
-      <OrgSpacesView
-        organization={organization}
-        namespace={namespace}
-        navigation={{
-          ...navigation,
-          onNavigate: (href) => {
-            router.push(href);
-          },
-        }}
-        webBase={webBase}
-        phone={phone}
-        spaces={spaces}
-        query={searchDraft.value}
-        filter={shown.visibility ?? "all"}
-        showArchivedFilter={false}
-        page={shown.page - 1}
-        morePage={shown.morePage - 1}
-        joins={joins}
-        receipt={receipt}
-        dialog={dialog}
-        canJoin
-        canJoinAsOwner={false}
-        canRestore={false}
-        create={
-          canCreate
-            ? {
-                pending: creation.pending,
-                refusal: creation.refusal,
-                addressUnavailable,
-              }
-            : undefined
-        }
-        onQuery={(value) => {
-          const draft = Array.from(value.replaceAll("\0", ""))
-            .slice(0, keywordLimit)
-            .join("");
-          setSearchDraft({ source: shown.q, value: draft });
-          change({ q: words(draft) });
-        }}
-        onFilter={(next) => {
-          change({
-            visibility:
-              next === "open" || next === "private" ? next : undefined,
-          });
-        }}
-        onPage={(next) => {
-          change({ page: next + 1 });
-        }}
-        onMorePage={(next) => {
-          change({ morePage: next + 1 });
-        }}
-        onDialog={(next) => {
-          if (!pending.current && next?.kind === "create")
-            setCreation({ pending: false });
-          setDialog(next);
-        }}
-        onRetry={() => {
-          router.refresh();
-        }}
-        onJoin={(space) => {
-          void handleJoin(space);
-        }}
-        onRestore={noop}
-        onCreate={(draft) => {
-          void handleCreate(draft);
-        }}
-      />
+      {personal && spaces.length === 0 ? (
+        <>
+          <PersonalLandingView
+            state="ready"
+            location="spaces"
+            navigation={pushed}
+            webBase={webBase}
+            phone={phone}
+            spacesTabEmpty={phone ? spacesTabEmpty : undefined}
+            onCreateSpace={
+              canCreate
+                ? () => {
+                    changeDialog({ kind: "create" });
+                  }
+                : undefined
+            }
+          />
+          <OverlayPresence
+            selection={
+              canCreate && dialog?.kind === "create" ? dialog : undefined
+            }
+            selectionKey={dialog?.kind === "create" ? namespace : undefined}
+          >
+            {(_, lifecycle) => (
+              <CreateASpaceView
+                {...create}
+                lifecycle={lifecycle}
+                phone={phone}
+                navigation={pushed}
+                namespace={namespace}
+                webBase={webBase}
+                organization={organization}
+                onClose={() => {
+                  changeDialog();
+                }}
+                onCreate={(draft) => {
+                  if (lifecycle.open) void handleCreate(draft);
+                }}
+              />
+            )}
+          </OverlayPresence>
+        </>
+      ) : (
+        <OrgSpacesView
+          organization={organization}
+          namespace={namespace}
+          navigation={pushed}
+          webBase={webBase}
+          phone={phone}
+          spaces={spaces}
+          query={searchDraft.value}
+          filter={personal ? "all" : (shown.visibility ?? "all")}
+          showVisibility={!personal}
+          showArchivedFilter={false}
+          page={shown.page - 1}
+          morePage={shown.morePage - 1}
+          joins={joins}
+          receipt={receipt}
+          dialog={dialog}
+          canJoin
+          canJoinAsOwner={false}
+          canRestore={false}
+          create={canCreate ? create : undefined}
+          onQuery={(value) => {
+            const draft = Array.from(value.replaceAll("\0", ""))
+              .slice(0, keywordLimit)
+              .join("");
+            setSearchDraft({ source: shown.q, value: draft });
+            change({ q: words(draft) });
+          }}
+          onFilter={(next) => {
+            change({
+              visibility:
+                next === "open" || next === "private" ? next : undefined,
+            });
+          }}
+          onPage={(next) => {
+            change({ page: next + 1 });
+          }}
+          onMorePage={(next) => {
+            change({ morePage: next + 1 });
+          }}
+          onDialog={changeDialog}
+          onRetry={refresh}
+          onJoin={(space) => {
+            void handleJoin(space);
+          }}
+          onRestore={noop}
+          onCreate={(draft) => {
+            void handleCreate(draft);
+          }}
+        />
+      )}
       <FocusedRequestClient
         variant="drawer"
         model={focusedRequest}

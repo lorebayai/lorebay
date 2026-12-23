@@ -126,7 +126,7 @@ function Summary({
 
   return (
     <div className={styles.summary}>
-      <p className={styles.lead}>
+      <p className={styles.lead} dir="auto">
         {countLabel(connected.length, "connected tool")}{" "}
         <span>· {countLabel(agents, "agent")}</span>
       </p>

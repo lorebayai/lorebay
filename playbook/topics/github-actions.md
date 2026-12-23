@@ -27,10 +27,11 @@ Imported by `.github/AGENTS.md`.
   change. It is never edited by hand.
 - Workflows reference actions by full version tag, such as
   `actions/checkout@v4.2.2`. The lockfile holds the commit.
-- A reusable workflow called with `jobs.<job_id>.uses` is pinned by full
-  commit SHA, with its version in a trailing comment, because the lockfile
-  does not cover it.
-- Local actions in `.github/actions/` take no version. A tracked link that
+- A reusable workflow in another repository called with `jobs.<job_id>.uses`
+  is pinned by full commit SHA, with its version in a trailing comment, because
+  the lockfile does not cover it.
+- Local actions in `.github/actions/` and same-repository reusable workflows
+  called as `$/.github/workflows/<file>` take no version. A tracked link that
   leads outside the tracked files needs `export-ignore` in `.gitattributes`.
 - Dependabot updates actions and their lockfile entries in the same PR.
 
@@ -75,8 +76,8 @@ Imported by `.github/AGENTS.md`.
 - A job is named for its suite, short and lowercase (`unit`); a part is `suite
   (part)`, such as `integration (daemon-agents)`.
 - `.moon/ci-jobs.toml` lists the parts, each crates or one product area's
-  folder. When a part is over 8.5 minutes, move one area into a folder and give
-  it a line.
+  folder. Parts take about the same time: when one is over 8.5 minutes, move
+  one area into a folder and give it a line, and join parts that take seconds.
 - A job with nothing to do ends before it installs a toolchain or restores a
   cache.
 - Only `ci` gathers results; no job exists to plan for another.

@@ -6,7 +6,8 @@ use lorebay_types::SystemClock;
 use crate::retention::ExportRetentionJob;
 use crate::{
     BuildExportsJob, ChangeGoalHealthJob, EndAbandonedStoresJob, EventRetentionJob,
-    PreviewDispatchJob, RequestRemindersJob, RevokeExportsJob, SettleHeldDecisionsJob,
+    PreviewBackfillJob, PreviewDispatchJob, RequestRemindersJob, RevokeExportsJob,
+    SettleHeldDecisionsJob,
 };
 
 pub fn jobs() -> Vec<Arc<dyn Job>> {
@@ -20,6 +21,7 @@ pub fn jobs() -> Vec<Arc<dyn Job>> {
         Arc::new(EventRetentionJob::new(Arc::new(SystemClock))),
         Arc::new(EndAbandonedStoresJob::new(Arc::new(SystemClock))),
         Arc::new(PreviewDispatchJob),
+        Arc::new(PreviewBackfillJob),
     ];
     jobs.extend(crate::task_time_jobs());
     jobs

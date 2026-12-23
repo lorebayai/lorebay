@@ -7,11 +7,7 @@ import {
 } from "../../../../sample/story-session";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { action } from "storybook/actions";
-import {
-  accountProviderLogos,
-  accountProviders,
-  sixProviders,
-} from "../../../../sample/account";
+import { accountProviders, sixProviders } from "../../../../sample/account";
 import {
   signInChallengeDraft,
   waysInPassword,
@@ -209,7 +205,6 @@ function SignInMethodsStory({
   return (
     <SignInView
       {...props}
-      providerLogos={accountProviderLogos}
       onSignUp={action("Sign up")}
       onForgotPassword={
         props.methods.password || recovery
@@ -304,7 +299,6 @@ function SignInChallengeStory({ state }: { state: AuthChallenge["state"] }) {
   return (
     <SignInView
       providers={Object.values(accountProviders)}
-      providerLogos={accountProviderLogos}
       methods={{ password: true, emailLink: false, passkey: false }}
       initialDraft={signInChallengeDraft()}
       challenge={{

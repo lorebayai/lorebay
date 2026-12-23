@@ -20,7 +20,7 @@ use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use super::support::{
@@ -31,7 +31,8 @@ use super::{
     job_parts, run_jobs, run_jobs_with, run_purges, uploaded_named, version_scope, wait_for_listing,
 };
 use crate::helpers::{
-    Fixture, Gates, SPACE, TENANT_ID, new_task, target, wait_for_events, with_blob_stores,
+    Fixture, Gates, SPACE, TENANT_ID, TIMEOUT, new_task, now_millis, target, wait_for_events,
+    wait_until_after, with_blob_stores,
 };
 use crate::task_claims::StepClock;
 
@@ -257,6 +258,57 @@ async fn dispatch_retries_a_lapsed_attempt_and_fails_the_third() {
 }
 
 #[tokio::test]
+async fn backfill_goes_on_after_a_restart() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let state = fixture.state_on(
+            &fixture.database,
+            Gates {
+                previews: true,
+                renderer_kinds: vec![PreviewKind::Page],
+                ..Gates::default()
+            },
+        );
+        let task = new_task(&state, &fixture.agent, "Earlier previews").await;
+        uploaded_named(store, &task, "p1.html", b"1").await;
+        // Equal completion times fall back to random ID order, which could put p1 ahead of p2.
+        wait_until_after(now_millis()).await;
+        for size in 2..=4 {
+            uploaded_named(store, &task, &format!("p{size}.html"), &vec![b'p'; size]).await;
+        }
+        let (sender, mut calls) = mpsc::unbounded_channel();
+        let mut parts = job_parts(store, &state);
+        parts.insert::<Arc<dyn PreviewRenderer>>(Arc::new(HeldRenderer(sender)));
+        let dispatch = run_jobs_with(store, parts, vec![Arc::new(PreviewDispatchJob)]).await;
+        let first_pass = backfill(store, &state).await;
+        let held = [
+            next_call(&mut calls).await,
+            next_call(&mut calls).await,
+            next_call(&mut calls).await,
+        ];
+        let mut sizes = held.each_ref().map(|(request, _)| request.size);
+        sizes.sort_unstable();
+        assert_eq!(sizes, [2, 3, 4]);
+        first_pass.stop().await;
+        for (_, answer) in held {
+            answer.send(()).unwrap();
+        }
+        wait_for_changes(fixture, 3).await;
+        assert!(calls.try_recv().is_err());
+        let second_pass = backfill(store, &state).await;
+        let (request, answer) = next_call(&mut calls).await;
+        assert_eq!(request.size, 1);
+        answer.send(()).unwrap();
+        wait_for_changes(fixture, 4).await;
+        second_pass.stop().await;
+        dispatch.stop().await;
+        assert!(calls.try_recv().is_err());
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn removing_a_file_purges_its_rendition_bytes() {
     with_blob_stores(async |store| {
         let fixture = &store.fixture;
@@ -329,6 +381,20 @@ fn text_rendition(preview: &FilePreview) -> &FileRendition {
 
 async fn dispatch(store: &StoreFixture, state: &LibraryState) -> RunningJobs {
     run_jobs(store, state, vec![Arc::new(PreviewDispatchJob)]).await
+}
+
+async fn backfill(store: &StoreFixture, state: &LibraryState) -> RunningJobs {
+    let jobs = lorebay_core::jobs()
+        .into_iter()
+        .filter(|job| job.key() == "core.preview_backfill")
+        .collect();
+    run_jobs(store, state, jobs).await
+}
+
+async fn next_call(
+    calls: &mut mpsc::UnboundedReceiver<(RenderRequest, oneshot::Sender<()>)>,
+) -> (RenderRequest, oneshot::Sender<()>) {
+    timeout(TIMEOUT, calls.recv()).await.unwrap().unwrap()
 }
 
 async fn purge(store: &StoreFixture) -> RunningJobs {

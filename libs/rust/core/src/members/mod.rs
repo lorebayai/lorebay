@@ -21,11 +21,11 @@ pub use rules::{
     SpaceMemberAgent, SpaceMemberAgentIdentity, SpaceMemberAgentState, SpaceMemberError,
     SpaceMemberFilters, SpaceMemberFormer, SpaceMemberGroup, SpaceMemberKind, SpaceMemberPerson,
     SpaceMembersPage, add_space_member, add_space_member_at_in, add_space_member_in,
-    change_agent_member_role, change_agent_member_role_in, change_space_member_role,
-    change_space_member_role_in, check_space_member_add_role, list_space_members,
-    preview_add_member, read_role, read_space_agent_member, read_space_member, remove_space_member,
-    remove_space_member_for_host, remove_space_member_in, resolve_add_member_space,
-    resolve_space_agent_member, resolve_tenant_person_id,
+    change_agent_member_role, change_agent_member_role_in, change_space_member_role_in,
+    check_space_member_add_role, list_space_members, preview_add_member, read_role,
+    read_space_agent_member, read_space_member, remove_space_member, remove_space_member_for_host,
+    remove_space_member_in, resolve_add_member_space, resolve_space_agent_member,
+    resolve_tenant_person_id,
 };
 
 /// Reads one person's memberships in a live tenant.

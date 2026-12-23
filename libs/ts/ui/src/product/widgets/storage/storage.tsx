@@ -249,7 +249,7 @@ export function Storage({
   const main = usage && !pending && (
     <div className={styles.main}>
       {limitGb !== undefined && (
-        <p className={styles.lead}>
+        <p className={styles.lead} dir="auto">
           {usedGb > 0 && usedGb >= limitGb
             ? "Full."
             : `${storageShare(usedGb, limitGb)} used.`}

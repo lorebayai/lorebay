@@ -14,11 +14,11 @@ use lorebay_core::{
     RequestDecline, SettleHeldDecisionsJob, SpaceRole, TaskCancelCode, TaskCancelReason,
     TaskChanges, TaskEnding, TaskFailureInput, TaskFinishInput, TaskOutlineContent,
     TaskOutlineInput, TaskResultDraft, TaskResultInput, WaitingRequestFilters, answer_request,
-    approve_request, ask_approval, ask_question, cancel_task, change_space_member_role,
-    change_task, decline_request, finish_task, list_agent_waiting_requests, list_feed,
-    list_person_requests, list_waiting_requests, plan_task, read_agent_waiting, read_events,
-    read_person_request, read_task_outline, record_pickup_if_needed, record_request_pickup,
-    remove_agent, withdraw_person_request,
+    approve_request, ask_approval, ask_question, cancel_task, change_task, decline_request,
+    finish_task, list_agent_waiting_requests, list_feed, list_person_requests,
+    list_waiting_requests, plan_task, read_agent_waiting, read_events, read_person_request,
+    read_task_outline, record_pickup_if_needed, record_request_pickup, remove_agent,
+    withdraw_person_request,
 };
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings, RunningJobs,
@@ -33,8 +33,8 @@ use uuid::Uuid;
 
 use super::super::catch_up::{index_change_at, request_event};
 use super::super::helpers::{
-    Fixture, Gates, SPACE, append, new_task, target, title, wait_for_events, with_postgres,
-    with_sqlite,
+    Fixture, Gates, SPACE, append, change_space_member_role, new_task, target, title,
+    wait_for_events, with_postgres, with_sqlite,
 };
 use super::writes::{member, person, proposal};
 

@@ -55,7 +55,7 @@ async fn run_entry_command(command: Command, store: &Store) -> Result<Outcome> {
             name,
             summary,
             content: source,
-        } => create(store, &space, (path, name), summary, source).await,
+        } => create(store, space.as_deref(), (path, name), summary, source).await,
         Command::Remove {
             space,
             entry,
@@ -67,7 +67,7 @@ async fn run_entry_command(command: Command, store: &Store) -> Result<Outcome> {
             space,
             folder,
             page,
-        } => list(store, &space, page, folder).await,
+        } => list(store, space.as_deref(), page, folder).await,
         Command::Restore {
             space,
             entry,
@@ -80,7 +80,9 @@ async fn run_entry_command(command: Command, store: &Store) -> Result<Outcome> {
             version,
             rule,
         } => mark_rule(store, space.as_deref(), &entry, version, rule).await,
-        Command::Rules { space, page } => knowledge_rules::list(store, &space, page).await,
+        Command::Rules { space, page } => {
+            knowledge_rules::list(store, space.as_deref(), page).await
+        }
         Command::Show {
             space,
             entry,
@@ -146,12 +148,12 @@ async fn change(
 
 async fn create(
     store: &Store,
-    supplied: &str,
+    supplied: Option<&str>,
     (path, name): (String, Option<String>),
     summary: String,
     source: ContentOptions,
 ) -> Result<Outcome> {
-    let space = Space::resolve(store, supplied, KNOWLEDGE_GROUP)?;
+    let space = Space::required(store, supplied, KNOWLEDGE_GROUP)?;
     let (text, digest) = content::read(source)?;
     request(
         &space,
@@ -329,11 +331,11 @@ async fn history(
 
 async fn list(
     store: &Store,
-    supplied: &str,
+    supplied: Option<&str>,
     page: Page,
     folder: Option<String>,
 ) -> Result<Outcome> {
-    let space = Space::resolve(store, supplied, KNOWLEDGE_GROUP)?;
+    let space = Space::required(store, supplied, KNOWLEDGE_GROUP)?;
     let mut command = "knowledge list".to_owned();
     let query = folder
         .into_iter()

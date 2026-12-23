@@ -28,7 +28,13 @@ import { Link } from "@lorebay/ui/link";
 import { Dot, type Tone } from "@lorebay/ui/space-list";
 import { Tile } from "@lorebay/ui/tile";
 import { LifeBuoy, MessagesSquare, Newspaper, Tag } from "lucide-react";
-import { createContext, useContext, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useState,
+  use,
+  type ComponentProps,
+} from "react";
 import {
   currentSpaceFrame,
   mayReadSpace,
@@ -69,6 +75,7 @@ import {
   type StreamCard,
 } from "./spaces-shared";
 import css from "../views/spaces/spaces/space-content.module.css";
+import { LtrValue, DotValues } from "@lorebay/ui/ltr-value";
 
 const lateTask = routePath("task", {
   namespace: world.org.slug,
@@ -197,10 +204,22 @@ function fieldOptions(
   };
 }
 
+/** Stand-ins that show the feed with names in another script. */
+export type FeedNames = { space: string; agent: string };
+const Names = createContext<FeedNames | undefined>(undefined);
+
 function Actor({ name, person }: { name: string; person?: boolean }) {
   const actor = spaceActor(name, person);
+  const names = use(Names);
   if (actor.kind === "agent")
-    return <AgentMark {...actor.agent} variant="plain" nested />;
+    return (
+      <AgentMark
+        {...actor.agent}
+        {...(names && name === "Harbor" && { name: names.agent })}
+        variant="plain"
+        nested
+      />
+    );
   return (
     <span className={css.actor}>
       <Avatar size="sm" aria-hidden="true">
@@ -226,6 +245,7 @@ function driveCard(
   knowTarget: (card: StreamCard, href: string) => void,
   openDecision = false,
   phone = false,
+  names?: FeedNames,
 ): FeedItem {
   function changePresentation(change: Change): FeedCardChange {
     const href = change.href;
@@ -242,12 +262,12 @@ function driveCard(
                 knowTarget(card, href);
               }}
             >
-              {keepUnits(change.text)}
+              <bdi>{keepUnits(change.text)}</bdi>
             </Link>
           ) : (
-            keepUnits(change.text)
+            <bdi>{keepUnits(change.text)}</bdi>
           )}
-          {change.quote && <q>{keepUnits(change.quote)}</q>}
+          {change.quote && <q dir="auto">{keepUnits(change.quote)}</q>}
         </>
       ),
       figure: change.status ? (
@@ -260,7 +280,7 @@ function driveCard(
   return {
     id: card.id,
     title: card.title,
-    space: streamSpaces[card.space],
+    space: (card.space === "crew" && names?.space) || streamSpaces[card.space],
     time: keepUnits(card.time),
     icon: spaceIcons[card.space],
     tint: spaceTint[card.space],
@@ -293,8 +313,10 @@ function driveCard(
                 : state) as CheckPipState,
           }))}
         />
-        {checked(card.checks)} of {card.checks.length}
-        {!phone && " checked"}
+        <LtrValue>
+          {checked(card.checks)} of {card.checks.length}
+          {!phone && " checked"}
+        </LtrValue>
       </span>
     ),
     changes: card.changes
@@ -333,9 +355,11 @@ function driveCard(
               label: (
                 <>
                   <Actor name={folding.author} person={folding.person} />
-                  {foldedCounts(card.folded.changes)
-                    .map(({ count, label }) => `${String(count)} ${label}`)
-                    .join(", ")}
+                  <bdi>
+                    {foldedCounts(card.folded.changes)
+                      .map(({ count, label }) => `${String(count)} ${label}`)
+                      .join(", ")}
+                  </bdi>
                 </>
               ),
               changes: card.folded.changes.map(changePresentation),
@@ -348,10 +372,12 @@ function driveCard(
               id: "reading",
               label: (
                 <>
-                  {card.reading.label} · {card.reading.changes.length} readings
-                  · Latest{" "}
+                  <bdi>
+                    {card.reading.label} · {card.reading.changes.length}{" "}
+                    readings · Latest
+                  </bdi>{" "}
                   <Actor name={reading.author} person={reading.person} />{" "}
-                  {keepUnits(reading.text)}
+                  <bdi>{keepUnits(reading.text)}</bdi>
                 </>
               ),
               changes: card.reading.changes.map(changePresentation),
@@ -377,6 +403,7 @@ function FeedScenario({
   addressedSpace?: string;
   addressedRecord?: string;
 }) {
+  const names = use(Names);
   const [selectedRecord, setSelectedRecord] = useState(addressedRecord);
   const [expanded, setExpanded] = useState(false);
   const [filters, setFilters] = useState<FilterSelections>(
@@ -547,6 +574,7 @@ function FeedScenario({
             markTarget,
             false,
             phone,
+            names,
           ),
         ),
     }));
@@ -568,15 +596,17 @@ function FeedScenario({
     (inheritedReader?.writable ?? true);
   const goalKey = selected?.key?.startsWith("G-") ? selected.key : undefined;
   const record: FeedRecord | undefined = selected && {
-    ...driveCard(selected, false, markTarget, !!request, phone),
-    recordByline: [
-      selected.title !== streamSpaces[selected.space] &&
-        streamSpaces[selected.space],
-      selected.time,
-      selected.key,
-    ]
-      .filter(Boolean)
-      .join(" · "),
+    ...driveCard(selected, false, markTarget, !!request, phone, names),
+    recordByline: (
+      <DotValues
+        values={[
+          selected.title !== streamSpaces[selected.space] &&
+            (names?.space ?? streamSpaces[selected.space]),
+          selected.time,
+          selected.key,
+        ]}
+      />
+    ),
     actions: [
       ...(isUnseen(selected)
         ? [
@@ -937,4 +967,15 @@ function FeedScenario({
   );
 }
 
-export const FeedStory = withStoryPins(FeedScenario);
+const PinnedFeed = withStoryPins(FeedScenario);
+
+export function FeedStory({
+  names,
+  ...props
+}: ComponentProps<typeof PinnedFeed> & { names?: FeedNames }) {
+  return (
+    <Names value={names}>
+      <PinnedFeed {...props} />
+    </Names>
+  );
+}
