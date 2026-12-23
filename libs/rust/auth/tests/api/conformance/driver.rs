@@ -16,7 +16,8 @@ use lorebay_auth::{
     SetupLinkUsedCallback, SignUpMode,
 };
 use lorebay_core::{
-    CallerPolicy, ChangeConsumer, Entitlements, Event, OperationWriteRecord, Person, Tenant,
+    AllowAll, CallerPolicy, ChangeConsumer, Entitlements, Event, OperationWriteRecord, Person,
+    RequestKinds, Tenant,
 };
 use lorebay_storage::{KeyProvider, LocalKeyFile};
 use lorebay_types::{Released, Secret};
@@ -264,6 +265,11 @@ impl IdentityDriver {
 
     pub fn state_with_policy(&self, policy: Arc<dyn CallerPolicy>) -> Result<AuthState> {
         self.harness.state_with_policy(policy)
+    }
+
+    pub fn state_with_kinds(&self, kinds: RequestKinds) -> Result<AuthState> {
+        self.harness
+            .state_with_policy_and_kinds(Arc::new(AllowAll), kinds)
     }
 
     pub fn host_state<T: CallerPolicy + ChangeConsumer + 'static>(

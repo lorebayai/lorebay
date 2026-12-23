@@ -1,17 +1,23 @@
+use std::future::ready;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
 
 use anyhow::{Context, Result};
+use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
-    ClaimsConfig, NewSetupLink, OrgRole, SetupLinkAcceptance, SetupLinkError, SetupLinkJoined,
-    SetupLinkUsed, SetupLinkUsedCallback, accept_setup_link_in_transaction, create_setup_link,
-    create_setup_link_in_transaction, delete_account, keyed_hash, normalized_address, org_role_in,
-    preview_add_person, read_setup_link_in,
+    AuthState, ClaimsConfig, NewOrg, NewSetupLink, OrgRole, SetupLinkAcceptance, SetupLinkError,
+    SetupLinkJoined, SetupLinkUsed, SetupLinkUsedCallback, accept_setup_link_in_transaction,
+    create_org, create_setup_link, create_setup_link_in_transaction, delete_account,
+    give_setup_link, keyed_hash, normalized_address, org_role_in, preview_add_person,
+    read_setup_link_in,
 };
 use lorebay_core::{
-    ActorChannel, AllowAll, Allowance, CallContext, Caller, CallerPolicy, ChangeConsumer, Event,
-    PersonAddOffer, PersonAddVia, Preview, TenantKind, WriteOperation, remove_person,
+    ActorChannel, AllowAll, Allowance, AskHostRequest, CallContext, Caller, CallerPolicy,
+    ChangeConsumer, Event, HostRequestKind, HostRequestWords, KindDecision, KindDecisionAsk,
+    KindOperation, PersonAddOffer, PersonAddVia, Preview, Refusal, RequestApproval, RequestForm,
+    RequestKinds, RouteAsk, TenantDetails, TenantKind, Write, WriteOperation,
+    approve_request_in_namespace, ask_request, remove_person,
 };
 use lorebay_database::begin_read;
 use lorebay_types::Secret;
@@ -411,4 +417,145 @@ async fn setup_link_accept_by_existing_member_answers_already_in_without_person_
         driver.finish().await
     })
     .await
+}
+
+/// Invites one person from the effect of its Approval.
+struct InviteKind {
+    auth: AuthState,
+    fails: AtomicBool,
+    given: Mutex<Vec<Uuid>>,
+}
+
+impl HostRequestKind for InviteKind {
+    fn name(&self) -> &'static str {
+        "test.invite"
+    }
+
+    fn form(&self) -> RequestForm {
+        RequestForm::Approval
+    }
+
+    fn changes_people(&self) -> bool {
+        true
+    }
+
+    fn decisions(&self) -> Vec<KindDecision> {
+        vec![KindDecision {
+            operation: KindOperation::Approve,
+            label: "Invite".into(),
+            required_parts: Vec::new(),
+        }]
+    }
+
+    fn route<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        ask: &'a RouteAsk,
+    ) -> BoxFuture<'a, Result<Uuid>> {
+        ready(Ok(ask.sponsor)).boxed()
+    }
+
+    fn check<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        _decision: &'a KindDecisionAsk<'a>,
+    ) -> BoxFuture<'a, Result<Option<Refusal>>> {
+        ready(Ok(None)).boxed()
+    }
+
+    fn effect<'a>(
+        &'a self,
+        write: &'a mut Write<'_>,
+        decision: &'a KindDecisionAsk<'a>,
+    ) -> BoxFuture<'a, Result<()>> {
+        async move {
+            let link = offer(decision.decider.tenant_id, OrgRole::Member);
+            let given = give_setup_link(&self.auth, write, link).await?;
+            self.given.lock().await.push(given.id);
+            anyhow::ensure!(!self.fails.swap(false, Ordering::SeqCst), "host failed");
+            Ok(())
+        }
+        .boxed()
+    }
+}
+
+#[tokio::test]
+async fn setup_link_given_in_effect_of_request_commits_with_its_approval_alone() -> Result<()> {
+    with_database(async |db| {
+        let (driver, _, _, account) = fixture(db).await?;
+        let kind = Arc::new(InviteKind {
+            auth: driver.state().clone(),
+            fails: AtomicBool::new(true),
+            given: Mutex::default(),
+        });
+        let kinds: Vec<Arc<dyn HostRequestKind>> = vec![kind.clone()];
+        let state = driver.state_with_kinds(RequestKinds::from(kinds))?;
+        let (org, owner) = invite_owner(&state, account).await?;
+        let request = ask_invite(&state, &owner).await?;
+        let approve = async || {
+            let input = RequestApproval::default();
+            let library = &state.library;
+            library
+                .run_write(async |w| approve_request_in_namespace(w, &owner, &request, input).await)
+                .await
+        };
+        assert!(approve().await.is_err());
+        approve().await?;
+        let given = kind.given.lock().await.clone();
+        let read = begin_read(state.database.connection()).await?;
+        assert!(matches!(
+            read_setup_link_in(&read, &state, org, given[0], None).await,
+            Err(SetupLinkError::NotFound)
+        ));
+        read_setup_link_in(&read, &state, org, given[1], None).await?;
+        read.commit().await?;
+        Ok(())
+    })
+    .await
+}
+
+async fn invite_owner(state: &AuthState, account: Uuid) -> Result<(Uuid, Caller)> {
+    let details = TenantDetails::new("Invites".to_owned(), "invites".to_owned().try_into()?)?;
+    let created = create_org(
+        state,
+        NewOrg {
+            creator: account,
+            channel: ActorChannel::Web,
+            details,
+            first_space: None,
+        },
+    )
+    .await?;
+    let org = Uuid::parse_str(&created.tenant.id)?;
+    let owner = Caller::builder()
+        .person_id(created.person.id)
+        .tenant_id(created.tenant.id)
+        .tenant_kind(TenantKind::Org)
+        .org_role(None)
+        .agent(None)
+        .agent_sign_in_id(None)
+        .channel(Some(ActorChannel::Web))
+        .build();
+    Ok((org, owner))
+}
+
+async fn ask_invite(state: &AuthState, owner: &Caller) -> Result<String> {
+    let ask = AskHostRequest {
+        kind: "test.invite".into(),
+        space: None,
+        to: owner.person_id.clone(),
+        target: None,
+        words: HostRequestWords::Approval {
+            action: "Invite one person".into(),
+            values: Vec::new(),
+            meanwhile: None,
+        },
+        task_id: None,
+        blocking: None,
+    };
+    let library = &state.library;
+    let asked = library
+        .run_write(async |w| ask_request(w, owner, ask).await)
+        .await?;
+    Ok(asked.request.details.id)
 }

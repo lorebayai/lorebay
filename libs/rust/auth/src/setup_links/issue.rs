@@ -4,7 +4,7 @@ use aws_lc_rs::rand::fill;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Utc};
-use lorebay_core::{TenantError, TenantKind, WriteOutcome, lock_tenant_for_person_change};
+use lorebay_core::{TenantError, TenantKind, Write, WriteOutcome, lock_tenant_for_person_change};
 use lorebay_types::{Bases, Secret};
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use url::form_urlencoded::Serializer;
@@ -41,31 +41,32 @@ pub async fn create_setup_link(
 pub async fn create_setup_link_in_transaction(
     state: &AuthState,
     transaction: &DatabaseTransaction,
-    mut link: NewSetupLink,
+    link: NewSetupLink,
 ) -> Result<WriteOutcome<SetupLinkGiven>, SetupLinkError> {
-    if link.lifetime.is_zero() || link.lifetime > SETUP_LINK_MAX_LIFETIME {
-        return Err(SetupLinkError::InvalidLifetime);
-    }
-    link.email = link
-        .email
-        .as_deref()
-        .map(|email| normalized_address(email).ok_or(SetupLinkError::InvalidEmail))
-        .transpose()?;
-    let email_key = link
-        .email
-        .as_deref()
-        .map(|email| address_key(&state.identity.hash_key, email));
-
+    let (link, email_key) = checked_link(state, link)?;
     state
         .library
         .run_write_in_transaction(transaction, async |write| {
-            lock_offering_org(state, write.transaction(), link.tenant_id).await?;
             let tenant = link.tenant_id.to_string();
             let given = give_link_in(state, write.transaction(), link, email_key).await?;
             write.record_setup_link(&tenant, given.id)?;
             Ok(given)
         })
         .await
+}
+
+/// Gives a setup link from the effect of a server's request kind, committing or rolling back with the decision.
+/// Only a kind that `changes_people` may call it, whose decision already holds the tenant for that.
+pub async fn give_setup_link(
+    state: &AuthState,
+    write: &mut Write<'_>,
+    link: NewSetupLink,
+) -> Result<SetupLinkGiven, SetupLinkError> {
+    let (link, email_key) = checked_link(state, link)?;
+    let tenant = link.tenant_id.to_string();
+    let given = give_link_in(state, write.transaction(), link, email_key).await?;
+    write.record_given_setup_link(&tenant, given.id)?;
+    Ok(given)
 }
 
 /// Builds the web address for accepting the link by its code.
@@ -79,12 +80,33 @@ pub fn setup_link_address(bases: &Bases, code: &Secret<String>) -> String {
 const SETUP_LINK_CODE_BYTES: usize = 32;
 const SETUP_LINK_MAX_LIFETIME: Duration = Duration::from_secs(30 * 24 * 3600);
 
+/// Checks a link's lifetime and address, and keys the address.
+fn checked_link(
+    state: &AuthState,
+    mut link: NewSetupLink,
+) -> Result<(NewSetupLink, Option<String>), SetupLinkError> {
+    if link.lifetime.is_zero() || link.lifetime > SETUP_LINK_MAX_LIFETIME {
+        return Err(SetupLinkError::InvalidLifetime);
+    }
+    link.email = link
+        .email
+        .as_deref()
+        .map(|email| normalized_address(email).ok_or(SetupLinkError::InvalidEmail))
+        .transpose()?;
+    let email_key = link
+        .email
+        .as_deref()
+        .map(|email| address_key(&state.identity.hash_key, email));
+    Ok((link, email_key))
+}
+
 async fn give_link_in(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     mut link: NewSetupLink,
     email_key: Option<String>,
 ) -> Result<SetupLinkGiven, SetupLinkError> {
+    lock_offering_org(state, transaction, link.tenant_id).await?;
     let links = SetupLinkRepository::builder()
         .connection(transaction)
         .build();
