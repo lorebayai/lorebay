@@ -16,10 +16,10 @@ use crate::{ApiCaller, WebApiState};
 pub(crate) struct NamespaceResponse {
     id: String,
     slug: String,
-    /// An org's own name, or "<person>'s org" for a Personal namespace.
+    /// An org's own name, or "<person>'s org" for a person's own org.
     name: String,
     kind: &'static str,
-    /// The person's own name, for a Personal namespace alone.
+    /// The person's own name, for their own org alone.
     #[serde(skip_serializing_if = "Option::is_none")]
     person_name: Option<String>,
     address: String,

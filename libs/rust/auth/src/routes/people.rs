@@ -74,7 +74,7 @@ pub(crate) struct PersonResponse {
     ),
     request_body(
         content = Object,
-        description = "Send at least one of name and role. Name is a nonempty string without leading or trailing whitespace. Role is admin or member in an org. Personal namespaces have no roles.",
+        description = "Send at least one of name and role. Name is a nonempty string without leading or trailing whitespace. Role is admin or member in an org. A person's own org has no roles.",
     ),
     responses(
         (status = 200, body = ChangePersonResponse),

@@ -76,9 +76,9 @@ impl TenantError {
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NamespaceName {
-    /// An org's own name, or "<person>'s org" for a Personal namespace.
+    /// An org's own name, or "<person>'s org" for a person's own org.
     pub name: String,
-    /// The person's own name, for a Personal namespace alone.
+    /// The person's own name, for their own org alone.
     pub person_name: Option<String>,
 }
 
@@ -88,11 +88,11 @@ pub struct NamespaceName {
 pub struct NamespaceIdentity {
     pub id: String,
     pub slug: String,
-    /// An org's own name, or "<person>'s org" for a Personal namespace.
+    /// An org's own name, or "<person>'s org" for a person's own org.
     pub name: String,
     #[schema(value_type = String)]
     pub kind: TenantKind,
-    /// The person's own name, for a Personal namespace alone.
+    /// The person's own name, for their own org alone.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub person_name: Option<String>,
 }
