@@ -1,8 +1,9 @@
 use lorebay_core::RemovalConfirmation;
 use lorebay_core::{
     AgentDepartureInput, AgentMembershipEffect, CallTarget, DecisionTarget, NewSpace, NotMeRead,
-    NotMeRequestInput, PersonRequest, PersonRequestTarget, WriteOperation, add_space_member,
-    end_agent_work, not_me_request, read_not_me_states, remove_agent, submit_person_requests,
+    NotMeRequestInput, PersonRequest, PersonRequestTarget, RequestForm, WriteOperation,
+    add_space_member, end_agent_work, not_me_request, read_not_me_states, remove_agent,
+    submit_person_requests,
 };
 use lorebay_core::{
     Caller, CreatedTask, DeclineReason, DisplayNameChange, KnowledgeChanges, KnowledgeTarget,
@@ -25,7 +26,7 @@ use super::super::helpers::{
     Fixture, Gates, Pause, SPACE, TIMEOUT, change_space_member_role, new_task, next_pid, page,
     target, with_postgres,
 };
-use super::host_kinds::{approve_outside, ask_outside, registered_people};
+use super::host_kinds::{approve_outside, ask_outside, registered_people, registered_with};
 use super::writes::{create, grants, member, person, proposal, rejection, role, submitted_hash};
 
 #[derive(Clone, Copy)]
@@ -1967,5 +1968,35 @@ async fn approval_before_removal(fixture: &Fixture) -> anyhow::Result<()> {
     paused.release();
     timeout(TIMEOUT, approval).await???;
     timeout(TIMEOUT, removal).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn ask_request_is_refused_when_removal_of_recipient_commits_first() {
+    with_postgres(async |fixture| ask_behind_removal(fixture).await.unwrap()).await;
+}
+
+async fn ask_behind_removal(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    let paused = Pause::default();
+    let gates = Gates {
+        before_commit: Some(paused.gate()),
+        ..Gates::default()
+    };
+    let removal = depart(fixture.state_with(gates), bob.clone());
+    paused.reached().await;
+    let (report_pid, mut pid) = mpsc::unbounded_channel();
+    let gates = Gates {
+        report_pid: Some(report_pid),
+        ..Gates::default()
+    };
+    let (state, _) = registered_with(fixture, RequestForm::Approval, gates);
+    let agent = fixture.agent.clone();
+    let asking = tokio::spawn(async move { ask_outside(&state, &agent, &bob).await });
+    fixture.wait_for_lock(next_pid(&mut pid).await).await;
+    paused.release();
+    timeout(TIMEOUT, removal).await???;
+    assert!(timeout(TIMEOUT, asking).await??.is_err());
     Ok(())
 }

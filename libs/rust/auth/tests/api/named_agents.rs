@@ -20,16 +20,16 @@ use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode, header};
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_core::{
-    ActorChannel, AllowAll, Allowance, ApproveRequestOutcome, CallContext, CallOperation,
-    CallTarget, Caller, CallerPolicy, ChangeConsumer, DecidedRequest, Event, HeldJoin,
-    HostRequestKind, IneligibleReason, KindDecision, KindDecisionAsk, KindOperation,
-    KnowledgeTarget, NewKnowledgeEntry, NewSpace, OrgRole, PageOptions, PersonRequestContent,
-    PersonRequestSource, PersonRequestStatus, PersonalContextAccess, RequestApproval, RequestForm,
-    RequestKinds, RouteAsk, SpaceJoinPrompt, SpaceRole, SpaceVisibility, VersionedKnowledgeTarget,
-    WaitingRequestFilters, Write, WriteOperation, approve_request_in_namespace,
-    create_knowledge_entry, create_space_as_owner, get_space_join_prompt, list_waiting_requests,
-    read_person_request_by_id, read_space, remove_person, rotate_space_join_code, rule_knowledge,
-    submit_person_request,
+    ActorChannel, AllowAll, Allowance, ApproveRequestOutcome, AskHostRequest, CallContext,
+    CallOperation, CallTarget, Caller, CallerPolicy, ChangeConsumer, DecidedRequest, Event,
+    HeldJoin, HostRequestKind, HostRequestWords, IneligibleReason, KindDecision, KindDecisionAsk,
+    KindOperation, KnowledgeTarget, NewKnowledgeEntry, NewSpace, OrgRole, PageOptions,
+    PersonRequestContent, PersonRequestSource, PersonRequestStatus, PersonalContextAccess,
+    RequestApproval, RequestForm, RequestKinds, RouteAsk, SpaceJoinPrompt, SpaceRole,
+    SpaceVisibility, VersionedKnowledgeTarget, WaitingRequestFilters, Write, WriteOperation,
+    approve_request_in_namespace, ask_request, create_knowledge_entry, create_space_as_owner,
+    get_space_join_prompt, list_waiting_requests, read_person_request_by_id, read_space,
+    remove_person, rotate_space_join_code, rule_knowledge, submit_person_request,
 };
 use lorebay_jobs::{JobRunner, jobs};
 use lorebay_problem::Problem;
@@ -1189,6 +1189,60 @@ async fn agent_writes_refuse_disconnected_identity_on_live_connection() -> Resul
         )
         .await?;
         assert_eq!(start(&auth, bearer, "").await?["agent"]["id"], second_id);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn ask_request_is_refused_when_disconnect_commits_before_its_lock() -> Result<()> {
+    with_database(async |db| {
+        let Some(observer) = &db.observer else {
+            return Ok(());
+        };
+        let (harness, auth, parts) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Asker").await?;
+        let id = seed_joined_agent(&auth, &prompt, &tool, "First").await?;
+        let agent = resolve_agent(&parts, token(&tool)?)
+            .await?
+            .context("agent")?;
+        let library = join_hold_state(&harness, &agent.person_id, None, "Held")?;
+        let ask = AskHostRequest {
+            kind: "test.host_join".into(),
+            space: None,
+            to: agent.person_id.clone(),
+            target: None,
+            words: HostRequestWords::Approval {
+                action: "Invite one person".into(),
+                values: Vec::new(),
+                meanwhile: None,
+            },
+            task_id: None,
+            blocking: None,
+        };
+        // Stops the disconnect once it holds the sponsor's link and before it commits.
+        let row = ("id", Uuid::parse_str(&id)?);
+        let held = hold_row(observer, "agent", row, LockType::Update).await?;
+        let (worker, sponsor) = (auth.clone(), verified(&auth, token(&alice)?).await?);
+        let leaving = tokio::spawn(async move {
+            lorebay_auth::disconnect_agent(&worker, &sponsor, &id, true).await
+        });
+        wait_for_database_lock_waiters(auth.database.connection(), 1, |_| true).await?;
+        let asking = tokio::spawn(async move {
+            library
+                .run_write(async |w| ask_request(w, &agent, ask).await)
+                .await
+        });
+        wait_for_database_lock_waiters(auth.database.connection(), 2, |q| {
+            q.iter().any(|query| query.contains("account_person"))
+        })
+        .await?;
+        held.rollback().await?;
+        timeout(Duration::from_secs(10), leaving).await???;
+        let asked = timeout(Duration::from_secs(10), asking).await??;
+        assert_eq!(asked.unwrap_err().code(), "agent.disconnected");
         Ok(())
     })
     .await

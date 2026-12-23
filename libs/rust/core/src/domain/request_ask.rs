@@ -542,6 +542,10 @@ async fn opening_in_tenant(
     (to, task): (&str, Option<&Secret<String>>),
     kind: &dyn HostRequestKind,
 ) -> Result<(space_person_request::Model, Option<space_task::Model>), PersonRequestError> {
+    // An unnamed agent's request would pass for its sponsor's own and outlast the agent.
+    if caller.is_agent() {
+        caller.agent()?;
+    }
     let caller = &if kind.changes_people() {
         lock_caller_for_people_change(write, caller).await?
     } else {
@@ -551,7 +555,6 @@ async fn opening_in_tenant(
             .map_err(SpaceAccessError::from)?;
         locked
     };
-    check_active_person(write.handle(), caller).await?;
     if task.is_some() {
         return Err(invalid(
             "task_id",
@@ -560,13 +563,19 @@ async fn opening_in_tenant(
     }
     let recipient =
         stored_id(to).ok_or_else(|| invalid("to", "Ask an active person in this workspace."))?;
-    let active = PersonRepository::builder()
+    // Both rows are held to the commit, so removing either person waits and then sees this request.
+    let people = PersonRepository::builder()
         .connection(write.transaction())
         .build()
-        .by_ids(&caller.tenant_id, &[recipient.to_string()])
-        .await?
-        .into_iter()
-        .any(|person| person.removed_at.is_none() && !person.left);
+        .share_ids(
+            &caller.tenant_id,
+            &[caller.person_id().to_owned(), recipient.to_string()],
+        )
+        .await?;
+    check_active_person(write.handle(), caller).await?;
+    let active = people
+        .iter()
+        .any(|person| person.id == recipient && person.removed_at.is_none() && !person.left);
     if !active {
         return Err(invalid("to", "Ask an active person in this workspace."));
     }
