@@ -204,6 +204,7 @@ export function AddPeople({
             onChange={(event) => {
               setName(event.target.value);
               setId("");
+              setRole(undefined);
             }}
             placeholder={searchLabel ?? "Name or email address"}
           />
@@ -212,7 +213,10 @@ export function AddPeople({
           <FormSelect
             label="Person"
             value={id}
-            onChange={setId}
+            onChange={(next) => {
+              setId(next);
+              setRole(undefined);
+            }}
             phone={phone}
             placeholder="Choose a person"
             options={matched.map((person) => ({
@@ -276,15 +280,17 @@ export function AddPeople({
             )}
             {cap && available.length < availableRoles.length && (
               <Notice>
-                {cap.role === "Viewer" ? (
+                {cap.role === "Viewer" && cap.setBy === org ? (
                   <>
                     <bdi>{firstName(selected.name)}</bdi> is read-only in{" "}
                     <bdi>{org}</bdi>, so Viewer is the only role available.
                   </>
                 ) : (
                   <>
-                    {cap.role} is the highest role available, set by{" "}
-                    <bdi>{cap.setBy}</bdi>.
+                    {cap.role === "Viewer"
+                      ? "Viewer is the only role available"
+                      : `${cap.role} is the highest role available`}
+                    , set by <bdi>{cap.setBy}</bdi>.
                   </>
                 )}
               </Notice>

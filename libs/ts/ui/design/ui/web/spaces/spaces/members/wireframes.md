@@ -44,7 +44,7 @@ limit and says why under the role. A single role left reads as plain text.
 Stories in Storybook
 
 - Add people, someone read-only
-- Add people, someone read-only · phone
+- Add people, someone read-only on a phone
 
 ## Add people, someone not in the org
 
