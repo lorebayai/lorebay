@@ -9,6 +9,7 @@ use std::slice::from_ref;
 use lorebay_http::ApiTime;
 use lorebay_storage::PurgeClass;
 use lorebay_types::{CursorBinding, Secret, SortKey, sha256_hex};
+use sea_orm::entity::prelude::DateTimeWithTimeZone;
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
@@ -38,6 +39,10 @@ use super::task_access::{
 };
 use super::task_endings::{apply_result, apply_title, clean_task_text};
 use super::task_history::checkpoint_preview;
+use super::task_links::{
+    add_task_links, blocked_flags, check_link_counts, checked_links, clean_brief, insert_links,
+    resolve_blockers,
+};
 use super::task_result_sections::ResultSection;
 use super::task_results::{delete_results_for_task, hydrate_task_results, result_page};
 use super::task_review::{TaskReviewContext, TaskReviewState, apply_task_review};
@@ -47,8 +52,8 @@ use super::{
     AgentCheckpointPreview, AgentFile, CHECKPOINT_MAX_CHARACTERS, CallerError, CheckpointBody,
     CheckpointHeadline, CheckpointSize, CheckpointSteps, NewCheckpoint, TaskCancelCode,
     TaskCancellation, TaskFailure, TaskFailureSource, TaskFilterError, TaskFilters, TaskGroup,
-    TaskKeyword, TaskPassageError, TaskResult, TaskResultInput, TaskResultVersion, TaskState,
-    TaskTextError, TaskTitle,
+    TaskKeyword, TaskKnowledgeLink, TaskLink, TaskPassageError, TaskResult, TaskResultInput,
+    TaskResultVersion, TaskState, TaskTextError, TaskTitle,
 };
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
 use crate::entity::{
@@ -154,11 +159,26 @@ pub struct NewTask {
     /// A goal's key or ID in the space; omitted for Unfiled.
     #[builder(default = None)]
     pub goal: Option<String>,
+    /// One line saying what a planned task is for.
+    #[builder(default = None)]
+    pub brief: Option<String>,
+    /// The keys or IDs, in the space, of the tasks a planned task is blocked by.
+    #[builder(default = Vec::new())]
+    pub blocked_by: Vec<String>,
+    /// The paths of the Knowledge entries a planned task links.
+    #[builder(default = Vec::new())]
+    pub knowledge: Vec<String>,
 }
 
 impl From<TaskTitle> for NewTask {
     fn from(title: TaskTitle) -> Self {
-        Self { title, goal: None }
+        Self {
+            title,
+            goal: None,
+            brief: None,
+            blocked_by: Vec::new(),
+            knowledge: Vec::new(),
+        }
     }
 }
 
@@ -276,6 +296,15 @@ pub struct Task {
     pub key: String,
     pub task_id: Secret<String>,
     pub title: String,
+    #[builder(default = None)]
+    pub brief: Option<String>,
+    /// The tasks this one is blocked by that its reader can read; loaded for single-task reads and exports.
+    #[builder(default = Vec::new())]
+    pub blocked_by: Vec<TaskLink>,
+    #[builder(default = Vec::new())]
+    pub blocks: Vec<TaskLink>,
+    #[builder(default = Vec::new())]
+    pub knowledge: Vec<TaskKnowledgeLink>,
     pub state: TaskState,
     pub attempt: i64,
     pub group: Option<TaskGroup>,
@@ -472,13 +501,8 @@ impl
             .map_err(|_| DbErr::Type("Invalid task state".into()))?;
         let checkpoint_count = u64::try_from(task.checkpoint_count)
             .map_err(|_| DbErr::Type("Negative checkpoint count".into()))?;
-        let latest_checkpoint = task
-            .latest_checkpoint_headline
-            .zip(task.latest_checkpoint_at)
-            .map(|(headline, at)| LatestCheckpoint {
-                headline,
-                at: wire_time(at),
-            });
+        let latest_checkpoint =
+            stored_checkpoint(task.latest_checkpoint_headline, task.latest_checkpoint_at);
         Ok(Self::builder()
             .claim(claim)
             .flags(Vec::new())
@@ -487,6 +511,7 @@ impl
             .key(format_key(KeyKind::Task, task.number))
             .task_id(Secret::from(encode_task_id(task.random_id)))
             .title(task.title)
+            .brief(task.brief)
             .state(state)
             .attempt(attempt)
             .group(None)
@@ -544,6 +569,16 @@ pub(super) async fn readable_state_reason(
         task.state_reason.clone(),
         cancel_reason.as_ref(),
     ))
+}
+
+fn stored_checkpoint(
+    headline: Option<String>,
+    at: Option<DateTimeWithTimeZone>,
+) -> Option<LatestCheckpoint> {
+    headline.zip(at).map(|(headline, at)| LatestCheckpoint {
+        headline,
+        at: wire_time(at),
+    })
 }
 
 fn stored_failure(task: &task::Model) -> Option<TaskFailure> {
@@ -768,11 +803,18 @@ pub async fn create_task(
         .await??;
     caller.agent()?;
     let task = task.into();
+    check_started_task(&task)?;
+    let content = PlannedContent {
+        title: task.title,
+        brief: None,
+        blockers: Vec::new(),
+        knowledge: Vec::new(),
+    };
     create_new_task(
         write,
         caller,
         space,
-        task.title,
+        content,
         TaskCreation::Started(task.goal.as_deref()),
     )
     .await
@@ -800,6 +842,10 @@ pub async fn plan_task(
             detail: "A planned task takes its parent's goal.".into(),
         });
     }
+    check_link_counts(&task.blocked_by, &task.knowledge)?;
+    let blockers = resolve_blockers(write.transaction(), caller, space, &task.blocked_by).await?;
+    // The parent and its child's blockers lock together, in ID order.
+    let blocker_ids: Vec<_> = blockers.iter().flatten().copied().collect();
     let (mut parent, goal) = check_task_with_goal(
         write.access(),
         caller,
@@ -808,6 +854,7 @@ pub async fn plan_task(
             path_space: Some(space),
             action: TaskAction::PlanChild,
         },
+        &blocker_ids,
     )
     .await?;
     super::task_leases::renew(write, caller, &mut parent).await?;
@@ -825,11 +872,17 @@ pub async fn plan_task(
     if let Some(goal) = goal.as_ref() {
         check_active_goal(write.transaction(), &caller.tenant_id, goal, true).await?;
     }
+    let content = PlannedContent {
+        title: task.title,
+        brief: task.brief,
+        blockers,
+        knowledge: task.knowledge,
+    };
     create_new_task(
         write,
         caller,
         space,
-        task.title,
+        content,
         TaskCreation::Planned(&parent, goal.as_ref()),
     )
     .await
@@ -953,7 +1006,8 @@ pub(super) async fn task_write_response(
     removed: Vec<String>,
 ) -> Result<TaskWrite, TaskError> {
     Ok(TaskWrite {
-        read: full_task(
+        // Boxed: inline, the read overflows a debug worker's stack under a write.
+        read: Box::pin(full_task(
             (write.state(), caller),
             write.handle(),
             task,
@@ -963,7 +1017,7 @@ pub(super) async fn task_write_response(
                 write.pick_now().await?,
                 write.task_timers(),
             ),
-        )
+        ))
         .await?,
         removed,
         say: None,
@@ -1357,6 +1411,7 @@ impl<'a> TaskCreation<'a> {
             checkpoint_count: Set(0),
             created_at: Set(stored_time(now)?),
             title: Set(title.into()),
+            brief: Set(None),
             state: Set(if planned { "planned" } else { "working" }.to_owned()),
             result_headline: Set(None),
             result_version: Set(0),
@@ -1448,11 +1503,36 @@ async fn goal_actor_name(
         .unwrap_or_else(|| "Someone".into()))
 }
 
+fn check_started_task(task: &NewTask) -> Result<(), TaskError> {
+    let planned_only = [
+        ("brief", task.brief.is_some()),
+        ("blocked_by", !task.blocked_by.is_empty()),
+        ("knowledge", !task.knowledge.is_empty()),
+    ];
+    match planned_only.into_iter().find(|(_, given)| *given) {
+        Some((field, _)) => Err(TaskError::Validation {
+            field,
+            code: "invalid",
+            detail: "Only a planned task takes a brief, blockers or Knowledge.".into(),
+        }),
+        None => Ok(()),
+    }
+}
+
+/// What a new task records; only a planned one has more than a title.
+struct PlannedContent {
+    title: TaskTitle,
+    brief: Option<String>,
+    /// Already locked rows' IDs, with `None` for a reference that named no task.
+    blockers: Vec<Option<Uuid>>,
+    knowledge: Vec<String>,
+}
+
 async fn create_new_task(
     write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
-    title: TaskTitle,
+    content: PlannedContent,
     creation: TaskCreation<'_>,
 ) -> Result<CreatedTask, TaskError> {
     let authorized = check_space(write.access(), caller, space, WRITE_ROLES).await?;
@@ -1479,7 +1559,10 @@ async fn create_new_task(
         .take_number(&space_id.to_string(), space::Column::NextTaskNumber)
         .await?;
     let mut sanitizer = TextSanitizer::new();
-    let title = clean_created_title(title, number, &mut sanitizer)?;
+    let (title, brief) = clean_text((content.title, content.brief), number, &mut sanitizer)?;
+    let reader = (write.state(), caller);
+    let links = (&content.blockers[..], &content.knowledge[..]);
+    let (blockers, entries) = checked_links(reader, write.transaction(), space_id, links).await?;
     let now = write.now_millis()?;
     let mut model = creation.model(
         caller,
@@ -1487,6 +1570,7 @@ async fn create_new_task(
         (number, title),
         now,
     )?;
+    model.brief = Set(brief);
     if matches!(creation, TaskCreation::Started(_)) {
         model.claim_lease_started_at = Set(Some(stored_time(now)?));
         model.claim_lapses_at = Set(Some(stored_time(
@@ -1499,6 +1583,7 @@ async fn create_new_task(
         .build()
         .insert(model)
         .await?;
+    insert_links(write, &task, (&blockers, &entries)).await?;
     write.record(
         creation.operation(),
         &caller.tenant_id,
@@ -1508,6 +1593,18 @@ async fn create_new_task(
     let mut created = CreatedTask::from((task, parent, goal.map(TaskGoal::from)));
     created.removed = sanitizer.into_removals();
     Ok(created)
+}
+
+fn clean_text(
+    (title, brief): (TaskTitle, Option<String>),
+    number: i64,
+    sanitizer: &mut TextSanitizer,
+) -> Result<(TaskTitle, Option<String>), TaskError> {
+    let title = clean_created_title(title, number, sanitizer)?;
+    let brief = brief
+        .map(|brief| clean_brief(brief, number, sanitizer))
+        .transpose()?;
+    Ok((title, brief))
 }
 
 async fn visible_created_parent(
@@ -1795,9 +1892,9 @@ pub(super) async fn full_task(
         (&parents, &goals),
     )?;
     task.result = result;
-    if let Some(flag) = silent_flag {
-        task.flags.push(flag);
-    }
+    task.flags.extend(silent_flag);
+    let timing = (db_now, timers.claim_lease);
+    add_task_links((state, Some(caller)), tx, (task_id, &mut task), timing).await?;
     populate_full_task_review(
         ((state, caller), task_id),
         handle,
@@ -2450,6 +2547,7 @@ pub(super) async fn namespace_task_items(
     .await?;
     let episodes = task_episodes(handle.transaction(), &records).await?;
     let empty = HoldEpisodes::default();
+    let mut blocked = blocked_flags((state, Some(caller)), handle.transaction(), &records).await?;
     records
         .into_iter()
         .map(|row| {
@@ -2464,6 +2562,7 @@ pub(super) async fn namespace_task_items(
             if let Some(request) = waiting_holding.remove(&id) {
                 task.waiting_request = Some(waiting_request_record(request, &names)?);
             }
+            task.flags.extend(blocked.remove(&id).into_iter().flatten());
             Ok(NamespaceTaskSummary {
                 space,
                 summary: TaskSummary::from(task),

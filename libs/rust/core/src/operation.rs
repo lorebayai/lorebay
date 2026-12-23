@@ -1395,6 +1395,10 @@ pub(crate) fn route_arrival(task: Option<&space_task::Model>, item: &NewArrival)
     if item.kind == "request" {
         return ArrivalRoute::Person;
     }
+    // The planner plans the blocked task without holding it, so its next response must carry the notice.
+    if item.kind == "upstream_canceled" {
+        return ArrivalRoute::Agent;
+    }
     if let Some((sign_in, session)) = &item.captured_target {
         return ArrivalRoute::Session(*sign_in, session.clone());
     }
@@ -1421,7 +1425,8 @@ async fn flush_pending_arrivals(write: &mut Write<'_>) -> InterfaceResult<()> {
     let task_ids: BTreeSet<_> = write
         .pending_arrivals
         .iter()
-        .filter_map(|(_, item)| item.task_id)
+        // A canceler holds the blocker, so it must not wait on the task that blocker blocks.
+        .filter_map(|(_, item)| item.task_id.filter(|_| item.kind != "upstream_canceled"))
         .chain(write.pending_arrival_moves.keys().map(|(_, _, task)| *task))
         .collect();
     let tasks = TaskRepository::builder()

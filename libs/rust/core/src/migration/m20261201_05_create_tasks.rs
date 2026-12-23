@@ -14,6 +14,7 @@ pub(crate) struct Migration;
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(task()).await?;
+        manager.create_table(task_blocker()).await?;
         manager.create_table(checkpoint()).await?;
         manager.create_table(task_result()).await?;
         manager.create_table(task_verdict()).await?;
@@ -22,6 +23,7 @@ impl MigrationTrait for Migration {
         manager.create_table(task_result_decision()).await?;
         manager.create_table(task_result_open_note()).await?;
         task_indexes(manager).await?;
+        manager.create_index(task_blocker_index()).await?;
         result_section_indexes(manager).await?;
         Ok(())
     }
@@ -137,6 +139,7 @@ fn task() -> TableCreateStatement {
         .col(timestamp_with_time_zone(SpaceTask::StateChangedAt))
         .col(timestamp_with_time_zone(SpaceTask::CreatedAt))
         .col(text(SpaceTask::Title))
+        .col(text_null(SpaceTask::Brief))
         .col(text(SpaceTask::State))
         .col(big_integer(SpaceTask::ResultVersion).default(0))
         .col(timestamp_with_time_zone_null(SpaceTask::StartedAt))
@@ -153,7 +156,63 @@ fn task() -> TableCreateStatement {
     task_ending_checks(&mut table);
     task_ending_state_checks(&mut table);
     task_holding_session_checks(&mut table);
+    task_brief_check(&mut table);
     table
+}
+
+fn task_brief_check(table: &mut TableCreateStatement) {
+    table.check((
+        "space_task_brief_check",
+        Expr::col(SpaceTask::Brief)
+            .is_null()
+            .or(length(SpaceTask::Brief).between(1, 4000)),
+    ));
+}
+
+fn task_blocker() -> TableCreateStatement {
+    use SpaceTaskBlocker as B;
+    Table::create()
+        .table(B::Table)
+        .col(uuid(B::TenantId))
+        .col(uuid(B::SpaceId))
+        .col(uuid(B::TaskId))
+        .col(uuid(B::BlockedById))
+        .col(timestamp_with_time_zone(B::CreatedAt))
+        .primary_key(
+            Index::create()
+                .name("space_task_blocker_pkey")
+                .col(B::TenantId)
+                .col(B::TaskId)
+                .col(B::BlockedById),
+        )
+        .check((
+            "space_task_blocker_blocked_by_id_check",
+            Expr::col(B::TaskId).ne(Expr::col(B::BlockedById)),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_task_blocker_tenant_id_space_id_task_id_fkey",
+            B::Table,
+            (B::TenantId, B::SpaceId, B::TaskId),
+            SpaceTask::Table,
+            (SpaceTask::TenantId, SpaceTask::SpaceId, SpaceTask::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_task_blocker_tenant_id_space_id_blocked_by_id_fkey",
+            B::Table,
+            (B::TenantId, B::SpaceId, B::BlockedById),
+            SpaceTask::Table,
+            (SpaceTask::TenantId, SpaceTask::SpaceId, SpaceTask::Id),
+        ))
+        .to_owned()
+}
+
+fn task_blocker_index() -> IndexCreateStatement {
+    use SpaceTaskBlocker as B;
+    index(
+        "space_task_blocker_tenant_id_blocked_by_id_idx",
+        B::Table,
+        [B::TenantId, B::BlockedById],
+    )
 }
 
 fn task_keys(table: &mut TableCreateStatement) {

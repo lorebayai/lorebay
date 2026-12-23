@@ -1,0 +1,600 @@
+//! A planned task's brief, the tasks it is blocked by and the Knowledge it links.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use lorebay_types::Secret;
+use sea_orm::{DatabaseTransaction, Set};
+use serde::Serialize;
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::agent_names::{agent_name, agent_names};
+use super::id::{decode_task_id, encode_task_id};
+use super::key::{ItemRef, KeyKind, format_key};
+use super::knowledge::readable_entries;
+use super::live::readable_live_tasks;
+use super::request_arrivals::NewArrival;
+use super::space_access::{SpaceAccessError, tenant_space};
+use super::stored::{require_stored_id, stored_time};
+use super::task_input::validate_one_line;
+use super::{KnowledgeTarget, Task, TaskError, TaskFlag, TaskFlagKind, TaskState};
+use crate::entity::{space_task as task, space_task_blocker as blocker, space_task_knowledge};
+use crate::repository::{
+    GoalPursuitRepository, KnowledgeRepository, TaskBlockerRepository, TaskKnowledgeRepository,
+    TaskRepository, TaskSnapshot,
+};
+use crate::{Caller, LibraryState, TextSanitizer, Write};
+
+pub const BRIEF_MAX_CHARACTERS: usize = 4_000;
+pub const TASK_LINKS_MAX: usize = 100;
+
+/// A task on either end of a block.
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TaskLink {
+    pub task_id: Secret<String>,
+    pub key: String,
+    pub title: String,
+    pub state: TaskState,
+    /// The holder's name, or else the planner's.
+    pub agent_name: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TaskKnowledgeLink {
+    /// The entry's current path.
+    pub path: String,
+    pub removed: bool,
+}
+
+/// One task's links, holding only what its reader can read.
+#[derive(Clone, Debug, Default)]
+pub(super) struct TaskLinks {
+    blocked_by: Vec<TaskLink>,
+    blocks: Vec<TaskLink>,
+    knowledge: Vec<TaskKnowledgeLink>,
+}
+
+impl TaskLinks {
+    pub(super) fn apply(self, task: &mut Task) {
+        if matches!(
+            task.state,
+            TaskState::Planned | TaskState::Working | TaskState::Waiting
+        ) {
+            task.flags.extend(
+                self.blocked_by
+                    .iter()
+                    .filter_map(|link| block_flag(&link.key, link.state)),
+            );
+        }
+        task.blocked_by = self.blocked_by;
+        task.blocks = self.blocks;
+        task.knowledge = self.knowledge;
+    }
+}
+
+type Reader<'a> = (&'a LibraryState, Option<&'a Caller>);
+
+pub(super) async fn add_task_links(
+    reader: Reader<'_>,
+    tx: &DatabaseTransaction,
+    (id, task): (Uuid, &mut Task),
+    timing: (DateTime<Utc>, Duration),
+) -> Result<(), TaskError> {
+    if let Some(links) = load_task_links(reader, tx, &[id], timing)
+        .await?
+        .remove(&id)
+    {
+        links.apply(task);
+    }
+    Ok(())
+}
+
+pub(super) async fn load_task_links(
+    (state, caller): Reader<'_>,
+    tx: &DatabaseTransaction,
+    ids: &[Uuid],
+    (db_now, lease): (DateTime<Utc>, Duration),
+) -> Result<HashMap<Uuid, TaskLinks>, TaskError> {
+    let repository = TaskBlockerRepository::builder().connection(tx).build();
+    let blockers = repository.blocking(ids).await?;
+    let blocked = repository.blocked_by(ids).await?;
+    let linked: Vec<_> = blockers
+        .iter()
+        .map(|row| row.blocked_by_id)
+        .chain(blocked.iter().map(|row| row.task_id))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let references = linked_tasks((state, caller), tx, &linked, (db_now, lease)).await?;
+    let mut links: HashMap<Uuid, TaskLinks> = HashMap::new();
+    for (link, owner) in ordered(&references, &blockers, |row| {
+        (row.blocked_by_id, row.task_id)
+    }) {
+        links.entry(owner).or_default().blocked_by.push(link);
+    }
+    for (link, owner) in ordered(&references, &blocked, |row| {
+        (row.task_id, row.blocked_by_id)
+    }) {
+        links.entry(owner).or_default().blocks.push(link);
+    }
+    for (task, link) in knowledge_links((state, caller), tx, ids).await? {
+        links.entry(task).or_default().knowledge.push(link);
+    }
+    Ok(links)
+}
+
+/// The `blocked` flags of a list page's open tasks, in one read.
+pub(super) async fn blocked_flags(
+    (state, caller): Reader<'_>,
+    tx: &DatabaseTransaction,
+    tasks: &[task::Model],
+) -> Result<HashMap<Uuid, Vec<TaskFlag>>, TaskError> {
+    let open: Vec<_> = tasks
+        .iter()
+        .filter(|row| matches!(row.state.as_str(), "planned" | "working" | "waiting"))
+        .map(|row| row.id)
+        .collect();
+    let links = TaskBlockerRepository::builder()
+        .connection(tx)
+        .build()
+        .blocking(&open)
+        .await?;
+    if links.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let ids: Vec<_> = links.iter().map(|row| row.blocked_by_id).collect();
+    let mut blockers = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&ids)
+        .await?;
+    // A canceled blocker's flag shows only on reads of the task itself.
+    blockers.retain(|row| !matches!(row.state.as_str(), "done" | "canceled"));
+    let readable = readable_live_tasks(state, tx, caller, &blockers).await?;
+    blockers.retain(|row| readable.contains(&row.id));
+    blockers.sort_by_key(|row| row.number);
+    let mut flags: HashMap<Uuid, Vec<TaskFlag>> = HashMap::new();
+    for row in blockers {
+        let state = TaskState::try_from(row.state.as_str())
+            .map_err(|_| anyhow::anyhow!("Invalid task state"))?;
+        let Some(flag) = block_flag(&format_key(KeyKind::Task, row.number), state) else {
+            continue;
+        };
+        for link in links.iter().filter(|link| link.blocked_by_id == row.id) {
+            flags.entry(link.task_id).or_default().push(flag.clone());
+        }
+    }
+    Ok(flags)
+}
+
+/// Refuses more links than one plan may name, before any is looked up.
+pub(super) fn check_link_counts(
+    blocked_by: &[String],
+    knowledge: &[String],
+) -> Result<(), TaskError> {
+    for (field, given, noun) in [
+        ("blocked_by", blocked_by, "tasks"),
+        ("knowledge", knowledge, "paths"),
+    ] {
+        if given.len() > TASK_LINKS_MAX {
+            return Err(TaskError::Validation {
+                field,
+                code: "too_long",
+                detail: format!("Give at most {TASK_LINKS_MAX} {noun}."),
+            });
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn clean_brief(
+    mut brief: String,
+    number: i64,
+    sanitizer: &mut TextSanitizer,
+) -> Result<String, TaskError> {
+    sanitizer.clean(
+        &mut brief,
+        &format!("{}'s brief", format_key(KeyKind::Task, number)),
+    );
+    let actual = brief.chars().count();
+    if actual > BRIEF_MAX_CHARACTERS {
+        return Err(TaskError::Validation {
+            field: "brief",
+            code: "too_long",
+            detail: format!(
+                "The brief is {} characters; the limit is {}. Store the rest as a file.",
+                super::format_count(actual),
+                super::format_count(BRIEF_MAX_CHARACTERS)
+            ),
+        });
+    }
+    validate_one_line(&brief, BRIEF_MAX_CHARACTERS).map_err(|error| TaskError::Text {
+        field: "brief",
+        error,
+    })?;
+    Ok(brief)
+}
+
+/// The row each reference names in this space, or `None`; refusing waits until the rows are locked.
+pub(super) async fn resolve_blockers(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    space: &str,
+    references: &[String],
+) -> Result<Vec<Option<Uuid>>, TaskError> {
+    if references.is_empty() {
+        return Ok(Vec::new());
+    }
+    let space = match tenant_space(tx, caller, space).await {
+        Ok((space, _)) => space.id.to_string(),
+        // The parent check that follows refuses an unknown space.
+        Err(SpaceAccessError::NotFound) => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    let references: Vec<_> = references
+        .iter()
+        .map(|reference| ItemRef::parse(KeyKind::Task, reference))
+        .collect();
+    let random_ids: Vec<_> = references
+        .iter()
+        .filter_map(|reference| match reference {
+            ItemRef::Id(id) => decode_task_id(id),
+            ItemRef::Key(_) => None,
+        })
+        .collect();
+    let numbers: Vec<_> = references
+        .iter()
+        .filter_map(|reference| match reference {
+            ItemRef::Id(_) => None,
+            ItemRef::Key(number) => Some(*number),
+        })
+        .collect();
+    let repository = TaskRepository::builder().connection(tx).build();
+    let mut rows = repository.by_random_ids(&space, &random_ids).await?;
+    rows.extend(repository.by_numbers(&space, &numbers).await?);
+    Ok(references
+        .into_iter()
+        .map(|reference| {
+            rows.iter()
+                .find(|row| match reference {
+                    ItemRef::Id(id) => decode_task_id(id) == Some(row.random_id),
+                    ItemRef::Key(number) => number == row.number,
+                })
+                .map(|row| row.id)
+        })
+        .collect())
+}
+
+/// Reads the locked blockers, refusing one that is missing, elsewhere or unreadable alike.
+/// The blockers' rows and the entries' IDs, or the refusal naming the argument.
+pub(super) async fn checked_links(
+    reader: (&LibraryState, &Caller),
+    tx: &DatabaseTransaction,
+    space_id: Uuid,
+    (blockers, paths): (&[Option<Uuid>], &[String]),
+) -> Result<(Vec<task::Model>, Vec<Uuid>), TaskError> {
+    let blockers = checked_blockers(reader, tx, space_id, blockers).await?;
+    let entries = checked_knowledge(reader, tx, space_id, paths).await?;
+    Ok((blockers, entries))
+}
+
+pub(super) async fn insert_links(
+    write: &mut Write<'_>,
+    task: &task::Model,
+    (blockers, entries): (&[task::Model], &[Uuid]),
+) -> Result<(), TaskError> {
+    let tx = write.transaction();
+    TaskBlockerRepository::builder()
+        .connection(tx)
+        .build()
+        .insert_many(
+            blockers
+                .iter()
+                .map(|row| blocker::ActiveModel {
+                    tenant_id: Set(task.tenant_id),
+                    space_id: Set(task.space_id),
+                    task_id: Set(task.id),
+                    blocked_by_id: Set(row.id),
+                    created_at: Set(task.created_at),
+                })
+                .collect(),
+        )
+        .await?;
+    TaskKnowledgeRepository::builder()
+        .connection(tx)
+        .build()
+        .insert_many(
+            (0_i64..)
+                .zip(entries)
+                .map(|(position, id)| space_task_knowledge::ActiveModel {
+                    tenant_id: Set(task.tenant_id),
+                    space_id: Set(task.space_id),
+                    task_id: Set(task.id),
+                    knowledge_id: Set(*id),
+                    position: Set(position),
+                    created_at: Set(task.created_at),
+                })
+                .collect(),
+        )
+        .await?;
+    // The create answer carries no flags, so the planner hears of a canceled blocker.
+    let canceled: Vec<_> = blockers
+        .iter()
+        .filter(|blocker| blocker.state == "canceled")
+        .map(|blocker| (task, blocker.id))
+        .collect();
+    queue_new_plan_notices(write, &task.tenant_id.to_string(), &canceled).await?;
+    Ok(())
+}
+
+/// Tells the planner of every open task blocked by one of the just canceled tasks.
+pub(super) async fn queue_upstream_canceled(
+    write: &mut Write<'_>,
+    tenant: &str,
+    canceled: &[Uuid],
+) -> anyhow::Result<()> {
+    let tx = write.transaction();
+    let links = TaskBlockerRepository::builder()
+        .connection(tx)
+        .build()
+        .blocked_by(canceled)
+        .await?;
+    if links.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<_> = links.iter().map(|row| row.task_id).collect();
+    let tasks: HashMap<_, _> = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&ids)
+        .await?
+        .into_iter()
+        .filter(|row| matches!(row.state.as_str(), "planned" | "working" | "waiting"))
+        .map(|row| (row.id, row))
+        .collect();
+    let blocked: Vec<_> = links
+        .iter()
+        .filter_map(|link| Some((tasks.get(&link.task_id)?, link.blocked_by_id)))
+        .collect();
+    queue_new_plan_notices(write, tenant, &blocked).await
+}
+
+fn block_flag(key: &str, state: TaskState) -> Option<TaskFlag> {
+    let (kind, suffix) = match state {
+        TaskState::Done => return None,
+        TaskState::Canceled => (TaskFlagKind::UpstreamCanceled, " · canceled"),
+        TaskState::Failed => (TaskFlagKind::Blocked, " · failed"),
+        TaskState::Planned | TaskState::Working | TaskState::Waiting => (TaskFlagKind::Blocked, ""),
+    };
+    Some(TaskFlag {
+        kind,
+        words: format!("Blocked by {key}{suffix}"),
+    })
+}
+
+/// Pairs each row's linked task with the task it belongs to, by task number.
+fn ordered(
+    references: &HashMap<Uuid, (i64, TaskLink)>,
+    rows: &[blocker::Model],
+    ends: impl Fn(&blocker::Model) -> (Uuid, Uuid),
+) -> Vec<(TaskLink, Uuid)> {
+    let mut links: Vec<_> = rows
+        .iter()
+        .filter_map(|row| {
+            let (linked, owner) = ends(row);
+            let (number, link) = references.get(&linked)?;
+            Some((*number, link.clone(), owner))
+        })
+        .collect();
+    links.sort_by_key(|(number, ..)| *number);
+    links
+        .into_iter()
+        .map(|(_, link, owner)| (link, owner))
+        .collect()
+}
+
+async fn linked_tasks(
+    (state, caller): Reader<'_>,
+    tx: &DatabaseTransaction,
+    ids: &[Uuid],
+    (db_now, lease): (DateTime<Utc>, Duration),
+) -> Result<HashMap<Uuid, (i64, TaskLink)>, TaskError> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    // Waiting is derived from open requests, so a stored state can't be shown.
+    let snapshot = TaskSnapshot::for_tasks(tx, ids, db_now, lease).await?;
+    let rows = TaskRepository::builder()
+        .connection(tx)
+        .snapshot(Some(snapshot))
+        .build()
+        .by_ids(ids)
+        .await?;
+    let readable = readable_live_tasks(state, tx, caller, &rows).await?;
+    let spaces: Vec<_> = rows
+        .iter()
+        .map(|row| row.space_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let names = agent_names(tx, &spaces).await?;
+    rows.into_iter()
+        .filter(|row| readable.contains(&row.id))
+        .map(|row| {
+            let agent = row.holder.or(row.planner_agent_id);
+            let link = TaskLink::builder()
+                .task_id(encode_task_id(row.random_id))
+                .key(format_key(KeyKind::Task, row.number))
+                .title(row.title)
+                .state(
+                    TaskState::try_from(row.state.as_str())
+                        .map_err(|_| anyhow::anyhow!("Invalid task state"))?,
+                )
+                .agent_name(agent.map(|id| agent_name(&names, id)).transpose()?)
+                .build();
+            Ok((row.id, (row.number, link)))
+        })
+        .collect()
+}
+
+async fn knowledge_links(
+    (state, caller): Reader<'_>,
+    tx: &DatabaseTransaction,
+    ids: &[Uuid],
+) -> Result<Vec<(Uuid, TaskKnowledgeLink)>, TaskError> {
+    let rows = TaskKnowledgeRepository::builder()
+        .connection(tx)
+        .build()
+        .for_tasks(ids)
+        .await?;
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let entry_ids: Vec<_> = rows
+        .iter()
+        .map(|row| row.knowledge_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let entries = KnowledgeRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&entry_ids)
+        .await?;
+    let entries: HashMap<_, _> = readable_entries(state, tx, caller, entries)
+        .await?
+        .into_iter()
+        .map(|entry| (entry.id, entry))
+        .collect();
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| {
+            let entry = entries.get(&row.knowledge_id)?;
+            let link = TaskKnowledgeLink {
+                path: entry.path.clone(),
+                removed: entry.deleted_at.is_some(),
+            };
+            Some((row.task_id, link))
+        })
+        .collect())
+}
+
+async fn checked_blockers(
+    (state, caller): (&LibraryState, &Caller),
+    tx: &DatabaseTransaction,
+    space: Uuid,
+    resolved: &[Option<Uuid>],
+) -> Result<Vec<task::Model>, TaskError> {
+    let ids: Vec<_> = resolved.iter().flatten().copied().collect();
+    let rows = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&ids)
+        .await?;
+    let readable = readable_live_tasks(state, tx, Some(caller), &rows).await?;
+    let found: HashSet<_> = rows
+        .iter()
+        .filter(|row| row.space_id == space && readable.contains(&row.id))
+        .map(|row| row.id)
+        .collect();
+    if resolved
+        .iter()
+        .any(|id| id.is_none_or(|id| !found.contains(&id)))
+    {
+        return Err(TaskError::Validation {
+            field: "blocked_by",
+            code: "invalid",
+            detail: "Name another task in this space.".into(),
+        });
+    }
+    Ok(rows)
+}
+
+/// The entries at `paths`, in the order given, each once.
+async fn checked_knowledge(
+    (state, caller): (&LibraryState, &Caller),
+    tx: &DatabaseTransaction,
+    space: Uuid,
+    paths: &[String],
+) -> Result<Vec<Uuid>, TaskError> {
+    let refusal = || TaskError::Validation {
+        field: "knowledge",
+        code: "invalid",
+        detail: "Name a Knowledge entry in this space.".into(),
+    };
+    let keys = paths
+        .iter()
+        .map(|path| {
+            KnowledgeTarget::new(Some(path.clone()), None).map_err(|_| refusal())?;
+            Ok(path.to_lowercase())
+        })
+        .collect::<Result<Vec<_>, TaskError>>()?;
+    let rows = KnowledgeRepository::builder()
+        .connection(tx)
+        .build()
+        .by_path_keys(&space.to_string(), &keys)
+        .await?;
+    let entries = keys
+        .iter()
+        .map(|key| {
+            rows.iter()
+                .find(|row| row.path_key.as_ref() == Some(key) && row.deleted_at.is_none())
+                .cloned()
+                .ok_or_else(refusal)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut ids: Vec<_> = entries.iter().map(|entry| entry.id).collect();
+    let readable: HashSet<_> = readable_entries(state, tx, Some(caller), entries)
+        .await?
+        .into_iter()
+        .map(|entry| entry.id)
+        .collect();
+    if ids.iter().any(|id| !readable.contains(id)) {
+        return Err(refusal());
+    }
+    let mut seen = HashSet::new();
+    ids.retain(|id| seen.insert(*id));
+    Ok(ids)
+}
+
+/// Queues one notice for each blocked task and canceled blocker, to whoever plans the blocked task now.
+async fn queue_new_plan_notices(
+    write: &mut Write<'_>,
+    tenant: &str,
+    blocked: &[(&task::Model, Uuid)],
+) -> anyhow::Result<()> {
+    if blocked.is_empty() {
+        return Ok(());
+    }
+    let goals: Vec<_> = blocked
+        .iter()
+        .filter_map(|(row, _)| row.goal_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let pursuers: HashMap<_, _> = GoalPursuitRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .latest_for(&goals)
+        .await?
+        .into_iter()
+        .filter(|row| row.ended_at.is_none())
+        .map(|row| (row.goal_id, row.agent_id))
+        .collect();
+    let tenant = require_stored_id(tenant)?;
+    let now = stored_time(write.now_millis()?)?;
+    for (row, blocker) in blocked {
+        let pursuer = row.goal_id.and_then(|id| pursuers.get(&id).copied());
+        if let Some(agent) = pursuer.or(row.planner_agent_id) {
+            write.queue_arrival(
+                tenant,
+                NewArrival::upstream_canceled((row.space_id, agent), row.id, *blocker, now),
+            );
+        }
+    }
+    Ok(())
+}

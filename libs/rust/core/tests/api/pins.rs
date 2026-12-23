@@ -564,7 +564,7 @@ async fn assert_list_hydrates_entry(fixture: &Fixture, reader: &Caller) {
     assert_eq!(pin.target.name, "Restore");
 }
 
-async fn create_entry(fixture: &Fixture, path: &str) -> KnowledgeEntry {
+pub(super) async fn create_entry(fixture: &Fixture, path: &str) -> KnowledgeEntry {
     let outcome = fixture
         .state
         .run_write(async |write| {

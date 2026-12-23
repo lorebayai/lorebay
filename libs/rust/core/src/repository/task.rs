@@ -22,7 +22,9 @@ use super::request_hold::{
     PickDeadlines, RequestHoldRepository, effective_request_status, effective_waits_on,
 };
 use super::space::addressable_space;
-use super::{DepartureSpaces, NameKind, SearchNameRepository};
+use super::{
+    DepartureSpaces, NameKind, SearchNameRepository, TaskBlockerRepository, TaskKnowledgeRepository,
+};
 use crate::domain::id::decode_task_id;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::domain::{GroupPosition, GroupQuery, LapseCursor, TaskGroup};
@@ -554,6 +556,17 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .await
     }
 
+    pub async fn by_numbers(&self, space_id: &str, numbers: &[i64]) -> Result<Vec<Model>, DbErr> {
+        if numbers.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.query()
+            .filter(Column::SpaceId.eq(stored_id(space_id)))
+            .filter(Column::Number.is_in(numbers.iter().copied()))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn namespace_spaces(
         &self,
         query: &NamespaceTaskQuery<'_>,
@@ -815,6 +828,16 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
                 .exec(self.connection)
                 .await?;
         }
+        TaskBlockerRepository::builder()
+            .connection(self.connection)
+            .build()
+            .delete_for_task(id)
+            .await?;
+        TaskKnowledgeRepository::builder()
+            .connection(self.connection)
+            .build()
+            .delete_for_task(id)
+            .await?;
         let rows = Entity::delete_many()
             .filter(Column::Id.eq(id))
             .exec_with_returning(self.connection)

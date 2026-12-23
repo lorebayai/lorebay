@@ -95,6 +95,17 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             .await
     }
 
+    pub async fn by_path_keys(&self, space: &str, keys: &[String]) -> Result<Vec<Model>, DbErr> {
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::SpaceId.eq(stored_id(space)))
+            .filter(Column::PathKey.is_in(keys))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn rules(
         &self,
         space: &str,

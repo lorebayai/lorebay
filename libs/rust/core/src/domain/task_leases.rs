@@ -21,6 +21,7 @@ use super::request_arrivals::NewArrival;
 use super::space_hold::{EffectiveClaim, HoldEpisodes, effective_claim};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::task_access::{TaskAction, check_task, ended_refusal};
+use super::task_links::queue_upstream_canceled;
 use super::tasks::{TaskError, TaskTarget, TaskWrite};
 use super::tenants::lock_live_job_tenant;
 use crate::entity::{space, space_goal, space_person_request as request, space_task as task};
@@ -75,26 +76,30 @@ pub struct TaskClaim {
 }
 /// Derived warning or status flag kind on a task.
 ///
-/// `not_started` and `agent_silent` appear only on single-task reads, never in lists.
+/// `not_started`, `agent_silent` and `upstream_canceled` appear only on single-task reads, never in lists.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskFlagKind {
     /// Waiting task whose holding agent has made no recorded call for at least 24 hours.
     AgentSilent,
+    /// Open task blocked by a task that hasn't ended Done or Canceled.
+    Blocked,
     /// Working task whose claim lease has lapsed.
     ClaimLapsed,
     /// Planned task unstarted for at least 24 hours.
     NotStarted,
     /// Working task with no recent writes beyond its quiet threshold.
     Quiet,
+    /// Open task blocked by a canceled task, so its plan no longer holds.
+    UpstreamCanceled,
 }
 
 impl TaskFlagKind {
     /// Returns whether this flag kind is included in task list summaries.
     pub const fn shown_in_list(self) -> bool {
         match self {
-            Self::AgentSilent | Self::NotStarted => false,
-            Self::ClaimLapsed | Self::Quiet => true,
+            Self::AgentSilent | Self::NotStarted | Self::UpstreamCanceled => false,
+            Self::Blocked | Self::ClaimLapsed | Self::Quiet => true,
         }
     }
 }
@@ -198,6 +203,7 @@ pub async fn cancel_task(
     .await
     .map_err(anyhow::Error::from)?;
     record_cancel_arrival(write, caller, &row, (target_agent, target_session), now).await?;
+    queue_upstream_canceled(write, &caller.tenant_id, &[row.id]).await?;
     task_event(
         write,
         &caller.tenant_id,
@@ -775,6 +781,9 @@ async fn apply_lapse(
             .await?;
         if matches!(kind, TASK_FINISHED | TASK_CANCELED) {
             super::request_decide::withdraw_task_requests(write, (&tenant, None), &row).await?;
+        }
+        if kind == TASK_CANCELED {
+            queue_upstream_canceled(write, &tenant, &[row.id]).await?;
         }
         let after = current_flags_at(write, &row, end).await?;
         record_flag_change(write, &tenant, &row, (&before, &after), end)?;
