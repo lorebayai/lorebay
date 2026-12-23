@@ -6,7 +6,6 @@ import {
   agentsHref,
   joinTargets,
   joinTools,
-  skillHref,
 } from "../../../sample/people";
 import {
   refuseClipboard,
@@ -31,43 +30,6 @@ const meta = {
 export default meta;
 
 type Story = StoryObj<typeof meta>;
-type StoryPlay = NonNullable<Story["play"]>;
-
-const completeSkillForAnotherTool: StoryPlay = async ({
-  canvasElement,
-  userEvent,
-}) => {
-  const page = within(canvasElement.ownerDocument.body);
-  const skillStep = "Last step: add Lorebay’s skill";
-  await userEvent.click(await page.findByRole("button", { name: skillStep }));
-  await userEvent.click(page.getByRole("button", { name: "Done" }));
-  await expect(page.queryByRole("button", { name: skillStep })).toBeNull();
-
-  await userEvent.click(
-    page.getByRole("button", { name: "Connect another tool" }),
-  );
-  await userEvent.click(page.getByRole("button", { name: /ChatGPT/ }));
-  await userEvent.click(page.getByRole("button", { name: "Copy address" }));
-  const checkConnection = { name: "Check connection" };
-  const manualCopy = { name: "I copied it" };
-  await waitFor(async () => {
-    await expect(
-      page.queryByRole("button", checkConnection) ??
-        page.getByRole("button", manualCopy),
-    ).toBeInTheDocument();
-  });
-  const confirmCopy = page.queryByRole("button", manualCopy);
-  if (confirmCopy) await userEvent.click(confirmCopy);
-  await userEvent.click(await page.findByRole("button", checkConnection));
-
-  await expect(page.getByText("ChatGPT is connected")).toBeVisible();
-  const chatGptSkill = page.getByRole("button", { name: skillStep });
-  await expect(chatGptSkill).toHaveAttribute("aria-expanded", "false");
-  await userEvent.click(chatGptSkill);
-  await expect(
-    page.getByRole("link", { name: "Get Lorebay’s skill" }),
-  ).toHaveAttribute("href", skillHref);
-};
 
 function story(mode: string, phone = false): Story {
   return {
@@ -98,14 +60,14 @@ export const CopyTheJoinPromptNoConnectionPhone: Story = {
   name: "Copy the join prompt, no connected tool on a phone",
 };
 
-export const ConnectAnotherChatTool: Story = {
-  ...story("join-prompt"),
-  play: completeSkillForAnotherTool,
+export const MessageShown: Story = {
+  ...story("message-shown"),
+  name: "Connected, message shown",
 };
 
-export const ConnectAnotherChatToolPhone: Story = {
-  ...story("join-prompt", true),
-  play: completeSkillForAnotherTool,
+export const MessageShownPhone: Story = {
+  ...story("message-shown", true),
+  name: "Connected, message shown on a phone",
 };
 
 export const ConnectATool: Story = {
@@ -124,14 +86,11 @@ export const ConnectCodex: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
     await expect(
-      await page.findByRole("button", { name: "Copy the command" }),
+      await page.findByRole("button", { name: "Copy the message" }),
     ).toBeVisible();
     await expect(
-      await page.findByRole("button", { name: "Copy all" }),
-    ).toBeVisible();
-    await expect(
-      await page.findByText(/sandbox_mode = "workspace-write"/u),
-    ).toBeVisible();
+      page.getByRole("button", { name: "Do it by hand" }),
+    ).toHaveAttribute("aria-expanded", "false");
   },
 };
 
@@ -141,17 +100,42 @@ export const ConnectCodexPhone: Story = {
   play: ConnectCodex.play,
 };
 
+export const DoItByHand: Story = {
+  ...story("connect-codex"),
+  name: "Do it by hand",
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Do it by hand" }),
+    );
+    const steps = await page.findByText(/Run it in a terminal/u);
+    // The panel opens with a fade.
+    await waitFor(() => expect(steps).toBeVisible());
+  },
+};
+
+export const ConnectClaude: Story = {
+  ...story("connect-claude"),
+  name: "Connect Claude",
+};
+
+export const ConnectClaudePhone: Story = {
+  ...story("connect-claude", true),
+  name: "Connect Claude on a phone",
+};
+
 export const ConnectCursor: Story = {
   ...story("connect-cursor"),
   name: "Connect Cursor",
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
     await expect(
-      await page.findByRole("button", { name: "Check connection" }),
+      await page.findByRole("button", { name: "Copy address" }),
     ).toBeVisible();
-    await expect(
-      await page.findByText(/Add Lorebay's MCP address/u),
-    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "More" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
   },
 };
 
@@ -183,16 +167,9 @@ export const WaitingForCodex: Story = {
   name: "Waiting for Codex",
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await expect(
-      await page.findByRole("button", { name: "Copy the command" }),
-    ).toBeVisible();
-    await expect(
-      await page.findByRole("button", { name: "Copy all" }),
-    ).toBeVisible();
-    await expect(
-      await page.findByRole("button", { name: "Check connection" }),
-    ).toBeVisible();
-    await expect(page.getByText(/Waiting for Codex…/u)).toBeVisible();
+    const waiting = await page.findByText(/Waiting for Codex…/u);
+    // A phone's sheet fades in.
+    await waitFor(() => expect(waiting).toBeVisible());
   },
 };
 
@@ -270,54 +247,89 @@ export const PromptCopyRefused: Story = {
   },
 };
 
-export const ChatNameCopyRefused: Story = {
+export const WholeMessageShown: Story = {
   ...ConnectATool,
+  name: "Whole message shown",
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const toggle = await page.findByRole("button", {
+      name: "Show the whole message",
+    });
+    await expect(page.queryByText(/Do only these steps/u)).toBeNull();
+    await userEvent.click(toggle);
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByText(/Do only these steps/u)).toBeVisible();
+  },
+};
+
+export const MessageCopyRefused: Story = {
+  ...ConnectATool,
+  name: "Message copy refused",
+  beforeEach: refuseClipboard,
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const tool = joinTools(agentServer).find(({ id }) => id === "claude-code");
+    if (tool?.kind !== "message" || !tool.message)
+      throw new Error("Missing the Claude Code message.");
+    await userEvent.click(
+      await page.findByRole("button", { name: "Copy the message" }),
+    );
+    await expect(
+      await page.findByText("Copy the selected message by hand."),
+    ).toBeVisible();
+    await expect(canvasElement.ownerDocument.getSelection()?.toString()).toBe(
+      tool.message,
+    );
+  },
+};
+
+export const ChatNameCopyRefused: Story = {
+  ...ConnectClaude,
   name: "Chat connector name copy refused",
   beforeEach: refuseClipboard,
   play: async ({ canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
-      await page.findByRole("button", { name: /Claude app/ }),
-    );
-    await userEvent.click(
       await page.findByRole("button", { name: "Copy name" }),
     );
-    const manual = await page.findByLabelText("Text to copy by hand");
-    await expect(manual).toHaveTextContent(`Lorebay · ${world.org.name}`);
+    await expect(canvasElement.ownerDocument.getSelection()?.toString()).toBe(
+      `Lorebay · ${world.org.slug}`,
+    );
   },
 };
 
 export const ConnectionCopyRefused: Story = {
-  ...ConnectATool,
+  ...ConnectClaude,
   name: "Connection address copy refused",
   beforeEach: refuseClipboard,
   play: async ({ canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
-      await page.findByRole("button", { name: /Claude app/ }),
-    );
-    await userEvent.click(
       await page.findByRole("button", { name: "Copy address" }),
     );
-    const manual = await page.findByLabelText("Text to copy by hand");
-    await expect(manual).toHaveTextContent(agentsHref);
-    await userEvent.click(page.getByRole("button", { name: "I copied it" }));
-    await expect(
-      await page.findByRole("button", { name: "Check connection" }),
-    ).toBeVisible();
+    await expect(canvasElement.ownerDocument.getSelection()?.toString()).toBe(
+      agentsHref,
+    );
   },
 };
 
-function ThreeTools({ view = "connect" }: { view?: "prompt" | "connect" }) {
+function ThreeTools({
+  offline = false,
+  space,
+}: {
+  offline?: boolean;
+  space?: string;
+}) {
   const tools = joinTools(agentServer).slice(0, 3);
-  const target = joinTargets()[0];
+  const first = joinTargets()[0];
+  const target = first && { ...first, name: space ?? first.name };
   const [tool, setTool] = useState(tools[1]);
   const [server, setServer] = useState(agentServer);
   const [connection, setConnection] = useState<ToolConnection>("ready");
   if (!target) throw new Error("Missing the Crew join target.");
   return (
     <JoinFlow
-      view={view}
+      view="connect"
       released={everySurface}
       target={target}
       targets={[target]}
@@ -328,11 +340,15 @@ function ThreeTools({ view = "connect" }: { view?: "prompt" | "connect" }) {
         setTool(joinTools(server).find((choice) => choice.id === id));
         setConnection("ready");
       }}
+      onShowMessage={() => {
+        setConnection("shown");
+      }}
       connected={connection === "connected"}
       phone={false}
-      offline={false}
+      offline={offline}
       connection={connection}
       server={server}
+      ownServer={[agentServer, ""].includes(server.trim())}
       onServerChange={setServer}
       onCheck={() => {
         setConnection("connected");
@@ -354,6 +370,13 @@ function ThreeTools({ view = "connect" }: { view?: "prompt" | "connect" }) {
 export const ConnectThreeTools: Story = {
   name: "Connect a tool, three tools",
   render: () => <ThreeTools />,
+};
+
+export const Offline: Story = { render: () => <ThreeTools offline /> };
+
+export const LongSpaceName: Story = {
+  name: "Long space name",
+  render: () => <ThreeTools space={world.worstCase.spaceName} />,
 };
 
 function CustomServerJoin() {
@@ -385,11 +408,13 @@ function CustomServerJoin() {
         tools={tools}
         tool={tools.find(({ id }) => id === toolId)}
         onToolChange={setToolId}
+        onShowMessage={setToolId}
         connected={false}
         phone={false}
         offline={false}
         connection="ready"
         server={server}
+        ownServer={[agentServer, ""].includes(server.trim())}
         onServerChange={setServer}
         onCheck={action("Check connection")}
         onConnectStart={action("Start connection")}
@@ -403,112 +428,23 @@ function CustomServerJoin() {
   );
 }
 
-const commandCopy = trackClipboardRefusal();
-
 export const ConnectToAnotherServer: Story = {
   name: "Connect tools to another server",
   render: () => <CustomServerJoin />,
-  beforeEach: commandCopy.beforeEach,
   async play({ canvasElement, userEvent }) {
     const page = within(canvasElement.ownerDocument.body);
-    const namespace = world.me.personal;
-    const admin = { name: "Open the admin instructions" };
-    const choose = async (name: string) => {
-      await userEvent.click(await page.findByRole("button", { name }));
-    };
-    await userEvent.click(
-      await page.findByText("Advanced · Use another server"),
-    );
+    await userEvent.click(await page.findByText("Use another server"));
     const input = page.getByRole("textbox", { name: "Server address" });
-    async function setServer(value: string) {
-      await userEvent.clear(input);
-      if (value) {
-        await userEvent.click(input);
-        await userEvent.paste(value);
-      }
-      await expect(input).toHaveValue(value);
-    }
-    async function chat(name: string, address: string, url: string) {
-      await choose(name);
-      await expect(page.getByText(address, { exact: true })).toBeVisible();
-      await choose("Can’t add connectors?");
-      await expect(page.getByRole("link", admin)).toHaveAttribute("href", url);
-    }
-    const connector = (origin: string, tool: string) =>
-      `${origin}/auth/connector/${tool}?namespace=${namespace}`;
-    const origin = "https://team.example";
-    const address = `${origin}/${namespace}`;
-    function codingCommands(argument: string) {
-      return [
-        ["Codex", `codex mcp add lorebay --url ${argument}`],
-        ["Cursor", `lorebay connect --tool cursor --server ${argument}`],
-        [
-          "Copilot CLI",
-          `lorebay connect --tool copilot-cli --server ${argument}`,
-        ],
-        [
-          "Gemini CLI",
-          `lorebay connect --tool gemini-cli --server ${argument}`,
-        ],
-        ["Claude Code", "claude plugin install lorebay"],
-      ] as const;
-    }
-    for (const value of ["team.example", origin, `${origin}/`]) {
-      await setServer(value);
-      await chat("Claude app", address, connector(origin, "claude"));
-      await choose("Withhold connector link");
-      await expect(page.queryByRole("link", admin)).not.toBeInTheDocument();
-      await choose("Restore connector link");
-      await expect(page.getByRole("link", admin)).toHaveAttribute(
-        "href",
-        connector(origin, "claude"),
-      );
-      await chat("ChatGPT", address, connector(origin, "chatgpt"));
-      await choose("Other compatible tool");
-      await expect(page.getByText(address, { exact: true })).toBeVisible();
-      for (const [label, command] of codingCommands(`'${address}'`)) {
-        await choose(label);
-        await expect(page.getByText(command, { exact: true })).toBeVisible();
-      }
-    }
-    const ipv6 = "https://[::1]:3000";
-    const path = `${origin}/a'b&c`;
-    await setServer(ipv6);
-    await chat("Claude app", `${ipv6}/${namespace}`, connector(ipv6, "claude"));
-    for (const [server, argument] of [
-      [ipv6, `'${ipv6}/${namespace}'`],
-      [path, `'${origin}/a'\\''b&c/${namespace}'`],
-    ] as const) {
-      await setServer(server);
-      await choose("Other compatible tool");
+    await userEvent.clear(input);
+    await userEvent.type(input, "team.example");
+    for (const name of ["Claude", "Codex"]) {
+      await userEvent.click(page.getByRole("button", { name }));
       await expect(
-        page.getByText(`${server}/${namespace}`, { exact: true }),
+        page.getByText("Copy the address from that server’s own page."),
       ).toBeVisible();
-      const expected = codingCommands(argument);
-      const previousCopies = commandCopy.writes.length;
-      for (const [label, command] of expected) {
-        await choose(label);
-        await expect(page.getByText(command, { exact: true })).toBeVisible();
-        await choose("Copy the command");
-        const manual = await page.findByLabelText("Text to copy by hand");
-        await expect(manual.textContent).toBe(command);
-      }
-      await expect(commandCopy.writes.slice(previousCopies)).toEqual(
-        expected.map(([, command]) => command),
-      );
-    }
-    const defaultAddress = `${sampleBases.mcp}/${namespace}`;
-    for (const value of ["", agentServer, `${sampleBases.web}/`]) {
-      await setServer(value);
-      await chat(
-        "Claude app",
-        defaultAddress,
-        connector(sampleBases.web, "claude"),
-      );
-      await choose("Other compatible tool");
       await expect(
-        page.getByText(defaultAddress, { exact: true }),
-      ).toBeVisible();
+        page.queryByRole("button", { name: /^Copy/u }),
+      ).not.toBeInTheDocument();
     }
   },
 };
@@ -516,7 +452,7 @@ export const ConnectToAnotherServer: Story = {
 const claude = joinTools(agentServer).find((tool) => tool.id === "claude-app");
 
 export const AdminLinkCopyRefused: Story = {
-  ...ConnectATool,
+  ...ConnectClaude,
   name: "Admin link copy refused",
   beforeEach: refuseClipboard,
   play: async ({ canvasElement, userEvent }) => {
@@ -524,10 +460,7 @@ export const AdminLinkCopyRefused: Story = {
       throw new Error("Missing the Claude connector.");
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
-      await page.findByRole("button", { name: /Claude app/u }),
-    );
-    await userEvent.click(
-      await page.findByRole("button", { name: /Can’t add connectors/u }),
+      await page.findByRole("button", { name: "My company manages Claude" }),
     );
     await userEvent.click(
       await page.findByRole("button", { name: "Copy admin link" }),
@@ -560,28 +493,6 @@ export const AdminLinkAgainCopyRefused: Story = {
   },
 };
 
-export const CodingCommandCopyRefused: Story = {
-  ...ConnectATool,
-  name: "Coding command copy refused",
-  beforeEach: refuseClipboard,
-  play: async ({ canvasElement, userEvent }) => {
-    const tool = joinTools(agentServer).find(({ id }) => id === "claude-code");
-    if (tool?.kind !== "coding" || !tool.command)
-      throw new Error("Missing the Claude Code command.");
-    const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(
-      await page.findByRole("button", { name: "Copy the command" }),
-    );
-    await expect(
-      await page.findByLabelText("Text to copy by hand"),
-    ).toHaveTextContent(tool.command);
-    await userEvent.click(page.getByRole("button", { name: "I copied it" }));
-    await expect(
-      await page.findByRole("button", { name: "Check connection" }),
-    ).toBeVisible();
-  },
-};
-
 const otherCopy = trackClipboardRefusal();
 
 export const OtherToolAddressCopyRefused: Story = {
@@ -590,50 +501,19 @@ export const OtherToolAddressCopyRefused: Story = {
   beforeEach: otherCopy.beforeEach,
   play: async ({ canvasElement, userEvent }) => {
     const tool = joinTools(agentServer).find(({ id }) => id === "other");
-    if (tool?.kind !== "other" || !tool.address)
-      throw new Error("Missing the other tool.");
+    if (tool?.kind !== "other") throw new Error("Missing the other tool.");
     const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(await page.findByRole("button", { name: "More" }));
     await userEvent.click(
       await page.findByRole("button", { name: tool.label }),
     );
     await userEvent.click(
-      await page.findByRole("button", { name: "Copy the address" }),
+      await page.findByRole("button", { name: "Copy address" }),
     );
-    await expect(
-      await page.findByLabelText("Text to copy by hand"),
-    ).toHaveTextContent(tool.address);
-    const waiting = `Waiting for ${tool.label}…`;
-    await expect(page.queryByText(waiting)).toBeNull();
-    await userEvent.click(page.getByRole("button", { name: "I copied it" }));
-    await expect(await page.findByText(waiting)).toBeVisible();
+    await expect(canvasElement.ownerDocument.getSelection()?.toString()).toBe(
+      tool.address,
+    );
+    await expect(page.queryByText(`Waiting for ${tool.label}…`)).toBeNull();
     await expect(otherCopy.writes).toEqual([tool.address]);
-  },
-};
-
-const instructionCopy = trackClipboardRefusal();
-
-export const CodingInstructionCopyRefused: Story = {
-  name: "Coding instruction copy refused",
-  render: () => <ThreeTools view="prompt" />,
-  beforeEach: instructionCopy.beforeEach,
-  play: async ({ canvasElement, userEvent }) => {
-    const tool = joinTools(agentServer).find(({ id }) => id === "claude-code");
-    if (tool?.kind !== "coding" || !tool.command)
-      throw new Error("Missing the Claude Code command.");
-    const page = within(canvasElement.ownerDocument.body);
-    await expect(
-      page.getByText("Copy the join prompt", { exact: true }),
-    ).toBeVisible();
-    await userEvent.click(
-      await page.findByRole("button", { name: "Copy the command" }),
-    );
-    await expect(
-      await page.findByLabelText("Text to copy by hand"),
-    ).toHaveTextContent(tool.command);
-    const waiting = `Waiting for ${tool.label}…`;
-    await expect(page.queryByText(waiting)).toBeNull();
-    await userEvent.click(page.getByRole("button", { name: "I copied it" }));
-    await expect(await page.findByText(waiting)).toBeVisible();
-    await expect(instructionCopy.writes).toEqual([tool.command]);
   },
 };

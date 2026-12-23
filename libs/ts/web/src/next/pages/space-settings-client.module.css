@@ -1,3 +1,10 @@
 .joinPromptBody {
   padding-block-start: var(--space-2xs);
 }
+
+.showMessage {
+  display: flex;
+  margin-block-start: var(--space-2xs);
+  white-space: normal;
+  text-align: start;
+}

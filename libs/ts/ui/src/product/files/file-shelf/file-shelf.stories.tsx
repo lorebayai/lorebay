@@ -36,7 +36,7 @@ function Example({
             head: "Crew FAQ",
             lines: ["Crew 25 users", "Fleet 26+ users"],
           },
-          author: <AgentMark name="Harbor" harness="Claude app" nested />,
+          author: <AgentMark name="Harbor" harness="Claude" nested />,
           state: review ? undefined : "To review",
           reviewAge: review ? "8 days" : undefined,
           onOpen: () => {
