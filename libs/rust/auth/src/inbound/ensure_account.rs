@@ -92,8 +92,12 @@ impl AccountInbound {
         )
         .await
         .map_err(anyhow::Error::from)?;
-        let name = outside
+        // The person can edit this at the issuer, and a NUL would fail the sign-in.
+        let claimed = outside
             .name
+            .as_deref()
+            .map(|name| name.replace(char::is_control, " "));
+        let name = claimed
             .as_deref()
             .map(str::trim)
             .map(|name| {
