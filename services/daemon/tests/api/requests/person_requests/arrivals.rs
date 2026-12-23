@@ -250,6 +250,16 @@ async fn get_session_start_names_cut_returned_tasks_at_next_start() {
     let named = |start: &Value| start["tasks"].as_array().unwrap().len();
     assert!(named(&first) < 10, "{first}");
     assert_eq!(named(&first) + named(&next), 10, "{next}");
+    // The plugin adds each ID to its line and cuts the list from 2,000 bytes on.
+    let added = |task: &Value| format!(" (task_id: {})", task["task_id"].as_str().unwrap()).len();
+    let shown = first["text"].as_str().unwrap().len()
+        + first["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(added)
+            .sum::<usize>();
+    assert!(shown < 2000, "{first}");
     server.stop().await;
 }
 

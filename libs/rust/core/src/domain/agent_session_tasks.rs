@@ -1,6 +1,5 @@
 use super::request_decide::live_database_now;
 use std::collections::HashMap;
-use std::iter::once;
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -31,7 +30,7 @@ pub struct AgentSessionTasks {
     pub more: SessionStartMore,
     /// The return and decline arrivals of the listed tasks, for a session start to record as named.
     #[serde(skip)]
-    #[builder(default)]
+    #[builder(default = Vec::new())]
     pub sent_back_arrivals: Vec<Uuid>,
 }
 
@@ -201,27 +200,24 @@ async fn read_sent_back(
 }
 
 const SESSION_START_TASKS_TEXT_LIMIT: usize = 2000;
-// Shortest task line exceeds 20 chars, so 200 candidates always fills < 2,000 characters.
+// Shortest task line exceeds 20 bytes, so 200 candidates always fills < 2,000.
 const SESSION_START_TASKS_CANDIDATE_LIMIT: u64 = 200;
 
 fn pack_session_start_tasks(items: Vec<NamespaceTaskSummary>, total: u64) -> AgentSessionTasks {
     let mut lines = Vec::new();
     let mut tasks = Vec::new();
     let mut more = total;
+    let mut shown_bytes = 0;
     for item in items {
         let Some(remaining) = more.checked_sub(1) else {
             break;
         };
         let line = task_line(&item);
-        let closing = more_tasks_line(remaining);
-        let candidate = lines
-            .iter()
-            .chain(once(&line))
-            .chain(closing.as_ref())
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join("\n");
-        if candidate.chars().count() >= SESSION_START_TASKS_TEXT_LIMIT {
+        // The plugin adds the ID to each line, then cuts the list at this limit in UTF-8 bytes.
+        let id = item.summary.task_id.expose();
+        shown_bytes += line.len() + " (task_id: )".len() + id.len() + "\n".len();
+        let closing = more_tasks_line(remaining).map_or(0, |closing| closing.len());
+        if shown_bytes + closing >= SESSION_START_TASKS_TEXT_LIMIT {
             break;
         }
         lines.push(line);

@@ -107,7 +107,7 @@ pub struct SessionStart {
     #[builder(default = 0)]
     pub arrival_floor_seq: i64,
     #[serde(skip)]
-    #[builder(default)]
+    #[builder(default = Vec::new())]
     pub sent_back_arrivals: Vec<Uuid>,
 }
 
