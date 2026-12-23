@@ -135,7 +135,7 @@ async fn revoke_exports_catches_up_export_finished_after_position() {
             },
         );
         let revoke = run_jobs(store, &recording, vec![core_job("core.revoke_exports")]).await;
-        wait_until(|| async { records.lock().unwrap().len() >= 2 }).await;
+        wait_until(|| async { records.lock().unwrap().iter().any(Vec::is_empty) }).await;
         revoke.stop().await;
         assert!(matches!(
             store
