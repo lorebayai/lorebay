@@ -324,11 +324,8 @@ fn narrow_one_of(schema: &mut RefOr<Schema>, index: usize) {
 fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
     match path {
         "/v1/namespaces/{namespace}/preview-grants"
-        | "/v1/namespaces/{namespace}/preview-grants/renewals"
-        | "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview"
-        | "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview/text" => {
-            &["web_api", "previews"]
-        }
+        | "/v1/namespaces/{namespace}/preview-grants/renewals" => &["web_api", "previews"],
+        path if path.contains("/versions/{version}/preview") => &["web_api", "previews"],
         "/v1/namespaces/{namespace}/changes"
         | "/v1/namespaces/{namespace}/spaces/{space}/changes" => &["web_api", "live"],
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/viewers"

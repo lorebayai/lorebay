@@ -1,10 +1,12 @@
 use lorebay_renderer::{
-    Facts, PackPrefix, PreviewKind, PreviewText, RenditionKind, read_pack, read_pack_index,
+    ArchiveListing, Facts, LISTING_PART, PackPrefix, PreviewKind, PreviewText, RenditionKind,
+    read_pack, read_pack_index,
 };
 use lorebay_storage::{
     ByteStream, FRAME_LEN, Location, ObjectKind, ScopeChain, StorageError, sealed_len,
 };
 use sea_orm::{DatabaseTransaction, DbErr};
+use serde::de::DeserializeOwned;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use url::{Position, Url};
@@ -53,6 +55,12 @@ pub struct FileRendition {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PreviewPart {
     Display,
+    /// A page or slide, numbered from 1, at its view size.
+    Page(u32),
+    /// A page or slide, numbered from 1, at the strip's size.
+    PageStrip(u32),
+    /// A video's frames in one sheet.
+    Sprite,
     /// The still that wide in pixels: 240, 480 or 960.
     Still(u32),
 }
@@ -145,26 +153,24 @@ pub async fn get_file_preview_text(
     at: FileAt<'_>,
     version: &str,
 ) -> Result<PreviewText, PreviewError> {
-    require_preview_browser(state, caller)?;
-    let result = state
-        .run_read(
-            caller,
-            "get_file_preview_text",
-            CallTarget::Space(at.space),
-            async |handle| {
-                let found = checked_version(handle, caller, namespace, &at, version).await?;
-                let jobs = RenderJobRepository::builder()
-                    .connection(handle.transaction())
-                    .build()
-                    .for_version(found.row.id)
-                    .await?;
-                let kinds = &state.settings().preview_kinds;
-                recorded_rendition(&found, kinds, &jobs, RenditionKind::Text)
-            },
-        )
-        .await;
-    let recorded = hide_deleted(result)?;
-    read_text(streams, recorded).await
+    let kind = RenditionKind::Text;
+    let operation = ("get_file_preview_text", kind);
+    let recorded = version_rendition(state, caller, operation, (namespace, at, version)).await?;
+    read_json_part(streams, recorded, kind, TEXT_PART).await
+}
+
+/// Reads a live version's recorded `listing` rendition for a browser session in its current namespace.
+pub async fn get_file_preview_listing(
+    (state, streams): (&LibraryState, &FileStreams),
+    caller: &Caller,
+    namespace: &str,
+    at: FileAt<'_>,
+    version: &str,
+) -> Result<ArchiveListing, PreviewError> {
+    let kind = RenditionKind::Listing;
+    let operation = ("get_file_preview_listing", kind);
+    let recorded = version_rendition(state, caller, operation, (namespace, at, version)).await?;
+    read_json_part(streams, recorded, kind, LISTING_PART).await
 }
 
 /// Reads one recorded image of a live version for a browser session that may read the version.
@@ -189,7 +195,7 @@ pub async fn read_preview_rendition(
         return Ok(None);
     };
     let image = read_image(streams, &recorded, part).await;
-    Ok(Some(image.map_err(gone_since_read)?))
+    Ok(image.map_err(gone_since_read)?)
 }
 
 pub(crate) fn browser_only_refusal(state: &LibraryState) -> String {
@@ -219,6 +225,33 @@ pub fn require_preview_browser(state: &LibraryState, caller: &Caller) -> Result<
         return Err(PreviewError::BrowserOnly(browser_only_refusal(state)));
     }
     Ok(())
+}
+
+/// The recorded pack of one rendition of a live version a browser session may read.
+async fn version_rendition(
+    state: &LibraryState,
+    caller: &Caller,
+    (operation, kind): (&'static str, RenditionKind),
+    (namespace, at, version): (&str, FileAt<'_>, &str),
+) -> Result<RecordedRendition, PreviewError> {
+    require_preview_browser(state, caller)?;
+    let result = state
+        .run_read(
+            caller,
+            operation,
+            CallTarget::Space(at.space),
+            async |handle| {
+                let found = checked_version(handle, caller, namespace, &at, version).await?;
+                let jobs = RenderJobRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .for_version(found.row.id)
+                    .await?;
+                recorded_rendition(&found, &state.settings().preview_kinds, &jobs, kind)
+            },
+        )
+        .await;
+    hide_deleted(result)
 }
 
 fn hide_deleted<T>(result: Result<T, PreviewError>) -> Result<T, PreviewError> {
@@ -260,6 +293,7 @@ pub(super) fn stored_size(row: &version::Model) -> Result<u64, anyhow::Error> {
 }
 
 const IMAGE_MEDIA_TYPES: [&str; 2] = ["image/jpeg", "image/png"];
+const SPRITE_PART: &str = "sprite";
 
 async fn recorded_image(
     handle: OperationHandle<'_>,
@@ -290,6 +324,8 @@ async fn recorded_image(
     let kind = match part {
         PreviewPart::Display => RenditionKind::Display,
         PreviewPart::Still(_) => RenditionKind::Still,
+        PreviewPart::Page(_) | PreviewPart::PageStrip(_) => RenditionKind::Pages,
+        PreviewPart::Sprite => RenditionKind::Sprite,
     };
     let found = Found { row, name, size };
     match recorded_rendition(&found, &state.settings().preview_kinds, &jobs, kind) {
@@ -301,12 +337,14 @@ async fn recorded_image(
     }
 }
 
-/// Reads the pack's index from its first frame, then only the frames of the asked part.
+/// Reads the pack's index from its first frames, then only the frames of the asked part.
+///
+/// `None` when the pack holds no such part.
 async fn read_image(
     streams: &FileStreams,
     recorded: &RecordedRendition,
     part: PreviewPart,
-) -> Result<PreviewImage, AgentFileError> {
+) -> Result<Option<PreviewImage>, AgentFileError> {
     let key = streams.keys.for_read(&recorded.chain).await?;
     let read = async |range| {
         let sealed = sealed_len(recorded.size);
@@ -315,8 +353,18 @@ async fn read_image(
     let first = recorded.size.min(FRAME_LEN as u64);
     let prefix = collect_stream(read(0..first).await?, FRAME_LEN).await?;
     let corrupt = || AgentFileError::from(StorageError::Corrupt);
-    let Ok(PackPrefix::Index(index)) = read_pack_index(&prefix) else {
-        return Err(corrupt());
+    let index = match read_pack_index(&prefix) {
+        Ok(PackPrefix::Index(index)) => index,
+        // A pack of many pages has an index longer than one frame.
+        Ok(PackPrefix::NeedsMore(needed)) if needed <= recorded.size => {
+            let capacity = usize::try_from(needed).map_err(|_| corrupt())?;
+            let prefix = collect_stream(read(0..needed).await?, capacity).await?;
+            let Ok(PackPrefix::Index(index)) = read_pack_index(&prefix) else {
+                return Err(corrupt());
+            };
+            index
+        }
+        _ => return Err(corrupt()),
     };
     if index.size != recorded.size {
         return Err(corrupt());
@@ -324,22 +372,24 @@ async fn read_image(
     let name = match part {
         PreviewPart::Display => DISPLAY_PART.to_owned(),
         PreviewPart::Still(width) => width.to_string(),
+        PreviewPart::Page(number) => number.to_string(),
+        PreviewPart::PageStrip(number) => format!("{number}/strip"),
+        PreviewPart::Sprite => SPRITE_PART.to_owned(),
     };
-    let found = index
-        .parts
-        .into_iter()
-        .find(|entry| entry.name == name)
-        .ok_or_else(corrupt)?;
+    let Some(found) = index.parts.into_iter().find(|entry| entry.name == name) else {
+        return Ok(None);
+    };
     // The pack is untrusted, so no other type it names is ever sent.
     let media_type = IMAGE_MEDIA_TYPES
         .into_iter()
         .find(|allowed| *allowed == found.media_type)
         .ok_or_else(corrupt)?;
-    Ok(PreviewImage::builder()
+    let image = PreviewImage::builder()
         .media_type(media_type)
         .length(found.range.end - found.range.start)
         .bytes(read(found.range).await?)
-        .build())
+        .build();
+    Ok(Some(image))
 }
 
 fn recorded_rendition(
@@ -382,18 +432,21 @@ fn recorded_rendition(
     })
 }
 
-async fn read_text(
+/// Reads the JSON part `name` of a recorded rendition's pack.
+async fn read_json_part<T: DeserializeOwned>(
     streams: &FileStreams,
     recorded: RecordedRendition,
-) -> Result<PreviewText, PreviewError> {
-    let bytes = rendition_bytes(streams, &recorded)
+    kind: RenditionKind,
+    name: &str,
+) -> Result<T, PreviewError> {
+    let bytes = rendition_bytes(streams, &recorded, kind)
         .await
         .map_err(gone_since_read)?;
     let corrupt = || anyhow::Error::from(StorageError::Corrupt);
     let part = read_pack(&bytes)
         .map_err(|_| corrupt())?
         .into_iter()
-        .find(|part| part.name == TEXT_PART)
+        .find(|part| part.name == name)
         .ok_or_else(corrupt)?;
     Ok(serde_json::from_slice(part.bytes).map_err(|_| corrupt())?)
 }
@@ -410,8 +463,9 @@ pub(super) fn gone_since_read(error: AgentFileError) -> AgentFileError {
 async fn rendition_bytes(
     streams: &FileStreams,
     recorded: &RecordedRendition,
+    kind: RenditionKind,
 ) -> Result<Vec<u8>, AgentFileError> {
-    if recorded.size > RenditionKind::Text.bound_limit() {
+    if recorded.size > kind.bound_limit() {
         return Err(StorageError::Corrupt.into());
     }
     let key = streams.keys.for_read(&recorded.chain).await?;

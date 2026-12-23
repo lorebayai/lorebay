@@ -83,7 +83,7 @@ host HTTPS port, use `--connect` with nginx's reachable container address on por
 All supplied paths are absolute; every bind refuses a missing source.
 | Env key | Value |
 | --- | --- |
-| `HASH_KEY` | Required 64 lowercase hex characters: generate once with `openssl rand -hex 32`, share across processes and keep with backups |
+| `HASH_KEY`, `PREVIEWS_GRANT_KEY` | Required 64 lowercase hex characters each: generate once with `openssl rand -hex 32`, share across processes and keep with backups |
 | `ORG_SLUG`, `ORG_NAME` | Org slug and name; default `team` and `Team` |
 | `ACTIONS_KEY` | Web process's Server Actions key; generate with `openssl rand -base64 32` |
 | `DOMAIN` | Public DNS name without scheme or port; also nginx's server name |

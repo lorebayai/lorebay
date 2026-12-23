@@ -490,6 +490,7 @@ def install(args):
                     "hash_key": secrets.token_hex(32),
                     "device_rate_limit": 1000,
                 },
+                "previews": {"grant_key": secrets.token_hex(32)},
             }
             org = {
                 key: value

@@ -38,8 +38,9 @@ sea-orm-cli generate entity --compact-format --with-prelude none --tables loreba
 
 ## Configuration
 
-`release.previews` and `release.rich_previews` are off by default.
-Public answers 404 to `…/preview[/text]` and `…/preview-grants[/renewals]`.
+`release.rich_previews` is off by default.
+Public answers 404 to `…/preview[/text|/listing]` and
+`…/preview-grants[/renewals]`.
 
 Values load from defaults, the `--config` JSON file, the `--dotenv` file and
 `LOREBAY__` environment variables, in that order. Names are case-insensitive;
@@ -61,7 +62,7 @@ changes no process environment. Relative paths use the working directory. The de
 | `bases.web` | `http://127.0.0.1:8080` | Public web base; omission logs one notice |
 | `bases.api` | Web origin + `/api` | Web API `/v1`, OAuth protocol and issuer base; stock Docker/native nginx covers default bases only: custom API prefixes require updating the content upload location and the device per-caller map in [nginx.conf.in](../../deploy/common/nginx.conf.in), then validating with `nginx -t` and reloading nginx |
 | `bases.mcp` | Web origin + `/mcp` | Base of each namespace's MCP address, `<base>/<namespace>`, and allowed Origin |
-| `bases.previews` | None | Base for public `/previews/…` paths, without `exit_code`: `{token}/still/{width}` and `{token}/display` serve a grant's images (501 with `previews` off), other paths answer 501; omission uses the web base. The shipped [nginx.conf.in](../../deploy/common/nginx.conf.in) hides tokens only under `/previews/`, so a base with its own path needs that map and location changed |
+| `bases.previews` | None | Base for public `/previews/…` paths, without `exit_code`: `{token}/still/{width}`, `/display`, `/pages/{n}[/strip]` and `/sprite` serve a grant's images (501 with `previews` off), other paths answer 501; omission uses the web base. The shipped [nginx.conf.in](../../deploy/common/nginx.conf.in) hides tokens only under `/previews/`, so a base with its own path needs that map and location changed |
 | `org.name` | `Team` | 1..100 characters, with at least one non-whitespace character |
 | `org.slug` | `team` | 1..63 lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit; words on the [shared reserved list](../../libs/rust/types/src/reserved.rs) and all one- or two-character words are refused |
 | `org.bootstrap` | `true` | Off refuses a users file |

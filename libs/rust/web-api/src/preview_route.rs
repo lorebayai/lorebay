@@ -18,6 +18,9 @@ pub fn preview_image_routes<S: WebApiState>() -> Router<S> {
     Router::new()
         .route("/previews/{token}/still/{width}", get(still::<S>))
         .route("/previews/{token}/display", get(display::<S>))
+        .route("/previews/{token}/pages/{n}", get(page::<S>))
+        .route("/previews/{token}/pages/{n}/strip", get(page_strip::<S>))
+        .route("/previews/{token}/sprite", get(sprite::<S>))
 }
 
 const GRANT_REFUSED: ErrorCode = ErrorCode {
@@ -46,6 +49,36 @@ async fn display<S: WebApiState>(
 ) -> Result<Response, Response> {
     let Path(token) = path.map_err(|_| refused())?;
     image(&state, &token, Some(PreviewPart::Display)).await
+}
+
+async fn page<S: WebApiState>(
+    State(state): State<S>,
+    path: Result<Path<(String, String)>, PathRejection>,
+) -> Result<Response, Response> {
+    let Path((token, number)) = path.map_err(|_| refused())?;
+    image(&state, &token, page_number(&number).map(PreviewPart::Page)).await
+}
+
+async fn page_strip<S: WebApiState>(
+    State(state): State<S>,
+    path: Result<Path<(String, String)>, PathRejection>,
+) -> Result<Response, Response> {
+    let Path((token, number)) = path.map_err(|_| refused())?;
+    let part = page_number(&number).map(PreviewPart::PageStrip);
+    image(&state, &token, part).await
+}
+
+async fn sprite<S: WebApiState>(
+    State(state): State<S>,
+    path: Result<Path<String>, PathRejection>,
+) -> Result<Response, Response> {
+    let Path(token) = path.map_err(|_| refused())?;
+    image(&state, &token, Some(PreviewPart::Sprite)).await
+}
+
+fn page_number(text: &str) -> Option<u32> {
+    let number = text.parse::<u32>().ok()?;
+    (number > 0 && number.to_string() == text).then_some(number)
 }
 
 async fn image<S: WebApiState>(

@@ -27,6 +27,9 @@ assert rows == [
     ("default", "$uri"),
     ('"~^/previews/[^/]+/still/[^/]+$"', '"/previews/{token}/still/{width}"'),
     ('"~^/previews/[^/]+/display$"', '"/previews/{token}/display"'),
+    ('"~^/previews/[^/]+/pages/[^/]+$"', '"/previews/{token}/pages/{n}"'),
+    ('"~^/previews/[^/]+/pages/[^/]+/strip$"', '"/previews/{token}/pages/{n}/strip"'),
+    ('"~^/previews/[^/]+/sprite$"', '"/previews/{token}/sprite"'),
     ('"~^/previews/"', "unmatched"),
 ], rows
 assert re.search(r"log_format lorebay_redacted [^;]*\$lorebay_logged_uri\b", rendered), "log_format"
@@ -39,7 +42,8 @@ if "--no-docker" in sys.argv[1:]:
 compose = run(
     "docker", "compose", "--env-file", HERE.parent / "docker/example.env",
     "-f", HERE.parent / "docker/compose.yml", "config", "--format", "json",
-    capture_output=True, env={**os.environ, "ACTIONS_KEY": "check"},
+    capture_output=True,
+    env={**os.environ, "ACTIONS_KEY": "check", "PREVIEWS_GRANT_KEY": "check"},
 )
 details = json.loads(compose.stdout)
 IMAGE = details["services"]["nginx"]["image"]

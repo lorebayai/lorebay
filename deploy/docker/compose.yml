@@ -6,6 +6,7 @@ services:
     restart: unless-stopped
     environment:
       LOREBAY__IDENTITY__HASH_KEY: ${HASH_KEY:?Set HASH_KEY}
+      LOREBAY__PREVIEWS__GRANT_KEY: ${PREVIEWS_GRANT_KEY:?Set PREVIEWS_GRANT_KEY}
       LOREBAY__BASES__WEB: https://${DOMAIN:?Set DOMAIN}${HTTPS_SUFFIX:-}
       LOREBAY__ORG__SLUG: ${ORG_SLUG:-team}
       LOREBAY__ORG__NAME: ${ORG_NAME:-Team}

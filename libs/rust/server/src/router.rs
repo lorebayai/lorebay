@@ -429,7 +429,6 @@ fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
         ))
         .merge(file_routes())
         .merge(space_page_api_routes(state))
-        .merge(previews::operation_routes(state))
         .merge(gate(
             lorebay_auth::profile_routes(),
             state,
