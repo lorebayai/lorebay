@@ -52,18 +52,7 @@ pub(super) async fn run(command: SpaceCommand, store: &Store, mode: OutputMode) 
             agent_ok,
             agent_role,
             visibility,
-        } => {
-            create(
-                store,
-                space_request(
-                    Some(name),
-                    None,
-                    (agent_ok, agent_role),
-                    (visibility, None, None),
-                ),
-            )
-            .await
-        }
+        } => create(store, new_space(name, (agent_ok, agent_role), visibility)).await,
         SpaceCommand::Join { space } => join(store, &space).await,
         SpaceCommand::JoinAsOwner { space, yes } => join_as_owner(store, &space, yes, mode).await,
         SpaceCommand::JoinPrompt {
@@ -332,6 +321,14 @@ async fn create(store: &Store, request: Value) -> Result<Outcome> {
         .await?;
     cache_space_value(&session.store, session.sign_in.id, &body).await?;
     Ok(space_output(body))
+}
+
+fn new_space(
+    name: String,
+    agents: (Option<bool>, Option<AddedRole>),
+    visibility: Option<SpaceVisibility>,
+) -> Value {
+    space_request(Some(name), None, agents, (visibility, None, None))
 }
 
 fn space_request(
