@@ -18,7 +18,7 @@ use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response, required_text};
 use crate::links::{self, Given, Link};
 use crate::output::{self, Outcome, Render};
-use crate::writes::WriteKey;
+use crate::writes::{WriteKey, bound_elsewhere};
 
 use super::records::{self, RecordKind, Target};
 use super::{Listing, agent_files, next_page, read_page, shown_of_total, space_members};
@@ -32,6 +32,8 @@ struct Record {
     kept: bool,
     /// The entry revision an address names, for a new comment.
     version: Option<i64>,
+    /// Confirmed and sent before, its reply unread.
+    sent: bool,
 }
 
 impl Record {
@@ -46,6 +48,7 @@ impl Record {
             label,
             kept,
             version: None,
+            sent: false,
         })
     }
 
@@ -53,8 +56,8 @@ impl Record {
         format!("{}/{COMMENTS}{tail}", self.path)
     }
 
-    /// The record this write was first sent for, so a resend can't reach another.
-    async fn bound(self, write: &WriteKey) -> Result<Self> {
+    /// Binds the write to this record, so that a resend can't reach another.
+    async fn bind(&self, write: &WriteKey) -> Result<()> {
         let space = self.space.id.as_deref().unwrap_or_default();
         let target = WriteTarget::builder()
             .id(Uuid::parse_str(space).map_err(|_| invalid_response())?)
@@ -62,13 +65,10 @@ impl Record {
             .label(Some(self.label.clone()))
             .build();
         let kept = write.bind_target(&self.space.session.store, target).await?;
-        Ok(Self {
-            path: kept.path.unwrap_or(self.path),
-            label: kept.label.unwrap_or(self.label),
-            space: self.space,
-            kept: self.kept,
-            version: self.version,
-        })
+        if kept.path.as_ref() != Some(&self.path) {
+            return Err(bound_elsewhere());
+        }
+        Ok(())
     }
 }
 
@@ -140,8 +140,9 @@ async fn write(
 ) -> Result<Outcome> {
     let session = record.space.session.clone();
     let key = WriteKey::begin_with_target(&session.store, &session.sign_in).await?;
+    // Returns without finishing, which could drop the target another run still needs.
+    record.bind(&key).await?;
     let result = async {
-        let record = record.bound(&key).await?;
         let call = (method, &*record.path(&tail));
         let body = Http::new()?
             .authorized_keyed(&session, call, request, &key)
@@ -197,34 +198,21 @@ async fn remove(
     (input, comment): (&str, i64),
     (yes, mode): (bool, OutputMode),
 ) -> Result<Outcome> {
-    if !yes && !io::stdin().is_terminal() {
-        return Err(Failure::local(
-            CLI_CANCELLED,
-            "This needs confirming. Run it again with --yes.",
-        ));
-    }
     let record = resolve(store, supplied, input).await?;
-    let session = record.space.session.clone();
-    let key = WriteKey::begin_with_target(&session.store, &session.sign_in).await?;
-    let result = async {
-        let path = record.path(&format!("/{comment}/text"));
-        if key.target(&session.store).await?.is_none() {
-            confirm_removal(&session, &path, (yes, mode)).await?;
+    let tail = format!("/{comment}/text");
+    if !record.sent {
+        if !yes && !io::stdin().is_terminal() {
+            return Err(Failure::local(
+                CLI_CANCELLED,
+                "This needs confirming. Run it again with --yes.",
+            ));
         }
-        let record = record.bound(&key).await?;
-        let path = record.path(&format!("/{comment}/text"));
-        let confirmed = json!({"confirm": true});
-        let call = (Method::DELETE, path.as_str());
-        let body = Http::new()?
-            .authorized_keyed(&session, call, Some(&confirmed), &key)
-            .await?;
-        let sentence = format!("Removed the text of comment {comment} on {}.", record.label);
-        Ok(Outcome::sentence(body, sentence))
+        confirm_removal(&record.space.session, &record.path(&tail), (yes, mode)).await?;
     }
-    .await;
-    let exit = result.as_ref().err().map_or(0, Failure::exit_code);
-    key.finish(&session.store, exit).await?;
-    result
+    let confirmed = json!({"confirm": true});
+    let call = (Method::DELETE, tail);
+    let done = ("Removed the text of", Some(comment));
+    write(record, call, Some(&confirmed), done).await
 }
 
 async fn confirm_removal(
@@ -303,6 +291,7 @@ async fn saved(space: &Space) -> Result<Option<Record>> {
             label: target.label?,
             kept: false,
             version: None,
+            sent: true,
         })
     }))
 }

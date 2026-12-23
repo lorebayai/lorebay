@@ -13,7 +13,7 @@ use crate::credentials::{Session, Store, WriteTarget};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response, required_text};
 use crate::output::{self, Outcome};
-use crate::writes::WriteKey;
+use crate::writes::{WriteKey, bound_elsewhere};
 
 use super::api_path;
 
@@ -32,40 +32,47 @@ pub(super) async fn run(
         Some(id) => Some(Uuid::parse_str(&id).map_err(|_| Failure::not_found())?),
         None => given,
     };
-    let write = WriteKey::begin_with_target(store, &session.sign_in).await?;
-    let result = async {
-        // A removal sent before keeps its person: the name may be someone else's by now.
-        if let Some(sent) = write.target(store).await? {
+    // A removal sent before keeps its person: the name may be someone else's by now.
+    let sent = WriteKey::saved_target(store, &session.sign_in).await?;
+    let (id, labels, preview, note) = match sent {
+        Some(sent) => {
             let id = sent.id.to_string();
             let labels = labels(&session, &id).await?;
-            let sent = (
-                Value::Array(Vec::new()),
-                ". That finishes the removal sent before.",
-            );
-            return confirmed(&session, &id, &write, &labels, sent).await;
+            let note = ". That finishes the removal sent before.";
+            (id, labels, Value::Array(Vec::new()), note)
         }
-        let id = match id {
-            Some(id) => id.to_string(),
-            None => {
-                let name = person.unwrap_or_default();
-                let found = people_named(&Http::new()?, &session, &name).await?;
-                only_one(&found, &name, mode)?
-            }
-        };
-        remove(&session, &id, &write, (yes, mode)).await
+        None => {
+            let id = match id {
+                Some(id) => id.to_string(),
+                None => {
+                    let name = person.unwrap_or_default();
+                    let found = people_named(&Http::new()?, &session, &name).await?;
+                    only_one(&found, &name, mode)?
+                }
+            };
+            let (labels, preview) = ask(&session, &id, (yes, mode)).await?;
+            (id, labels, preview, "")
+        }
+    };
+    let write = WriteKey::begin_with_target(store, &session.sign_in).await?;
+    let person = Uuid::parse_str(&id).map_err(|_| invalid_response())?;
+    let target = WriteTarget::builder().id(person).build();
+    // Returns without finishing, which could drop the person another run still needs.
+    if write.bind_target(store, target).await?.id != person {
+        return Err(bound_elsewhere());
     }
-    .await;
+    let result = confirmed(&session, &id, &write, &labels, (preview, note)).await;
     let exit = result.as_ref().err().map_or(0, Failure::exit_code);
     write.finish(store, exit).await?;
     result
 }
 
-async fn remove(
+/// Shows what the removal changes and returns once the person agrees to it.
+async fn ask(
     session: &Session,
     id: &str,
-    write: &WriteKey,
     (yes, mode): (bool, OutputMode),
-) -> Result<Outcome> {
+) -> Result<(Labels, Value)> {
     let preview = preview(&Http::new()?, session, &person_path(session, id)?).await?;
     let labels = labels(session, id).await?;
     let (org, name) = (&labels.org, &labels.name);
@@ -100,10 +107,7 @@ async fn remove(
             }
         })?;
     }
-    let person = Uuid::parse_str(id).map_err(|_| invalid_response())?;
-    let target = WriteTarget::builder().id(person).build();
-    write.bind_target(&session.store, target).await?;
-    confirmed(session, id, write, &labels, (preview, "")).await
+    Ok((labels, preview))
 }
 
 struct Labels {

@@ -1,6 +1,7 @@
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
 use std::process::Output;
+use tokio::process::Child;
 use tokio::time::timeout;
 
 use serde_json::{Value, json};
@@ -201,8 +202,18 @@ pub fn path_commands(segment: &str) -> Vec<Vec<&str>> {
 }
 
 pub async fn terminal_answer(server: &Server, args: &[&str], answer: &[u8]) -> Output {
-    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
     use std::io::Write;
+    let (child, mut master) = terminal(server, args);
+    master.write_all(answer).unwrap();
+    timeout(super::WAIT, child.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+/// A command at a terminal, with the end that types into it.
+pub fn terminal(server: &Server, args: &[&str]) -> (Child, File) {
+    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
     use std::os::unix::ffi::OsStrExt;
     let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
     grantpt(&master).unwrap();
@@ -214,10 +225,5 @@ pub async fn terminal_answer(server: &Server, args: &[&str], answer: &[u8]) -> O
         .open(OsStr::from_bytes(name.to_bytes()))
         .unwrap();
     let child = server.cli(args).stdin(slave).spawn().unwrap();
-    let mut master = File::from(master);
-    master.write_all(answer).unwrap();
-    timeout(super::WAIT, child.wait_with_output())
-        .await
-        .unwrap()
-        .unwrap()
+    (child, File::from(master))
 }

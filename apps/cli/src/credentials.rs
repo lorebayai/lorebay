@@ -252,10 +252,11 @@ impl CliSignIn {
     fn is_replaced_by(&self, new: &Self) -> bool {
         match &self.namespace_id {
             Some(id) => new.namespace_id.as_ref() == Some(id),
-            // Sign-ins saved without an ID may name no person either.
+            // An address can pass to another org; a person's ID shows it is the same one.
             None => {
                 self.namespace == new.namespace
-                    && (self.person_id.is_none() || self.person_id == new.person_id)
+                    && self.person_id.is_some()
+                    && self.person_id == new.person_id
             }
         }
     }

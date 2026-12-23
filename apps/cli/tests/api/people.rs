@@ -1,9 +1,13 @@
+use std::io::Write;
 use std::sync::atomic::Ordering;
 
 use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::time::timeout;
 
 use crate::helpers::{
-    SECOND_USERNAME, Server, assert_json_error, assert_success, body, list_items, terminal_answer,
+    SECOND_USERNAME, Server, WAIT, assert_json_error, assert_success, body, list_items, terminal,
+    terminal_answer,
 };
 use crate::network::{LOSE_PERSON_REMOVE, Proxy};
 
@@ -96,6 +100,41 @@ async fn person_remove_keeps_to_confirmed_person_when_name_passes_on_after_lost_
         String::from_utf8_lossy(&again.stdout).contains("That finishes the removal sent before.")
     );
     assert_eq!(person_id(&proxy.server, "bobby").await, bobby);
+}
+
+#[tokio::test]
+async fn person_remove_sends_nothing_when_another_run_confirmed_another_person() {
+    let mut proxy = Proxy::start().await;
+    proxy.login().await;
+    proxy.server.add_users(&["anna", "bobby"]).await;
+    proxy.server.enable_username_changes().await;
+    let anna = person_id(&proxy.server, "anna").await;
+    let bobby = person_id(&proxy.server, "bobby").await;
+    let remove = ["person", "remove", "anna"];
+    let (mut first, mut keyboard) = terminal(&proxy.server, &remove);
+    let mut shown = BufReader::new(first.stderr.take().unwrap()).lines();
+    let asked = async { while !shown.next_line().await.unwrap().unwrap().ends_with("[y/N]") {} };
+    timeout(WAIT, asked).await.unwrap();
+    for (id, name) in [(&anna, "zed"), (&bobby, "anna")] {
+        let rename = ["person", "change", id, "--name", name];
+        assert_success(&proxy.server.run(&rename).await);
+    }
+    proxy.fault.store(LOSE_PERSON_REMOVE, Ordering::SeqCst);
+    let second = terminal_answer(&proxy.server, &remove, b"y\n").await;
+    assert_eq!(second.status.code(), Some(8));
+
+    keyboard.write_all(b"y\n").unwrap();
+    let refused = timeout(WAIT, shown.next_line()).await.unwrap().unwrap();
+
+    assert!(refused.unwrap_or_default().contains("nothing was sent"));
+    assert!(
+        !timeout(WAIT, first.wait())
+            .await
+            .unwrap()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(person_id(&proxy.server, "anna").await, anna);
 }
 
 async fn removable_team() -> Server {

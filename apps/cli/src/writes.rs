@@ -244,6 +244,14 @@ fn missing_write_entry(store: &Store) -> Failure {
     }
 }
 
+/// A write that already holds another target sends nothing and keeps it.
+pub(crate) fn bound_elsewhere() -> Failure {
+    Failure::local(
+        CLI_CREDENTIALS,
+        "Another run of this command is changing something else, so nothing was sent. Run it again.",
+    )
+}
+
 fn another_command_finished() -> Failure {
     Failure::local(
         CLI_CREDENTIALS,
