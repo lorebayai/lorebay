@@ -9,18 +9,20 @@ newer on `PATH`.
 ## Install
 
 ```bash
-agy plugin install https://github.com/lorebayai/lorebay/tree/<ref>/skill && agy mcp add lorebay <mcp>
+agy plugin install https://github.com/lorebayai/lorebay/tree/<ref>/skill &&
+  agy mcp add lorebay <mcp>
 ```
 
 `<ref>` is the server's release tag, or `main` for a server built from `main`;
 its `skill/` folder must hold `.antigravity-plugin/`. `<mcp>` is your
-namespace's MCP address, found as in [the skill's README](../skill/README.md#usage).
+namespace's MCP address, found as in [the skill's
+README](../skill/README.md#usage).
 
 ## Sign in
 
-In `agy`, open `/mcp`, choose `lorebay` and then **Authenticate**. Confirm in the
-browser and paste the code back into `agy`. To reconnect, choose **Sign Out**
-there first, then **Authenticate**.
+In `agy`, open `/mcp`, choose `lorebay` and then **Authenticate**. Confirm in
+the browser and paste the code back into `agy`. To reconnect, choose **Sign
+Out** there first, then **Authenticate**.
 
 Then join a space as [the skill's README](../skill/README.md#usage) describes.
 
@@ -58,10 +60,10 @@ for them, as with `list_arrivals`.
 
 ## Which sign-in the hooks use
 
-The hooks use the access token `agy` saved for the `lorebay` server's address in
-`~/.gemini/antigravity-cli/mcp_oauth_tokens.json`. They never change that file or
-use its refresh token. An expired access token stays the one they use until
-`agy` renews it, at its next Lorebay call.
+The hooks use the access token `agy` saved for the `lorebay` server's address
+in `~/.gemini/antigravity-cli/mcp_oauth_tokens.json`. They never change that
+file or use its refresh token. An expired access token stays the one they use
+until `agy` renews it, at its next Lorebay call.
 
 When that file holds no sign-in for the address, the hooks look in
 `~/.gemini/antigravity/` and `~/.gemini/antigravity-ide/` and use the unexpired
