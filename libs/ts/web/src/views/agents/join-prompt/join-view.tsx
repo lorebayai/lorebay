@@ -32,6 +32,7 @@ import {
 import { Check, Copy, ChevronRight, Link2, Plug } from "lucide-react";
 import {
   useContext,
+  useEffect,
   useId,
   useRef,
   useState,
@@ -391,6 +392,17 @@ function ConnectionCopy({
   const pending = useRef(false);
   const accepted = useRef(false);
   const [refusal, setRefusal] = useState(false);
+
+  useEffect(() => {
+    if (state !== "copied") return;
+    const timer = setTimeout(() => {
+      accepted.current = false;
+      setState("idle");
+    }, 2000);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [state]);
 
   function accept() {
     if (accepted.current) return;

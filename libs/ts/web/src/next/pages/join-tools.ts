@@ -39,6 +39,8 @@ export function namesThisServer(mcpAddress: string, server: string): boolean {
   const own = URL.parse(mcpAddress);
   const named = URL.parse(withScheme ? input : `https://${input}`);
   if (!own || !named) return false;
+  if (named.username || named.password || named.search || named.hash)
+    return false;
   const path = named.pathname.replace(/\/+$/u, "");
   const base = own.pathname.slice(0, own.pathname.lastIndexOf("/"));
   return (
