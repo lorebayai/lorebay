@@ -171,7 +171,7 @@ function spendLabel(spend: MyAgentsSpendReport) {
 function TaskText({ task }: { task: TaskLabel }) {
   return (
     <>
-      <span className={styles.taskKey}>{task.key}</span> {task.title}
+      <span className={styles.taskKey}>{task.key}</span> <bdi>{task.title}</bdi>
     </>
   );
 }
@@ -250,7 +250,9 @@ function RequestDetail({
                 </span>
               )}
             </p>
-            <p className={styles.quote}>“{request.question}”</p>
+            <p className={styles.quote} dir="auto">
+              “<bdi>{request.question}</bdi>”
+            </p>
           </div>
           {request.figure && (
             <span className={styles.amount}>{request.figure}</span>
@@ -509,7 +511,7 @@ export function MyAgents({
   const phone = size === "phone";
   const desktopCount = (
     <div className={styles.summary}>
-      <p className={styles.lead}>
+      <p className={styles.lead} dir="auto">
         {countLabel(rows.length, "agent")}. <span>{waitLabel} on you.</span>
       </p>
       <CountStrip name="My agents by status" items={counts} />

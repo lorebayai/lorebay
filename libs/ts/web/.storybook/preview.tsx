@@ -2,6 +2,9 @@ import {
   directionGlobalType,
   withDirection,
 } from "../../ui/.storybook/direction";
+import { withLocale } from "../../ui/.storybook/locale";
+import { uiMessages } from "@lorebay/ui/messages";
+import { webMessages } from "../messages";
 import type { Preview } from "@storybook/react-vite";
 import { useEffect, type ReactNode } from "react";
 import "@lorebay/ui/styles.css";
@@ -75,6 +78,11 @@ const preview = {
       </FoundationGlobals>
     ),
     withDirection,
+    withLocale((locale) => ({
+      brand: "Lorebay",
+      ui: uiMessages(locale),
+      web: webMessages(locale),
+    })),
   ],
   parameters: {
     backgrounds: { disable: true },

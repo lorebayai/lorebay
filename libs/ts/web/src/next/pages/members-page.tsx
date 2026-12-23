@@ -1,9 +1,10 @@
 import { host } from "@host";
 import { notFound } from "next/navigation";
+import { getLocale } from "next-intl/server";
 
 import { isReleased } from "../../capabilities";
-import { coreRoles } from "../../host";
 import { requestAddress } from "../../server/address";
+import { coreRoles } from "../../server/core-roles";
 import { readDiscovery } from "../../server/discovery";
 import { frameAvailability } from "../../server/frame-counts";
 import { gate } from "../../server/gate";
@@ -43,7 +44,8 @@ export async function MembersPageView({
   const full = new URL(address, host.bases.web);
   const search = await searchParams;
   const adapter = host.roleAdapter;
-  const roles = adapter ? host.roles : coreRoles;
+  const locale = await getLocale();
+  const roles = adapter ? host.roles(locale) : coreRoles(locale);
 
   const result = await guardedRead(address, async () => {
     const access = await gate(routeId);
@@ -55,7 +57,11 @@ export async function MembersPageView({
     ]);
     if (namespace.kind === "personal") return { kind: "personal" } as const;
 
-    const { released, restrictedTo } = frameAvailability(discovery, namespace);
+    const { released, restrictedTo } = frameAvailability(
+      discovery,
+      namespace,
+      locale,
+    );
     const query = membersQuery(
       search,
       roles.map(({ id }) => id),
@@ -111,7 +117,7 @@ export async function MembersPageView({
       };
     }
 
-    const ctx = slotContext(discovery, namespace, null);
+    const ctx = slotContext(discovery, namespace, null, locale);
     const members = roster.items.map(project);
     const selectedMember = selectedPerson ? project(selectedPerson) : undefined;
 

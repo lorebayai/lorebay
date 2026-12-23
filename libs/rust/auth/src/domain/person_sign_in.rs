@@ -128,6 +128,7 @@ pub struct Identity {
     pub(crate) rate_limits: Arc<dyn RateLimitStore>,
     pub(crate) hash_key: HashKey,
     pub(crate) registration_window: FixedRateLimit,
+    pub(crate) sign_up_window: FixedRateLimit,
     pub(crate) device_window: FixedRateLimit,
     pub(crate) device_verification_window: FixedRateLimit,
     #[builder(default = Arc::new(Notify::new()))]
@@ -183,6 +184,7 @@ impl Identity {
             .map_or_else(password_check_slots, |store| {
                 Arc::clone(&store.password_checks)
             });
+        let [registration, sign_up, device, device_verification] = rate_windows(config)?;
         Ok(Self::builder()
             .hash_key(hash_key)
             .org_tenant(org_tenant)
@@ -200,21 +202,10 @@ impl Identity {
                     .get::<Arc<dyn RateLimitStore>>()
                     .context("missing RateLimitStore")?,
             )
-            .registration_window(rate_window(
-                config.registration_rate_limit,
-                config.registration_rate_window_seconds,
-                "registration_rate_limit",
-            )?)
-            .device_window(rate_window(
-                config.device_rate_limit,
-                config.device_rate_window_seconds,
-                "device_rate_limit",
-            )?)
-            .device_verification_window(rate_window(
-                config.device_verification_rate_limit,
-                config.device_verification_rate_window_seconds,
-                "device_verification_rate_limit",
-            )?)
+            .registration_window(registration)
+            .sign_up_window(sign_up)
+            .device_window(device)
+            .device_verification_window(device_verification)
             .setup_link_used(parts.get::<Arc<dyn SetupLinkUsedCallback>>())
             .build())
     }
@@ -247,11 +238,7 @@ pub(super) async fn check_password_attempt(
     username: &str,
     password: &Secret<String>,
 ) -> Result<(LimiterKey, Uuid), PasswordAttemptError> {
-    let login = canonical_login(username);
-    let address_key = state.identity.address_limit_key(SIGN_IN_PREFIX, address);
-    let username_key = state
-        .identity
-        .username_limit_key(SIGN_IN_USERNAME_PREFIX, login.as_str());
+    let (address_key, username_key) = password_limit_keys(state, address, username);
     check_two_rate_limits(
         state.identity.rate_limits.as_ref(),
         &address_key,
@@ -278,6 +265,21 @@ pub(super) async fn check_password_attempt(
     Ok((address_key, account_id))
 }
 
+/// The keys a password sign-in counts against: the client address, then the login.
+pub(super) fn password_limit_keys(
+    state: &AuthState,
+    address: IpAddr,
+    username: &str,
+) -> (LimiterKey, LimiterKey) {
+    let login = canonical_login(username);
+    (
+        state.identity.address_limit_key(SIGN_IN_PREFIX, address),
+        state
+            .identity
+            .username_limit_key(SIGN_IN_USERNAME_PREFIX, login.as_str()),
+    )
+}
+
 const PASSWORD_LIMIT_WINDOW: Duration = Duration::from_secs(900);
 const PASSWORD_ADDRESS_ATTEMPTS: NonZeroU32 = non_zero(5);
 const PASSWORD_ADDRESS_FIRST_WAIT: Duration = Duration::from_secs(1);
@@ -293,7 +295,33 @@ const fn non_zero(value: u32) -> NonZeroU32 {
     }
 }
 
-fn password_address_limit() -> FixedRateLimit {
+/// The registration, sign-up, device and device-verification windows, in that order.
+fn rate_windows(config: &Config) -> anyhow::Result<[FixedRateLimit; 4]> {
+    Ok([
+        rate_window(
+            config.registration_rate_limit,
+            config.registration_rate_window_seconds,
+            "registration_rate_limit",
+        )?,
+        rate_window(
+            config.sign_up_rate_limit,
+            config.sign_up_rate_window_seconds,
+            "sign_up_rate_limit",
+        )?,
+        rate_window(
+            config.device_rate_limit,
+            config.device_rate_window_seconds,
+            "device_rate_limit",
+        )?,
+        rate_window(
+            config.device_verification_rate_limit,
+            config.device_verification_rate_window_seconds,
+            "device_verification_rate_limit",
+        )?,
+    ])
+}
+
+pub(super) fn password_address_limit() -> FixedRateLimit {
     FixedRateLimit::doubling(
         PASSWORD_LIMIT_WINDOW,
         PASSWORD_ADDRESS_ATTEMPTS,
@@ -302,7 +330,7 @@ fn password_address_limit() -> FixedRateLimit {
     )
 }
 
-fn password_username_limit() -> FixedRateLimit {
+pub(super) fn password_username_limit() -> FixedRateLimit {
     FixedRateLimit::doubling(
         PASSWORD_LIMIT_WINDOW,
         PASSWORD_USERNAME_ATTEMPTS,

@@ -40,6 +40,7 @@ cargo run -p lorebay-cli -- task show T-1 --space acme/team --results
 cargo run -p lorebay-cli -- task history T-1 --space acme/team
 cargo run -p lorebay-cli -- task cancel '<task-id>' --reason 'No longer needed' --yes --space acme/team
 cargo run -p lorebay-cli -- file list --space acme/team
+cargo run -p lorebay-cli -- file storage --space acme/team
 cargo run -p lorebay-cli -- file download F-1 --space acme/team --to ./downloads
 cargo run -p lorebay-cli -- pin list --space acme/team --kind file
 cargo run -p lorebay-cli -- pin add 'acme/team#F-1' --version 1
@@ -65,6 +66,7 @@ cargo run -p lorebay-cli -- knowledge approve <proposal-uuid> --space acme/team 
 cargo run -p lorebay-cli -- knowledge decline <proposal-uuid> --space acme/team --reason not_needed --text 'Superseded' --hash <hash>
 cargo run -p lorebay-cli -- request approve lorebay.example.com/r/7hq2xk4p
 cargo run -p lorebay-cli -- request answer R-3 'Ship the stable release' --space acme/team
+cargo run -p lorebay-cli -- search T-41 --space acme/team
 cargo run -p lorebay-cli -- context show --space acme/team
 cargo run -p lorebay-cli -- context set --space acme/team --revision <rev> --body-file - < notes.md
 cargo run -p lorebay-cli -- open https://lorebay.example.com/acme/team/tasks/T-1
@@ -73,7 +75,7 @@ cargo run -p lorebay-cli -- logout
 ```
 Sign in per server/namespace (`--namespace`) via device code; `login` alone uses the last server or asks.
 A fresh sign-in opens the browser. In Claude Code and Codex shells, commands act as the agent (`--rationale` on `request create`/`change`/`delete`).
-`--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available. Multiple task continuations go to stderr.
+`--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available.
 `member list` nests agents in its Agents column and JSON. `--space` takes a slug or `<namespace>/<space>`.
 `request approve`/`decline` decide Approvals or Knowledge proposals (`approve`
 opens browser for joins; `--no-wait` exits 5). `answer` uses `--proposal-id`.

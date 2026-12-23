@@ -6,14 +6,14 @@ use lorebay_core::{
     AgentDeparture, AgentIdentity, AskQuestion, CallTarget, Caller, CancelTaskInput, CreatedTask,
     LibraryState, NewKnowledgeEntry, NewSpace, PersonDetails, PersonRequestContent,
     PersonRequestSource, PersonRequestStatus, PersonRequestTarget, PursuitTarget, SpaceChanges,
-    SpaceRole, TargetKind, TaskCancelCode, TaskCancelReason, TaskEnding, TaskFinishInput,
-    TaskResultDraft, TaskResultInput, TaskState, TenantKind, WriteOperation, add_person,
-    add_space_member, ask_question, authorize_repeat, cancel_task, change_person, change_space,
-    claim_task, create_knowledge_entry, create_space_as_owner, create_task, decide_agent_join,
-    finish_task, list_space_members, plan_task, pursue_goal, read_agent_admissions,
-    read_person_request, read_person_request_after_withdrawal, read_person_request_by_id,
-    read_person_request_in_namespace, read_space, remove_agent, remove_space_member, set_goal,
-    submit_person_request, withdraw_person_request,
+    SpaceMemberFilters, SpaceRole, TargetKind, TaskCancelCode, TaskCancelReason, TaskEnding,
+    TaskFinishInput, TaskResultDraft, TaskResultInput, TaskState, TenantKind, WriteOperation,
+    add_person, add_space_member, ask_question, authorize_repeat, cancel_task, change_person,
+    change_space, claim_task, create_knowledge_entry, create_space_as_owner, create_task,
+    decide_agent_join, finish_task, is_admitted_agent, list_space_members, plan_task, pursue_goal,
+    read_agent_admissions, read_person_request, read_person_request_after_withdrawal,
+    read_person_request_by_id, read_person_request_in_namespace, read_space, remove_agent,
+    remove_space_member, set_goal, submit_person_request, withdraw_person_request,
 };
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, LockType, Order, Query};
 use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};
@@ -628,7 +628,8 @@ async fn assert_departure_once(fixture: &Fixture, last_space: &str) -> Result<()
         lorebay_core::create_space_for_agent(
             state,
             &personal,
-            NewSpace::new("Unavailable".into(), None)?
+            NewSpace::new("Unavailable".into(), None)?,
+            false
         )
         .await,
         Err(lorebay_core::SpaceError::FeatureUnsupported)
@@ -637,6 +638,7 @@ async fn assert_departure_once(fixture: &Fixture, last_space: &str) -> Result<()
         state,
         &fixture.agent,
         NewSpace::new("Agent-owned work".into(), None)?,
+        false,
     )
     .await?;
     assert_eq!(created.space.role, lorebay_core::SpaceRole::Contributor);
@@ -1935,4 +1937,64 @@ async fn check_hidden_knowledge_target(
     assert_eq!(hidden.code(), expected.code());
     assert_eq!(hidden.to_string(), expected.to_string());
     Ok(())
+}
+
+#[tokio::test]
+async fn join_space_keeps_admission_when_removed_agent_waits() {
+    super::with_postgres(async |fixture| waiting_rejoin(fixture).await.unwrap()).await;
+    super::with_sqlite(async |fixture, _| waiting_rejoin(fixture).await.unwrap()).await;
+}
+
+async fn waiting_rejoin(fixture: &Fixture) -> Result<()> {
+    let agent = wait_to_rejoin(fixture).await?;
+    assert_eq!(listed_joined_at(fixture, agent, false).await?, Some(None));
+    let transaction = fixture.database.begin().await?;
+    let tenant = &fixture.person.tenant_id;
+    assert!(is_admitted_agent(&transaction, tenant, Uuid::parse_str(agent)?).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn remove_agent_lists_no_former_agent_when_rejoin_waits() {
+    super::with_postgres(async |fixture| removed_rejoin(fixture).await.unwrap()).await;
+    super::with_sqlite(async |fixture, _| removed_rejoin(fixture).await.unwrap()).await;
+}
+
+async fn removed_rejoin(fixture: &Fixture) -> Result<()> {
+    let agent = wait_to_rejoin(fixture).await?;
+    remove_agent(&fixture.state, &fixture.person, SPACE, agent, true).await?;
+    assert_eq!(listed_joined_at(fixture, agent, true).await?, None);
+    Ok(())
+}
+
+/// Removes the admitted agent, then leaves it waiting for a lead's OK to rejoin.
+async fn wait_to_rejoin(fixture: &Fixture) -> Result<&str> {
+    fixture.space().await;
+    let (state, owner) = (&fixture.state, &fixture.person);
+    let agent = fixture.agent.agent()?;
+    let ask = SpaceChanges::new(None, None, None, Some(true), None)?;
+    state
+        .run_write(async |write| change_space(write, owner, SPACE, ask).await)
+        .await?;
+    remove_agent(state, owner, SPACE, agent, true).await?;
+    fixture.join_agent(&fixture.agent, SPACE).await;
+    Ok(agent)
+}
+
+/// The listed agent's `joined_at`; `None` when the list leaves the agent out.
+async fn listed_joined_at(
+    fixture: &Fixture,
+    agent: &str,
+    former: bool,
+) -> Result<Option<Option<i64>>> {
+    let filters = SpaceMemberFilters {
+        former,
+        ..Default::default()
+    };
+    let members =
+        list_space_members(&fixture.state, &fixture.person, SPACE, page(), filters).await?;
+    let mut agents = members.items.iter().flat_map(|row| &row.agents);
+    Ok(agents
+        .find(|row| row.agent.id == agent)
+        .map(|row| row.joined_at))
 }

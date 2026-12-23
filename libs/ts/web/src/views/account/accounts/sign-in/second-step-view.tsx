@@ -104,7 +104,7 @@ export function SecondStepView(props: SecondStepViewProps) {
           )
         }
       >
-        <p className={styles.lead}>
+        <p className={styles.lead} dir="auto">
           {verification.kind === "locked"
             ? `Too many tries. Try again at ${verification.retryTime}.`
             : "You have no backup codes left."}
@@ -140,7 +140,7 @@ export function SaveBackupCodesView({
         </Button>
       }
     >
-      <p className={styles.lead}>
+      <p className={styles.lead} dir="auto">
         Each code signs you in once if you lose your phone. You’ll only see
         these codes now.
       </p>
@@ -192,7 +192,7 @@ export function SetUpAgainView({
         )
       }
     >
-      <p className={styles.lead}>
+      <p className={styles.lead} dir="auto">
         You signed in with a backup code. Set up your authenticator app again to
         continue.
       </p>
@@ -296,7 +296,11 @@ function SecondStepForm({
         </Button>
       }
     >
-      {codeRules && <p className={styles.lead}>{codeRules[method]}</p>}
+      {codeRules && (
+        <p className={styles.lead} dir="auto">
+          {codeRules[method]}
+        </p>
+      )}
       {verification.kind === "refused" && (
         <Notice tone="warning" role="status">
           {refusal ?? "We couldn’t check the code. Try again."}

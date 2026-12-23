@@ -1,4 +1,5 @@
 import { host } from "@host";
+import { getLocale } from "next-intl/server";
 
 import { listAgents, type AgentListPage } from "../../api/agents";
 import { requestAddress } from "../../server/address";
@@ -43,7 +44,8 @@ async function readJoinControl(
     memberSpaces.find(({ role }) => role !== "viewer") ?? memberSpaces[0];
   if (!presetSpace) return undefined;
   try {
-    const answer = await readJoinPrompt(namespace, presetSpace.slug);
+    const answer = await readJoinPrompt(namespace, presetSpace.id);
+    if (answer.space.id !== presetSpace.id) return undefined;
     return {
       spaceId: presetSpace.id,
       prompt: answer.prompt,
@@ -193,7 +195,7 @@ export default async function MyAgentsPage({
     otherNamespaces,
   } = result.value;
 
-  const ctx = slotContext(discovery, namespace, null);
+  const ctx = slotContext(discovery, namespace, null, await getLocale());
   const refusalEntries: [string, React.ReactNode][] = [];
   if (host.slots.agentRefusalEnd) {
     for (const item of initialPage.items) {

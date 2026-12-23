@@ -32,7 +32,8 @@ const initial = (extraProblem?: string) => ({
   discoveryUnavailable: false,
   recovery: true,
   botCheck: false,
-  oidc: false,
+  oidc: true,
+  signUpMode: "hosted" as "hosted" | "run",
   secondStep: "off" as SecondStep,
 });
 type SecondStepCall = Parameters<typeof answerSecondStep>[1];
@@ -107,7 +108,9 @@ export async function startBackend(
             "web_api",
             "sign_in",
             "search_by_name",
-            ...(state.oidc ? ["social_sign_in"] : []),
+            ...(variant === "hosted"
+              ? ["profile", ...(state.oidc ? ["social_sign_in"] : [])]
+              : []),
             ...(variant === "hosted" ? ["sign_up"] : []),
             ...(variant === "hosted" && state.recovery ? ["recovery"] : []),
             ...(variant === "second-step"
@@ -141,7 +144,7 @@ export async function startBackend(
           capabilities: {
             sign_up: variant === "hosted" ? "open" : null,
             flow_modes: {
-              sign_up: variant === "hosted" ? "hosted" : "run",
+              sign_up: variant === "hosted" ? state.signUpMode : "run",
               recovery: "run",
               email_change: "run",
               social_sign_in: "run",
@@ -154,7 +157,13 @@ export async function startBackend(
             sign_in_methods: {
               password: true,
               email_link: false,
-              oidc: state.oidc ? [{ id: "google", name: "Google" }] : [],
+              oidc:
+                variant === "hosted" && state.oidc
+                  ? [
+                      { id: "google", name: "Google" },
+                      { id: "github", name: "GitHub" },
+                    ]
+                  : [],
               device_code: false,
             },
             bot_check: state.botCheck
@@ -268,6 +277,7 @@ export async function startBackend(
             knowledge: 0,
             files: 0,
           },
+          member_preview: [],
         })),
         next_cursor: null,
       });

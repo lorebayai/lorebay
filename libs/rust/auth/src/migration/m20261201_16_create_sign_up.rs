@@ -5,7 +5,8 @@ use sea_orm_migration::schema::{
 };
 
 use super::identifiers::{
-    Account, SetupLink, SetupLinkConfirm, SignUpAllowlist, SpacePerson, SpaceTenant,
+    Account, SetupLink, SetupLinkConfirm, SignInAttemptReceipt, SignUpAllowlist, SpacePerson,
+    SpaceTenant,
 };
 use super::{index, length};
 
@@ -16,6 +17,14 @@ pub(crate) struct Migration;
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(sign_up_allowlist()).await?;
+        manager.create_table(sign_in_attempt_receipt()).await?;
+        manager
+            .create_index(index(
+                "sign_in_attempt_receipt_received_at_idx",
+                SignInAttemptReceipt::Table,
+                [SignInAttemptReceipt::ReceivedAt],
+            ))
+            .await?;
         manager.create_table(setup_link()).await?;
         manager
             .create_index(index(
@@ -72,6 +81,19 @@ fn sign_up_allowlist() -> TableCreateStatement {
             "sign_up_allowlist_address_key_check",
             length(SignUpAllowlist::AddressKey).eq(64),
         ))
+        .to_owned()
+}
+
+fn sign_in_attempt_receipt() -> TableCreateStatement {
+    Table::create()
+        .table(SignInAttemptReceipt::Table)
+        .col(uuid(SignInAttemptReceipt::Key))
+        .col(timestamp_with_time_zone(SignInAttemptReceipt::ReceivedAt))
+        .primary_key(
+            Index::create()
+                .name("sign_in_attempt_receipt_pkey")
+                .col(SignInAttemptReceipt::Key),
+        )
         .to_owned()
 }
 

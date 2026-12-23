@@ -183,7 +183,7 @@ async fn assert_done(response: Response) -> Result<()> {
     Ok(())
 }
 
-async fn get(client: &Client, address: SocketAddr, path: &str) -> Result<Value> {
+pub(super) async fn get(client: &Client, address: SocketAddr, path: &str) -> Result<Value> {
     Ok(client
         .get(format!("http://{address}{path}"))
         .send()

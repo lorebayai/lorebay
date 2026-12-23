@@ -178,7 +178,7 @@ pub async fn cancel_task(
     )
     .await?;
     confirm_abandoned(write, caller, &row, input.confirm).await?;
-    let holder = holding_session(&row);
+    let (target_agent, target_session) = cancel_target(&row);
     let before = current_flags(write, &row, now).await?;
     change_state(
         &mut row,
@@ -193,19 +193,7 @@ pub async fn cancel_task(
         .reset_all()
         .update(write.transaction())
         .await?;
-    if let Some((agent_id, session)) = holder
-        && !caller.is_agent()
-    {
-        let created_at = row.ended_at.unwrap_or(stored_time(now)?);
-        let arrival = NewArrival::cancellation(
-            (row.space_id, agent_id),
-            row.id,
-            stored_id(caller.person_id()),
-            session,
-            created_at,
-        );
-        write.queue_arrival(require_stored_id(&caller.tenant_id)?, arrival);
-    }
+    record_cancel_arrival(write, caller, &row, (target_agent, target_session), now).await?;
     task_event(
         write,
         &caller.tenant_id,
@@ -218,13 +206,40 @@ pub async fn cancel_task(
     super::tasks::task_write_response(write, caller, row, cleaner.into_removals()).await
 }
 
-fn holding_session(row: &task::Model) -> Option<(Uuid, Option<(Uuid, String)>)> {
-    let agent_id = row.holder.or(row.agent_id)?;
+/// The agent a cancellation is told to, and the session that held the task.
+pub(super) fn cancel_target(row: &task::Model) -> (Option<Uuid>, Option<(Uuid, String)>) {
+    let agent = row.holder.or(row.agent_id);
     let session = row
         .holder
-        .filter(|holder| *holder == agent_id)
         .and(row.holding_sign_in_id.zip(row.holding_session_key.clone()));
-    Some((agent_id, session))
+    (agent, session)
+}
+
+async fn record_cancel_arrival(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    row: &task::Model,
+    (target_agent, target_session): (Option<Uuid>, Option<(Uuid, String)>),
+    now: i64,
+) -> Result<(), TaskError> {
+    if caller.is_agent() {
+        return Ok(());
+    }
+    let Some(agent_id) = target_agent else {
+        return Ok(());
+    };
+    let created_at = row.ended_at.unwrap_or(stored_time(now)?);
+    write.queue_arrival(
+        require_stored_id(&caller.tenant_id)?,
+        NewArrival::cancellation(
+            (row.space_id, agent_id),
+            row.id,
+            stored_id(caller.person_id()),
+            target_session,
+            created_at,
+        ),
+    );
+    Ok(())
 }
 
 pub(super) async fn task_episodes<C: ConnectionTrait>(
@@ -1255,7 +1270,8 @@ async fn finish_canceled_task(
     queue_upstream_canceled(write, tenant, &ended_ids).await?;
     let stored_tenant = require_stored_id(tenant)?;
     for child in held {
-        if let Some((parent_id, (agent_id, session))) = child.parent_id.zip(holding_session(&child))
+        if let (Some(parent_id), (Some(agent_id), session)) =
+            (child.parent_id, cancel_target(&child))
         {
             let target = (child.space_id, agent_id);
             write.queue_arrival(

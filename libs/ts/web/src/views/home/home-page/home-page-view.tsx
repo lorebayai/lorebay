@@ -61,6 +61,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { useTranslations } from "#translator";
 import { widgetLanes } from "./layout";
 import { homeSentence } from "./sentence";
 
@@ -227,7 +228,9 @@ const paginationLabels = {
   page: (number: string) => `Page ${number}`,
   range: (range: ReactNode, total: ReactNode) => (
     <>
-      {range} of {total}
+      <bdi>
+        {range} of {total}
+      </bdi>
     </>
   ),
 };
@@ -397,25 +400,29 @@ function EmptySpaceContact({
   href?: string;
   onNavigate?: (href: string) => void;
 }) {
-  const name = <bdi>{owner.name}</bdi>;
+  const t = useTranslations();
   return (
     <span dir="auto">
-      Ask{" "}
-      {href ? (
-        <Link
-          variant="prose"
-          className={css.ownerLink}
-          href={href}
-          onClick={(event) => {
-            followRouteLink(event, href, onNavigate);
-          }}
-        >
-          {name}
-        </Link>
-      ) : (
-        name
-      )}{" "}
-      to add you to a space.
+      {t.rich("web.home.emptySpace.askOwner", {
+        name: owner.name,
+        contact: (chunks) => {
+          const name = <bdi>{chunks}</bdi>;
+          return href ? (
+            <Link
+              variant="prose"
+              className={css.ownerLink}
+              href={href}
+              onClick={(event) => {
+                followRouteLink(event, href, onNavigate);
+              }}
+            >
+              {name}
+            </Link>
+          ) : (
+            name
+          );
+        },
+      })}
     </span>
   );
 }
@@ -436,6 +443,18 @@ function EditLayoutButton({
     >
       Edit layout
     </Button>
+  );
+}
+
+function Greeting({ text, name }: { text: string; name: string }) {
+  const at = text.lastIndexOf(name);
+  if (at < 0) return text;
+  return (
+    <>
+      {text.slice(0, at)}
+      <bdi>{name}</bdi>
+      {text.slice(at + name.length)}
+    </>
   );
 }
 
@@ -1497,7 +1516,11 @@ function HomePageContent({
       />
     ) : kind === "changes" ? (
       <>
-        {staleAge && <p className={css.stale}>Last updated {staleAge}</p>}
+        {staleAge && (
+          <p className={css.stale} dir="auto">
+            Last updated <bdi>{staleAge}</bdi>
+          </p>
+        )}
         <HomeSinceYouLooked
           spaces={spaces}
           activityHref={activityHref}
@@ -1645,7 +1668,9 @@ function HomePageContent({
           }
         >
           {staleAge && !offline && kind !== "changes" && (
-            <p className={css.stale}>Last updated {staleAge}</p>
+            <p className={css.stale} dir="auto">
+              Last updated <bdi>{staleAge}</bdi>
+            </p>
           )}
           {body}
         </WidgetCard>
@@ -2024,10 +2049,13 @@ function HomePageContent({
               <PageHeader title="Home" />
             ) : (
               <header className={css.pageHead}>
-                <h1 className={css.sentence} data-home-heading>
+                <h1 className={css.sentence} data-home-heading dir="auto">
                   <span className={css.sentenceMeasure} aria-hidden="true">
                     <span className={css.sentenceGreeting}>
-                      {initialSentence.greeting}
+                      <Greeting
+                        text={initialSentence.greeting}
+                        name={firstName}
+                      />
                       {initialSentence.clauses.length ? " " : ""}
                     </span>
                     {initialSentence.clauses.map((clause, index) => (
@@ -2050,7 +2078,7 @@ function HomePageContent({
                   </span>
                   <span aria-live="polite">
                     <span className={css.sentenceGreeting}>
-                      {sentence.greeting}
+                      <Greeting text={sentence.greeting} name={firstName} />
                       {sentence.clauses.length ? " " : ""}
                     </span>
                     {sentence.clauses.map((clause, index) => {

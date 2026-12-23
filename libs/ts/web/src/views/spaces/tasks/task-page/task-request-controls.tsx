@@ -37,7 +37,9 @@ export function TaskRequestPager({
         onClick={onPrevious}
       />
       <span className={css.pagerCount} aria-live="polite">
-        {position} of {total}
+        <bdi>
+          {position} of {total}
+        </bdi>
       </span>
       <IconButton
         size={size}
@@ -96,7 +98,11 @@ export function TaskApprovalEvidence({
           </ul>
         )
       )}
-      {meanwhile && <p className={css.meanwhile}>Meanwhile: {meanwhile}</p>}
+      {meanwhile && (
+        <p className={css.meanwhile}>
+          Meanwhile: <bdi>{meanwhile}</bdi>
+        </p>
+      )}
       {gate && (
         <p className={css.policy}>
           Ask before: <q>{gate}</q>
@@ -410,7 +416,11 @@ export function ReadOnlyTaskRequestDetail({
   if (unavailableReason) {
     return (
       <>
-        {age && <span>Asked {age} ago</span>}
+        {age && (
+          <span dir="auto">
+            Asked <bdi>{age} ago</bdi>
+          </span>
+        )}
         {availability === "read-only" ? (
           <CapabilityLine cause="read-only">{unavailableReason}</CapabilityLine>
         ) : (

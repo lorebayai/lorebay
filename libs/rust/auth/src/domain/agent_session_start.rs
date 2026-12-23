@@ -3,7 +3,7 @@ use std::slice::from_ref;
 use lorebay_core::{
     AgentAdmission, AgentIdentity, ArrivalsList, CallTarget, Caller, CallerError,
     DeliveryAgentSource, DeliveryMode, DeliveryRequest, Page, PageOptions, Person, SessionDelivery,
-    Space, and_list, deliver_session, person_by_id, read_agent_session_start_spaces,
+    SessionStart, Space, and_list, deliver_session, person_by_id, read_agent_session_start_spaces,
     read_agent_session_start_tasks, read_agent_waiting, resolve_space,
 };
 use sea_orm::TransactionTrait;
@@ -43,7 +43,8 @@ pub async fn get_space_session_start(
     let mut caller = caller.clone();
     caller.agent_session_key = session.map(str::to_owned);
     lorebay_core::record_agent_call(&state.library, &caller).await?;
-    read_space_session_start(state, &caller, space_id, session).await
+    let start = read_space_session_start(state, &caller, space_id, session).await?;
+    Ok(serde_json::to_value(start).map_err(anyhow::Error::from)?)
 }
 
 /// Assembles a response after the Host has recorded the final named-agent call.
@@ -52,7 +53,7 @@ pub async fn read_space_session_start(
     caller: &Caller,
     space_id: &str,
     session: Option<&str>,
-) -> Result<Value, NamedAgentError> {
+) -> Result<SessionStart, NamedAgentError> {
     super::named_agents::validate_session_key(session)?;
     let (_, mut connection) = connection_caller(state, caller).await?;
     let agent = caller.agent.clone().ok_or(CallerError::AgentNotNamed)?;
@@ -71,9 +72,7 @@ pub async fn read_space_session_start(
     )
     .await?;
     match delivery {
-        Some(SessionDelivery::Start(start)) => {
-            Ok(serde_json::to_value(*start).map_err(anyhow::Error::from)?)
-        }
+        Some(SessionDelivery::Start(start)) => Ok(*start),
         Some(SessionDelivery::Context(_)) | None => Err(NamedAgentError::NotFound),
     }
 }
@@ -349,8 +348,8 @@ async fn no_space_start_response(
     generic: bool,
 ) -> Result<Value, NamedAgentError> {
     let waiting = read_agent_waiting(&state.library, caller, generic).await?;
-    lorebay_core::record_session_start_floor(&state.library, caller, waiting.arrival_floor_seq)
-        .await?;
+    let floor = waiting.arrival_floor_seq;
+    lorebay_core::record_session_start_floor(&state.library, caller, floor, &[]).await?;
     let words = lorebay_core::agent_space_words(&state.library, caller).await?;
     let next_step = state
         .library
@@ -398,9 +397,15 @@ async fn active_start_without_part5(
     (spaces, pending, generic): (&Page<Space>, &[AgentAdmission], bool),
 ) -> Result<Value, NamedAgentError> {
     let waiting = read_agent_waiting(&state.library, caller, generic).await?;
-    lorebay_core::record_session_start_floor(&state.library, caller, waiting.arrival_floor_seq)
-        .await?;
     let part2 = read_agent_session_start_tasks(&state.library, caller).await?;
+    let floor = waiting.arrival_floor_seq;
+    lorebay_core::record_session_start_floor(
+        &state.library,
+        caller,
+        floor,
+        &part2.sent_back_arrivals,
+    )
+    .await?;
     let mut response = json!({
         "agent": agent,
         "sponsor": {"id": sponsor.id, "name": sponsor.name},

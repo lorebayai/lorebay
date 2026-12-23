@@ -198,7 +198,7 @@ function ChangeBody({
   );
   const total = parts.reduce((sum, { value }) => sum + value, 0);
   const summary = (
-    <p className={styles.lead}>
+    <p className={styles.lead} dir="auto">
       {countLabel(total, "change")}{" "}
       <span>in {space?.name ?? countLabel(changes.length, "space")}.</span>
     </p>

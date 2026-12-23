@@ -1,6 +1,7 @@
 import "server-only";
 
 import { host } from "@host";
+import { getLocale } from "next-intl/server";
 
 import { routePath } from "../../routes";
 import { webAddress } from "../../server/address";
@@ -28,6 +29,7 @@ export async function readSpacePage(scope: {
     readReleasedSurfaces(),
     host.restrictedTo ? readDiscovery() : undefined,
   ]);
+  const locale = await getLocale();
   const spaceEntries =
     discovery &&
     visibleModeEntries(
@@ -36,6 +38,7 @@ export async function readSpacePage(scope: {
         capabilities: discovery.capabilities,
         surfaces: released,
         space: { id: space.id, slug: space.slug },
+        locale,
       }),
     );
   const navigation: RouteNavigation = {

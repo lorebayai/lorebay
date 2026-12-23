@@ -69,3 +69,23 @@ export const WorstCaseOnPhone = {
     />
   ),
 } satisfies Story;
+
+const mixedDraft = `## مراجعة سياسة الاسترداد
+
+راجعت ليلى الطلب #4821 وأعادت $640 إلى العميل.
+Dana approved the refund.
+
+- راجع المهمة T-41.
+- Check the returns terms.`;
+
+export const RightToLeft = {
+  tags: ["rtl"],
+  render: () => <EntryEditorStory initial={mixedDraft} />,
+} satisfies Story;
+
+export const RightToLeftPhone = {
+  ...RightToLeft,
+  tags: ["rtl"],
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <EntryEditorStory initial={mixedDraft} phone />,
+} satisfies Story;

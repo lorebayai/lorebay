@@ -1,14 +1,16 @@
 use lorebay_core::{VendorMark, VendorStrength, derive_vendor_mark};
-use lorebay_database::Database;
-use lorebay_types::{Clock, UnixMillisError, unix_millis};
+use lorebay_http::RateLimitReservation;
+use lorebay_types::{LimiterKey, UnixMillisError, unix_millis};
 use sea_orm::{DbErr, Set};
 use serde::Deserialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
+use crate::AuthState;
 use crate::domain::stored::stored_time;
 use crate::domain::{encode_random_id, primary_key, random_uuid};
 use crate::entity::oauth_client::ActiveModel;
+use crate::rate_limit::RateLimitError;
 use crate::repository::OAuthClientRepository;
 
 #[derive(Debug, Error)]
@@ -17,6 +19,8 @@ pub(crate) enum OAuthClientError {
     Database(#[from] DbErr),
     #[error(transparent)]
     Random(#[from] getrandom::Error),
+    #[error(transparent)]
+    RateLimit(#[from] RateLimitError),
     #[error(transparent)]
     Timestamp(#[from] UnixMillisError),
 }
@@ -60,10 +64,11 @@ impl RegisteredClientMetadata {
     }
 }
 
+/// Stores the client and counts it against `key`; a client that isn't stored isn't counted.
 pub(crate) async fn register_client(
-    database: &Database,
+    state: &AuthState,
     input: NewOAuthClient,
-    clock: &dyn Clock,
+    key: &LimiterKey,
 ) -> Result<String, OAuthClientError> {
     let client_id = random_uuid()?;
     let model = ActiveModel {
@@ -71,13 +76,55 @@ pub(crate) async fn register_client(
         client_id: Set(client_id),
         client_name: Set(input.client_name),
         metadata: Set(input.metadata),
-        created_at: Set(stored_time(unix_millis(clock.now())?)?),
+        created_at: Set(stored_time(unix_millis(state.clock.now())?)?),
         first_authorized_at: Set(None),
     };
-    let transaction = database.begin_write().await?;
+    let mut reservations = Vec::new();
+    match insert_counted(state, model, key, &mut reservations).await {
+        Ok(()) => Ok(encode_random_id(client_id)),
+        // A refusal keeps its count, so the wait it set turns later requests away unread.
+        Err(error @ OAuthClientError::RateLimit(RateLimitError::Exceeded { .. })) => Err(error),
+        Err(error) => {
+            for reservation in reservations {
+                if let Err(error) = state
+                    .identity
+                    .rate_limits
+                    .release_reservation(reservation)
+                    .await
+                {
+                    tracing::warn!(%error, "could not release registration attempt");
+                }
+            }
+            Err(error)
+        }
+    }
+}
+
+async fn insert_counted(
+    state: &AuthState,
+    model: ActiveModel,
+    key: &LimiterKey,
+    reservations: &mut Vec<RateLimitReservation>,
+) -> Result<(), OAuthClientError> {
+    let identity = &state.identity;
+    let transaction = state.database.begin_write().await?;
+    let reserved = identity
+        .registration_window
+        .reserve(
+            identity.rate_limits.as_ref(),
+            &transaction,
+            key,
+            reservations,
+        )
+        .await;
+    if let Err(RateLimitError::Exceeded { .. }) = reserved {
+        // The database limiter's wait is only kept if this transaction commits.
+        state.database.commit_write(transaction).await?;
+        return Ok(reserved?);
+    }
+    reserved?;
     OAuthClientRepository::new(&transaction)
         .insert(model)
         .await?;
-    database.commit_write(transaction).await?;
-    Ok(encode_random_id(client_id))
+    Ok(state.database.commit_write(transaction).await?)
 }

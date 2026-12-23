@@ -387,12 +387,10 @@ async fn request_reminder_shows_chat_footer_when_readers_agent_can_relay() -> Re
         "Sam's reminder needs the chat footer"
     );
     ensure!(
-        dana_mail
-            .text
-            .as_deref()
-            .is_some_and(|text| text.contains("Answer on the page.")
-                && !text.contains("your own agent's chat")),
-        "Dana's reminder has only the page footer"
+        dana_mail.text.as_deref().is_some_and(
+            |text| text.contains("waits on you in") && !text.contains("Answer on the page")
+        ),
+        "Dana's reminder says nothing about where to answer: the button does"
     );
     server.stop().await;
     Ok(())
@@ -415,24 +413,18 @@ async fn question_waiting_email_shows_chat_footer_when_readers_agent_can_relay()
         ask_question(&server, &juno, space_id, &to, arguments).await?;
     }
     let server = restart_delivering(server, &issuer, &stub_url).await?;
-    for (address, footer) in [
-        (
-            "alice@example.com",
-            "Answer on the page or in your own agent's chat.",
-        ),
-        ("bob@example.com", "Answer on the page."),
-    ] {
+    for (address, has_chat) in [("alice@example.com", true), ("bob@example.com", false)] {
         let mail = wait_for_mail(&stub, 0, ACT_DOMAIN, address, |mail| {
             mail.subject
                 .as_deref()
                 .is_some_and(|subject| subject.contains("Which region?"))
         })
         .await?;
+        let text = mail.text.context("the question email has a text part")?;
         ensure!(
-            mail.text
-                .as_deref()
-                .is_some_and(|text| text.contains(footer)),
-            "{address} needs the footer: {footer}"
+            text.contains("Answer on the page or in your own agent's chat.") == has_chat
+                && text.contains("Answer on the page") == has_chat,
+            "{address}: only a reader with a chat is told where to answer"
         );
     }
     server.stop().await;

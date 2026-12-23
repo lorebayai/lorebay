@@ -21,6 +21,7 @@ import re
 import shlex
 import signal
 import ssl
+import stat
 import subprocess
 import tempfile
 import time
@@ -71,6 +72,9 @@ MAX_SESSIONS = 128
 MAX_REPO_AGENTS = 128
 GIT_TIMEOUT_SECONDS = 0.5
 STOP_REMINDER_COOLDOWN_SECONDS = 1800.0
+ANTIGRAVITY_APPS = ("antigravity-cli", "antigravity", "antigravity-ide")
+ANTIGRAVITY_SIGN_INS = "mcp_oauth_tokens.json"
+SAVED_RESULT_MAX_BYTES = 2 * 1024 * 1024
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 MCP_PROTOCOL_VERSION = "2026-07-28"
 # Web firewalls refuse Python's default User-Agent.
@@ -114,6 +118,8 @@ CHOICE_FIELDS = (
 CHOICE_SNAPSHOT_FIELDS = ("agent_id", "agent_name", "space_id", "space_slug", "server")
 USER_QUESTION_TOOLS = frozenset({"AskUserQuestion"})
 _UNSET = object()
+# Antigravity reads an answer from every hook, so one with nothing to say still prints `{}`.
+_wrote_output = False
 
 
 class _DeadlineExceeded(Exception):
@@ -311,7 +317,25 @@ def _classify_plugin_path(path: Path, codex_dir: Path, claude_dir: Path) -> str 
     return None
 
 
+def _antigravity_plugin_data() -> Path | None:
+    """`~/.gemini/<app>/plugin_data/<plugin>`, the only data folder an Antigravity hook uses."""
+    raw = os.environ.get("PLUGIN_DATA", "").strip()
+    if not raw:
+        return None
+    path = Path(os.path.realpath(raw))
+    gemini = Path(os.path.realpath(Path.home() / ".gemini"))
+    parts = path.relative_to(gemini).parts if path.is_relative_to(gemini) else ()
+    return path if len(parts) == 3 and parts[0] in ANTIGRAVITY_APPS and parts[1] == "plugin_data" else None
+
+
+def _is_antigravity_hook() -> bool:
+    # Antigravity sets Codex's variables too, so its hooks.json names it in an argument no other hooks.json passes.
+    return sys.argv[2:3] == ["antigravity"]
+
+
 def detect_harness() -> str | None:
+    if _is_antigravity_hook():
+        return "antigravity" if _antigravity_plugin_data() else None
     if os.environ.get("CLAUDE_PLUGIN_OPTION_MCP_URL", "").strip():
         return "claude"
     codex_dir = codex_home().expanduser().resolve()
@@ -351,12 +375,25 @@ def state_paths(harness: str) -> dict[str, Path]:
             base = Path(plugin_data)
             return {name: base / f"{name}.json" for name in names}
         base = claude_config_dir()
+    elif harness == "antigravity":
+        base = _antigravity_plugin_data()
+        return {name: base / f"{name}.json" for name in names}
     else:
         base = codex_home()
     return {name: base / f"lorebay-{name}.json" for name in names}
 
 
+def _read_antigravity_mcp_url() -> str | None:
+    servers = read_json(Path.home() / ".gemini" / "config" / "mcp_config.json").get("mcpServers")
+    lorebay = servers.get("lorebay") if isinstance(servers, dict) else None
+    if not isinstance(lorebay, dict) or lorebay.get("disabled") is True:
+        return None
+    return _normalize_url(lorebay.get("serverUrl") or lorebay.get("url"))
+
+
 def read_mcp_url(harness: str) -> str | None:
+    if harness == "antigravity":
+        return _read_antigravity_mcp_url()
     return _read_claude_mcp_url() if harness == "claude" else _read_codex_mcp_url()
 
 
@@ -452,7 +489,48 @@ def _read_mac_keychain_json(service: str) -> dict[str, Any] | None:
         return None
 
 
+def _read_antigravity_sign_ins(path: Path) -> dict[str, dict[str, Any]] | None:
+    """Tokens by server address: empty without a file, None for a file this can't understand."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    tokens: dict[str, dict[str, Any]] = {}
+    for address, entry in data.items():
+        token = entry.get("token") if isinstance(entry, dict) else None
+        if not isinstance(token, dict) or not _nonempty_str(token.get("access_token")):
+            return None
+        tokens[_normalize_url(address)] = token
+    return tokens
+
+
+def _read_antigravity_token(mcp_url: str) -> str | None:
+    app_dir = _antigravity_plugin_data().parents[1]
+    own = _read_antigravity_sign_ins(app_dir / ANTIGRAVITY_SIGN_INS)
+    # An unreadable file may hold this app's sign-in, so another app's is never taken in its place.
+    if own is None:
+        return None
+    # Even expired: Antigravity renews it, and a hook never changes to another sign-in meanwhile.
+    if mcp_url in own:
+        return _nonempty_str(own[mcp_url]["access_token"])
+    newest: tuple[float, str | None] = (time.time(), None)
+    for app in ANTIGRAVITY_APPS:
+        if app == app_dir.name:
+            continue
+        token = (_read_antigravity_sign_ins(app_dir.parent / app / ANTIGRAVITY_SIGN_INS) or {}).get(mcp_url)
+        expiry = _parse_timestamp(token.get("expiry")) if token else None
+        if expiry is not None and expiry > newest[0]:
+            newest = (expiry, _nonempty_str(token["access_token"]))
+    return newest[1]
+
+
 def read_access_token(harness: str, mcp_url: str) -> str | None:
+    if harness == "antigravity":
+        return _read_antigravity_token(mcp_url)
     cred_path = (claude_config_dir() if harness == "claude" else codex_home()) / ".credentials.json"
     if cred_path.is_file():
         token = _find_token_in_store(read_json(cred_path), harness, mcp_url)
@@ -978,7 +1056,17 @@ def _set_stop_reminder(paths: dict[str, Path], cwd: str, raw_arg: str | None, ha
     return f"Stop reminder is {arg} for {target_path}."
 
 
+def _answer_antigravity(payload: dict[str, Any]) -> None:
+    global _wrote_output
+    sys.stdout.write(json.dumps(payload, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+    _wrote_output = True
+
+
 def _emit_hook_context(event_name: str, text: str) -> int:
+    if _is_antigravity_hook():
+        _answer_antigravity({"injectSteps": [{"systemMessage": {"systemMessage": text}}]})
+        return 0
     payload = {
         "hookSpecificOutput": {
             "hookEventName": event_name,
@@ -1153,6 +1241,8 @@ def _task_status_words(task: dict[str, Any]) -> str:
         return "Working"
     if state == "waiting":
         return "Waiting on a person"
+    if state == "done":
+        return "Declined" if task.get("review") == "declined" else "Returned"
     return ""
 
 
@@ -1378,8 +1468,10 @@ def handle_session_start(payload: dict[str, Any]) -> int:
     harness, mcp_url, namespace, session_id = ctx
     if harness == "claude":
         _write_agent_shell_pointer(mcp_url, session_id)
-    else:
+    elif harness == "codex":
         _write_codex_agent_shell_pointer(mcp_url, session_id)
+    # A conversation with no folder keeps its choice to itself: choices.json is neither read nor written.
+    no_folder = payload.get("no_folder") is True
     raw_cwd = payload.get("cwd")
     real_cwd = os.path.realpath(raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd())
     source = payload.get("source") if isinstance(payload.get("source"), str) else "startup"
@@ -1406,9 +1498,9 @@ def handle_session_start(payload: dict[str, Any]) -> int:
         space = _nonempty_str(existing.get("space_id")) or _nonempty_str(existing.get("space_slug"))
     else:
         start_cwd = real_cwd
-        choices_doc = read_json(paths["choices"])
+        choices_doc = {} if no_folder else read_json(paths["choices"])
         snapshots = choices_doc.get("snapshots") if isinstance(choices_doc.get("snapshots"), dict) else {}
-        git_loc = _git_locations_for_cwd(start_cwd, deadline=deadline)
+        git_loc = None if no_folder else _git_locations_for_cwd(start_cwd, deadline=deadline)
         repo_root = git_loc[0] if git_loc else None
         found = resolve_saved_choice_entry(choices_doc, start_cwd, mcp_url, deadline=deadline, git_loc=git_loc)
         two_agents_worked = _two_agents_worked(sessions_doc, mcp_url, repo_root)
@@ -1578,7 +1670,7 @@ def handle_session_start(payload: dict[str, Any]) -> int:
             fields["space_name"] = space_obj["name"]
 
     has_resolved_agent = isinstance(body.get("agent"), dict) and bool(_nonempty_str(body["agent"].get("id")))
-    if has_resolved_agent and repo_root is None and (deadline - time.monotonic()) > 0.1:
+    if has_resolved_agent and repo_root is None and not no_folder and (deadline - time.monotonic()) > 0.1:
         git_loc = _git_locations_for_cwd(start_cwd, deadline=deadline)
         repo_root = git_loc[0] if git_loc else None
 
@@ -2752,7 +2844,8 @@ def _record_lorebay_tool_use(
     if fields is None and lease_change is None:
         return
 
-    git_loc = git_locations(save_cwd) if fields is not None else None
+    no_folder = payload.get("no_folder") is True
+    git_loc = git_locations(save_cwd) if fields is not None and not no_folder else None
     repo_root, worktree_root = git_loc if git_loc else (None, None)
     answered_confirmation = {"value": False}
 
@@ -2799,7 +2892,7 @@ def _record_lorebay_tool_use(
 
         update_json_file(paths["sessions"], update_session)
 
-    if fields is None:
+    if fields is None or no_folder:
         return
 
     choice_fields = _choice_only_fields(fields)
@@ -3240,8 +3333,12 @@ def _maybe_spawn_mint_renewal_token(
         _clear_mint_in_flight(paths["renewal"], mcp_url)
 
 
+def _runs_workers(harness: str) -> bool:
+    return harness in ("claude", "codex") or (harness == "antigravity" and _antigravity_plugin_data() is not None)
+
+
 def handle_mint_renewal_token(harness: str, mcp_url: str) -> int:
-    if harness not in ("claude", "codex"):
+    if not _runs_workers(harness):
         return 0
     normalized_url = _normalize_url(mcp_url)
     if not normalized_url or not is_allowed_url(normalized_url):
@@ -3290,7 +3387,7 @@ def handle_mint_renewal_token(harness: str, mcp_url: str) -> int:
 
 
 def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
-    if harness not in ("claude", "codex") or not isinstance(session_id, str) or not session_id.strip():
+    if not _runs_workers(harness) or not isinstance(session_id, str) or not session_id.strip():
         return 0
     session_id = session_id.strip()
     normalized_url = _normalize_url(mcp_url)
@@ -3592,6 +3689,13 @@ def handle_pre_tool_use(payload: dict[str, Any]) -> int:
         reason = f"Not run yet. Make this call again and pass these arguments as literal values: {added}"
         decision = {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}
         sys.stdout.write(json.dumps({"hookSpecificOutput": decision}, separators=(",", ":")) + "\n")
+        return 0
+
+    if harness == "antigravity":
+        # Antigravity merges top-level keys only: the general form needs its whole `Arguments` object back.
+        changed = {key: value for key, value in updated.items() if tool_input.get(key) != value}
+        overwrite = {"Arguments": updated} if payload.get("general_call") else changed
+        _answer_antigravity({"decision": "allow", "overwrite": overwrite})
         return 0
 
     hook_specific: dict[str, Any] = {
@@ -3960,6 +4064,91 @@ def handle_stop(payload: dict[str, Any]) -> int:
     return 0
 
 
+def _read_saved_result(conversation_id: str | None, step_idx: Any) -> str | None:
+    """Antigravity cuts a result over 10 KB and saves the whole one in the calling conversation's own folder."""
+    plugin_data = _antigravity_plugin_data()
+    if plugin_data is None or type(step_idx) is not int or step_idx < 0:
+        return None
+    fd = -1
+    try:
+        # The path is built only from checked parts, never from text a result or the payload names.
+        if str(uuid.UUID(conversation_id)) != conversation_id:
+            return None
+        # Each part opens from the folder before it without following links, so none can be swapped after a check.
+        fd = os.open(plugin_data.parents[1], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        for folder in ("brain", conversation_id, ".system_generated", "steps", str(step_idx)):
+            parent, fd = fd, os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(parent)
+        parent, fd = fd, os.open("output.txt", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        os.close(parent)
+        found = os.fstat(fd)
+        if not stat.S_ISREG(found.st_mode) or found.st_uid != os.geteuid():
+            return None
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            # One byte past the cap shows a file that is too large, even one still growing.
+            raw = handle.read(SAVED_RESULT_MAX_BYTES + 1)
+        return raw.decode("utf-8") if len(raw) <= SAVED_RESULT_MAX_BYTES else None
+    except (OSError, TypeError, ValueError):
+        return None
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
+def _from_antigravity(mode: str, payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Antigravity's input under the names the handlers read; None when the hook has nothing to do."""
+    conversation = _nonempty_str(payload.get("conversationId"))
+    root = _nonempty_str(payload.get("rootConversationId")) or conversation
+    # A subagent starts no session of its own; its calls are the main conversation's.
+    if mode == "session-start" and conversation != root:
+        return None
+    workspaces = payload.get("workspacePaths")
+    first = workspaces[0] if isinstance(workspaces, list) and workspaces else None
+    folder = _nonempty_str(payload.get("cwd")) or _nonempty_str(first)
+
+    call = payload.get("toolCall") if isinstance(payload.get("toolCall"), dict) else {}
+    args = call.get("args") if isinstance(call.get("args"), dict) else {}
+    name = _nonempty_str(call.get("name")) or ""
+    general = name == "call_mcp_tool"
+    if general and args.get("ServerName") == "lorebay" and (tool := _nonempty_str(args.get("ToolName"))):
+        name, args = f"mcp__lorebay__{tool}", args.get("Arguments")
+    elif name.startswith("mcp_lorebay_") and name != "mcp_lorebay_":
+        name = "mcp__lorebay__" + name.removeprefix("mcp_lorebay_")
+    elif name == "ask_question":
+        name = "AskUserQuestion"
+
+    result = None if payload.get("error") else payload.get("result")
+    if mode == "post-tool-use" and isinstance(result, str) and LOREBAY_TOOL_RE.match(name):
+        try:
+            json.loads(result)
+        except ValueError:
+            result = _read_saved_result(conversation, payload.get("stepIdx"))
+    return {
+        "session_id": root,
+        # Hooks run inside the plugin's folder, so the handlers must never fall back to the current one.
+        "cwd": folder or payload.get("artifactDirectoryPath"),
+        "no_folder": folder is None,
+        "tool_name": name,
+        "tool_input": args,
+        "tool_response": result,
+        "general_call": general,
+    }
+
+
+def _run_mode(mode: str, payload: dict[str, Any]) -> int:
+    if mode == "session-start":
+        return handle_session_start(payload)
+    if mode == "user-prompt-submit":
+        return handle_user_prompt_submit(payload)
+    if mode == "pre-tool-use":
+        return handle_pre_tool_use(payload)
+    if mode == "post-tool-use":
+        return handle_post_tool_use(payload)
+    if mode == "stop":
+        return handle_stop(payload)
+    return 0
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         return 0
@@ -3985,16 +4174,13 @@ def main() -> int:
         return 0
     if not isinstance(payload, dict):
         return 0
-    if mode == "session-start":
-        return handle_session_start(payload)
-    if mode == "user-prompt-submit":
-        return handle_user_prompt_submit(payload)
-    if mode == "pre-tool-use":
-        return handle_pre_tool_use(payload)
-    if mode == "post-tool-use":
-        return handle_post_tool_use(payload)
-    if mode == "stop":
-        return handle_stop(payload)
+    if not _is_antigravity_hook():
+        return _run_mode(mode, payload)
+    translated = _from_antigravity(mode, payload)
+    if translated is not None:
+        _run_mode(mode, translated)
+    if not _wrote_output:
+        _answer_antigravity({})
     return 0
 
 

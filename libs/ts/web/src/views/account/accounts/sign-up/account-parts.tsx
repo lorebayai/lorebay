@@ -13,11 +13,7 @@ import { Input } from "@lorebay/ui/input";
 import { Link } from "@lorebay/ui/link";
 import { Logo } from "@lorebay/ui/logo";
 import { Notice } from "@lorebay/ui/notice";
-import {
-  OAuthButton,
-  OAuthButtons,
-  type SignInProviderLogo,
-} from "@lorebay/ui/oauth-buttons";
+import { OAuthButton, OAuthButtons } from "@lorebay/ui/oauth-buttons";
 import { OrDivider } from "@lorebay/ui/or-divider";
 import {
   PasswordInput,
@@ -326,7 +322,6 @@ export function NoticeLink(
 
 export function AccountProviders({
   choices,
-  logos,
   busy,
   disabled,
   onPick,
@@ -335,7 +330,6 @@ export function AccountProviders({
   waiting = false,
 }: {
   choices: readonly AccountProvider[];
-  logos?: Readonly<Record<string, SignInProviderLogo>>;
   busy?: AccountBusy;
   disabled?: boolean;
   onPick: (provider: string) => void;
@@ -349,10 +343,6 @@ export function AccountProviders({
     <>
       <OAuthButtons>
         {choices.map((provider) => {
-          const logo =
-            logos && Object.hasOwn(logos, provider.id)
-              ? logos[provider.id]
-              : undefined;
           const props = {
             type: form ? ("submit" as const) : ("button" as const),
             form,
@@ -370,11 +360,7 @@ export function AccountProviders({
             children: `Continue with ${provider.name}`,
           };
           return (
-            <OAuthButton
-              key={provider.id}
-              provider={{ ...provider, logo }}
-              {...props}
-            />
+            <OAuthButton key={provider.id} provider={provider} {...props} />
           );
         })}
       </OAuthButtons>
@@ -480,7 +466,7 @@ export function AccountPasswordField({
         <PasswordInputControl aria-required />
         <PasswordInputToggle />
       </PasswordInput>
-      {hint && <FieldDescription>{hint}</FieldDescription>}
+      {hint && hint !== error && <FieldDescription>{hint}</FieldDescription>}
       <FieldNote error={error} />
     </Field>
   );

@@ -204,6 +204,7 @@ impl AccountInbound {
             .account(account_id)
             .except(input.except)
             .method(method)
+            .lorebay_issued(matches!(input.reason, SessionsEnd::PasskeyRemoved))
             .signed_in_before(before)
             .ended_at(now.fixed_offset())
             .reason(end_reason)

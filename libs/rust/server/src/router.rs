@@ -10,7 +10,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use axum::{Extension, Router};
 use lorebay_auth::{MCP_SURFACE, SecondStepRoute, WEB_API_SURFACE};
-use lorebay_core::{HOME_SURFACE, PINS_SURFACE, PREVIEWS_SURFACE, SEEN_STATE_SURFACE};
+use lorebay_core::{
+    HOME_SURFACE, PINS_SURFACE, PREVIEWS_SURFACE, SEARCH_BY_KEY_SURFACE, SEARCH_BY_NAME_SURFACE,
+    SEEN_STATE_SURFACE,
+};
 use lorebay_http::{
     Config, ListenerKind, NOT_FOUND_GENERIC, ProblemResponse, ProblemSettings, apply_limits,
     apply_listener, apply_problems, omit_exit_codes, openapi_route, without_exit_codes,
@@ -102,6 +105,7 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
     "/v1/me/notification-settings",
     "/v1/me/identities",
     "/v1/me/sessions",
+    "/v1/me/sign-in-attempts",
     "/v1/me/cli-steps",
     "/v1/me/device-requests",
     "/v1/me/username",
@@ -136,6 +140,7 @@ pub(crate) const CORE_NAMESPACE_AREAS: &[&str] = &[
     "people",
     "preview-grants",
     "requests",
+    "search",
     "session-start",
     "sign-ins",
     "since-you-looked",
@@ -416,6 +421,7 @@ fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
         .merge(gate_entry_comments(lorebay_web_api::routes(), state))
         .merge(gate_feed(lorebay_web_api::feed_routes(), state))
         .merge(cli_step_routes(state))
+        .merge(search_routes(state))
         .merge(gate(
             lorebay_auth::link_routes(),
             state,
@@ -477,6 +483,16 @@ fn internal_web_api_routes(state: &AppState) -> Router<AppState> {
             Surface("inbox"),
             Some(WEB_API_SURFACE),
         ))
+}
+
+fn search_routes(state: &AppState) -> Router<AppState> {
+    gate_any(
+        lorebay_web_api::search_routes(),
+        state,
+        &[SEARCH_BY_KEY_SURFACE, SEARCH_BY_NAME_SURFACE],
+        SEARCH_BY_NAME_SURFACE,
+        Some(WEB_API_SURFACE),
+    )
 }
 
 fn cli_step_routes(state: &AppState) -> Router<AppState> {

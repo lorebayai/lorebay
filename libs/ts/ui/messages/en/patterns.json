@@ -1,0 +1,12 @@
+{
+  "errorState": {
+    "genericTitle": "This doesn't exist, or isn't shared with you",
+    "genericWhy": "We can't say which, so that private things stay private.",
+    "genericCheck": "Check that the link is complete, or ask whoever sent it to share it with you.",
+    "signedInAs": "Signed in as <v>{account}</v>",
+    "offlineTitle": "You’re offline",
+    "offlineDetail": "{brand} shows what it last loaded and catches up when you’re back.",
+    "errorTitle": "{brand} couldn’t load this page",
+    "errorDetail": "It’s on our side, and nothing you did is lost. Try again in a minute."
+  }
+}

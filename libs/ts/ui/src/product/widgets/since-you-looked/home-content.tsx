@@ -158,7 +158,9 @@ export function HomeSinceYouLooked({
                 data-empty={total === 0 || undefined}
                 style={{ inlineSize: `${String((total / max) * 100)}%` }}
               >
-                <strong className={css.changeCount}>{changesLabel}</strong>
+                <strong className={css.changeCount}>
+                  <bdi>{changesLabel}</bdi>
+                </strong>
               </span>
             </span>
             {showKinds && kindWords && (

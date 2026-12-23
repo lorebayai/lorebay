@@ -1,10 +1,13 @@
 import type { ReactNode } from "react";
+import { getLocale } from "next-intl/server";
+
 import {
   SettingsSection,
   SettingsReadFailure,
 } from "../../shell/settings-section";
 import { settingsRouteScope } from "../../routes/settings";
 import { host } from "@host";
+import { readPageNames } from "../../server/page-names";
 import {
   redirectWithPageQuery,
   readPageRoutes,
@@ -480,11 +483,10 @@ export default async function LinkNoticePage({
   const entry = pageRoute(match.id, readPageRoutes());
   if (!entry) notFound();
   const { frame, audience } = entry;
+  const title = readPageNames(await getLocale())[match.id] ?? "Settings";
   const wrap = (children: ReactNode) =>
     settingsRouteScope(entry) ? (
-      <SettingsSection title={entry.searchName ?? "Settings"}>
-        {children}
-      </SettingsSection>
+      <SettingsSection title={title}>{children}</SettingsSection>
     ) : (
       children
     );
@@ -563,7 +565,7 @@ export default async function LinkNoticePage({
       <SettingsReadFailure
         detail={page.detail}
         retryHref={full.href}
-        sectionTitle={entry.searchName ?? "Settings"}
+        sectionTitle={title}
       />
     );
   if (page.kind === "failed")

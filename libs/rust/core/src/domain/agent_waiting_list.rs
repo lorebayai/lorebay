@@ -309,7 +309,7 @@ fn validate_audience_filters(
     }
 }
 
-fn audience_refusal(error: anyhow::Error) -> PersonRequestError {
+pub(super) fn audience_refusal(error: anyhow::Error) -> PersonRequestError {
     match error.downcast::<CallerError>() {
         Ok(error) => error.into(),
         Err(error) => error.into(),

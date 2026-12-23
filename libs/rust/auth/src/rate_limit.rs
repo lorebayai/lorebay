@@ -18,6 +18,7 @@ pub(crate) const CONFIRM_LINK_TARGET_PREFIX: &str = "confirm-link-target";
 pub(crate) const DEVICE_SIGN_IN_PREFIX: &str = "device-sign-in";
 pub(crate) const DEVICE_VERIFICATION_PREFIX: &str = "device-verification";
 pub(crate) const REGISTRATION_PREFIX: &str = "registration";
+pub(crate) const REGISTRATION_REFUSED_PREFIX: &str = "registration-refused";
 pub(crate) const SIGN_IN_PREFIX: &str = "sign-in";
 pub(crate) const SIGN_IN_USERNAME_PREFIX: &str = "sign-in-username";
 pub(crate) const SIGN_UP_PREFIX: &str = "sign-up";
@@ -33,8 +34,8 @@ pub(crate) enum RateLimitError {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct FixedRateLimit {
-    window: Duration,
-    limit: AttemptLimit,
+    pub(crate) window: Duration,
+    pub(crate) limit: AttemptLimit,
 }
 
 impl FixedRateLimit {

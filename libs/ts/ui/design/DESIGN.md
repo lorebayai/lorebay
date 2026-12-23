@@ -494,7 +494,11 @@ controls.
   whose language is unknown takes its direction from its first strong letter
   (`dir="auto"`), so its punctuation stays with it. Rows keep one alignment
   edge for scanning while the text inside each row takes its own direction.
-  Free-text inputs use `dir="auto"`.
+  Free-text inputs use `dir="auto"`. Long prose that someone wrote (rendered
+  Markdown, agent quotes, comments, results, plain-text files) is the
+  exception: each paragraph also starts at its own edge, a list takes one side
+  for its markers, and code stays left to right. A line that cuts or clamps text sets
+  `unicode-bidi: plaintext`, so it keeps the beginning.
 - **Values.** Fixed-format values stay whole and left-to-right inside any
   text: IDs such as `T-41` and `#4821`, links, handles, emails, file names,
   versions and code. Amounts, percentages, dates, durations and ratios are
@@ -676,7 +680,9 @@ Only progress indicators loop. Marketing pages add their own rules in
 - Sign-in buttons, sign-in method rows, read-only provider chips and the
   fresh sign-in dialog use each provider's official mark. Pair each mark with
   its readable name. Lorebay, harness and provider logos are the exceptions
-  to the Lucide rule. Account sign-in buttons follow Google's
+  to the Lucide rule. A link card draws GitHub's official mark for an address
+  on github.com and a Lucide glyph for any other host; the words recorded
+  with a link never pick it. Account sign-in buttons follow Google's
   [custom sign-in button spec](https://developers.google.com/identity/branding-guidelines#custom-button),
   with the `provider-button` fill, outline, label and padding and 10px between
   the mark and label. This gives each provider equal prominence.
@@ -3702,8 +3708,9 @@ Every email Lorebay sends, account and activity email alike, uses one
 layout, so they read as the same product.
 
 - Email uses the light color roles only and declares `color-scheme: light`.
-  It stays legible when a client darkens it: no text is set in an image, and
-  the logo has a transparent background.
+  It stays legible when a client darkens it: no text but the logo's is set
+  in an image, and the logo sits on its own small plate in the light page
+  color, which a client that darkens the page leaves as it is.
 - The layout is one column, at most `dialog-max` wide, centered on `surface`.
   The content sits on `surface-raised` with an `outline-subtle` border,
   `lg` corners and `lg` padding. Layout uses tables and inline styles,
@@ -3713,9 +3720,12 @@ layout, so they read as the same product.
 - The title is `headline-md` and the body `body-lg`, with sizes in px,
   because some clients ignore rem. Email loads no font, so they render in
   the Typography fallbacks.
+- No line repeats another. The title says what happened; the body adds only
+  what is new, and no sentence says what the button says.
 - An email has at most one action: a `button-primary` that is
   `control-lg` tall, built from a table cell so it renders without images or
-  stylesheet support. Links in the body are underlined, in `primary`.
+  stylesheet support. Its label says where it goes. Links in the body are
+  underlined, in `primary`.
 - Email has no icons. A status shows as a word on its `-subtle` fill.
 - A digest request or goal row starts with at most one chip and the
   underlined target title link, including its key. Blocking is the only
@@ -3723,7 +3733,8 @@ layout, so they read as the same product.
   title. The line below gives the author and quote in `body-lg` and
   `on-surface`. Put the wait beside the title and any spend, time and counts
   after the quote in muted `body-sm`. Use words for spend and time. Separate
-  rows with `md` spacing and sections with `lg` spacing and a rule.
+  rows with `md` spacing and sections with `lg` spacing and a rule, each
+  under a semibold `body-lg` heading.
 - In a relay copy, each entry gives the decision in bold `body-lg`, then
   its request or entry with its key last, then its provenance in muted
   `body-sm`. Reported words follow in body ink when they differ beyond
@@ -3736,7 +3747,8 @@ layout, so they read as the same product.
 - The footer sits below the content, in `body-sm` and `on-surface-muted`.
 - Email Lorebay sends has a plain-text part with the same title, body,
   action label with its URL, and footer.
-- Images load from absolute URLs on the web app's origin.
+- Images travel inside the message and are addressed by `cid:`, so they show
+  when the server can't be reached and load nothing from the network.
 
 ## Cards in chat
 

@@ -290,10 +290,12 @@ export const SentenceManyPhone: Story = {
   name: "Sentence · Two off track on a phone",
 };
 export const SentenceRtl: Story = {
+  tags: ["rtl"],
   ...story("sentence-rtl"),
   name: "Sentence · Long Arabic goal",
 };
 export const SentenceRtlPhone: Story = {
+  tags: ["rtl"],
   ...story("sentence-rtl", true),
   name: "Sentence · Long Arabic goal on a phone",
 };

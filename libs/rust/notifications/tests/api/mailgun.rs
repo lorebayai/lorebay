@@ -6,8 +6,8 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context, Result, bail, ensure};
 use httpdate::{fmt_http_date, parse_http_date};
 use lorebay_notifications::{
-    Channel, Delivery, EmailClass, MailgunNotifier, Notifier, NotifierAdapter, NotifierConfig,
-    RenderedEmail,
+    Channel, Delivery, EmailClass, InlineImage, MailgunNotifier, Notifier, NotifierAdapter,
+    NotifierConfig, RenderedEmail,
 };
 use serde_json::json;
 use tokio::task::spawn_blocking;
@@ -375,6 +375,13 @@ fn assert_form(request: &Request, from: &str, unsubscribe: Option<&str>) -> Resu
     ] {
         assert_part(&mut parts, name, value)?;
     }
+    let inline = "\r\nContent-Disposition: form-data; name=\"inline\"; filename=\"logo.png\"\r\n\
+                  Content-Type: image/png\r\n\r\npng\r\n";
+    let index = parts
+        .iter()
+        .position(|part| *part == inline)
+        .context("the image the HTML addresses travels inline with the message")?;
+    parts.swap_remove(index);
     if let Some(url) = unsubscribe {
         assert_part(&mut parts, "h:List-Unsubscribe", &format!("<{url}>"))?;
         assert_part(
@@ -428,6 +435,12 @@ fn email_from(
         .text("Read your update.")
         .html("<p>Read your update.</p>")
         .unsubscribe(unsubscribe.map(str::parse).transpose()?)
+        .inline_images(vec![
+            InlineImage::builder()
+                .name("logo.png")
+                .png(b"png".as_slice())
+                .build(),
+        ])
         .build())
 }
 

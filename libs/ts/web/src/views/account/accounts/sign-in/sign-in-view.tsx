@@ -1,7 +1,6 @@
 "use client";
 
 import { Button } from "@lorebay/ui/button";
-import type { SignInProviderLogo } from "@lorebay/ui/oauth-buttons";
 import { useId, useState, type ReactNode } from "react";
 import {
   AccountAuthPanel,
@@ -79,7 +78,6 @@ export function signInNotice(
 export type SignInViewProps = {
   entry?: AccountEntry;
   providers: readonly AccountProvider[];
-  providerLogos?: Readonly<Record<string, SignInProviderLogo>>;
   methods: AccountMethods;
   initialDraft?: Partial<SignInDraft>;
   errors?: Partial<SignInDraft>;
@@ -109,7 +107,6 @@ export type SignInViewProps = {
 export function SignInView({
   entry,
   providers,
-  providerLogos,
   methods,
   initialDraft,
   errors,
@@ -219,7 +216,6 @@ export function SignInView({
         <AccountProviders
           choices={providers}
           form={providerForm}
-          logos={providerLogos}
           busy={busy}
           disabled={offline}
           divider={showForm || methods.passkey}

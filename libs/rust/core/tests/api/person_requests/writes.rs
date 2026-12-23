@@ -8,17 +8,17 @@ use lorebay_core::{
     NewSpace, NewTask, PageOptions, PersonDetails, PersonGrantChanges, PersonRequest,
     PersonRequestAction, PersonRequestContent, PersonRequestError, PersonRequestRejection,
     PersonRequestRevision, PersonRequestSource, PersonRequestStatus, PersonRequestTarget, Position,
-    RevisedPersonRequest, SpaceAccessError, SpaceMemberError, SpaceRole, SpaceRoleCapInput,
-    SubmittedPersonRequest, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding,
-    TaskFinishInput, TaskOutlineContent, TaskOutlineInput, TaskResultDraft, TaskResultInput,
-    TaskTimers, TaskTitle, TenantKind, VersionedKnowledgeTarget, WriteOperation, add_checkpoint,
-    add_person, add_space_member, approve_person_request, ask_question, cancel_task,
-    change_knowledge_entry, change_lapsed_claims, change_person, change_person_grants,
+    ProposalRevisionsTarget, RevisedPersonRequest, SpaceAccessError, SpaceMemberError, SpaceRole,
+    SpaceRoleCapInput, SubmittedPersonRequest, TaskCancelCode, TaskCancelReason, TaskChanges,
+    TaskEnding, TaskFinishInput, TaskOutlineContent, TaskOutlineInput, TaskResultDraft,
+    TaskResultInput, TaskTimers, TaskTitle, TenantKind, VersionedKnowledgeTarget, WriteOperation,
+    add_checkpoint, add_person, add_space_member, approve_person_request, ask_question,
+    cancel_task, change_knowledge_entry, change_lapsed_claims, change_person, change_person_grants,
     change_space_role_cap, change_task, claim_task, create_knowledge_entry, create_space_as_owner,
     create_space_as_owner_in, create_task, decode_task_id, delete_knowledge_entry, delete_task,
     deliver_ordinary_arrivals, finish_task, list_arrivals, list_knowledge_versions,
-    move_knowledge_entry, person_by_id, plan_task, read_events, read_knowledge_entry,
-    read_person_request, read_role, read_space, read_task, read_task_outline,
+    list_request_revisions, move_knowledge_entry, person_by_id, plan_task, read_events,
+    read_knowledge_entry, read_person_request, read_role, read_space, read_task, read_task_outline,
     record_session_start_floor, reject_person_request, remove_person, remove_person_as,
     remove_space_member, revise_person_request, roll_back_knowledge_entry, rule_knowledge,
     submit_person_request, submit_person_requests, withdraw_person_request,
@@ -35,9 +35,9 @@ use uuid::Uuid;
 use super::super::catch_up::{index_change_at, read_seen, seen_at, space_counts};
 use super::super::events::{WAIT, eventually};
 use super::super::helpers::{
-    Fixture, Gates, Pause, Records, SPACE, admit_agent, change_space_member_role, complete, page,
-    put, register, target, wait_for_database_lock_waiters, wait_for_events, with_postgres,
-    with_sqlite,
+    Fixture, Gates, Pause, Records, RefuseRead, SPACE, admit_agent, change_space_member_role,
+    complete, page, put, register, target, wait_for_database_lock_waiters, wait_for_events,
+    with_postgres, with_sqlite,
 };
 use super::super::task_claims::StepClock;
 use crate::space_hold::hold_for_review;
@@ -737,6 +737,138 @@ async fn refuse_stale_and_wrong_child(
         2
     );
     Ok(())
+}
+
+#[tokio::test]
+async fn list_request_revisions_keeps_each_superseded_revision() {
+    with_postgres(async |fixture| superseded_revisions(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| superseded_revisions(fixture).await.unwrap()).await;
+}
+
+async fn superseded_revisions(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (id, proposal) = revised_twice(fixture).await?;
+    let target = ProposalRevisionsTarget::builder()
+        .space(SPACE)
+        .request(id.as_str())
+        .proposal_id(Some(proposal.as_str()))
+        .build();
+
+    let read = async |caller: &Caller, cursor: Option<String>| {
+        let page = PageOptions::builder()
+            .page_size(2_u64)
+            .cursor(cursor)
+            .build();
+        list_request_revisions(&fixture.state, caller, target.clone(), page).await
+    };
+    let first = read(&fixture.person, None).await?;
+    let last = read(&fixture.person, first.next_cursor.clone()).await?;
+    assert_eq!(last.next_cursor, None);
+    let items: Vec<_> = first.items.into_iter().chain(last.items).collect();
+    let kept: Vec<_> = items
+        .iter()
+        .map(|item| {
+            assert_eq!(item.author.id, fixture.agent.person_id);
+            assert_eq!(item.agent, fixture.agent.agent);
+            assert!(item.at > 0);
+            assert_eq!(item.rationale.as_deref(), Some("Improve the guide"));
+            (
+                (item.revision, item.current, item.base_version),
+                (item.content.as_deref(), item.summary.as_deref()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            ((3, true, Some(2)), (Some("Second"), Some("Revised"))),
+            ((2, false, Some(1)), (Some("Second"), Some("Revised"))),
+            ((1, false, Some(1)), (Some("First"), None)),
+        ]
+    );
+    let outsider = person(fixture, "outsider").await?;
+    let refused = read(&outsider, None).await.unwrap_err();
+    assert_eq!(refused.code(), "space.not_found");
+
+    let refusing = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation: "list_request_revisions",
+            space_id: None,
+        })),
+        ..Gates::default()
+    });
+    let page = PageOptions::builder().page_size(2_u64).cursor(None).build();
+    let refused = list_request_revisions(&refusing, &fixture.person, target, page).await;
+    assert_eq!(refused.unwrap_err().code(), "test.read_refused");
+    Ok(())
+}
+
+// A revision over changed words, then a refresh onto the entry's newer version.
+async fn revised_twice(fixture: &Fixture) -> anyhow::Result<(String, String)> {
+    let (key, submitted) = proposed_content_change(fixture).await?;
+    let id = submitted.person_request.details.id.clone();
+    let proposal = submitted.proposal_ids[0].clone();
+    let revise = async |changes| {
+        fixture
+            .state
+            .run_write(async |write| {
+                let revision = PersonRequestRevision {
+                    proposal_id: proposal.clone(),
+                    changes,
+                };
+                revise_person_request(write, &fixture.agent, SPACE, &id, revision).await
+            })
+            .await
+    };
+    revise(Some(content_and_summary("Second", Some("Revised"))?)).await?;
+    fixture
+        .state
+        .run_write(async |write| {
+            let changes = content_and_summary("Landed", None)?;
+            let target = versioned_target(&key, 1)?;
+            change_knowledge_entry(write, &fixture.person, SPACE, target, changes).await
+        })
+        .await?;
+    revise(None).await?;
+    Ok((id, proposal))
+}
+
+async fn proposed_content_change(
+    fixture: &Fixture,
+) -> anyhow::Result<(String, SubmittedPersonRequest)> {
+    let created = fixture
+        .state
+        .run_write(async |write| {
+            create_knowledge_entry(write, &fixture.person, SPACE, new_entry("Guide")?).await
+        })
+        .await?;
+    let key = direct_entry(created)?.entry.key;
+    let submitted = fixture
+        .state
+        .run_write(async |write| {
+            let content = PersonRequestContent::Change {
+                target: versioned_target(&key, 1)?,
+                changes: content_and_summary("First", None)?,
+                rationale: Some("Improve the guide".to_owned()),
+            };
+            let source = PersonRequestSource::Space(SPACE);
+            submit_person_request(write, &fixture.agent, source, content).await
+        })
+        .await?;
+    Ok((key, submitted))
+}
+
+fn content_and_summary(
+    content: &str,
+    summary: Option<&str>,
+) -> Result<KnowledgeChanges, lorebay_core::KnowledgeInputError> {
+    KnowledgeChanges::new(
+        None,
+        DisplayNameChange::Keep,
+        summary.map(str::to_owned),
+        Some(content.into()),
+        None,
+    )
 }
 
 #[tokio::test]
@@ -1757,7 +1889,7 @@ async fn assert_removed_sponsor_arrivals_refused(
     assert_eq!(list_err.code(), "not_found.generic");
     let deliver_err = deliver_ordinary_arrivals(state, agent).await.unwrap_err();
     assert_eq!(deliver_err.code(), "not_found.generic");
-    let floor_err = record_session_start_floor(state, agent, 0)
+    let floor_err = record_session_start_floor(state, agent, 0, &[])
         .await
         .unwrap_err();
     assert_eq!(floor_err.code(), "not_found.generic");
@@ -2885,17 +3017,7 @@ async fn contributor_vs_owner_knowledge(fixture: &Fixture) -> anyhow::Result<()>
     let bob = person(fixture, "bob").await?;
     member(fixture, "bob", SpaceRole::Contributor).await?;
     let (restored, deleted) = seed_owner_direct_knowledge(fixture).await?;
-    let uuid_path = "550e8400-e29b-41d4-a716-446655440000";
-    direct_entry(
-        fixture
-            .state
-            .run_write(async |write| {
-                create_knowledge_entry(write, &fixture.person, SPACE, new_entry(uuid_path)?).await
-            })
-            .await?,
-    )?;
-    let mut submitted = submit_contributor_knowledge(fixture, &bob, &restored, &deleted).await?;
-    submitted.extend(submit_contributor_uuid_path_actions(&fixture.state, &bob, uuid_path).await?);
+    let submitted = submit_contributor_knowledge(fixture, &bob, &restored, &deleted).await?;
     let removal = submitted
         .iter()
         .find(|(_, action)| *action == PersonRequestAction::Delete)
@@ -3150,55 +3272,6 @@ async fn submit_contributor_entry_actions(
             proposed_outcome(deleted_rollback)?,
             PersonRequestAction::Change,
         ),
-    ])
-}
-
-async fn submit_contributor_uuid_path_actions(
-    state: &lorebay_core::LibraryState,
-    bob: &Caller,
-    uuid_path: &str,
-) -> anyhow::Result<Vec<(SubmittedPersonRequest, PersonRequestAction)>> {
-    let reference_target =
-        || VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(uuid_path.to_owned())?, 1);
-    let edit = state
-        .run_write(async |write| {
-            let changes = KnowledgeChanges::new(
-                None,
-                DisplayNameChange::Keep,
-                Some("UUID path summary".into()),
-                None,
-                None,
-            )?;
-            change_knowledge_entry(write, bob, SPACE, reference_target()?, changes).await
-        })
-        .await?;
-    let moved = state
-        .run_write(async |write| {
-            move_knowledge_entry(
-                write,
-                bob,
-                SPACE,
-                reference_target()?,
-                "Moved/UuidPath".into(),
-            )
-            .await
-        })
-        .await?;
-    let rollback = state
-        .run_write(async |write| {
-            roll_back_knowledge_entry(write, bob, SPACE, reference_target()?, 1).await
-        })
-        .await?;
-    let deleted = state
-        .run_write(async |write| {
-            delete_knowledge_entry(write, bob, SPACE, reference_target()?).await
-        })
-        .await?;
-    Ok(vec![
-        (proposed_outcome(edit)?, PersonRequestAction::Change),
-        (proposed_outcome(moved)?, PersonRequestAction::Change),
-        (proposed_outcome(rollback)?, PersonRequestAction::Change),
-        (proposed_outcome(deleted)?, PersonRequestAction::Delete),
     ])
 }
 

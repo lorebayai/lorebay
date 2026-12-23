@@ -215,6 +215,7 @@ export function MarkdownEditor({
         <div hidden={preview}>
           <textarea
             ref={textRef}
+            dir="auto"
             className={styles.text}
             id={fieldId}
             aria-describedby={hintId}

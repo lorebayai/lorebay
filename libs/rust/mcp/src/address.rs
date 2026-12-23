@@ -47,7 +47,7 @@ pub async fn verify_call(state: &McpState, parts: &mut Parts) -> Result<Caller, 
 pub(crate) async fn address_slug(parts: &mut Parts) -> Option<String> {
     mark_target_namespace(parts).await;
     let TargetNamespace(slug) = parts.extensions.get::<TargetNamespace>()?;
-    TenantSlug::try_from(slug.clone())
+    TenantSlug::stored(slug.clone())
         .is_ok()
         .then(|| slug.clone())
 }

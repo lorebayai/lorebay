@@ -161,9 +161,11 @@ export function CheckPips({
             );
           })}
         </div>
-        <span className={styles.fraction}>{tally}</span>
+        <span className={styles.fraction}>
+          <bdi>{tally}</bdi>
+        </span>
       </div>
-      <p className={styles.words}>
+      <p className={styles.words} dir="auto">
         <strong>{tally}</strong> checked
         {claims.length > 0 &&
           ` · ${reporter} says ${String(claims.length)} more ${claims.length === 1 ? "passes" : "pass"}`}

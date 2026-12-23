@@ -5,6 +5,7 @@ import {
 } from "@ui-sdk/react/primitive";
 import { CloudOff } from "lucide-react";
 import type { ReactNode } from "react";
+import { useTranslations } from "#translator";
 import { Seal, type SealPose } from "../../brand/seal";
 import { Spot } from "../../brand/spots";
 import { Icon } from "../../icon";
@@ -176,28 +177,28 @@ function ErrorPage({
   );
 }
 
-const genericCopy = {
-  title: "This doesn't exist, or isn't shared with you",
-  detail: [
-    "We can't say which, so that private things stay private.",
-    "Check that the link is complete, or ask whoever sent it to share it with you.",
-  ],
-  accountLabel: (account: string) => `Signed in as ${account}`,
-};
-
-function GenericErrorPage({
-  title = genericCopy.title,
-  detail = genericCopy.detail,
-  account,
-  accountLabel = genericCopy.accountLabel,
-  switchAccount,
-  back,
-  home,
-  ...props
-}: GenericErrorStateProps) {
+function GenericErrorPage(props: GenericErrorStateProps) {
+  const t = useTranslations();
+  const {
+    title = t("ui.patterns.errorState.genericTitle"),
+    detail = [
+      t("ui.patterns.errorState.genericWhy"),
+      t("ui.patterns.errorState.genericCheck"),
+    ],
+    account,
+    accountLabel = (name: string) =>
+      t.rich("ui.patterns.errorState.signedInAs", {
+        account: name,
+        v: (value) => <bdi>{value}</bdi>,
+      }),
+    switchAccount,
+    back,
+    home,
+    ...page
+  } = props;
   return (
     <ErrorPage
-      {...props}
+      {...page}
       pose="not-found"
       title={title}
       detail={
@@ -220,18 +221,32 @@ function GenericErrorPage({
   );
 }
 
-const pageCopy = {
-  offline: {
-    title: "You’re offline",
-    detail:
-      "Lorebay shows what it last loaded and catches up when you’re back.",
-  },
-  error: {
-    title: "Lorebay couldn’t load this page",
-    detail:
-      "It’s on our side, and nothing you did is lost. Try again in a minute.",
-  },
-};
+function ReachErrorPage(
+  props: Extract<FullErrorStateProps, { variant: "offline" | "error" }>,
+) {
+  const t = useTranslations();
+  const brand = t("brand");
+  const copy =
+    props.variant === "offline"
+      ? {
+          title: t("ui.patterns.errorState.offlineTitle"),
+          detail: t("ui.patterns.errorState.offlineDetail", { brand }),
+        }
+      : {
+          title: t("ui.patterns.errorState.errorTitle", { brand }),
+          detail: t("ui.patterns.errorState.errorDetail"),
+        };
+  const { action, title = copy.title, detail = copy.detail, ...page } = props;
+  return (
+    <ErrorPage
+      {...page}
+      pose={page.variant}
+      actions={action && <div className={styles.actions}>{action}</div>}
+      title={title}
+      detail={<p className={styles.detail}>{detail}</p>}
+    />
+  );
+}
 
 export function ErrorState(props: ErrorStateProps) {
   if (props.kind !== undefined) return <KindErrorState {...props} />;
@@ -241,23 +256,8 @@ export function ErrorState(props: ErrorStateProps) {
     case "loading":
       return <ErrorPage {...props} pose="loading" />;
     case "offline":
-    case "error": {
-      const {
-        action,
-        title = pageCopy[props.variant].title,
-        detail = pageCopy[props.variant].detail,
-        ...page
-      } = props;
-      return (
-        <ErrorPage
-          {...page}
-          pose={page.variant}
-          actions={action && <div className={styles.actions}>{action}</div>}
-          title={title}
-          detail={<p className={styles.detail}>{detail}</p>}
-        />
-      );
-    }
+    case "error":
+      return <ReachErrorPage {...props} />;
     default:
       return <WidgetErrorState {...props} />;
   }

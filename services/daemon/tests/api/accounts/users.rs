@@ -1198,6 +1198,20 @@ async fn start_refuses_reserved_or_malformed_users_file_name() {
         fs::write(&users_path, yaml).unwrap();
         refused_users_file(&config_path, Some((&users_path, 4)), username, sentence).await;
     }
+
+    // An ID-shaped name may already have an account, so only making a new one refuses it.
+    let shaped = "0190a7c47e1a7c3a9b1e3f2a5d6c8e90";
+    let yaml = format!(
+        "- username: alice\n  password_hash: {hash}\n- username: {shaped}\n  password_hash: {hash}\n"
+    );
+    fs::write(&users_path, yaml).unwrap();
+    refused_users_file(
+        &config_path,
+        None,
+        shaped,
+        "Must not have the shape of an ID.",
+    )
+    .await;
 }
 
 #[tokio::test]

@@ -349,23 +349,17 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
         target: &KnowledgeTarget,
         lock: bool,
     ) -> Result<Option<Model>, DbErr> {
-        let primary = if let Some(path) = &target.path {
+        let condition = if let Some(path) = &target.path {
             Some(Column::PathKey.eq(path.to_lowercase()))
         } else {
             target
                 .item()
                 .and_then(|item| item.condition(Column::Number, Column::Id))
         };
-        if let Some(condition) = primary
-            && let Some(found) = self.target_row(space, condition, lock).await?
-        {
-            return Ok(Some(found));
+        match condition {
+            Some(condition) => self.target_row(space, condition, lock).await,
+            None => Ok(None),
         }
-        let Some(fallback) = &target.fallback_path else {
-            return Ok(None);
-        };
-        self.target_row(space, Column::PathKey.eq(fallback.to_lowercase()), lock)
-            .await
     }
 
     async fn target_row(

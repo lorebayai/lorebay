@@ -6,6 +6,7 @@ const harnesses = [
   { id: "cursor", name: "Cursor", mark: "cursor" },
   { id: "gemini-cli", name: "Gemini CLI", mark: "gemini" },
   { id: "copilot-cli", name: "Copilot CLI", mark: "copilot" },
+  { id: "devin", name: "Devin", mark: "devin" },
 ] as const;
 
 type HarnessId = (typeof harnesses)[number]["id"];

@@ -21,6 +21,8 @@ export function Tray({ render, className, ...props }: TrayProps) {
 
 export type TrayHeaderProps = Omit<PartProps<"header">, "children"> & {
   icon?: LucideIcon;
+  /** A mark that isn't a Lucide icon, in the icon's place. */
+  mark?: ReactNode;
   heading: ReactNode;
   actions?: ReactNode;
   fullWidthPhoneAction?: boolean;
@@ -30,6 +32,7 @@ export function TrayHeader({
   render,
   className,
   icon,
+  mark,
   heading,
   actions,
   fullWidthPhoneAction,
@@ -43,7 +46,7 @@ export function TrayHeader({
         "data-phone-action": fullWidthPhoneAction || undefined,
         children: (
           <>
-            {icon && <Icon icon={icon} className={styles.icon} />}
+            {mark ?? (icon && <Icon icon={icon} className={styles.icon} />)}
             <div className={styles.heading}>{heading}</div>
             {actions && <div className={styles.actions}>{actions}</div>}
           </>

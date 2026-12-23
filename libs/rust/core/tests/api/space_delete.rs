@@ -6,13 +6,14 @@ use futures_util::future::BoxFuture;
 use lorebay_core::{
     AgentIdentity, AgentListFactsRequest, AgentStorage, Caller, ChangeConsumer, Entitlements,
     Event, EventLog, EventWake, GoalChanges, GoalDrop, LibraryState, LinkAddress, NewAgentFileLink,
-    NewKnowledgeEntry, NewSpace, NewTask, PersonStorage, PursuitTarget, SPACE_DELETED, Space,
-    SpaceAccessError, SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError, StorageTotals,
-    TaskAccessError, TaskError, TaskTarget, archive_space, change_goal, change_space, claim_task,
-    create_knowledge_entry, create_space_as_owner, create_task, decide_agent_join, delete_space,
-    drop_goal, get_personal_context, link_agent_file, list_namespace_tasks, load_agent_list_facts,
-    plan_task, pursue_goal, read_agent_admissions, read_space, read_space_link, read_task,
-    remove_agent, restore_space, set_goal, space_storage_in,
+    NewKnowledgeEntry, NewSpace, NewTask, PersonRequestRevision, PersonStorage, PursuitTarget,
+    SPACE_DELETED, Space, SpaceAccessError, SpaceChanges, SpaceError, SpaceHoldScope,
+    SpaceInputError, StorageTotals, TaskAccessError, TaskError, TaskTarget, archive_space,
+    change_goal, change_space, claim_task, create_knowledge_entry, create_space_as_owner,
+    create_task, decide_agent_join, delete_space, drop_goal, get_personal_context, link_agent_file,
+    list_namespace_tasks, load_agent_list_facts, plan_task, pursue_goal, read_agent_admissions,
+    read_person_request, read_space, read_space_link, read_task, remove_agent, restore_space,
+    revise_person_request, set_goal, space_storage_in,
 };
 use lorebay_core::{
     FILE_BYTES_FREED, applied_position, change_index_consumer, file_purge_functions, log_jobs,
@@ -344,7 +345,8 @@ async fn seed_final_space_rows(
     .await;
     let unfinished = f.task("In progress at deletion").await;
     let pending = start(store, state, &unfinished, 4).await.unwrap();
-    submit_task_proposal(f, &unfinished, "Keep private").await;
+    let request = submit_task_proposal(f, &unfinished, "Keep private").await;
+    revise_once(f, &request.to_string()).await;
     plan_blocked_child(f, &unfinished, task).await;
     seed_goal_task_and_arrivals(f).await;
     seed_beaten_hold(f).await;
@@ -355,6 +357,26 @@ async fn seed_final_space_rows(
     let saved = pc.set(&h.person, &context.revision, "Notes").await.unwrap();
     pc.prop(&h.agent, &saved.revision, "More").await.unwrap();
     pending
+}
+
+async fn revise_once(f: &Fixture, request: &str) {
+    let proposal = read_person_request(&f.state, &f.person, SPACE, request)
+        .await
+        .unwrap()
+        .details
+        .proposals
+        .remove(0)
+        .id;
+    f.state
+        .run_write(async |write| {
+            let revision = PersonRequestRevision {
+                proposal_id: proposal,
+                changes: None,
+            };
+            revise_person_request(write, &f.agent, SPACE, request, revision).await
+        })
+        .await
+        .unwrap();
 }
 
 // A widget and a pin hold the space's foreign keys, the Home holds the org's.
