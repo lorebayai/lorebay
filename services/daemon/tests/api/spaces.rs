@@ -1,6 +1,7 @@
 use crate::helpers as api_helpers;
 use crate::helpers::done_result;
 use crate::idempotency;
+use crate::space_members::person_id;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, TimeDelta, Utc};
 use reqwest::{Method, StatusCode};
@@ -77,6 +78,11 @@ async fn new_space_is_open_unless_created_private() {
     server.stop().await;
 }
 
+async fn alice_preview(server: &Server, person: &Value) -> Value {
+    let id = person_id(server, person, "alice").await;
+    json!({"id":id, "name":"alice"})
+}
+
 async fn assert_member_space(
     server: &Server,
     person: &Value,
@@ -104,6 +110,7 @@ async fn assert_member_space(
         "agent_ok": false,
         "agent_role": "contributor",
         "counts": zero_counts(1, 0),
+        "member_preview": [alice_preview(server, person).await],
         "created_at": space["created_at"],
     });
     assert_eq!(space, expected);
@@ -605,6 +612,7 @@ async fn change_space_updates_name_and_about_when_caller_is_owner() {
         "agent_ok": false,
         "agent_role": "contributor",
         "counts": zero_counts(1, 0),
+        "member_preview": [alice_preview(&server, &person).await],
         "created_at": space["created_at"],
     });
     for changes in [
@@ -789,6 +797,7 @@ fn open_summary(space: &Value) -> Value {
     let mut expected = outside_identity(space);
     expected["about"] = Value::Null;
     expected["counts"] = json!({"people":1,"agents":0});
+    expected["member_preview"] = json!([]);
     expected
 }
 

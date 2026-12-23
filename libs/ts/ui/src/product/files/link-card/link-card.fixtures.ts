@@ -8,6 +8,7 @@ export const pullRequest = {
   link: {
     title: 'PR #88 "Refund cap at $500"',
     source: "GitHub",
+    kind: "Pull request",
     host: "github.com",
     href: "https://github.com/example/partner-refunds/pull/88",
   },
@@ -31,6 +32,7 @@ export const liveDocument = {
   link: {
     title: "Refund policy (draft)",
     source: "Google Docs",
+    kind: "Document",
     host: "docs.google.com",
     href: "https://docs.google.com/document/d/example-refund-policy/edit",
   },
@@ -51,6 +53,15 @@ export const liveDocument = {
     dates: ["Nov 17", "Nov 18"],
   },
 } satisfies LinkCardProps;
+
+/** Recorded with GitHub's name at another host, which keeps the link glyph. */
+export const recordedAsGitHub = {
+  title: "Refund cap notes",
+  source: "GitHub",
+  kind: "Issue",
+  host: "example.com",
+  href: "https://example.com/partner-refunds/notes",
+} satisfies LinkCardProps["link"];
 
 const longTitle =
   "Refunds for partner orders shipped outside the EU before the holiday cutoff";
@@ -88,6 +99,7 @@ export const longDocument = {
   link: {
     title: `${longTitle} (draft, do not share outside Northwind)`,
     source: "SharePoint",
+    kind: "Document",
     host: longHost,
     href: `https://${longHost}/sites/refunds`,
   },

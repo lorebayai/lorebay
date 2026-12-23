@@ -20,8 +20,8 @@ export class SignUpPage {
     await this.page.goto(at(this.web, "sign-up").href);
   }
 
-  /** Expects the page to take a new account through its form. */
-  async expectOffered(): Promise<void> {
+  /** Expects the page to take a new account through its form, by the address alone where the account store runs sign-up. */
+  async expectOffered(hosted: boolean): Promise<void> {
     await expect(
       this.page.getByRole("heading", {
         name: "Create your Lorebay account",
@@ -29,7 +29,7 @@ export class SignUpPage {
       }),
     ).toBeVisible();
     await expect(this.createAccount()).toBeVisible();
-    for (const label of ["Name", "Email", "Password"]) {
+    for (const label of hosted ? ["Email"] : ["Name", "Email", "Password"]) {
       await expect(this.page.getByLabel(label, { exact: true })).toBeVisible();
     }
   }
@@ -151,8 +151,12 @@ export class EmailLinkPage {
     private readonly web: string,
   ) {}
 
-  async open(kind: string, code: string): Promise<void> {
-    const query = new URLSearchParams({ kind, code }).toString();
+  async open(kind: string, code: string, email?: string): Promise<void> {
+    const query = new URLSearchParams({
+      kind,
+      code,
+      ...(email !== undefined && { email }),
+    }).toString();
     await this.page.goto(at(this.web, `auth/confirm?${query}`).href);
   }
 
@@ -160,6 +164,12 @@ export class EmailLinkPage {
   async expectConfirm(): Promise<void> {
     await expect(this.confirmButton()).toBeVisible();
     await expect(this.page).not.toHaveURL(/[?&]code=/);
+  }
+
+  /** Fills the name and password a hosted sign-up's link asks for. */
+  async nameAccount(name: string, password: string): Promise<void> {
+    await this.page.getByLabel("Name", { exact: true }).fill(name);
+    await this.page.getByLabel("Password", { exact: true }).fill(password);
   }
 
   async confirm(): Promise<void> {

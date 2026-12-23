@@ -119,6 +119,11 @@ pub(crate) enum AgentFileCommand {
         #[arg(help = "File key, ID, text reference, address or short link")]
         file: String,
     },
+    /// Show how much of a space's file storage current and older versions use.
+    Storage {
+        #[arg(long, help = "Space slug or <namespace>/<space>")]
+        space: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, ValueEnum)]
