@@ -1787,6 +1787,24 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     self.assertEqual(len(live_server.state["arrivals_requests"]), arr_before + 1)
                     self.assertIn("Back online", json.loads(res_rec.stdout)["hookSpecificOutput"]["additionalContext"])
 
+    def test_user_prompt_submit_makes_no_call_when_python_starts_too_late(self):
+        with _stall_socket() as (stall_port, accepted), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stall_url = f"http://127.0.0.1:{stall_port}/mcp/acme"
+            env, state_dir = _setup_claude_env(root / "home", stall_url)
+            _seed_session("claude", state_dir, "s1", stall_url, agent_id="a1", agent_name="Harbor")
+            slow_bin = root / "bin"
+            slow_bin.mkdir()
+            slow_python = slow_bin / "python3"
+            # Longer than the 2.5 s request deadline, so a busy machine only makes the start later.
+            slow_python.write_text(f'#!/bin/sh\nsleep 3\nexec "{shutil.which("python3")}" "$@"\n', encoding="utf-8")
+            slow_python.chmod(0o755)
+            env["PATH"] = f"{slow_bin}:{env['PATH']}"
+            res = _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": tmp, "prompt": "hi"}, env, timeout=20.0)
+            self.assertEqual((res.returncode, res.stdout, accepted), (0, "", []))
+            circuit = json.loads((state_dir / "circuit.json").read_text(encoding="utf-8"))
+            self.assertGreater(circuit["servers"][stall_url]["skip_until"], time.time())
+
     def test_session_start_timeout_shares_60s_circuit_with_user_prompt_submit(self):
         with _stall_socket() as (stall_port, accepted), tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -3588,6 +3606,43 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     self.assertTrue(_wait_until(lambda: _renewal_settled(sessions_path, "s2")))
                     self.assertIn("T-2 has no checkpoint since ", json.loads(_run_hook("stop", _stop_payload("s2", workdir), env).stdout)["reason"])
 
+    def test_answer_during_renewal_refreshes_waiting_task_at_next_tool_use(self):
+        in_flight, answered = threading.Event(), threading.Event()
+
+        def renew(_auth, body, _headers, count):
+            if count == 1:
+                in_flight.set()
+                # Held well below the worker's 2.5 s request deadline so load cannot trip the circuit.
+                answered.wait(1.0)
+            return 200, {"task_id": body["task_id"], "state": "waiting" if count == 1 else "working", "claim": {"lapsed": False}}
+
+        mint = lambda _a, _b, _c: (200, {"renewal_token": "lbr_wait", "sign_in_id": "sign-in-1", "generation": 1})
+        with _fake_server_ctx(lambda _q, _a, _c: (200, {}), renewal_token_responder=mint, claim_renewals_responder=renew) as server, _hook_tmpdir() as tmp:
+            workdir = Path(tmp) / "w"
+            workdir.mkdir()
+            env, _ = _setup_claude_env(Path(tmp) / "home", f"http://127.0.0.1:{server.server_address[1]}/mcp/acme")
+
+            def use_tool(name, tool_input=None, response=None):
+                self.assertEqual(_run_hook("post-tool-use", _post_tool("s1", workdir, name, tool_input, response), env, timeout=20.0).returncode, 0)
+
+            def receive_answer(number):
+                item = {"id": f"arr-{number}", "kind": "answer", "request_id": f"req-{number}", "task_id": "t-1", "key": f"R-{number}"}
+                use_tool("mcp__lorebay__list_arrivals", {"session_id": "s1"}, {"items": [item]})
+
+            use_tool("mcp__lorebay__start_task", {"agent_id": "a1"}, {"task_id": "t-1", "key": "T-1", "state": "working"})
+            use_tool("mcp__lorebay__ask_question", {"task_id": "t-1"}, {"from_task_id": "t-1", "from_task_key": "T-1", "blocking": True})
+            _wait_for_hook_workers()
+            receive_answer(1)
+            self.assertTrue(in_flight.wait(30.0))
+            receive_answer(2)
+            answered.set()
+            _wait_for_hook_workers()
+            for _ in range(2):
+                use_tool("Read")
+                _wait_for_hook_workers()
+            self.assertEqual(len(server.state["claim_renewals_requests"]), 2)
+            self.assertIn("T-1 has no checkpoint since ", _run_hook("stop", _stop_payload("s1", workdir), env).stdout)
+
     def test_stop_preserves_waiting_when_checkpoint_or_change_omits_state(self):
         with _hook_tmpdir() as tmp:
             mcp_url = f"http://127.0.0.1:8080/{Path(tmp).name}/mcp/acme"
@@ -4026,6 +4081,22 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         for harness, setup_fn in (("claude", _setup_claude_env), ("codex", _setup_codex_env)):
             with self.subTest(harness=harness):
                 self._run_t4_manual_edit_case(harness, setup_fn)
+
+    def test_manual_edit_survives_tool_use_that_changes_no_choice(self):
+        with _hook_tmpdir() as tmp:
+            repo = _init_git_repo(Path(tmp) / "repo")
+            env, state_dir = _setup_claude_env(Path(tmp) / "home", f"http://127.0.0.1:8080/{Path(tmp).name}/mcp/acme", token=None)
+            start_task = _post_tool("s1", repo, "mcp__lorebay__start_task", {"agent_id": "agent-harbor", "space_id": "space-alpha"}, {"task_id": "t-1", "key": "T-1", "state": "working"})
+            _run_hook("post-tool-use", start_task, env)
+            choices_path = state_dir / "choices.json"
+            with choices_path.open("r+", encoding="utf-8") as editor:
+                doc = json.load(editor)
+                _run_hook("post-tool-use", start_task, env)
+                doc["repositories"][str(repo)]["agent_name"] = "Tern"
+                editor.seek(0)
+                json.dump(doc, editor)
+                editor.truncate()
+            self.assertEqual(json.loads(choices_path.read_text(encoding="utf-8")), doc)
 
     def _run_t5a_case(self, harness: str, setup_fn):
         def responder(query, _auth, _count):
