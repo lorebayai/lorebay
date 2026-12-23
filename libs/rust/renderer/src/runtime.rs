@@ -1,6 +1,7 @@
 use std::error::Error as StdError;
 use std::future::Future;
 use std::pin::Pin;
+use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
 use futures_util::StreamExt;
@@ -11,7 +12,7 @@ use thiserror::Error;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc::{self, Sender};
 use tokio::task::{JoinError, JoinHandle};
-use tokio::time::{Instant, sleep_until};
+use tokio::time::{Instant, sleep_until, timeout};
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 use typed_builder::TypedBuilder;
@@ -33,6 +34,8 @@ pub(crate) enum JobError {
     Busy,
     #[error(transparent)]
     Cut(#[from] RenditionCut),
+    #[error("no sandbox started: {0}")]
+    NoSandbox(#[source] BoxError),
     #[error("the file is password protected")]
     PasswordProtected,
     #[error("the sandbox could not run: {0}")]
@@ -140,9 +143,14 @@ pub(crate) async fn render(
         serde_json::to_vec(&job.sandbox).map_err(|error| JobError::Sandbox(error.into()))?;
     line.push(b'\n');
     let run = budget
-        .enforce(sandboxes.start(job.attempt_id, slot))
+        .enforce(timeout(
+            START_TIMEOUT,
+            sandboxes.start(job.attempt_id, slot),
+        ))
         .await?
-        .map_err(JobError::Sandbox)?;
+        .map_err(BoxError::from)
+        .flatten()
+        .map_err(JobError::NoSandbox)?;
     let mut running = Running {
         attempt_id: job.attempt_id,
         output: run.output,
@@ -173,6 +181,8 @@ pub(crate) async fn render(
 const CHUNKS_IN_FLIGHT: usize = 4;
 const HEAD_LIMIT: usize = 64 * 1024;
 const PAST_DEADLINE: &str = "the job passed 50 seconds";
+// A Docker Engine that hangs counts as down, well before the job's deadline.
+const START_TIMEOUT: Duration = Duration::from_secs(20);
 
 enum FeedProgress {
     Complete(bool),
