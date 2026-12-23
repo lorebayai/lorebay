@@ -1,6 +1,7 @@
 use super::stored::stored_time;
 use chrono::{DateTime, Utc};
 use std::collections::BTreeSet;
+use std::fmt::Display;
 use std::slice::from_ref;
 
 use lorebay_http::ApiTime;
@@ -14,7 +15,7 @@ use uuid::Uuid;
 use super::key::{KeyKind, format_key};
 use super::person_requests::person_request_result;
 use super::request_decide::{is_task_holding_caller, request_event};
-use super::request_routing::lock_request_space;
+use super::request_routing::{lock_caller, lock_caller_for_people_change, lock_request_space};
 use super::space_access::{SpaceAccessError, WRITE_ROLES, check_active_person};
 use super::space_state::{SpaceEntry, open_space};
 use super::spaces::space_address;
@@ -29,8 +30,8 @@ use crate::repository::{
     MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
-    CallTarget, Caller, HostTarget, RequestForm, RequestWordClass, ServerWordPlace,
-    ServerWordsInput, TextSanitizer, Write, WriteOperation, lock_tenant_for_write,
+    CallTarget, Caller, HostRequestKind, HostTarget, RequestForm, RequestWordClass,
+    ServerWordPlace, ServerWordsInput, TextSanitizer, Write, WriteOperation, lock_tenant_for_write,
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder, ToSchema)]
@@ -162,6 +163,7 @@ pub async fn ask_request(
             ));
         }
     };
+    check_people_change(kind.as_ref(), input.space.as_deref())?;
     let target = input
         .space
         .as_deref()
@@ -183,7 +185,7 @@ pub async fn ask_request(
                 write,
                 caller,
                 (&input.to, input.task_id.as_ref()),
-                kind.form().as_str(),
+                kind.as_ref(),
             )
             .await?
         }
@@ -268,6 +270,11 @@ pub(crate) fn inbox_destination(web_base: &str, namespace_slug: &str) -> String 
         "{}/inbox?namespace={namespace_slug}",
         web_base.trim_end_matches('/')
     )
+}
+
+/// Opens one request of no space in an Inbox address.
+pub(crate) fn inbox_with_request(inbox: &str, request: impl Display) -> String {
+    format!("{inbox}&request={request}")
 }
 
 pub(crate) async fn space_request_destination(
@@ -533,12 +540,21 @@ async fn opening_in_tenant(
     write: &Write<'_>,
     caller: &Caller,
     (to, task): (&str, Option<&Secret<String>>),
-    kind: &str,
+    kind: &dyn HostRequestKind,
 ) -> Result<(space_person_request::Model, Option<space_task::Model>), PersonRequestError> {
-    lock_tenant_for_write(write.transaction(), &caller.tenant_id)
-        .await
-        .map_err(SpaceAccessError::from)?;
-    check_active_person(write.handle(), caller).await?;
+    // An unnamed agent's request would pass for its sponsor's own and outlast the agent.
+    if caller.is_agent() {
+        caller.agent()?;
+    }
+    let caller = &if kind.changes_people() {
+        lock_caller_for_people_change(write, caller).await?
+    } else {
+        let locked = lock_caller(write, caller).await?;
+        lock_tenant_for_write(write.transaction(), &caller.tenant_id)
+            .await
+            .map_err(SpaceAccessError::from)?;
+        locked
+    };
     if task.is_some() {
         return Err(invalid(
             "task_id",
@@ -547,20 +563,26 @@ async fn opening_in_tenant(
     }
     let recipient =
         stored_id(to).ok_or_else(|| invalid("to", "Ask an active person in this workspace."))?;
-    let active = PersonRepository::builder()
+    // Both rows are held to the commit, so removing either person waits and then sees this request.
+    let people = PersonRepository::builder()
         .connection(write.transaction())
         .build()
-        .by_ids(&caller.tenant_id, &[recipient.to_string()])
-        .await?
-        .into_iter()
-        .any(|person| person.removed_at.is_none() && !person.left);
+        .share_ids(
+            &caller.tenant_id,
+            &[caller.person_id().to_owned(), recipient.to_string()],
+        )
+        .await?;
+    check_active_person(write.handle(), caller).await?;
+    let active = people
+        .iter()
+        .any(|person| person.id == recipient && person.removed_at.is_none() && !person.left);
     if !active {
         return Err(invalid("to", "Ask an active person in this workspace."));
     }
     let row = new_request(
         caller,
         (None, None),
-        (kind, None),
+        (kind.form().as_str(), None),
         recipient,
         stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
     )?;
@@ -655,13 +677,8 @@ async fn persist_ask(
                 .map_err(anyhow::Error::from)?
                 .remove(&caller.tenant_id)
                 .ok_or(PersonRequestError::NotFound)?;
-            (
-                None,
-                Some(inbox_destination(
-                    &write.state().settings().web_base,
-                    &namespace.slug,
-                )),
-            )
+            let inbox = inbox_destination(&write.state().settings().web_base, &namespace.slug);
+            (None, Some(inbox_with_request(&inbox, row.id)))
         }
     };
     let request = person_request_result(
@@ -831,6 +848,20 @@ fn prepare_host_words(
             },
         ),
     }
+}
+
+// A held Question settles later without the tenant lock a change to people needs.
+fn check_people_change(
+    kind: &dyn HostRequestKind,
+    space: Option<&str>,
+) -> Result<(), PersonRequestError> {
+    if kind.changes_people() && (kind.form() != RequestForm::Approval || space.is_some()) {
+        return Err(invalid(
+            "kind",
+            "A kind that changes people asks only for an Approval outside a space.",
+        ));
+    }
+    Ok(())
 }
 
 fn validate_host_target_kind(kind: &str) -> Result<(), PersonRequestError> {

@@ -317,6 +317,7 @@ export function requestView(
               : undefined,
     achievementChecks: "checks" in words ? words.checks : undefined,
     heldSpaceDetail: row.held_space_detail ?? undefined,
+    alreadyHolds: row.already_holds ?? undefined,
     requiresStepUp,
     stepUpScope: requiresStepUp ? { spaceId: row.space?.id } : undefined,
     stepUpHref: requiresStepUp ? focus.handoff : undefined,

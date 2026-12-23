@@ -15,7 +15,7 @@ use crate::repository::{
     PersonRepository, PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository,
     RequestRotationRepository, TaskRepository,
 };
-use crate::{Caller, LibraryState, Refs, Write, WriteOperation};
+use crate::{Caller, CallerError, LibraryState, Refs, TenantError, Write, WriteOperation};
 
 use super::id::primary_key;
 use super::request_arrivals::NewArrival;
@@ -28,7 +28,7 @@ use super::space_access::{
 };
 use super::stored::require_stored_id;
 use super::time::now_millis;
-use super::{PersonRequestError, lock_tenant_for_write};
+use super::{PersonRequestError, lock_tenant_for_person_change, lock_tenant_for_write};
 
 pub(super) async fn lock_request_space(
     write: &Write<'_>,
@@ -54,6 +54,48 @@ pub(super) async fn lock_request_space(
     )
     .await
     .map_err(Into::into)
+}
+
+/// Locks the caller's account, tenant and link, so a removal or disconnect waits for this write.
+pub(super) async fn lock_caller(
+    write: &Write<'_>,
+    caller: &Caller,
+) -> Result<Caller, PersonRequestError> {
+    write
+        .state()
+        .refresh_caller(write.transaction(), caller)
+        .await
+        .map_err(caller_error)?
+        .ok_or(PersonRequestError::NotFound)
+}
+
+/// Keeps a caller resolver's refusal from reading as a server error.
+pub(super) fn caller_error(error: anyhow::Error) -> PersonRequestError {
+    match error.downcast::<CallerError>() {
+        Ok(error) => error.into(),
+        Err(error) => match error.downcast::<TenantError>() {
+            Ok(error) => SpaceAccessError::from(error).into(),
+            Err(error) => error.into(),
+        },
+    }
+}
+
+/// As `lock_caller`, taking the tenant for a change to people before any weaker lock holds it.
+pub(super) async fn lock_caller_for_people_change(
+    write: &Write<'_>,
+    caller: &Caller,
+) -> Result<Caller, PersonRequestError> {
+    if let Some(account) = &caller.account_id {
+        write
+            .state()
+            .display_accounts()
+            .lock_display_account_in_transaction(write.transaction(), require_stored_id(account)?)
+            .await??;
+    }
+    lock_tenant_for_person_change(write.transaction(), &caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    lock_caller(write, caller).await
 }
 
 pub(super) async fn next_leads(

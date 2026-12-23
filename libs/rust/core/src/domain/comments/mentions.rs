@@ -176,6 +176,7 @@ async fn filter_by_policy(
                 space: None,
                 person_add: None,
                 new_agent: false,
+                host_kind: None,
             })
             .collect();
         let answers = write

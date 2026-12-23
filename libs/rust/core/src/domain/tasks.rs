@@ -2495,6 +2495,7 @@ pub(super) async fn namespace_task_spaces(
                     space: None,
                     person_add: None,
                     new_agent: false,
+                    host_kind: None,
                 },
             )
             .await?

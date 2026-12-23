@@ -19,12 +19,16 @@ The chat hint sits under the question or approval actions when the request
 waits on the reader and they have a chat for it. The hint clears during Undo,
 in a receipt and while the request management form is open.
 
+When the kind of an Approval says nothing is left to change, the person who
+decides it reads that sentence above the actions.
+
 Stories in Storybook
 
 - Waiting on you, questions and results, then open the question
 - Waiting on you, every kind
 - Question · no target
 - Approval
+- Approval · nothing left to change
 - You can also decide
 
 ## The full review in the pane
@@ -121,3 +125,4 @@ Stories in Storybook
 - Waiting on you on a phone, questions and results, then open the question
 - Waiting on you on a phone, every kind
 - Question · no target · phone
+- Approval · nothing left to change · phone

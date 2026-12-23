@@ -8,7 +8,9 @@ use uuid::Uuid;
 
 use super::key::{ItemRef, KeyKind};
 use super::person_request_events::request_event_metadata;
-use super::person_requests::{person_request_result, unknown_request};
+use super::person_requests::{is_asking_agent, person_request_result, unknown_request};
+use super::request_arrivals::queue_withdrawal;
+use super::request_arrivals_format::{request_name, withdrawal_reason};
 use super::request_ask::{clean_text, invalid};
 use super::request_decide::{
     HoldAction, admit_unblocked_members, close_sibling_join_requests, event_parts,
@@ -187,6 +189,10 @@ async fn apply_host_withdrawal(
     );
     super::task_leases::reconcile_request(write, &row).await?;
     let attached_members = withdraw_request_approvals(write, row.id, None, fixed_now).await?;
+    // A held join's agent hears through its join.
+    if attached_members.is_empty() {
+        queue_withdrawal(write, &row, fixed_now);
+    }
     admit_unblocked_members(write, tenant, &attached_members).await
 }
 
@@ -360,22 +366,16 @@ pub(super) async fn withdrawn_error(
         .requester_agent_name
         .as_ref()
         .unwrap_or(&request.details.requested_by);
-    let label = request.details.key.as_deref().unwrap_or("the request");
+    let name = request_name(parent);
     let at = at.ok_or_else(|| anyhow::anyhow!("Withdrawn request has no time"))?;
-    let detail = if let Some(cause) = &parent.cause {
-        let cause = if cause == "task_ended" {
-            request
-                .details
-                .task
-                .as_ref()
-                .map_or_else(|| "task ended".into(), |task| format!("{} ended", task.key))
-        } else {
-            cause.replace('_', " ")
-        };
-        format!("Nothing was recorded. {label} was withdrawn: {cause}.",)
+    let task_key = request.details.task.as_ref().map(|task| task.key.as_str());
+    let detail = if let Some(reason) = withdrawal_reason(parent, task_key) {
+        let label = name.as_deref().unwrap_or("The request");
+        format!("Nothing was recorded. {label} was withdrawn: {reason}")
     } else {
         format!(
-            "Nothing was recorded. {actor} withdrew {label} at {}.",
+            "Nothing was recorded. {actor} withdrew {} at {}.",
+            name.as_deref().unwrap_or("the request"),
             at.with_timezone(&Utc).format("%H:%M")
         )
     };
@@ -586,7 +586,7 @@ async fn check_withdrawal_access(
                     error
                 }
             })?;
-        if caller.is_agent() && parent.requester_agent_id != caller.agent_id() {
+        if caller.is_agent() && !is_asking_agent(caller, parent) {
             return Err(SpaceAccessError::NotFound);
         }
     }

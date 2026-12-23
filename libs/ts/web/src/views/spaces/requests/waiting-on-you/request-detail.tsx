@@ -506,6 +506,9 @@ export function RequestDetail({
           </bdi>
         </p>
       )}
+      {waiting && request.alreadyHolds && (
+        <Notice>{isolateValues(request.alreadyHolds)}</Notice>
+      )}
     </RequestPane>
   );
 }

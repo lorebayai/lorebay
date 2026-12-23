@@ -92,6 +92,9 @@ pub struct CallContext<'a> {
     pub person_add: Option<PersonAddVia>,
     #[builder(default = false)]
     pub new_agent: bool,
+    /// The server's request kind, when an `ApproveRequest` is asked again about its request.
+    #[builder(default = None)]
+    pub host_kind: Option<&'a str>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
