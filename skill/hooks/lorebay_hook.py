@@ -104,6 +104,8 @@ ENDED_TASK_STATES = frozenset({"done", "failed", "canceled"})
 HELD_TASK_STATES = frozenset({"working", "waiting"})
 PRUNE_ERROR_CODES = frozenset({
     "task.state_invalid",
+    "task.failed",
+    "task.canceled",
     "task.not_found",
     "not_found.generic",
     "task.held",
