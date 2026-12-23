@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_database::Database;
 use lorebay_jobs::LeaseKey;
-use lorebay_renderer::PreviewKind;
+use lorebay_renderer::{PreviewKind, RenditionKind};
 use lorebay_storage::{StorageError, lock_scope_for_publish};
 use lorebay_types::Parts;
 use sea_orm::{DatabaseTransaction, Set};
@@ -19,6 +20,36 @@ use crate::{Applied, ChangeConsumer, Event, HandlerVersion, LogHandler, Start};
 
 pub fn previews_consumer(renderer: Vec<PreviewKind>) -> Arc<dyn ChangeConsumer> {
     Arc::new(PreviewsConsumer { renderer })
+}
+
+/// Makes the version's pending jobs, of every planned rendition or of `only` one.
+pub(super) async fn create_jobs(
+    tx: &DatabaseTransaction,
+    (file_id, number): (Uuid, i64),
+    renderer: &[PreviewKind],
+    only: Option<RenditionKind>,
+    created_at: DateTime<Utc>,
+) -> Result<()> {
+    let Some((name, row)) = uploaded_version(tx, file_id, number).await? else {
+        return Ok(());
+    };
+    let size = u64::try_from(row.size.ok_or(StorageError::Corrupt)?)?;
+    if let Planned::Jobs(kind, kinds) = plan(&name, size, renderer, row.scanned == Some(true)) {
+        let rows = kinds
+            .into_iter()
+            .filter(|&rendition| only.is_none_or(|one| one == rendition))
+            .map(|rendition| {
+                let kinds = (kind.as_str(), rendition_name(rendition));
+                pending_job(&row, created_at, kinds)
+            })
+            .collect();
+        RenderJobRepository::builder()
+            .connection(tx)
+            .build()
+            .insert_pending(rows)
+            .await?;
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -64,23 +95,20 @@ impl LogHandler for PreviewsConsumer {
         _after: Option<Uuid>,
     ) -> BoxFuture<'a, Result<Applied>> {
         Box::pin(async move {
-            let Some((name, row)) = uploaded_version(tx, event).await? else {
-                return Ok(Applied::Done);
-            };
-            let size = u64::try_from(row.size.ok_or(StorageError::Corrupt)?)?;
-            if let Planned::Jobs(kind, kinds) = plan(&name, size, &self.renderer) {
-                let rows = kinds
-                    .into_iter()
-                    .map(|rendition| {
-                        pending_job(&row, event, kind.as_str(), rendition_name(rendition))
-                    })
-                    .collect();
-                RenderJobRepository::builder()
-                    .connection(tx)
-                    .build()
-                    .insert_pending(rows)
-                    .await?;
-            }
+            let file_id = event
+                .refs
+                .record
+                .as_ref()
+                .filter(|record| record.kind == "file")
+                .context("upload event has no file ref")?
+                .id;
+            let number = event
+                .refs
+                .version
+                .filter(|number| *number > 0)
+                .context("upload event has no version ref")?;
+            let version = (file_id, number);
+            create_jobs(tx, version, &self.renderer, None, event.occurred_at).await?;
             Ok(Applied::Done)
         })
     }
@@ -102,9 +130,8 @@ impl LogHandler for PreviewsConsumer {
 
 fn pending_job(
     row: &version::Model,
-    event: &Event,
-    file_kind: &str,
-    rendition_kind: &str,
+    created_at: DateTime<Utc>,
+    (file_kind, rendition_kind): (&str, &str),
 ) -> render_job::ActiveModel {
     render_job::ActiveModel {
         id: Set(Uuid::now_v7()),
@@ -121,12 +148,13 @@ fn pending_job(
         attempts: Set(0),
         attempt_id: Set(None),
         location: Set(None),
+        grant_hash: Set(None),
         claimed_until: Set(None),
         rendition_size: Set(None),
         parts: Set(None),
         facts: Set(None),
-        created_at: Set(event.occurred_at.fixed_offset()),
-        updated_at: Set(event.occurred_at.fixed_offset()),
+        created_at: Set(created_at.fixed_offset()),
+        updated_at: Set(created_at.fixed_offset()),
         recorded_at: Set(None),
         failed_at: Set(None),
     }
@@ -134,20 +162,9 @@ fn pending_job(
 
 async fn uploaded_version(
     tx: &DatabaseTransaction,
-    event: &Event,
+    file_id: Uuid,
+    number: i64,
 ) -> Result<Option<(String, version::Model)>> {
-    let file_id = event
-        .refs
-        .record
-        .as_ref()
-        .filter(|record| record.kind == "file")
-        .context("upload event has no file ref")?
-        .id;
-    let number = event
-        .refs
-        .version
-        .filter(|number| *number > 0)
-        .context("upload event has no version ref")?;
     let Some(file) = AgentFileRepository::builder()
         .connection(tx)
         .build()

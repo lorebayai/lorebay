@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import tomllib
 import unittest
 import urllib.parse
 import uuid
@@ -21,11 +22,13 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 RUN_SH = REPO_ROOT / "skill" / "hooks" / "run.sh"
 CHECK_SCRIPT = REPO_ROOT / ".moon" / "check-skill-plugin.sh"
 UNSHOWN_SERVER_TEXT = "the server's own words"
+NO_ANSWER_LINE = "Lorebay could not be reached or refused the request"
 _test_server_urls: set[str] = set()
 
 
 class _FakeLorebayHandler(BaseHTTPRequestHandler):
     def do_GET(self):
+        self.server.state["user_agents"].append(self.headers.get("User-Agent"))
         parsed = urllib.parse.urlsplit(self.path)
         query = urllib.parse.parse_qs(parsed.query)
         auth = self.headers.get("Authorization", "")
@@ -77,6 +80,7 @@ class _FakeLorebayHandler(BaseHTTPRequestHandler):
         self._send_json(404, {"detail": "Unknown route."})
 
     def do_POST(self):
+        self.server.state["user_agents"].append(self.headers.get("User-Agent"))
         parsed = urllib.parse.urlsplit(self.path)
         auth = self.headers.get("Authorization", "")
         length = int(self.headers.get("Content-Length", "0"))
@@ -183,6 +187,7 @@ def _start_fake_server_base(
     server.state = {
         "api_base": f"http://127.0.0.1:{port}/api",
         "requests": [],
+        "user_agents": [],
         "namespace_requests": [],
         "arrivals_requests": [],
         "mcp_requests": [],
@@ -757,6 +762,9 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 ctx_unset = json.loads(res_unset.stdout)["hookSpecificOutput"]["additionalContext"]
                 self.assertIn("Fresh briefing #7", ctx_unset)
                 self.assertEqual(server.state["requests"][-1]["auth"], "Bearer tok-codex-path")
+
+                version = tomllib.loads((REPO_ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
+                self.assertEqual(set(server.state["user_agents"]), {f"lorebay-plugin/{version}"})
         finally:
             server.shutdown()
             server.server_close()
@@ -1653,6 +1661,26 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             self.assertEqual(sessions["sess-a"]["last_seen_arrival_id"], "arr-a1")
             self.assertEqual(sessions["sess-b"]["last_seen_arrival_id"], "arr-b1")
 
+    def test_session_start_says_so_in_one_line_when_firewall_refuses_every_request(self):
+        class Refuse(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_error(403, "Error 1010")
+
+            def log_message(self, format, *args):
+                return
+
+        with _http_handler_ctx(Refuse) as server, tempfile.TemporaryDirectory() as tmp:
+            origin = f"http://127.0.0.1:{server.server_address[1]}"
+            env, data_dir = _setup_claude_env(Path(tmp) / "home", f"{origin}/mcp/acme")
+            # A cached address takes the request past discovery, to the session-start call itself.
+            cached = {"api_base": origin, "expires_at": time.time() + 300}
+            (data_dir / "discovery.json").write_text(json.dumps({"servers": {f"{origin}/mcp/acme": cached}}))
+            res = _run_hook("session-start", {"session_id": "s1", "cwd": tmp, "source": "startup"}, env)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            first, second = json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"].split("\n")
+            self.assertEqual(first, "Lorebay session_id: s1")
+            self.assertIn(NO_ANSWER_LINE, second)
+
     def test_unreachable_server_returns_within_3s_and_skips_for_60s(self):
         live_responder = lambda _q, _a, _n: (200, {"agent": {"id": "a1", "name": "Harbor"}, "text": "Live again"})
         with _stall_socket() as (stall_port, accepted), _fake_server_ctx(live_responder) as live_server, tempfile.TemporaryDirectory() as tmp:
@@ -1664,14 +1692,16 @@ class PluginHooksIntegrationTest(unittest.TestCase):
 
             start = time.monotonic()
             res1 = _run_hook("session-start", {"session_id": "s-stall", "cwd": str(workdir), "source": "startup"}, env)
-            self.assertEqual((res1.returncode, res1.stdout), (0, ""))
+            self.assertEqual(res1.returncode, 0)
+            self.assertIn(NO_ANSWER_LINE, res1.stdout)
             self.assertLess(time.monotonic() - start, 3.0)
             circuit = json.loads((data_dir / "circuit.json").read_text(encoding="utf-8"))
             self.assertGreater(circuit["servers"][stall_url]["skip_until"], time.time() + 40)
 
             count_before = len(accepted)
             res2 = _run_hook("session-start", {"session_id": "s-stall", "cwd": str(workdir), "source": "startup"}, env)
-            self.assertEqual((res2.returncode, res2.stdout), (0, ""))
+            self.assertEqual(res2.returncode, 0)
+            self.assertIn(NO_ANSWER_LINE, res2.stdout)
             self.assertEqual(len(accepted), count_before)
 
             live_url = f"http://127.0.0.1:{live_server.server_address[1]}/mcp/acme"
@@ -1718,7 +1748,8 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             env_trickle, data_trickle = _setup_claude_env(root / "home-trickle", trickle_url)
             start_trickle = time.monotonic()
             res_trickle = _run_hook("session-start", {"session_id": "s-trickle", "cwd": str(trickle_repo), "source": "startup"}, env_trickle, timeout=6.0)
-            self.assertEqual((res_trickle.returncode, res_trickle.stdout), (0, ""))
+            self.assertEqual(res_trickle.returncode, 0)
+            self.assertIn(NO_ANSWER_LINE, res_trickle.stdout)
             self.assertLess(time.monotonic() - start_trickle, 3.0)
             trickle_circuit = json.loads((data_trickle / "circuit.json").read_text(encoding="utf-8"))
             self.assertGreater(trickle_circuit["servers"][trickle_url]["skip_until"], time.time() + 40)
@@ -2759,7 +2790,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             env,
                         )
                         self.assertEqual(res_ss.returncode, 0)
-                        self.assertEqual(res_ss.stdout, "")
+                        self.assertIn(NO_ANSWER_LINE, res_ss.stdout)
                         time.sleep(0.2)
                         self.assertEqual(len(accepted), count_before)
 
@@ -4763,6 +4794,34 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             res = subprocess.run([str(RUN_SH), "agent-sign-in", "claude", mcp_url, "s1"], stdin=subprocess.DEVNULL, text=True, capture_output=True, env=env, timeout=5.0, check=True)
             self.assertEqual(res.stderr, "")
             self.assertEqual(json.loads(res.stdout), {"access_token": None, "agent_id": None, "session": "s1", "space": None})
+
+    def test_cached_agent_used_once_on_session_start_and_restored_on_success(self):
+        nf = lambda q, _a, _n: (404, {"code": "not_found.generic", "detail": "It doesn't exist or you don't have access."}) if q.get("agent_id") == ["agent-old"] else (200, {"connection": "c-new", "next_step": "Join a space."})
+        with _fake_server_ctx(nf) as server, _hook_tmpdir() as tmp:
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            work = Path(tmp) / "work"
+            work.mkdir()
+            pre = lambda env, sid, tool: json.loads(_run_hook("pre-tool-use", {"session_id": sid, "tool_name": f"mcp__lorebay__{tool}", "tool_input": {}}, env).stdout)["hookSpecificOutput"]["updatedInput"]
+            for harness, setup_fn in (("claude", _setup_claude_env), ("codex", _setup_codex_env)):
+                for label, token in (("readable", "tok-2"), ("unreadable", None)):
+                    with self.subTest(harness=harness, token=label):
+                        env, state_dir = setup_fn(Path(tmp) / f"{harness}-{label}", mcp_url, token=token)
+                        _state_file(harness, state_dir, "choices").write_text(json.dumps({"version": 1, "folders": {os.path.realpath(work): {"server": mcp_url, "agent_id": "agent-old", "space_slug": "ops"}}}), encoding="utf-8")
+                        _run_hook("session-start", {"session_id": "s-new", "cwd": str(work), "source": "startup"}, env)
+                        expected_first = {"session_id": "s-new"} if token else {"session_id": "s-new", "agent_id": "agent-old"}
+                        self.assertEqual(pre(env, "s-new", "get_session_start"), expected_first)
+                        if not token:
+                            self.assertEqual(pre(env, "s-new", "get_session_start"), {"session_id": "s-new"})
+                        self.assertEqual(pre(env, "s-new", "list_spaces"), {"session_id": "s-new"})
+                        ans = subprocess.run([str(RUN_SH), "agent-sign-in", harness, mcp_url, "s-new"], stdin=subprocess.DEVNULL, text=True, capture_output=True, env=env, timeout=5.0, check=True)
+                        self.assertEqual((json.loads(ans.stdout)["agent_id"], json.loads(ans.stdout)["space"]), (None, None))
+                        _seed_session(harness, state_dir, "s-open", mcp_url, agent_id="agent-old", space_slug="ops")
+                        self.assertEqual(pre(env, "s-open", "get_session_start"), {"session_id": "s-open", "agent_id": "agent-old"})
+                        self.assertEqual(pre(env, "s-open", "get_session_start"), {"session_id": "s-open"})
+                        _run_hook("post-tool-use", _post_tool("s-open", work, "mcp__lorebay__get_session_start", {"session_id": "s-open"}, {"connection": "c-new", "next_step": "Join a space."}), env)
+                        self.assertEqual(pre(env, "s-open", "list_spaces"), {"session_id": "s-open"})
+                        _run_hook("post-tool-use", _post_tool("s-new", work, "mcp__lorebay__get_session_start", {"session_id": "s-new", "agent_id": "agent-2"}, {"agent": {"id": "agent-2", "name": "Tern"}, "space": {"id": "sp-2", "slug": "ops"}}), env)
+                        self.assertEqual(pre(env, "s-new", "list_spaces"), {"session_id": "s-new", "agent_id": "agent-2"})
 
 
 if __name__ == "__main__":

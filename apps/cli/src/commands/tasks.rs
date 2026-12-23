@@ -38,7 +38,7 @@ pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> 
             page,
             filters,
         } => {
-            let space = Space::resolve(store, &space, TASK_GROUP)?;
+            let space = Space::required(store, space.as_deref(), TASK_GROUP)?;
             list(&space, page, filters).await
         }
         TaskCommand::Outline { space, task, page } => {
@@ -483,6 +483,7 @@ async fn result_versions(space: &Space, task: &str, page: Page) -> Result<Outcom
             .versions(items.iter().map(version_fields).collect::<Vec<_>>())
             .build(),
     );
+    outcome.delivery = output::extract_delivery(&body);
     if let Some(cursor) = body["results"]["next_cursor"]
         .as_str()
         .filter(|cursor| !cursor.is_empty())
@@ -604,6 +605,7 @@ fn task_output(body: Value) -> Outcome {
     ] {
         push_standard_field(&body, &mut fields, label, field);
     }
+    push_plan_fields(&body, &mut fields);
     push_reason_fields(&body, &mut fields);
     for (label, field) in [
         ("State changed by", "state_changed_by"),
@@ -657,6 +659,42 @@ fn push_standard_field(body: &Value, fields: &mut Vec<Field>, label: &'static st
         fields.push(Field::Multiline(label, value.replace('\n', "\n  ")));
     } else {
         fields.push(Field::SingleLine(label, value));
+    }
+}
+
+fn push_plan_fields(body: &Value, fields: &mut Vec<Field>) {
+    if let Some(brief) = body["brief"].as_str() {
+        fields.push(Field::SingleLine("Brief", brief.to_owned()));
+    }
+    for (label, field) in [("Blocked by", "blocked_by"), ("Blocks", "blocks")] {
+        push_plan_lines(label, &body[field], fields, |task| {
+            format!(
+                "{} · {} · {}",
+                display_value(&task["key"]),
+                display_value(&task["title"]),
+                display_value(&task["state"])
+            )
+        });
+    }
+    push_plan_lines("Knowledge", &body["knowledge"], fields, |entry| {
+        let removed = if entry["removed"] == true {
+            " · removed"
+        } else {
+            ""
+        };
+        format!("{}{removed}", display_value(&entry["path"]))
+    });
+}
+
+fn push_plan_lines(
+    label: &'static str,
+    items: &Value,
+    fields: &mut Vec<Field>,
+    line: impl Fn(&Value) -> String,
+) {
+    let lines: Vec<_> = items.as_array().into_iter().flatten().map(line).collect();
+    if !lines.is_empty() {
+        fields.push(Field::Multiline(label, lines.join("\n  ")));
     }
 }
 

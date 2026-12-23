@@ -371,15 +371,13 @@ export function SpaceSettingsClient({
     setReceipt(undefined);
 
     try {
-      const result = await networkResult(
-        () =>
-          changeSpaceAction({
-            namespace: namespace.slug,
-            space: space.slug,
-            ...patch,
-            idempotencyKey: key,
-          }),
-        unavailableMessage,
+      const result = await networkResult(() =>
+        changeSpaceAction({
+          namespace: namespace.slug,
+          space: space.slug,
+          ...patch,
+          idempotencyKey: key,
+        }),
       );
       if (!result.ok) {
         clearKeyAfterResult(slot, false, result.code);
@@ -568,14 +566,12 @@ export function SpaceSettingsClient({
     );
 
     try {
-      const result = await networkResult(
-        () =>
-          rotateJoinCodeAction({
-            namespace: namespace.slug,
-            space: space.slug,
-            idempotencyKey: key,
-          }),
-        unavailableMessage,
+      const result = await networkResult(() =>
+        rotateJoinCodeAction({
+          namespace: namespace.slug,
+          space: space.slug,
+          idempotencyKey: key,
+        }),
       );
       if (!result.ok) {
         clearKeyAfterResult(slot, false, result.code);
@@ -630,13 +626,11 @@ export function SpaceSettingsClient({
     };
     let deleted = false;
     try {
-      const result = await networkResult(
-        () =>
-          deleteSpaceAction({
-            ...payload,
-            idempotencyKey: keyForWrite(slot, payload),
-          }),
-        unavailableMessage,
+      const result = await networkResult(() =>
+        deleteSpaceAction({
+          ...payload,
+          idempotencyKey: keyForWrite(slot, payload),
+        }),
       );
       clearKeyAfterResult(slot, result.ok, result.ok ? undefined : result.code);
       if (!result.ok) {

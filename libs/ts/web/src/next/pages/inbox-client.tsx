@@ -3,7 +3,6 @@
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
-import { useRouter } from "next/navigation";
 import {
   useEffect,
   useEffectEvent,
@@ -25,9 +24,12 @@ import {
 } from "../../api/requests";
 import { matchRoute } from "../../routes";
 import type { FrameData } from "../../server/frame";
-import { newIdempotencyKey } from "../../shell/action-result";
+import {
+  connectionMissing,
+  newIdempotencyKey,
+} from "../../shell/action-result";
 import type { NotificationGroup } from "../../slots";
-import { useAppNavigate } from "../../shell/navigation";
+import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import { usePageRoutes } from "../../shell/page-routes";
 import {
   routeIsVisible,
@@ -127,12 +129,14 @@ function addressedRecord(
   data: InboxData,
   tab: InboxFilters["tab"],
   address?: string,
+  linked?: InboxRequest,
 ): SelectedRecord | undefined {
   if (!address) return;
-  const source = windowItems(data, tab).find(
-    (item) =>
-      "row" in item && (item.row.id === address || item.row.key === address),
-  );
+  const source =
+    windowItems(data, tab).find(
+      (item) =>
+        "row" in item && (item.row.id === address || item.row.key === address),
+    ) ?? (linked?.id === address ? { row: linked } : undefined);
   if (source)
     return {
       source,
@@ -304,6 +308,7 @@ export function InboxClient({
   permissions,
   webBase,
   addressed,
+  linked,
   actions,
   inboxBanner,
   notificationGroups,
@@ -317,6 +322,7 @@ export function InboxClient({
   permissions: ReadonlySet<string>;
   webBase: string;
   addressed?: string;
+  linked?: InboxRequest;
   inboxBanner?: ReactNode;
   notificationGroups: NotificationGroup | null;
   actions: {
@@ -327,7 +333,7 @@ export function InboxClient({
   };
 }) {
   const { focusInbox, olderInbox, refreshInbox, prepare } = actions;
-  const router = useRouter();
+  const refreshPage = useAppRefresh();
   const navigate = useAppNavigate();
   const pageRoutes = usePageRoutes();
   const withPages = (navigation: RouteNavigation) => ({
@@ -346,7 +352,7 @@ export function InboxClient({
     matches: true,
   });
   const [selection, select] = useState(() =>
-    addressedRecord(data, filters.tab, addressed),
+    addressedRecord(data, filters.tab, addressed, linked),
   );
   const [focus, setFocus] = useState<FocusState>();
   const [focusError, setFocusError] = useState<{
@@ -467,38 +473,37 @@ export function InboxClient({
     if (!currentWindow || !selected || lostSelectedSpace) return;
     let active = true;
     const generation = focusSequence.current;
-    void networkResult(
-      () => focusInbox(scope, readFocus(selected)),
-      focusUnavailable,
-    ).then((result) => {
-      if (!active || generation !== focusSequence.current) return;
-      if (result.ok) {
-        setFocusError(undefined);
-        setFocus({
-          source: selected,
-          detail: result.value,
-          receivedAt: Date.now(),
-        });
-      } else {
-        setFocus(undefined);
-        const missing =
-          result.code.startsWith("not_found.") ||
-          result.code === "access.denied";
-        if (
-          missing &&
-          "update" in selected &&
-          selected.update.kind === "comment"
-        ) {
-          evictMention(selected.update.id);
-          return;
+    void networkResult(() => focusInbox(scope, readFocus(selected))).then(
+      (result) => {
+        if (!active || generation !== focusSequence.current) return;
+        if (result.ok) {
+          setFocusError(undefined);
+          setFocus({
+            source: selected,
+            detail: result.value,
+            receivedAt: Date.now(),
+          });
+        } else {
+          setFocus(undefined);
+          const missing =
+            result.code.startsWith("not_found.") ||
+            result.code === "access.denied";
+          if (
+            missing &&
+            "update" in selected &&
+            selected.update.kind === "comment"
+          ) {
+            evictMention(selected.update.id);
+            return;
+          }
+          setFocusError({
+            source: selected,
+            detail: result.detail ?? focusUnavailable,
+            missing,
+          });
         }
-        setFocusError({
-          source: selected,
-          detail: result.detail ?? focusUnavailable,
-          missing,
-        });
-      }
-    });
+      },
+    );
     return () => {
       active = false;
     };
@@ -551,10 +556,7 @@ export function InboxClient({
       });
     }
     setReadError(undefined);
-    const result = await networkResult(
-      () => refreshInbox(scope, next),
-      listUnavailable,
-    );
+    const result = await networkResult(() => refreshInbox(scope, next));
     if (generation !== sequence.current) return;
     windowRead.current = undefined;
     setLoading(false);
@@ -591,7 +593,7 @@ export function InboxClient({
       previous.kind !== wanted.kind ||
       previous.order !== wanted.order;
     if (changedSelection) {
-      select(addressedRecord(data, wanted.tab, addressed));
+      select(addressedRecord(data, wanted.tab, addressed, linked));
     }
     if (wanted.agent || wanted.unread) {
       void refresh(wanted, changedSelection, data);
@@ -791,9 +793,8 @@ export function InboxClient({
     windowRead.current = "older";
     setOlder("loading");
     const cursor = window.data.cursor;
-    const result = await networkResult(
-      () => olderInbox(scope, window.filters, cursor),
-      listUnavailable,
+    const result = await networkResult(() =>
+      olderInbox(scope, window.filters, cursor),
     );
     if (generation !== sequence.current) return;
     windowRead.current = undefined;
@@ -838,15 +839,15 @@ export function InboxClient({
           }
           return accepted.execute();
         },
-        writeUnavailable,
       );
       if (!response.ok) {
         if (response.code === "unavailable") {
           const failure = {
             accepted,
             detail:
-              response.detail === signInUnavailable
-                ? signInUnavailable
+              response.detail === signInUnavailable ||
+              response.detail === connectionMissing
+                ? response.detail
                 : writeUnavailable,
           };
           setFailedWrites((previous) =>
@@ -967,9 +968,8 @@ export function InboxClient({
       return;
     }
     const generation = focusSequence.current;
-    const fresh = await networkResult(
-      () => focusInbox(scope, { request: intent.request }),
-      focusUnavailable,
+    const fresh = await networkResult(() =>
+      focusInbox(scope, { request: intent.request }),
     );
     if (generation !== focusSequence.current || source !== selectedRef.current)
       return;
@@ -1983,7 +1983,7 @@ export function InboxClient({
           data.items.length
         )
           restart();
-        else router.refresh();
+        else refreshPage();
       }}
     />
   );

@@ -3,7 +3,9 @@ use lorebay_storage::{
     ReadGuard, ScopeKind, StoredTombstone, TombstoneCols, matching_tombstone_exists,
 };
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{Expr, ExprTrait, LockBehavior, LockType, OnConflict, Query};
+use sea_orm::sea_query::{
+    Expr, ExprTrait, LockBehavior, LockType, NullOrdering, OnConflict, Order, Query,
+};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, QueryTrait, Select, Set,
@@ -92,6 +94,8 @@ impl<C: ConnectionTrait> ExportRepository<'_, C> {
             )
             .filter(Column::RevokedAt.is_null())
             .filter(export_is_voided().not())
+            // A scope's next export starts only after its last one finishes, so finish order is creation order.
+            .order_by_with_nulls(Column::ReadyAt, Order::Desc, NullOrdering::First)
             .order_by_desc(Column::StartedAt)
             .order_by_desc(Column::Id)
             .one(self.connection)

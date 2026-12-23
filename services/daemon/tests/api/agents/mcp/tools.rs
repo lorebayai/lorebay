@@ -2,14 +2,16 @@ use crate::helpers::Server;
 use reqwest::{Method, StatusCode, header};
 use serde_json::{Value, json};
 use url::form_urlencoded;
+use uuid::Uuid;
 
 use crate::helpers::join_agent_in_space;
 use crate::helpers::named_agent_id;
 use crate::helpers::{
-    DEVICE_A, NEWEST_VERSION, TEST_USERNAME, assert_invalid_cursor_times, assert_problem,
-    authorize_for, call, call_error, call_version, create_password_session_ok, create_space,
-    create_space_with_slug, initialize, invoke, invoke_at, list_page, list_response, login, millis,
-    namespace_path, namespace_space_path, request, task_key, two_people, with_millis,
+    DEVICE_A, NEWEST_VERSION, REDIRECT_URI, TEST_USERNAME, agent_path, assert_invalid_cursor_times,
+    assert_problem, authorize_for, call, call_error, call_version, confirm_agent_join,
+    create_password_session_ok, create_space, create_space_with_slug, exchange_client_with,
+    initialize, invoke, invoke_at, list_page, list_response, login, millis, namespace_path,
+    namespace_space_path, request, task_key, two_people, with_millis,
 };
 use crate::spaces::create_with_visibility;
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
@@ -2827,4 +2829,83 @@ fn assert_empty_space_b_context(result: &Value, space_b: &Value) {
     assert_eq!(context["rules"], json!([]));
     assert_eq!(context["map"]["items"], json!([]));
     assert_eq!(context["text"], instruction);
+}
+
+#[tokio::test]
+async fn keyed_join_under_taken_name_replays_refusal_then_waits() {
+    let server = Server::start().await;
+    let person = server.tokens().await;
+    create_space(&server, &person, "Team").await;
+    let _first = authorize_for(&server, &person, "Echo").await;
+    let prompt = list_page(
+        &server,
+        &person,
+        &format!("{}/join-prompt?tool=other", namespace_space_path(SPACE)),
+        &[],
+    )
+    .await;
+    let client = server.register_client("Echo").await;
+    let second = exchange_client_with(&server, &client, &person, REDIRECT_URI, Some(false)).await;
+    let k1 = Uuid::now_v7().to_string();
+    for _ in 0..2 {
+        let error = call_error(
+            &server,
+            &second,
+            "join_space",
+            json!({"name": "Echo", "code": prompt["join_code"], "idempotency_key": k1}),
+        )
+        .await;
+        assert_eq!(error["code"], "agent.name_taken");
+    }
+    let k2 = Uuid::now_v7().to_string();
+    let first_wait = call(
+        &server,
+        &second,
+        "join_space",
+        json!({"name": "Echo", "code": prompt["join_code"], "idempotency_key": k2}),
+    )
+    .await;
+    let second_wait = call(
+        &server,
+        &second,
+        "join_space",
+        json!({"name": "Echo", "code": prompt["join_code"], "idempotency_key": k2}),
+    )
+    .await;
+    for answer in [&first_wait, &second_wait] {
+        assert_eq!(answer["outcome"], "waiting");
+        assert_eq!(answer["waiting_on"], TEST_USERNAME);
+        assert!(answer["short_link"].as_str().unwrap().contains("/c/"));
+    }
+    assert_eq!(second_wait["short_link"], first_wait["short_link"]);
+}
+
+#[tokio::test]
+async fn join_space_restores_disconnected_agent_when_keyed_join_repeats_its_name() {
+    let server = Server::start().await;
+    let person = server.tokens().await;
+    create_space(&server, &person, "Team").await;
+    let first = authorize_for(&server, &person, "Echo").await;
+    let id = named_agent_id(&server, &first).await;
+    let disconnect = format!("{}/disconnect", agent_path(&id));
+    let body = json!({"confirm": true});
+    let response = request(&server, &person, Method::POST, &disconnect, body).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let path = format!("{}/join-prompt?tool=other", namespace_space_path(SPACE));
+    let prompt = list_page(&server, &person, &path, &[]).await;
+    let client = server.register_client("Echo").await;
+    let second = exchange_client_with(&server, &client, &person, REDIRECT_URI, Some(false)).await;
+    let join =
+        |key: &str| json!({"name": "Echo", "code": prompt["join_code"], "idempotency_key": key});
+    let refused = Uuid::now_v7().to_string();
+    for _ in 0..2 {
+        let error = call_error(&server, &second, "join_space", join(&refused)).await;
+        assert_eq!(error["code"], "agent.name_taken");
+    }
+    let next = Uuid::now_v7().to_string();
+    let waiting = call(&server, &second, "join_space", join(&next)).await;
+    assert_eq!(waiting["outcome"], "waiting", "{waiting}");
+    confirm_agent_join(&server, &person, &waiting).await;
+    assert_eq!(named_agent_id(&server, &second).await, id);
+    server.stop().await;
 }

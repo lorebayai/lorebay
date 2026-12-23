@@ -1,8 +1,9 @@
 use std::collections::{HashMap, HashSet};
 
 use lorebay_core::{
-    ACTIVITY_SURFACE, FEED_SURFACE, PINS_SURFACE, PREVIEWS_SURFACE, RICH_PREVIEWS_SURFACE,
-    SEEN_STATE_SURFACE, UPLOADS_SURFACE,
+    ACTIVITY_SURFACE, FEED_SURFACE, HOME_SURFACE, PINS_SURFACE, PREVIEWS_SURFACE,
+    RICH_PREVIEWS_SURFACE, SEARCH_BY_KEY_SURFACE, SEARCH_BY_NAME_SURFACE, SEEN_STATE_SURFACE,
+    UPLOADS_SURFACE,
 };
 use lorebay_types::{Released, Surface};
 
@@ -58,6 +59,7 @@ const CORE_RELEASES: &[(Surface, bool)] = &[
     (Surface("inbox"), true),
     (Surface("me_tab"), true),
     (Surface("live"), true),
+    (Surface("live_view"), true),
     (Surface("presence"), true),
     (Surface("short_links"), true),
     (Surface("focused_view"), true),
@@ -74,10 +76,13 @@ const CORE_RELEASES: &[(Surface, bool)] = &[
     (Surface("space_settings"), true),
     (Surface("comments"), false),
     (PINS_SURFACE, true),
+    (SEARCH_BY_KEY_SURFACE, true),
+    (SEARCH_BY_NAME_SURFACE, true),
     (Surface("personal_spaces"), false),
     (FEED_SURFACE, true),
     (ACTIVITY_SURFACE, true),
     (SEEN_STATE_SURFACE, true),
+    (HOME_SURFACE, false),
     (PREVIEWS_SURFACE, false),
     (RICH_PREVIEWS_SURFACE, false),
 ];

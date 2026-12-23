@@ -1,5 +1,6 @@
 use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_core::{TENANT_NAME_MAX_CHARS, WriteOperation};
+use lorebay_types::hidden_chars;
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, TransactionTrait};
 use uuid::Uuid;
 
@@ -85,17 +86,17 @@ impl AccountInbound {
         address: String,
         key: String,
     ) -> Result<PreparedWrite<Uuid>, InboundError> {
+        let claimed_name = outside.name.as_deref().and_then(shown_claim);
+        let claimed_username = outside.username.as_deref().and_then(shown_claim);
         let username = suggest_username(
             transaction,
-            outside.username.as_deref(),
-            outside.name.as_deref(),
+            claimed_username.as_deref(),
+            claimed_name.as_deref(),
         )
         .await
         .map_err(anyhow::Error::from)?;
-        let name = outside
-            .name
+        let name = claimed_name
             .as_deref()
-            .map(str::trim)
             .map(|name| {
                 let end = name
                     .char_indices()
@@ -103,7 +104,6 @@ impl AccountInbound {
                     .map_or(name.len(), |(index, _)| index);
                 name[..end].trim()
             })
-            .filter(|name| !name.is_empty())
             .unwrap_or(username.as_str());
 
         let ids = PersonalAccountIds::builder()
@@ -141,6 +141,48 @@ impl AccountInbound {
         );
         Ok(PreparedWrite::from(outcome))
     }
+}
+
+/// A claim as it may be shown: visible text that holds no email address.
+fn shown_claim(claim: &str) -> Option<String> {
+    // The person can edit their claims at the issuer, and a NUL would fail the sign-in.
+    let mut text = claim.replace(char::is_control, " ");
+    let hidden: Vec<_> = hidden_chars(&text).map(|(range, _)| range).collect();
+    for range in hidden.into_iter().rev() {
+        text.replace_range(range, "");
+    }
+    text.retain(|character| !is_invisible(character));
+    let text = text.trim();
+    // Variation selectors and tags stay for emoji, but show nothing on their own.
+    let blank = text.chars().all(|character| {
+        character.is_whitespace()
+            || matches!(character, '\u{FE00}'..='\u{FE0F}' | '\u{E0000}'..='\u{E007F}')
+    });
+    let address = text
+        .split_whitespace()
+        .any(|word| normalized_address(word).is_some());
+    (!blank && !address).then(|| text.to_owned())
+}
+
+// Direction marks and blank fillers, which `hidden_chars` leaves in place.
+fn is_invisible(character: char) -> bool {
+    matches!(
+        character,
+        '\u{00AD}'
+            | '\u{034F}'
+            | '\u{061C}'
+            | '\u{115F}'
+            | '\u{1160}'
+            | '\u{180E}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{2061}'..='\u{2064}'
+            | '\u{206A}'..='\u{206F}'
+            | '\u{2800}'
+            | '\u{3164}'
+            | '\u{FEFF}'
+            | '\u{FFA0}'
+    )
 }
 
 async fn account_id_for(

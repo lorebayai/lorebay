@@ -5,15 +5,15 @@ use lorebay_core::{
     AgentIdentity, ApprovePersonRequestOutcome, Caller, CancelTaskInput, CreatedTask,
     DeclineReason, DisplayNameChange, Event, KnowledgeChanges, KnowledgeEntryState,
     KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, NewCheckpoint, NewKnowledgeEntry,
-    NewSpace, PageOptions, PersonDetails, PersonGrantChanges, PersonRequest, PersonRequestAction,
-    PersonRequestContent, PersonRequestError, PersonRequestRejection, PersonRequestRevision,
-    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, Position, RevisedPersonRequest,
-    SpaceAccessError, SpaceMemberError, SpaceRole, SpaceRoleCapInput, SubmittedPersonRequest,
-    TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskFinishInput, TaskOutlineContent,
-    TaskOutlineInput, TaskResultDraft, TaskResultInput, TaskTimers, TaskTitle, TenantKind,
-    VersionedKnowledgeTarget, WriteOperation, add_checkpoint, add_person, add_space_member,
-    approve_person_request, ask_question, cancel_task, change_knowledge_entry,
-    change_lapsed_claims, change_person, change_person_grants, change_space_member_role,
+    NewSpace, NewTask, PageOptions, PersonDetails, PersonGrantChanges, PersonRequest,
+    PersonRequestAction, PersonRequestContent, PersonRequestError, PersonRequestRejection,
+    PersonRequestRevision, PersonRequestSource, PersonRequestStatus, PersonRequestTarget, Position,
+    RevisedPersonRequest, SpaceAccessError, SpaceMemberError, SpaceRole, SpaceRoleCapInput,
+    SubmittedPersonRequest, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding,
+    TaskFinishInput, TaskOutlineContent, TaskOutlineInput, TaskResultDraft, TaskResultInput,
+    TaskTimers, TaskTitle, TenantKind, VersionedKnowledgeTarget, WriteOperation, add_checkpoint,
+    add_person, add_space_member, approve_person_request, ask_question, cancel_task,
+    change_knowledge_entry, change_lapsed_claims, change_person, change_person_grants,
     change_space_role_cap, change_task, claim_task, create_knowledge_entry, create_space_as_owner,
     create_space_as_owner_in, create_task, decode_task_id, delete_knowledge_entry, delete_task,
     deliver_ordinary_arrivals, finish_task, list_arrivals, list_knowledge_versions,
@@ -35,8 +35,9 @@ use uuid::Uuid;
 use super::super::catch_up::{index_change_at, read_seen, seen_at, space_counts};
 use super::super::events::{WAIT, eventually};
 use super::super::helpers::{
-    Fixture, Gates, Pause, Records, SPACE, admit_agent, complete, page, put, register, target,
-    wait_for_database_lock_waiters, wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, Pause, Records, SPACE, admit_agent, change_space_member_role, complete, page,
+    put, register, target, wait_for_database_lock_waiters, wait_for_events, with_postgres,
+    with_sqlite,
 };
 use super::super::task_claims::StepClock;
 use crate::space_hold::hold_for_review;
@@ -3976,6 +3977,11 @@ async fn rule_knowledge_does_not_deadlock_with_task_delete_cascade_on_postgres()
 }
 
 #[tokio::test]
+async fn cancel_task_does_not_deadlock_with_blocked_task_lock_and_arrival_counter_on_postgres() {
+    with_postgres(async |fixture| assert_cancel_blocker_lock_order(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
 async fn claim_task_move_does_not_deadlock_with_request_settlement_on_postgres() {
     with_postgres(async |fixture| {
         assert_claim_task_move_settlement_lock_order(fixture)
@@ -4060,6 +4066,62 @@ async fn take_rule_knowledge_second_lock(
             .await?;
         }
     }
+    Ok(())
+}
+
+async fn assert_cancel_blocker_lock_order(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let agent = session_caller(fixture, &Uuid::now_v7().to_string(), "sess-cancel");
+    let blocker = start_session_task(&fixture.state, &agent, "Books").await?;
+    let parent = start_session_task(&fixture.state, &agent, "Parent").await?;
+    let child = NewTask::builder()
+        .title(TaskTitle::try_from("Suppliers".to_owned())?)
+        .blocked_by(vec![blocker.task_id.expose().to_owned()])
+        .build();
+    let blocked = fixture
+        .state
+        .run_write(async |write| {
+            plan_task(write, &agent, SPACE, parent.task_id.expose(), child).await
+        })
+        .await?;
+    let blocked_uuid = decode_task_id(blocked.task_id.expose())
+        .ok_or_else(|| anyhow::anyhow!("invalid task id"))?;
+    let tenant_uuid = Uuid::parse_str(&fixture.person.tenant_id)?;
+    list_arrivals(&fixture.state, &agent, None).await?;
+    let held = fixture.database.begin().await?;
+    held.query_one(
+        Query::select()
+            .column(Asterisk)
+            .from(Alias::new("space_task"))
+            .and_where(Expr::col(Alias::new("random_id")).eq(blocked_uuid))
+            .lock_exclusive(),
+    )
+    .await?;
+
+    let input = CancelTaskInput::builder()
+        .reason(TaskCancelReason::Agent {
+            code: TaskCancelCode::NotNeeded,
+            words: "Already closed".to_owned().try_into()?,
+            of: None,
+        })
+        .build();
+    let canceling = fixture
+        .state
+        .run_write(async |write| cancel_task(write, &agent, target(&blocker), input.clone()).await);
+    timeout(Duration::from_secs(5), canceling).await??;
+
+    held.query_one(
+        Query::select()
+            .column(Asterisk)
+            .from(Alias::new("agent_arrival_counter"))
+            .and_where(Expr::col(Alias::new("tenant_id")).eq(tenant_uuid))
+            .lock_exclusive(),
+    )
+    .await?;
+    held.rollback().await?;
+    let arrived = list_arrivals(&fixture.state, &agent, None).await?;
+    assert_eq!(arrived.items.len(), 1);
+    assert_eq!(arrived.items[0].kind, "upstream_canceled");
     Ok(())
 }
 

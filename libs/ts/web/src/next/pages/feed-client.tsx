@@ -26,6 +26,7 @@ import {
   followRouteLink,
   type RouteNavigation,
 } from "../../shell/route-navigation";
+import { useAppRefresh } from "../../shell/navigation";
 import {
   FeedView,
   type FeedDay,
@@ -443,6 +444,7 @@ export function FeedClient({
   viewerId: string;
 }) {
   const router = useRouter();
+  const refresh = useAppRefresh();
   const narrow = usePhone();
   const panelPhone = useSidePanelPhone();
   const phone = narrow || panelPhone;
@@ -483,7 +485,7 @@ export function FeedClient({
     viewerId,
     Boolean(data.asOf),
     () => {
-      router.refresh();
+      refresh();
     },
   );
 
@@ -715,7 +717,7 @@ export function FeedClient({
         (before) => new Set([...before].filter((id) => id !== key)),
       );
     }
-    router.refresh();
+    refresh();
   }
 
   function unseen(row: Row) {
@@ -904,7 +906,7 @@ export function FeedClient({
       );
       setContinuation(undefined);
       if (!earlier && data.asOf && !view.nextBulk && page.items.length)
-        router.refresh();
+        refresh();
     } catch {
       if (!controller.signal.aborted) setContinuation({ mode, kind: "failed" });
     } finally {
@@ -962,7 +964,7 @@ export function FeedClient({
   })[0] ?? {
     label: "Reload Feed",
     onClick: () => {
-      router.refresh();
+      refresh();
     },
   };
 
@@ -1107,7 +1109,7 @@ export function FeedClient({
                 recoverBulk: false,
                 relatedIds: data.relatedIds.filter((id) => access.has(id)),
               });
-              if (data.asOf && !view.nextBulk) router.refresh();
+              if (data.asOf && !view.nextBulk) refresh();
             },
           }
         : undefined,
@@ -1157,7 +1159,7 @@ export function FeedClient({
     receipt,
     retryRefresh: refreshFailed
       ? () => {
-          router.refresh();
+          refresh();
         }
       : undefined,
   } satisfies FeedViewProps;

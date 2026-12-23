@@ -885,6 +885,34 @@ async fn assert_duplicate_preserves_provider(
     Ok(())
 }
 
+#[tokio::test]
+async fn reference_host_accepts_its_widget_kind_only_in_its_sizes() -> Result<()> {
+    let server = start(TestConfig::from_environment(NamespaceMode::OrgAndPersonal)).await?;
+    let fixture = two_tenants(&server).await?;
+    let org = fixture.org_a.as_ref().unwrap();
+    let path = format!("/v1/namespaces/{}/home/layout", org.slug);
+    let owner = &fixture.alice.browser;
+    let create = server.request(Method::POST, &path, Some(owner)).send();
+    body(create.await?, StatusCode::CREATED).await?;
+    let add = |size: &str| {
+        server
+            .request(Method::PATCH, &path, Some(owner))
+            .json(&json!({"add":{"kind":"ref.vendor_checks","size":size}}))
+            .send()
+    };
+
+    body(add("s").await?, StatusCode::OK).await?;
+    let refused = add("l").await?;
+
+    problem(
+        refused,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await?;
+    server.finish().await
+}
+
 async fn frozen_space(server: &RunningServer, owner: &PersonHandle, org: &OrgHandle) -> Result<()> {
     let path = format!("/v1/namespaces/{}/spaces", org.slug);
     let space = body(

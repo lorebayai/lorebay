@@ -18,6 +18,7 @@ import {
 } from "../../goals/confirm-achieved/confirm-achieved-view";
 import { knowledgeAddress } from "../health/health-model";
 import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
+import { thrownWrite } from "../../../../shell/action-result";
 
 import { Button } from "@lorebay/ui/button";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
@@ -738,20 +739,25 @@ export function EntryConfirmation({
       });
       return;
     }
-    submission.submit(
-      async () =>
-        (await onConfirm(nextPath, {
-          namespace,
-          spaceId,
-          recordId,
-          operation: dialog,
-          revision,
-          version: version?.n,
-          draft: {
-            ...(dialog === "restore" ? (version?.draft ?? draft) : draft),
-          },
-        })) ?? undefined,
-    );
+    submission.submit(async () => {
+      try {
+        return (
+          (await onConfirm(nextPath, {
+            namespace,
+            spaceId,
+            recordId,
+            operation: dialog,
+            revision,
+            version: version?.n,
+            draft: {
+              ...(dialog === "restore" ? (version?.draft ?? draft) : draft),
+            },
+          })) ?? undefined
+        );
+      } catch (error) {
+        return thrownWrite(error);
+      }
+    });
   }
   const outcome = submission.outcome;
   const close = (open: boolean) => {

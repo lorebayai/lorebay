@@ -125,6 +125,12 @@ pub struct ClaimsConfig {
     /// Whether the issuer documents `auth_time` as the sign-in time for string methods.
     #[builder(default = false)]
     pub fresh_auth_time: bool,
+    /// The path to the person's name: a claim, then members of object claims.
+    #[builder(default = vec!["name".to_owned()])]
+    pub name: Vec<String>,
+    /// The path to the person's username at the issuer.
+    #[builder(default = vec!["preferred_username".to_owned()])]
+    pub username: Vec<String>,
 }
 
 impl Config {
@@ -158,6 +164,14 @@ impl Config {
                 ("claims.amr", &issuer.claims.amr),
             ] {
                 if value.is_empty() {
+                    return Err(invalid(field, "must be nonempty"));
+                }
+            }
+            for (field, path) in [
+                ("claims.name", &issuer.claims.name),
+                ("claims.username", &issuer.claims.username),
+            ] {
+                if path.is_empty() || path.iter().any(String::is_empty) {
                     return Err(invalid(field, "must be nonempty"));
                 }
             }

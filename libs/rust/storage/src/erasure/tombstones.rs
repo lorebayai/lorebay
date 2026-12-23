@@ -4,7 +4,9 @@ use std::time::{Duration, SystemTime};
 use chrono::TimeDelta;
 use lorebay_database::Database;
 use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, OnConflict, Query, SelectStatement};
+use sea_orm::sea_query::{
+    Alias, Asterisk, Expr, ExprTrait, Func, JoinType, OnConflict, Query, SelectStatement,
+};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, Set, Statement,
@@ -527,7 +529,7 @@ impl TryFrom<tombstones::Model> for StoredTombstone {
     }
 }
 
-/// Commits an exclusive scan cutoff before returning it, or skips an in-flight erasure.
+/// Commits an exclusive scan cutoff before returning it, bounded by the oldest open erasure when busy.
 pub async fn advance_tombstone_cutoff(
     database: &Database,
 ) -> Result<Option<DateTimeWithTimeZone>, StorageError> {
@@ -601,10 +603,60 @@ async fn sample_tombstone_clock(
         .await
         .map_err(database_error)?
         .ok_or(StorageError::Corrupt)?;
-    Ok(row
+    match row
         .try_get::<Option<DateTimeUtc>>("", "now")
         .map_err(database_error)?
-        .map(Into::into))
+    {
+        Some(now) => Ok(Some(now.into())),
+        None => oldest_open_erasure(tx).await,
+    }
+}
+
+// Work is bounded but commits are not, so an open erasure's start caps the cutoff.
+async fn oldest_open_erasure(
+    tx: &impl ConnectionTrait,
+) -> Result<Option<DateTimeWithTimeZone>, StorageError> {
+    let [a, b, c, d, e, f, g, h] = TOMBSTONE_ORDER_LOCK.to_be_bytes();
+    let class = i64::from(u32::from_be_bytes([a, b, c, d]));
+    let object = i64::from(u32::from_be_bytes([e, f, g, h]));
+    let locks = Alias::new("l");
+    let activity = Alias::new("a");
+    let l = |column| Expr::col((locks.clone(), Alias::new(column)));
+    let count = Expr::col(Asterisk).count();
+    let current_db = Query::select()
+        .column(Alias::new("oid"))
+        .from(Alias::new("pg_database"))
+        .and_where(Expr::col(Alias::new("datname")).eq(Func::cust(Alias::new("current_database"))))
+        .to_owned();
+    let least = Func::cust(Alias::new("LEAST")).args([
+        Func::min(Expr::col((activity.clone(), Alias::new("xact_start")))).into(),
+        Func::cust(Alias::new("clock_timestamp")).into(),
+    ]);
+    let mut query = Query::select();
+    query
+        .expr(least)
+        .from_as(Alias::new("pg_locks"), locks.clone())
+        .join_as(
+            JoinType::LeftJoin,
+            Alias::new("pg_stat_activity"),
+            activity.clone(),
+            Expr::col((activity.clone(), Alias::new("pid")))
+                .equals((locks.clone(), Alias::new("pid"))),
+        )
+        .and_where(l("locktype").eq("advisory"))
+        .and_where(l("granted").eq(true))
+        .and_where(l("objsubid").eq(1))
+        .and_where(l("classid").cast_as(Alias::new("bigint")).eq(class))
+        .and_where(l("objid").cast_as(Alias::new("bigint")).eq(object))
+        .and_where(l("database").in_subquery(current_db))
+        .and_having(count.clone().gt(0_i64))
+        .and_having(count.eq(Func::count(Expr::col((activity, Alias::new("xact_start"))))));
+    let Some(row) = tx.query_one(&query).await.map_err(database_error)? else {
+        return Ok(None);
+    };
+    row.try_get_by_index::<DateTimeWithTimeZone>(0)
+        .map(Some)
+        .map_err(database_error)
 }
 
 /// Finds the next committed tombstone older than the caller's cutoff.

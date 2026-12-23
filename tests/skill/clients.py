@@ -68,6 +68,8 @@ class Clients:
 
     def environment(self, person=0, home=None):
         environment = os.environ | {"LOREBAY_HOME": str(home or self.root / f"person-{person}")}
+        for variable in ("LOREBAY_AGENT_SHELL", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID"):
+            environment.pop(variable, None)
         if self.authority:
             environment["SSL_CERT_FILE"] = self.authority
         return environment

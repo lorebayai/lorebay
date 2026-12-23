@@ -8,7 +8,12 @@ import { gate } from "../../server/gate";
 import { endSessionOnRefusal } from "../../server/session";
 import { decideCliCodeAction } from "../actions/cli-code";
 import { entryAddress } from "../auth/account-entry";
-import { opaqueCode, signInAddress } from "../auth/auth-action";
+import {
+  opaqueCode,
+  refused,
+  signInAddress,
+  usernameAddress,
+} from "../auth/auth-action";
 import {
   AuthLinkNotice,
   authRequest,
@@ -26,6 +31,16 @@ export default withAuthPageRetry(async function CliCodePage() {
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   const { path, url } = await authRequest();
   if (!access.viewer) redirect(signInAddress(path).href);
+  const released = releasedSurfaces(await readDiscovery());
+  const profile = isReleased("profile", released)
+    ? await call(getProfile, {}).catch((error: unknown) => {
+        endSessionOnRefusal(error, path);
+        throw error;
+      })
+    : undefined;
+  // Without `sign_in` the username page sends the person straight back here.
+  if (profile && !profile.username_confirmed && isReleased("sign_in", released))
+    redirect(usernameAddress(path).href);
   const code = singleQuery(url.searchParams, "code");
   if (code === undefined && !url.searchParams.has("code"))
     return <CliCodeClient entryHref={entryAddress("cli_code")} />;
@@ -33,15 +48,19 @@ export default withAuthPageRetry(async function CliCodePage() {
   const input = codeInput.safeParse({ user_code: code });
   if (!input.success) return <CliCodeLapsed />;
   let request;
-  let profile;
   try {
     request = await call(getDeviceRequest, input.data);
-    if (isReleased("profile", releasedSurfaces(await readDiscovery())))
-      profile = await call(getProfile, {});
   } catch (error) {
     endSessionOnRefusal(error, path);
     if (error instanceof WebApiError && error.code === "not_found.generic")
       return <CliCodeLapsed />;
+    if (error instanceof WebApiError && error.code === "sign_in.locked")
+      return (
+        <CliCodeClient
+          entryHref={entryAddress("cli_code")}
+          locked={refused(error)}
+        />
+      );
     throw error;
   }
 

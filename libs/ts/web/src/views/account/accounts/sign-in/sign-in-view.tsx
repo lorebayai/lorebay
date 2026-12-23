@@ -39,6 +39,7 @@ export function signInNotice(
   onResend?: () => void,
   resendFailed?: boolean,
   resendForm?: string,
+  resendSentence?: string,
 ): AccountNotice {
   switch (refusal.kind) {
     case "wrong-credentials": {
@@ -59,7 +60,7 @@ export function signInNotice(
             {resendFailed && (
               <>
                 {" "}
-                <span>{retryMessage}</span>
+                <span>{resendSentence ?? retryMessage}</span>
               </>
             )}
           </>
@@ -98,6 +99,8 @@ export type SignInViewProps = {
   onResendConfirmation?: () => void;
   resendFailed?: boolean;
   resendForm?: string;
+  /** Why the resend failed, in the account store's words. */
+  resendSentence?: string;
   controls?: AccountFormControls;
   providerForm?: string;
   challengeField?: ReactNode;
@@ -126,6 +129,7 @@ export function SignInView({
   onResendConfirmation,
   resendFailed,
   resendForm,
+  resendSentence,
   controls,
   providerForm,
   challengeField,
@@ -148,6 +152,7 @@ export function SignInView({
       onResendConfirmation,
       resendFailed,
       resendForm,
+      resendSentence,
     );
   const showForm = methods.password || methods.emailLink;
   const recovery = (recoveryHref || onForgotPassword) && (

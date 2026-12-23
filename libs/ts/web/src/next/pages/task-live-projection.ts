@@ -1,0 +1,654 @@
+import type { AvatarStackPerson } from "@lorebay/ui/avatar";
+
+import type { TaskDetail } from "../../api/tasks";
+import { recordKey, type Outline, type Person } from "../../live/live-outline";
+import { noticeDate } from "../../tables/notice-change";
+import type {
+  TaskLiveChapter,
+  TaskLiveChild,
+  TaskLiveFile,
+  TaskLiveQuestion,
+  TaskLiveRecord,
+  TaskLiveScene,
+} from "../../views/spaces/outlines/task-live-view/model";
+import { initials } from "../../views/people/members/model";
+import { operationVerb } from "./inbox-projection";
+import {
+  age,
+  projectTested,
+  taskFile,
+  type TaskClock,
+} from "./task-projection";
+import { standingVerdict } from "./task-review";
+
+type OutlineObject = Outline["objects"][number];
+type OutlineFile = NonNullable<NonNullable<Outline["header"]>["files"]>[number];
+type OutlineRequest = NonNullable<
+  NonNullable<Outline["header"]>["waits"]
+>[number];
+
+export const CHAPTER = /^[1-9]\d{0,8}$/u;
+
+/** The task as the outline's header last told it, over the page's first read. */
+export function liveTask(
+  detail: TaskDetail,
+  index: Outline | null,
+): TaskDetail {
+  const header = index?.header;
+  if (!header) return detail;
+  return {
+    ...detail,
+    ...header.summary,
+    parent: header.summary?.parent ?? detail.parent,
+    started_at: header.started_at ?? detail.started_at,
+    ended_at: header.ended_at === undefined ? detail.ended_at : header.ended_at,
+    result: header.draft ?? detail.result,
+    waiting_requests: (header.waits ?? []).map(waitingItem),
+  };
+}
+
+export function waitingItem(request: OutlineRequest) {
+  return {
+    id: request.id,
+    key: request.key ?? "",
+    kind: request.kind,
+    waits_on: request.waits_on,
+    asked_at: request.created_at,
+  };
+}
+
+export function decided({ resolution, decided_by }: OutlineRequest) {
+  const mark = (resolution && operationVerb(resolution.decision)) ?? "Resolved";
+  return {
+    mark,
+    by: resolution?.by?.name ?? decided_by,
+    // An approval's outcome only repeats its verb, so the action names it.
+    answer: resolution?.outcome === mark ? undefined : resolution?.outcome,
+  };
+}
+
+function elapsed(from: string, to: number) {
+  // Rounded up to a minute, as the card's age is.
+  const minutes = Math.max(1, Math.floor((to - Date.parse(from)) / 60_000));
+  const hours = Math.floor(minutes / 60);
+  if (hours >= 24) return `${String(Math.floor(hours / 24))} d`;
+  if (hours > 0) return `${String(hours)} h ${String(minutes % 60)} min`;
+  return `${String(minutes)} min`;
+}
+
+const formats = new Map<string, Intl.DateTimeFormat>();
+
+function moment(at: string, { timeZone, now }: TaskClock) {
+  let format = formats.get(timeZone);
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-US", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+      timeZone,
+    });
+    formats.set(timeZone, format);
+  }
+  return `${noticeDate(at, timeZone, now)}, ${format.format(new Date(at))}`;
+}
+
+function status(task: TaskDetail): TaskLiveScene["status"] {
+  switch (task.state) {
+    case "planned":
+      return "Planned";
+    case "waiting":
+      return "Waiting on a person";
+    case "failed":
+      return "Failed";
+    case "canceled":
+      return "Canceled";
+    case "done":
+      if (task.review === "declined") return "Declined";
+      if (task.review === "changes_requested") return "Returned";
+      return task.review_request ? "To review" : "Done";
+    default:
+      return "Working";
+  }
+}
+
+interface FileSource {
+  task: TaskDetail;
+  clock: TaskClock;
+  download: (file: string, version: number) => string;
+  fileHref: (name: string, version?: number) => string | undefined;
+}
+
+function fileRecord(file: OutlineFile, source: FileSource) {
+  const { task, download, fileHref } = source;
+  const link = file.link;
+  return taskFile(
+    link
+      ? {
+          id: file.id,
+          summary: file.summary,
+          link: { address: link.address, title: link.title ?? file.title },
+        }
+      : {
+          id: file.id,
+          key: file.key,
+          agent_id: file.agent_id,
+          agent_name: file.agent_name,
+          file_name: file.title,
+          summary: file.summary ?? "",
+          role: file.role ?? "supporting",
+          size: file.size ?? 0,
+          scanned: file.scanned ?? false,
+          version: file.version ?? 1,
+          hash: file.hash ?? "",
+          state: file.state ?? "final",
+          created_at: file.created_at,
+          completed_at: file.completed_at,
+        },
+    task,
+    {
+      fileHref,
+      downloadUrl: (id, version) =>
+        version === undefined ? undefined : { url: download(id, version) },
+    },
+  );
+}
+
+function shelfFiles(
+  current: readonly OutlineFile[],
+  objects: readonly OutlineObject[],
+  source: FileSource,
+): TaskLiveFile[] {
+  const saved = Map.groupBy(
+    objects.filter((row) => row.kind === "file" || row.kind === "link_status"),
+    (row) => row.record.id,
+  );
+  return current
+    .map((file): TaskLiveFile => {
+      const versions = (saved.get(file.id) ?? []).flatMap((row) =>
+        row.record.version === undefined
+          ? []
+          : [
+              {
+                version: row.record.version,
+                chapter: String(row.chapter),
+                record: fileRecord(row.record, source),
+              },
+            ],
+      );
+      const link = file.link;
+      return {
+        ...fileRecord(file, source),
+        draft: !link && file.state === "draft",
+        asOf: link?.status_at && moment(link.status_at, source.clock),
+        ...(link?.status && { summary: link.status }),
+        versions: [
+          ...new Map(versions.map((entry) => [entry.version, entry])).values(),
+        ].sort((a, b) => a.version - b.version),
+      };
+    })
+    .sort(
+      (a, b) => Number(b.group === "review") - Number(a.group === "review"),
+    );
+}
+
+export function requestWording({ words, verb }: OutlineRequest) {
+  if (words && "question" in words) return words.question;
+  if (words && "action" in words) return words.action;
+  if (words && "version" in words)
+    return `Review version ${String(words.version)}`;
+  return verb;
+}
+
+function record(
+  row: OutlineObject,
+  agent: string,
+  clock: TaskClock,
+  checks: ReadonlyMap<string, string>,
+): TaskLiveRecord | undefined {
+  const base = {
+    id: recordKey(row),
+    revision: row.result_version ?? 1,
+    when: moment(row.at, clock),
+    actor: agent,
+  };
+  switch (row.kind) {
+    case "request":
+      return {
+        ...base,
+        kind: "event",
+        actor: row.record.requester_agent_name ?? agent,
+        title: requestWording(row.record),
+        mark: isReview(row.record)
+          ? "Review asked"
+          : row.record.words && "action" in row.record.words
+            ? "Approval asked"
+            : "Question asked",
+      };
+    case "outcome": {
+      // A withdrawn request closes with nothing decided and no one to name.
+      if (!row.record.resolution) return undefined;
+      const asked = requestWording(row.record);
+      const { mark, by, answer } = decided(row.record);
+      return {
+        ...base,
+        kind: "answer",
+        actor: by ?? agent,
+        title: answer ?? asked,
+        mark,
+        detail:
+          [answer && `“${asked}”`, row.record.resolution.channel]
+            .filter(Boolean)
+            .join(" · ") || undefined,
+      };
+    }
+    case "request_link":
+      return {
+        ...base,
+        kind: "event",
+        title: `Sign-in asked in ${row.record}`,
+      };
+    case "decision":
+      return {
+        ...base,
+        kind: "decision",
+        title: row.record.choice,
+        detail:
+          [
+            row.record.reason,
+            row.record.alternatives_ruled_out &&
+              `Ruled out: ${row.record.alternatives_ruled_out}`,
+          ]
+            .filter(Boolean)
+            .join(" · ") || undefined,
+        deadEnd: row.record.dead_ends ?? undefined,
+      };
+    case "verification":
+      return {
+        ...base,
+        kind: "check",
+        title: row.record.what,
+        mark: row.record.state_line,
+        detail: row.record.evidence ?? undefined,
+      };
+    case "verification_outcome": {
+      const { note, pass, evidence, by } = row.record;
+      const check = checks.get(checkKey(row.result_version, row.item_key));
+      return {
+        ...base,
+        kind: "check",
+        actor: by.name,
+        title: check ?? note ?? (pass ? "Passed" : "Failed"),
+        mark: pass ? "Passed" : "Failed",
+        detail:
+          [check && note, evidence].filter(Boolean).join(" · ") || undefined,
+      };
+    }
+    case "result":
+      return {
+        ...base,
+        kind: "event",
+        actor: row.record.agent_name,
+        title:
+          row.record.result.headline ??
+          `Version ${String(row.record.version)} of the result`,
+        mark: `Version ${String(row.record.version)}`,
+      };
+    case "verdict":
+      return {
+        ...base,
+        kind: "event",
+        actor: row.record.by.name,
+        title: row.record.words,
+        detail: row.record.reason ?? undefined,
+      };
+    case "file":
+    case "link_status":
+      return {
+        ...base,
+        kind: "file",
+        // A file record opens the version it saved, not the result's.
+        revision: row.record.version ?? 1,
+        actor: row.record.agent_name,
+        title: row.record.title,
+        fileId: row.record.id,
+        mark:
+          row.kind === "link_status"
+            ? row.record.link?.status
+            : row.record.version && row.record.version > 1
+              ? `Version ${String(row.record.version)}`
+              : undefined,
+        detail: row.record.summary,
+      };
+    default:
+      return undefined;
+  }
+}
+
+function checkKey(version: number | undefined, item: string | undefined) {
+  return `${String(version)}:${item ?? ""}`;
+}
+
+/** What each check says, by result version and item. */
+function checkTitles(task: TaskDetail, rows: readonly OutlineObject[]) {
+  return new Map([
+    ...(task.result?.verified ?? []).map(
+      ({ key, what }) => [checkKey(task.result_version, key), what] as const,
+    ),
+    ...rows.flatMap((row) =>
+      row.kind === "verification"
+        ? [
+            [
+              checkKey(row.result_version, row.record.key),
+              row.record.what,
+            ] as const,
+          ]
+        : [],
+    ),
+  ]);
+}
+
+export interface OpenChapter {
+  number: number | undefined;
+  body: Outline | null;
+  state?: TaskLiveChapter["state"];
+}
+
+function sceneChapters(
+  index: Outline | null,
+  open: OpenChapter,
+  agent: string,
+  clock: TaskClock,
+  chapterHref: (chapter: number) => string | undefined,
+  task: TaskDetail,
+): TaskLiveChapter[] {
+  const body = open.body;
+  const headings = new Map(
+    [...(index?.chapters ?? []), ...(body?.chapters ?? [])].map((chapter) => [
+      chapter.number,
+      chapter,
+    ]),
+  );
+  // The open chapter is read whole; the index may hold only some of its records.
+  const rows = Map.groupBy(
+    [
+      ...(index?.objects ?? []).filter(
+        ({ chapter }) => !body || chapter !== open.number,
+      ),
+      ...(body?.objects ?? []),
+    ],
+    (row) => row.chapter,
+  );
+  const checks = checkTitles(task, [...rows.values()].flat());
+  const chapters = [...headings.values()]
+    .sort((a, b) => a.number - b.number)
+    .map((chapter): TaskLiveChapter => {
+      const own = rows.get(chapter.number) ?? [];
+      const checkpoint = own.find((row) => row.kind === "checkpoint");
+      return {
+        id: String(chapter.number),
+        title: chapter.headline,
+        time: moment(chapter.at, clock),
+        href: chapterHref(chapter.number),
+        count: chapter.count,
+        body:
+          checkpoint?.kind === "checkpoint"
+            ? (checkpoint.record.body ?? undefined)
+            : undefined,
+        records: own.flatMap((row) => record(row, agent, clock, checks) ?? []),
+        notes: own.flatMap((row) =>
+          row.kind === "open_note" ? [row.record.text] : [],
+        ),
+        state: chapter.number === open.number ? open.state : undefined,
+      };
+    });
+  const latest = index?.header?.latest_chapter;
+  if (!latest || headings.has(latest)) return chapters;
+  // Paging oldest first can leave the latest row unloaded; the header stands in.
+  const { headline, at } = task.latest_checkpoint ?? {};
+  return [
+    ...chapters,
+    {
+      id: String(latest),
+      title: headline ?? "Starting",
+      time: at ? moment(at, clock) : "",
+      href: chapterHref(latest),
+      records: [],
+      notes: [],
+      state: latest === open.number ? open.state : undefined,
+    },
+  ];
+}
+
+function questions(
+  task: TaskDetail,
+  requests: readonly OutlineRequest[],
+  agent: string,
+  clock: TaskClock,
+  taskHref: string,
+): TaskLiveQuestion[] {
+  return requests.map((request) => {
+    const words = request.words;
+    const title = requestWording(request);
+    return {
+      id: request.id,
+      version: boundVersion(request),
+      taskId: task.task_id,
+      spaceId: task.space.id,
+      title,
+      short: title,
+      asker: request.requester_agent_name ?? agent,
+      answerer: request.waits_on?.name ?? "Not assigned yet",
+      answererId: request.waits_on?.id,
+      age: age(request.created_at, clock),
+      why: (words && "why" in words ? words.why : undefined) ?? "",
+      meanwhile: words?.meanwhile ?? "",
+      fallback:
+        words && "if_no_answer" in words ? words.if_no_answer?.text : undefined,
+      chat: false,
+      reviewHref: isReview(request) ? taskHref : undefined,
+      options: words && "options" in words ? words.options : [],
+    };
+  });
+}
+
+/** A result's review is decided on the task, not in the live view. */
+export function isReview({ words }: OutlineRequest) {
+  return Boolean(words && "version" in words);
+}
+
+export function boundVersion({ decisions }: OutlineRequest) {
+  const version = decisions[0]?.bound.version;
+  return typeof version === "number" ? version : undefined;
+}
+
+function children(
+  task: TaskDetail,
+  index: Outline | null,
+  open: OpenChapter,
+  taskHref: (key: string) => string | undefined,
+): TaskLiveChild[] {
+  const planned = new Map<string, number>();
+  for (const row of [...(index?.objects ?? []), ...(open.body?.objects ?? [])])
+    if (row.kind === "child") planned.set(row.record.task_id, row.chapter);
+  return (index?.header?.children ?? []).map((child) => ({
+    id: child.task_id,
+    key: child.key,
+    spaceId: task.space.id,
+    title: child.title,
+    headline: child.latest_checkpoint?.headline ?? child.state_reason ?? "",
+    status:
+      child.state === "waiting"
+        ? "Waiting"
+        : child.state === "failed"
+          ? "Failed"
+          : child.state === "canceled"
+            ? "Canceled"
+            : child.state === "planned"
+              ? "Planned"
+              : child.state === "done"
+                ? "Done"
+                : "Working",
+    chapter: String(planned.get(child.task_id) ?? ""),
+    actor: child.agent_name ?? child.person,
+    waitingOn: child.waiting_request?.waits_on?.name,
+    href: taskHref(child.key),
+  }));
+}
+
+function proposal(
+  task: TaskDetail,
+  index: Outline | null,
+  href: string,
+  requestHref: (key: string) => string | undefined,
+): TaskLiveScene["proposal"] {
+  const request = index?.header?.proposals?.[0];
+  const words = request?.words;
+  const first = words && "proposals" in words ? words.proposals[0] : undefined;
+  if (!request || !first || !("target" in first)) return undefined;
+  return {
+    id: request.id,
+    taskId: task.task_id,
+    spaceId: task.space.id,
+    title: "Knowledge change",
+    target: first.target.key,
+    effect: first.difference.join(" "),
+    approver: request.waits_on?.name ?? "Not assigned yet",
+    chapter: "",
+    targetHref: href,
+    handoffHref: request.key ? requestHref(request.key) : undefined,
+  };
+}
+
+/** Those a wait is on come first, then members, then viewers. */
+function faces(
+  people: readonly Person[],
+  waits: readonly OutlineRequest[],
+): AvatarStackPerson[] {
+  const addressed = new Set(waits.map(({ waits_on }) => waits_on?.id));
+  const rank = ({ id, role }: Person) =>
+    addressed.has(id) ? 0 : role === "viewer" ? 2 : 1;
+  return [...people]
+    .sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id))
+    .map((person) => ({
+      id: person.id,
+      name: person.name,
+      // One letter: a second one is clipped where the faces overlap.
+      initials: initials(person.name).charAt(0).toUpperCase(),
+      detail: people.some(
+        (other) => other.id !== person.id && other.name === person.name,
+      )
+        ? person.username
+        : undefined,
+    }));
+}
+
+export function projectLiveScene({
+  detail,
+  index,
+  open,
+  people,
+  reader,
+  clock,
+  liveHref,
+  taskHref,
+  chapterHref,
+  childHref,
+  knowledgeHref,
+  requestHref,
+  download,
+  fileHref,
+}: {
+  detail: TaskDetail;
+  index: Outline | null;
+  open: OpenChapter;
+  people: readonly Person[];
+  reader: string;
+  clock: TaskClock;
+  liveHref: string;
+  taskHref: string;
+  chapterHref: (chapter: number) => string | undefined;
+  childHref: (key: string) => string | undefined;
+  knowledgeHref: string;
+  requestHref: (key: string) => string | undefined;
+  download: FileSource["download"];
+  fileHref: FileSource["fileHref"];
+}): TaskLiveScene {
+  const task = liveTask(detail, index);
+  const agent = task.agent_name ?? task.planner_agent_name ?? task.person;
+  const chapters = sceneChapters(index, open, agent, clock, chapterHref, task);
+  const waits = index?.header?.waits ?? [];
+  const terminal =
+    task.state === "done" ||
+    task.state === "failed" ||
+    task.state === "canceled"
+      ? task.state
+      : undefined;
+  const end = terminal && task.ended_at ? Date.parse(task.ended_at) : clock.now;
+  const latest = index?.header?.latest_chapter;
+  const latestAt = index?.chapters.find(({ number }) => number === latest)?.at;
+  const steps = [...(index?.objects ?? []), ...(open.body?.objects ?? [])]
+    .filter((row) => row.kind === "checkpoint")
+    .find((row) => row.chapter === latest)?.record.steps;
+  const verdict = standingVerdict(
+    task.verdicts,
+    task.result_version,
+    task.review,
+  );
+  return {
+    id: task.task_id,
+    spaceId: task.space.id,
+    key: task.key,
+    title: task.title,
+    href: taskHref,
+    liveHref,
+    status: status(task),
+    agent,
+    sponsor: task.person,
+    viewer: task.person_id === reader ? task.person : "",
+    goal: "Unfiled",
+    goalHref: "",
+    elapsed:
+      task.started_at && task.state !== "planned"
+        ? elapsed(task.started_at, end)
+        : "",
+    started: task.started_at ? moment(task.started_at, clock) : "",
+    updated: `${age(task.last_activity_at, clock)} ago`,
+    liveAge: age(latestAt ?? task.last_activity_at, clock),
+    attempt: task.attempt,
+    version: task.result_version || undefined,
+    steps: steps ? { done: steps.done, total: steps.of } : undefined,
+    tested: task.result
+      ? projectTested(task.result.verified, agent, clock)
+      : [],
+    chapters,
+    files: shelfFiles(
+      index?.header?.files ?? [],
+      [...(index?.objects ?? []), ...(open.body?.objects ?? [])],
+      { task, clock, download, fileHref },
+    ),
+    requests: questions(task, waits, agent, clock, taskHref),
+    children: children(task, index, open, childHref),
+    canSuggest: false,
+    canReview: false,
+    proposal: proposal(task, index, knowledgeHref, requestHref),
+    terminal,
+    reason:
+      task.failure?.reason ??
+      task.cancel_reason?.words ??
+      task.state_reason ??
+      undefined,
+    verdict:
+      verdict?.verdict === "accepted"
+        ? "accepted"
+        : verdict?.verdict === "declined"
+          ? "declined"
+          : verdict?.verdict === "changes_requested"
+            ? "returned"
+            : undefined,
+    verdictReason: verdict?.reason ?? undefined,
+    verdictBy: verdict?.by.name,
+    verdictWhen: verdict && moment(verdict.at, clock),
+    presence: faces(people, waits),
+    beforeFirst: (latest ?? chapters.length) <= 1,
+  };
+}

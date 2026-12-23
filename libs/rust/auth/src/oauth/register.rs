@@ -1,10 +1,10 @@
 use std::net::{Ipv4Addr, Ipv6Addr};
 
-use axum::Json;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{DefaultBodyLimit, FromRef, FromRequest, FromRequestParts, Request, State};
-use axum::http::{StatusCode, request::Parts};
+use axum::extract::{DefaultBodyLimit, FromRequest, Request, State};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
 use lorebay_http::ClientIp;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -43,33 +43,6 @@ pub(super) struct RegistrationRequest {
     #[builder(default = None)]
     software_version: Option<String>,
     token_endpoint_auth_method: String,
-}
-
-pub(super) struct RegistrationAttempt;
-
-impl<S> FromRequestParts<S> for RegistrationAttempt
-where
-    AuthState: FromRef<S>,
-    S: Send + Sync,
-{
-    type Rejection = OAuthError;
-
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let state = AuthState::from_ref(state);
-        let address = parts
-            .extensions
-            .get::<ClientIp>()
-            .ok_or(OAuthError::Internal)?;
-        check_rate_limit(
-            state.identity.rate_limits.as_ref(),
-            &state
-                .identity
-                .address_limit_key(REGISTRATION_PREFIX, address.0),
-            &state.identity.registration_window,
-        )
-        .await?;
-        Ok(Self)
-    }
 }
 
 impl TryFrom<&RegistrationRequest> for NewOAuthClient {
@@ -140,13 +113,22 @@ impl RegistrationRequest {
 
 pub(super) async fn register(
     State(state): State<AuthState>,
-    _attempt: RegistrationAttempt,
+    Extension(ClientIp(address)): Extension<ClientIp>,
     mut request: Request,
 ) -> Result<Response, OAuthError> {
     DefaultBodyLimit::max(state.config.registration_body_limit_bytes).apply(&mut request);
     let Json(metadata) = Json::<RegistrationRequest>::from_request(request, &state)
         .await
         .map_err(json_error)?;
+    // Counted after the body: the deadline starts there, and the limiter waits on the database.
+    check_rate_limit(
+        state.identity.rate_limits.as_ref(),
+        &state
+            .identity
+            .address_limit_key(REGISTRATION_PREFIX, address),
+        &state.identity.registration_window,
+    )
+    .await?;
     metadata.validate(&RegistrationLimits::from(&state.config))?;
     let input = NewOAuthClient::try_from(&metadata)?;
     let client_id = domain::register_client(&state.database, input, state.clock.as_ref()).await?;

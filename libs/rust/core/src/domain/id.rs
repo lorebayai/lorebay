@@ -1,3 +1,4 @@
+use lorebay_types::Secret;
 use uuid::Uuid;
 
 pub(crate) const CROCKFORD_ALPHABET: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
@@ -37,6 +38,14 @@ pub(crate) fn random_task_id() -> Result<Uuid, getrandom::Error> {
     let mut bytes = [0; RANDOM_ID_BYTES];
     getrandom::fill(&mut bytes)?;
     Ok(Uuid::from_bytes(bytes))
+}
+
+/// A render attempt's grant: 256 random bits as 64 hex digits, so it fits a bearer header.
+pub(crate) fn random_render_grant() -> Result<Secret<String>, getrandom::Error> {
+    let mut bytes = [0_u8; 32];
+    getrandom::fill(&mut bytes)?;
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(Secret::from(hex))
 }
 
 pub(crate) fn random_link_token() -> Result<String, getrandom::Error> {

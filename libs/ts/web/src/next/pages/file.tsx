@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 
 import { fileVersionParam } from "../../api/files";
 import { routePath } from "../../routes";
+import { decodePath } from "../../routes/web-address";
 import { requestAddress, webAddress } from "../../server/address";
 import { redirectWithPageQuery } from "../../server/page-routes";
 import { readFrameTimeZone } from "../../server/frame";
@@ -26,15 +27,16 @@ async function readFileRoute(
   { namespace, space, path }: FileRouteParams,
   search: URLSearchParams,
 ) {
-  const rawPath = path.join("/");
-  if (!rawPath) notFound();
+  // Route params arrive percent-encoded, and every reader of this path encodes it again.
+  const filePath = decodePath(path)?.join("/");
+  if (!filePath) notFound();
   const selector = fileVersionParam(search);
   if (!selector?.success) notFound();
   const v = selector.data;
 
   const [page, detail, timeZone] = await Promise.all([
     readSpacePage({ namespace, space }),
-    readFileView({ namespace, space, file: rawPath, v }),
+    readFileView({ namespace, space, file: filePath, v }),
     readFrameTimeZone(),
   ]);
   if (
@@ -42,7 +44,7 @@ async function readFileRoute(
     (detail.file.space.id !== page.space.id || !detail.file.task)
   )
     notFound();
-  return { ...detail, ...page, rawPath, v, timeZone, readAt: Date.now() };
+  return { ...detail, ...page, filePath, v, timeZone, readAt: Date.now() };
 }
 
 export async function FileRoute({
@@ -70,12 +72,13 @@ export async function FileRoute({
     );
   if (result.value.kind === "notice") return <LinkNoticePage />;
   const detail = result.value;
-  const { namespace, space, navigation, rawPath, v, timeZone, readAt } = detail;
+  const { namespace, space, navigation, filePath, v, timeZone, readAt } =
+    detail;
   const url = new URL(address, host.bases.web);
   if (detail.kind === "open") {
     const duplicates = duplicateStoredFileNames(detail.siblings ?? []);
     const canonicalPath = spaceFileTargetPath(detail.file, duplicates);
-    if (rawPath !== canonicalPath || resolved.space !== space.slug) {
+    if (filePath !== canonicalPath || resolved.space !== space.slug) {
       const target = webAddress(
         host.bases,
         routePath("file", {
@@ -105,7 +108,7 @@ export async function FileRoute({
         webBase={host.bases.web}
         reader={namespace.person_id ?? space.caller_person}
         path={url.pathname}
-        filePath={rawPath}
+        filePath={filePath}
         version={v}
         readAt={readAt}
         timeZone={timeZone}

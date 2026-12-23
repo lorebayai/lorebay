@@ -11,11 +11,11 @@ use lorebay_core::{
     TaskDeclineReason, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskState,
     TaskTarget, TenantKind, VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput,
     VersionedKnowledgeTarget, add_person, add_space_member, answer_request, approve_person_request,
-    ask_question, change_space_member_role, change_task, create_knowledge_entry, create_space,
-    create_space_as_owner, decide_agent_join, decline_task, decode_task_id, delete_task,
-    finish_task, link_agent_file, plan_task, put_agent_file_part, read_agent_admissions,
-    read_person_request_by_proposal_id, read_space, read_task, reject_person_request,
-    revise_person_request, set_goal, submit_person_request, verify_task,
+    ask_question, change_task, create_knowledge_entry, create_space, create_space_as_owner,
+    decide_agent_join, decline_task, decode_task_id, delete_task, finish_task, link_agent_file,
+    plan_task, put_agent_file_part, read_agent_admissions, read_person_request_by_proposal_id,
+    read_space, read_task, reject_person_request, revise_person_request, set_goal,
+    submit_person_request, verify_task,
 };
 use sea_orm::sea_query::{Expr, ExprTrait, Query, SimpleExpr};
 use sea_orm::{ConnectionTrait, DbErr, DeriveIden, SqlErr, StatementBuilder};
@@ -25,7 +25,8 @@ use uuid::Uuid;
 use super::agent_file_stores::support::body as store_body;
 use super::goals;
 use super::helpers::{
-    Fixture, SPACE, append, complete, new_task, register, target, title, with_postgres, with_sqlite,
+    Fixture, SPACE, append, change_space_member_role, complete, new_task, register, target, title,
+    with_postgres, with_sqlite,
 };
 use super::isolation::other_tenant;
 
@@ -2366,8 +2367,8 @@ async fn seed_mkr_refs(fixture: &Fixture) -> MkrRefs {
     )
     .await
     .unwrap();
-    let space_a = space_uuid(fixture, &fixture.person, SPACE).await;
-    let space_b = space_uuid(fixture, &other, SPACE).await;
+    let space_a = super::helpers::space_uuid(&fixture.state, &fixture.person, SPACE).await;
+    let space_b = super::helpers::space_uuid(&fixture.state, &other, SPACE).await;
     let space_a_empty = create_owned_space(fixture, &fixture.person, "Empty A", false).await;
     let space_b_empty = create_owned_space(fixture, &other, "Empty B", false).await;
     let task_b_idle = task_uuid_expr(
@@ -2477,15 +2478,6 @@ async fn seed_tenant_person(fixture: &Fixture, name: &str) -> Caller {
         person_id: id,
         ..fixture.person.clone()
     }
-}
-
-async fn space_uuid(fixture: &Fixture, caller: &Caller, space: &str) -> Uuid {
-    read_space(&fixture.state, caller, space)
-        .await
-        .unwrap()
-        .id
-        .parse()
-        .unwrap()
 }
 
 async fn create_owned_space(

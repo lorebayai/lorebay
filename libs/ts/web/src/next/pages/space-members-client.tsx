@@ -46,6 +46,7 @@ import {
 } from "./space-members-data";
 import { useAddressQuery } from "./use-address-query";
 import { usePhone } from "./use-phone";
+import { useAppRefresh } from "../../shell/navigation";
 
 const noop = () => {};
 
@@ -98,6 +99,7 @@ export function SpaceMembersClient({
   personalSpaceLineEnd?: ReactNode;
 }) {
   const router = useRouter();
+  const refresh = useAppRefresh();
   const phone = usePhone();
   const frame = useContext(FrameContext);
   const setPhoneFooter = frame?.setPhoneWorkspaceFooter;
@@ -285,7 +287,7 @@ export function SpaceMembersClient({
     if (!next) {
       const hadUnansweredConfirm = confirmKeyRef.current !== undefined;
       clearConfirmationState();
-      if (hadUnansweredConfirm) router.refresh();
+      if (hadUnansweredConfirm) refresh();
       return;
     }
     if (next.kind === "remove") {
@@ -559,9 +561,7 @@ export function SpaceMembersClient({
       }}
       onDecideJoin={noop}
       onAnswer={noop}
-      onRetry={() => {
-        router.refresh();
-      }}
+      onRetry={refresh}
     />
   );
   return (

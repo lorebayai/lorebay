@@ -715,11 +715,7 @@ struct ResourceMethodError {
 fn protected_resource(library: &LibraryState, slug: &str) -> ProtectedResourceResponse {
     let settings = library.settings();
     ProtectedResourceResponse::builder()
-        .resource(format!(
-            "{}{}/{slug}",
-            settings.public_url.trim_end_matches('/'),
-            settings.mcp_path
-        ))
+        .resource(settings.mcp_address(slug))
         .authorization_servers([settings.authorization_server.clone()])
         .bearer_methods_supported(["header"])
         .build()

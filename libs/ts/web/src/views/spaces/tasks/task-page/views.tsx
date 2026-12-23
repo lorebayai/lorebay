@@ -44,7 +44,10 @@ import { Paper, type Doc } from "@lorebay/ui/result-reader";
 import { Mark, Name, Named, StepsLine, Who } from "./frame";
 import { TaskRecordFacts } from "./task-record";
 import { isReleased } from "../../../../capabilities";
-import { followRouteLink } from "../../../../shell/route-navigation";
+import {
+  followRouteLink,
+  sceneRouteHref,
+} from "../../../../shell/route-navigation";
 import { fileKindName, sizeText } from "./files-model";
 import { HostText } from "./host-text";
 import { AskSponsor } from "./task-waiting";
@@ -124,9 +127,9 @@ export type FailedContent = {
 export type PlannedContent = {
   brief?: string;
   status?: string;
-  blockedBy?: TaskReference;
-  blocks?: TaskReference;
-  knowledge?: Reference;
+  blockedBy?: readonly TaskReference[];
+  blocks?: readonly TaskReference[];
+  knowledge?: readonly (Reference & { removed?: boolean })[];
 };
 
 export type DeliveredContent = {
@@ -546,8 +549,12 @@ function Drafts({
 
 export function outlineChapter(view: TaskView) {
   const chapters = view.content.history;
-  if (!chapters?.length || isReleased("live_view", view.navigation.released))
-    return undefined;
+  // Panels keep their outline button: only the full page links to the live view.
+  const linked =
+    view.layout === "page" &&
+    !view.embedded &&
+    isReleased("live_view", view.navigation.released);
+  if (!chapters?.length || linked) return undefined;
   return Math.max(...chapters.map(({ number }) => number));
 }
 
@@ -573,6 +580,11 @@ export function NowView({
   const hasOutline = historyChapter !== undefined || !!content.chapters?.length;
   const displayOutline = view.phone || compact || historyChapter !== undefined;
   const outlineOpen = historyChapter === undefined && live;
+  // The full page follows a run on its own page; panels keep the embedded outline.
+  const liveHref =
+    !compact && view.layout === "page" && !view.embedded
+      ? sceneRouteHref(view.webBase ?? "", view, "task_live", view.taskKey)
+      : undefined;
   const toggleOutline = () => {
     if (historyChapter === undefined) setLive(!live);
     else view.openHistory(historyChapter);
@@ -595,6 +607,7 @@ export function NowView({
     sentence ||
     hasFigure ||
     hasOutline ||
+    liveHref ||
     canCopy ||
     askQuiet ||
     canSuggest ||
@@ -680,9 +693,21 @@ export function NowView({
             </div>
           )}
           <div className={css.workControls}>
-            {(hasOutline || canCopy || askQuiet) && (
+            {(liveHref || hasOutline || canCopy || askQuiet) && (
               <div className={css.way}>
-                {hasOutline &&
+                {liveHref ? (
+                  <Button
+                    render={<a href={liveHref} />}
+                    size={view.buttonSize}
+                    leadingIcon={Waypoints}
+                    onClick={(event) => {
+                      followRouteLink(event, liveHref, view.navigate);
+                    }}
+                  >
+                    Open live view
+                  </Button>
+                ) : (
+                  hasOutline &&
                   (view.phone ? (
                     <button
                       type="button"
@@ -710,7 +735,8 @@ export function NowView({
                           ? "Open outline"
                           : "Open live view"}
                     </Button>
-                  ))}
+                  ))
+                )}
                 {askQuiet && (
                   <AskSponsor
                     view={view}
@@ -965,8 +991,12 @@ export function PlannedView({
 }) {
   if (!content) return null;
   const { scene } = view;
+  const { blockedBy = [], blocks = [], knowledge = [] } = content;
   const body =
-    content.brief || content.blockedBy || content.blocks || content.knowledge;
+    content.brief ||
+    blockedBy.length > 0 ||
+    blocks.length > 0 ||
+    knowledge.length > 0;
   return (
     <TwoTabs
       view={view}
@@ -977,7 +1007,10 @@ export function PlannedView({
       {body && (
         <div className={css.now} data-phone={view.phone || undefined}>
           {content.brief && (
-            <div className={css.sentence}>
+            <div
+              className={css.sentence}
+              data-long={content.brief.length > 200 || undefined}
+            >
               <Mark name={scene.agent} size="lg" />
               <p>
                 <small>
@@ -989,10 +1022,15 @@ export function PlannedView({
               </p>
             </div>
           )}
-          {content.blockedBy && (
+          {blockedBy.length > 0 && (
             <ol className={css.path} aria-label="What comes first">
               <li>
-                <TaskReferenceRow item={content.blockedBy} />
+                {blockedBy.map((item) => (
+                  <TaskReferenceRow
+                    key={`${item.href} ${item.label}`}
+                    item={item}
+                  />
+                ))}
               </li>
               <li aria-hidden="true">
                 <Icon icon={ArrowRight} />
@@ -1008,25 +1046,38 @@ export function PlannedView({
               </li>
             </ol>
           )}
-          {content.blocks && (
+          {blocks.length > 0 && (
             <section className={css.taskRefs} aria-label="Blocked tasks">
               <p>Blocked by this task</p>
-              <TaskReferenceRow item={content.blocks} />
+              {blocks.map((item) => (
+                <TaskReferenceRow
+                  key={`${item.href} ${item.label}`}
+                  item={item}
+                />
+              ))}
             </section>
           )}
-          {content.knowledge && (
+          {knowledge.length > 0 && (
             <ul className={css.references}>
-              <li>
-                <Link href={content.knowledge.href} className={css.reference}>
-                  <Icon icon={BookOpen} className={css.rowMark} />
-                  <span>
-                    <strong>{content.knowledge.label}</strong>
-                    <small>
-                      Knowledge <Name name={scene.agent} /> follows
-                    </small>
-                  </span>
-                </Link>
-              </li>
+              {knowledge.map((entry) => (
+                <li key={entry.label}>
+                  <Link href={entry.href} className={css.reference}>
+                    <Icon icon={BookOpen} className={css.rowMark} />
+                    <span>
+                      <strong>{entry.label}</strong>
+                      <small>
+                        {entry.removed ? (
+                          "Removed"
+                        ) : (
+                          <>
+                            Knowledge <Name name={scene.agent} /> follows
+                          </>
+                        )}
+                      </small>
+                    </span>
+                  </Link>
+                </li>
+              ))}
             </ul>
           )}
         </div>

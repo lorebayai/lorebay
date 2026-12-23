@@ -10,7 +10,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use axum::{Extension, Router};
 use lorebay_auth::{MCP_SURFACE, SecondStepRoute, WEB_API_SURFACE};
-use lorebay_core::{PINS_SURFACE, PREVIEWS_SURFACE, SEEN_STATE_SURFACE};
+use lorebay_core::{
+    HOME_SURFACE, PINS_SURFACE, PREVIEWS_SURFACE, SEARCH_BY_KEY_SURFACE, SEARCH_BY_NAME_SURFACE,
+    SEEN_STATE_SURFACE,
+};
 use lorebay_http::{
     Config, ListenerKind, NOT_FOUND_GENERIC, ProblemResponse, ProblemSettings, apply_limits,
     apply_listener, apply_problems, omit_exit_codes, openapi_route, without_exit_codes,
@@ -48,24 +51,7 @@ impl Routers {
         roles: &[ProcessRole],
     ) -> Self {
         let public = public_routes(&state, host_routes.clone(), http);
-        let (api, web) = branches(&state, host_routes, Listener::Internal);
-        let internal = api
-            .merge(web)
-            .merge(internal_auth_routes(&state))
-            .merge(verified_internal_routes(
-                &state,
-                WEB_API_SURFACE,
-                gate(
-                    lorebay_web_api::seen_state_routes(),
-                    &state,
-                    SEEN_STATE_SURFACE,
-                    Some(WEB_API_SURFACE),
-                ),
-            ))
-            .merge(
-                Router::new().route("/openapi.json", openapi_route(state.documents.full.clone())),
-            )
-            .with_state(state.clone());
+        let internal = internal_routes(&state, host_routes);
         Self {
             public: private_headers(finish(problems(public, &state), ready.clone())),
             internal: private_headers(finish(
@@ -87,8 +73,13 @@ impl Routers {
             render: problems(
                 listener(
                     application(
-                        gate(previews::render_routes(), &state, PREVIEWS_SURFACE, None)
-                            .with_state(state.clone()),
+                        without_exit_codes(gate(
+                            previews::render_routes(),
+                            &state,
+                            PREVIEWS_SURFACE,
+                            None,
+                        ))
+                        .with_state(state.clone()),
                     ),
                     ListenerKind::Render,
                     http,
@@ -141,12 +132,14 @@ pub(crate) const CORE_NAMESPACE_AREAS: &[&str] = &[
     "changes",
     "feed",
     "goals",
+    "home",
     "inbox",
     "links",
     "mark-seen",
     "people",
     "preview-grants",
     "requests",
+    "search",
     "session-start",
     "sign-ins",
     "since-you-looked",
@@ -205,6 +198,34 @@ fn public_routes(state: &AppState, host_routes: Vec<HostRoute>, http: &Config) -
             .map_or_else(|| unknown.clone(), |(_, router)| router.clone());
         router.oneshot(request)
     }))
+}
+
+fn internal_routes(state: &AppState, host_routes: Vec<HostRoute>) -> Router {
+    let (api, web) = branches(state, host_routes, Listener::Internal);
+    api.merge(web)
+        .merge(internal_auth_routes(state))
+        .merge(verified_internal_routes(
+            state,
+            WEB_API_SURFACE,
+            gate(
+                lorebay_web_api::seen_state_routes(),
+                state,
+                SEEN_STATE_SURFACE,
+                Some(WEB_API_SURFACE),
+            ),
+        ))
+        .merge(verified_internal_routes(
+            state,
+            WEB_API_SURFACE,
+            gate(
+                lorebay_web_api::home_routes(),
+                state,
+                HOME_SURFACE,
+                Some(WEB_API_SURFACE),
+            ),
+        ))
+        .merge(Router::new().route("/openapi.json", openapi_route(state.documents.full.clone())))
+        .with_state(state.clone())
 }
 
 fn origin_routes(state: &AppState, host_routes: Vec<HostRoute>) -> Vec<(Url, Router<AppState>)> {
@@ -339,6 +360,16 @@ fn branches(
     (api, web)
 }
 
+// Home is Internal-only.
+const HOME_PATHS: [&str; 6] = [
+    "/namespaces/{namespace}/home/layout",
+    "/namespaces/{namespace}/home/layout/restore",
+    "/namespaces/{namespace}/home/opens",
+    "/namespaces/{namespace}/home/template",
+    "/namespaces/{namespace}/home/pins",
+    "/namespaces/{namespace}/home/suggestions/{suggestion}/hide",
+];
+
 fn v1_core_routes(state: &AppState, listener: Listener) -> Router<AppState> {
     let mut v1 = web_api_routes(state, listener)
         .merge(discovery::routes())
@@ -377,6 +408,9 @@ fn v1_core_routes(state: &AppState, listener: Listener) -> Router<AppState> {
                 "/namespaces/{namespace}/spaces/{space}/mark-seen",
                 any(fallback::not_found),
             );
+        for path in HOME_PATHS {
+            v1 = v1.route(path, any(fallback::not_found));
+        }
     }
     v1
 }
@@ -386,6 +420,7 @@ fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
         .merge(gate_entry_comments(lorebay_web_api::routes(), state))
         .merge(gate_feed(lorebay_web_api::feed_routes(), state))
         .merge(cli_step_routes(state))
+        .merge(search_routes(state))
         .merge(gate(
             lorebay_auth::link_routes(),
             state,
@@ -447,6 +482,16 @@ fn internal_web_api_routes(state: &AppState) -> Router<AppState> {
             Surface("inbox"),
             Some(WEB_API_SURFACE),
         ))
+}
+
+fn search_routes(state: &AppState) -> Router<AppState> {
+    gate_any(
+        lorebay_web_api::search_routes(),
+        state,
+        &[SEARCH_BY_KEY_SURFACE, SEARCH_BY_NAME_SURFACE],
+        SEARCH_BY_NAME_SURFACE,
+        Some(WEB_API_SURFACE),
+    )
 }
 
 fn cli_step_routes(state: &AppState) -> Router<AppState> {
@@ -529,6 +574,7 @@ async fn private_route_headers(request: Request, next: Next) -> Response {
         }
         _ => false,
     };
+    let home = path.starts_with("/v1/namespaces/") && path.split('/').nth(4) == Some("home");
     let preview = path
         .split('/')
         .collect::<Vec<_>>()
@@ -539,8 +585,10 @@ async fn private_route_headers(request: Request, next: Next) -> Response {
                 ["versions", _, "preview"] | ["namespaces", _, "preview-grants"]
             )
         });
-    let private =
-        preview || seen_state || path.split('/').any(|segment| segment == "personal-context");
+    let private = preview
+        || seen_state
+        || home
+        || path.split('/').any(|segment| segment == "personal-context");
     let mut response = next.run(request).await;
     if private {
         response

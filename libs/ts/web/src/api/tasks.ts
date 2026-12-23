@@ -335,6 +335,14 @@ const page = <Item extends z.ZodType>(item: Item) =>
 export const taskOutlinePage = page(taskCheckpoint);
 export const taskResultPage = page(taskResultVersion);
 
+const taskLink = z.object({
+  task_id: z.string(),
+  key: z.string(),
+  title: z.string(),
+  state: z.enum(taskStates),
+  agent_name: z.string().nullable(),
+});
+
 const taskDetail = z.object({
   ...taskSummaryFields,
   waiting_requests: z.array(taskWaitingRequest),
@@ -359,6 +367,10 @@ const taskDetail = z.object({
   created_at: z.string(),
   started_at: z.string().nullable(),
   ended_at: z.string().nullable(),
+  brief: z.string().nullable(),
+  blocked_by: z.array(taskLink),
+  blocks: z.array(taskLink),
+  knowledge: z.array(z.object({ path: z.string(), removed: z.boolean() })),
   files: z.array(taskFile),
   outline: taskOutlinePage.optional(),
   results: taskResultPage.optional(),

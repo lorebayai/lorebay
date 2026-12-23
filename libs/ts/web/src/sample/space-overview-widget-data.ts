@@ -143,7 +143,10 @@ export function overviewLive(
         reportedAt,
         startedAt,
         folded,
-        viewers: livePresence(scene?.presence ?? [], members),
+        viewers: livePresence(
+          (scene?.presence ?? []).map(({ name }) => name),
+          members,
+        ),
         chapters:
           scene?.chapters.map((chapter, index) => ({
             number: index + 1,
