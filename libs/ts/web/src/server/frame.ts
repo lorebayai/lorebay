@@ -39,6 +39,7 @@ export type FrameData = Pick<
   | "counts"
   | "spaces"
   | "singleKeyShortcuts"
+  | "helpEmail"
   | "released"
   | "restrictedTo"
   | "navItems"
@@ -205,6 +206,7 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
       lead: role === "owner" || role === "admin",
     })),
     singleKeyShortcuts,
+    helpEmail: discovery.help_email ?? undefined,
     released,
     restrictedTo,
     navItems: (host.slots.navItems?.(ctx) ?? []).filter(

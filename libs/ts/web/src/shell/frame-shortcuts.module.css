@@ -22,3 +22,10 @@
 .bindings dd {
   margin: 0;
 }
+
+/* The app shell's phone layout, where Help lists no keys. */
+@media (width <= 640px), (width <= 1024px) and (height <= 480px) {
+  .bindings {
+    display: none;
+  }
+}

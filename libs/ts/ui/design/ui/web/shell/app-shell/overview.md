@@ -11,3 +11,4 @@ Its states, in [the wireframes](wireframes.md):
 - [Phone, the space sheet](wireframes.md#phone-the-space-sheet)
 - [Arrange spaces](wireframes.md#arrange-spaces)
 - [Phone, the Me tab](wireframes.md#phone-the-me-tab)
+- [Help and shortcuts](wireframes.md#help-and-shortcuts)

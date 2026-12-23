@@ -11,6 +11,7 @@ import {
 import { Kbd } from "@lorebay/ui/kbd";
 import { Notice } from "@lorebay/ui/notice";
 import { SwitchRow } from "@lorebay/ui/switch";
+import { EmailUs } from "./email-us";
 import css from "./frame-shortcuts.module.css";
 import type { Shortcut } from "./shortcuts";
 
@@ -19,6 +20,7 @@ export function FrameShortcuts({
   shortcuts,
   singleKeys,
   refused,
+  helpEmail,
   onOpenChange,
   onSingleKeys,
 }: {
@@ -26,6 +28,7 @@ export function FrameShortcuts({
   shortcuts: readonly Shortcut[];
   singleKeys: boolean;
   refused?: boolean;
+  helpEmail?: string;
   onOpenChange: (open: boolean) => void;
   onSingleKeys?: (enabled: boolean) => void;
 }) {
@@ -65,6 +68,7 @@ export function FrameShortcuts({
             </div>
           ))}
         </dl>
+        {helpEmail && <EmailUs address={helpEmail} />}
       </DialogContent>
     </Dialog>
   );

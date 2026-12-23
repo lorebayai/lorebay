@@ -502,6 +502,7 @@ export function SettingsFrame({
                       ? { notifications: phoneNotificationsSummary }
                       : undefined
                   }
+                  helpEmail={frame.helpEmail}
                   onNavigate={follow}
                   onHelp={() => {
                     skipMeFocus.current = true;
