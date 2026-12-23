@@ -1,5 +1,8 @@
+import { withAreas } from "../messages";
 import { renderProfileSettingsPage } from "./settings-profile";
 
-export default function SettingsPage() {
+function SettingsPage() {
   return renderProfileSettingsPage("settings");
 }
+
+export default withAreas(["account", "agents"], SettingsPage);

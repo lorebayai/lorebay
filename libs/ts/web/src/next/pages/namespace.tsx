@@ -1,6 +1,6 @@
 import { host } from "@host";
 import { notFound } from "next/navigation";
-import { getLocale } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 import { Suspense } from "react";
 
 import { getNamespacePersonRequest } from "../../api/requests";
@@ -21,6 +21,7 @@ import { readNamespaceNavigation } from "../../server/namespace-navigation";
 import { viewStateKey } from "../../shell/route-navigation";
 import { slotContext } from "../../slots";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
 import { FocusedRequestClient } from "./focused-request-client";
 import LinkNoticePage from "./link-notice";
 import { NamespaceClient, NamespaceLoading } from "./namespace-client";
@@ -170,8 +171,10 @@ async function readNamespacePage(requestQuery: string | undefined) {
       }
       notFound();
     }
-    focusedRequest = projectFocusedRequest(focusedRaw, {
+    const [t, locale] = await Promise.all([getTranslations(), getLocale()]);
+    focusedRequest = projectFocusedRequest(t, focusedRaw, {
       webBase: host.bases.web,
+      locale,
       now: Date.now(),
       timeZone,
       namespace: namespace.slug,
@@ -187,7 +190,7 @@ async function readNamespacePage(requestQuery: string | undefined) {
   } as const;
 }
 
-export default async function NamespacePage({
+async function NamespacePage({
   searchParams,
 }: {
   searchParams: Promise<Search>;
@@ -243,3 +246,8 @@ export default async function NamespacePage({
     </>
   );
 }
+
+export default withAreas(
+  ["agents", "files", "goals", "home", "requests", "spaces"],
+  NamespacePage,
+);

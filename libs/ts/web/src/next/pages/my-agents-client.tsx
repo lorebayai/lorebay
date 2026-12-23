@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale, useTranslations } from "#translator";
 import { useRouter } from "next/navigation";
 import {
   startTransition,
@@ -127,6 +128,8 @@ function MyAgentsClientInNamespace({
   setupCardLine,
   agentRefusalEnd,
 }: MyAgentsClientProps) {
+  const t = useTranslations();
+  const locale = useLocale();
   const frameContext = useContext(FrameContext);
   if (!frameContext) {
     throw new Error("MyAgentsClient requires FrameContext from FrameRoute.");
@@ -369,8 +372,9 @@ function MyAgentsClientInNamespace({
   for (const [agentId, detail] of Object.entries(
     roster.facts.waitingRequests,
   )) {
-    const model = projectFocusedRequest(detail, {
+    const model = projectFocusedRequest(t, detail, {
       webBase,
+      locale,
       now: roster.nowMs,
       timeZone,
       namespace: namespace.slug,
@@ -511,7 +515,7 @@ function MyAgentsClientInNamespace({
       ),
     );
     if (!undone.ok) {
-      setReceipt(undone.detail ?? requestUnavailable);
+      setReceipt(undone.detail ?? requestUnavailable(t));
       if (refreshErrorCodes.has(undone.code)) void reloadAll();
       return;
     }
@@ -603,7 +607,7 @@ function MyAgentsClientInNamespace({
       sendDecision(model.writeTarget, intent, newIdempotencyKey()),
     );
     if (!result.ok) {
-      setReceipt(result.detail ?? requestUnavailable);
+      setReceipt(result.detail ?? requestUnavailable(t));
       if (refreshErrorCodes.has(result.code)) void reloadAll();
       return;
     }

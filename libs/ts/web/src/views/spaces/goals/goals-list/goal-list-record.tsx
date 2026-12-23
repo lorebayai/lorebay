@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale } from "#translator";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { CheckPipsTrack } from "@lorebay/ui/check-pips";
 import {
@@ -84,6 +85,7 @@ export function ChecksFigure({
 }
 
 function GoalFacts({ goal, phone }: { goal: GoalListGoal; phone: boolean }) {
+  const locale = useLocale();
   const { due, period, checks, budget, spend } = goal;
   const facts: Fact[] = [
     ...(due ? [{ label: "Due", value: keepTogether(due) }] : []),
@@ -101,9 +103,9 @@ function GoalFacts({ goal, phone }: { goal: GoalListGoal; phone: boolean }) {
             value:
               spend === undefined
                 ? keepTogether(
-                    `${money(budget)} budget${period ? ` per ${period}` : ""} · nothing reported`,
+                    `${money(locale, budget)} budget${period ? ` per ${period}` : ""} · nothing reported`,
                   )
-                : `${money(spend)} of ${money(budget)}${period ? ` per ${period}` : ""}`,
+                : `${money(locale, spend)} of ${money(locale, budget)}${period ? ` per ${period}` : ""}`,
             figure:
               spend === undefined ? undefined : (
                 <FactMeter share={budget ? spend / budget : 0} />

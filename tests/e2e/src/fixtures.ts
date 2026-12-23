@@ -62,13 +62,13 @@ interface TestFixtures {
     tool: string,
     posting?: PostingChoice,
   ) => Promise<Agent>;
-  /** Opens a browser context the test watches for policy violations and closes, from `storageState` when given. */
+  /** Opens a browser context the test watches the console of and closes, from `storageState` when given. */
   openContext: (
     storageState?: StorageState,
     options?: BrowserContextOptions,
   ) => Promise<BrowserContext>;
-  /** Content-security-policy violations the test's browser contexts reported; the test fails on any. */
-  policyViolations: string[];
+  /** Content-security-policy violations and missing messages the browser contexts logged; the test fails on any. */
+  consoleFailures: string[];
   expectedListed: undefined;
 }
 
@@ -98,10 +98,11 @@ export function cliSetup(target: Target, home: string): CliSetup {
 type OpenContext = TestFixtures["openContext"];
 
 // Playwright surfaces Chromium's content-security-policy reports only as console messages.
-function watchPolicy(context: BrowserContext, violations: string[]): void {
+function watchConsole(context: BrowserContext, failures: string[]): void {
   context.on("console", (message) => {
     const text = message.text();
-    if (/content security policy/i.test(text)) violations.push(text);
+    if (/content security policy|MISSING_MESSAGE/i.test(text))
+      failures.push(text);
   });
 }
 
@@ -245,23 +246,23 @@ const extended = base.extend<TestFixtures, TargetOptions & WorkerFixtures>({
     },
     { auto: true },
   ],
-  policyViolations: [
+  consoleFailures: [
     async ({ context }, use) => {
-      const violations: string[] = [];
-      watchPolicy(context, violations);
-      await use(violations);
-      expect(violations).toEqual([]);
+      const failures: string[] = [];
+      watchConsole(context, failures);
+      await use(failures);
+      expect(failures).toEqual([]);
     },
     { auto: true },
   ],
-  openContext: async ({ browser, policyViolations }, use) => {
+  openContext: async ({ browser, consoleFailures }, use) => {
     const contexts: BrowserContext[] = [];
     await use(async (storageState, options) => {
       const context = await browser.newContext({
         ...options,
         ...(storageState && { storageState }),
       });
-      watchPolicy(context, policyViolations);
+      watchConsole(context, consoleFailures);
       contexts.push(context);
       return context;
     });

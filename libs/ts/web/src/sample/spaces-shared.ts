@@ -326,6 +326,7 @@ type CoverItem = {
   version?: number;
   detail?: string;
   preview?: FileThumbnailPreview;
+  state?: string;
 };
 export const streamSpaces = {
   crew: "Crew launch",

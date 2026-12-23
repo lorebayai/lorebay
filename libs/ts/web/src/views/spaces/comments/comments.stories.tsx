@@ -136,7 +136,7 @@ function story(host: CommentHost, state: CommentScenario): Story {
           );
           await scope.findByText(
             "A comment holds up to 5,000 characters; yours has 6,120.",
-            { selector: '[data-tone="danger"] div' },
+            { selector: '[data-tone="danger"] *' },
           );
           if (
             field.closest('[data-comments-panel="result"]:not([data-phone])')

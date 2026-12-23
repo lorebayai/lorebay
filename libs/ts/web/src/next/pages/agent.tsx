@@ -15,6 +15,7 @@ import { requireViewer } from "../../server/session";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { slotContext } from "../../slots";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
 import AgentClient from "./agent-client";
 import { AgentPanelFailure } from "./agent-panel-error";
 import { type AgentsSearch } from "./agents-data";
@@ -150,7 +151,7 @@ export async function AgentRoute({
   );
 }
 
-export default function AgentPage({
+function AgentPage({
   params,
   searchParams,
 }: {
@@ -161,3 +162,5 @@ export default function AgentPage({
     <AgentRoute params={params} searchParams={searchParams} layout="page" />
   );
 }
+
+export default withAreas(["agents", "requests", "widgets"], AgentPage);

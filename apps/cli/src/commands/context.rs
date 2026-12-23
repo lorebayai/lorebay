@@ -380,8 +380,7 @@ async fn ensure_cached_space(space: &Space) -> Result<CachedSpace> {
     if let Some(cached) = space
         .session
         .store
-        .cached_space(space.session.sign_in.id, &space.slug)?
-        .filter(|cached| space.is_cached_as(cached.space_id))
+        .cached_space(space.session.sign_in.id, space.reference())?
     {
         return Ok(cached);
     }

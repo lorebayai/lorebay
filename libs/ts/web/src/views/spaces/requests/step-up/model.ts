@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import { viewStateKey } from "../../../../shell/route-navigation";
 import type { AgentMarkProps } from "@lorebay/ui/agent-mark";
 import type { OwnAgentApproval } from "../own-agent-approval/model";
@@ -526,10 +527,10 @@ export function decisionVersion(subject: Subject) {
   }
 }
 
-export function stepUpChannel(openedFrom?: string) {
+export function stepUpChannel(t: Translate, openedFrom?: string) {
   return openedFrom
-    ? `on the step-up page, opened from ${openedFrom}`
-    : "on the step-up page";
+    ? t("web.requests.stepUp.channelFrom", { from: openedFrom })
+    : t("web.requests.stepUp.channel");
 }
 
 export function claimedChecks(preview: GoalConfirmation) {

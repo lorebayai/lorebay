@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { ErrorState } from "@lorebay/ui/error-state";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
@@ -62,6 +63,7 @@ const refusedAction = (): FileActionResult => ({
 });
 
 function siblingFileRecord(
+  locale: string,
   sibling: SpaceFileSummary,
   href: string,
   timeZone: string,
@@ -85,11 +87,11 @@ function siblingFileRecord(
       {
         number: sibling.version ?? 1,
         basis: 1,
-        date: noticeDate(sibling.created_at, timeZone, readAt),
+        date: noticeDate(locale, sibling.created_at, timeZone, readAt),
         size: sibling.link
           ? ""
           : sibling.size !== undefined
-            ? sizeText(sibling.size)
+            ? sizeText(locale, sibling.size)
             : "",
         author: spaceActor(sibling.agent_name),
       },
@@ -98,6 +100,7 @@ function siblingFileRecord(
 }
 
 function versionCopy(
+  locale: string,
   version: FileVersion,
   href: string,
   timeZone: string,
@@ -120,8 +123,8 @@ function versionCopy(
   return {
     number,
     basis: 1,
-    date: noticeDate(version.created_at, timeZone, readAt),
-    size: sizeText(version.size),
+    date: noticeDate(locale, version.created_at, timeZone, readAt),
+    size: sizeText(locale, version.size),
     author: { ...spaceActor(author.name), harness: author.vendor?.code },
     state: version.state,
     scanned: version.scanned,
@@ -231,6 +234,7 @@ function FileDetailView({
   timeZone: string;
   layout: "page" | "panel";
 }) {
+  const locale = useLocale();
   const router = useRouter();
   const refresh = useAppRefresh();
   const { panelOpen } = useSpacePanelKept();
@@ -251,7 +255,7 @@ function FileDetailView({
   const taskHref = file.task
     ? sceneRouteHref(webBase, scene, "task", file.task.key)
     : undefined;
-  const created = noticeDate(file.created_at, timeZone, readAt);
+  const created = noticeDate(locale, file.created_at, timeZone, readAt);
   const actor = spaceActor(file.agent_name);
   const selected = file.versions.find(({ number }) => number === file.version);
   const sponsor =
@@ -294,7 +298,7 @@ function FileDetailView({
           },
         ]
       : file.versions.map((version) =>
-          versionCopy(version, recordHref, timeZone, readAt),
+          versionCopy(locale, version, recordHref, timeZone, readAt),
         ),
   };
 
@@ -311,11 +315,17 @@ function FileDetailView({
   const fileRecords = siblingList.map((item) =>
     item.id === file.id
       ? record
-      : siblingFileRecord(item, hrefById.get(item.id) ?? "", timeZone, readAt),
+      : siblingFileRecord(
+          locale,
+          item,
+          hrefById.get(item.id) ?? "",
+          timeZone,
+          readAt,
+        ),
   );
 
   const linkStatusDate = file.link?.status_at
-    ? noticeDate(file.link.status_at, timeZone, readAt)
+    ? noticeDate(locale, file.link.status_at, timeZone, readAt)
     : undefined;
   const linkStatusDays = file.link?.status_at
     ? Math.floor((readAt - Date.parse(file.link.status_at)) / 86_400_000)

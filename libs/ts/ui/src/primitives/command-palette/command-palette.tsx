@@ -22,6 +22,7 @@ import {
 import { Keyboard, Search } from "lucide-react";
 import {
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   useSyncExternalStore,
@@ -52,6 +53,8 @@ export type CommandPaletteItem = {
   trailing?: ReactNode;
   keywords?: readonly string[];
   page?: CommandPalettePage;
+  /** A row that opens the rest of its group, left out of result counts. */
+  more?: boolean;
 };
 
 export type CommandPaletteGroup = {
@@ -68,8 +71,12 @@ export type CommandPalettePage = {
   emptyMessage?: string;
 };
 
+// A kind letter without its number, such as "T-" or "ops#t".
+const partialKey = /^(?:(?:[^\s#/]+\/)?[^\s#/]+#)?[gtkfr]\s*-?$/i;
+
 export interface CommandPaletteLabels {
   cancel: string;
+  tryAgain: string;
   results: string;
   resultCount: (count: number) => string;
   archived: string;
@@ -81,6 +88,7 @@ export interface CommandPaletteLabels {
 
 const defaultLabels: CommandPaletteLabels = {
   cancel: "Cancel",
+  tryAgain: "Try again",
   results: "Results",
   resultCount: (count) =>
     `${String(count)} ${count === 1 ? "result" : "results"}`,
@@ -105,8 +113,16 @@ export type CommandPaletteProps = {
   recent?: readonly CommandPaletteItem[];
   recentLabel?: string;
   groups?: readonly CommandPaletteGroup[];
+  /** Results the caller already matched, shown unfiltered before `groups` while a query is typed. */
+  found?: readonly CommandPaletteGroup[];
+  /** No answer for `found` yet, so nothing says there is no match. */
+  pending?: boolean;
+  /** Reports the typed query, and "" on close. */
+  onQueryChange?: (query: string) => void;
   emptyMessage: string;
   keyHint?: string;
+  /** Set while a search has failed: offers to repeat it. */
+  onRetry?: () => void;
   sectionSearch?: { label: string; onSelect: () => void };
   onSelect?: (item: CommandPaletteItem) => void;
   /** Replaces the built-in English controls, counts and key hints. */
@@ -255,8 +271,12 @@ function PaletteBody({
   recent = [],
   recentLabel = "Recently visited",
   groups = [],
+  found,
+  pending = false,
+  onQueryChange,
   emptyMessage,
   keyHint,
+  onRetry,
   sectionSearch,
   onSelect,
   labels,
@@ -273,17 +293,18 @@ function PaletteBody({
   const [query, setQuery] = useState(initialQuery);
   const [page, setPage] = useState<CommandPalettePage>();
   const list = useRef<HTMLDivElement>(null);
-  const sectionButton = useRef<HTMLButtonElement>(null);
+  const firstAction = useRef<HTMLButtonElement>(null);
   const keyMode = mode === "key" && !page;
   const hasQuery = !!query.trim();
   const matches = keyMode && hasQuery ? searchKey(groups, query) : undefined;
   const showCounts = !keyMode && hasQuery && !page;
+  const matched = hasQuery && !page ? (found ?? []) : [];
   const visible: readonly CommandPaletteGroup[] = page
     ? hasQuery
       ? searchNames(page.groups, query)
       : page.groups
     : hasQuery
-      ? (matches?.groups ?? searchNames(groups, query))
+      ? [...matched, ...(matches?.groups ?? searchNames(groups, query))]
       : [
           ...(recent.length
             ? [{ id: "recent", label: recentLabel, items: recent }]
@@ -291,32 +312,65 @@ function PaletteBody({
           ...(keyMode ? [] : groups.filter((group) => group.commands)),
         ];
   const items = visible.flatMap((group) => group.items);
-  const incomplete = matches?.incomplete && keyHint;
+  const results = items.filter((item) => !item.more).length;
+  const incomplete =
+    keyHint &&
+    (matches?.incomplete ||
+      (keyMode && found !== undefined && partialKey.test(query.trim())));
 
-  function changeQuery(next: string) {
+  // Keys alone can't find part of one, so nothing is asked until it is whole.
+  const asked = (next: string) =>
+    mode === "key" && partialKey.test(next.trim()) ? "" : next.trim();
+  const reportQuery = useEffectEvent((next: string) => onQueryChange?.(next));
+  const reportFirst = useEffectEvent(() => onQueryChange?.(asked(query)));
+  useEffect(() => {
+    reportFirst();
+    return () => {
+      reportQuery("");
+    };
+  }, []);
+
+  function changeQuery(next: string, shown = page) {
     setQuery(next);
+    onQueryChange?.(shown ? "" : asked(next));
     if (list.current) list.current.scrollTop = 0;
   }
+
+  const retry = !page && onRetry && (
+    <Button
+      ref={firstAction}
+      size="sm"
+      className={styles.action}
+      onClick={() => {
+        // The button leaves with the failure; focus stays on the field.
+        input.current?.focus({ preventScroll: true });
+        onRetry();
+      }}
+    >
+      {text.tryAgain}
+    </Button>
+  );
 
   return (
     <Command
       className={styles.command}
       filter={false}
       query={query}
-      onQueryChange={changeQuery}
-      announcement={(change) =>
-        !phone &&
-        change.type === "results" &&
-        change.query.trim() &&
-        change.count > 0
-          ? null
-          : undefined
-      }
+      onQueryChange={(next) => {
+        changeQuery(next);
+      }}
+      announcement={(change) => {
+        if (change.type !== "results" || !change.query.trim()) return undefined;
+        // The empty state says no matches, a failure and the key hint itself.
+        if (change.count === 0) return null;
+        // The footer's live count is hidden on a phone, and it leaves "More" rows out.
+        return phone ? text.resultCount(results) : null;
+      }}
       onAction={(id) => {
         const item = items.find((entry) => entry.id === id);
         if (item?.page) {
           setPage(item.page);
-          changeQuery("");
+          changeQuery("", item.page);
         } else if (item) {
           close();
           onSelect?.(item);
@@ -344,10 +398,10 @@ function PaletteBody({
               if (
                 event.key === "Enter" &&
                 !items.length &&
-                sectionButton.current
+                firstAction.current
               ) {
                 event.preventDefault();
-                sectionButton.current.click();
+                firstAction.current.click();
               }
             }}
           />
@@ -357,7 +411,7 @@ function PaletteBody({
         </label>
         <DialogClose className={styles.cancel}>{text.cancel}</DialogClose>
       </div>
-      {items.length === 0 && (
+      {items.length === 0 && (page || (hasQuery && !pending)) && (
         <CommandEmpty className={styles.empty}>
           {incomplete ? (
             <p className={styles.hint}>
@@ -376,11 +430,12 @@ function PaletteBody({
                 <EmptyDrawing />
               </svg>
               <p>{page?.emptyMessage ?? emptyMessage}</p>
+              {retry}
               {!page && sectionSearch && (
                 <Button
-                  ref={sectionButton}
+                  ref={onRetry ? undefined : firstAction}
                   size="sm"
-                  className={styles.sectionSearch}
+                  className={styles.action}
                   onClick={() => {
                     close();
                     sectionSearch.onSelect();
@@ -392,6 +447,12 @@ function PaletteBody({
             </div>
           )}
         </CommandEmpty>
+      )}
+      {items.length > 0 && hasQuery && retry && (
+        <div role="status" className={styles.noMatches}>
+          <p>{emptyMessage}</p>
+          {retry}
+        </div>
       )}
       <CommandList
         className={styles.list}
@@ -407,10 +468,13 @@ function PaletteBody({
                   <>
                     <span aria-hidden="true">{group.label}</span>
                     <span className={styles.groupCount} aria-hidden="true">
-                      {group.items.length}
+                      {group.items.filter((item) => !item.more).length}
                     </span>
                     <VisuallyHidden>
-                      {group.label}, {text.resultCount(group.items.length)}
+                      {group.label},{" "}
+                      {text.resultCount(
+                        group.items.filter((item) => !item.more).length,
+                      )}
                     </VisuallyHidden>
                   </>
                 ) : (
@@ -459,7 +523,7 @@ function PaletteBody({
           aria-live="polite"
           aria-atomic="true"
         >
-          {hasQuery && items.length > 0 ? text.resultCount(items.length) : null}
+          {hasQuery && results > 0 ? text.resultCount(results) : null}
         </span>
       </div>
     </Command>

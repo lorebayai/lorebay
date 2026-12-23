@@ -1,12 +1,8 @@
 import { useTranslations } from "#translator";
 import type { RoleChange, RoleChangeEffect } from "../../../host";
-import { roles as spaceRoles } from "../../spaces/spaces/members/members-model";
+import { spaceRoleName } from "../../spaces/spaces/members/members-model";
 import { peopleText } from "./model";
 import styles from "./members.module.css";
-
-function roleLabel(role: string) {
-  return spaceRoles.find((label) => label.toLowerCase() === role) ?? role;
-}
 
 function effectLines(lines: readonly string[]) {
   return lines.map((line, index) => (
@@ -27,9 +23,9 @@ function SpaceEffect({
         <bdi>{name}</bdi>
         {" · "}
         <bdi dir="ltr">
-          <bdi>{peopleText(roleLabel(from))}</bdi>
+          <bdi>{peopleText(spaceRoleName(t, from))}</bdi>
           {" → "}
-          <bdi>{peopleText(roleLabel(to))}</bdi>
+          <bdi>{peopleText(spaceRoleName(t, to))}</bdi>
         </bdi>
       </div>
       {goals.map(({ id, key }) => (

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { CheckCheck, FileText } from "lucide-react";
 import { useState } from "react";
 import { BarSeries, barSeriesTable } from "../../../patterns/bar-series";
@@ -256,6 +257,7 @@ export function DoneLatelyFigure({
   current?: number;
   stale?: boolean;
 }) {
+  const t = useTranslations();
   const points = doneLatelySeries(input);
   const average =
     points.reduce((sum, { value }) => sum + value, 0) / points.length;
@@ -274,7 +276,7 @@ export function DoneLatelyFigure({
       table={
         compact
           ? undefined
-          : barSeriesTable(points, {
+          : barSeriesTable(t, points, {
               caption: trendName,
               unit: "count",
               latestLabel: "this week",

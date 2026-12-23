@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { copyText } from "../../../../shell/copy-text";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
@@ -22,6 +23,7 @@ export function TitleTools({
   view: TaskView;
   phoneHeader?: boolean;
 }) {
+  const t = useTranslations();
   const { scene } = view;
   const verdictOnly = view.phone && Boolean(view.onCloseFocus);
   const [action, setAction] = useState<{ task: string; sponsor: boolean }>();
@@ -99,7 +101,7 @@ export function TitleTools({
           }
           onClick={view.openResultComments}
         >
-          {commentLauncher(view.resultComments, " ")}
+          {commentLauncher(t, view.resultComments, " ")}
         </Button>
       )}
       {!phoneHeader && resultPage && !verdictOnly && (
@@ -165,7 +167,7 @@ export function TitleTools({
                   view.openResultComments();
                 }}
               >
-                {commentLauncher(view.resultComments, " ")}
+                {commentLauncher(t, view.resultComments, " ")}
               </MenuItem>
             )}
             {phoneHistory && (

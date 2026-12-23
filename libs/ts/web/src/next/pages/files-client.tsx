@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale, useTranslations } from "#translator";
 import type { FilterField, FilterSelections } from "@lorebay/ui/filter-bar";
 import type { LatestResult } from "@lorebay/ui/latest-results";
 import { Tag } from "@lorebay/ui/tag";
@@ -201,6 +202,8 @@ export function FilesClient({
   readAt: number;
   timeZone: string;
 }) {
+  const t = useTranslations();
+  const locale = useLocale();
   const router = useRouter();
   const refresh = useAppRefresh();
   const { panelOpen } = useSpacePanelKept();
@@ -322,7 +325,8 @@ export function FilesClient({
       );
       const actor = spaceActor(chosen.agent_name);
       const kindLabel = spaceFileKindLabel(chosen.kind);
-      const facts = chosen.size !== undefined ? sizeText(chosen.size) : "";
+      const facts =
+        chosen.size !== undefined ? sizeText(locale, chosen.size) : "";
       const isImage =
         chosen.kind === "image" || fileNameKind(chosen.title) === "image";
       return [
@@ -363,7 +367,7 @@ export function FilesClient({
             },
             review: delivery.review,
             waitsOnId: delivery.waitsOnId,
-            age: ageText(minutes),
+            age: ageText(t, minutes),
             ageMinutes: minutes,
             deliveredOn: calendarDayInZone(delivery.deliveredAt, timeZone),
           },
@@ -538,7 +542,9 @@ export function FilesClient({
                     .filter(Boolean)
                     .join(" · ")
                 : [
-                    file.size !== undefined ? sizeText(file.size) : undefined,
+                    file.size !== undefined
+                      ? sizeText(locale, file.size)
+                      : undefined,
                     file.summary,
                   ]
                     .filter(Boolean)

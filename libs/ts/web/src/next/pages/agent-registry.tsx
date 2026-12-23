@@ -14,6 +14,7 @@ import { readAllPeople } from "../../server/people-data";
 import { SettingsReadFailure } from "../../shell/settings-section";
 import { filled, slotContext } from "../../slots";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
 import { AgentRegistryClient } from "./agent-registry-client";
 import {
   emptyAgentPageFacts,
@@ -94,7 +95,7 @@ async function loadRegistry(address: string, search: Search) {
   });
 }
 
-export default async function AgentRegistryPage({
+async function AgentRegistryPage({
   searchParams,
 }: {
   searchParams: Promise<Search>;
@@ -148,3 +149,5 @@ export default async function AgentRegistryPage({
     </>
   );
 }
+
+export default withAreas(["agents", "catchUp", "requests"], AgentRegistryPage);

@@ -14,11 +14,12 @@ import { namespaceSettingsStart } from "../../server/settings";
 import { SettingsReadFailure } from "../../shell/settings-section";
 import { slotContext } from "../../slots";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
 import { NamespaceSettingsEntry } from "./namespace-settings-entry";
 import { guardedRead } from "./read-guard";
 
-export default async function NamespaceSettingsPage() {
+async function NamespaceSettingsPage() {
   const address = await requestAddress();
   const full = new URL(address, host.bases.web);
   const result = await guardedRead(address, async () => {
@@ -72,3 +73,5 @@ export default async function NamespaceSettingsPage() {
     </>
   );
 }
+
+export default withAreas(["spaces"], NamespaceSettingsPage);

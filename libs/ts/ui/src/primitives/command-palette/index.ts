@@ -6,3 +6,4 @@ export {
   type CommandPalettePage,
   type CommandPaletteProps,
 } from "./command-palette";
+export { useAsyncOptions } from "@ui-sdk/react/async-options";
