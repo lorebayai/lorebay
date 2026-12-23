@@ -62,6 +62,15 @@ async fn task_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
             [SpaceTask::SpaceId, SpaceTask::PersonId, SpaceTask::State],
         ),
         index(
+            "space_task_result_tenant_id_review_state_review_changed_at_idx",
+            SpaceTaskResult::Table,
+            [
+                SpaceTaskResult::TenantId,
+                SpaceTaskResult::ReviewState,
+                SpaceTaskResult::ReviewChangedAt,
+            ],
+        ),
+        index(
             "space_checkpoint_task_time",
             SpaceCheckpoint::Table,
             [SpaceCheckpoint::TaskId, SpaceCheckpoint::CreatedAt],
