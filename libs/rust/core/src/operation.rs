@@ -424,6 +424,7 @@ pub const INBOX_SURFACE: Surface = Surface("inbox");
 pub const SHORT_LINKS_SURFACE: Surface = Surface("short_links");
 pub const COMMENTS_SURFACE: Surface = Surface("comments");
 pub const PINS_SURFACE: Surface = Surface("pins");
+pub const HOME_SURFACE: Surface = Surface("home");
 pub const PREVIEWS_SURFACE: Surface = Surface("previews");
 pub const RICH_PREVIEWS_SURFACE: Surface = Surface("rich_previews");
 pub const UPLOADS_SURFACE: Surface = Surface("uploads");
@@ -442,6 +443,8 @@ pub struct LibrarySettings {
     pub server_words: ServerWords,
     #[builder(default = RequestKinds::default())]
     pub request_kinds: RequestKinds,
+    #[builder(default = crate::WidgetKinds::default())]
+    pub widget_kinds: crate::WidgetKinds,
     #[builder(default = Released::builder().surfaces(HashSet::from([SHORT_LINKS_SURFACE])).build())]
     pub released: Released,
     pub public_url: String,
@@ -2765,6 +2768,7 @@ pub enum WriteOperation {
     AddCheckpoint,
     AddComment,
     AddExportContents,
+    AddHomeOpen,
     AddMember,
     AddPerson,
     AddPin,
@@ -2782,6 +2786,9 @@ pub enum WriteOperation {
     ChangeGoal,
     ChangeGoalGates,
     ChangeGoalHealth,
+    ChangeHomeLayout,
+    ChangeHomePins,
+    ChangeHomeTemplate,
     ChangeKnowledgeEntry,
     ChangeLapsedClaims,
     ChangeMember,
@@ -2803,6 +2810,7 @@ pub enum WriteOperation {
     CreateCliSignIn,
     CreateConfirmLink,
     CreateExport,
+    CreateHomeLayout,
     CreateKnowledgeEntry,
     CreateSession,
     CreateSetupLink,
@@ -2836,6 +2844,7 @@ pub enum WriteOperation {
     EditComment,
     EndAbandonedStores,
     FinishTask,
+    HideHomeSuggestion,
     JoinSpace,
     JoinSpaceAsOwner,
     LinkFile,
@@ -2861,6 +2870,7 @@ pub enum WriteOperation {
     RemovePerson,
     RemovePin,
     ReopenGoal,
+    RestoreHomeLayout,
     RestoreSpace,
     ReturnTask,
     ReviewTask,

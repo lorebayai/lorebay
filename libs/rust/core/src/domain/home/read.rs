@@ -1,0 +1,136 @@
+use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder};
+use uuid::Uuid;
+
+use super::templates::TEMPLATES;
+use super::{
+    Home, HomeError, HomeFilters, HomeLayout, HomePin, HomePinKind, HomeWidget, PinObject,
+    require_home,
+};
+use crate::domain::space_access::{check_active_person, check_caller_namespace};
+use crate::domain::stored::require_stored_id;
+use crate::entity::{home_pin as pin, home_state as home, home_widget as widget};
+use crate::{CallTarget, Caller, LibraryState, TenantError};
+
+/// Reads the web session's Home in the namespace; `layout` is null before the first visit.
+pub async fn get_home_layout(
+    state: &LibraryState,
+    caller: &Caller,
+    namespace: &str,
+) -> Result<Home, HomeError> {
+    require_home(state, caller)?;
+    state
+        .run_read(
+            caller,
+            "get_home_layout",
+            CallTarget::None,
+            async |handle| {
+                check_active_person(handle, caller)
+                    .await
+                    .map_err(HomeError::from)?;
+                let tx = handle.transaction();
+                check_caller_namespace(tx, caller, namespace)
+                    .await
+                    .map_err(namespace_refusal)?;
+                let row = home_row(caller)?.one(tx).await?;
+                home_answer(tx, row.as_ref()).await
+            },
+        )
+        .await
+}
+
+pub(super) fn namespace_refusal(error: TenantError) -> HomeError {
+    match error {
+        TenantError::NotFound => HomeError::NotFound,
+        error => error.into(),
+    }
+}
+
+fn home_row(caller: &Caller) -> Result<sea_orm::Select<home::Entity>, HomeError> {
+    Ok(home::Entity::find()
+        .filter(home::Column::TenantId.eq(require_stored_id(&caller.tenant_id)?))
+        .filter(home::Column::PersonId.eq(require_stored_id(caller.person_id())?)))
+}
+
+pub(super) async fn widget_rows(
+    tx: &DatabaseTransaction,
+    home: &home::Model,
+) -> Result<Vec<widget::Model>, HomeError> {
+    Ok(widget::Entity::find()
+        .filter(widget::Column::TenantId.eq(home.tenant_id))
+        .filter(widget::Column::HomeId.eq(home.id))
+        .order_by_asc(widget::Column::Place)
+        .all(tx)
+        .await?)
+}
+
+pub(super) async fn pin_rows(
+    tx: &DatabaseTransaction,
+    id: Uuid,
+) -> Result<Vec<pin::Model>, HomeError> {
+    Ok(pin::Entity::find()
+        .filter(pin::Column::HomeId.eq(id))
+        .order_by_asc(pin::Column::Place)
+        .all(tx)
+        .await?)
+}
+
+pub(super) fn filters_of(row: &widget::Model) -> Result<HomeFilters, HomeError> {
+    Ok(serde_json::from_value(row.filters.clone()).map_err(anyhow::Error::from)?)
+}
+
+pub(super) async fn home_answer(
+    tx: &DatabaseTransaction,
+    row: Option<&home::Model>,
+) -> Result<Home, HomeError> {
+    let layout = match row {
+        Some(row) => Some(layout(tx, row).await?),
+        None => None,
+    };
+    Ok(Home {
+        layout,
+        setup_line: row.is_none_or(|row| !row.setup_line_hidden),
+        suggestion: None,
+        gallery_suggestions: Vec::new(),
+        templates: TEMPLATES,
+    })
+}
+
+async fn layout(tx: &DatabaseTransaction, row: &home::Model) -> Result<HomeLayout, HomeError> {
+    let widgets = widget_rows(tx, row)
+        .await?
+        .into_iter()
+        .map(|widget| {
+            Ok(HomeWidget {
+                filters: filters_of(&widget)?,
+                id: widget.id,
+                kind: widget.kind,
+                size: widget.size,
+                from_space: widget.from_space,
+            })
+        })
+        .collect::<Result<_, HomeError>>()?;
+    let pins = pin_rows(tx, row.id)
+        .await?
+        .into_iter()
+        .map(|pin| {
+            let kind = if pin.object_kind == HomePinKind::Goal.as_str() {
+                HomePinKind::Goal
+            } else {
+                HomePinKind::Entry
+            };
+            HomePin {
+                id: pin.id,
+                object: PinObject {
+                    kind,
+                    id: pin.object_id,
+                },
+            }
+        })
+        .collect();
+    Ok(HomeLayout {
+        revision: row.revision,
+        template: row.template.clone(),
+        widgets,
+        pins,
+    })
+}

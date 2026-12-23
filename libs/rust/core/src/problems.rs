@@ -6,9 +6,9 @@ use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem, Redacted};
 use serde_json::{Value, json};
 
 use crate::{
-    AgentMembershipError, CallerError, CommentError, KnowledgeError, PersonalContextError,
-    PersonalContextSharePreview, PinError, Refusal, RefusalKind, SpaceAccessError,
-    SpaceRoleCapError, SpaceRoleCapPreview, TenantError,
+    AgentMembershipError, CallerError, CommentError, HomeError, KnowledgeError,
+    PersonalContextError, PersonalContextSharePreview, PinError, Refusal, RefusalKind,
+    SpaceAccessError, SpaceRoleCapError, SpaceRoleCapPreview, TenantError,
 };
 
 impl crate::ExportError {
@@ -200,6 +200,31 @@ impl CommentError {
             ),
         };
         Some(problem)
+    }
+}
+
+impl HomeError {
+    /// Maps public Home refusals. Internal failures use the Host's error mapper.
+    pub fn problem(&self) -> Option<Problem> {
+        let detail = self.to_string();
+        Some(match self {
+            Self::Access(error) => return error.problem(),
+            Self::Caller(error) => error.problem(),
+            Self::Tenant(TenantError::Caller(error)) => error.problem(),
+            Self::Tenant(_) | Self::Database(_) | Self::Internal(_) => return None,
+            Self::BrowserOnly(_) => Problem::builder()
+                .code(lorebay_http::CALLER_BROWSER_ONLY)
+                .detail(detail)
+                .build(),
+            Self::NotFound => refusal("not_found.generic", 404, "Not found", 4, detail),
+            Self::LayoutChanged => refusal("home.layout_changed", 409, "Home changed", 1, detail),
+            Self::TooManyWidgets => {
+                refusal("home.too_many_widgets", 409, "Too many widgets", 1, detail)
+            }
+            Self::TooManyPins => refusal("home.too_many_pins", 409, "Too many pins", 1, detail),
+            Self::Invalid { field, .. } => join_validation(field, "invalid", detail),
+            Self::Unsupported => lorebay_http::feature_unsupported("home"),
+        })
     }
 }
 

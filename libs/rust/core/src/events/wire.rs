@@ -601,6 +601,13 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::LinkFile => "LinkFile",
         WriteOperation::MarkInboxRead => "MarkInboxRead",
         WriteOperation::MarkSeen => "MarkSeen",
+        WriteOperation::AddHomeOpen => "AddHomeOpen",
+        WriteOperation::ChangeHomeLayout => "ChangeHomeLayout",
+        WriteOperation::ChangeHomePins => "ChangeHomePins",
+        WriteOperation::ChangeHomeTemplate => "ChangeHomeTemplate",
+        WriteOperation::CreateHomeLayout => "CreateHomeLayout",
+        WriteOperation::HideHomeSuggestion => "HideHomeSuggestion",
+        WriteOperation::RestoreHomeLayout => "RestoreHomeLayout",
         WriteOperation::MarkUnusedAgentSignIn => "MarkUnusedAgentSignIn",
         WriteOperation::OkAgent => "OkAgent",
         WriteOperation::WithdrawPersonRequest => "WithdrawPersonRequest",
@@ -718,6 +725,13 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::JoinSpaceAsOwner => None,
         WriteOperation::LinkFile => Some(FILE_LINKED),
         WriteOperation::MarkInboxRead | WriteOperation::MarkSeen => None,
+        WriteOperation::AddHomeOpen
+        | WriteOperation::ChangeHomeLayout
+        | WriteOperation::ChangeHomePins
+        | WriteOperation::ChangeHomeTemplate
+        | WriteOperation::CreateHomeLayout
+        | WriteOperation::HideHomeSuggestion
+        | WriteOperation::RestoreHomeLayout => None,
         WriteOperation::MarkUnusedAgentSignIn => None,
         WriteOperation::OkAgent => Some(AGENT_OK_GIVEN),
         WriteOperation::WithdrawPersonRequest | WriteOperation::WithdrawRequest => {
@@ -907,6 +921,13 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::LinkFile
         | WriteOperation::MarkInboxRead
         | WriteOperation::MarkSeen
+        | WriteOperation::AddHomeOpen
+        | WriteOperation::ChangeHomeLayout
+        | WriteOperation::ChangeHomePins
+        | WriteOperation::ChangeHomeTemplate
+        | WriteOperation::CreateHomeLayout
+        | WriteOperation::HideHomeSuggestion
+        | WriteOperation::RestoreHomeLayout
         | WriteOperation::MarkUnusedAgentSignIn
         | WriteOperation::PassPersonRequest
         | WriteOperation::ProposePersonalContext

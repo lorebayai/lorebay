@@ -312,6 +312,7 @@ async fn delete_space_rows_job_calls_free_bytes_per_batch() {
         let pending = seed_final_space_rows(store, &state, &task).await;
         let space = require_agent_approval(f, None).await;
         prepare_agent_history(f, &space, &live).await;
+        seed_home(f, &space.id).await;
         archive_for_review(f, &space.id).await;
         delete_team(&state, &f.person).await.unwrap();
         deleted_events(f, 1).await;
@@ -352,6 +353,66 @@ async fn seed_final_space_rows(
     let saved = pc.set(&h.person, &context.revision, "Notes").await.unwrap();
     pc.prop(&h.agent, &saved.revision, "More").await.unwrap();
     pending
+}
+
+// A widget and a pin hold the space's foreign keys, the Home holds the org's.
+async fn seed_home(f: &Fixture, space: &str) {
+    let (home, space) = (Uuid::now_v7(), uid(space));
+    let (tenant, person) = (uid(&f.person.tenant_id), uid(f.person.person_id()));
+    let now = Utc::now().fixed_offset();
+    let rows = [
+        (
+            "home_state",
+            vec![
+                ("id", home.into()),
+                ("tenant_id", tenant.into()),
+                ("person_id", person.into()),
+                ("account_id", Uuid::now_v7().into()),
+                ("revision", 1.into()),
+                ("template", "balanced".into()),
+                ("setup_line_hidden", false.into()),
+                ("created_at", now.into()),
+                ("updated_at", now.into()),
+            ],
+        ),
+        (
+            "home_widget",
+            vec![
+                ("id", Uuid::now_v7().into()),
+                ("tenant_id", tenant.into()),
+                ("home_id", home.into()),
+                ("place", 0.into()),
+                ("kind", "goal".into()),
+                ("size", "m".into()),
+                ("filters", json!({}).into()),
+                ("from_space", space.into()),
+                ("created_at", now.into()),
+            ],
+        ),
+        (
+            "home_pin",
+            vec![
+                ("id", Uuid::now_v7().into()),
+                ("tenant_id", tenant.into()),
+                ("home_id", home.into()),
+                ("place", 0.into()),
+                ("object_kind", "goal".into()),
+                ("object_id", home.into()),
+                ("space_id", space.into()),
+                ("outer_id", home.into()),
+                ("created_at", now.into()),
+            ],
+        ),
+    ];
+    for (table, row) in rows {
+        let (columns, values): (Vec<_>, Vec<sea_orm::Value>) = row.into_iter().unzip();
+        let mut insert = Query::insert();
+        insert
+            .into_table(Alias::new(table))
+            .columns(columns.into_iter().map(Alias::new))
+            .values_panic(values.into_iter().map(Expr::val));
+        f.database.execute(&insert).await.unwrap();
+    }
 }
 
 async fn seed_goal_task_and_arrivals(f: &Fixture) {
@@ -486,6 +547,7 @@ fn space_purge_registry(port: Arc<dyn Entitlements>, events: EventLog) -> Erasur
             lorebay_storage::purge_functions(),
             lorebay_core::comment_purge_functions(),
             lorebay_core::pin_purge_functions(),
+            lorebay_core::home_purge_functions(),
             lorebay_core::render_job_purge_functions(),
             file_purge_functions(port.clone(), events),
             lorebay_core::export_purge_functions(),
