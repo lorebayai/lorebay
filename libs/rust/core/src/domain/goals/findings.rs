@@ -107,6 +107,9 @@ pub async fn read_finding(
         .await
 }
 
+/// `passed` or `failed`, with the value and unit of the reading it came from.
+type Judged = (&'static str, Option<(f64, String)>);
+
 /// Refuses an agent that isn't working on the goal.
 fn require_role(
     caller: &Caller,
@@ -193,7 +196,7 @@ fn judge(
     check: &space_goal_term_check::Model,
     verdict: Option<GoalVerdict>,
     reading: Option<NewGoalReading>,
-) -> Result<(&'static str, Option<(f64, String)>), GoalError> {
+) -> Result<Judged, GoalError> {
     if verdict.is_some() && reading.is_some() {
         return Err(invalid("verdict", "Give a verdict or a reading, not both."));
     }

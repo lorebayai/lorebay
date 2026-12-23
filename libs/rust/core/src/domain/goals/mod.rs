@@ -250,19 +250,19 @@ pub struct GoalInPlace {
 #[builder(field_defaults(setter(into)))]
 pub struct NewFinding {
     /// A pass or a fail, on a pass/fail or judgment check.
-    #[builder(default)]
+    #[builder(default = None)]
     pub verdict: Option<GoalVerdict>,
     /// A measurement, on a target check.
-    #[builder(default)]
+    #[builder(default = None)]
     pub reading: Option<NewGoalReading>,
     /// An `http` or `https` link of at most 2,048 bytes.
-    #[builder(default)]
+    #[builder(default = None)]
     pub evidence: Option<String>,
     /// At most 2,000 characters, from a person only.
-    #[builder(default)]
+    #[builder(default = None)]
     pub note: Option<String>,
     /// The terms version the author read; required from a person.
-    #[builder(default)]
+    #[builder(default = None)]
     pub wording_version: Option<i64>,
 }
 
@@ -272,10 +272,10 @@ pub struct NewFinding {
 #[serde(deny_unknown_fields)]
 pub struct NewGoalReading {
     /// A finite number.
-    #[builder(default)]
+    #[builder(default = None)]
     pub value: Option<f64>,
     /// The check's unit, at most 32 characters; nothing is converted.
-    #[builder(default)]
+    #[builder(default = None)]
     pub unit: Option<String>,
 }
 

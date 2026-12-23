@@ -44,14 +44,10 @@ pub(super) async fn run(
         GoalCommand::Gate(options) => {
             change_gates(store, options, goal_matches(matches, "gate")?).await
         }
-        GoalCommand::Pursue(target) => {
-            let (space, goal) = goal_named(store, &target).await?;
-            pursuit_write(&space, &goal, "pursue", None).await
-        }
+        GoalCommand::Pursue(target) => pursuit_write(store, &target, "pursue", None).await,
         GoalCommand::Release { target, reason } => {
-            let (space, goal) = goal_named(store, &target).await?;
             let body = json!({"reason": reason});
-            pursuit_write(&space, &goal, "release", Some(&body)).await
+            pursuit_write(store, &target, "release", Some(&body)).await
         }
         GoalCommand::Reopen(target) => {
             let (space, goal) = goal_named(store, &target).await?;
@@ -482,12 +478,13 @@ async fn drop_goal(
 
 /// Starts or ends an agent's work on a goal.
 async fn pursuit_write(
-    space: &Space,
-    goal: &str,
+    store: &Store,
+    target: &GoalReference,
     verb: &str,
     request: Option<&Value>,
 ) -> Result<Outcome> {
-    let path = space.path(&[GOALS, goal, verb])?;
+    let (space, goal) = goal_named(store, target).await?;
+    let path = space.path(&[GOALS, &goal, verb])?;
     let body = Http::new()?
         .authorized(&space.session, Method::POST, &path, request)
         .await?;
