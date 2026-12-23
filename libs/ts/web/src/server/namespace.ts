@@ -11,6 +11,7 @@ import { isReleased, releasedSurfaces } from "../capabilities";
 import type { Bases } from "../host";
 import { liveSlug } from "../live/scope";
 import { isReserved, routePath } from "../routes";
+import { decodeSegment, relativeWebPath } from "../routes/web-address";
 import { namespaceHeader, requestAddress, webAddress } from "./address";
 import { redirectWithPageQuery } from "./page-routes";
 import { call, WebApiError } from "./caller";
@@ -93,6 +94,27 @@ type NamespaceResolution =
   | { kind: "move"; address: string }
   | { kind: "unknown"; coreDenied?: true };
 
+/** The page's address with `former` replaced, if its first segment or `?namespace=` holds it. */
+function renamedAddress(
+  bases: Bases,
+  address: string,
+  former: string,
+  slug: string,
+): string | undefined {
+  const { pathname, search } = new URL(address, bases.web);
+  const segments = relativeWebPath(bases.web, pathname).split("/");
+  const query = new URLSearchParams(search);
+  const inPath = decodeSegment(segments[1] ?? "") === former;
+  const inQuery = query.get("namespace") === former;
+  // A redirect that changes nothing loops, as for a server's route that names it deeper.
+  if (!inPath && !inQuery) return;
+  if (inPath) segments[1] = slug;
+  if (inQuery) query.set("namespace", slug);
+  const target = webAddress(bases, segments.join("/"));
+  target.search = query.toString();
+  return target.href;
+}
+
 export async function resolveNamespace(
   {
     address,
@@ -167,6 +189,11 @@ export async function resolveNamespace(
 
   try {
     const namespace = await read(slug);
+    // The server also answers to a slug the namespace had before.
+    if (requested !== null && requested !== namespace.slug) {
+      const moved = renamedAddress(bases, address, requested, namespace.slug);
+      if (moved) return { kind: "move", address: moved };
+    }
     return {
       kind: "current",
       namespace: { ...namespace, permissions: new Set(namespace.permissions) },
