@@ -787,20 +787,6 @@ async fn finish_member_add(
     ))
 }
 
-pub async fn change_space_member_role(
-    state: &LibraryState,
-    caller: &Caller,
-    slug: &str,
-    username: &str,
-    role: SpaceRole,
-) -> Result<SpaceMember, SpaceMemberError> {
-    state
-        .run_retrying_write(async |write| {
-            change_space_member_role_in(write, caller, slug, (username, None), (role, true)).await
-        })
-        .await
-}
-
 /// Making a person a Viewer needs `confirm`; without it, `ConfirmViewerPreview` lists the effects.
 pub async fn change_space_member_role_in(
     write: &mut Write<'_>,

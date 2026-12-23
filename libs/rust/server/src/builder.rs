@@ -12,11 +12,11 @@ use anyhow::{Context, Error, Result, anyhow};
 use axum::Router;
 use axum::extract::FromRef;
 use lorebay_auth::{
-    AccountStore, AllowlistChange, AllowlistError, AuthState, BotCheck, ConfirmLinkEmail,
-    DatabaseAccounts, Identity, OrgTenant, PeopleSource, SetupLinkUsedCallback, SignInMethod,
-    SignUpPolicy, UsersFileAccountMap, UsersFileAccounts, account_purge_functions,
-    change_allowlist_in, default_account_store, default_bot_check, default_sign_in_methods,
-    default_sign_up_policy, rotate_signing_key, space_purge_functions, token_verifier,
+    AccountStore, AllowlistChange, AllowlistError, AuthState, ConfirmLinkEmail, DatabaseAccounts,
+    Identity, OrgTenant, PeopleSource, SetupLinkUsedCallback, SignInMethod, SignUpPolicy,
+    UsersFileAccountMap, UsersFileAccounts, account_purge_functions, change_allowlist_in,
+    default_account_store, default_bot_check, default_sign_in_methods, default_sign_up_policy,
+    rotate_signing_key, space_purge_functions, token_verifier,
 };
 use lorebay_config::DiagnosticLevel;
 use lorebay_core::{
@@ -327,12 +327,6 @@ impl ServerBuilder {
         self
     }
 
-    /// Overrides the configured bot check for signed-out account flows and discovery.
-    pub fn bot_check(mut self, bot_check: Arc<dyn BotCheck>) -> Self {
-        self.parts.insert(bot_check);
-        self
-    }
-
     /// Parses process arguments unless `command` is set; omission selects `Serve`.
     /// Uses clap's help/error exits. Serves until SIGINT or SIGTERM, then drains
     /// and closes stores. Maintenance commands run once and exit.
@@ -596,9 +590,7 @@ impl ServerBuilder {
     }
 
     fn load_bot_check(&mut self) {
-        if self.parts.get::<Arc<dyn BotCheck>>().is_none() {
-            self.parts.insert(default_bot_check(&self.config.bot_check));
-        }
+        self.parts.insert(default_bot_check(&self.config.bot_check));
     }
 
     /// Registers every change consumer and the wake they share; returns the log consumers' jobs and the wake's.

@@ -1,13 +1,12 @@
 use lorebay_core::{
     AskQuestion, Caller, SpaceMemberError, SpaceRole, SpaceRoleCapError, SpaceRoleCapInput,
-    TenantKind, archive_space, ask_question, change_space_member_role, change_space_role_cap,
-    get_goal, read_person_request, read_space, read_space_member, remove_person, remove_person_as,
-    remove_space_member,
+    TenantKind, archive_space, ask_question, change_space_role_cap, get_goal, read_person_request,
+    read_space, read_space_member, remove_person, remove_person_as, remove_space_member,
 };
 use serde_json::{Value, json};
 
 use super::{databases, input, member, set};
-use crate::helpers::{Fixture, SPACE};
+use crate::helpers::{Fixture, SPACE, change_space_member_role};
 
 const CODE: &str = "goal.owner_required";
 const DETAIL: &str = "This change would leave a goal without an eligible owner. Arrange an Owner or Admin in the space first.";
