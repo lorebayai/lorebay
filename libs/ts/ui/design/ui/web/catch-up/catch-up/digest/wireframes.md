@@ -2,13 +2,17 @@
 
 The Digest screen's text wireframes, one state per heading. [Catch-up screens](../overview.md) explains the marks they use.
 
-In HTML, Lorebay's linked lockup sits above the content, and the
-preheader is hidden. Each request row gives its target key and title as
+In HTML, Lorebay's linked lockup sits above the content, drawn below as
+`[Lorebay]`, and the preheader is hidden. Every row links what it is about,
+and so does each "+N more" line. Each request row gives its target key and title as
 the link, its wait in muted text, and the asker's verb and quoted words
 on the next line in body ink. Blocking is the only request chip. A goal
 row links its key and title, with health as its only chip, the author's
-words in body ink, and spend, time and counts in muted words. Rules
-separate Waiting on you, Also for you and each space.
+words in body ink, and spend, time and counts in muted words. Each section
+has a heading under a rule: Waiting on you, New for you, then each space's
+name. The one action's label says where it goes, with no sentence beside it.
+A Personal digest is titled "What's new for you · Nov 19", its subject starts
+"For you:", and with nothing waiting or unread its action is Open Home.
 
 The plain-text part gives the same title and rows, with each full short
 link after its row. The action and footer links give their labels and
@@ -18,16 +22,17 @@ category name.
 
 ## The digest
 
-A full day. The action opens the Inbox on Waiting on you.
+A full day. The action opens the Inbox on Waiting on you. The subject counts what waits
+on you, then the unread updates and changed goals together.
 
 ```text
 ┌─ Email ────────────────────────────────────────────────────────────────────────────┐
 │ From: Lorebay                                                                      │
-│ Subject: Acme · 3 waiting on you · 2 spaces changed · Nov 19                       │
+│ Subject: Acme: 3 waiting on you, 6 updates · Nov 19                                │
 │ Preheader: Harbor: "Order #4821 is $640, over the $500 cap. Refund in full?"       │
 │                                                                                    │
-│ Lorebay                                                                            │
-│ Your Acme digest for Nov 19                                                        │
+│ [Lorebay]                                                                          │
+│ What's new in Acme · Nov 19                                                        │
 │                                                                                    │
 │ Waiting on you (3)                                                                 │
 │ [Blocking] T-41 Refunds batch 3 · 25 min                                           │
@@ -39,7 +44,7 @@ A full day. The action opens the Inbox on Waiting on you.
 │ Harbor delivered result v2: "The FAQ and both refund emails match the policy."     │
 │                                                                                    │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ Also for you (2)                                                                   │
+│ New for you (2)                                                                    │
 │ Dana accepted Harbor’s result on T-30 Refund email                                 │
 │ G-4 Partner onboarding: C-1 failed Nov 19                                          │
 │                                                                                    │
@@ -59,9 +64,8 @@ A full day. The action opens the Inbox on Waiting on you.
 │                                                                                    │
 │ [ Answer what waits on you ]                                                       │
 │                                                                                    │
-│ Sent daily at 8:00 Berlin time.                                                    │
-│                                                                                    │
 │ ────────────────────────────────────────────────────────────────────────────────   │
+│ Sent daily at 8:00 Berlin time when something is new.                              │
 │ You're receiving this email because Digest email is on for your Lorebay account.   │
 │ Unsubscribe from Digest email · Manage email notifications                         │
 └────────────────────────────────────────────────────────────────────────────────────┘
@@ -74,11 +78,11 @@ The three count links follow the fifth request, unread update and goal in their 
 ```text
 ┌─ Email ────────────────────────────────────────────────────────────────────────────┐
 │ From: Lorebay                                                                      │
-│ Subject: Acme · 7 waiting on you · 1 space changed · Nov 19                        │
+│ Subject: Acme: 7 waiting on you, 23 updates · Nov 19                               │
 │ Preheader: Harbor: "Order #4821 is $640, over the $500 cap. Refund in full?"       │
 │                                                                                    │
-│ Lorebay                                                                            │
-│ Your Acme digest for Nov 19                                                        │
+│ [Lorebay]                                                                          │
+│ What's new in Acme · Nov 19                                                        │
 │                                                                                    │
 │ Waiting on you (7)                                                                 │
 │ [Blocking] T-41 Refunds batch 3 · 25 min                                           │
@@ -95,7 +99,7 @@ The three count links follow the fifth request, unread update and goal in their 
 │ +2 more waiting on you                                                             │
 │                                                                                    │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ Also for you (17)                                                                  │
+│ New for you (17)                                                                   │
 │ Dana accepted Harbor’s result on T-30 Refund email                                 │
 │ G-4 Partner onboarding: C-1 failed Nov 19                                          │
 │ Quill proposed 2 changes to Refund policy                                          │
@@ -119,9 +123,8 @@ The three count links follow the fifth request, unread update and goal in their 
 │                                                                                    │
 │ [ Answer what waits on you ]                                                       │
 │                                                                                    │
-│ Sent daily at 8:00 Berlin time.                                                    │
-│                                                                                    │
 │ ────────────────────────────────────────────────────────────────────────────────   │
+│ Sent daily at 8:00 Berlin time when something is new.                              │
 │ You're receiving this email because Digest email is on for your Lorebay account.   │
 │ Unsubscribe from Digest email · Manage email notifications                         │
 └────────────────────────────────────────────────────────────────────────────────────┘
@@ -129,19 +132,20 @@ The three count links follow the fifth request, unread update and goal in their 
 
 ## The digest when nothing waits
 
-The digest starts with unread updates and changed spaces. Its action is Open Home.
+The digest starts with unread updates and changed spaces. Its action is Open
+your Inbox, or Open Acme when no update is unread.
 
 ```text
 ┌─ Email ────────────────────────────────────────────────────────────────────────────┐
 │ From: Lorebay                                                                      │
-│ Subject: Acme · 0 waiting on you · 2 spaces changed · Nov 19                       │
+│ Subject: Acme: 6 updates · Nov 19                                                  │
 │ Preheader: Dana accepted Harbor’s result on T-30 Refund email                      │
 │                                                                                    │
-│ Lorebay                                                                            │
-│ Your Acme digest for Nov 19                                                        │
+│ [Lorebay]                                                                          │
+│ What's new in Acme · Nov 19                                                        │
 │                                                                                    │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ Also for you (2)                                                                   │
+│ New for you (2)                                                                    │
 │ Dana accepted Harbor’s result on T-30 Refund email                                 │
 │ G-4 Partner onboarding: C-1 failed Nov 19                                          │
 │                                                                                    │
@@ -159,11 +163,10 @@ The digest starts with unread updates and changed spaces. Its action is Open Hom
 │ [On track] G-13 Month-end close                                                    │
 │ Harbor: "Speakers confirmed; dispatcher demo ready" · 4 results                    │
 │                                                                                    │
-│ [ Open Home ]                                                                      │
-│                                                                                    │
-│ Sent daily at 8:00 Berlin time.                                                    │
+│ [ Open your Inbox ]                                                                │
 │                                                                                    │
 │ ────────────────────────────────────────────────────────────────────────────────   │
+│ Sent daily at 8:00 Berlin time when something is new.                              │
 │ You're receiving this email because Digest email is on for your Lorebay account.   │
 │ Unsubscribe from Digest email · Manage email notifications                         │
 └────────────────────────────────────────────────────────────────────────────────────┘
@@ -176,19 +179,18 @@ This digest goes out when Skip days with nothing new is off. A quiet weekly dige
 ```text
 ┌─ Email ────────────────────────────────────────────────────────────────────────────┐
 │ From: Lorebay                                                                      │
-│ Subject: Acme · 0 waiting on you · 0 spaces changed · Nov 19                       │
+│ Subject: Acme: nothing new · Nov 19                                                │
 │ Preheader: Nothing new since yesterday                                             │
 │                                                                                    │
-│ Lorebay                                                                            │
-│ Your Acme digest for Nov 19                                                        │
+│ [Lorebay]                                                                          │
+│ What's new in Acme · Nov 19                                                        │
 │                                                                                    │
 │ Nothing new since yesterday                                                        │
 │                                                                                    │
-│ [ Open Home ]                                                                      │
-│                                                                                    │
-│ Sent daily at 8:00 Berlin time.                                                    │
+│ [ Open Acme ]                                                                      │
 │                                                                                    │
 │ ────────────────────────────────────────────────────────────────────────────────   │
+│ Sent daily at 8:00 Berlin time.                                                    │
 │ You're receiving this email because Digest email is on for your Lorebay account.   │
 │ Unsubscribe from Digest email · Manage email notifications                         │
 └────────────────────────────────────────────────────────────────────────────────────┘

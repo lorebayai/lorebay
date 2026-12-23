@@ -442,7 +442,7 @@ export function WaitingOnPeople({
       <div className={styles.body} data-size={size}>
         <div className={styles.summary}>
           {!phone && (
-            <p className={styles.lead}>
+            <p className={styles.lead} dir="auto">
               {number.format(total)} {total === 1 ? "waits" : "wait"} on people
               {space && ` in ${space.name}`}.
             </p>

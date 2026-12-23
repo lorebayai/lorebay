@@ -154,8 +154,9 @@
   text-decoration: inherit;
 }
 
+/* Both sides: each paragraph draws its change bar on its own start side. */
 .inline {
-  padding-inline-start: var(--diff-view-gutter-width);
+  padding-inline: var(--diff-view-gutter-width);
 }
 
 .prose > :is(ul, ol) + :is(ul, ol) {

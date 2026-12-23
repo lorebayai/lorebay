@@ -231,6 +231,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   overflow: hidden;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .lineHost {

@@ -690,7 +690,7 @@ async fn assert_address_grammar(fixture: &Fixture) {
 }
 
 async fn assert_address_values(fixture: &Fixture, pins: &PinOps<'_>, task_key: &str) {
-    let path = "550e8400-e29b-41d4-a716-446655440000";
+    let path = "guide";
     let entry = create_entry(fixture, path).await;
     let chapter = create_entry(fixture, &format!("{path}#setup")).await;
     let address = format!("/team/team/knowledge/{path}");

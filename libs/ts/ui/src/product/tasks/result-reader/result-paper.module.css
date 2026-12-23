@@ -185,6 +185,7 @@
 }
 
 .ink .literal {
+  unicode-bidi: plaintext;
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -294,6 +295,12 @@
 
 .field > span:first-child {
   color: var(--color-on-surface-muted);
+}
+
+.ink li {
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .list {

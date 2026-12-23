@@ -113,12 +113,14 @@ export function slotContext(
   discovery: Pick<Discovery, "surfaces" | "capabilities">,
   namespace: HostContext["namespace"],
   space: HostContext["space"],
+  locale: string,
 ): HostContext {
   return {
     surfaces: releasedSurfaces(discovery),
     capabilities: discovery.capabilities,
     namespace,
     space,
+    locale,
   };
 }
 

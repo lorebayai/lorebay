@@ -1,4 +1,4 @@
-use lorebay_types::is_reserved;
+use lorebay_types::{is_id_shaped, is_reserved};
 use thiserror::Error;
 
 pub const TENANT_NAME_MAX_CHARS: usize = 100;
@@ -9,6 +9,8 @@ pub const TENANT_SLUG_MAX_BYTES: usize = 63;
 pub enum TenantInputError {
     #[error("Must not be empty.")]
     EmptyName,
+    #[error("Must not have the shape of an ID.")]
+    IdShapedSlug,
     #[error(
         "Use 1 to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit."
     )]
@@ -47,6 +49,14 @@ impl TenantSlug {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// A slug being read, not set: one stored before IDs were refused may have an ID's shape.
+    pub fn stored(value: String) -> Result<Self, TenantInputError> {
+        match Self::try_from(value.clone()) {
+            Err(TenantInputError::IdShapedSlug) => Ok(Self(value)),
+            parsed => parsed,
+        }
+    }
 }
 
 impl TryFrom<String> for TenantSlug {
@@ -63,6 +73,9 @@ impl TryFrom<String> for TenantSlug {
         }
         if is_reserved(&value) {
             return Err(TenantInputError::ReservedSlug);
+        }
+        if is_id_shaped(&value) {
+            return Err(TenantInputError::IdShapedSlug);
         }
         Ok(Self(value))
     }

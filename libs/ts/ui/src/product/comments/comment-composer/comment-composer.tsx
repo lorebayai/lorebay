@@ -120,6 +120,8 @@ export function mentionContent(
   mentions: readonly Mention[],
   className: string | undefined,
   plainText: (text: string) => ReactNode = (text) => text,
+  // The composer's mirror stays a plain span, to lay out like the text box.
+  Pill: "bdi" | "span" = "span",
 ) {
   let offset = 0;
   return [
@@ -134,9 +136,9 @@ export function mentionContent(
           <Fragment key={`text-${String(start)}`}>
             {plainText(prefix)}
           </Fragment>,
-          <span className={className} key={`mention-${String(start)}`}>
+          <Pill className={className} key={`mention-${String(start)}`}>
             {text.slice(start, end)}
-          </span>,
+          </Pill>,
         ];
       }),
     plainText(text.slice(offset)),
@@ -592,6 +594,7 @@ export function ComposerForm({
           <Textarea
             {...nativeFocusOriginProps}
             ref={setTextarea}
+            dir="auto"
             autoResize
             submitShortcut="mod+enter"
             rows={1}

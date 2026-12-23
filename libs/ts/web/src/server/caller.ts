@@ -9,6 +9,7 @@ import { getDiscovery } from "../api/discovery";
 import type { Endpoint } from "../api/endpoint";
 import { getConfig } from "./config";
 import { deviceId, validDeviceId } from "./device";
+import { requestLocale } from "./request-locale";
 import { currentRequest } from "./request-scope";
 
 export { newIdempotencyKey };
@@ -225,6 +226,8 @@ async function send(
     Accept: accept,
     "Lorebay-Channel": options.channel ?? "web",
   });
+  const locale = await requestLocale(incoming);
+  if (locale) requestHeaders.set("Accept-Language", locale);
   if (token) requestHeaders.set("Authorization", `Bearer ${token}`);
   if (device) requestHeaders.set("Lorebay-Device", device);
   const agent = incoming.get("user-agent");

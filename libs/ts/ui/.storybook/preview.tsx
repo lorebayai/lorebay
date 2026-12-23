@@ -1,6 +1,8 @@
 "use client";
 
 import { directionGlobalType, withDirection } from "./direction";
+import { withLocale } from "./locale";
+import { uiMessages } from "../messages";
 import type { Preview } from "@storybook/react-vite";
 import { useEffect, type ReactNode } from "react";
 import "../src/styles/styles.css";
@@ -69,6 +71,7 @@ const preview = {
       </FoundationGlobals>
     ),
     withDirection,
+    withLocale((locale) => ({ brand: "Lorebay", ui: uiMessages(locale) })),
   ],
   parameters: {
     backgrounds: { disable: true },

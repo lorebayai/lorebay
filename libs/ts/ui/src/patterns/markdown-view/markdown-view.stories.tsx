@@ -57,3 +57,38 @@ We handle refunds **in full** or *in part*. Keep the \`order-note\` with each re
 3. Review [Partner refunds](entry:partner-refunds).`,
   },
 } satisfies Story;
+
+const mixedDocument = `## مراجعة سياسة الاسترداد
+
+راجعت ليلى الطلب #4821 وأعادت $640 إلى العميل. ما زالت موافقة واحدة مطلوبة.
+
+Dana approved the $640 refund for #4821.
+
+- راجع المهمة T-41.
+- Check the returns terms.
+
+A list that opens in English:
+
+1. Open the refund policy.
+2. راجع المبلغ مع الفريق.
+
+> نحتاج إلى مراجعة المبلغ مع الفريق قبل الموافقة.
+
+| الطلب | المبلغ |
+| --- | --- |
+| #4821 | $640 |
+
+\`\`\`
+refund --order 4821 --amount 640
+\`\`\``;
+
+export const RightToLeft = {
+  tags: ["rtl"],
+  args: { markdown: mixedDocument },
+} satisfies Story;
+
+export const RightToLeftPhone = {
+  ...RightToLeft,
+  tags: ["rtl"],
+  globals: { viewport: { value: "phone", isRotated: false } },
+} satisfies Story;

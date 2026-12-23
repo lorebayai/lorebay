@@ -3,7 +3,7 @@
 import { Button } from "../../../primitives/button";
 import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Tile } from "../../../primitives/tile";
-import { isolateValues, LtrValue } from "../../../primitives/ltr-value";
+import { isolateValues } from "../../../primitives/ltr-value";
 import { Icon } from "../../../icon";
 import {
   mergeProps,
@@ -77,7 +77,7 @@ export function QueueRow({
           <span className={css.indexAttribution}>{detail}</span>
         </span>
         <span className={css.indexAge}>
-          <LtrValue>{when}</LtrValue>
+          <bdi>{when}</bdi>
         </span>
       </>
     ) : (
@@ -87,7 +87,7 @@ export function QueueRow({
           <span className={css.indexMeta}>
             {kind}
             <span>
-              <LtrValue>{when}</LtrValue>
+              <bdi>{when}</bdi>
             </span>
           </span>
           <strong className={css.indexWords} dir="auto">

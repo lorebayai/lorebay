@@ -20,6 +20,7 @@ pub(crate) const DEVICE_VERIFICATION_PREFIX: &str = "device-verification";
 pub(crate) const DOCUMENT_ACCOUNT_PREFIX: &str = "client-document-account";
 pub(crate) const DOCUMENT_HOST_PREFIX: &str = "client-document-host";
 pub(crate) const REGISTRATION_PREFIX: &str = "registration";
+pub(crate) const REGISTRATION_REFUSED_PREFIX: &str = "registration-refused";
 pub(crate) const SIGN_IN_PREFIX: &str = "sign-in";
 pub(crate) const SIGN_IN_USERNAME_PREFIX: &str = "sign-in-username";
 pub(crate) const SIGN_UP_PREFIX: &str = "sign-up";

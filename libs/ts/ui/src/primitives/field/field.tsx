@@ -46,6 +46,7 @@ export function FieldDescription({
 }: FieldDescriptionProps) {
   return (
     <UiFieldDescription
+      dir="auto"
       {...props}
       className={cx(styles.description, className)}
     />
@@ -63,7 +64,7 @@ export function FieldError({ className, children, ...props }: FieldErrorProps) {
       {(state) => (
         <>
           <Icon icon={CircleAlert} />
-          <span>
+          <span dir="auto">
             {typeof children === "function"
               ? children(state)
               : (children ?? state.message)}

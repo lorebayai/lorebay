@@ -1,5 +1,6 @@
 import { host } from "@host";
 import { notFound } from "next/navigation";
+import { getLocale } from "next-intl/server";
 
 import { getAgent } from "../../api/agents";
 import { decodeSegment } from "../../routes/web-address";
@@ -118,7 +119,7 @@ export async function AgentRoute({
   } = result.value;
 
   const agentViewLines = host.slots.agentViewLines?.(
-    slotContext(discovery, namespace, null),
+    slotContext(discovery, namespace, null, await getLocale()),
     { id: detail.id, name: detail.name },
   );
 

@@ -1,5 +1,5 @@
-import { coreRoles, type Host } from "@lorebay/web";
-import { getConfig, ossAuth, ossSession } from "@lorebay/web/server";
+import type { Host } from "@lorebay/web";
+import { coreRoles, getConfig, ossAuth, ossSession } from "@lorebay/web/server";
 
 export const host: Host = {
   brand: { name: "Lorebay" },

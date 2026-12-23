@@ -316,7 +316,11 @@ function TaskCard({
               )}
             </span>
           )}
-          {task.age && <span className={css.age}>{task.age}</span>}
+          {task.age && (
+            <span className={css.age}>
+              <bdi>{task.age}</bdi>
+            </span>
+          )}
         </span>
         {blockedNote && (
           <span className={css.pullNote} aria-hidden="true">
@@ -1098,7 +1102,7 @@ export function KanbanBoard({
                 type="button"
                 onClick={onShowCanceled}
               >
-                {canceledCount} canceled
+                <bdi>{canceledCount} canceled</bdi>
                 <Icon icon={ChevronRight} />
               </button>
             </div>

@@ -3,7 +3,13 @@ import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 import { typescriptConfig } from "../../../eslint.base.js";
 
-function restrictedImports(layers = []) {
+// `#translator` picks next-intl or use-intl by where the component renders.
+const noIntl = {
+  regex: "^next-intl(?:/|$)|^use-intl(?!/core$)(?:/|$)",
+  message: "Import from #translator.",
+};
+
+function restrictedImports(layers = [], intl = [noIntl]) {
   return [
     "error",
     {
@@ -12,6 +18,7 @@ function restrictedImports(layers = []) {
           regex: "^next(?:/|$)|^@ui-sdk/core/internal(?:/|$)",
           message: "Use framework-independent parts and public ui-sdk entries.",
         },
+        ...intl,
         ...(layers.length
           ? [
               {
@@ -38,6 +45,11 @@ export default defineConfig([
     extends: [tseslint.configs.disableTypeChecked],
   },
   { rules: { "no-restricted-imports": restrictedImports() } },
+  // The story language decorator and the catalogs' types need use-intl itself.
+  {
+    files: [".storybook/**", "messages/**"],
+    rules: { "no-restricted-imports": restrictedImports([], []) },
+  },
   ...[
     {
       files: ["src/styles/**", "src/icon/**"],

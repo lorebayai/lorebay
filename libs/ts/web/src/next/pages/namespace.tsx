@@ -1,5 +1,6 @@
 import { host } from "@host";
 import { notFound } from "next/navigation";
+import { getLocale } from "next-intl/server";
 import { Suspense } from "react";
 
 import { getNamespacePersonRequest } from "../../api/requests";
@@ -99,7 +100,9 @@ async function Spaces({
       personal={personal}
       spacesTabEmpty={
         personal && spaces.length === 0
-          ? host.slots.spacesTabEmpty?.(slotContext(discovery, namespace, null))
+          ? host.slots.spacesTabEmpty?.(
+              slotContext(discovery, namespace, null, await getLocale()),
+            )
           : undefined
       }
     />

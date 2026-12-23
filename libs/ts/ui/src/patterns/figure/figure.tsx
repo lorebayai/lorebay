@@ -269,9 +269,12 @@ export function Figure({
   const summary = hasTakeaway && (
     <div id={`${id}-takeaway`}>
       <InlineOverflow as="p" className={styles.takeaway}>
-        {takeaway}
+        <bdi>{takeaway}</bdi>
         {continuation != null && (
-          <span className={styles.continuation}> {continuation}</span>
+          <span className={styles.continuation}>
+            {" "}
+            <bdi>{continuation}</bdi>
+          </span>
         )}
       </InlineOverflow>
     </div>

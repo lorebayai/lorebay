@@ -1,3 +1,4 @@
+use lorebay_types::{Reference, is_id_shaped};
 use thiserror::Error;
 
 use super::key::{ItemRef, KeyKind, is_key_shaped};
@@ -21,7 +22,9 @@ pub enum KnowledgeInputError {
     Empty(&'static str),
     #[error("Provide exactly one of path and key.")]
     InvalidTarget,
-    #[error("Choose a path whose first level isn't shaped like an entry key, such as K-3.")]
+    #[error(
+        "Choose a path whose first level isn't shaped like an entry key, such as K-3, or an ID."
+    )]
     KeyShapedName,
     #[error("Must be one line.")]
     MultipleLines(&'static str),
@@ -70,19 +73,14 @@ impl KnowledgeInputError {
 pub struct KnowledgeTarget {
     pub(crate) path: Option<String>,
     pub(crate) key: Option<String>,
-    pub(crate) fallback_path: Option<String>,
 }
 
 impl KnowledgeTarget {
     pub fn from_reference(reference: String) -> Result<Self, KnowledgeInputError> {
-        if uuid::Uuid::parse_str(&reference).is_ok() {
-            let fallback_path = validate_knowledge_path(&reference)
-                .is_ok()
-                .then(|| reference.clone());
+        if matches!(Reference::parse(&reference), Reference::Id(_)) {
             Ok(Self {
                 path: None,
                 key: Some(reference),
-                fallback_path,
             })
         } else if is_key_shaped(KeyKind::Knowledge, &reference) {
             Self::new(None, Some(reference))
@@ -98,11 +96,7 @@ impl KnowledgeTarget {
         if let Some(path) = &path {
             validate_knowledge_path(path)?;
         }
-        Ok(Self {
-            path,
-            key,
-            fallback_path: None,
-        })
+        Ok(Self { path, key })
     }
 
     pub(crate) fn item(&self) -> Option<ItemRef<'_>> {
@@ -142,7 +136,7 @@ impl NewKnowledgeEntry {
         summary: String,
         content: String,
     ) -> Result<Self, KnowledgeInputError> {
-        validate_knowledge_path(&path)?;
+        validate_new_knowledge_path(&path)?;
         if let Some(name) = &display_name {
             validate_display_name(name)?;
         }
@@ -183,7 +177,7 @@ impl KnowledgeChanges {
             return Err(KnowledgeInputError::NoChanges);
         }
         if let Some(path) = &path {
-            validate_knowledge_path(path)?;
+            validate_new_knowledge_path(path)?;
         }
         if let DisplayNameChange::Set(name) = &display_name {
             validate_display_name(name)?;
@@ -221,6 +215,15 @@ pub(super) fn validate_knowledge_path(path: &str) -> Result<(), KnowledgeInputEr
                 "health" | "proposals" | "propose" | "rules"
             )
     }) {
+        return Err(KnowledgeInputError::KeyShapedName);
+    }
+    Ok(())
+}
+
+/// Only for a path being set: a stored one may have an ID's shape and is still read and reused.
+pub(super) fn validate_new_knowledge_path(path: &str) -> Result<(), KnowledgeInputError> {
+    validate_knowledge_path(path)?;
+    if path.split('/').next().is_some_and(is_id_shaped) {
         return Err(KnowledgeInputError::KeyShapedName);
     }
     Ok(())

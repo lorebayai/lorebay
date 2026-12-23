@@ -176,11 +176,7 @@ pub async fn cancel_task(
     )
     .await?;
     confirm_abandoned(write, caller, &row, input.confirm).await?;
-    let target_agent = row.holder.or(row.agent_id);
-    let target_session = row
-        .holder
-        .filter(|holder| Some(*holder) == target_agent)
-        .and(row.holding_sign_in_id.zip(row.holding_session_key.clone()));
+    let (target_agent, target_session) = cancel_target(&row);
     let before = current_flags(write, &row, now).await?;
     super::task_state::change_state(
         &mut row,
@@ -212,6 +208,15 @@ pub async fn cancel_task(
         now,
     )?;
     super::tasks::task_write_response(write, caller, row, cleaner.into_removals()).await
+}
+
+/// The agent a cancellation is told to, and the session that held the task.
+pub(super) fn cancel_target(row: &task::Model) -> (Option<Uuid>, Option<(Uuid, String)>) {
+    let agent = row.holder.or(row.agent_id);
+    let session = row
+        .holder
+        .and(row.holding_sign_in_id.zip(row.holding_session_key.clone()));
+    (agent, session)
 }
 
 async fn record_cancel_arrival(

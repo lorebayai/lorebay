@@ -107,6 +107,7 @@ function RedlineBlock({
           {...mark}
           className={cx(styles.redline, markdown.heading)}
           data-depth={depth}
+          dir="auto"
         >
           {children}
         </Heading>
@@ -115,18 +116,18 @@ function RedlineBlock({
     case "item": {
       const start = orderedListStart(block.source);
       return start !== undefined ? (
-        <ol {...mark} start={start}>
+        <ol {...mark} start={start} dir="auto">
           <li>{children}</li>
         </ol>
       ) : (
-        <ul {...mark} role="list">
+        <ul {...mark} role="list" dir="auto">
           <li>{children}</li>
         </ul>
       );
     }
     case "quote":
       return (
-        <blockquote {...mark}>
+        <blockquote {...mark} dir="auto">
           <p>{children}</p>
         </blockquote>
       );
@@ -138,13 +139,18 @@ function RedlineBlock({
             role="region"
             aria-label={block.kind === "code" ? "Code block" : "Table source"}
             tabIndex={0}
+            dir="ltr"
           >
             <code>{children}</code>
           </pre>
         </div>
       );
     default:
-      return <p {...mark}>{children}</p>;
+      return (
+        <p {...mark} dir="auto">
+          {children}
+        </p>
+      );
   }
 }
 

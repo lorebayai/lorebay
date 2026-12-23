@@ -52,6 +52,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   pointer-events: none;
+  unicode-bidi: plaintext;
 }
 
 .value:focus-within .shortened {
