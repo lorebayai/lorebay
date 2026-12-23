@@ -4952,6 +4952,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             other = {"name": "call_mcp_tool", "args": {"ServerName": "other", "ToolName": "list_spaces", "Arguments": {}}}
             self.assertEqual(before(other), {})
             self.assertEqual(before({"name": "mcp_other_list_spaces", "args": {}}), {})
+            self.assertEqual(before({"name": "call_mcp_tool", "args": {"ServerName": "lorebay", "Arguments": {}}}), {})
 
     def test_antigravity_saved_choice_is_shared_across_worktree_and_kept_out_of_plugin_folder(self):
         def responder(query, _auth, _count):
@@ -4974,7 +4975,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 return sid
 
             def started_as(folder):
-                _antigravity("SessionStart", _antigravity_payload(str(uuid.uuid4()), folder), env)
+                _antigravity("SessionStart", _antigravity_payload(str(uuid.uuid4()), folder, cwd=""), env)
                 return server.state["requests"][-1]["query"].get("agent_id")
 
             join(repo, "a-repo")
@@ -5067,8 +5068,11 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             link.symlink_to(link.parents[1] / "1" / "output.txt")
             link.parents[1].joinpath("4").symlink_to(outside.parent)
             _save_antigravity_result(app_dir, sid, 5, claimed + " " * (2 * 1024 * 1024))
+            linked = str(uuid.uuid4())
+            (app_dir / "brain" / linked / ".system_generated").mkdir(parents=True)
+            (app_dir / "brain" / linked / ".system_generated" / "steps").symlink_to(outside.parents[1])
 
-            cases = [(sid, step) for step in (2, 3, 4, 5, 6, "1", True, -1)] + [("../away", 1)]
+            cases = [(sid, step) for step in (2, 3, 4, 5, 6, "1", True, -1)] + [("../away", 1), (linked, 1)]
             for conversation, step in cases:
                 with self.subTest(conversation=conversation, step=step):
                     payload = _antigravity_payload(

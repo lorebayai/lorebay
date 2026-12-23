@@ -4067,25 +4067,30 @@ def _read_saved_result(conversation_id: str | None, step_idx: Any) -> str | None
     plugin_data = _antigravity_plugin_data()
     if plugin_data is None or type(step_idx) is not int or step_idx < 0:
         return None
+    fd = -1
     try:
         # The path is built only from checked parts, never from text a result or the payload names.
         if str(uuid.UUID(conversation_id)) != conversation_id:
             return None
-        steps = plugin_data.parents[1] / "brain" / conversation_id / ".system_generated" / "steps"
-        saved = steps / str(step_idx) / "output.txt"
-        if not Path(os.path.realpath(saved)).is_relative_to(os.path.realpath(steps)):
+        # Each part opens from the folder before it without following links, so none can be swapped after a check.
+        fd = os.open(plugin_data.parents[1], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        for folder in ("brain", conversation_id, ".system_generated", "steps", str(step_idx)):
+            parent, fd = fd, os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(parent)
+        parent, fd = fd, os.open("output.txt", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        os.close(parent)
+        found = os.fstat(fd)
+        if not stat.S_ISREG(found.st_mode) or found.st_uid != os.geteuid():
             return None
-        fd = os.open(saved, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        try:
-            found = os.fstat(fd)
-            if not stat.S_ISREG(found.st_mode) or found.st_uid != os.geteuid() or found.st_size > SAVED_RESULT_MAX_BYTES:
-                return None
-            with os.fdopen(fd, "rb", closefd=False) as handle:
-                return handle.read(SAVED_RESULT_MAX_BYTES).decode("utf-8")
-        finally:
-            os.close(fd)
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            # One byte past the cap shows a file that is too large, even one still growing.
+            raw = handle.read(SAVED_RESULT_MAX_BYTES + 1)
+        return raw.decode("utf-8") if len(raw) <= SAVED_RESULT_MAX_BYTES else None
     except (OSError, TypeError, ValueError):
         return None
+    finally:
+        if fd >= 0:
+            os.close(fd)
 
 
 def _from_antigravity(mode: str, payload: dict[str, Any]) -> dict[str, Any] | None:
@@ -4103,15 +4108,15 @@ def _from_antigravity(mode: str, payload: dict[str, Any]) -> dict[str, Any] | No
     args = call.get("args") if isinstance(call.get("args"), dict) else {}
     name = _nonempty_str(call.get("name")) or ""
     general = name == "call_mcp_tool"
-    if general and args.get("ServerName") == "lorebay":
-        name, args = f"mcp__lorebay__{args.get('ToolName')}", args.get("Arguments")
-    elif name.startswith("mcp_lorebay_"):
+    if general and args.get("ServerName") == "lorebay" and (tool := _nonempty_str(args.get("ToolName"))):
+        name, args = f"mcp__lorebay__{tool}", args.get("Arguments")
+    elif name.startswith("mcp_lorebay_") and name != "mcp_lorebay_":
         name = "mcp__lorebay__" + name.removeprefix("mcp_lorebay_")
     elif name == "ask_question":
         name = "AskUserQuestion"
 
     result = None if payload.get("error") else payload.get("result")
-    if isinstance(result, str) and LOREBAY_TOOL_RE.match(name):
+    if mode == "post-tool-use" and isinstance(result, str) and LOREBAY_TOOL_RE.match(name):
         try:
             json.loads(result)
         except ValueError:
