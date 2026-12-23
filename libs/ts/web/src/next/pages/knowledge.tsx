@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 
 import { getKnowledgeRequest } from "../../api/knowledge";
 import { routePath } from "../../routes";
+import { decodeSegment } from "../../routes/web-address";
 import { requestAddress, webAddress } from "../../server/address";
 import { redirectWithPageQuery } from "../../server/page-routes";
 import { call, WebApiError } from "../../server/caller";
@@ -83,7 +84,8 @@ async function readKnowledgePage(params: Params, search: Search) {
   const scope = { namespace: page.namespace.slug, space: page.space.slug };
   const resolvedBase = await resolveKnowledgeAddress({
     ...scope,
-    segments: params.path ?? [],
+    // Route params arrive percent-encoded, and the API client encodes them again.
+    segments: params.path?.map(decodeSegment) ?? [],
     requestedVersion,
     timeZone,
   });
@@ -202,7 +204,7 @@ export default async function KnowledgePage({
       ? {
           namespace: resolvedParams.namespace,
           space: resolvedParams.space,
-          path: resolvedParams.path.join("/"),
+          path: resolvedParams.path.map(decodeSegment).join("/"),
         }
       : {
           namespace: resolvedParams.namespace,
