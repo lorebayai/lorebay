@@ -43,9 +43,9 @@ use crate::domain::caller::VerifiedCaller;
 use crate::domain::named_agents::{self, AgentControl, JoinSpaceInput, NamedAgentError, NamedJoin};
 use crate::domain::renewal_token::{self, ClaimRenewalInput, RenewalError};
 use crate::problem::{
-    ACCESS_ROLE_NOT_ALLOWED, AuthProblem, SPACE_SLUG_TAKEN, TASK_CLAIM_LAPSED, TASK_HELD,
-    TASK_NOT_HOLDER, TASK_STATE_INVALID, api_time, field_problem, idempotency_problem,
-    internal_problem, not_found, not_found_problem, read_json, tenant_problem,
+    ACCESS_ROLE_NOT_ALLOWED, AuthProblem, SPACE_SLUG_TAKEN, TASK_CANCELED, TASK_CLAIM_LAPSED,
+    TASK_FAILED, TASK_HELD, TASK_NOT_HOLDER, TASK_STATE_INVALID, api_time, field_problem,
+    idempotency_problem, internal_problem, not_found, not_found_problem, read_json, tenant_problem,
 };
 
 use person_join::{PersonJoinRequest, PersonJoinResponse, join_person};
@@ -1710,7 +1710,7 @@ pub(crate) async fn mint_renewal_token(
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 403, description = "access.role_not_allowed; agent.declined; agent.disconnected; space.sponsor_removed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic; agent.not_found", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "task.claim_lapsed; task.held; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.canceled; task.claim_lapsed; task.failed; task.held; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; agent.not_named", body = ProblemDocument, content_type = "application/problem+json"),
@@ -2283,7 +2283,9 @@ fn space_access_problem(error: SpaceAccessError) -> AuthProblem {
 fn task_access_problem(error: TaskAccessError) -> AuthProblem {
     let detail = error.to_string();
     let code = match error {
+        TaskAccessError::Canceled(_) => TASK_CANCELED,
         TaskAccessError::ClaimLapsed(_) => TASK_CLAIM_LAPSED,
+        TaskAccessError::Failed(_) => TASK_FAILED,
         TaskAccessError::Held(_) | TaskAccessError::HeldByAnotherParty(_) => TASK_HELD,
         TaskAccessError::NotFound => return not_found_problem().into(),
         TaskAccessError::NotHolder(_) => TASK_NOT_HOLDER,

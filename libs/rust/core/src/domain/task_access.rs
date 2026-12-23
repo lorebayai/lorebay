@@ -1,7 +1,11 @@
+use std::slice::from_ref;
+
 use sea_orm::{DatabaseTransaction, DbErr, sea_query::LockType};
 use thiserror::Error;
 
 use super::key::{ItemRef, KeyKind, format_key};
+use super::live::readable_live_tasks;
+use super::people::people_names;
 use super::space_access::{
     SpaceAccessError, SpaceRole, role_in_space, share_agent_membership, tenant_space,
 };
@@ -11,15 +15,19 @@ use crate::entity::space_goal;
 use crate::entity::space_task::Model;
 use crate::operation::OperationAccess;
 use crate::repository::{GoalRepository, PersonRequestRepository, SpaceRepository, TaskRepository};
-use crate::{Caller, OperationHandle, SpaceEntry, open_space};
+use crate::{Caller, LibraryState, OperationHandle, SpaceEntry, open_space};
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum TaskAccessError {
     #[error("{0}")]
+    Canceled(String),
+    #[error("{0}")]
     ClaimLapsed(String),
     #[error(transparent)]
     Database(#[from] DbErr),
+    #[error("{0}")]
+    Failed(String),
     #[error("{0}")]
     Held(String),
     #[error("{0}")]
@@ -51,6 +59,8 @@ impl TaskAccessError {
             Self::Held(_) | Self::HeldByAnotherParty(_) => "task.held",
             Self::NotHolder(_) => "task.not_holder",
             Self::ClaimLapsed(_) => "task.claim_lapsed",
+            Self::Canceled(_) => "task.canceled",
+            Self::Failed(_) => "task.failed",
             Self::StateInvalid(_) | Self::StateOperationInvalid { .. } | Self::Waiting { .. } => {
                 "task.state_invalid"
             }
@@ -122,6 +132,11 @@ async fn checked_task(
     let (task, role, goal) = check_task_party_with_goal(access, caller, check, share_goal).await?;
     if let OperationAccess::Write(write) = access {
         open_space(write, task.space_id, SpaceEntry::Target(role)).await?;
+        if ended_refuses(&task, check.action) {
+            let otherwise = unread_refusal(&task, caller, check.action);
+            let at = (write.state(), write.handle(), caller);
+            return Err(ended_refusal(at, &task, otherwise).await?);
+        }
     }
     if let Err(error) = check_task_state(&task, caller, check.action) {
         return Err(display_error(access.handle().transaction(), &task, error).await?);
@@ -373,6 +388,10 @@ fn check_party(
     if matches!(action, TaskAction::Claim | TaskAction::PlanChild) {
         return Ok(());
     }
+    // The state refuses these, so another party's agent hears how the task ended.
+    if caller.is_agent() && ended_refuses(task, action) {
+        return Ok(());
+    }
     if caller.is_agent()
         && matches!(task.state.as_str(), "working" | "waiting")
         && needs_holder(caller, action)
@@ -470,11 +489,87 @@ fn needs_holder(caller: &Caller, action: TaskAction) -> bool {
         && caller.is_agent())
 }
 
-pub(super) async fn check_file_report(
+fn ended_refuses(task: &Model, action: TaskAction) -> bool {
+    matches!(task.state.as_str(), "failed" | "canceled")
+        && matches!(
+            action,
+            TaskAction::AppendCheckpoint
+                | TaskAction::Change
+                | TaskAction::Claim
+                | TaskAction::RegisterAgentFile
+        )
+}
+
+fn unread_refusal(task: &Model, caller: &Caller, action: TaskAction) -> TaskAccessError {
+    if action != TaskAction::Claim && Some(task.person_id) != stored_id(caller.person_id()) {
+        TaskAccessError::PermissionRequired
+    } else {
+        TaskAccessError::StateInvalid(task.state.clone())
+    }
+}
+
+/// Says when and why a failed or canceled task ended; a caller who can't read it gets `otherwise`.
+pub(super) async fn ended_refusal(
+    (state, handle, caller): (&LibraryState, OperationHandle<'_>, &Caller),
+    task: &Model,
+    otherwise: TaskAccessError,
+) -> Result<TaskAccessError, TaskAccessError> {
+    let connection = handle.transaction();
+    let readable = readable_live_tasks(state, connection, Some(caller), from_ref(task)).await?;
+    if !readable.contains(&task.id) {
+        return Ok(otherwise);
+    }
+    let key = format_key(KeyKind::Task, task.number);
+    let at = task
+        .ended_at
+        .unwrap_or(task.state_changed_at)
+        .to_utc()
+        .format("%b %-d, %H:%M UTC");
+    let reason = super::tasks::readable_state_reason((state, caller), handle, task)
+        .await?
+        .map(|reason| format!(": {}", reason.trim_end_matches('.')))
+        .unwrap_or_default();
+    Ok(if task.state == "failed" {
+        TaskAccessError::Failed(format!(
+            "{key} failed at {at}{reason}. Retry it by starting a new task linked to {key}."
+        ))
+    } else {
+        let who = ended_by(connection, caller, task).await?;
+        TaskAccessError::Canceled(format!(
+            "{key} was canceled by {who} at {at}{reason}. Record follow-up work by starting a new task."
+        ))
+    })
+}
+
+async fn ended_by(
     connection: &DatabaseTransaction,
+    caller: &Caller,
+    task: &Model,
+) -> Result<String, DbErr> {
+    if let Some(agent) = task.state_changed_agent_id {
+        let names = super::agent_names::agent_names(connection, &[task.space_id]).await?;
+        return super::agent_names::agent_name(&names, agent);
+    }
+    let Some(person) = task.state_changed_by else {
+        return Ok("Lorebay".to_owned());
+    };
+    let person = person.to_string();
+    people_names(connection, &caller.tenant_id, from_ref(&person))
+        .await?
+        .remove(&person)
+        .ok_or_else(|| DbErr::Type("Missing task person name".into()))
+}
+
+pub(super) async fn check_file_report(
+    (state, handle): (&LibraryState, OperationHandle<'_>),
     task: &Model,
     caller: &Caller,
 ) -> Result<(), TaskAccessError> {
+    let connection = handle.transaction();
+    if ended_refuses(task, TaskAction::RegisterAgentFile) {
+        let otherwise = TaskAccessError::StateInvalid(task.state.clone());
+        return Err(ended_refusal((state, handle, caller), task, otherwise).await?);
+    }
     match check_task_state(task, caller, TaskAction::RegisterAgentFile) {
         Ok(()) => Ok(()),
         Err(error) => Err(display_error(connection, task, error).await?),

@@ -37,7 +37,7 @@ async fn task_tools_follow_allowed_transitions_and_keep_final_states() {
         json!({"task_id":task["task_id"],"title":"Final title"}),
     )
     .await;
-    assert_eq!(refused["code"], "task.state_invalid");
+    assert_eq!(refused["code"], "task.canceled");
     server.stop().await;
 }
 

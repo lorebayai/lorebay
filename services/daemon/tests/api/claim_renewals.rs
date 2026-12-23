@@ -495,6 +495,38 @@ async fn confirm_post(server: &Server, person: &Value, path: &str) {
 }
 
 #[tokio::test]
+async fn renewal_token_refuses_canceled_task_with_task_canceled() {
+    let server = Server::start().await;
+    let (person, space, agent) = setup_pair(&server).await;
+    let space_id = space["id"].as_str().unwrap();
+    let task = create_held(
+        (&server, &person, &agent.tokens),
+        space_id,
+        "Canceled",
+        "sess-1",
+    )
+    .await;
+    let access = agent.tokens["access_token"].as_str().unwrap();
+    let renewal = mint_ok(&server, access).await["renewal_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let cancel = json!({
+        "task_id": task["task_id"],
+        "reason": {"code": "not_needed", "words": "Stopped"},
+    });
+    call(&server, &agent.tokens, "cancel_task", cancel).await;
+    let body = json!({"task_id": task["task_id"], "session_id": "sess-1"});
+    assert_problem(
+        post_renewal(&server, "team", &renewal, body).await,
+        StatusCode::CONFLICT,
+        "task.canceled",
+    )
+    .await;
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn renewal_token_refused_on_sign_in_and_agent_disconnect() {
     let server = Server::start().await;
     let (person, space_id, (id_a, ta), (id_b, tb), sign_in_id, renewal, _) =

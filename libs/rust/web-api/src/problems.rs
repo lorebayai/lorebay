@@ -124,6 +124,18 @@ pub(crate) const TASK_NOT_HOLDER: ErrorCode = ErrorCode {
     title: "Not the holder",
     exit_code: 1,
 };
+pub(crate) const TASK_FAILED: ErrorCode = ErrorCode {
+    code: "task.failed",
+    status: 409,
+    title: "Task failed",
+    exit_code: 1,
+};
+pub(crate) const TASK_CANCELED: ErrorCode = ErrorCode {
+    code: "task.canceled",
+    status: 409,
+    title: "Task canceled",
+    exit_code: 1,
+};
 pub(crate) const TASK_STATE_INVALID: ErrorCode = ErrorCode {
     code: "task.state_invalid",
     status: 409,
@@ -463,6 +475,8 @@ impl From<TaskAccessError> for ApiProblem {
                 Self::new(TASK_HELD, error.to_string())
             }
             TaskAccessError::ClaimLapsed(_) => Self::new(TASK_CLAIM_LAPSED, error.to_string()),
+            TaskAccessError::Canceled(_) => Self::new(TASK_CANCELED, error.to_string()),
+            TaskAccessError::Failed(_) => Self::new(TASK_FAILED, error.to_string()),
             TaskAccessError::NotFound => Self::not_found(),
             TaskAccessError::NotHolder(_) => Self::new(TASK_NOT_HOLDER, error.to_string()),
             TaskAccessError::PermissionRequired => {

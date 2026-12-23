@@ -49,10 +49,10 @@ async fn claim_task_names_other_party_and_explains_final_states() {
         arguments["task_id"] = task["task_id"].clone();
         call(&server, &agent, tool, arguments).await;
         let error = refused_claim(&server, &agent, &task).await;
-        assert_eq!(error["code"], "task.state_invalid");
+        assert_eq!(error["code"], format!("task.{state}"));
         let message = error["detail"].as_str().unwrap();
         assert!(message.contains(state));
-        assert!(message.contains("create a new task"));
+        assert!(message.contains("starting a new task"));
         assert!(!message.contains("reopen"));
         assert_eq!(
             tasks::read(&server, &person, task["key"].as_str().unwrap()).await["state"],

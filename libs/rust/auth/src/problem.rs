@@ -667,6 +667,18 @@ pub(crate) const TASK_NOT_HOLDER: ErrorCode = ErrorCode {
     title: "Not the holder",
     exit_code: 1,
 };
+pub(crate) const TASK_FAILED: ErrorCode = ErrorCode {
+    code: "task.failed",
+    status: 409,
+    title: "Task failed",
+    exit_code: 1,
+};
+pub(crate) const TASK_CANCELED: ErrorCode = ErrorCode {
+    code: "task.canceled",
+    status: 409,
+    title: "Task canceled",
+    exit_code: 1,
+};
 pub(crate) const TASK_STATE_INVALID: ErrorCode = ErrorCode {
     code: "task.state_invalid",
     status: 409,

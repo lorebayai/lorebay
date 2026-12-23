@@ -533,7 +533,7 @@ pub async fn complete_agent_file(
         )
         .await;
     }
-    check_file_report(write.transaction(), &task, caller).await?;
+    check_file_report((write.state(), write.handle()), &task, caller).await?;
     let location = version_location(stored_key(&row)?)?.ok_or(AgentFileError::NotFound)?;
     lock_scope_for_publish(write.transaction(), &scope_chain(&row)?).await?;
     if !take_bytes(write.transaction(), &location).await? {
@@ -1724,7 +1724,7 @@ async fn read_report_store(
                 )
                 .await?;
                 if row.completed_at.is_none() && row.refused_at.is_none() {
-                    check_file_report(handle.transaction(), &task, caller).await?;
+                    check_file_report((state, handle), &task, caller).await?;
                 }
                 Ok::<_, AgentFileError>((parent, row))
             },
