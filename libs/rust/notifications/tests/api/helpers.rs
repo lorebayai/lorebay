@@ -372,6 +372,26 @@ impl InboxHarness {
         Ok((status, body))
     }
 
+    pub async fn mark_read(
+        &self,
+        namespace: &str,
+        bearer: &str,
+        body: &Value,
+    ) -> Result<(StatusCode, Value)> {
+        let request = Request::builder()
+            .method("POST")
+            .uri(format!("/namespaces/{namespace}/inbox/mark-read"))
+            .extension(ListenerKind::Internal)
+            .header("authorization", format!("Bearer {bearer}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))?;
+        let app = self.app(Arc::new(NoNotifier))?;
+        let response = inbox_routes().with_state(app).oneshot(request).await?;
+        let status = response.status();
+        let body = to_bytes(response.into_body(), 64 * 1024).await?;
+        Ok((status, serde_json::from_slice(&body)?))
+    }
+
     pub async fn patch_settings(&self, bearer: &str, body: Value) -> Result<(StatusCode, Value)> {
         let request = Request::builder()
             .method("PATCH")
