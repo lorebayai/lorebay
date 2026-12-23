@@ -13,6 +13,10 @@ pub use serve::*;
 mod config;
 mod contract;
 #[expect(
+    dead_code,
+    reason = "idempotency_item stays unused until follow-up schema cleanup"
+)]
+#[expect(
     clippy::arbitrary_source_item_ordering,
     reason = "sea-orm-cli emits columns in database order"
 )]

@@ -85,6 +85,11 @@ export default async function TasksPage({
           })) ?? []
         }
         webBase={host.bases.web}
+        canConnect={
+          namespace.permissions.has("write_content") &&
+          space.role !== "viewer" &&
+          space.state !== "archived"
+        }
       />
     </>
   );

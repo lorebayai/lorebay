@@ -1,4 +1,4 @@
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -9,10 +9,9 @@ use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
-    AccountInbound, AuthState, BotCheck, BotCheckCapabilities, NewAccount, NewSetupLink, OrgRole,
-    PasswordSet, PreparedPassword, SetupLinkGiven, SignUpAsk, SignUpCapabilities, SignUpMode,
-    SignUpPolicy, create_setup_link, default_account_store, delete_account, prepare_password,
-    set_password_in,
+    AccountInbound, AuthState, NewAccount, NewSetupLink, OrgRole, PasswordSet, PreparedPassword,
+    SetupLinkGiven, SignUpAsk, SignUpCapabilities, SignUpMode, SignUpPolicy, create_setup_link,
+    default_account_store, delete_account, prepare_password, set_password_in,
 };
 use lorebay_server::{Server, ServerBuilder, ServerConfig};
 use lorebay_types::Secret;
@@ -324,35 +323,6 @@ impl SignUpPolicy for HostPolicy {
     }
 }
 
-struct TestBotCheck;
-
-impl BotCheck for TestBotCheck {
-    fn capabilities(&self) -> BotCheckCapabilities {
-        BotCheckCapabilities {
-            provider: Some("test".into()),
-            site_key: self.site_key().map(str::to_owned),
-        }
-    }
-
-    fn site_key(&self) -> Option<&str> {
-        Some("test-site-key")
-    }
-
-    fn verify<'a>(
-        &'a self,
-        token: &'a str,
-        _remote: Option<IpAddr>,
-    ) -> BoxFuture<'a, anyhow::Result<bool>> {
-        Box::pin(async move {
-            match token {
-                "accepted" => Ok(true),
-                "refused" => Ok(false),
-                _ => Err(anyhow::anyhow!("test verifier unavailable")),
-            }
-        })
-    }
-}
-
 async fn check_host_sign_up(client: &Client) {
     let internal = Arc::new(OnceLock::new());
     let upstream = Router::new().fallback({
@@ -376,9 +346,7 @@ async fn check_host_sign_up(client: &Client) {
     fixture.config.http.trusted_proxies = vec!["127.0.0.1/32".parse().unwrap()];
     fixture.config.identity.registration_rate_limit = 3;
     let (fixture, serving, (public, api, _), auth) = start_fixture(fixture, |builder, _| {
-        builder
-            .sign_up_policy(Arc::new(HostPolicy))
-            .bot_check(Arc::new(TestBotCheck))
+        builder.sign_up_policy(Arc::new(HostPolicy))
     })
     .await;
     internal.set(api).unwrap();
@@ -393,10 +361,7 @@ async fn check_host_sign_up(client: &Client) {
         .json::<Value>()
         .await
         .unwrap();
-    assert_eq!(
-        discovery["capabilities"]["bot_check"],
-        json!({"provider":"test", "site_key":"test-site-key"})
-    );
+    assert_eq!(discovery["capabilities"]["bot_check"], Value::Null);
     let link = give_link(&auth, None).await;
     check_host_refusals(client, api, &auth, &link).await;
     check_proxy_limit(client, public, &link).await;
@@ -419,57 +384,24 @@ async fn check_host_refusals(
     let mut code_free = sign_up_body(link, "invited", "invited@example.com");
     code_free.as_object_mut().unwrap().remove("code");
     code_free["unexpected"] = json!(true);
-    for token in [None, Some("refused")] {
-        if let Some(token) = token {
-            code_free["bot_check"] = json!(token);
-        }
-        let response = request()
-            .header("Idempotency-Key", "invalid")
-            .json(&code_free)
-            .send()
-            .await
-            .unwrap();
-        assert_problem(
-            response,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "bot_check.failed",
-        )
-        .await;
-    }
-    code_free["bot_check"] = json!("accepted");
     let response = request().json(&code_free).send().await.unwrap();
     assert_problem(response, StatusCode::BAD_REQUEST, "validation.malformed").await;
     code_free.as_object_mut().unwrap().remove("unexpected");
     let response = request().json(&code_free).send().await.unwrap();
     assert_problem(response, StatusCode::FORBIDDEN, "sign_up.not_allowed").await;
-    for token in [None, Some("refused"), Some("unavailable")] {
-        let mut body = sign_up_body(link, "invited", "invited@example.com");
-        if let Some(token) = token {
-            body["bot_check"] = json!(token);
-        }
-        let response = request().json(&body).send().await.unwrap();
-        assert_problem(
-            response,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "bot_check.failed",
-        )
-        .await;
-    }
     for (username, email) in [
         ("someone", EMAIL),
         ("alice", "refused@example.com"),
         ("someone", "refused@example.com"),
     ] {
-        let mut body = sign_up_body(link, username, email);
-        body["bot_check"] = json!("accepted");
+        let body = sign_up_body(link, username, email);
         let response = request().json(&body).send().await.unwrap();
         assert_problem(response, StatusCode::FORBIDDEN, "sign_up.not_allowed").await;
     }
 }
 
 async fn check_proxy_limit(client: &Client, public: SocketAddr, link: &SetupLinkGiven) {
-    let mut body = sign_up_body(link, "invited", "invited@example.com");
-    body["bot_check"] = json!("accepted");
+    let body = sign_up_body(link, "invited", "invited@example.com");
     let attempt = |body: Value, address: &str| {
         client
             .post(format!("http://{public}/sign-up"))

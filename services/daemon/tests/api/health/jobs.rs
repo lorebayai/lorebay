@@ -1,18 +1,17 @@
 use std::time::Duration;
 
-use reqwest::StatusCode;
+use chrono::DateTime;
+use reqwest::Method;
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, Func, Query};
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
+use uuid::Uuid;
 
-use crate::accounts::authorization::read_request;
-use crate::helpers::{
-    DEVICE_A, Directory, REDIRECT_URI, Server, assert_problem, create_password_session_ok,
-};
+use crate::helpers::{Directory, Server, namespace_path};
 
-const MESSAGES: [&str; 1] = ["expired credential cleanup finished"];
+const MESSAGES: [&str; 1] = ["retention sweep finished"];
 
 #[tokio::test]
 async fn two_daemons_run_each_cleanup_once() {
@@ -27,31 +26,14 @@ async fn two_daemons_run_each_cleanup_once() {
     .await;
     split_roles_cleanup(&mut first, &url).await;
     let mut first = Server::restart_configured(first.stop_gracefully().await, configure).await;
-    let database = first.open_database().await;
-    for (class, key) in [(0x6a6f_6273, 11)] {
-        let row = database
-            .query_one(
-                Query::select().expr(
-                    Func::cust(Alias::new("pg_try_advisory_lock"))
-                        .args([Expr::value(class), Expr::value(key)]),
-                ),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(
-            !row.try_get_by_index::<bool>(0).unwrap(),
-            "lease {class}:{key} must be held before ready"
-        );
+    for message in MESSAGES {
+        first.wait_for_worker_event(message).await;
     }
-    database.close().await.unwrap();
+    assert_leases_held(&first).await;
     let mut second = start_peer(&first, &url, None).await;
-    first.worker_events_so_far();
-    for _ in 0..3 {
-        for message in MESSAGES {
-            first.wait_for_worker_event(message).await;
-        }
-    }
+    // Supervisor emits no log on empty poll rounds, so hold both past one 5s ROUND_INTERVAL.
+    sleep(Duration::from_secs(6)).await;
+    assert_leases_held(&first).await;
     assert!(second.worker_events_so_far().iter().all(|event| {
         !event
             .get("message")
@@ -69,10 +51,30 @@ async fn two_daemons_run_each_cleanup_once() {
     drop(directory);
 }
 
+async fn assert_leases_held(server: &Server) {
+    let database = server.open_database().await;
+    for (class, key) in [(0x6a6f_6273, 1), (0x6a6f_6273, 11)] {
+        let row = database
+            .query_one(
+                Query::select().expr(
+                    Func::cust(Alias::new("pg_try_advisory_lock"))
+                        .args([Expr::value(class), Expr::value(key)]),
+                ),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            !row.try_get_by_index::<bool>(0).unwrap(),
+            "lease {class}:{key} must be held before ready"
+        );
+    }
+    database.close().await.unwrap();
+}
+
 fn configure(config: &mut Value) {
     config["jobs"]["leases"] = json!("postgres");
     config["live"]["bus"] = json!("postgres");
-    config["credential_cleanup_interval_seconds"] = json!(1);
     config["telemetry"]["log_filter"] = json!("debug");
 }
 
@@ -90,50 +92,44 @@ async fn start_peer(first: &Server, url: &str, role: Option<&str>) -> Server {
 }
 
 async fn split_roles_cleanup(serve: &mut Server, url: &str) {
-    let (person, input) = unused_client_request(serve).await;
-    serve
-        .expire_oauth_credential("oauth_client", "created_at")
-        .await;
-    let mut work = start_peer(serve, url, Some("work")).await;
-    let event = work
-        .wait_for_worker_event("expired credential cleanup finished")
-        .await;
+    let person = serve.tokens().await;
+    let key = Uuid::now_v7().to_string();
+    let spaces_url = format!("{}{}", serve.api_base(), namespace_path("/spaces"));
+    let client = serve.client.clone();
+    let create_space = |name: &str| {
+        client
+            .request(Method::POST, &spaces_url)
+            .bearer_auth(person["access_token"].as_str().unwrap())
+            .header("Idempotency-Key", &key)
+            .json(&json!({"name": name}))
+            .send()
+    };
     assert_eq!(
-        event["unused_clients"], "1",
-        "Work must remove the unused client registered through Serve"
+        create_space("Split roles").await.unwrap().status(),
+        reqwest::StatusCode::CREATED
     );
-    for _ in 0..2 {
-        work.wait_for_worker_event("expired credential cleanup finished")
-            .await;
-    }
+    let database = serve.open_database().await;
+    database
+        .execute(Query::update().table(Alias::new("idempotency_run")).value(
+            Alias::new("expires_at"),
+            DateTime::from_timestamp(0, 0).unwrap().fixed_offset(),
+        ))
+        .await
+        .unwrap();
+    database.close().await.unwrap();
+    let mut work = start_peer(serve, url, Some("work")).await;
+    work.wait_for_worker_event("retention sweep finished").await;
     assert!(
         serve.worker_events_so_far().iter().all(|event| {
-            !event
-                .get("message")
-                .is_some_and(|message| message.contains("cleanup"))
+            !event.get("message").is_some_and(|message| {
+                MESSAGES.contains(&message.as_str()) || message.contains("cleanup")
+            })
         }),
-        "Serve must run no cleanup while Work performs its rounds"
+        "Serve must run no retention or cleanup while Work performs its rounds"
     );
-    let response = read_request(serve, input, Some(&person)).await;
-    assert!(!response.headers().contains_key("location"));
-    let problem = assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
-    assert!(problem.get("redirect_url").is_none());
+    assert_eq!(
+        create_space("After retention").await.unwrap().status(),
+        reqwest::StatusCode::CREATED
+    );
     work.stop_gracefully().await;
-}
-
-async fn unused_client_request(serve: &Server) -> (Value, Value) {
-    let person = create_password_session_ok(serve, DEVICE_A).await;
-    let client = serve.register_client("Split roles").await;
-    let input = json!({
-        "client_id":client, "redirect_uri":REDIRECT_URI, "response_type":"code",
-        "code_challenge":"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
-        "code_challenge_method":"S256", "resource":format!("{}/team", serve.mcp_resource),
-    });
-    let response = read_request(serve, input.clone(), Some(&person)).await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let details: Value = response.json().await.unwrap();
-    assert_eq!(details["kind"], "first_sign_in");
-    assert_eq!(details["tool"]["name"], "Split roles");
-    assert_eq!(details["tenant"]["slug"], "team");
-    (person, input)
 }

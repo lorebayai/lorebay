@@ -6,9 +6,9 @@ use lorebay_core::{
     PersonRequestTarget, RequestAnswer, SpaceRole, TaskCancelCode, TaskCancelReason,
     TaskOutlineContent, TaskOutlineInput, TaskTarget, TaskTitle, VersionedKnowledgeTarget,
     WaitingRequestFilters, add_checkpoint, answer_request, approve_person_request, archive_space,
-    cancel_task, change_quiet_flags, change_space_member_role, count_waiting_requests,
-    create_knowledge_entry, delete_knowledge_entry, delete_task, list_agent_waiting_requests,
-    list_arrivals, list_waiting_requests, not_me_request, read_knowledge_entry, read_not_me_states,
+    cancel_task, change_quiet_flags, count_waiting_requests, create_knowledge_entry,
+    delete_knowledge_entry, delete_task, list_agent_waiting_requests, list_arrivals,
+    list_waiting_requests, not_me_request, read_knowledge_entry, read_not_me_states,
     read_person_request, read_submitted_person_requests, read_task_by_id, read_task_outline,
     record_request_pickup, reject_person_request, rule_knowledge, submit_person_request,
     submit_person_requests, withdraw_person_request,
@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::helpers::{
-    Fixture, SPACE, new_task, wait_for_events, with_postgres, with_sqlite,
+    Fixture, SPACE, change_space_member_role, new_task, wait_for_events, with_postgres, with_sqlite,
 };
 use super::relays::{decision, setup};
 use super::{questions, writes};

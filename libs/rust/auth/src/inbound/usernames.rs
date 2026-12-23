@@ -3,6 +3,7 @@ use lorebay_core::{
     TENANT_SLUG_MAX_BYTES, TenantError, TenantKind, TenantSlug, tenant_slug_availability,
 };
 use sea_orm::DatabaseTransaction;
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 /// Suggests a free username from the identity's username or name, with a fixed fallback.
 pub(crate) async fn suggest_username(
@@ -32,7 +33,10 @@ const FALLBACK_BASE: &str = "person";
 
 fn slugify(value: &str) -> String {
     let mut slug = String::new();
-    for character in value.chars().flat_map(char::to_lowercase) {
+    let unaccented = value
+        .nfkd()
+        .filter(|&character| !is_combining_mark(character));
+    for character in unaccented.flat_map(char::to_lowercase) {
         if character.is_ascii_alphanumeric() {
             slug.push(character);
         } else if !slug.is_empty() && !slug.ends_with('-') {

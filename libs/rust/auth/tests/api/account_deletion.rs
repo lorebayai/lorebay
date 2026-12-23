@@ -23,9 +23,9 @@ use lorebay_core::{
     EntitlementsCapabilities, FreedBytes, Limit, LimitSubject, NewGoal, NewGoalCheck, NewSpace,
     OperationWriteRecord, PageOptions, Preview, RecordRef, Refs, Refusal, RefusalKind, RoleChange,
     SetPersonalContextInput, SpaceAccessError, SpaceRole, StoreAsk, TenantError, TenantSlug,
-    WriteAsk, WriteOperation, WriteScope, WriteSubject, add_space_member, change_space_member_role,
-    create_space_as_owner, get_goal, get_personal_context, list_space_members, person_by_id,
-    read_space, resolve_tenant_slug, set_goal, set_personal_context, tenants_by_id,
+    WriteAsk, WriteOperation, WriteScope, WriteSubject, add_space_member, create_space_as_owner,
+    get_goal, get_personal_context, list_space_members, person_by_id, read_space,
+    resolve_tenant_slug, set_goal, set_personal_context, tenants_by_id,
 };
 use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_problem::ProblemMembers;
@@ -44,10 +44,10 @@ use uuid::Uuid;
 use super::helpers::{
     AuthHarness, OAUTH_REDIRECT, PKCE_CHALLENGE, PKCE_VERIFIER, TestDatabase, agent_sign_in,
     approved_device_code, assert_agent_ended, assert_cli_ended, assert_cli_ended_http,
-    assert_commits, auth_request, cli_sign_in, create_browser_session, default_bases,
-    delete_account_record, delete_tenant_record, future_org_id, hold_row, join_agent_setup,
-    past_org_id, person_id_in, probe_nowait, register_and_authorize, remove_person_record,
-    resolve_agent, response_json, token, token_sid, until, verify_token,
+    assert_commits, auth_request, change_space_member_role, cli_sign_in, create_browser_session,
+    default_bases, delete_account_record, delete_tenant_record, future_org_id, hold_row,
+    join_agent_setup, past_org_id, person_id_in, probe_nowait, register_and_authorize,
+    remove_person_record, resolve_agent, response_json, token, token_sid, until, verify_token,
     wait_for_database_lock_waiters, wait_for_events, with_database,
 };
 use super::tokens::refresh_oauth_response;

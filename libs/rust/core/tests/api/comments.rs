@@ -4,8 +4,8 @@ use std::time::SystemTime;
 use lorebay_core::{
     CallTarget, Caller, Comment, CommentCall, CommentCallIds, CommentRecordRef, CommentState,
     CommentTarget, KnowledgeWriteOutcome, NewKnowledgeEntry, SpaceRole, WriteCall, WriteOperation,
-    Written, change_space_member_role, create_knowledge_entry, list_comments, prepare_comment_call,
-    remove_comment, write_once,
+    Written, create_knowledge_entry, list_comments, prepare_comment_call, remove_comment,
+    write_once,
 };
 use lorebay_http::{
     IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome, RequestDigest, RouteCall,
@@ -20,8 +20,8 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::helpers::{
-    Fixture, JournalingBlobStore, SPACE, TestCallerResolver, add_test_comment, org_member, page,
-    uid, with_postgres, with_sqlite,
+    Fixture, JournalingBlobStore, SPACE, TestCallerResolver, add_test_comment,
+    change_space_member_role, org_member, page, uid, with_postgres, with_sqlite,
 };
 
 #[tokio::test]
