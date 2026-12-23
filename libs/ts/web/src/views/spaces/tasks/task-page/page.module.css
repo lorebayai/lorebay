@@ -337,9 +337,13 @@
   gap: var(--space-xs);
   align-items: center;
   min-block-size: var(--space-target-touch);
+  padding: 0;
+  border: 0;
+  background: none;
   color: var(--color-on-surface);
   font: var(--type-label-button-touch);
   text-decoration: none;
+  cursor: pointer;
 }
 
 .phoneBack svg {
