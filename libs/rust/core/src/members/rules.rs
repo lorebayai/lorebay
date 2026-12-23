@@ -31,10 +31,10 @@ use crate::repository::{
     TenantRepository,
 };
 use crate::{
-    AgentDepartureInput, AgentMembershipEffect, AgentMembershipError, CallContext, CallTarget,
-    Caller, CallerError, FactName, HOST_WORDS_FACT, HostReason, LibraryState, OperationHandle,
-    PERSON_REQUEST_REASON_MAX_CHARACTERS, PageOptions, PageSizeError, Preview, Refs,
-    SpaceAccessError, SpaceAdders, SpaceEntry, SpaceReference, SpaceRole, SpaceRoleCap,
+    AgentDepartureInput, AgentMembershipEffect, AgentMembershipError, CallContext, CallOperation,
+    CallTarget, Caller, CallerError, FactName, HOST_WORDS_FACT, HostReason, LibraryState,
+    OperationHandle, PERSON_REQUEST_REASON_MAX_CHARACTERS, PageOptions, PageSizeError, Preview,
+    Refs, SpaceAccessError, SpaceAdders, SpaceEntry, SpaceReference, SpaceRole, SpaceRoleCap,
     SpaceVisibility, TargetSpace, TaskKeyword, TenantError, TenantKind, TextSanitizer, Write,
     WriteAsk, WriteOperation, WriteSubject, agent_work_reason, end_agent_work,
     end_locked_space_sponsored_agent_work, lock_tenant_for_person_change, lock_tenant_for_write,
@@ -370,12 +370,19 @@ async fn check_people_adder(
     // Viewer is the lowest role, so anyone who may add at all may add it.
     let space = member_add_space(handle, &person, reference, Some(SpaceRole::Viewer)).await?;
     let tx = handle.transaction();
-    if caller.is_agent()
-        && role_in_space(tx, caller, &space.checked.id)
+    if caller.is_agent() {
+        if role_in_space(tx, caller, &space.checked.id)
             .await?
             .is_none()
-    {
-        return Err(SpaceAccessError::NotFound.into());
+        {
+            return Err(SpaceAccessError::NotFound.into());
+        }
+        let read = CallContext::builder()
+            .caller(caller)
+            .operation(CallOperation::Read("list_people"))
+            .target(CallTarget::Space(&space.checked.id))
+            .build();
+        state.allow_caller_policy(tx, &read).await??;
     }
     space.ask_policy(state, tx, &person, reference).await
 }

@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use anyhow::Context;
 use lorebay_core::{
     AgentIdentity, Caller, CreatedTask, NewSpace, OrgRole, PageOptions, PeopleListOptions,
@@ -13,6 +15,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::events::{WAIT, eventually};
+use super::super::helpers::{Gates, RefuseRead};
 use super::super::isolation::other_tenant;
 use super::{Fixture, SPACE, page, with_postgres, with_sqlite};
 
@@ -74,6 +77,36 @@ async fn list_directory_people_hides_caps_from_member_who_may_not_add() {
 async fn list_directory_people_gives_agent_caps_only_within_its_spaces() {
     with_postgres(async |fixture| bounds_agent(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| bounds_agent(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn list_directory_people_hides_caps_when_host_refuses_agent_in_space() {
+    with_postgres(async |fixture| host_refuses_agent(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| host_refuses_agent(fixture).await.unwrap()).await;
+}
+
+async fn host_refuses_agent(fixture: &Fixture) -> anyhow::Result<()> {
+    capped_bob(fixture).await?;
+    let team = read_space(&fixture.state, &fixture.person, SPACE).await?.id;
+    let state = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation: "list_people",
+            space_id: Some(team),
+        })),
+        ..Gates::default()
+    });
+    let options = PeopleListOptions::builder()
+        .space(Some(SPACE.to_owned()))
+        .page(page())
+        .build();
+    for (caller, caps) in [
+        (&fixture.person, SpaceRoleCaps::Shown),
+        (&fixture.agent, SpaceRoleCaps::Hidden),
+    ] {
+        let listed = list_directory_people(&state, caller, options.clone()).await?;
+        assert_eq!(listed.space_role_caps, caps);
+    }
+    Ok(())
 }
 
 async fn admin_sees_caps(fixture: &Fixture) -> anyhow::Result<()> {

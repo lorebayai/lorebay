@@ -517,6 +517,7 @@ fn person_update_error(error: DbErr) -> PersonError {
 }
 
 /// Lists people in the caller's tenant using `role_source` (projecting `person_id` and `role`, at most one row per person).
+/// Returns each Space-role cap as stored and ignores `PeopleListOptions::space`.
 pub async fn list_people(
     state: &LibraryState,
     caller: &Caller,
