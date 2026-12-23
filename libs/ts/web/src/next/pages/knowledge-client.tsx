@@ -121,18 +121,6 @@ export interface KnowledgeClientProps {
   today: string;
 }
 
-type PendingPartialMove = {
-  reader: string;
-  targetPath: string;
-  version: number;
-  base: Draft;
-  draft: Draft;
-  conflict?: KnowledgeConflict["conflict"];
-  error?: string;
-};
-
-let pendingPartialMove: PendingPartialMove | undefined;
-
 type EditorSession = {
   creating: boolean;
   recordId: string;
@@ -235,7 +223,7 @@ export function KnowledgeClient({
     scene.namespace,
     scene.spaceId,
     reviewMode ? "review" : shown.mode,
-    shown.path.join("/"),
+    shown.path.join("/").toLowerCase(),
     shown.mode === "entry" || shown.mode === "history"
       ? `${(shown.entry.slug ?? shown.entry.id).toLowerCase()}:${String(
           shown.mode === "history"
@@ -348,20 +336,6 @@ function KnowledgeWorkspace({
     [allEntries, knowledgeBase, resolved.root],
   );
 
-  const [initialPartial] = useState(() => {
-    if (
-      pendingPartialMove?.reader === reader &&
-      receiptPathKey(pendingPartialMove.targetPath) ===
-        receiptPathKey(currentUrlPath) &&
-      resolved.mode === "entry"
-    ) {
-      const taken = pendingPartialMove;
-      pendingPartialMove = undefined;
-      return taken;
-    }
-    return undefined;
-  });
-
   const contextSource = useMemo(
     () =>
       personalContext
@@ -376,34 +350,14 @@ function KnowledgeWorkspace({
   );
   const [query, setQuery] = useState("");
   const [order, setOrder] = useState<KnowledgeOrder>("name");
-  const [editor, setEditor] = useState<EditorSession | undefined>(() =>
-    initialPartial && resolved.mode === "entry"
-      ? {
-          creating: false,
-          recordId: resolved.entry.id,
-          recordKey: resolved.key,
-          version: initialPartial.version,
-          base: initialPartial.base,
-          draft: initialPartial.draft,
-        }
-      : undefined,
-  );
+  const [editor, setEditor] = useState<EditorSession>();
   const [dialog, setDialog] = useState<EntryDialog | undefined>(undefined);
-  const [conflict, setConflict] = useState<
-    KnowledgeConflict["conflict"] | undefined
-  >(() => initialPartial?.conflict);
+  const [conflict, setConflict] = useState<KnowledgeConflict["conflict"]>();
   const [pendingLocation, setPendingLocation] = useState<Location | undefined>(
     undefined,
   );
   const [receipt, setReceipt] = useState<BannerReceipt | undefined>(() =>
-    initialPartial?.error
-      ? {
-          id: ++receiptSeq,
-          targetPath: receiptPathKey(currentUrlPath),
-          tone: "warning",
-          title: initialPartial.error,
-        }
-      : takeMatchingPendingReceipt(currentUrlPath, reader),
+    takeMatchingPendingReceipt(currentUrlPath, reader),
   );
   const [kept, setKept] = useState(false);
   // "away": the draft closed for another address. "back": it closed for this one, which may still be empty.
@@ -1020,29 +974,34 @@ function KnowledgeWorkspace({
 
           if (result.value.kind === "moved-partial") {
             const current = latestEditorRef.current;
-            if (!isSameSession(current, submitted)) {
+            if (!current || !isSameSession(current, submitted)) {
               router.refresh();
               return undefined;
             }
-            const targetHref = entryRouteHref(result.value.path);
-            pendingPartialMove = {
-              reader,
-              targetPath: targetHref,
-              version: result.value.version,
+            const { path, version, error } = result.value;
+            setEditor({
+              ...current,
+              version,
               base: {
                 ...submitted.base,
-                path: result.value.path,
+                path,
                 folder: submitted.draft.folder,
                 folderPath: submitted.draft.folderPath,
               },
-              draft: current ? { ...current.draft } : { ...submitted.draft },
-              conflict: result.value.conflict,
-              error: result.value.error,
-            };
-            setEditor(undefined);
+            });
             setDialog(undefined);
-            setLeaving("away");
-            navigate(targetHref);
+            setConflict(result.value.conflict);
+            setReceipt(
+              error
+                ? {
+                    id: ++receiptSeq,
+                    targetPath: receiptPathKey(currentUrlPath),
+                    tone: "warning",
+                    title: error,
+                  }
+                : undefined,
+            );
+            router.refresh();
             return undefined;
           }
 
@@ -1444,6 +1403,8 @@ function KnowledgeWorkspace({
                 phone={phone}
                 formId={formId}
                 spaceName={spaceName}
+                // The phone editor covers the page's own banner.
+                spaceBanner={phone ? spaceBanner : undefined}
                 base={editor.base}
                 draft={editor.draft}
                 // A stale tree holds this entry at its old folder, taking that path.
