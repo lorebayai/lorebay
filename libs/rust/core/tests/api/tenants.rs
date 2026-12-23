@@ -20,10 +20,10 @@ use lorebay_core::{
     CallerPolicy, CallerResolver, CreatedTask, LibraryState, MemberAddition, NewSpace, NewTenant,
     OrgRole, PageOptions, PeopleListOptions, PeopleSort, Person, PersonAddOffer, PersonAddVia,
     PersonChange, PersonDetails, PersonError, Preview, Refusal, RefusalKind, RemovalConfirmation,
-    RoleChange, SpaceAccessError, SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError,
-    SpaceMemberError, SpaceRole, SpaceRoleCapInput, SpaceVisibility, Tenant, TenantDetails,
-    TenantError, TenantInputError, TenantKind, TenantSlug, Write, WriteAsk, WriteCall,
-    WriteOperation, WriteScope, WriteSubject, active_space_count_in, add_person,
+    RoleChange, SpaceAccessError, SpaceAdders, SpaceChanges, SpaceError, SpaceHoldScope,
+    SpaceInputError, SpaceMemberError, SpaceRole, SpaceRoleCapInput, SpaceVisibility, Tenant,
+    TenantDetails, TenantError, TenantInputError, TenantKind, TenantSlug, Write, WriteAsk,
+    WriteCall, WriteOperation, WriteScope, WriteSubject, active_space_count_in, add_person,
     add_person_from_setup_link, add_space_member, archive_space, change_person, change_person_as,
     change_space, change_space_hold, change_space_role_cap, change_tenant, count_private_spaces,
     create_space_as_owner, create_task, create_tenant, default_entitlements, delete_tenant,
@@ -3163,14 +3163,14 @@ async fn check_private_allowance(fixture: &Fixture) -> anyhow::Result<()> {
         personal_spaces: true,
         ..Gates::default()
     });
-    let duplicate = access_change(Some(SpaceVisibility::Private), None)?;
+    let duplicate = access_change(Some(SpaceVisibility::Private), None, None)?;
     change_access(&custom, owner, &used.id, duplicate.clone()).await?;
     archive_space(state, owner, &used.id, true).await?;
     change_access(
         &custom,
         owner,
         SPACE,
-        access_change(None, Some(SpaceRole::Viewer))?,
+        access_change(None, Some(SpaceRole::Viewer), None)?,
     )
     .await?;
     create_space_as_owner(&custom, owner, NewSpace::new("Open plans".into(), None)?).await?;
@@ -3183,6 +3183,11 @@ async fn check_private_allowance(fixture: &Fixture) -> anyhow::Result<()> {
     assert!(matches!(
         create_space_as_owner(&custom, &personal, private).await,
         Err(SpaceError::Input(SpaceInputError::PersonalVisibility))
+    ));
+    let adders = access_change(None, None, Some(SpaceAdders::Contributors))?;
+    assert!(matches!(
+        change_access(state, &personal, SPACE, adders).await,
+        Err(SpaceError::Input(SpaceInputError::PersonalAdders))
     ));
     let events = persisted_event_count(&fixture.database).await?;
     let mine = NewSpace::new("Mine".into(), None)?;
@@ -3289,14 +3294,18 @@ async fn check_access_settings(fixture: &Fixture) -> anyhow::Result<()> {
     let (member, admin) = check_access_settings_people(fixture).await?;
     let records = Records::default();
     let recording = fixture.recording_state(&records);
-    let change = access_change(Some(SpaceVisibility::Private), Some(SpaceRole::Admin))?;
+    let change = access_change(
+        Some(SpaceVisibility::Private),
+        Some(SpaceRole::Admin),
+        Some(SpaceAdders::Contributors),
+    )?;
     let result = change_access(&recording, &member, SPACE, change.clone()).await;
     assert_eq!(
         result.as_ref().err().map(SpaceError::code),
         Some("access.role_not_allowed")
     );
     assert!(matches!(
-        access_change(None, Some(SpaceRole::Owner)),
+        access_change(None, Some(SpaceRole::Owner), None),
         Err(SpaceInputError::InvalidJoiningRole)
     ));
     for _ in 0..2 {
@@ -3319,8 +3328,8 @@ async fn check_access_settings(fixture: &Fixture) -> anyhow::Result<()> {
         assert_eq!(
             json!(committed[0][0].metadata),
             json!({
-                "before":{"visibility":"open","joining_role":"contributor"},
-                "after":{"visibility":"private","joining_role":"admin"}
+                "before":{"visibility":"open","joining_role":"contributor","adders":"leads"},
+                "after":{"visibility":"private","joining_role":"admin","adders":"contributors"}
             })
         );
     }
@@ -3371,18 +3380,23 @@ async fn check_held_access_change(fixture: &Fixture) -> anyhow::Result<()> {
     let id = Uuid::parse_str(&read_space(state, owner, SPACE).await?.id)?;
     for scope in [SpaceHoldScope::Space(id), SpaceHoldScope::Tenant] {
         super::space_hold::hold_for_review(state, &owner.tenant_id, scope).await?;
-        for role in [Some(SpaceRole::Viewer), None] {
-            let change = access_change(
-                role.map(|_| SpaceVisibility::Open),
-                role.or(Some(SpaceRole::Admin)),
-            )?;
+        for (visibility, joining_role, adders) in [
+            (Some(SpaceVisibility::Open), Some(SpaceRole::Viewer), None),
+            (None, Some(SpaceRole::Admin), None),
+            (
+                Some(SpaceVisibility::Open),
+                None,
+                Some(SpaceAdders::Contributors),
+            ),
+        ] {
+            let change = access_change(visibility, joining_role, adders)?;
             let result = change_access(state, owner, SPACE, change).await;
             assert_eq!(
                 result.as_ref().err().map(SpaceError::code),
                 Some("space.held")
             );
         }
-        let open = access_change(Some(SpaceVisibility::Open), None)?;
+        let open = access_change(Some(SpaceVisibility::Open), None, None)?;
         assert_eq!(
             change_access(state, owner, SPACE, open.clone())
                 .await?
@@ -3399,12 +3413,12 @@ async fn check_held_access_change(fixture: &Fixture) -> anyhow::Result<()> {
             state,
             owner,
             SPACE,
-            access_change(Some(SpaceVisibility::Private), None)?,
+            access_change(Some(SpaceVisibility::Private), None, None)?,
         )
         .await?;
     }
     archive_space(state, owner, SPACE, true).await?;
-    let open = access_change(Some(SpaceVisibility::Open), None)?;
+    let open = access_change(Some(SpaceVisibility::Open), None, None)?;
     let result = change_access(state, owner, SPACE, open).await;
     assert_eq!(
         result.as_ref().err().map(SpaceError::code),
@@ -3416,8 +3430,10 @@ async fn check_held_access_change(fixture: &Fixture) -> anyhow::Result<()> {
 fn access_change(
     visibility: Option<SpaceVisibility>,
     joining_role: Option<SpaceRole>,
+    adders: Option<SpaceAdders>,
 ) -> Result<SpaceChanges, SpaceInputError> {
-    SpaceChanges::with_access(None, None, None, (None, None), (visibility, joining_role))
+    let access = (visibility, joining_role, adders);
+    SpaceChanges::with_access(None, None, None, (None, None), access)
 }
 
 async fn change_access(
@@ -3622,7 +3638,7 @@ async fn check_person_join(fixture: &Fixture) -> anyhow::Result<()> {
         state,
         owner,
         &space.id,
-        access_change(None, Some(SpaceRole::Admin))?,
+        access_change(None, Some(SpaceRole::Admin), None)?,
     )
     .await?;
     state
@@ -3656,7 +3672,7 @@ async fn check_person_join(fixture: &Fixture) -> anyhow::Result<()> {
         state,
         owner,
         &space.id,
-        access_change(None, Some(SpaceRole::Viewer))?,
+        access_change(None, Some(SpaceRole::Viewer), None)?,
     )
     .await?;
     let repeated = person_join(&recording, &person, &space.id).await?;
@@ -4029,7 +4045,7 @@ async fn check_add_member_asks(fixture: &Fixture) -> anyhow::Result<()> {
         state,
         &owner,
         &space.id,
-        access_change(None, Some(SpaceRole::Admin))?,
+        access_change(None, Some(SpaceRole::Admin), None)?,
     )
     .await?;
     let cap = SpaceRoleCapInput::new(Some(SpaceRole::Viewer), "Access policy")?;

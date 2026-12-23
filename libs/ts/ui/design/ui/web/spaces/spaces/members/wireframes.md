@@ -26,7 +26,9 @@ Stories in Storybook
 
 ## Add people
 
-A lead can search Rowanfield’s members and pick the role before adding someone to Crew launch.
+A lead can search Rowanfield’s members and pick the role before adding
+someone to Crew launch. Where the space lets Contributors add people, a
+Contributor gets the same form, offering Contributor and Viewer.
 
 Stories in Storybook
 

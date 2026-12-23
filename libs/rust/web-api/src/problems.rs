@@ -459,6 +459,9 @@ impl From<SpaceMemberError> for ApiProblem {
             }
             SpaceMemberError::LastOwner => Self::new(SPACE_LAST_OWNER, error.to_string()),
             SpaceMemberError::NotFound => Self::not_found(),
+            SpaceMemberError::RemovedByLead { .. } => {
+                Self::new(ACCESS_ROLE_NOT_ALLOWED, error.to_string())
+            }
             SpaceMemberError::UserNotFound => Self::new(MEMBER_NOT_IN_TENANT, error.to_string()),
             error => Self::internal(&error),
         }

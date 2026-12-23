@@ -183,6 +183,22 @@ async fn person_a_lead_removed_cannot_find_or_rejoin_until_added_back() {
     )
     .await;
     join_not_found(retry).await;
+    let current = namespace_space_path("current-team");
+    let setting = json!({"adders":"contributors"});
+    let changed = request(&server, &owner, Method::PATCH, &current, setting).await;
+    assert_eq!(changed.status(), StatusCode::OK);
+    add(&server, &owner, "carol", "contributor").await;
+    let carol = login(&server, "carol").await;
+    let input = json!({"person":"bob","role":"viewer"});
+    let path = format!("{current}/members");
+    let refused = request(&server, &carol, Method::POST, &path, input).await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    let refused = refused.json::<Value>().await.unwrap();
+    assert_eq!(refused["code"], "access.role_not_allowed");
+    assert_eq!(
+        refused["detail"],
+        "Only an Owner or Admin can add bob back to Team."
+    );
     add(&server, &owner, "bob", "viewer").await;
     let context = list_page(&server, &bob, &pc, &[]).await;
     assert_eq!(context["text"], Value::Null);
@@ -505,6 +521,73 @@ async fn add_space_member_fails_when_caller_is_contributor() {
         assert_target_role(&server, &owner, "bob", role).await;
         assert_target_role(&server, &owner, "carol", "viewer").await;
     }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn add_space_member_succeeds_for_contributor_when_contributors_may_add() {
+    let (server, owner) = setup().await;
+    let bob = login(&server, "bob").await;
+    add(&server, &owner, "bob", "contributor").await;
+    let space = namespace_space_path("team");
+    let setting = json!({"adders":"contributors"});
+    assert_problem(
+        request(&server, &bob, Method::PATCH, &space, setting.clone()).await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
+    let changed = request(&server, &owner, Method::PATCH, &space, setting.clone()).await;
+    assert_eq!(changed.status(), StatusCode::OK);
+    let changed = changed.json::<Value>().await.unwrap();
+    assert_eq!(changed["settings"]["adders"], "contributors");
+
+    add(&server, &bob, "carol", "viewer").await;
+    let again = mutation(&server, &bob, Method::POST, "carol", "contributor").await;
+    assert_eq!(again.status(), StatusCode::OK);
+    assert_eq!(again.json::<Value>().await.unwrap()["role"], "viewer");
+    let path = members_path();
+    let input = json!({"person":"dave","role":"contributor"});
+    let (_, key) = idempotency::replay(
+        &server,
+        &bob,
+        (Method::POST, &path),
+        (input.clone(), None),
+        StatusCode::CREATED,
+    )
+    .await;
+    let leads = json!({"adders":"leads"});
+    let off = request(&server, &owner, Method::PATCH, &space, leads).await;
+    assert_eq!(off.status(), StatusCode::OK);
+    let replayed = idempotency::send(&server, &bob, (Method::POST, &path, &key), input).await;
+    assert_problem(replayed, StatusCode::FORBIDDEN, "access.role_not_allowed").await;
+    let on = request(&server, &owner, Method::PATCH, &space, setting).await;
+    assert_eq!(on.status(), StatusCode::OK);
+    assert_problem(
+        mutation(&server, &bob, Method::POST, "dave", "admin").await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
+
+    let joining = json!({"joining_role":"admin"});
+    let joining = request(&server, &owner, Method::PATCH, &space, joining).await;
+    assert_eq!(joining.status(), StatusCode::OK);
+    let input = json!({"person":"dave"});
+    assert_problem(
+        request(&server, &bob, Method::POST, &members_path(), input).await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
+
+    change(&server, &owner, "bob", "viewer").await;
+    assert_problem(
+        mutation(&server, &bob, Method::POST, "dave", "viewer").await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
     server.stop().await;
 }
 
@@ -1652,7 +1735,7 @@ fn expected_space(
         "name": name,
         "about": about,
         "visibility": "open",
-        "settings": {"joining_role":"contributor","agent_role":"contributor","agent_ok":false},
+        "settings": {"joining_role":"contributor","adders":"leads","agent_role":"contributor","agent_ok":false},
         "short_link": created["short_link"],
         "state": "active",
         "archived_by": null,
