@@ -157,6 +157,8 @@ export interface HomePageViewProps {
   singleKeyShortcuts?: boolean;
   state?: HomeState;
   preferences?: Readonly<Record<string, Preferences>>;
+  /** What the layout saved, until the person picks something else in a widget's menu. */
+  savedPreferences?: Readonly<Record<string, Preferences>>;
   onPreferencesChange?: (id: string, preferences: Preferences) => void;
   phone?: boolean;
   mode?: HomeMode;
@@ -586,6 +588,7 @@ function HomePageContent({
   webBase: base = "",
   state = "ready",
   preferences,
+  savedPreferences,
   onPreferencesChange,
   phone = false,
   mode = "ready",
@@ -672,7 +675,7 @@ function HomePageContent({
     ? projectedChanges.filter(({ space }) => allowedSpace(space))
     : [];
   const [localPrefs, setLocalPrefs] = useState<Record<string, Preferences>>({});
-  const prefs = preferences ?? localPrefs;
+  const prefs = preferences ?? { ...savedPreferences, ...localPrefs };
   const optionData = {
     goals,
     widgets: projectedWidgets,
@@ -1281,6 +1284,7 @@ function HomePageContent({
             item.kind === "done" &&
             !leftItems?.has(item.id) &&
             !loading &&
+            widgetStates?.done?.state !== "failed" &&
             secondaryHidden(
               widgets,
               item.scope ?? (item.space ? [item.space] : undefined),

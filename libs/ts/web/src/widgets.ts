@@ -28,7 +28,8 @@ export const widgets = {
 } as const satisfies Record<WidgetId, FilesWidgetDefinition>;
 
 /** A read that fills Home widgets; each is made at most once per page. */
-export type HomeSource = "waiting" | "feed" | "agents" | "results" | "done";
+export type HomeSource =
+  "waiting" | "seen" | "feed" | "agents" | "results" | "done";
 
 export interface HomeWidgetDefinition {
   readonly view: WidgetKind;
@@ -36,6 +37,15 @@ export interface HomeWidgetDefinition {
   /** Absent while nothing serves the widget's data; it is then not offered or drawn. */
   readonly source?: HomeSource;
 }
+
+// The counts read's kinds, in the order Since you looked draws them.
+export const changeKinds = [
+  "goal_updates",
+  "results",
+  "answers",
+  "knowledge",
+  "people_and_live_views",
+];
 
 /** The only mapping between the Web API's widget codes and the view's kinds. */
 export const homeWidgets: Readonly<Record<string, HomeWidgetDefinition>> = {
@@ -52,7 +62,7 @@ export const homeWidgets: Readonly<Record<string, HomeWidgetDefinition>> = {
   my_agents: { view: "agents", surface: "my_agents", source: "agents" },
   live_now: { view: "live", surface: "live_view" },
   agent_spend: { view: "spend", surface: "figures" },
-  since_you_looked: { view: "changes", surface: "seen_state", source: "feed" },
+  since_you_looked: { view: "changes", surface: "seen_state", source: "seen" },
   feed: { view: "feed", surface: "feed", source: "feed" },
   knowledge_to_review: {
     view: "knowledge",

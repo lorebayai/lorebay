@@ -7,6 +7,7 @@ import { listAgents } from "../../api/agents";
 import type { FeedCard } from "../../api/catch-up";
 import { getDoneLately, type DoneLatelyFigure } from "../../api/figures";
 import { listNamespaceResults, type LatestResultAnswer } from "../../api/files";
+import { getUnseenCounts } from "../../api/catch-up";
 import { listInbox } from "../../api/notifications";
 import { listWaitingFirst, type InboxRequest } from "../../api/requests";
 import { isReleased } from "../../capabilities";
@@ -25,7 +26,7 @@ import type {
   HomeChange,
   HomeContributor,
 } from "../../views/home/home-page/model";
-import { homeWidgets, type HomeSource } from "../../widgets";
+import { homeWidgets, type HomeSource, changeKinds } from "../../widgets";
 import { agentRow } from "./agents-data";
 import { readFeed } from "./feed-data";
 import { requestView } from "./inbox-projection";
@@ -188,21 +189,23 @@ async function readWaiting(context: HomeContext) {
         knowledgeBatch(row, waitingRequest(row, context), row.waits_on),
     ),
   ].flatMap((batch) => (batch ? [batch] : []));
-  return { queue, batches };
+  // The queue puts the most pressing first, so an agent links to its first request.
+  const asked = new Map<string, string>();
+  for (const row of answer.items)
+    if (row.asker.kind === "agent" && !asked.has(row.asker.id))
+      asked.set(row.asker.id, row.id);
+  return { queue, batches, asked };
 }
 
-const changeGroups = ["goal", "task", "request", "knowledge"];
-
-function spaceChanges(cards: readonly FeedCard[]): HomeChange[] {
-  const parts = new Map<string, number[]>();
-  for (const card of cards) {
-    const counts = parts.get(card.space.id) ?? [0, 0, 0, 0, 0];
-    const at = changeGroups.indexOf(card.record.kind);
-    const group = at < 0 ? changeGroups.length : at;
-    counts[group] = (counts[group] ?? 0) + card.count;
-    parts.set(card.space.id, counts);
-  }
-  return [...parts].map(([space, counts]) => ({ space, parts: counts }));
+async function readChanges(context: HomeContext): Promise<HomeChange[]> {
+  const { bars } = await call(getUnseenCounts, {
+    namespace: context.namespace,
+    bars: 8,
+  });
+  return bars.map(({ space, by_kind }) => ({
+    space,
+    parts: changeKinds.map((kind) => by_kind[kind] ?? 0),
+  }));
 }
 
 const feedKinds = {
@@ -211,6 +214,13 @@ const feedKinds = {
   request: "Question",
   knowledge: "Knowledge",
 } as const;
+
+const feedGroups: Readonly<Record<string, Activity["group"]>> = {
+  goal: "Goals",
+  task: "Results and tasks",
+  request: "Requests",
+  space: "People and spaces",
+};
 
 function feedRow(
   card: FeedCard,
@@ -233,6 +243,7 @@ function feedRow(
     actor: actor?.kind === "person" ? actor.name : undefined,
     note: line?.text ?? "",
     kind: feedKinds[card.record.kind as keyof typeof feedKinds],
+    group: feedGroups[card.record.kind],
     space: card.space.id,
     minutes: agePast(card.newest_at, context.nowMs),
     unread,
@@ -240,7 +251,7 @@ function feedRow(
   };
 }
 
-async function readChanges(context: HomeContext) {
+async function readActivity(context: HomeContext) {
   const seen = isReleased("seen_state", context.released);
   const data = await readFeed(
     { namespace: context.namespace, kind: [] },
@@ -249,15 +260,12 @@ async function readChanges(context: HomeContext) {
   );
   const unseen = seen ? data.items : [];
   const earlier = data.earlier?.items ?? [];
-  return {
-    changes: spaceChanges(unseen),
-    feed: [
-      ...unseen.map((card) => feedRow(card, true, context)),
-      ...(seen ? earlier : data.items).map((card) =>
-        feedRow(card, false, context),
-      ),
-    ],
-  };
+  return [
+    ...unseen.map((card) => feedRow(card, true, context)),
+    ...(seen ? earlier : data.items).map((card) =>
+      feedRow(card, false, context),
+    ),
+  ];
 }
 
 const agentStates = {
@@ -439,9 +447,10 @@ export async function readHome(
   context: HomeContext,
   sources: ReadonlySet<HomeSource>,
 ): Promise<HomeReads> {
-  const [waiting, changes, agents, results, done] = await Promise.all([
+  const [waiting, seen, activity, agents, results, done] = await Promise.all([
     attempt(address, sources.has("waiting"), () => readWaiting(context)),
-    attempt(address, sources.has("feed"), () => readChanges(context)),
+    attempt(address, sources.has("seen"), () => readChanges(context)),
+    attempt(address, sources.has("feed"), () => readActivity(context)),
     attempt(address, sources.has("agents"), () => readAgents(context)),
     attempt(address, sources.has("results"), () => readResults(context)),
     attempt(address, sources.has("done"), () =>
@@ -449,13 +458,19 @@ export async function readHome(
     ),
   ]);
   const data = emptyData(context);
-  const outcomes = { waiting, feed: changes, agents, results, done };
+  const outcomes = { waiting, seen, feed: activity, agents, results, done };
   const queue = (waiting.ok && waiting.value?.queue) || [];
   return {
     queue,
-    agents: (agents.ok && agents.value?.agents) || [],
+    agents: ((agents.ok && agents.value?.agents) || []).map((agent) => ({
+      ...agent,
+      requestId:
+        agent.state === "Waiting" && waiting.ok
+          ? waiting.value?.asked.get(agent.id)
+          : undefined,
+    })),
     contributors: (agents.ok && agents.value?.contributors) || {},
-    changes: (changes.ok && changes.value?.changes) || [],
+    changes: (seen.ok && seen.value) || [],
     widgets: {
       ...data,
       galleryRequests: queue,
@@ -463,7 +478,7 @@ export async function readHome(
         ...data.knowledge,
         batches: (waiting.ok && waiting.value?.batches) || [],
       },
-      feed: (changes.ok && changes.value?.feed) || [],
+      feed: (activity.ok && activity.value) || [],
       tools: (agents.ok && agents.value?.tools) || [],
       latestResults: (results.ok && results.value) || [],
       done:

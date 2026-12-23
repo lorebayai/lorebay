@@ -24,7 +24,13 @@ import type {
 import type { PersonalUpdate } from "../../views/home/personal-namespace/personal-namespace-model";
 import { basedRouteHref } from "../../shell/route-navigation";
 import { requestHref } from "../../views/spaces/requests/request";
-import { homeWidgetCode, homeWidgetServed, homeWidgets } from "../../widgets";
+import type { Preferences } from "../../views/home/home-page/widget-options";
+import {
+  changeKinds,
+  homeWidgetCode,
+  homeWidgetServed,
+  homeWidgets,
+} from "../../widgets";
 import {
   changeHomeTemplateAction,
   dismissHomeSetupAction,
@@ -93,6 +99,38 @@ export interface HomeClientProps {
 function same(a: HomeWidgetAnswer, b: HomeWidgetAnswer): boolean {
   return (
     a.size === b.size && JSON.stringify(a.filters) === JSON.stringify(b.filters)
+  );
+}
+
+// Saved filter names the view calls something else.
+const viewFilterKeys: Readonly<Record<string, string>> = {
+  status: "state",
+  goals_or_requests: "kind",
+  goals_or_results: "kind",
+  waiting_on_you_or_you_can_also_decide: "reviewer",
+};
+
+/** A saved widget's filters other than spaces, as the view's menus hold them. */
+function savedPreferences(
+  widgets: readonly HomeWidgetAnswer[],
+): Record<string, Preferences> {
+  return Object.fromEntries(
+    widgets.flatMap(({ id, kind, filters }) => {
+      const entries = Object.entries(filters).flatMap(([key, [value]]) => {
+        if (key === "spaces" || value === undefined) return [];
+        // Since you looked numbers its kinds of change in drawing order.
+        const chosen =
+          kind === "since_you_looked" && key === "kind"
+            ? String(changeKinds.indexOf(value))
+            : value;
+        return [[viewFilterKeys[key] ?? key, chosen]];
+      });
+      const preferences = {
+        order: "default",
+        filters: Object.fromEntries(entries) as Record<string, string>,
+      };
+      return entries.length ? [[id, preferences]] : [];
+    }),
   );
 }
 
@@ -398,6 +436,7 @@ export function HomeClient({
       canEdit
       offered={offered}
       layout={viewLayout(saved)}
+      savedPreferences={savedPreferences(saved.widgets)}
       edit={edit}
       onStartEdit={(panel) => {
         setEditing({

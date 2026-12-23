@@ -130,8 +130,7 @@ async function readPage(address: string) {
     mode,
     reads,
     personalUpdates: personalUpdates?.ok ? personalUpdates.value : undefined,
-    viewer:
-      spaces.length > 0 && spaces.every(({ role }) => role === "viewer"),
+    viewer: spaces.length > 0 && spaces.every(({ role }) => role === "viewer"),
     knownSpaces: [...spaces, ...archived].map(({ id }) => id),
     canBrowseSpaces:
       directory.length > 0 && isReleased("namespace_page", frame.released),
