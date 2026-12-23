@@ -9,7 +9,7 @@ use std::net::IpAddr;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::Arc;
 use std::thread::available_parallelism;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 use anyhow::{Context, anyhow};
@@ -17,7 +17,7 @@ use lorebay_config::SectionsError;
 use lorebay_core::{
     CliSignInEndReason, OrgRole, Person, TenantError, TenantKind, format_cli_sign_in_ended,
 };
-use lorebay_database::Database;
+use lorebay_database::{Database, DatabaseTimeout, WriteError, rolled_back_code};
 use lorebay_http::{RateLimitStore, address_key};
 use lorebay_storage::KeyProvider;
 use lorebay_types::{Clock, HashKey, LimiterKey, Parts, Secret, sha256_hex, unix_millis};
@@ -27,6 +27,7 @@ use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, Set, Tra
 use thiserror::Error;
 use tokio::spawn;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
+use tracing::warn;
 use typed_builder::TypedBuilder;
 use url::Url;
 
@@ -1232,7 +1233,31 @@ async fn end_idle_cli_sign_in(
     issuer: &str,
     clock: &dyn Clock,
 ) -> Result<Model, LoginError> {
-    let write = database.begin_write().await?;
+    // One more try: a rolled-back check saved nothing, and the next one rereads the row.
+    for attempt in 1..=2 {
+        // A wait for a connection fails here and is never tried again.
+        let write = database.begin_write().await?;
+        let opened = Instant::now();
+        match end_idle_in(database, write, sign_in, issuer, clock).await {
+            Err(error) if let Some(code) = rolled_back_code(&error) => {
+                let open_ms = opened.elapsed().as_millis();
+                warn!(code, open_ms, attempt, "sign-in check rolled back");
+            }
+            answer => return answer,
+        }
+    }
+    Err(LoginError::Internal(
+        WriteError::<DbErr>::Timeout(DatabaseTimeout).into(),
+    ))
+}
+
+async fn end_idle_in(
+    database: &Database,
+    write: DatabaseTransaction,
+    sign_in: &Model,
+    issuer: &str,
+    clock: &dyn Clock,
+) -> Result<Model, LoginError> {
     if let Err(error) =
         lock_account_link(&write, sign_in.account_id, &sign_in.tenant_id.to_string()).await
     {

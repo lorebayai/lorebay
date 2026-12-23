@@ -2102,6 +2102,79 @@ async fn verify_agent_while_sign_in_is_held(db: &TestDatabase) -> Result<()> {
 }
 
 #[tokio::test]
+async fn verify_token_ends_idle_cli_sign_in_when_first_try_is_rolled_back() -> Result<()> {
+    with_database(async |db| {
+        // Only Postgres rolls back a transaction that waits too long for a row.
+        let Some(observer) = db.observer.as_ref() else {
+            return Ok(());
+        };
+        let mut harness = AuthHarness::new(db).await?;
+        let config = Config::builder()
+            .hash_key(Secret::from("0".repeat(64)))
+            .access_token_lifetime_seconds(91_u64 * 86_400)
+            .build();
+        harness
+            .configure(config, harness.store.clone(), Vec::new())
+            .await?;
+        let t0 = aligned_now()?;
+        harness.clock.set(t0);
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let cli = cli_sign_in(&auth, "alice").await?;
+
+        harness.clock.set(t0 + Duration::from_secs(90 * 86_400));
+        let held = hold_row(
+            observer,
+            "account",
+            ("id", token_sub(&cli)?),
+            LockType::Update,
+        )
+        .await?;
+        tokio::try_join!(
+            assert_cli_ended(&parts, token(&cli)?, CliSignInEndReason::Unused),
+            release_after_first_try(observer, held),
+        )?;
+        Ok(())
+    })
+    .await
+}
+
+async fn release_after_first_try(
+    observer: &DatabaseConnection,
+    held: DatabaseTransaction,
+) -> Result<()> {
+    wait_for_database_lock_waiters(observer, 1, |_| true).await?;
+    let first = lock_waiters(observer).await?;
+    // Only the database's time limit can end that wait while the row is held.
+    until(Duration::from_secs(5), || async {
+        let waiting = lock_waiters(observer).await?;
+        Ok((!waiting.iter().any(|pid| first.contains(pid))).then_some(()))
+    })
+    .await?;
+    held.rollback().await?;
+    Ok(())
+}
+
+async fn lock_waiters(observer: &DatabaseConnection) -> Result<Vec<i32>> {
+    let waiting = observer
+        .query_all(
+            Query::select()
+                .column(Alias::new("pid"))
+                .from(Alias::new("pg_stat_activity"))
+                .and_where(
+                    Expr::col(Alias::new("datname")).eq(Func::cust(Alias::new("current_database"))),
+                )
+                .and_where(Expr::col(Alias::new("wait_event_type")).eq("Lock")),
+        )
+        .await?;
+    waiting
+        .into_iter()
+        .map(|row| row.try_get_by_index(0).map_err(Into::into))
+        .collect()
+}
+
+#[tokio::test]
 async fn refresh_token_succeeds_after_89_days_with_default_config() -> Result<()> {
     with_database(async |db| {
         let harness = AuthHarness::new(db).await?;
