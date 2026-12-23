@@ -1094,6 +1094,8 @@ class Suite:
             self.execute(name, "test", "-f", "/opt/lorebay/THIRD-PARTY-NOTICES-WEB.txt", check=False).returncode == 0,
             "Native install must install THIRD-PARTY-NOTICES-WEB.txt",
         )
+        self.docker("run", "--rm", "--entrypoint", "test", self.server_image,
+                    "-s", "/usr/share/doc/lorebayd/THIRD-PARTY-NOTICES-WEB.txt")
         self.say("PASS native_install_serves_https_with_private_modes_and_loopback_listener " + base)
 
     def native_persistence(self, name):
