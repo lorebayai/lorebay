@@ -438,7 +438,7 @@ const sharedRoutes = {
     audience: { permission: "read_content" },
     frame: "shell",
     nav: "spaces",
-    hints: ["tasks", "requests"],
+    hints: ["tasks", "requests", "inbox"],
   },
   task: {
     path: "/[namespace]/[space]/tasks/[key]",
