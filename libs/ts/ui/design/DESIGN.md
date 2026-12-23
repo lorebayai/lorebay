@@ -898,8 +898,7 @@ here.
   content width and stacked below it. Keep each diagram at least 190px
   tall and let it grow for a wrapped value. Use 104px for the navigation
   column, at most 216px for the dialog and 18px for numbered step marks.
-  A connector's steps on the join prompt and administrator pages are
-  numbered text with no diagrams.
+  The join prompt draws none: its connector steps are numbered text.
 - **Disclosure.** Put Advanced last in its surface as a quiet, full-width
   line with an `outline-subtle` divider above it. Use a compact ghost
   trigger for detail belonging to one row. Put the chevron after the label
