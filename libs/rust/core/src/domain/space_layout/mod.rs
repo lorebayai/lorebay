@@ -1,5 +1,4 @@
 use lorebay_http::ApiTime;
-use lorebay_storage::{Scope as ErasureScope, ScopeKind};
 use sea_orm::DbErr;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -9,7 +8,6 @@ use uuid::Uuid;
 
 use super::comments::PersonRef;
 use super::previews::browser_only_refusal;
-use crate::entity::space;
 use crate::{
     ActorChannel, Caller, CallerError, HomeFilters, LibraryState, OVERVIEW_SURFACE,
     SpaceAccessError,
@@ -102,18 +100,4 @@ pub fn require_space_layouts(
         return Err(SpaceLayoutError::BrowserOnly(browser_only_refusal(state)));
     }
     Ok(())
-}
-
-// Erasures of these hide the layout before their purge removes it.
-fn scopes(space: &space::Model) -> [ErasureScope; 2] {
-    [
-        ErasureScope {
-            kind: ScopeKind::Tenant,
-            id: space.tenant_id,
-        },
-        ErasureScope {
-            kind: ScopeKind::Space,
-            id: space.id,
-        },
-    ]
 }

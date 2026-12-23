@@ -2,7 +2,6 @@ use std::collections::HashMap;
 
 use chrono::{TimeDelta, Utc};
 use lorebay_http::ApiTime;
-use lorebay_storage::guard_tombstones;
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, Set};
 use serde::{Deserialize, Serialize};
@@ -10,20 +9,22 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::read::{answer, check_live, check_page, find, saver};
+use super::read::{answer, check_page, find, saver};
 use super::templates::{self, BALANCED};
 use super::{
     LayoutWidget, OVERVIEW_PAGE, SpaceLayout, SpaceLayoutError, invalid, require_space_layouts,
-    scopes,
 };
 use crate::domain::home::{MAX_WIDGETS, offers};
 use crate::domain::id::primary_key;
-use crate::domain::space_access::{READ_ROLES, check_caller_namespace, check_space};
+use crate::domain::space_access::{
+    AuthorizedSpace, READ_ROLES, check_caller_namespace, check_space,
+};
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{space, space_layout as layout};
+use crate::repository::MemberRepository;
 use crate::{
     CallTarget, Caller, Hint, HomeFilters, OperationAccess, Scope, SpaceAccessError, SpaceEntry,
-    SpaceRole, WidgetKinds, Write, WriteOperation, open_space,
+    SpaceRole, WidgetKinds, Write, WriteOperation, lock_tenant_for_write, open_space,
 };
 
 /// Edit layout's whole save: the widgets in order, from the revision it was opened at.
@@ -116,25 +117,28 @@ impl Open {
         write
             .begin_operation(caller, operation, CallTarget::Space(space))
             .await??;
-        let tx = write.transaction();
-        check_caller_namespace(tx, caller, namespace)
+        lock_tenant_for_write(write.transaction(), &caller.tenant_id)
             .await
             .map_err(SpaceAccessError::from)?;
-        let access = OperationAccess::Read(write.handle());
-        let found = check_space(access, caller, space, READ_ROLES).await?;
-        if !matches!(found.role, SpaceRole::Owner | SpaceRole::Admin) {
-            return Err(SpaceAccessError::LayoutRoleRequired {
-                space: found.space.name,
-            }
-            .into());
-        }
-        guard_tombstones(tx, scopes(&found.space))
+        check_caller_namespace(write.transaction(), caller, namespace)
             .await
-            .map_err(anyhow::Error::from)?;
-        check_live(tx, &found.space).await?;
-        let space = open_space(write, found.space.id, SpaceEntry::Target(found.role)).await?;
-        let row = find(tx, &space).await?;
-        let open = Self { space, row };
+            .map_err(SpaceAccessError::from)?;
+        let found = lead(write, caller, space).await?;
+        // The tenant lock holds off every erasure of the space, and opening it reads those made.
+        let space_row = open_space(write, found.space.id, SpaceEntry::Target(found.role)).await?;
+        MemberRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .share_space(&space_row.id.to_string())
+            .await?;
+        // A role that changed while this waited for the members' rows counts.
+        let current = lead(write, caller, space).await?;
+        write.check_planned_space(current.space.id)?;
+        let row = find(write.transaction(), &current.space).await?;
+        let open = Self {
+            space: current.space,
+            row,
+        };
         if revision != open.row.as_ref().map_or(0, |row| row.revision) {
             return Err(open.stale(write, caller).await?);
         }
@@ -260,6 +264,21 @@ impl Open {
             revision: row.revision,
         })
     }
+}
+
+async fn lead(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &str,
+) -> Result<AuthorizedSpace, SpaceAccessError> {
+    let access = OperationAccess::Read(write.handle());
+    let found = check_space(access, caller, space, READ_ROLES).await?;
+    if !matches!(found.role, SpaceRole::Owner | SpaceRole::Admin) {
+        return Err(SpaceAccessError::LayoutRoleRequired {
+            space: found.space.name,
+        });
+    }
+    Ok(found)
 }
 
 fn known(template: &str) -> Result<Vec<LayoutWidget>, SpaceLayoutError> {
