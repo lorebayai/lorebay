@@ -52,8 +52,10 @@ pub async fn assert_filtered_pages(server: &Server, space: &str, filters: &[&str
     assert_eq!(page_keys(&first, mode), keys);
     let hint = if mode == "json" {
         assert!(first.stderr.is_empty());
+        assert!(!String::from_utf8_lossy(&first.stdout).contains("shown."));
         next_command(&first).unwrap()
     } else {
+        assert!(String::from_utf8_lossy(&first.stdout).ends_with("\nworking: 20 of 26 shown.\n"));
         String::from_utf8(first.stderr.clone())
             .unwrap()
             .trim()
@@ -71,6 +73,7 @@ pub async fn assert_filtered_pages(server: &Server, space: &str, filters: &[&str
     assert_success(&last);
     assert!(last.stderr.is_empty());
     assert!(next_command(&last).is_none());
+    assert!(!String::from_utf8_lossy(&last.stdout).contains("shown."));
     assert_eq!(page_keys(&last, mode), [10, 9, 8, 3, 2, 1].map(task_key));
 }
 
@@ -193,6 +196,7 @@ fn page_keys(output: &Output, mode: &str) -> Vec<String> {
         .unwrap()
         .lines()
         .skip(1)
+        .filter(|line| !line.ends_with(" shown."))
         .map(|line| line.split('\t').nth(1).unwrap().to_owned())
         .collect()
 }

@@ -532,6 +532,9 @@ pub(super) const PROFILE_EMAIL_LINKS_SENT: u8 = 65;
 pub(super) const PROFILE_EMAIL_BROWSER_ONLY: u8 = 66;
 pub(super) const LOSE_PROFILE_EMAIL: u8 = 67;
 pub(super) const PROFILE_EMAIL_INVALID: u8 = 68;
+const PERSON_PAGE_ONE: u8 = 69;
+const AGENT_PAGE_ONE: u8 = 70;
+const AGENT_FAIL_FALLBACK: u8 = 71;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
@@ -808,21 +811,17 @@ fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
 }
 
 fn limited_rule_request(request: Vec<u8>, headers: &str, fault: u8) -> Vec<u8> {
-    if fault != RULE_PAGE_ONE
-        || !headers.starts_with("GET ")
-        || !headers.contains("/knowledge/rules")
-    {
+    let target = match fault {
+        RULE_PAGE_ONE => "/knowledge/rules",
+        PERSON_PAGE_ONE => "/people",
+        AGENT_PAGE_ONE | AGENT_FAIL_FALLBACK => "/agents",
+        _ => return request,
+    };
+    let line = headers.lines().next().unwrap_or_default();
+    if !headers.starts_with("GET ") || !line.contains(target) || line.contains("limit=") {
         return request;
     }
-    let separator = if headers
-        .lines()
-        .next()
-        .is_some_and(|line| line.contains('?'))
-    {
-        "&"
-    } else {
-        "?"
-    };
+    let separator = if line.contains('?') { "&" } else { "?" };
     String::from_utf8_lossy(&request)
         .replacen(" HTTP/1.1", &format!("{separator}limit=1 HTTP/1.1"), 1)
         .into_bytes()
@@ -848,6 +847,16 @@ async fn write_response(
 
 fn csv_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
     if headers.contains("/audit-events") {
+        if state.fault.load(Ordering::SeqCst) == AGENT_FAIL_FALLBACK
+            && headers.starts_with("GET ")
+            && headers.lines().next().is_some_and(|line| {
+                line.contains("/agents") && line.contains("limit=1") && !line.contains("cursor=")
+            })
+        {
+            let problem =
+                json!({"code":"server.timeout","detail":"Try again.","exit_code":8}).to_string();
+            return Some(format!("HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/problem+json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{problem}", problem.len()).into_bytes());
+        }
         let fault = state.fault.load(Ordering::SeqCst);
         if (CSV_MISSING_EVENTS..=CSV_TRUNCATED).contains(&fault) && take_fault(&state.fault, fault)
         {
@@ -874,6 +883,18 @@ fn csv_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
     None
 }
 
+fn agent_fallback_fault_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
+    if state.fault.load(Ordering::SeqCst) != AGENT_FAIL_FALLBACK || !headers.starts_with("GET ") {
+        return None;
+    }
+    let line = headers.lines().next()?;
+    if !line.contains("/agents") || !line.contains("limit=1") || line.contains("cursor=") {
+        return None;
+    }
+    let problem = json!({"code":"server.timeout","detail":"Try again.","exit_code":8}).to_string();
+    Some(format!("HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/problem+json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{problem}", problem.len()).into_bytes())
+}
+
 fn context_fault_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
     if !headers.contains("idempotency-key:")
         || !headers.contains("/personal-context")
@@ -887,7 +908,9 @@ fn context_fault_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> 
 }
 
 fn request_fault_response(state: &ProxyState, headers: &str, refresh: bool) -> Option<Vec<u8>> {
-    if let Some(response) = context_fault_response(state, headers) {
+    if let Some(response) = context_fault_response(state, headers)
+        .or_else(|| agent_fallback_fault_response(state, headers))
+    {
         return Some(response);
     }
     if refresh && take_fault(&state.fault, REFRESH_ENDED) {
@@ -1931,4 +1954,50 @@ fn write_outcome_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> 
     };
     let body = write_outcome_body(fault).to_string();
     Some(format!("HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
+}
+
+#[tokio::test]
+async fn person_list_prints_count_on_non_last_part_only() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    proxy.server.seed_cli_sign_in(SECOND_USERNAME).await;
+    proxy.fault.store(PERSON_PAGE_ONE, Ordering::SeqCst);
+    let human = proxy.server.run(&["person", "list"]).await;
+    assert_success(&human);
+    assert!(String::from_utf8_lossy(&human.stdout).ends_with("\n1 of 2 shown.\n"));
+    let next = String::from_utf8_lossy(&human.stderr).trim().to_owned();
+    assert!(next.starts_with("Next page: lorebay person list --namespace 'team' --after '"));
+    let json_out = proxy.server.run(&["person", "list", "--json"]).await;
+    assert_success(&json_out);
+    assert!(json_out.stderr.is_empty());
+    assert!(!String::from_utf8_lossy(&json_out.stdout).contains("shown."));
+    assert!(next_command(&json_out).is_some());
+    let last = run_list_hint(&proxy.server, &next).await;
+    assert_success(&last);
+    assert!(last.stderr.is_empty());
+    assert!(!String::from_utf8_lossy(&last.stdout).contains("shown."));
+}
+
+#[tokio::test]
+async fn agent_list_omits_count_when_fallback_total_request_fails() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    for name in ["Alpha", "Beta", "Gamma"] {
+        proxy.server.agent(name).await;
+    }
+    proxy.fault.store(AGENT_PAGE_ONE, Ordering::SeqCst);
+    let page1 = proxy.server.run(&["agent", "list"]).await;
+    assert_success(&page1);
+    assert!(String::from_utf8_lossy(&page1.stdout).ends_with("\n1 of 3 shown.\n"));
+    let next1 = String::from_utf8_lossy(&page1.stderr).trim().to_owned();
+    proxy.fault.store(AGENT_FAIL_FALLBACK, Ordering::SeqCst);
+    let page2 = run_list_hint(&proxy.server, &next1).await;
+    assert_success(&page2);
+    let stdout = String::from_utf8_lossy(&page2.stdout);
+    assert!(stdout.contains("Beta"));
+    assert!(!stdout.contains("shown."));
+    assert!(
+        String::from_utf8_lossy(&page2.stderr)
+            .starts_with("Next page: lorebay agent list --namespace 'team' --after '")
+    );
 }

@@ -2,24 +2,29 @@ use reqwest::Method;
 use serde_json::{Map, Value, json};
 
 use crate::addressing;
-use crate::args::{OrgRole, PersonCommand};
+use crate::args::{OrgRole, OutputMode, PersonCommand};
 use crate::constants::{NAMESPACES, PERSON_GROUP};
 use crate::credentials::Store;
 use crate::error::Result;
 use crate::http::Http;
 use crate::output::{Field, Fields, Outcome, shell_word};
 
-use super::{Listing, api_path, display_field, list_page};
+use super::{Listing, api_path, display_field, list_page_with_total};
 
-pub(super) async fn run(command: PersonCommand, store: &Store) -> Result<Outcome> {
+pub(super) async fn run(
+    command: PersonCommand,
+    store: &Store,
+    mode: OutputMode,
+) -> Result<Outcome> {
     match command {
         PersonCommand::Change { person, name, role } => change(store, &person, name, role).await,
         PersonCommand::List(page) => {
             let session = addressing::resolve_sign_in(store, PERSON_GROUP)?;
             let namespace = &session.sign_in.namespace;
-            list_page(
+            list_page_with_total(
                 &session,
                 page,
+                mode,
                 Listing::builder()
                     .path(api_path(&[NAMESPACES, namespace, USERS])?)
                     .command(format!("person list --namespace {}", shell_word(namespace)))

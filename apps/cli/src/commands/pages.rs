@@ -3,7 +3,7 @@ use serde_json::Value;
 use typed_builder::TypedBuilder;
 use url::{Position, Url};
 
-use crate::args::Page;
+use crate::args::{OutputMode, Page};
 use crate::constants::{CLI_CONNECTION, CLI_USAGE};
 use crate::credentials::Session;
 use crate::error::{Failure, Result};
@@ -55,6 +55,29 @@ pub(crate) fn api_path(segments: &[&str]) -> Result<String> {
 pub(crate) async fn list_page(session: &Session, page: Page, listing: Listing) -> Result<Outcome> {
     let body = read_page(session, &page, &listing).await?;
     page_outcome(&listing, &body)
+}
+
+pub(crate) async fn list_page_with_total(
+    session: &Session,
+    page: Page,
+    mode: OutputMode,
+    listing: Listing,
+) -> Result<Outcome> {
+    let body = read_page(session, &page, &listing).await?;
+    let outcome = page_outcome(&listing, &body)?;
+    if !matches!(mode, OutputMode::Human)
+        || (outcome.next.is_none() && outcome.grouped_next.is_empty())
+    {
+        return Ok(outcome);
+    }
+    Ok(attach_count_footers(session, &listing, &body, outcome).await)
+}
+
+pub(crate) fn shown_of_total(group: Option<&str>, shown: usize, total: u64) -> String {
+    match group {
+        Some(group) => format!("{group}: {shown} of {total} shown."),
+        None => format!("{shown} of {total} shown."),
+    }
 }
 
 pub(crate) async fn read_page(session: &Session, page: &Page, listing: &Listing) -> Result<Value> {
@@ -141,4 +164,60 @@ fn group_pages(body: &Value, command: &str) -> Vec<(String, String)> {
             Some((name.to_owned(), next_page(command, cursor)))
         })
         .collect()
+}
+
+async fn first_page_fallback(session: &Session, listing: &Listing) -> Option<Value> {
+    let mut fallback = listing.clone();
+    fallback.query.push(("limit", "1".to_owned()));
+    read_page(session, &Page::builder().after(None).build(), &fallback)
+        .await
+        .ok()
+}
+
+async fn attach_count_footers(
+    session: &Session,
+    listing: &Listing,
+    body: &Value,
+    mut outcome: Outcome,
+) -> Outcome {
+    let items = body["items"].as_array().map_or(&[][..], Vec::as_slice);
+    if matches!(listing.paging, Paging::Single) {
+        let total = match body["total"].as_u64() {
+            Some(total) => Some(total),
+            None => first_page_fallback(session, listing)
+                .await
+                .and_then(|first| first["total"].as_u64()),
+        };
+        if let Some(total) = total {
+            outcome = outcome.with_human_footer(shown_of_total(None, items.len(), total));
+        }
+        return outcome;
+    }
+    if let Some(groups) = body["groups"].as_array() {
+        for group in groups {
+            if group["next_cursor"].as_str().is_some_and(|c| !c.is_empty())
+                && let (Some(name), Some(total)) =
+                    (group["group"].as_str(), group["count"].as_u64())
+            {
+                let shown = items
+                    .iter()
+                    .filter(|i| i["group"].as_str() == Some(name))
+                    .count();
+                outcome = outcome.with_human_footer(shown_of_total(Some(name), shown, total));
+            }
+        }
+        return outcome;
+    }
+    if let Some(name) = items.first().and_then(|item| item["group"].as_str())
+        && let Some(first) = first_page_fallback(session, listing).await
+        && let Some(total) = first["groups"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|group| group["group"].as_str() == Some(name))
+            .and_then(|group| group["count"].as_u64())
+    {
+        outcome = outcome.with_human_footer(shown_of_total(Some(name), items.len(), total));
+    }
+    outcome
 }

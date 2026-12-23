@@ -2,16 +2,16 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::addressing::{self, Space};
-use crate::args::{AgentCommand, Page};
+use crate::args::{AgentCommand, OutputMode, Page};
 use crate::constants::{AGENT_GROUP, NAMESPACES, OUTCOME_WAITING};
 use crate::credentials::{Session, Store};
 use crate::error::Result;
 use crate::http::Http;
 use crate::output::{self, Field, Fields, Outcome};
 
-use super::{Listing, api_path, display_field, display_value, list_page};
+use super::{Listing, api_path, display_field, display_value, list_page, list_page_with_total};
 
-pub(super) async fn run(command: AgentCommand, store: &Store) -> Result<Outcome> {
+pub(super) async fn run(command: AgentCommand, store: &Store, mode: OutputMode) -> Result<Outcome> {
     match command {
         AgentCommand::Decline { agent, space } => decline(store, &agent, space.as_deref()).await,
         AgentCommand::Disconnect {
@@ -24,9 +24,10 @@ pub(super) async fn run(command: AgentCommand, store: &Store) -> Result<Outcome>
         }
         AgentCommand::List(page) => {
             let session = addressing::resolve_sign_in(store, AGENT_GROUP)?;
-            list_page(
+            list_page_with_total(
                 &session,
                 page,
+                mode,
                 Listing::builder()
                     .path(api_path(&[
                         NAMESPACES,
