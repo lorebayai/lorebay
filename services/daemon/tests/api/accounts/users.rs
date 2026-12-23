@@ -197,7 +197,6 @@ fn assert_person_item(
     (username, name, role, agents, former): (&str, &str, Option<&str>, u64, bool),
 ) {
     let map = item.as_object().unwrap();
-    assert_eq!(map.len(), 9, "{item}");
     assert!(Uuid::parse_str(item["id"].as_str().unwrap()).is_ok());
     assert_eq!(item["username"], username);
     assert_eq!(item["name"], name);
@@ -206,7 +205,6 @@ fn assert_person_item(
     assert_eq!(item["agents"], agents);
     assert_eq!(item["photo"], Value::Null);
     assert!(!map.contains_key("email"));
-    assert!(!map.contains_key("takes_ownerless"));
     if former {
         assert_rfc3339_millis(item["removed_at"].as_str().unwrap());
         assert_eq!(item["left"], false);

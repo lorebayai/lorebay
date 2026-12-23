@@ -65,8 +65,8 @@ Removal keeps historical names; rejoining resets `created_at` and clears `left`.
 Active usernames are unique per tenant. Rejoining with the same ID and name
 keeps history and takes the Host's username; admin removal sets `left` false.
 Username filters prefer active people, then one former identity; ties find none.
-People and agents call `list_people`; `list_directory_people` reads roles and
-live agent counts through `CallerResolver` (null and zero by default).
+People and agents call `list_people`; `list_directory_people` reads roles and agent
+counts through `CallerResolver`; org admins and their agents also get caps and grants.
 Hosts supply `Caller.tenant_kind`, its `org_role` (None for Personal), and
 `LibrarySettings.web_base`. `read_namespace` returns identity, canonical web
 address, org role and `CallerPolicy::permissions` in its read transaction.

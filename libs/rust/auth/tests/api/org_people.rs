@@ -20,9 +20,10 @@ use lorebay_core::RoleChange::{Changed, Unchanged};
 use lorebay_core::WriteOperation::{ChangePerson, ChangePersonGrants};
 use lorebay_core::{
     ActorChannel, AuditNamesRequest, CallerError, Entitlements, Event, Namespace, OrgRole, Person,
-    PersonError, PersonGrantChanges, PersonIdentities, Refusal, RefusalKind, RoleChange,
-    TenantDetails, TenantError, TenantKind, Write, WriteAsk, WriteOperation, WriteSubject,
-    change_person_grants, person_by_id, read_audit_names, read_namespace, remove_person,
+    PersonError, PersonGrantChanges, PersonIdentities, Refusal, RefusalKind, RoleChange, SpaceRole,
+    SpaceRoleCapInput, TenantDetails, TenantError, TenantKind, Write, WriteAsk, WriteOperation,
+    WriteSubject, change_person_grants, change_space_role_cap, person_by_id, read_audit_names,
+    read_namespace, remove_person,
 };
 use lorebay_database::begin_read;
 use lorebay_problem::ExitCodes;
@@ -234,6 +235,45 @@ async fn read_audit_names_marks_person_former_until_added_back() -> Result<()> {
         f.h.apply_users(request.tenant_id, &f.org.slug, ROLE_PEOPLE)
             .await?;
         assert!(former().await?.is_empty());
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn list_people_returns_cap_and_grants_when_caller_is_admin() -> Result<()> {
+    with_database(async |db| {
+        let f = RoleFixture::new(db, None, ROLE_PEOPLE).await?;
+        let (tenant, kind, bob) = (&f.org.id, TenantKind::Org, f.target.to_string());
+        let charlie = person_id_in(&f.h, Uuid::parse_str(tenant)?, "charlie").await?;
+        let viewer = SpaceRoleCapInput::new(Some(SpaceRole::Viewer), "Host")?;
+        f.state
+            .library
+            .run_write(async |write| {
+                change_space_role_cap(write, tenant, kind, &bob, viewer, true).await
+            })
+            .await?;
+        let first = PersonGrantChanges::new(Some(Some("first".to_owned())))?.reach(Some(true));
+        f.state
+            .library
+            .run_write(async |write| {
+                change_person_grants(write, tenant, kind, &charlie.to_string(), first).await
+            })
+            .await?;
+        assert_eq!(
+            f.listed_access(&f.bearer).await?,
+            json!([
+                {"username":"alice","space_role_cap":null,"reach":false,"takes_ownerless":null},
+                {"username":"bob","space_role_cap":{"role":"viewer","set_by":"Host"},
+                    "reach":false,"takes_ownerless":null},
+                {"username":"charlie","space_role_cap":null,"reach":true,"takes_ownerless":"first"},
+            ])
+        );
+        let member = create_browser_session(&f.state, "charlie").await?;
+        assert_eq!(
+            f.listed_access(token(&member)?).await?,
+            json!([{"username":"alice"}, {"username":"bob"}, {"username":"charlie"}])
+        );
         Ok(())
     })
     .await
@@ -793,6 +833,20 @@ impl RoleFixture {
         let events = wait_for_events(db, count, |e| e.kind == "person.changed").await?;
         assert_eq!(events.len(), count);
         Ok(events)
+    }
+
+    /// Each listed person's username, with whichever of the three admin-only keys came with it.
+    async fn listed_access(&self, bearer: &str) -> Result<Value> {
+        let path = format!("/namespaces/{}/people", self.org.slug);
+        let response =
+            auth_request(&self.state, Method::GET, &path, Value::Null, Some(bearer)).await?;
+        let mut page = response_json(response, StatusCode::OK).await?;
+        for item in page["items"].as_array_mut().context("items")? {
+            let keys = ["username", "space_role_cap", "reach", "takes_ownerless"];
+            let item = item.as_object_mut().context("person")?;
+            item.retain(|key, _| keys.contains(&key.as_str()));
+        }
+        Ok(page["items"].take())
     }
 
     async fn request(&self, method: Method, body: Value, status: StatusCode) -> Result<Value> {

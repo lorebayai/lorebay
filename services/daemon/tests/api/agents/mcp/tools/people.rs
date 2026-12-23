@@ -105,10 +105,14 @@ async fn assert_directory_pages(server: &Server, viewer: &Value, live: &Value) {
     let sorted = people_page(server, viewer, json!({"sort":"role"})).await;
     assert_eq!(sorted["items"][0]["username"], "bob");
     assert_directory_filters(server, viewer).await;
-    assert_eq!(
-        people_page(server, live, json!({"sort":"role"})).await,
-        sorted
-    );
+    let mut admins = people_page(server, live, json!({"sort":"role"})).await;
+    for row in admins["items"].as_array_mut().unwrap() {
+        let row = row.as_object_mut().unwrap();
+        for key in ["space_role_cap", "reach", "takes_ownerless"] {
+            assert!(row.remove(key).is_some(), "{key}: {row:?}");
+        }
+    }
+    assert_eq!(admins, sorted);
 }
 
 async fn assert_directory_filters(server: &Server, viewer: &Value) {

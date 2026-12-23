@@ -262,6 +262,21 @@ pub(crate) struct PersonListItem {
     agents: u64,
     #[schema(required = true)]
     photo: Option<String>,
+    /// This, `reach` and `takes_ownerless` are sent to an org's admins and their agents only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    space_role_cap: Option<Option<PersonRoleCap>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    reach: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    takes_ownerless: Option<Option<String>>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct PersonRoleCap {
+    role: &'static str,
+    set_by: String,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -337,6 +352,13 @@ fn person_list_item(item: ListedDirectoryPerson) -> Result<PersonListItem, Probl
         })
         .transpose()?;
     let left = item.person.removed_at.map(|_| item.person.left);
+    let cap = item.access.as_ref().map(|access| {
+        access.space_role_cap.as_ref().map(|cap| PersonRoleCap {
+            role: cap.role.as_str(),
+            set_by: cap.set_by.clone(),
+        })
+    });
+    let grants = item.access.map(|access| access.grants);
     Ok(PersonListItem::builder()
         .id(item.person.id)
         .username(item.person.username)
@@ -347,5 +369,8 @@ fn person_list_item(item: ListedDirectoryPerson) -> Result<PersonListItem, Probl
         .left(left)
         .agents(item.agents)
         .photo(None)
+        .space_role_cap(cap)
+        .reach(grants.as_ref().map(|grants| grants.reach))
+        .takes_ownerless(grants.map(|grants| grants.takes_ownerless))
         .build())
 }

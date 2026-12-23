@@ -234,6 +234,17 @@ pub struct ListedDirectoryPerson {
     pub person: Person,
     pub role: Option<String>,
     pub agents: u64,
+    #[builder(default = None)]
+    pub access: Option<PersonAccess>,
+}
+
+/// A person's cap and grants, present only for an org admin or their agent.
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PersonAccess {
+    pub space_role_cap: Option<SpaceRoleCap>,
+    #[serde(flatten)]
+    pub grants: super::PersonGrants,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -544,6 +555,7 @@ pub async fn list_directory_people(
                 .zip(sponsor_ids)
                 .map(|(item, id)| {
                     ListedDirectoryPerson::builder()
+                        .access(person_access(caller, &item.person))
                         .person(item.person)
                         .role(item.role)
                         .agents(counts.get(&id).copied().unwrap_or(0))
@@ -642,6 +654,13 @@ async fn run_people_page(
         .total(page.total)
         .next_cursor(next_cursor)
         .build())
+}
+
+fn person_access(caller: &Caller, person: &Person) -> Option<PersonAccess> {
+    (caller.org_role == Some(OrgRole::Admin)).then(|| PersonAccess {
+        space_role_cap: person.space_role_cap.clone(),
+        grants: person.grants.clone(),
+    })
 }
 
 fn people_cursor_binding(
