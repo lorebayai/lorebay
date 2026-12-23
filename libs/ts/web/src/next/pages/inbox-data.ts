@@ -56,6 +56,8 @@ export type InboxItem = { row: InboxRequest } | { update: Update };
 export type InboxData = {
   waiting: Waiting | null;
   items: InboxItem[];
+  /** New for you, read with the Waiting on you tab. */
+  newWork?: Update[];
   unread: number;
   readAt: number;
   cursor?: InboxCursor;
@@ -209,11 +211,14 @@ export async function readInbox(
     return { ...all, waiting: null, unread: count.unread };
   }
 
-  const [waiting, count] = await Promise.all([
+  const [waiting, count, finished] = await Promise.all([
     call(listWaitingFirst, waitingQuery(namespace, filter)),
     counts,
+    call(listInbox, { namespace, new_work: true, limit: size }),
   ]);
   if (
+    finished.namespace.id !== namespaceId ||
+    finished.items.length > size ||
     waiting.items.length > size ||
     waiting.items.length > waiting.head.total ||
     waiting.also_decide.length > size ||
@@ -222,6 +227,7 @@ export async function readInbox(
     invalidProjection();
   return {
     items: [],
+    newWork: finished.items,
     waiting,
     unread: count.unread,
     readAt: Date.parse(waiting.server_time),

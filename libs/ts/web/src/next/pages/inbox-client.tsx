@@ -23,7 +23,7 @@ import {
   type InboxRequest,
   type NotMe,
 } from "../../api/requests";
-import { matchRoute } from "../../routes";
+import { matchRoute, routePath } from "../../routes";
 import type { FrameData } from "../../server/frame";
 import {
   connectionMissing,
@@ -46,7 +46,6 @@ import type {
 import { InboxView } from "../../views/catch-up/notifications/inbox/inbox-view";
 import { TakeBackDialog } from "../../views/catch-up/notifications/inbox/take-back-dialog";
 import {
-  ageText,
   type DecisionDetails,
   type HeldPick,
   type Outcome,
@@ -1452,8 +1451,9 @@ export function InboxClient({
     "update" in item ? [item.update] : [],
   );
   const newest = query.order === "oldest" ? updateRows.at(-1) : updateRows[0];
+  const newWork = current.newWork ?? [];
   const unread = new Set(
-    updateRows
+    [...updateRows, ...newWork]
       .filter(({ id, read }) => !(readOverrides[id] ?? read))
       .map(({ id }) => id),
   );
@@ -1512,6 +1512,17 @@ export function InboxClient({
   const updates = allRows.map((item) =>
     "update" in item ? showUpdate(item.update) : showRequest(item.row),
   );
+  const newWorkRows = newWork.map((update) => ({
+    ...showUpdate(update),
+    href:
+      update.space && update.record_key
+        ? routePath("task", {
+            namespace: scope.namespace,
+            space: update.space.slug,
+            key: update.record_key,
+          })
+        : undefined,
+  }));
   const resolvedRows = resolved.map((row) => {
     const actual = actualRow(row);
     outcomes[row.id] = resolutionOutcome(actual);
@@ -1669,18 +1680,6 @@ export function InboxClient({
   );
   const serverHead = waiting?.head;
   const head = serverHead && {
-    blocking: serverHead.blocking,
-    other: serverHead.total - serverHead.blocking,
-    oldest: serverHead.oldest_asked_at
-      ? ageText(
-          t,
-          Math.floor((time - Date.parse(serverHead.oldest_asked_at)) / 60_000),
-        )
-      : undefined,
-    verbs: (["answer", "approve", "review", "decide"] as const).map((verb) => ({
-      verb,
-      count: serverHead.by_verb[verb],
-    })),
     alsoDecide: waiting.also_decide_count,
     resolved: resolved.length,
   };
@@ -1862,6 +1861,7 @@ export function InboxClient({
       alsoDecide={windowState.matches ? also.map(viewRow) : []}
       resolved={windowState.matches ? resolvedRows : []}
       updates={windowState.matches ? updates : []}
+      newWork={windowState.matches ? newWorkRows : []}
       editor={editor || undefined}
       focusedActivity={focusedActivity}
       receiptTrails={receiptTrails}

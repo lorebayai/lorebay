@@ -807,6 +807,34 @@ function update(
 const work = "Results and tasks";
 const people = "People and spaces";
 
+/** Finished results their reader hasn't opened. */
+export const newWork: readonly Activity[] = [
+  update(
+    "new-faq",
+    "Harbor",
+    "finished",
+    "Crew FAQ and emails",
+    "Task",
+    work,
+    12,
+    task("T-19").href,
+    "crew",
+    true,
+  ),
+  update(
+    "new-schedule",
+    "Lark",
+    "finished",
+    "Launch email schedule",
+    "Task",
+    work,
+    95,
+    task("T-22").href,
+    "crew",
+    true,
+  ),
+];
+
 export const updates: readonly Activity[] = [
   update(
     "result",
@@ -1084,6 +1112,7 @@ const serverPayloads: readonly InboxUpdate[] = [
     org: null,
     space: { id: "crew", name: "Crew launch", slug: "crew" },
     agent: { id: "harbor", name: "Harbor" },
+    record_id: null,
     record_key: "T-19",
     short_link: null,
     position: "1",
@@ -1099,6 +1128,7 @@ const serverPayloads: readonly InboxUpdate[] = [
     org: null,
     space: { id: "research", name: "Customer research", slug: "research" },
     agent: null,
+    record_id: null,
     record_key: null,
     short_link: null,
     position: "2",
@@ -1114,6 +1144,7 @@ const serverPayloads: readonly InboxUpdate[] = [
     org: null,
     space: { id: "research", name: "Customer research", slug: "research" },
     agent: { id: "lark", name: "Lark" },
+    record_id: null,
     record_key: "T-28",
     short_link: null,
     position: "3",
@@ -1129,6 +1160,7 @@ const serverPayloads: readonly InboxUpdate[] = [
     org: null,
     space: null,
     agent: null,
+    record_id: null,
     record_key: null,
     short_link: null,
     position: "4",
@@ -1144,6 +1176,7 @@ const serverPayloads: readonly InboxUpdate[] = [
     org: null,
     space: { id: "research", name: "Customer research", slug: "research" },
     agent: null,
+    record_id: null,
     record_key: "G-3",
     short_link: null,
     position: "5",
@@ -1159,6 +1192,7 @@ const serverPayloads: readonly InboxUpdate[] = [
     org: null,
     space: { id: "crew", name: "Crew launch", slug: "crew" },
     agent: null,
+    record_id: null,
     record_key: "G-1",
     short_link: null,
     position: "6",
@@ -1174,6 +1208,7 @@ const serverPayloads: readonly InboxUpdate[] = [
     org: { id: "rowanfield", name: "Rowanfield" },
     space: { id: "research", name: "Customer research", slug: "research" },
     agent: null,
+    record_id: null,
     record_key: null,
     short_link: null,
     position: "7",

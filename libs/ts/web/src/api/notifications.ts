@@ -15,6 +15,7 @@ const update = z.object({
   org: named.nullable(),
   space: scoped.nullable(),
   agent: named.nullable(),
+  record_id: z.string().nullable(),
   record_key: z.string().nullable(),
   short_link: z.string().nullable(),
 });
@@ -56,6 +57,7 @@ export const listInbox = {
     agent: z.string().optional(),
     order: z.enum(["newest", "oldest"]).optional(),
     unread: z.boolean().optional(),
+    new_work: z.boolean().optional(),
   }),
   answer: z.object({
     items: z.array(inboxUpdate),
@@ -71,7 +73,10 @@ export const getInboxCounts = {
   method: "GET",
   path: "/v1/namespaces/{namespace}/inbox/counts",
   input: z.object({ namespace: z.string() }),
-  answer: z.object({ unread: z.number().int().nonnegative() }),
+  answer: z.object({
+    new_work: z.number().int().nonnegative(),
+    unread: z.number().int().nonnegative(),
+  }),
   surface: "inbox",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
@@ -110,6 +115,7 @@ export const markInboxRead = {
       read: z.boolean(),
     }),
     z.strictObject({ namespace: z.string(), through: z.string() }),
+    z.strictObject({ namespace: z.string(), task: z.string() }),
   ]),
   answer: z.object({
     outcome: z.literal("done"),

@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import type { VerbCount } from "@lorebay/ui/verb-counts";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
@@ -105,14 +104,9 @@ interface InboxContentProps {
   readTime: ReadActivityTime;
   /** Waiting total for this namespace, independent of the loaded window. */
   count: number;
-  head?: {
-    blocking: number;
-    other?: number;
-    oldest?: string;
-    verbs?: readonly VerbCount[];
-    alsoDecide?: number;
-    resolved?: number;
-  };
+  head?: { alsoDecide?: number; resolved?: number };
+  /** Delivered results of Done tasks the reader hasn't opened, newest first. */
+  newWork?: readonly Activity[];
   filterChoices?: readonly InboxFilterChoices[];
   /** The newest visible update code, in the caller’s authorized order. */
   markThrough?: string;

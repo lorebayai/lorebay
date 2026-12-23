@@ -33,6 +33,10 @@
     "files": "Files",
     "space_feed": "Feed"
   },
+  "inboxMark": {
+    "newResults": "New results",
+    "waitingAndNew": "Waiting on you, and new results"
+  },
   "stateView": {
     "offline": "You’re offline. Your last view is shown here.",
     "noMatches": "No matches",

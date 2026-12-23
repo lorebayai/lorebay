@@ -88,6 +88,163 @@ function rowActor(
   );
 }
 
+/** One update in the All tab's row form; with `href`, the row links to its object. */
+export function ActivityRow({
+  item,
+  actors,
+  org,
+  spaces,
+  readTime,
+  selected,
+  unread,
+  error,
+  undo,
+  readPending,
+  mark,
+  choose,
+  href,
+  onNavigate,
+}: {
+  item: Activity;
+  actors: Readonly<Record<string, KindActor>>;
+  org?: KindActor;
+  spaces: Readonly<Record<string, { name: string; href: string }>>;
+  readTime: ReadActivityTime;
+  selected?: boolean;
+  unread: boolean;
+  error?: string;
+  undo?: () => void;
+  readPending: ReadonlySet<string>;
+  mark: (item: Activity, read: boolean) => void;
+  choose?: (item: Activity, keyboard: boolean) => void;
+  href?: string;
+  onNavigate?: RouteNavigation["onNavigate"];
+}) {
+  const time = readTime(item.minutes);
+  const spaceName = item.space && spaces[item.space]?.name;
+  const otherSpace =
+    !item.spaceInText && spaceName !== item.object && spaceName;
+  // The server sends the note as one string of values.
+  const subline = [...item.note.split(" · "), otherSpace].filter(Boolean);
+  const hasContext = Boolean(subline.length || item.state);
+  const words = (
+    <VisuallyHidden>
+      {item.kind && `${item.kind} · `}
+      <Sentence item={item} />
+      {otherSpace && ` · ${otherSpace}`}
+      {item.state && ` · ${item.state}`}
+      {unread && " · Unread"} · {time.label}
+    </VisuallyHidden>
+  );
+  return (
+    <li
+      className={css.activityRow}
+      data-unread={unread || undefined}
+      data-selected={selected || undefined}
+      data-layout-columns
+    >
+      <span className={css.activityDot} aria-hidden="true" />
+      {item.kind && (
+        <KindMark
+          className={css.activityMark}
+          actor={rowActor(item, actors, org)}
+          kind={item.kind}
+        />
+      )}
+      {/* The cut line takes its direction from here, not from a child. */}
+      <span className={css.activitySentence} aria-hidden="true" dir="auto">
+        <strong>
+          {isolateValues(item.title ?? item.text ?? capital(item.object ?? ""))}
+        </strong>
+      </span>
+      {error ? (
+        <span className={css.activityContext} role="alert">
+          <span className={css.activityError}>
+            <Icon icon={CircleAlert} />
+            {error}
+          </span>
+        </span>
+      ) : (
+        hasContext && (
+          <span className={css.activityContext} aria-hidden="true">
+            {subline.length > 0 && (
+              <span className={css.activitySpace}>
+                <DotValues values={subline} leads />
+              </span>
+            )}
+            {item.state && (
+              <span
+                className={css.activityState}
+                data-waiting={item.state === "Waiting on you" || undefined}
+              >
+                {item.state}
+              </span>
+            )}
+          </span>
+        )
+      )}
+      <time
+        className={css.activityWhen}
+        dateTime={time.dateTime}
+        aria-hidden="true"
+      >
+        {time.label}
+      </time>
+      {href ? (
+        <a
+          className={css.activityTrigger}
+          href={href}
+          onClick={(event) => {
+            followRouteLink(event, href, onNavigate);
+          }}
+        >
+          {words}
+        </a>
+      ) : (
+        <button
+          className={css.activityTrigger}
+          type="button"
+          data-all-row={item.id}
+          aria-pressed={selected}
+          onClick={() => {
+            choose?.(item, false);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              choose?.(item, true);
+            }
+          }}
+        >
+          {words}
+        </button>
+      )}
+      {undo && (
+        <Button
+          className={css.allUndo}
+          variant="ghost"
+          size="sm"
+          aria-label={`Undo ${item.id}`}
+          onClick={undo}
+        >
+          Undo
+        </Button>
+      )}
+      {item.updateId && !isOpenRequest(item) && (
+        <IconButton
+          icon={unread ? MailOpen : BellRing}
+          label={unread ? "Mark as read" : "Mark as unread"}
+          className={css.activityRead}
+          disabled={readPending.has(`read:${item.updateId}`)}
+          onClick={() => {
+            mark(item, unread);
+          }}
+        />
+      )}
+    </li>
+  );
+}
+
 export function AllList({
   rows,
   phone,
@@ -138,129 +295,23 @@ export function AllList({
         <section key={day} aria-label={day}>
           <h2 className={css.day}>{day}</h2>
           <ul className={css.activityRows}>
-            {records.map((item) => {
-              const isUnread = unread.has(item.id);
-              const time = readTime(item.minutes);
-              const error = errors?.[item.id];
-              const spaceName = item.space && spaces[item.space]?.name;
-              const otherSpace =
-                !item.spaceInText && spaceName !== item.object && spaceName;
-              // The server sends the note as one string of values.
-              const subline = [...item.note.split(" · "), otherSpace].filter(
-                Boolean,
-              );
-              const hasContext = Boolean(subline.length || item.state);
-              return (
-                <li
-                  key={item.id}
-                  className={css.activityRow}
-                  data-unread={isUnread || undefined}
-                  data-selected={item.id === selected || undefined}
-                  data-layout-columns
-                >
-                  <span className={css.activityDot} aria-hidden="true" />
-                  {item.kind && (
-                    <KindMark
-                      className={css.activityMark}
-                      actor={rowActor(item, actors, org)}
-                      kind={item.kind}
-                    />
-                  )}
-                  {/* The cut line takes its direction from here, not from a child. */}
-                  <span
-                    className={css.activitySentence}
-                    aria-hidden="true"
-                    dir="auto"
-                  >
-                    <strong>
-                      {isolateValues(
-                        item.title ?? item.text ?? capital(item.object ?? ""),
-                      )}
-                    </strong>
-                  </span>
-                  {error ? (
-                    <span className={css.activityContext} role="alert">
-                      <span className={css.activityError}>
-                        <Icon icon={CircleAlert} />
-                        {error}
-                      </span>
-                    </span>
-                  ) : (
-                    hasContext && (
-                      <span className={css.activityContext} aria-hidden="true">
-                        {subline.length > 0 && (
-                          <span className={css.activitySpace}>
-                            <DotValues values={subline} leads />
-                          </span>
-                        )}
-                        {item.state && (
-                          <span
-                            className={css.activityState}
-                            data-waiting={
-                              item.state === "Waiting on you" || undefined
-                            }
-                          >
-                            {item.state}
-                          </span>
-                        )}
-                      </span>
-                    )
-                  )}
-                  <time
-                    className={css.activityWhen}
-                    dateTime={time.dateTime}
-                    aria-hidden="true"
-                  >
-                    {time.label}
-                  </time>
-                  <button
-                    className={css.activityTrigger}
-                    type="button"
-                    data-all-row={item.id}
-                    aria-pressed={item.id === selected}
-                    onClick={() => {
-                      choose(item, false);
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        choose(item, true);
-                      }
-                    }}
-                  >
-                    <VisuallyHidden>
-                      {item.kind && `${item.kind} · `}
-                      <Sentence item={item} />
-                      {otherSpace && ` · ${otherSpace}`}
-                      {item.state && ` · ${item.state}`}
-                      {isUnread && " · Unread"} · {time.label}
-                    </VisuallyHidden>
-                  </button>
-                  {undos?.[item.id] && (
-                    <Button
-                      className={css.allUndo}
-                      variant="ghost"
-                      size="sm"
-                      aria-label={`Undo ${item.id}`}
-                      onClick={undos[item.id]}
-                    >
-                      Undo
-                    </Button>
-                  )}
-                  {item.updateId && !isOpenRequest(item) && (
-                    <IconButton
-                      icon={isUnread ? MailOpen : BellRing}
-                      label={isUnread ? "Mark as read" : "Mark as unread"}
-                      className={css.activityRead}
-                      disabled={readPending.has(`read:${item.updateId}`)}
-                      onClick={() => {
-                        mark(item, isUnread);
-                      }}
-                    />
-                  )}
-                </li>
-              );
-            })}
+            {records.map((item) => (
+              <ActivityRow
+                key={item.id}
+                item={item}
+                actors={actors}
+                org={org}
+                spaces={spaces}
+                readTime={readTime}
+                selected={item.id === selected}
+                unread={unread.has(item.id)}
+                error={errors?.[item.id]}
+                undo={undos?.[item.id]}
+                readPending={readPending}
+                mark={mark}
+                choose={choose}
+              />
+            ))}
           </ul>
         </section>
       ))}
