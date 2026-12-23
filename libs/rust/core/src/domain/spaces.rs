@@ -410,6 +410,7 @@ pub struct Space {
     pub counts: SpaceCounts,
     // MCP results serialize this struct; agents read people with `list_members`.
     #[serde(skip_serializing)]
+    #[builder(default)]
     pub member_preview: Vec<SpaceMemberPreview>,
     pub created_at: i64,
     #[builder(default = "active".into())]
