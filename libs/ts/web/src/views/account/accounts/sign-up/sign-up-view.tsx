@@ -13,6 +13,7 @@ import { isReservedRoot } from "../../../../routes/reserved";
 import { EmailAddress } from "../../../../shell/dialog-parts";
 import {
   AccountAuthPanel,
+  ChallengeStatus,
   AccountLink,
   AccountPasswordField,
   AccountProviders,
@@ -229,6 +230,13 @@ export function SignUpView({
       alternative={
         !closed && (
           <>
+            {/* The server checks a provider press too, so the check is drawn without a form. */}
+            {!showForm && challengeField && (
+              <>
+                {challengeField}
+                <ChallengeStatus challenge={challenge} />
+              </>
+            )}
             {!emailOnly && methods.emailLink && (
               <Button
                 size="lg"
@@ -375,7 +383,7 @@ export function SignUpView({
             />
           ),
         )}
-      {challengeField}
+      {showForm && challengeField}
     </AccountAuthPanel>
   );
 }

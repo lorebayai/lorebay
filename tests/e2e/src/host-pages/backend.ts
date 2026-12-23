@@ -30,6 +30,9 @@ const initial = (extraProblem?: string) => ({
   settingsCore: true,
   settingsAccess: true,
   discoveryUnavailable: false,
+  recovery: true,
+  botCheck: false,
+  oidc: false,
   secondStep: "off" as SecondStep,
 });
 type SecondStepCall = Parameters<typeof answerSecondStep>[1];
@@ -104,7 +107,9 @@ export async function startBackend(
             "web_api",
             "sign_in",
             "search_by_name",
+            ...(state.oidc ? ["social_sign_in"] : []),
             ...(variant === "hosted" ? ["sign_up"] : []),
+            ...(variant === "hosted" && state.recovery ? ["recovery"] : []),
             ...(variant === "second-step"
               ? ["sign_in_security", "second_step"]
               : []),
@@ -149,10 +154,12 @@ export async function startBackend(
             sign_in_methods: {
               password: true,
               email_link: false,
-              oidc: [],
+              oidc: state.oidc ? [{ id: "google", name: "Google" }] : [],
               device_code: false,
             },
-            bot_check: null,
+            bot_check: state.botCheck
+              ? { provider: "turnstile", site_key: "fixture" }
+              : null,
             notifier_channels: [],
             many_orgs: false,
             create_org: false,

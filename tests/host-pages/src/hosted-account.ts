@@ -37,8 +37,9 @@ export const hostedAccountAuth: WebAuth = {
     await record("resendConfirmation", { form, cookies });
     return { kind: "sent" };
   },
-  signIn: () =>
-    Promise.resolve({
+  async signIn(form) {
+    await record("signIn", { form });
+    return {
       kind: "refused",
       code: "sign_in.email_unconfirmed",
       sentence: "Confirm your email first.",
@@ -56,5 +57,6 @@ export const hostedAccountAuth: WebAuth = {
         ],
         headers: {},
       },
-    }),
+    };
+  },
 };

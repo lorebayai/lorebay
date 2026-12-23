@@ -3,6 +3,18 @@ import { test as base } from "./fixture";
 
 const test = base.extend({ variant: "hosted" });
 const email = "elena@rowanfield.example";
+const botCheckScript = `
+  window.turnstile = {
+    render(node, { callback }) {
+      node.textContent = "Fixture security check";
+      callback("passed");
+      return "widget";
+    },
+    remove() {},
+    reset() {},
+  };
+  window.lorebayBotCheckReady();
+`;
 
 test("web/account/accounts: Sign up through the account store, send the link again and change the address", async ({
   page,
@@ -16,6 +28,7 @@ test("web/account/accounts: Sign up through the account store, send the link aga
   const create = page.getByRole("button", { name: "Create account" });
   await page.goto(discovery.bases.web + "/sign-up");
   await expect(page.getByText("Use at least 8 characters.")).toBeVisible();
+  await expect(create).toBeVisible();
   await nameField.fill("Elena Ortiz");
   await emailField.fill("taken@rowanfield.example");
   await passwordField.fill("seven77");
@@ -60,6 +73,26 @@ test("web/account/accounts: Sign up through the account store, send the link aga
   await create.click();
   await expect(page.getByText(email)).toBeVisible();
   expect(calls.at(-1)).toMatchObject({ form: { replaces: "receipt-1" } });
+
+  hostRun.backend.set({ recovery: false });
+  await page.goto(discovery.bases.web + "/sign-up");
+  await expect(
+    page.getByText("This server's web doesn't show this page."),
+  ).toBeVisible();
+
+  await page.route("https://challenges.cloudflare.com/**", (route) =>
+    route.fulfill({ contentType: "text/javascript", body: botCheckScript }),
+  );
+  hostRun.backend.set({ oidc: true, botCheck: true });
+  await page.goto(discovery.bases.web + "/sign-up");
+  await expect(page.getByText("Fixture security check")).toBeVisible();
+  await page.getByRole("button", { name: "Continue with Google" }).click();
+  await expect
+    .poll(() => calls.at(-1))
+    .toMatchObject({
+      call: "signIn",
+      form: { method: "oidc", provider: "google", botCheck: "passed" },
+    });
 });
 
 test("web/account/accounts: Send the confirmation again from Sign in", async ({

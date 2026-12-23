@@ -13,7 +13,11 @@ import {
   releasedSurfaces,
   signUpOffered,
 } from "../../capabilities";
-import type { SetupLinkContext, SignUpForm } from "../../server/auth";
+import {
+  unsupportedRefusal,
+  type SetupLinkContext,
+  type SignUpForm,
+} from "../../server/auth";
 import { readAccountDiscovery } from "../../server/discovery";
 import { getViewer } from "../../server/session";
 import {
@@ -34,6 +38,7 @@ import {
   type AuthFlow,
   type AuthState,
 } from "../auth/auth-action";
+import { emailSignUpOffered } from "../auth/account-entry";
 
 type Draft = {
   name?: string;
@@ -241,6 +246,17 @@ export async function signUpAction(
       resend: result.ok ? "sent" : "failed",
     };
   }
+
+  if (
+    (intent === undefined || intent === "email_link") &&
+    !emailSignUpOffered(discovery)
+  )
+    return {
+      ok: false,
+      code: "unavailable",
+      detail: unsupportedRefusal.sentence,
+      ...retry,
+    };
 
   const check = z
     .object({ botCheck: opaqueCode.optional() })

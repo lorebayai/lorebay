@@ -10,6 +10,7 @@ import { signUpAction } from "../actions/sign-up";
 import {
   challengeDelivery,
   documentBotCheck,
+  emailSignUpOffered,
   entryMethods,
   releasedEntryAddress,
 } from "../auth/account-entry";
@@ -44,6 +45,20 @@ export async function SignUpPageContent({
   const released = releasedSurfaces(discovery);
   const hosted = modes.sign_up === "hosted";
   const signUp = policy ?? "closed";
+  const emailSignUp = emailSignUpOffered(discovery);
+  const offered = {
+    ...methods,
+    password: emailSignUp,
+    emailLink: emailSignUp && !setup && methods.emailLink,
+  };
+  const choices = setup ? [] : providers;
+  if (
+    signUpOffered(discovery, Boolean(setup)) &&
+    !offered.password &&
+    !offered.emailLink &&
+    choices.length === 0
+  )
+    return <AuthLinkNotice access={{ address: url.href }} />;
   const botCheck = await documentBotCheck(
     signUpOffered(discovery, Boolean(setup)) ? config : null,
   );
@@ -58,12 +73,8 @@ export async function SignUpPageContent({
       setupLink={entry}
       hosted={hosted}
       passwordRule={hosted ? host.passwordRule?.sentence : passwordRule}
-      providers={setup ? [] : providers}
-      methods={{
-        ...methods,
-        password: true,
-        emailLink: !setup && methods.emailLink,
-      }}
+      providers={choices}
+      methods={offered}
       delivery={botCheck ? await challengeDelivery() : undefined}
       botCheck={botCheck}
       signInHref={releasedEntryAddress("sign_in", released, next)}

@@ -44,6 +44,16 @@ export function releasedEntryAddress(
     return entryAddress(route, next);
 }
 
+/** A hosted server makes no account whose password nobody can reset. */
+export function emailSignUpOffered(discovery: AccountDiscovery) {
+  const modes = discovery.capabilities.flow_modes;
+  return (
+    modes.sign_up !== "hosted" ||
+    (Boolean(modes.recovery) &&
+      isReleased("recovery", releasedSurfaces(discovery)))
+  );
+}
+
 export function entryMethods(discovery: AccountDiscovery) {
   const { sign_in_methods: methods } = discovery.capabilities;
   const released = releasedSurfaces(discovery);

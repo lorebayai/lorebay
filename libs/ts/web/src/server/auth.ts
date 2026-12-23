@@ -142,7 +142,7 @@ export interface WebAuth {
   signIn(form: SignInForm): Promise<AuthAnswer>;
   /** Exchanges the authorization code in the browser that started OIDC sign-in. */
   exchangeOidcCode(callback: OidcCallback): Promise<AuthAnswer>;
-  /** Runs sign-up with the setup link context when present. A sent link answers `check_email` with `signUp`, which a later sign-up carries as `replaces`; in run mode both are Core's `sign_up`, unchanged. */
+  /** Runs sign-up, with any setup link. `check_email` always carries `signUp`, a later one's `replaces`, and is the same for every address. */
   handOffSignUp(
     form: SignUpForm,
     setupLink?: SetupLinkContext,
@@ -174,7 +174,7 @@ export interface WebAuth {
   signOut(cookies: SessionCookies): Promise<CookieChanges>;
 }
 
-const unsupportedRefusal = {
+export const unsupportedRefusal = {
   kind: "refused",
   code: "server.feature_unsupported",
   sentence: "This Lorebay server doesn't support this.",
