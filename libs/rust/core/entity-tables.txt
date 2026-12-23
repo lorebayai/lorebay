@@ -62,3 +62,7 @@ space_goal_terms
 space_goal_check
 space_goal_term_check
 space_goal_pursuit
+home_state
+home_widget
+home_pin
+home_open

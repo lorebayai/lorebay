@@ -25,6 +25,7 @@ when unchanged. A `users_file` needs `users_file_accounts` without a custom `acc
 documents omit disabled operations and unused schemas. Both `/v1/openapi.json`
 URLs describe Public `/v1` alone; Internal `/openapi.json` includes Internal routes.
 `.request_kinds(kinds)` registers kinds distinct from Core's and each other.
+`.widget_kinds(kinds)` adds kinds to Home's gallery, each named `<prefix>.<name>`.
 `.server_words(ServerWords)` overrides or suppresses Core's words at each
 `ServerWordPlace`, such as the Inbox tail; missing entries use Core's words.
 
