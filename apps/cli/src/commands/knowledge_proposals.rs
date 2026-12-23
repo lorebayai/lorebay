@@ -1,14 +1,73 @@
+use reqwest::Method;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
-use crate::addressing::Space;
+use crate::addressing::{Space, is_knowledge_key};
 use crate::args::ProposalListOptions;
-use crate::constants::KNOWLEDGE_GROUP;
+use crate::constants::{CLI_USAGE, KNOWLEDGE_GROUP};
 use crate::credentials::Store;
-use crate::error::Result;
-use crate::http::invalid_response;
+use crate::error::{Failure, Result};
+use crate::http::{Http, invalid_response};
 use crate::output::{self, Outcome, Render};
 
+use super::records::{self, RecordKind};
 use super::{Listing, next_page, read_page};
+
+/// Finds a proposal's space and ID from its ID, or from its request's key, address or short link,
+/// followed by `/K-<n>` when the request holds several proposals.
+pub(super) async fn named(
+    store: &Store,
+    supplied: Option<&str>,
+    proposal: &str,
+) -> Result<(Space, String)> {
+    let id = proposal.rsplit_once('#').map_or(proposal, |(_, id)| id);
+    if Uuid::parse_str(id).is_ok() {
+        return Space::item(store, supplied, proposal, KNOWLEDGE_GROUP);
+    }
+    let (request, entry) = match proposal.rsplit_once('/') {
+        Some((request, key)) if key.starts_with("K-") && is_knowledge_key(key) => {
+            (request, Some(key))
+        }
+        _ => (proposal, None),
+    };
+    let request = records::named(store, supplied, request, RecordKind::Request).await?;
+    let (space, key) = Space::item(
+        store,
+        request.space.as_deref(),
+        &request.item,
+        KNOWLEDGE_GROUP,
+    )?;
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::GET,
+            &space.path(&["requests", &key])?,
+            None,
+        )
+        .await?;
+    let id = one_of(&body, entry)?;
+    Ok((space, id))
+}
+
+fn one_of(request: &Value, entry: Option<&str>) -> Result<String> {
+    let proposals = request["proposals"]
+        .as_array()
+        .ok_or_else(invalid_response)?;
+    let mut matching = proposals
+        .iter()
+        .filter(|proposal| entry.is_none_or(|key| proposal["target"]["key"] == key));
+    match (matching.next(), matching.next()) {
+        (Some(only), None) => Ok(only["id"].as_str().ok_or_else(invalid_response)?.to_owned()),
+        (Some(_), Some(_)) => Err(Failure::local(
+            CLI_USAGE,
+            "The request holds several changes; add the entry's key, such as R-15/K-3.",
+        )),
+        (None, _) => Err(Failure::local(
+            CLI_USAGE,
+            "The request holds no such Knowledge proposal.",
+        )),
+    }
+}
 
 pub(super) async fn list(store: &Store, options: ProposalListOptions) -> Result<Outcome> {
     let space = Space::resolve(store, &options.space, KNOWLEDGE_GROUP)?;

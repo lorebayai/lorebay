@@ -16,6 +16,7 @@ export type RequestRead = Omit<z.output<typeof getRequest.answer>, "link">;
 const knowledgeOperations: ReadonlySet<string> = new Set([
   "approve_knowledge",
   "decline_knowledge",
+  "dismiss_knowledge",
 ]);
 
 export function isKnowledgeProposal(read: {

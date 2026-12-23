@@ -16,6 +16,7 @@ const commandByOperation: ReadonlyMap<
   ["decline_knowledge", ["decline"]],
   ["decline_request", ["decline"]],
   ["decline_task", ["decline", "--reason <reason>"]],
+  ["dismiss_knowledge", ["dismiss"]],
   ["hand_off_request", ["hand-off", "--to <person> --reason <text>"]],
   ["not_me_knowledge", ["not-me"]],
   ["not_me_request", ["not-me"]],
@@ -83,7 +84,8 @@ export function requestCommands(
     const command = commandByOperation.get(operation);
     if (!command) continue;
     const [decision, parts] = command;
-    const call = [`lorebay request ${decision}`, quoteCliArgument(reference)];
+    const group = operation === "dismiss_knowledge" ? "knowledge" : "request";
+    const call = [`lorebay ${group} ${decision}`, quoteCliArgument(reference)];
     if (parts) call.push(parts);
     if (space) call.push("--space", quoteCliArgument(space));
     commands.push(call.join(" "));
