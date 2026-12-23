@@ -319,17 +319,41 @@ async fn get_sign_in_request_returns_wrong_account_when_resource_is_outside_acco
 
 #[tokio::test]
 async fn create_sign_in_returns_wrong_account_when_resource_is_outside_account() {
-    let (server, mut input, bob) = server_with_outsider().await;
-    input["resource"] = json!(format!("{}/{TEST_USERNAME}", server.mcp_resource));
-    for namespace in ["team", TEST_USERNAME] {
+    let (server, input, bob) = server_with_outsider().await;
+    for (namespace, slug) in [
+        (TEST_USERNAME, TEST_USERNAME),
+        ("nobody", "nobody"),
+        ("team", TEST_USERNAME),
+    ] {
+        let mut input = input.clone();
+        input["resource"] = json!(format!("{}/{slug}", server.mcp_resource));
         let body = json!({"request": input, "decision": "connect", "posts": false});
-        assert_problem(
+        let problem = assert_problem(
             decision(&server, namespace, body, Some(&bob)).await,
             StatusCode::FORBIDDEN,
             "sign_in.wrong_account",
         )
         .await;
+        assert_eq!(
+            problem["detail"],
+            "You're signed in as bob. This account can't use this connection."
+        );
     }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn create_sign_in_fails_when_outside_account_request_is_malformed() {
+    let (server, mut input, bob) = server_with_outsider().await;
+    input["resource"] = json!(format!("{}/{TEST_USERNAME}", server.mcp_resource));
+    input["response_type"] = json!("token");
+    let body = json!({"request": input, "decision": "connect", "posts": false});
+    assert_problem(
+        decision(&server, TEST_USERNAME, body, Some(&bob)).await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
     server.stop().await;
 }
 

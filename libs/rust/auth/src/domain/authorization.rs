@@ -61,9 +61,6 @@ pub(crate) enum AuthorizationError {
     InvalidParameter(&'static str),
     #[error("Invalid target resource")]
     InvalidTarget,
-    /// Names the signed-in account by its email, or its username where it has none.
-    #[error("You're signed in as {0}. This account can't use this connection.")]
-    WrongAccount(String),
     #[error("Sign-in request was not found")]
     NotFound,
     #[error("This tool already says whether it posts.")]
@@ -82,6 +79,9 @@ pub(crate) enum AuthorizationError {
     TooManySignIns { limit: u32, namespace: String },
     #[error("Unauthorized")]
     Unauthorized,
+    /// Names the signed-in account by its email, or its username where it has none.
+    #[error("You're signed in as {0}. This account can't use this connection.")]
+    WrongAccount(String),
 }
 
 impl From<ResourceError> for AuthorizationError {

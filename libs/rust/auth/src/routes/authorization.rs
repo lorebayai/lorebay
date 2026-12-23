@@ -230,10 +230,11 @@ async fn refuse_namespace(state: &AuthState, account_id: Uuid, request: Request)
     else {
         return not_found_problem().into();
     };
-    let Some(resource) = input.resource.as_deref() else {
+    // A malformed request stays not found, as it is when read.
+    let Some(resource) = input.validate().ok().and_then(|input| input.resource) else {
         return not_found_problem().into();
     };
-    match authorization::check_resource_account(state, account_id, resource).await {
+    match authorization::check_resource_account(state, account_id, &resource).await {
         Ok(()) | Err(AuthorizationError::InvalidTarget) => not_found_problem().into(),
         Err(error) => error.into(),
     }
