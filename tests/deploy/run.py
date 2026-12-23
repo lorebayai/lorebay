@@ -18,7 +18,7 @@ import time
 import uuid
 from pathlib import Path
 
-from artifacts import NATIVE_ARCHIVES, TARGET
+from artifacts import NATIVE_ARCHIVES, TARGET, WEB_ARCHIVE
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "deploy/common"))
 from helpers import CONNECTION_LIMIT, without_comments
@@ -142,28 +142,39 @@ class Suite:
         details = json.loads(self.docker("inspect", name).stdout)[0]
         return details["NetworkSettings"]["Networks"][network]["IPAddress"]
 
+    def curl_https(self, path, *extra):
+        return self.run(
+            "curl",
+            "--silent",
+            "--show-error",
+            "--noproxy",
+            "*",
+            "--cacert",
+            self.root / "authority.pem",
+            "--resolve",
+            f"{self.domain}:{self.port}:127.0.0.1",
+            *extra,
+            f"https://{self.domain}:{self.port}{path}",
+            check=False,
+            timeout=5,
+        )
+
     def ready(self):
         for _ in range(120):
-            result = self.run(
-                "curl",
-                "--fail",
-                "--silent",
-                "--show-error",
-                "--noproxy",
-                "*",
-                "--cacert",
-                self.root / "authority.pem",
-                "--resolve",
-                f"{self.domain}:{self.port}:127.0.0.1",
-                f"https://{self.domain}:{self.port}/readyz",
-                check=False,
-                timeout=5,
-            )
+            result = self.curl_https("/readyz", "--fail")
             if result.returncode == 0:
                 require(json.loads(result.stdout)["status"] == "ok", "Unexpected readiness response")
                 return
             time.sleep(1)
         raise RuntimeError("HTTPS readiness did not arrive")
+
+    def sign_in_ready(self):
+        for _ in range(120):
+            result = self.curl_https("/sign-in", "--output", "/dev/null", "--write-out", "%{http_code}")
+            if result.returncode == 0 and result.stdout.strip() == "200":
+                return
+            time.sleep(1)
+        raise RuntimeError("Sign-in page did not become ready")
 
     def choose_port(self):
         with socket.socket() as listener:
@@ -698,7 +709,9 @@ class Suite:
                 output = self.docker("logs", "--tail", "30", name, check=False)
                 self.say(f"Diagnostics {name}:\n{output.stdout}\n{output.stderr}")
         if hasattr(self, "native"):
-            result = self.execute(self.native, "journalctl", "-u", "lorebay", "-n", "30", "--no-pager", check=False)
+            result = self.execute(
+                self.native, "journalctl", "-u", "lorebay", "-u", "lorebay-web", "-n", "30", "--no-pager", check=False
+            )
             self.say(result.stdout)
         if self.compose_args:
             result = self.compose("logs", "--no-color", "--tail", "30", check=False)
@@ -718,7 +731,9 @@ class Suite:
             raw = (logs.stdout + logs.stderr).encode()
             check_log(raw, "Credential found in container logs: " + name)
         if hasattr(self, "native"):
-            raw = self.execute(self.native, "journalctl", "-u", "lorebay", "--no-pager", check=False).stdout.encode()
+            raw = self.execute(
+                self.native, "journalctl", "-u", "lorebay", "-u", "lorebay-web", "--no-pager", check=False
+            ).stdout.encode()
             check_log(raw, "Credential found in service journal")
         if self.compose_args:
             logs = self.compose("logs", "--no-color", check=False)
@@ -775,8 +790,8 @@ class Suite:
             "key": "/srv/inputs/key.pem",
             "data": "/srv/data",
             "archives": "/srv/archives",
-            "org-slug": "team",
-            "org-name": "Team",
+            "org-slug": "journeys",
+            "org-name": "Journeys",
             "admin": "server-admin",
         } | changes
         return [
@@ -809,7 +824,7 @@ class Suite:
         self.execute(name, "mkdir", "-p", "/srv/inputs", "/srv/archives", "/srv/bundle")
         self.copy(str(self.bundle) + "/.", name, "/srv/bundle/")
         self.copy(HERE / "fixtures.py", name, "/srv/fixtures.py")
-        for filename in ("SHA256SUMS", f"lorebayd-{TARGET}.tar.gz"):
+        for filename in ("SHA256SUMS", f"lorebayd-{TARGET}.tar.gz", WEB_ARCHIVE):
             self.copy(self.release / filename, name, "/srv/archives/" + filename)
         for key, filename in (
             ("certificate.pem", "certificate.pem"),
@@ -838,8 +853,23 @@ class Suite:
         network, name = self.native_start(base)
         self.native_refusals(name)
         self.native_install(name, base)
+        self.execute(
+            name,
+            "python3",
+            "-c",
+            (
+                "import json; from pathlib import Path; "
+                "p = Path('/etc/lorebay/lorebayd.json'); "
+                "c = json.loads(p.read_text()); "
+                "c['timers'] = {'claim_lease': '10s'}; "
+                "p.write_text(json.dumps(c, indent=2) + '\\n')"
+            ),
+        )
+        self.execute(name, "systemctl", "restart", "lorebay")
+        self.ready()
         self.clients(network, name)
         self.edge_checks()
+        self.signed_in_checks()
         self.certificate_checks()
         self.native_persistence(name)
         config = json.loads(self.execute(name, "cat", "/etc/lorebay/lorebayd.json").stdout)
@@ -908,6 +938,38 @@ class Suite:
             name, "python3", "-B", "/srv/fixtures.py", "tamper", "/srv/tampered/SHA256SUMS", f"lorebayd-{TARGET}.tar.gz"
         )
         self.refusal(name, "checksum mismatch or missing archive entry", archives="/srv/tampered")
+        self.execute(name, "mv", "/usr/local/bin/node", "/usr/local/bin/node.real")
+        try:
+            cases = (
+                ("", "Node.js 26 is required; install it for all users"),
+                (
+                    "printf '#!/bin/sh\\necho v18.20.4\\n' > /usr/local/bin/node && chmod 0755 /usr/local/bin/node",
+                    "Node.js 26 is required; /usr/local/bin/node is v18.20.4",
+                ),
+                (
+                    "printf '#!/bin/sh\\necho v27.0.0\\n' > /usr/local/bin/node && chmod 0755 /usr/local/bin/node",
+                    "Node.js 26 is required; /usr/local/bin/node is v27.0.0",
+                ),
+                (
+                    "rm -f /usr/local/bin/node && mkdir -m 0700 /root/private-node "
+                    "&& cp -p /usr/local/bin/node.real /root/private-node/node "
+                    "&& chmod 0755 /root/private-node/node "
+                    "&& ln -s /root/private-node/node /usr/local/bin/node",
+                    "An unprivileged user cannot run /usr/local/bin/node:",
+                ),
+            )
+            for setup, message in cases:
+                if setup:
+                    self.execute(name, "sh", "-c", setup)
+                self.refusal(name, message)
+        finally:
+            self.execute(
+                name,
+                "sh",
+                "-c",
+                "rm -rf /root/private-node && mv -f /usr/local/bin/node.real /usr/local/bin/node",
+                check=False,
+            )
 
     def native_install(self, name, base):
         installed = self.execute(name, *self.install_command())
@@ -929,22 +991,34 @@ class Suite:
             self.execute(name, "stat", "-c", "%a", "/srv/data/lorebay.sqlite3").stdout.strip() == "600",
             "Native database mode is not private",
         )
-        listeners = self.execute(name, "ss", "-ltnp").stdout
-        app = [line for line in listeners.splitlines() if "lorebayd" in line]
+        listeners = self.execute(name, "ss", "-ltn").stdout.splitlines()[1:]
+        app = [
+            address
+            for line in listeners
+            if len(fields := line.split()) >= 4
+            and (address := fields[3]).rsplit(":", 1)[-1] in {"8080", "8081", "8082", "8083"}
+        ]
         require(
-            len(app) == 3 and {line.split()[3] for line in app} == {
-                "127.0.0.1:8080", "127.0.0.1:8081", "127.0.0.1:8082",
+            len(app) == 4 and set(app) == {
+                "127.0.0.1:8080", "127.0.0.1:8081", "127.0.0.1:8082", "127.0.0.1:8083",
             },
-            "Native service must bind three loopback listeners",
+            f"Native services must bind four loopback listeners: {app}",
         )
         self.say("PASS native_install_serves_https_with_private_modes_and_loopback_listener " + base)
 
     def native_persistence(self, name):
         self.stage = self.method + ": persistence"
-        self.execute(name, "systemctl", "restart", "lorebay")
+        self.execute(name, "systemctl", "restart", "lorebay", "lorebay-web")
         self.ready()
+        self.sign_in_ready()
+        self.drive("persist")
         self.docker("restart", name)
         self.ready()
+        self.sign_in_ready()
+        address = self.address(name, self.client_network)
+        for client in (self.client_a, self.client_b):
+            self.execute(client, "python3", "-B", "/fixtures.py", "hosts", self.domain, address)
+        self.drive("persist")
 
     def native_removal(self, name, base):
         self.stage = self.method + ": removal"
@@ -966,6 +1040,8 @@ class Suite:
             "sh",
             "-c",
             "test ! -e /etc/lorebay && test ! -e /opt/lorebay "
+            "&& test ! -e /etc/systemd/system/lorebay.service "
+            "&& test ! -e /etc/systemd/system/lorebay-web.service "
             "&& ! getent passwd lorebay && test $(stat -c %U /srv/data) = root",
         )
         self.execute(name, "curl", "-fsS", "http://127.0.0.1/")

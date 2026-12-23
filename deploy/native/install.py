@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -38,9 +39,12 @@ HERE = Path(__file__).resolve().parent
 CONFIG = Path("/etc/lorebay")
 INSTALL_DIRECTORY = Path("/opt/lorebay")
 UNIT = Path("/etc/systemd/system/lorebay.service")
+WEB_UNIT = Path("/etc/systemd/system/lorebay-web.service")
+WEB_ENV = CONFIG / "web.env"
 SITE = Path("/etc/nginx/conf.d/lorebay.conf")
 REJECT = Path("/etc/nginx/conf.d/lorebay-reject.conf")
 ARCHIVE = "lorebayd-x86_64-unknown-linux-musl.tar.gz"
+WEB_ARCHIVE = "lorebay-web-x86_64-unknown-linux-gnu.tar.gz"
 
 
 def host():
@@ -144,10 +148,55 @@ def data_directory(path):
             continue
 
 
+def run_as_nobody(program, *args, pass_fds=()):
+    account = pwd.getpwnam("nobody")
+    return run(
+        program,
+        *args,
+        user=account.pw_uid,
+        group=account.pw_gid,
+        extra_groups=(),
+        pass_fds=pass_fds,
+        cwd="/",
+        env={},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def node_executable():
+    node = shutil.which("node")
+    if not node:
+        fail("Node.js 26 is required; install it for all users")
+    if not node.startswith("/") or any(
+        c.isspace() or ord(c) < 0x20 or ord(c) == 0x7F or c == "%" for c in node
+    ):
+        fail(
+            f"Node.js path must be absolute without spaces, control characters or %: {node}"
+        )
+    try:
+        result = run_as_nobody(node, "--version")
+    except OSError as error:
+        fail(f"An unprivileged user cannot run {node}: {error}")
+    if result.returncode != 0:
+        detail = (
+            result.stderr.strip()
+            or result.stdout.strip()
+            or f"exit status {result.returncode}"
+        )
+        fail(f"An unprivileged user cannot run {node}: {detail}")
+    version = result.stdout.strip()
+    if not re.fullmatch(r"v26\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", version):
+        fail(f"Node.js 26 is required; {node} is {version or 'unknown'}")
+    return node
+
+
 def release(args, directory):
     if args.archives:
         trusted_path(args.archives, "Local archives directory and its ancestors")
-    for name in (ARCHIVE, "SHA256SUMS"):
+    for name in (ARCHIVE, WEB_ARCHIVE, "SHA256SUMS"):
         destination = directory / name
         if args.archives:
             source = args.archives / name
@@ -187,13 +236,15 @@ def release(args, directory):
                 destination,
                 f"{base.rstrip('/')}/{name}",
             )
-    matches = re.findall(
-        rf"^([a-fA-F0-9]{{64}}) [ *]{re.escape(ARCHIVE)}$",
-        (directory / "SHA256SUMS").read_text(),
-        flags=re.M,
-    )
-    if len(matches) != 1 or digest(directory / ARCHIVE) != matches[0].lower():
-        fail("Release SHA256SUMS checksum mismatch or missing archive entry")
+    checksums = (directory / "SHA256SUMS").read_text()
+    for archive_name in (ARCHIVE, WEB_ARCHIVE):
+        matches = re.findall(
+            rf"^([a-fA-F0-9]{{64}}) [ *]{re.escape(archive_name)}$",
+            checksums,
+            flags=re.M,
+        )
+        if len(matches) != 1 or digest(directory / archive_name) != matches[0].lower():
+            fail("Release SHA256SUMS checksum mismatch or missing archive entry")
     with tarfile.open(directory / ARCHIVE) as archive:
         for name in ("lorebayd", "LICENSE", "THIRD-PARTY-NOTICES.txt"):
             members = [
@@ -207,22 +258,15 @@ def release(args, directory):
             ):
                 shutil.copyfileobj(source, target)
     (directory / "lorebayd").chmod(0o755)
-    account = pwd.getpwnam("nobody")
     # The private release directory must stay inaccessible to the version-check user.
     with (directory / "lorebayd").open("rb") as executable:
-        version = run(
+        result = run_as_nobody(
             f"/proc/self/fd/{executable.fileno()}",
             "--version",
-            user=account.pw_uid,
-            group=account.pw_gid,
-            extra_groups=(),
             pass_fds=(executable.fileno(),),
-            cwd="/",
-            env={},
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
+        )
+    result.check_returncode()
+    version = result.stdout.strip()
     if version != f"lorebayd {args.version.removeprefix('v')}":
         fail("Archive executable does not match the selected version")
 
@@ -276,7 +320,7 @@ def install(args):
             )
         print("Same version and inputs are already installed; nothing changed")
         return
-    for path in (CONFIG, INSTALL_DIRECTORY, UNIT, SITE, REJECT, TLS):
+    for path in (CONFIG, INSTALL_DIRECTORY, UNIT, WEB_UNIT, SITE, REJECT, TLS):
         if path.exists() or path.is_symlink():
             fail(
                 f"Unmanaged or another installed version of Lorebay at {path}; refusing to replace it"
@@ -294,12 +338,13 @@ def install(args):
                 "Data directory must be outside the managed configuration and executable directories"
             )
     data_directory(args.data)
-    for port in (8080, 8081, 8082):
+    for port in (8080, 8081, 8082, 8083):
         with socket.socket() as listener:
             try:
                 listener.bind(("127.0.0.1", port))
             except OSError:
                 fail(f"Loopback port {port} is already in use")
+    node = node_executable()
     with tempfile.TemporaryDirectory(prefix="lorebay-install-") as temporary:
         directory = Path(temporary)
         release(args, directory)
@@ -320,6 +365,17 @@ def install(args):
             (TLS / "live").symlink_to("initial")
             for name in ("lorebayd", "LICENSE", "THIRD-PARTY-NOTICES.txt"):
                 shutil.copy2(directory / name, INSTALL_DIRECTORY / name)
+            run(
+                "tar",
+                "--extract",
+                "--gzip",
+                "--no-same-owner",
+                "--directory",
+                INSTALL_DIRECTORY,
+                "--file",
+                directory / WEB_ARCHIVE,
+                "web",
+            )
             shutil.copytree(
                 HERE.parent,
                 INSTALL_DIRECTORY / "deploy",
@@ -358,6 +414,7 @@ def install(args):
                 "listen_address": "127.0.0.1:8080",
                 "internal_listen_address": "127.0.0.1:8081",
                 "render_listen_address": "127.0.0.1:8082",
+                "web_process_url": "http://127.0.0.1:8083",
                 "users_file": "/run/credentials/lorebay.service/users",
                 "server_admins": [{"name": args.admin, "username": args.admin}],
                 "http": {"trusted_proxies": ["127.0.0.1/32"]},
@@ -377,6 +434,18 @@ def install(args):
             atomic_write(CONFIG / "lorebayd.json", json.dumps(config, indent=2) + "\n", mode=0o600)
             os.chown(CONFIG / "lorebayd.json", 0, account.pw_gid)
             (CONFIG / "lorebayd.json").chmod(0o640)
+            actions_key = base64.b64encode(secrets.token_bytes(32)).decode()
+            web_env = (
+                "HOSTNAME=127.0.0.1\n"
+                "PORT=8083\n"
+                f"WEB__BASES__WEB=https://{args.domain}\n"
+                f"WEB__BASES__API=https://{args.domain}/api\n"
+                f"WEB__BASES__MCP=https://{args.domain}/mcp\n"
+                "WEB__API__URL=http://127.0.0.1:8081\n"
+                "WEB__PROXY__TRUSTED_HOPS=1\n"
+                f"NEXT_SERVER_ACTIONS_ENCRYPTION_KEY={actions_key}\n"
+            )
+            atomic_write(WEB_ENV, web_env, mode=0o600)
             CONFIG.chmod(0o755)
             service = (HERE / "lorebay.service").read_text()
             atomic_write(
@@ -385,35 +454,51 @@ def install(args):
                     "@DATA@", str(args.data)
                 ),
             )
+            web_service = (HERE / "lorebay-web.service").read_text()
+            atomic_write(
+                WEB_UNIT,
+                web_service.replace("@NODE@", node).replace("@USERS@", str(args.users)),
+            )
             atomic_write(SITE, render(args.domain))
             if reject:
                 atomic_write(REJECT, reject)
             run("nginx", "-t")
             run("systemctl", "daemon-reload")
-            run("systemctl", "enable", "--now", "lorebay.service", "nginx.service")
+            run(
+                "systemctl",
+                "enable",
+                "--now",
+                "lorebay.service",
+                "lorebay-web.service",
+                "nginx.service",
+            )
             run("systemctl", "reload", "nginx.service")
             served_certificate(TLS / "live/certificate.pem", args.domain)
-            run(
-                "curl",
-                "--fail",
-                "--silent",
-                "--show-error",
-                "--retry",
-                "15",
-                "--retry-connrefused",
-                "--retry-delay",
-                "1",
-                "http://127.0.0.1:8080/readyz",
-            )
+            for path in ("/readyz", "/sign-in"):
+                run(
+                    "curl",
+                    "--fail",
+                    "--silent",
+                    "--show-error",
+                    "--retry",
+                    "15",
+                    "--retry-connrefused",
+                    "--retry-delay",
+                    "1",
+                    "--output",
+                    "/dev/null",
+                    f"http://127.0.0.1:8080{path}",
+                )
             atomic_write(state, json.dumps(wanted, indent=2) + "\n", mode=0o600)
             activated = True
             print(
-                "Lorebay installed; use systemctl status lorebay and journalctl -u lorebay"
+                "Lorebay installed; use systemctl status lorebay lorebay-web and journalctl -u lorebay -u lorebay-web"
             )
         finally:
             if not activated:
-                run("systemctl", "disable", "--now", "lorebay.service", check=False)
-                for path in (SITE, REJECT, UNIT):
+                for unit in ("lorebay.service", "lorebay-web.service"):
+                    run("systemctl", "disable", "--now", unit, check=False)
+                for path in (SITE, REJECT, UNIT, WEB_UNIT):
                     path.unlink(missing_ok=True)
                 if args.data in created_data:
                     shutil.rmtree(args.data)
@@ -459,11 +544,17 @@ def uninstall():
         for path, content in saved.items():
             atomic_write(path, content)
         raise
-    run("systemctl", "disable", "--now", "lorebay.service")
+    for unit_name, unit_path in (
+        ("lorebay.service", UNIT),
+        ("lorebay-web.service", WEB_UNIT),
+    ):
+        if unit_path.exists() or unit_path.is_symlink():
+            run("systemctl", "disable", "--now", unit_name)
     installed = json.loads((CONFIG / "install.json").read_text())
     run("chown", "--recursive", "--no-dereference", "root:root", installed["data"])
     run("userdel", "lorebay")
-    UNIT.unlink()
+    for unit_path in (UNIT, WEB_UNIT):
+        unit_path.unlink(missing_ok=True)
     run("systemctl", "daemon-reload")
     for path in (CONFIG, TLS, INSTALL_DIRECTORY):
         shutil.rmtree(path)
@@ -491,7 +582,7 @@ def main():
     source.add_argument("--archives", type=input_path)
     source.add_argument(
         "--release-url",
-        help="HTTPS directory containing the selected archive and SHA256SUMS",
+        help="HTTPS directory containing the selected archives and SHA256SUMS",
     )
     commands.add_parser("uninstall")
     args = parser.parse_args()

@@ -16,13 +16,12 @@ On the server host, follow [the deployment guides](deploy/README.md) to run
 installer qualifies x86_64 Debian 12 and Ubuntu 26.04; Linux musl archives are
 also available for manual use on x86_64 and aarch64. Supply the users file,
 domain, certificate, key and private data path, and optionally the org name
-and slug. The installer checks the selected archive against the release's
+and slug. The installer checks the selected archives against the release's
 `SHA256SUMS`. Back up the data directory only while `lorebayd` is stopped.
 
-Web pages, agent consent and browser-assisted device sign-in require the
-`@lorebay/app` web process, provided by Docker Compose or a two-process setup
-with `web_process_url` configured. The native install runs only `lorebayd`
-and serves no page.
+Both installation guides run `lorebayd` and the `@lorebay/app` web process to
+serve pages, agent consent and browser-assisted device sign-in; the native
+install requires Node.js 26 on the host.
 
 On each person's machine, get `lorebay` from the same release on Linux, using
 `lorebay-$(uname -m)-unknown-linux-musl.tar.gz`, check it against `SHA256SUMS`,
