@@ -33,7 +33,8 @@ use lorebay_core::{
     delete_personal_context, get_personal_context, list_comments, personal_context_purge_function,
     pin_purge_functions, prepare_comment_call, propose_personal_context, put_agent_file_part,
     read_task, record_deletion_purge_functions, remove_person, remove_space_member_in,
-    report_agent_file, set_personal_context, space_of_target, start_agent_file_store,
+    report_agent_file, search_purge_functions, set_personal_context, space_of_target,
+    start_agent_file_store,
 };
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
 use lorebay_http::RateLimitStore;
@@ -1410,19 +1411,7 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
         }),
         ..person.clone()
     };
-    let registry = ErasureRegistry::new(
-        [
-            purge_functions(),
-            comment_purge_functions(),
-            pin_purge_functions(),
-            record_deletion_purge_functions(Arc::new(AllowAll)),
-            lorebay_core::space_rows_purge_functions(),
-        ]
-        .concat(),
-        Vec::new(),
-    )
-    .and_then(|registry| registry.with_personal_context(personal_context_purge_function()))
-    .unwrap();
+    let registry = fixture_registry();
     let personal_context_erasure = Arc::new(PersonalContextErasure::new(registry.clone()));
     let state = state(
         database.clone(),
@@ -1442,6 +1431,23 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
         agent,
         person,
     }
+}
+
+fn fixture_registry() -> ErasureRegistry {
+    ErasureRegistry::new(
+        [
+            purge_functions(),
+            comment_purge_functions(),
+            pin_purge_functions(),
+            search_purge_functions(),
+            record_deletion_purge_functions(Arc::new(AllowAll)),
+            lorebay_core::space_rows_purge_functions(),
+        ]
+        .concat(),
+        Vec::new(),
+    )
+    .and_then(|registry| registry.with_personal_context(personal_context_purge_function()))
+    .unwrap()
 }
 
 pub fn state(database: DatabaseConnection, mut gates: Gates) -> LibraryState {

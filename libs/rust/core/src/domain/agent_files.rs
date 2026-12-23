@@ -640,7 +640,7 @@ pub(super) async fn link_person_names(
     people_names(connection, tenant, &ids).await
 }
 
-pub(super) fn file_display_name(model: &agent_file::Model) -> String {
+pub(crate) fn file_display_name(model: &agent_file::Model) -> String {
     model
         .file_name
         .clone()

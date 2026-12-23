@@ -14,6 +14,7 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::SearchNameRepository;
 use super::knowledge::{collated, keyword_condition};
 use super::member::reader_active_spaces;
 use crate::domain::stored::stored_id;
@@ -300,11 +301,15 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
     }
 
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
-        model.insert(self.connection).await
+        let row = model.insert(self.connection).await?;
+        SearchNameRepository(self.connection).insert(&row).await?;
+        Ok(row)
     }
 
     pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
-        model.update(self.connection).await
+        let row = model.update(self.connection).await?;
+        SearchNameRepository(self.connection).rename(&row).await?;
+        Ok(row)
     }
 }
 

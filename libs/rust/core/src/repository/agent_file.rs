@@ -12,6 +12,7 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::{NameKind, SearchNameRepository};
 use crate::domain::id::decode_task_id;
 use crate::domain::key::{ItemRef, KeyKind};
 use crate::domain::stored::{stored_id, stored_time};
@@ -143,10 +144,7 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
     }
 
     pub async fn delete_ids(&self, ids: Vec<Uuid>) -> Result<(), DbErr> {
-        Entity::delete_many()
-            .filter(Column::Id.is_in(ids))
-            .exec(self.connection)
-            .await?;
+        self.delete_returning(Column::Id.is_in(ids)).await?;
         Ok(())
     }
 
@@ -380,7 +378,9 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
     }
 
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
-        model.insert(self.connection).await
+        let row = model.insert(self.connection).await?;
+        SearchNameRepository(self.connection).insert(&row).await?;
+        Ok(row)
     }
 
     pub async fn delete_task_agent_files(&self, task_id: &str) -> Result<Vec<Model>, DbErr> {
@@ -389,12 +389,14 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
     }
 
     pub async fn delete(&self, id: Uuid) -> Result<(), DbErr> {
-        Entity::delete_by_id(id).exec(self.connection).await?;
+        self.delete_returning(Column::Id.eq(id)).await?;
         Ok(())
     }
 
     pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
-        model.update(self.connection).await
+        let row = model.update(self.connection).await?;
+        SearchNameRepository(self.connection).rename(&row).await?;
+        Ok(row)
     }
 
     /// The space of a file in the given tenant; `None` for a malformed ID or a file in another tenant.
@@ -427,6 +429,13 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             .exec_with_returning(self.connection)
             .await?;
         rows.sort_by_key(|row| row.id);
+        let records = rows
+            .iter()
+            .map(|row| (row.tenant_id, row.id))
+            .collect::<Vec<_>>();
+        SearchNameRepository(self.connection)
+            .remove(NameKind::File, &records)
+            .await?;
         Ok(rows)
     }
 }

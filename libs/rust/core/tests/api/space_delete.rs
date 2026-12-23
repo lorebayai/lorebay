@@ -486,6 +486,7 @@ fn space_purge_registry(port: Arc<dyn Entitlements>, events: EventLog) -> Erasur
             lorebay_storage::purge_functions(),
             lorebay_core::comment_purge_functions(),
             lorebay_core::pin_purge_functions(),
+            lorebay_core::search_purge_functions(),
             lorebay_core::render_job_purge_functions(),
             file_purge_functions(port.clone(), events),
             lorebay_core::export_purge_functions(),
@@ -556,6 +557,12 @@ async fn assert_retained_short_link(f: &Fixture, space: &Space) {
     for (table, column, value, present) in [
         ("space", "id", Expr::val(uid(&space.id)), false),
         ("space_task", "space_id", Expr::val(uid(&space.id)), false),
+        (
+            "space_search_name",
+            "space_id",
+            Expr::val(uid(&space.id)),
+            false,
+        ),
         ("space_goal", "space_id", Expr::val(uid(&space.id)), false),
         (
             "space_goal_pursuit",
