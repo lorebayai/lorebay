@@ -6,6 +6,7 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::one_unless_held;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::agent_sign_in::{ActiveModel, Column, Entity, Model};
 use crate::entity::oauth_client;
@@ -143,11 +144,12 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
         let now = stored_time(now)?;
         let mut model = row.clone().into_active_model();
         model.first_used_at = Set(Some(row.first_used_at.unwrap_or(now)));
-        model.last_used_at = Set(Some(
-            row.last_used_at.map_or(now, |existing| existing.max(now)),
-        ));
-        model.unused_notified_at = Set(None);
-        model.refresh_expires_at = Set(stored_time(expires_at)?);
+        // A save that lands late leaves a later use, its expiry and its unused notice alone.
+        if row.last_used_at.is_none_or(|used| used <= now) {
+            model.unused_notified_at = Set(None);
+            model.last_used_at = Set(Some(now));
+            model.refresh_expires_at = Set(stored_time(expires_at)?);
+        }
         model.update(self.connection).await?;
         Ok(())
     }
@@ -248,6 +250,12 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
             query
         };
         query.into_tuple::<Uuid>().all(self.connection).await
+    }
+
+    /// Locks a sign-in that hasn't ended for a write; none when another transaction holds its row.
+    pub async fn lock_unless_held(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        let live = Entity::find_by_id(id).filter(Column::EndedAt.is_null());
+        one_unless_held(self.connection, live).await
     }
 
     pub async fn lock_for_update(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
