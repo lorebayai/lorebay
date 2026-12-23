@@ -661,10 +661,19 @@ function TasksListScenario({
     if (task) setAddress((prior) => ({ ...prior, record: task.key }));
     else setLocation(href);
   }
+  const mayDecide = (task: Task) =>
+    reviewPermissions(task, authority).mayReview;
+  // The app's list rows carry no review flag, which would turn a Done row's dot red.
+  const rows =
+    address.mode === "board"
+      ? tasks
+      : tasks.map((task) =>
+          task.status === "delivered" ? { ...task, mayReview: false } : task,
+        );
   function startDecision(task: Task, move: ReviewMove | "decline") {
     if (
       task.version === undefined ||
-      !task.mayReview ||
+      !mayDecide(task) ||
       !canAct ||
       (move === "accept" && !task.mayAccept) ||
       (move === "changes" && task.status === "returned")
@@ -690,7 +699,7 @@ function TasksListScenario({
   // The sheet drops a verdict the task no longer allows, so the refreshed review keeps its move.
   function reviewLatest(task: Task, move: ReviewMove | "decline") {
     setDecision(
-      task.version === undefined || !task.mayReview || !canAct
+      task.version === undefined || !mayDecide(task) || !canAct
         ? undefined
         : decisionOn(task, task.version, move),
     );
@@ -997,7 +1006,7 @@ function TasksListScenario({
                 ? "This space is read-only."
                 : undefined
             }
-            tasks={tasks}
+            tasks={rows}
             sample={
               !goal && !tasks.length
                 ? listTaskFixtures("default").filter(({ key }) =>
@@ -1122,7 +1131,7 @@ function TasksListScenario({
               (task.status === "accepted" ||
                 (task.status === "delivered" && !board)) &&
               canAct &&
-              task.mayReview ? (
+              mayDecide(task) ? (
                 <Menu presentation={phone ? "sheet" : "popover"}>
                   <MenuTrigger
                     render={
@@ -1152,7 +1161,7 @@ function TasksListScenario({
               if (
                 task.status === "delivered" &&
                 canAct &&
-                task.mayReview &&
+                mayDecide(task) &&
                 !board
               ) {
                 return (
@@ -1199,7 +1208,7 @@ function TasksListScenario({
                 );
               }
               if (task.status === "returned") {
-                if (!canAct || !task.mayReview) return undefined;
+                if (!canAct || !mayDecide(task)) return undefined;
                 const size = phone ? "touch" : "lg";
                 const accept = task.mayAccept && (
                   <Button
@@ -1336,7 +1345,7 @@ function TasksListScenario({
                     reader={reader}
                     space={space}
                     canAct={canAct}
-                    canReview={canAct && Boolean(task.mayReview)}
+                    canReview={canAct && mayDecide(task)}
                     canAccept={canAct && Boolean(task.mayAccept)}
                     resultVersions={task.href ? results[task.href] : undefined}
                     fileRecords={fileRecords}
