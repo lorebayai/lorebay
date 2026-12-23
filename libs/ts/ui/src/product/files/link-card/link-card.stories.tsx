@@ -19,6 +19,7 @@ import {
   longDocument,
   longPullRequest,
   pullRequest,
+  recordedAsGitHub,
 } from "./link-card.fixtures";
 import styles from "./link-card.stories.module.css";
 
@@ -145,9 +146,10 @@ export const WorstCase: Story = {
 export const LinkLineOnTask: Story = {
   render: () => (
     <div className={styles.lineExamples}>
-      <TaskLinks heading="Links · 2">
+      <TaskLinks heading="Links · 3">
         <LinkLine link={pullRequest.link} />
         <LinkLine link={liveDocument.link} />
+        <LinkLine link={recordedAsGitHub} />
       </TaskLinks>
       <TaskLinks heading="Worst case">
         <LinkLine link={longPullRequest.link} />
