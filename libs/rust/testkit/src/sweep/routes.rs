@@ -679,6 +679,7 @@ pub async fn namespace_routes(
         released("feed"),
         released("seen_state"),
         released("home"),
+        released("figures"),
     );
     for (method, template) in NAMESPACE_ROUTES {
         let mut path = target.path(template)?;
@@ -1010,7 +1011,7 @@ async fn namespace_response(
     target: &Target,
     route: (&Method, &str, bool),
     kind: AuthKind,
-    config: (SetupLinks, bool, bool, bool, bool),
+    config: (SetupLinks, bool, bool, bool, bool, bool),
 ) -> Result<()> {
     if let Some((status, code)) = namespace_problem(target, route, kind, config) {
         problem(response, status, code).await?;
@@ -1031,8 +1032,9 @@ fn namespace_problem(
     target: &Target,
     (method, template, public): (&Method, &str, bool),
     kind: AuthKind,
-    (setup_links, inbox_released, feed_released, seen_released, home_released): (
+    (setup_links, inbox_released, feed_released, seen_released, home_released, figures_released): (
         SetupLinks,
+        bool,
         bool,
         bool,
         bool,
@@ -1075,6 +1077,9 @@ fn namespace_problem(
     }
     if public && kind == AuthKind::BrowserSession {
         return Some((StatusCode::UNAUTHORIZED, "auth.unauthorized"));
+    }
+    if !figures_released && template.ends_with("/figures/{figure}") {
+        return Some((StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported"));
     }
     if !feed_released && template.ends_with("/feed") {
         return Some((StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported"));

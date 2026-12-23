@@ -5,6 +5,7 @@ use lorebay_http::{ApiTime, feature_unsupported};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Reference;
 use serde::{Deserialize, Serialize};
+use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 
 use crate::WebApiState;
@@ -27,12 +28,14 @@ const UNSERVED: [&str; 10] = [
     "target-readings",
 ];
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct FigurePath {
     figure: String,
 }
 
-#[derive(Clone, Debug, Deserialize, IntoParams)]
+#[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 #[into_params(parameter_in = Query)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct FigureQuery {
@@ -50,7 +53,8 @@ pub(crate) struct FigureQuery {
     check: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct FigureResponse {
     figure: &'static str,
     subject: FigureSubject,
@@ -73,7 +77,8 @@ enum FigureSubject {
     },
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct FigureWindow {
     start: ApiTime,
     end: ApiTime,
@@ -81,20 +86,23 @@ struct FigureWindow {
     time_zone: String,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct FigureItem {
     refs: Vec<FigureRef>,
     points: Vec<FigurePoint>,
     lines: Vec<String>,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct FigureRef {
     id: String,
     name: String,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct FigurePoint {
     start: ApiTime,
     accepted: u64,

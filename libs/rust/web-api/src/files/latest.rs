@@ -14,7 +14,8 @@ use crate::problems::ApiProblem;
 use crate::tasks::{ApiTaskReviewState, TaskSpaceResponse};
 use crate::times::api_time;
 
-#[derive(Clone, Debug, Deserialize, IntoParams)]
+#[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 #[into_params(parameter_in = Query)]
 pub(crate) struct ViewQuery {
     /// Only `results`, the latest results with their requested files.

@@ -1,16 +1,21 @@
 use lorebay_core::{
-    AcceptTaskInput, DoneLatelySeries, LinkAddress, NewAgentFileLink, NewSpace, TaskEnding,
-    TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTarget, accept_task, archive_space,
-    create_space, finish_task, link_agent_file, list_latest_results, read_done_lately,
+    AcceptTaskInput, Caller, DoneLatelySeries, LinkAddress, NewAgentFileLink, NewSpace, NewTask,
+    SpaceVisibility, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTarget,
+    TaskTitle, accept_task, archive_space, create_space, create_task, finish_task, link_agent_file,
+    list_latest_results, read_done_lately, set_goal,
 };
 
-use super::helpers::{
-    Fixture, TestCallerResolver, new_task_in_space, org_member, page, with_sqlite,
-};
+use super::goals::input as goal_input;
+use super::helpers::{Fixture, TestCallerResolver, org_member, page, with_postgres, with_sqlite};
+
+async fn databases(run: impl AsyncFn(&Fixture)) {
+    with_postgres(async |fixture| run(fixture).await).await;
+    with_sqlite(async |fixture, _| run(fixture).await).await;
+}
 
 #[tokio::test]
 async fn list_latest_results_returns_latest_results_from_readable_spaces() {
-    with_sqlite(async |fixture, _| {
+    databases(async |fixture| {
         fixture.space().await;
         add_space(fixture, "Ops").await;
         add_space(fixture, "Old").await;
@@ -44,20 +49,11 @@ async fn list_latest_results_returns_latest_results_from_readable_spaces() {
 
 #[tokio::test]
 async fn get_figure_counts_accepted_results_by_week_for_reader_and_space() {
-    with_sqlite(async |fixture, _| {
+    databases(async |fixture| {
         fixture.space().await;
         let task = finished(fixture, "team", "Vendor refunds").await;
         finished(fixture, "team", "Payroll").await;
-        let target = TaskTarget {
-            path_space: None,
-            task_id: &task,
-        };
-        let verdict = AcceptTaskInput::builder().version(1).build();
-        fixture
-            .state
-            .run_write(async |write| accept_task(write, &fixture.person, target, verdict).await)
-            .await
-            .unwrap();
+        accept(fixture, &task).await;
         let resolver = TestCallerResolver::default();
         let (bob, _) =
             org_member(&fixture.state, &resolver, &fixture.person, "bob", &["team"]).await;
@@ -84,8 +80,97 @@ async fn get_figure_counts_accepted_results_by_week_for_reader_and_space() {
     .await;
 }
 
+#[tokio::test]
+async fn list_latest_results_and_get_figure_refuse_an_agent() {
+    databases(async |fixture| {
+        fixture.space().await;
+
+        let results = list_latest_results(&fixture.state, &fixture.agent, page()).await;
+        let figure = read_done_lately(&fixture.state, &fixture.agent, &[], None).await;
+
+        assert!(results.is_err());
+        assert!(figure.is_err());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn list_latest_results_leaves_out_a_private_space_the_person_is_not_in() {
+    databases(async |fixture| {
+        fixture.space().await;
+        let input = NewSpace::new("Secret".into(), None)
+            .unwrap()
+            .with_visibility(SpaceVisibility::Private);
+        create(fixture, input).await;
+        let task = finished(fixture, "secret", "Acquisition").await;
+        accept(fixture, &task).await;
+        let resolver = TestCallerResolver::default();
+        let (bob, _) =
+            org_member(&fixture.state, &resolver, &fixture.person, "bob", &["team"]).await;
+
+        let results = list_latest_results(&fixture.state, &bob, page())
+            .await
+            .unwrap();
+        let own = read_done_lately(&fixture.state, &bob, &[], None)
+            .await
+            .unwrap();
+        let space = read_done_lately(&fixture.state, &bob, &["secret"], None).await;
+
+        assert!(results.items.is_empty());
+        assert!(own.series.is_empty());
+        assert!(space.is_err());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn get_figure_counts_another_persons_result_on_the_readers_goal() {
+    databases(async |fixture| {
+        fixture.space().await;
+        let goal = fixture
+            .state
+            .run_write(async |write| set_goal(write, &fixture.person, "team", goal_input()).await)
+            .await
+            .unwrap();
+        let resolver = TestCallerResolver::default();
+        let (bob, _) =
+            org_member(&fixture.state, &resolver, &fixture.person, "bob", &["team"]).await;
+        let scout = fixture.agent_named(&bob, "scout").await;
+        let task = NewTask::builder()
+            .title(TaskTitle::try_from("Release notes".to_owned()).unwrap())
+            .goal(goal.key.clone())
+            .build();
+        let task = finished_by(fixture, &scout, "team", task).await;
+        accept(fixture, &task).await;
+
+        let own = read_done_lately(&fixture.state, &fixture.person, &[], None)
+            .await
+            .unwrap();
+
+        let accepted: u64 = own.series[0].weeks.iter().map(|week| week.accepted).sum();
+        assert_eq!(accepted, 1);
+    })
+    .await;
+}
+
+async fn accept(fixture: &Fixture, task: &str) {
+    let target = TaskTarget {
+        path_space: None,
+        task_id: task,
+    };
+    let verdict = AcceptTaskInput::builder().version(1).build();
+    fixture
+        .state
+        .run_write(async |write| accept_task(write, &fixture.person, target, verdict).await)
+        .await
+        .unwrap();
+}
+
 async fn add_space(fixture: &Fixture, name: &str) {
-    let input = NewSpace::new(name.to_owned(), None).unwrap();
+    create(fixture, NewSpace::new(name.to_owned(), None).unwrap()).await;
+}
+
+async fn create(fixture: &Fixture, input: NewSpace) {
     let space = fixture
         .state
         .run_write(async |write| create_space(write, &fixture.person, input).await)
@@ -96,7 +181,16 @@ async fn add_space(fixture: &Fixture, name: &str) {
 
 /// A task finished with one link as its result's file.
 async fn finished(fixture: &Fixture, space: &str, title: &str) -> String {
-    let task = new_task_in_space(&fixture.state, &fixture.agent, space, title).await;
+    let task = TaskTitle::try_from(title.to_owned()).unwrap();
+    finished_by(fixture, &fixture.agent, space, task.into()).await
+}
+
+async fn finished_by(fixture: &Fixture, agent: &Caller, space: &str, task: NewTask) -> String {
+    let task = fixture
+        .state
+        .run_write(async |write| create_task(write, agent, space, task).await)
+        .await
+        .unwrap();
     let target = || TaskTarget {
         path_space: None,
         task_id: task.task_id.expose(),
@@ -117,14 +211,14 @@ async fn finished(fixture: &Fixture, space: &str, title: &str) -> String {
     fixture
         .state
         .run_write(async |write| {
-            link_agent_file(write, &fixture.agent, target(), link).await?;
+            link_agent_file(write, agent, target(), link).await?;
             Ok::<_, lorebay_core::AgentFileError>(())
         })
         .await
         .unwrap();
     fixture
         .state
-        .run_write(async |write| finish_task(write, &fixture.agent, target(), ending).await)
+        .run_write(async |write| finish_task(write, agent, target(), ending).await)
         .await
         .unwrap();
     task.task_id.expose().to_owned()
