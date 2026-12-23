@@ -47,11 +47,13 @@ export function ForgotPasswordClient({
   useEntryDraft(email, setEntryEmail);
   const [challenge, setChallenge] = useState<AuthChallenge>();
   const [outdated, setOutdated] = useState<unknown>();
+  const refused = result?.ok === false && result.code === "bot_check.failed";
   const challengeField = botCheck && (
     <BotCheck
       config={botCheck}
       delivery={delivery}
       answer={result}
+      refused={refused}
       onChallenge={setChallenge}
       onFail={setOutdated}
     />
@@ -77,11 +79,7 @@ export function ForgotPasswordClient({
           </form>
           <RecoveryEmailSentView
             challenge={challenge}
-            notice={
-              !result.ok && result.code === "bot_check.failed"
-                ? refusalNotice(result, outdated)
-                : undefined
-            }
+            notice={refused ? refusalNotice(result, outdated) : undefined}
             signInHref={signInHref}
             onSignIn={
               signInHref

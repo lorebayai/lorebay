@@ -167,6 +167,7 @@ export function SignInClient({
                   config={botCheck}
                   delivery={delivery}
                   answer={result}
+                  refused={code === "bot_check.failed"}
                   onChallenge={setChallenge}
                   onFail={setOutdated}
                 />
