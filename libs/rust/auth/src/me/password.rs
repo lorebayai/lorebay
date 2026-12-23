@@ -64,7 +64,7 @@ pub(crate) async fn change(
     let mut body: BTreeMap<String, Secret<Value>> = read_json(request, &state).await?;
     let code = body.remove("code");
     let reference = body.remove("recovery_reference");
-    require_built_branch(&state, &caller, code.is_some(), reference.is_some()).await?;
+    require_built_branch(&state, &caller, code.as_ref(), reference.as_ref()).await?;
     let Some(flow) = recovery_flow(&state) else {
         return Err(feature_unsupported("recovery").into());
     };
@@ -128,20 +128,20 @@ const PASSWORD_LABEL: &str = "auth.password_change";
 async fn require_built_branch(
     state: &AuthState,
     caller: &Result<SignedInAccount, AuthProblem>,
-    has_code: bool,
-    has_reference: bool,
+    code: Option<&Secret<Value>>,
+    reference: Option<&Secret<Value>>,
 ) -> Result<(), AuthProblem> {
-    match (has_code, has_reference) {
-        (true, true) => Err(field_problem(
+    match (code, reference) {
+        (Some(_), Some(_)) => Err(field_problem(
             "code",
             "invalid",
             "Send a setup code or a recovery reference, not both.",
         )
         .into()),
-        (true, false) => Err(feature_unsupported("sign_in").into()),
-        (false, true) => Ok(()),
-        (false, false) if is_recovery_session(state, caller).await? => Ok(()),
-        (false, false) => Err(feature_unsupported("sign_in_security").into()),
+        (Some(_), None) => Err(feature_unsupported("sign_in").into()),
+        (None, Some(_)) => Ok(()),
+        (None, None) if is_recovery_session(state, caller).await? => Ok(()),
+        (None, None) => Err(feature_unsupported("sign_in_security").into()),
     }
 }
 

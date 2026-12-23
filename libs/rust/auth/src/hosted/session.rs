@@ -44,7 +44,7 @@ pub(crate) struct HostedSession {
     pub(crate) new_device: bool,
     pub(crate) signed_in_at: ApiTime,
     /// Only on the call that recorded a recovery session.
-    #[builder(default)]
+    #[builder(default = None)]
     pub(crate) recovery: Option<RecoveryProof>,
 }
 
@@ -128,15 +128,7 @@ pub(crate) async fn start_hosted_session(
         .recovery(recovery)
         .now(now)
         .build();
-    let transaction = state.database.begin_write().await?;
-    let result = prepare_hosted_session(state, &transaction, account_id, &sign_in, device).await;
-    finish_write(
-        &state.library,
-        transaction,
-        result,
-        "hosted session creation",
-    )
-    .await
+    commit_first_use(state, account_id, &sign_in, device).await
 }
 
 const RECOVERY_METHOD: &str = "recovery";
@@ -175,6 +167,23 @@ fn recovery_proof(
     }
     let proof = mint(&state.identity.hash_key, deadline).map_err(anyhow::Error::from)?;
     Ok(Some(proof))
+}
+
+async fn commit_first_use(
+    state: &AuthState,
+    account_id: Uuid,
+    sign_in: &HostedSignIn<'_>,
+    device: &DeviceHeaders<'_>,
+) -> Result<HostedSession, HostedSessionError> {
+    let transaction = state.database.begin_write().await?;
+    let result = prepare_hosted_session(state, &transaction, account_id, sign_in, device).await;
+    finish_write(
+        &state.library,
+        transaction,
+        result,
+        "hosted session creation",
+    )
+    .await
 }
 
 async fn find_recorded_session(
