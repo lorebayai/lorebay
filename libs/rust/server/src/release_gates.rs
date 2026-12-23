@@ -58,6 +58,7 @@ const CORE_RELEASES: &[(Surface, bool)] = &[
     (Surface("inbox"), true),
     (Surface("me_tab"), true),
     (Surface("live"), true),
+    (Surface("live_view"), true),
     (Surface("presence"), true),
     (Surface("short_links"), true),
     (Surface("focused_view"), true),

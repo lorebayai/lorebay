@@ -32,11 +32,12 @@ use lorebay_core::{
     create_task, create_tenant, decline_personal_context_proposal, delete_agent_file,
     delete_personal_context, get_personal_context, list_comments, personal_context_purge_function,
     pin_purge_functions, prepare_comment_call, propose_personal_context, put_agent_file_part,
-    read_task, record_deletion_purge_functions, remove_person, remove_space_member_in,
+    read_space, read_task, record_deletion_purge_functions, remove_person, remove_space_member_in,
     report_agent_file, set_personal_context, space_of_target, start_agent_file_store,
 };
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
 use lorebay_http::RateLimitStore;
+use lorebay_renderer::PreviewKind;
 use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, ErasureRecord, ErasureRegistry,
     JournalEntry, JournalPage, Part, StorageError, Upload, journal_entry, purge_functions,
@@ -51,6 +52,7 @@ use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use tokio::sync::{Notify, Semaphore, mpsc};
 use tokio::task::{JoinHandle, yield_now};
 use tokio::time::{sleep, timeout};
+use url::Url;
 use uuid::Uuid;
 
 use super::agent_file_stores::support::{StoreFixture, blob_streams};
@@ -504,6 +506,7 @@ pub struct Gates {
     pub seen_state: bool,
     pub personal_spaces: bool,
     pub previews: bool,
+    pub renderer_kinds: Vec<PreviewKind>,
     pub hash_key: Option<lorebay_types::HashKey>,
     pub request_kinds: lorebay_core::RequestKinds,
     pub clock: Option<Arc<dyn lorebay_types::Clock>>,
@@ -853,6 +856,10 @@ impl<'a> Pc<'a> {
 
 pub fn uid(s: &str) -> Uuid {
     Uuid::parse_str(s).unwrap()
+}
+
+pub async fn space_uuid(state: &LibraryState, caller: &Caller, space: &str) -> Uuid {
+    uid(&read_space(state, caller, space).await.unwrap().id)
 }
 
 pub async fn pc_err<T>(f: impl Future<Output = PcR<T>>, code: &str) {
@@ -1478,6 +1485,8 @@ fn test_settings(gates: &mut Gates) -> LibrarySettings {
                 .surfaces(surfaces)
                 .build(),
         )
+        .preview_kinds(take(&mut gates.renderer_kinds))
+        .render_source_url(Url::parse("http://localhost:8082").unwrap())
         .request_kinds(request_kinds)
         .task_timers(task_timers)
         .request_reminder(request_reminder)

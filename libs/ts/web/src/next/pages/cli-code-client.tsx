@@ -11,6 +11,7 @@ import {
   type CliNamespace,
   type CliStep,
 } from "../../views/account/accounts/sign-in/cli-sign-in-view";
+import { signInNotice } from "../../views/account/accounts/sign-in/sign-in-view";
 import type { CliCodeResult } from "../actions/cli-code";
 import { HiddenFields, useHydrated } from "../auth/auth-forms";
 import { useAuthSubmission, useStripCode } from "../auth/use-auth-submission";
@@ -33,9 +34,31 @@ export function CliCodeLapsed() {
   return <CliCodeLapsedView />;
 }
 
-export function CliCodeClient(props: Request | { entryHref: string }) {
+type Locked = { detail?: string; retryAt?: string };
+
+const utcTime = (at: string | number) =>
+  new Intl.DateTimeFormat("en", { timeStyle: "short", timeZone: "UTC" }).format(
+    new Date(at),
+  ) + " UTC";
+
+const lockedNotice = ({ detail, retryAt }: Locked) =>
+  retryAt
+    ? signInNotice({
+        kind: "locked",
+        retryTime: utcTime(Math.ceil(Date.parse(retryAt) / 60_000) * 60_000),
+      })
+    : { tone: "warning" as const, message: detail };
+
+export function CliCodeClient(
+  props: Request | { entryHref: string; locked?: Locked },
+) {
+  useStripCode();
   return "entryHref" in props ? (
-    <CliCodeView getHref={props.entryHref} onSubmit={() => {}} />
+    <CliCodeView
+      getHref={props.entryHref}
+      notice={props.locked && lockedNotice(props.locked)}
+      onSubmit={() => {}}
+    />
   ) : (
     <CliDecision {...props} />
   );
@@ -75,19 +98,16 @@ function CliDecision({
       code={code}
       device={device}
       email={email}
-      expires={
-        new Intl.DateTimeFormat("en", {
-          timeStyle: "short",
-          timeZone: "UTC",
-        }).format(new Date(expires)) + " UTC"
-      }
+      expires={utcTime(expires)}
       namespace={namespace}
       namespaces={namespaces}
       busy={pending}
       refusal={
-        result
-          ? (result.detail ?? "We couldn’t make that decision. Try again.")
-          : undefined
+        result?.code === "sign_in.locked"
+          ? lockedNotice(result)
+          : result
+            ? (result.detail ?? "We couldn’t make that decision. Try again.")
+            : undefined
       }
       controls={{
         action: formAction,

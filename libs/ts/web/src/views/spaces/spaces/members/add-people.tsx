@@ -163,12 +163,7 @@ export function AddPeople({
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selected || already || !effectiveRole) return;
-    onAdd(
-      selected,
-      selected.capped || effectiveRole !== defaultRole
-        ? effectiveRole
-        : undefined,
-    );
+    onAdd(selected, effectiveRole);
     onClose();
   }
 

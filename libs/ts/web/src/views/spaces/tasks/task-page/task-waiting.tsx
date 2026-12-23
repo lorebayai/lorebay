@@ -611,3 +611,41 @@ export function ReviewDock({ view }: { view: TaskView }) {
     </Dock>
   );
 }
+
+/** The phone's pinned bar, with the sheet that answers it. */
+export function WaitingDock({
+  view,
+  action,
+  receipt,
+  pager,
+  counted,
+}: {
+  view: TaskView;
+  action?: WaitingAction;
+  receipt?: DecisionReceipt;
+  pager?: ReactNode;
+  /** Whether the bar counts the other requests waiting on the reader. */
+  counted?: boolean;
+}) {
+  return (
+    <Dock
+      className={css.phoneDock}
+      action={action}
+      pager={pager}
+      count={
+        counted && view.requestPager && view.requestPager.total > 1
+          ? String(view.requestPager.total)
+          : undefined
+      }
+      receipt={receipt}
+      animate={view.animateVerdict}
+      focusSheetTitle={Boolean(
+        view.decisionAsk &&
+        (view.decisionAsk.kind === "answer" ||
+          view.decisionAsk.kind === "approval"),
+      )}
+      open={view.showDecision}
+      onOpenChange={view.openDecision}
+    />
+  );
+}

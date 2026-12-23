@@ -115,7 +115,7 @@ pub async fn space_member(server: &Server, owner: &Value, method: Method, role: 
         ),
         _ => (
             format!("{members}/bob"),
-            json!({"role":role}),
+            json!({"role":role,"confirm":true}),
             StatusCode::OK,
         ),
     };

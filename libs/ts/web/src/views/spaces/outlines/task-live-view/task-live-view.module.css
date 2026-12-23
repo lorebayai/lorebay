@@ -79,6 +79,18 @@
   margin: 0;
   color: var(--color-on-surface-muted);
 }
+.prose {
+  grid-column: 1 / -1;
+}
+.failed {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+.failed p {
+  margin: 0;
+}
 .muted {
   margin: 0;
   color: var(--color-on-surface-muted);
@@ -194,6 +206,17 @@
 }
 .page[data-phone] {
   padding-block: var(--space-xs) var(--space-lg);
+}
+/* First in reading order, last on screen: the bar stays within thumb reach. */
+.page[data-docked] {
+  display: flex;
+  flex-direction: column;
+}
+.dockSlot {
+  order: 1;
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 13;
 }
 .page[data-phone] .headerRegion,
 .page[data-phone] .surface:not([data-expanded], :has(> .loading)) {

@@ -23,6 +23,8 @@ import {
 import {
   joinPromptAnswer,
   joiningRole,
+  spaceAdders,
+  type SpaceAdders,
   type ChangeSpaceInput,
   type JoiningRole,
   type JoinPromptAnswer,
@@ -59,6 +61,11 @@ import {
 import { networkResult } from "./network-result";
 import { viewRole } from "./space-members-data";
 
+const addersLabels = {
+  leads: "Owners and Admins",
+  contributors: "Contributors too",
+} as const;
+
 export interface SpaceSettingsNamespace {
   readonly id: string;
   readonly slug: string;
@@ -74,6 +81,7 @@ export interface SpaceSettingsSpace {
   readonly about: string | null;
   readonly visibility: "open" | "private" | null;
   readonly joiningRole: JoiningRole;
+  readonly adders: SpaceAdders;
   readonly state?: string;
   readonly held: boolean;
   readonly hold: { sentence: string } | null;
@@ -401,6 +409,7 @@ export function SpaceSettingsClient({
             ? space.visibility
             : updated.visibility,
         joiningRole: updated.settings?.joining_role ?? space.joiningRole,
+        adders: updated.settings?.adders ?? space.adders,
         state: updated.state ?? space.state,
         held: updated.held ?? space.held,
         hold: updated.hold === undefined ? space.hold : updated.hold,
@@ -899,6 +908,39 @@ export function SpaceSettingsClient({
     },
   };
 
+  const addersValue = addersLabels[space.adders];
+  const addersRow: SpaceSetting = {
+    id: "adders",
+    label: "Who adds people",
+    value: addersValue,
+    defaultValue: addersLabels.leads,
+    saved: saved === "adders",
+    reset: () => {
+      void savePatch("reset:adders", "adders", "reset", { adders: "leads" });
+    },
+    edit: {
+      label: "Edit who adds people",
+      field: {
+        kind: "select",
+        label: "Who adds people",
+        initial: addersValue,
+        choices: spaceAdders.options.map((adders) => ({
+          value: addersLabels[adders],
+        })),
+        hint: "Contributors add people as Contributor or Viewer.",
+      },
+      error: edit === "adders" ? editError : undefined,
+      pending: pending?.kind === "edit" && pending.id === "adders",
+      onSave: (value) => {
+        const adders = spaceAdders.options.find(
+          (option) => addersLabels[option] === value,
+        );
+        if (adders) void savePatch("edit:adders", "adders", "edit", { adders });
+        return undefined;
+      },
+    },
+  };
+
   let viewConfirmation: SpaceSettingsConfirmation | undefined;
   if (confirmation?.kind === "delete" && mayDelete) {
     const { id, counts, name, error } = confirmation;
@@ -1058,7 +1100,7 @@ export function SpaceSettingsClient({
                   }
                   return undefined;
                 },
-                rows: [joiningRow],
+                rows: [joiningRow, addersRow],
               }
         }
         visibilityConfirmNotice={visibilityConfirmNotice}

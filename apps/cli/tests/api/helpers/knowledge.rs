@@ -152,6 +152,7 @@ pub async fn assert_viewer_reads_knowledge(server: &Server, space: &str, entry: 
                 space,
                 "--role",
                 "viewer",
+                "--yes",
             ])
             .await,
     );

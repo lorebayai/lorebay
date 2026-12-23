@@ -8,6 +8,7 @@ use axum::routing::{get, post};
 use lorebay_http::{DEFAULT_BODY_LIMIT, RouteLimits};
 use lorebay_server::{HostRoute, Listener, Server};
 use lorebay_types::Surface;
+use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::task::JoinHandle;
@@ -112,6 +113,34 @@ async fn host_groups_keep_independent_handler_timeouts() {
         let _ = serving.await;
         fixture.close().await;
     }
+}
+
+#[tokio::test]
+async fn oauth_posts_refuse_large_or_mistyped_bodies_with_oauth_errors() {
+    let mut fixture = Fixture::new().await;
+    fixture.config.identity.registration_body_limit_bytes = DEFAULT_BODY_LIMIT;
+    let (serving, address) = start(&mut fixture, Listener::Public, Vec::new()).await;
+    let large = "x".repeat(64_001);
+    let form = "application/x-www-form-urlencoded";
+    for (endpoint, accepted, code) in [
+        ("register", "application/json", "invalid_client_metadata"),
+        ("device", form, "invalid_request"),
+        ("token", form, "invalid_request"),
+    ] {
+        for (media, body, status) in [(accepted, large.as_str(), 413), ("text/plain", "x", 415)] {
+            let response = probe(address, &format!("/api/oauth/{endpoint}"), media, body).await;
+            assert!(
+                response.starts_with(&format!("HTTP/1.1 {status} ")),
+                "{response}"
+            );
+            let (_, response_body) = response.split_once("\r\n\r\n").unwrap();
+            let response_body: Value = serde_json::from_str(response_body).unwrap();
+            assert_eq!(response_body["error"], code, "{response}");
+        }
+    }
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
 }
 
 fn host(

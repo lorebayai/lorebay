@@ -355,6 +355,7 @@ test("core/spaces/knowledge: Exclude another party, a team bot and a token, lose
         "viewer",
         "--space",
         space.slug,
+        "--yes",
       ),
     );
     const viewerCli = cliRecord<PersonalContextView>(

@@ -42,7 +42,7 @@ async fn release_override_turns_a_default_off_surface_on() {
     let fixture = Fixture::new().await;
     let sources = configuration_sources(
         &fixture,
-        json!({"personal_spaces": true, "inbox": false, "web_api": false, "previews": true, "rich_previews": true}),
+        json!({"personal_spaces": true, "inbox": false, "web_api": false, "previews": true, "rich_previews": true, "live_view": false}),
     );
     let config = ServerConfig::load(&sources).unwrap();
     let actual = reported(config, &[]).await;
@@ -51,6 +51,8 @@ async fn release_override_turns_a_default_off_surface_on() {
     assert!(actual["rich_previews"]);
     assert!(!actual["inbox"]);
     assert!(!actual["web_api"]);
+    assert!(!actual["live_view"]);
+    assert!(actual["live"]);
     assert!(actual["mcp"]);
     let mut sources = configuration_sources(&fixture, json!({"personal_spaces": 1, "mcp": "yes"}));
     let dotenv = fixture.directory.path().join("release.env");
@@ -289,7 +291,7 @@ async fn non_boolean_release_override_refuses_loading_with_its_key() {
 pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference cli_sign_in web
     sign_in sign_up recovery social_sign_in second_step sign_in_security
     profile notifications unsubscribe inbox me_tab
-    live presence short_links focused_view namespace_page namespace_settings members audit_log my_agents
+    live live_view presence short_links focused_view namespace_page namespace_settings members audit_log my_agents
     agent_view agent_registry connector space_pages files_page space_settings comments pins search_by_key search_by_name personal_spaces feed activity seen_state previews rich_previews";
 pub(super) const DEFAULT_OFF_SURFACES: &str = "comments personal_spaces previews rich_previews";
 const ABSENT_SURFACES: &str = "account_deletion appearance single_key_shortcuts
@@ -297,7 +299,7 @@ const ABSENT_SURFACES: &str = "account_deletion appearance single_key_shortcuts
     canvas nudges system_sources recent_files passkey host_surface another_host_surface unknown_surface
     knowledge_search file_search space_looks
     knowledge_view library_view web_uploads trim figures
-    home overview live_view goal_page goals_timeline goal_check_forms
+    home overview goal_page goals_timeline goal_check_forms
     copy_done_condition achievement_requests template_suggestions step_up
     mutes space_order admin_links tokens server_settings
     suggestions board goal_map returned_failed target_readings opened_signal";
@@ -974,9 +976,37 @@ async fn assert_public_previews(base: Option<&str>, overrides: Value) {
         assert_preview_problem(&response, surface, None);
     }
     assert_preview_http_ordering(public, authority, (prefix, previews_released)).await;
+    assert_render_source(
+        [public, addresses.1, addresses.2.unwrap()],
+        previews_released,
+    )
+    .await;
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
+}
+
+async fn assert_render_source([public, internal, render]: [SocketAddr; 3], released: bool) {
+    let path = "/render-sources/not-an-attempt";
+    for (method, status, code) in [
+        ("GET", 403, "render.grant_refused"),
+        ("PATCH", 405, "validation.method_not_allowed"),
+    ] {
+        let call = (method, path, Some("bad"), "", "");
+        let response = mounted_request_at(render, &render.to_string(), call).await;
+        if released {
+            let problem = mounted_body(&response, status);
+            assert_eq!(problem["code"], code);
+            assert!(problem.get("exit_code").is_none(), "{response}");
+        } else {
+            assert_preview_problem(&response, "previews", None);
+        }
+    }
+    for address in [public, internal] {
+        let call = ("GET", path, Some("bad"), "", "");
+        let response = mounted_request_at(address, &address.to_string(), call).await;
+        mounted_body(&response, 404);
+    }
 }
 
 async fn assert_preview_http_ordering(
