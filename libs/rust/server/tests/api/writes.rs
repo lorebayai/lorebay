@@ -6,7 +6,6 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread;
 use std::time::Duration;
 
 use axum::Router;
@@ -35,7 +34,6 @@ use sea_orm::{
     ConnectionTrait, DbBackend, SqliteTransactionMode, TransactionOptions, TransactionTrait,
 };
 use serde_json::{Value, json};
-use tokio::runtime::Builder;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout};
@@ -55,7 +53,6 @@ mod person_requests;
 mod request_departure;
 
 const POLICY_REFUSED_DETAIL: &str = "Policy refused this write.";
-const WORKER_STACK_BYTES: usize = 4 * 1024 * 1024;
 
 pub(super) struct TestHostJoinKind(pub(super) Mutex<Option<String>>);
 
@@ -172,21 +169,8 @@ impl TestCallerPolicy {
     }
 }
 
-#[test]
-fn writes_succeed_through_the_server_on_both_backends() {
-    // Debug writes can outgrow a test thread's 2 MiB; lorebayd gives its own threads 4 MiB.
-    thread::Builder::new()
-        .stack_size(WORKER_STACK_BYTES)
-        .spawn(|| {
-            let runtime = Builder::new_current_thread().enable_all().build().unwrap();
-            runtime.block_on(assert_server_writes());
-        })
-        .unwrap()
-        .join()
-        .unwrap();
-}
-
-async fn assert_server_writes() {
+#[tokio::test]
+async fn writes_succeed_through_the_server_on_both_backends() {
     let mut fixture = Fixture::new().await;
     let router = signed_in_server(&mut fixture).await;
     let users_file = fixture.config.users_file.clone().unwrap();
@@ -200,7 +184,24 @@ async fn assert_server_writes() {
     let carol = sign_in_config(fixture.config.clone(), "carol")
         .await
         .unwrap();
-    let space_slug = assert_space_creation(&router, &alice).await;
+    let space = expect_json(
+        &router,
+        (Method::POST, "/api/v1/namespaces/team/spaces"),
+        Some(json!({"name":"Bounded team"})),
+        (Some(&alice), None),
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(space["name"], "Bounded team");
+    let space_slug = space["slug"].as_str().unwrap().to_owned();
+    expect_problem(
+        &router,
+        (Method::POST, "/api/v1/namespaces/team/spaces"),
+        Some(json!({"name":"Duplicate slug","slug":&space_slug})),
+        (Some(&alice), None),
+        (StatusCode::CONFLICT, "space.slug_taken"),
+    )
+    .await;
     let ids = list_people_ids(&router, &alice).await;
     promote_admin(&fixture, &ids["alice"]).await;
     assert_users_file_refusals(&router, &alice, &ids["bob"]).await;
@@ -232,28 +233,6 @@ async fn assert_server_writes() {
     .await;
     assert_pin_visibility(&fixture, &users_file, (&space_slug, &entry), &policy).await;
     fixture.close().await;
-}
-
-async fn assert_space_creation(router: &Router, alice: &str) -> String {
-    let space = expect_json(
-        router,
-        (Method::POST, "/api/v1/namespaces/team/spaces"),
-        Some(json!({"name":"Bounded team"})),
-        (Some(alice), None),
-        StatusCode::CREATED,
-    )
-    .await;
-    assert_eq!(space["name"], "Bounded team");
-    let space_slug = space["slug"].as_str().unwrap().to_owned();
-    expect_problem(
-        router,
-        (Method::POST, "/api/v1/namespaces/team/spaces"),
-        Some(json!({"name":"Duplicate slug","slug":&space_slug})),
-        (Some(alice), None),
-        (StatusCode::CONFLICT, "space.slug_taken"),
-    )
-    .await;
-    space_slug
 }
 
 async fn rebuild_accounts_server(fixture: &mut Fixture, policy: &Arc<TestCallerPolicy>) -> Router {
