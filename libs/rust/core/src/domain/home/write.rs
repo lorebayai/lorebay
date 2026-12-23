@@ -85,6 +85,9 @@ pub enum LayoutChange {
         widgets: Vec<SavedWidget>,
         #[schema(value_type = Vec<String>)]
         pins: Vec<Uuid>,
+        /// The template the saved widgets came from, when Edit layout applied one.
+        #[serde(default)]
+        template: Option<String>,
     },
 }
 
@@ -168,15 +171,18 @@ pub async fn change_home_layout(
     let actor = Actor::begin(write, caller, namespace, operation).await?;
     let row = actor.existing(write.transaction()).await?;
     let mut scopes = Vec::new();
+    let mut applied = None;
     match change {
         LayoutChange::Save {
             revision,
             widgets,
             pins,
+            template: key,
         } => {
             if revision != row.revision {
                 return Err(HomeError::LayoutChanged);
             }
+            applied = key.as_deref().map(known_template).transpose()?;
             let mut targets = Targets::new(write, caller);
             save(&mut targets, &row, (widgets, pins), actor.now).await?;
             scopes = targets.into_scopes();
@@ -202,8 +208,12 @@ pub async fn change_home_layout(
                 .await?;
         }
     }
-    let row = bump(write, row, None).await?;
+    let row = bump(write, row, applied.map(|chosen| chosen.key)).await?;
     actor.saved(write, Some(&row), scopes).await
+}
+
+fn known_template(key: &str) -> Result<&'static HomeTemplate, HomeError> {
+    template(key).ok_or_else(|| invalid("template", "Choose a template."))
 }
 
 /// Replaces the widgets with another template's, keeping the pins.
@@ -215,7 +225,7 @@ pub async fn change_home_template(
 ) -> Result<Home, HomeError> {
     let operation = WriteOperation::ChangeHomeTemplate;
     let actor = Actor::begin(write, caller, namespace, operation).await?;
-    let chosen = template(key).ok_or_else(|| invalid("template", "Choose a template."))?;
+    let chosen = known_template(key)?;
     let row = actor.existing(write.transaction()).await?;
     apply(write, &actor, row, chosen).await
 }

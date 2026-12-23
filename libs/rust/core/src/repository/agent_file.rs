@@ -487,26 +487,37 @@ pub(crate) fn visible_files_query() -> Select<Entity> {
                 .into_expr()
                 .equals((Entity, Column::LatestVersion)),
         )
-        .and_where(version::Column::CompletedAt.is_not_null())
-        .and_where(version::Column::ErasedAt.is_null())
-        .and_where(scope_has_tombstone(ScopeKind::Version, version::Column::Id.into_expr()).not())
+        .cond_where(live_version_condition())
         .to_owned();
-    let mut query = Entity::find()
-        .filter(Column::CompletedAt.is_not_null())
-        .filter(
-            Column::LinkAddress
-                .is_not_null()
-                .or(Expr::exists(live_version)),
-        );
+    Entity::find().filter(listed_file_condition()).filter(
+        Column::LinkAddress
+            .is_not_null()
+            .or(Expr::exists(live_version)),
+    )
+}
+
+/// What a file's own row needs to be listed: finished and not erased with anything above it.
+pub(crate) fn listed_file_condition() -> Condition {
+    let mut condition = Condition::all().add(Column::CompletedAt.into_expr().is_not_null());
     for (kind, column) in [
         (ScopeKind::Tenant, Column::TenantId),
         (ScopeKind::Space, Column::SpaceId),
         (ScopeKind::Record, Column::TaskId),
         (ScopeKind::File, Column::Id),
     ] {
-        query = query.filter(scope_has_tombstone(kind, column.into_expr()).not());
+        let id = Expr::col((Entity, column));
+        condition = condition.add(scope_has_tombstone(kind, id).not());
     }
-    query
+    condition
+}
+
+/// What a stored version needs to be readable: finished and not erased.
+pub(crate) fn live_version_condition() -> Condition {
+    let id = Expr::col((version::Entity, version::Column::Id));
+    Condition::all()
+        .add(Expr::col((version::Entity, version::Column::CompletedAt)).is_not_null())
+        .add(Expr::col((version::Entity, version::Column::ErasedAt)).is_null())
+        .add(scope_has_tombstone(ScopeKind::Version, id).not())
 }
 
 fn task_file_rank_expr() -> SimpleExpr {
