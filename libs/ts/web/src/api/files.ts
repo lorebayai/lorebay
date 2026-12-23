@@ -177,3 +177,33 @@ export const getSpaceFile = endpoint({
   surface: "web_api",
   caller: "web_session",
 });
+
+const latestResultSchema = z.object({
+  space: spaceIdentitySchema,
+  task: fileTaskSchema,
+  version: z.number().int().positive(),
+  delivered_at: z.string(),
+  review: z.string(),
+  to_review: z.boolean(),
+  agent: z.object({ id: z.string(), name: z.string() }),
+  files: z.array(spaceFileSummarySchema).readonly(),
+});
+
+export type LatestResultAnswer = z.output<typeof latestResultSchema>;
+
+export const listNamespaceResults = endpoint({
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/files",
+  input: z.object({
+    namespace: z.string(),
+    view: z.literal("results"),
+    limit: z.number().int().min(1).max(100).optional(),
+    cursor: z.string().optional(),
+  }),
+  answer: z.object({
+    items: z.array(latestResultSchema).readonly(),
+    next_cursor: z.string().nullable(),
+  }),
+  surface: "files_page",
+  caller: "web_session",
+});

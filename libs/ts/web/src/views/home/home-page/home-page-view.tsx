@@ -147,6 +147,8 @@ export type HomeSpaceWidget = {
 export interface HomePageViewProps {
   spaceWidgets?: Readonly<Partial<Record<string, HomeSpaceWidget>>>;
   frame?: HomeFrame;
+  /** The host page already draws the app shell, so the view draws only Home. */
+  embedded?: boolean;
   navigation: RouteNavigation;
   namespaceId: string;
   webBase?: string;
@@ -213,6 +215,8 @@ export interface HomePageViewProps {
   hostWidget?: Readonly<Record<string, ReactNode>>;
   setupCardLine?: ReactNode;
   homeEmpty?: ReactNode;
+  /** Kinds this server serves; the others are neither drawn nor offered. */
+  offered?: (kind: WidgetKind) => boolean;
 }
 const fullListPageSize = 8;
 const memberWidgetKinds: readonly WidgetKind[] = [
@@ -516,7 +520,7 @@ export function HomePageView(props: HomePageViewProps) {
   return (
     <PinUndoScope>
       <FrameWebBase.Provider value={base}>
-        {frame ? (
+        {frame && !props.embedded ? (
           <div className={css.host}>
             <AppFrame
               {...frame}
@@ -550,6 +554,7 @@ export function HomePageView(props: HomePageViewProps) {
 }
 
 function HomePageContent({
+  embedded,
   spaceWidgets,
   frame,
   navigation,
@@ -607,6 +612,7 @@ function HomePageContent({
   hostWidget,
   setupCardLine,
   homeEmpty,
+  offered,
   actionError,
   setActionError,
 }: HomePageViewProps & {
@@ -1126,7 +1132,7 @@ function HomePageContent({
   function openRequest(request: Request) {
     if (!canDecide || !allowedSpace(request.target.spaceId)) return;
     rememberFocus();
-    if (request.options) {
+    if (request.options && queue.onAnswer) {
       if (phone) {
         setRead(undefined);
         setSheetRequest(request);
@@ -1219,6 +1225,7 @@ function HomePageContent({
     );
   }
   function widgetAllowed(kind: WidgetKind, item?: LayoutItem) {
+    if (offered && !offered(kind)) return false;
     if (kind === "waiting") return canAnswer;
     if (kind === "start") return canStart;
     if (kind === "changes") return seen;
@@ -2129,7 +2136,7 @@ function HomePageContent({
                     })}
                   </span>
                 </h1>
-                {(!frame || phone) &&
+                {(!frame || embedded || phone) &&
                   ready &&
                   canEdit &&
                   !activeEdit &&
@@ -2361,7 +2368,12 @@ function HomePageContent({
                 onClose={() => {
                   editing.onPanelChange(null);
                 }}
-                templates={templates}
+                templates={templates.map((entry) => ({
+                  ...entry,
+                  items: entry.items.filter(
+                    ({ kind }) => !widgetKind(kind) || widgetAllowed(kind),
+                  ),
+                }))}
                 template={editing.layout.id}
                 onTemplate={(id) => {
                   onTemplateChange?.(id, actionScope());

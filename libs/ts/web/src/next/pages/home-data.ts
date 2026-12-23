@@ -1,0 +1,503 @@
+import "server-only";
+
+import type { ConnectedToolRecord } from "@lorebay/ui/connected-tools";
+
+import type { ListedAgent } from "../../api/agents";
+import { listAgents } from "../../api/agents";
+import type { FeedCard } from "../../api/catch-up";
+import { getDoneLately, type DoneLatelyFigure } from "../../api/figures";
+import { listNamespaceResults, type LatestResultAnswer } from "../../api/files";
+import type { HomeLayoutAnswer } from "../../api/home";
+import { listInbox } from "../../api/notifications";
+import { listWaitingFirst, type InboxRequest } from "../../api/requests";
+import { isReleased } from "../../capabilities";
+import { call } from "../../server/caller";
+import { endSessionOnRefusal } from "../../server/session";
+import { routePath } from "../../routes";
+import type {
+  HomeSecondaryData,
+  ResultCard,
+} from "../../views/home/home-page/secondary";
+import type { Request } from "../../views/spaces/requests/request";
+import { ageText, spaceOnlyTarget } from "../../views/spaces/requests/request";
+import type { Activity } from "../../views/catch-up/notifications/inbox/activity";
+import type {
+  HomeAgent,
+  HomeChange,
+  HomeContributor,
+} from "../../views/home/home-page/model";
+import { homeWidgets, type HomeSource } from "../../widgets";
+import { agentRow } from "./agents-data";
+import { readFeed } from "./feed-data";
+import { requestView } from "./inbox-projection";
+import { listUpdateActivity } from "../../views/catch-up/notifications/inbox/activity";
+
+const minuteMs = 60_000;
+
+export type HomeSpaceRef = { id: string; slug: string; name: string };
+
+export type HomeContext = {
+  namespace: string;
+  namespaceId: string;
+  userId: string;
+  personId: string;
+  spaces: readonly HomeSpaceRef[];
+  released: ReadonlySet<string>;
+  timeZone: string;
+  webBase: string;
+  nowMs: number;
+};
+
+export type HomeReads = {
+  queue: Request[];
+  agents: HomeAgent[];
+  contributors: Record<string, HomeContributor>;
+  changes: HomeChange[];
+  widgets: HomeSecondaryData;
+  failed: HomeSource[];
+};
+
+/** The sources the drawn widgets and the heading need, among those this server serves. */
+export function homeSources(
+  layout: HomeLayoutAnswer,
+  released: ReadonlySet<string>,
+): Set<HomeSource> {
+  const headingKinds = ["waiting_on_you", "since_you_looked"];
+  return new Set(
+    [...headingKinds, ...layout.widgets.map(({ kind }) => kind)].flatMap(
+      (kind) => {
+        const definition = homeWidgets[kind];
+        return definition?.source && released.has(definition.surface)
+          ? [definition.source]
+          : [];
+      },
+    ),
+  );
+}
+
+function today(context: HomeContext): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: context.timeZone,
+  }).format(context.nowMs);
+}
+
+function emptyData(context: HomeContext): HomeSecondaryData {
+  const date = today(context);
+  return {
+    today: date,
+    asOf: context.nowMs,
+    allGoals: [],
+    galleryRequests: [],
+    latestResults: [],
+    askedByYou: [],
+    feed: [],
+    live: [],
+    spend: [],
+    done: { today: date, weeks: [], goals: [] },
+    accepted: [],
+    knowledge: { reader: { id: context.personId }, batches: [] },
+    pinned: { pins: [] },
+    tools: [],
+    inaccessible: [],
+  };
+}
+
+function agePast(iso: string, nowMs: number): number {
+  return Math.max(0, Math.floor((nowMs - Date.parse(iso)) / minuteMs));
+}
+
+// A row with no task or goal opens in its space, which shows the request there.
+function requestPage(row: InboxRequest, context: HomeContext) {
+  if (!row.space) return undefined;
+  const scope = { namespace: context.namespace, space: row.space.slug };
+  const key = row.target?.key;
+  const path =
+    key && row.target?.kind === "goal"
+      ? routePath("goal", { ...scope, key })
+      : row.task
+        ? routePath("task", { ...scope, key: row.task.key })
+        : routePath("space", scope);
+  return new URL(path.slice(1), context.webBase.replace(/\/?$/u, "/")).href;
+}
+
+function waitingRequest(row: InboxRequest, context: HomeContext): Request {
+  const view = requestView(
+    row,
+    {
+      namespace: context.namespace,
+      namespaceId: context.namespaceId,
+      viewer: context.userId,
+    },
+    context.nowMs,
+  );
+  const href = requestPage(row, context);
+  const target = view.target.spaceOnly
+    ? spaceOnlyTarget(view.target.spaceId, row.asker.name ?? "", view.kind)
+    : view.target;
+  return { ...view, target: { ...target, href } };
+}
+
+function knowledgeBatch(
+  row: InboxRequest,
+  request: Request,
+  waitingOn: { id: string; name: string },
+): HomeSecondaryData["knowledge"]["batches"][number] | undefined {
+  const words = row.words;
+  if (!words || !("proposals" in words) || !row.space) return undefined;
+  if (row.target?.kind === "goal") return undefined;
+  const proposer =
+    row.asker.kind === "agent"
+      ? {
+          kind: "agent" as const,
+          id: row.asker.id,
+          name: row.asker.name,
+        }
+      : {
+          kind: "person" as const,
+          id: row.asker.id,
+          name: row.asker.name ?? "",
+        };
+  return {
+    id: row.id,
+    requestId: row.id,
+    proposer,
+    space: { id: row.space.id, name: row.space.name },
+    waitingOn,
+    changeCount: words.proposals.length,
+    entryTitles: words.proposals.flatMap((proposal) =>
+      "target" in proposal &&
+      typeof proposal.target === "object" &&
+      "key" in proposal.target
+        ? [proposal.target.key]
+        : [],
+    ),
+    age: request.age,
+    ageMinutes: request.minutes,
+    canReview: waitingOn.id === row.waits_on?.id,
+    href: request.target.href,
+  };
+}
+
+async function readWaiting(context: HomeContext) {
+  const answer = await call(listWaitingFirst, {
+    namespace: context.namespace,
+    view: "waiting",
+    limit: 100,
+  });
+  const queue = answer.items.map((row) => waitingRequest(row, context));
+  const batches = [
+    ...answer.items.map((row, index) =>
+      knowledgeBatch(row, queue[index] as Request, {
+        id: context.personId,
+        name: "You",
+      }),
+    ),
+    ...answer.also_decide.map(
+      (row) =>
+        row.waits_on &&
+        knowledgeBatch(row, waitingRequest(row, context), row.waits_on),
+    ),
+  ].flatMap((batch) => (batch ? [batch] : []));
+  return { queue, batches };
+}
+
+const changeGroups = ["goal", "task", "request", "knowledge"];
+
+function spaceChanges(cards: readonly FeedCard[]): HomeChange[] {
+  const parts = new Map<string, number[]>();
+  for (const card of cards) {
+    const counts = parts.get(card.space.id) ?? [0, 0, 0, 0, 0];
+    const at = changeGroups.indexOf(card.record.kind);
+    const group = at < 0 ? changeGroups.length : at;
+    counts[group] = (counts[group] ?? 0) + card.count;
+    parts.set(card.space.id, counts);
+  }
+  return [...parts].map(([space, counts]) => ({ space, parts: counts }));
+}
+
+const feedKinds = {
+  goal: "Goal",
+  task: "Result",
+  request: "Question",
+  knowledge: "Knowledge",
+} as const;
+
+function feedRow(
+  card: FeedCard,
+  unread: boolean,
+  context: HomeContext,
+): Activity {
+  const line = card.lines[0];
+  const actor = line?.actor;
+  const scope = { namespace: context.namespace, space: card.space.slug };
+  const key = card.record.key;
+  const path =
+    key && (card.record.kind === "goal" || card.record.kind === "task")
+      ? routePath(card.record.kind, { ...scope, key })
+      : routePath("space_feed", scope);
+  return {
+    id: card.id,
+    object: card.record.title,
+    title: card.record.title,
+    by: actor?.kind === "agent" ? actor.name : undefined,
+    actor: actor?.kind === "person" ? actor.name : undefined,
+    note: line?.text ?? "",
+    kind: feedKinds[card.record.kind as keyof typeof feedKinds],
+    space: card.space.id,
+    minutes: agePast(card.newest_at, context.nowMs),
+    unread,
+    href: new URL(path.slice(1), context.webBase.replace(/\/?$/u, "/")).href,
+  };
+}
+
+async function readChanges(context: HomeContext) {
+  const seen = isReleased("seen_state", context.released);
+  const data = await readFeed(
+    { namespace: context.namespace, kind: [] },
+    seen,
+    false,
+  );
+  const unseen = seen ? data.items : [];
+  const earlier = data.earlier?.items ?? [];
+  return {
+    changes: spaceChanges(unseen),
+    feed: [
+      ...unseen.map((card) => feedRow(card, true, context)),
+      ...(seen ? earlier : data.items).map((card) =>
+        feedRow(card, false, context),
+      ),
+    ],
+  };
+}
+
+const agentStates = {
+  "Waiting on you": "Waiting",
+  "Waiting on another person": "Waiting",
+  Quiet: "Quiet",
+  Working: "Working",
+  Idle: "Idle",
+} as const;
+
+const tints = { "tint-1": 1, "tint-2": 2, "tint-3": 3 } as const;
+
+function homeAgent(item: ListedAgent, context: HomeContext) {
+  const { record } = agentRow(item, {
+    nowMs: context.nowMs,
+    timeZone: context.timeZone,
+    viewerId: context.personId,
+    namespaceSlug: context.namespace,
+    webBase: context.webBase,
+  });
+  const tint = tints[record.tone as keyof typeof tints];
+  const space = record.task?.spaceId ?? item.spaces[0]?.id;
+  const agent: HomeAgent = {
+    id: item.id,
+    name: item.name,
+    space: space ?? "",
+    harness: record.harness,
+    tint,
+    state: agentStates[record.status],
+    task: record.task && {
+      title: record.task.title,
+      update: record.line,
+      step: 0,
+      total: 0,
+    },
+    vendor: record.vendor,
+    connection: item.connection,
+  };
+  return agent;
+}
+
+const toolStates: Record<string, ConnectedToolRecord["status"]["state"]> = {
+  connected: "live",
+  needs_sign_in: "needs-sign-in",
+  unused: "unused",
+  waiting_for_ok: "waiting-ok",
+  disconnected: "disconnected",
+};
+
+function agentTools(
+  item: ListedAgent,
+  agent: HomeAgent,
+  context: HomeContext,
+): ConnectedToolRecord[] {
+  const day = new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: context.timeZone,
+  });
+  const date = (iso: string | null) =>
+    iso ? day.format(new Date(iso)) : undefined;
+  return item.sign_ins.map((signIn) => ({
+    id: signIn.id,
+    name: signIn.tool.name,
+    agent: {
+      id: agent.id,
+      name: agent.name,
+      harness: agent.harness,
+      tint: agent.tint,
+    },
+    spaceIds: item.spaces.map(({ id }) => id),
+    status: { state: toolStates[signIn.state] ?? "live" },
+    firstUsed: date(signIn.first_used_at),
+    lastUsed: date(signIn.last_used_at),
+  }));
+}
+
+async function readAgents(context: HomeContext) {
+  const { items } = await call(listAgents, {
+    namespace: context.namespace,
+    limit: 100,
+  });
+  const agents = items.map((item) => homeAgent(item, context));
+  return {
+    agents: agents.filter(({ space }) => space),
+    tools: items.flatMap((item, index) =>
+      agentTools(item, agents[index] as HomeAgent, context),
+    ),
+    contributors: Object.fromEntries(
+      agents.map(({ name, harness, tint }) => [name, { name, harness, tint }]),
+    ),
+  };
+}
+
+const covers: Record<string, ResultCard["cover"]> = {
+  slides: "slide",
+  spreadsheet: "grid",
+  csv: "grid",
+};
+
+const reviews: Record<string, ResultCard["state"]> = {
+  accepted: "accepted",
+  changes_requested: "returned",
+  declined: "declined",
+};
+
+function resultCard(
+  result: LatestResultAnswer,
+  context: HomeContext,
+): ResultCard | undefined {
+  const [file] = result.files;
+  if (!file) return undefined;
+  const scope = { namespace: context.namespace, space: result.space.slug };
+  const path = routePath("task", { ...scope, key: result.task.key });
+  const minutes = agePast(result.delivered_at, context.nowMs);
+  return {
+    id: result.task.task_id,
+    title: result.task.title,
+    agent: result.agent.name,
+    spaceId: result.space.id,
+    href: new URL(path.slice(1), context.webBase.replace(/\/?$/u, "/")).href,
+    cover: covers[file.kind] ?? "page",
+    state: result.to_review
+      ? "to-review"
+      : (reviews[result.review] ?? "delivered"),
+    ageMinutes: minutes,
+    age: ageText(minutes),
+    file: file.title,
+    version: file.version ? `v${String(file.version)}` : undefined,
+  };
+}
+
+async function readResults(context: HomeContext) {
+  const { items } = await call(listNamespaceResults, {
+    namespace: context.namespace,
+    view: "results",
+    limit: 20,
+  });
+  return items.flatMap((item) => resultCard(item, context) ?? []);
+}
+
+function doneWeeks(
+  figure: DoneLatelyFigure,
+): HomeSecondaryData["done"]["weeks"] {
+  const zone = figure.window.time_zone;
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: zone });
+  return figure.items.flatMap(({ refs, points }) => {
+    const space = refs[0];
+    return space
+      ? points.map((point) => ({
+          spaceId: space.id,
+          weekOf: day.format(new Date(point.start)),
+          goalsAchieved: 0,
+          resultsAccepted: point.accepted,
+        }))
+      : [];
+  });
+}
+
+type Outcome<T> = { ok: true; value: T } | { ok: false };
+
+async function attempt<T>(
+  address: string,
+  needed: boolean,
+  read: () => Promise<T>,
+): Promise<Outcome<T | undefined>> {
+  if (!needed) return { ok: true, value: undefined };
+  try {
+    return { ok: true, value: await read() };
+  } catch (error) {
+    endSessionOnRefusal(error, address);
+    return { ok: false };
+  }
+}
+
+/** Reads each needed source once; a failed one marks only its own widgets. */
+export async function readHome(
+  address: string,
+  context: HomeContext,
+  sources: ReadonlySet<HomeSource>,
+): Promise<HomeReads> {
+  const [waiting, changes, agents, results, done] = await Promise.all([
+    attempt(address, sources.has("waiting"), () => readWaiting(context)),
+    attempt(address, sources.has("feed"), () => readChanges(context)),
+    attempt(address, sources.has("agents"), () => readAgents(context)),
+    attempt(address, sources.has("results"), () => readResults(context)),
+    attempt(address, sources.has("done"), () =>
+      call(getDoneLately, { namespace: context.namespace }),
+    ),
+  ]);
+  const data = emptyData(context);
+  const outcomes = { waiting, feed: changes, agents, results, done };
+  const queue = (waiting.ok && waiting.value?.queue) || [];
+  return {
+    queue,
+    agents: (agents.ok && agents.value?.agents) || [],
+    contributors: (agents.ok && agents.value?.contributors) || {},
+    changes: (changes.ok && changes.value?.changes) || [],
+    widgets: {
+      ...data,
+      galleryRequests: queue,
+      knowledge: {
+        ...data.knowledge,
+        batches: (waiting.ok && waiting.value?.batches) || [],
+      },
+      feed: (changes.ok && changes.value?.feed) || [],
+      tools: (agents.ok && agents.value?.tools) || [],
+      latestResults: (results.ok && results.value) || [],
+      done:
+        done.ok && done.value
+          ? { ...data.done, weeks: doneWeeks(done.value) }
+          : data.done,
+    },
+    failed: (Object.keys(outcomes) as HomeSource[]).filter(
+      (source) => !outcomes[source].ok,
+    ),
+  };
+}
+
+export async function readPersonalUpdates(context: HomeContext) {
+  const { items } = await call(listInbox, {
+    namespace: context.namespace,
+    limit: 20,
+  });
+  return items.map((update) => {
+    const activity = listUpdateActivity(update, context.nowMs);
+    return {
+      id: update.id,
+      title: activity.object ?? activity.text ?? activity.note,
+      detail: activity.note,
+    };
+  });
+}

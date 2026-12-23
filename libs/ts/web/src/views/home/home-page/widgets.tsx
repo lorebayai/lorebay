@@ -536,28 +536,28 @@ export function WaitingContents({
             <>
               {!readOnly && (
                 <div className={css.decisionAnswers}>
-                  {first.options
-                    ? onAnswer && (
-                        <HomeAnswer
-                          request={first}
-                          phone={phone}
-                          actor={actor}
-                          shortcuts={shortcuts}
-                          navigation={navigation}
-                          onAnswer={onAnswer}
-                        />
-                      )
-                    : onOpenRequest && (
-                        <Button
-                          size={phone ? "touch" : "md"}
-                          variant={quiet ? "secondary" : "primary"}
-                          onClick={() => {
-                            onOpenRequest(first);
-                          }}
-                        >
-                          Review
-                        </Button>
-                      )}
+                  {first.options && onAnswer ? (
+                    <HomeAnswer
+                      request={first}
+                      phone={phone}
+                      actor={actor}
+                      shortcuts={shortcuts}
+                      navigation={navigation}
+                      onAnswer={onAnswer}
+                    />
+                  ) : (
+                    onOpenRequest && (
+                      <Button
+                        size={phone ? "touch" : "md"}
+                        variant={quiet ? "secondary" : "primary"}
+                        onClick={() => {
+                          onOpenRequest(first);
+                        }}
+                      >
+                        {first.options ? "Answer" : "Review"}
+                      </Button>
+                    )
+                  )}
                 </div>
               )}
               {receipt && <Receipt receipt={receipt} />}
