@@ -225,6 +225,8 @@ function record(
             : "Question asked",
       };
     case "outcome": {
+      // A withdrawn request closes with nothing decided and no one to name.
+      if (!row.record.resolution) return undefined;
       const asked = requestWording(row.record);
       const { mark, by, answer } = decided(row.record);
       return {
@@ -234,7 +236,7 @@ function record(
         title: answer ?? asked,
         mark,
         detail:
-          [answer && `“${asked}”`, row.record.resolution?.channel]
+          [answer && `“${asked}”`, row.record.resolution.channel]
             .filter(Boolean)
             .join(" · ") || undefined,
       };
