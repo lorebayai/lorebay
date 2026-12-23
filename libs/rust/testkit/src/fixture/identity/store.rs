@@ -282,6 +282,7 @@ macro_rules! __identity_store {
             fn refusal_error(value: &Value) -> Option<AccountChangeError> {
                 match value["refusal"].as_str()? {
                     "platform_failure" => Some(AccountChangeError::PlatformFailure),
+                    "provider_sign_in_required" => Some(AccountChangeError::ProviderSignInRequired),
                     "email_unavailable" => Some(AccountChangeError::EmailUnavailable),
                     "password_unchanged" => Some(AccountChangeError::PasswordUnchanged),
                     "password_rule" => Some(AccountChangeError::PasswordRule {

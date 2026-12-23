@@ -111,10 +111,24 @@ pub(super) struct JournalingBlobStore {
     entries: Arc<Mutex<Vec<JournalEntry>>>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct RecordedEmailChange {
+    pub has_credential: bool,
+    pub account_id: String,
+    pub email: String,
+    pub session_id: Option<String>,
+    pub key: IdempotencyKey,
+    pub reason: EmailChangeReason,
+}
+
+type EmailChangeHold = Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>;
+
 #[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(super) struct RecordingAccountStore {
     inner: Arc<dyn AccountStore>,
+    #[builder(default = false)]
+    delegate_delete: bool,
     #[builder(default = Arc::new(AtomicBool::new(false)))]
     fail_delete: Arc<AtomicBool>,
     #[builder(default = Arc::new(Mutex::new(Vec::new())))]
@@ -123,6 +137,12 @@ pub(super) struct RecordingAccountStore {
     fail_end_other_sessions: Arc<AtomicBool>,
     #[builder(default = Arc::default())]
     ended_other_sessions: Arc<Mutex<Vec<(String, IdempotencyKey)>>>,
+    #[builder(default = Arc::default())]
+    email_changes: Arc<Mutex<Vec<RecordedEmailChange>>>,
+    #[builder(default = Arc::default())]
+    email_change_hold: Arc<Mutex<EmailChangeHold>>,
+    #[builder(default = Arc::default())]
+    email_change_mode: Arc<Mutex<Option<FlowMode>>>,
 }
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
@@ -335,6 +355,30 @@ impl RecordingAccountStore {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
+
+    pub fn email_changes(&self) -> Vec<RecordedEmailChange> {
+        self.email_changes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn hold_next_email_change(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (entered_tx, entered_rx) = oneshot::channel();
+        let (resume_tx, resume_rx) = oneshot::channel();
+        *self
+            .email_change_hold
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some((entered_tx, resume_rx));
+        (entered_rx, resume_tx)
+    }
+
+    pub fn set_email_change_mode(&self, mode: FlowMode) {
+        *self
+            .email_change_mode
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(mode);
+    }
 }
 
 impl AccountStore for RecordingAccountStore {
@@ -351,8 +395,31 @@ impl AccountStore for RecordingAccountStore {
         key: IdempotencyKey,
         reason: EmailChangeReason,
     ) -> BoxFuture<'a, Result<EmailChange, AccountChangeError>> {
-        self.inner
-            .change_email(credential, account_id, email, session_id, key, reason)
+        self.email_changes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(RecordedEmailChange {
+                has_credential: credential.is_some(),
+                account_id: account_id.to_owned(),
+                email: email.to_owned(),
+                session_id: session_id.map(str::to_owned),
+                key,
+                reason,
+            });
+        let hold = self
+            .email_change_hold
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        Box::pin(async move {
+            if let Some((entered, resume)) = hold {
+                let _ = entered.send(());
+                let _ = resume.await;
+            }
+            self.inner
+                .change_email(credential, account_id, email, session_id, key, reason)
+                .await
+        })
     }
 
     fn check_password<'a>(
@@ -381,6 +448,9 @@ impl AccountStore for RecordingAccountStore {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push((credential.is_some(), identity.clone()));
+        if self.delegate_delete {
+            return self.inner.delete(credential, identity);
+        }
         let fail = self.fail_delete.load(Ordering::Acquire);
         Box::pin(async move {
             if fail {
@@ -407,6 +477,14 @@ impl AccountStore for RecordingAccountStore {
     }
 
     fn flow_mode(&self, flow: AccountFlow) -> Option<FlowMode> {
+        if flow == AccountFlow::EmailChange
+            && let Some(mode) = *self
+                .email_change_mode
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        {
+            return Some(mode);
+        }
         self.inner.flow_mode(flow)
     }
 
