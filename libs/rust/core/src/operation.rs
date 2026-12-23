@@ -2167,6 +2167,34 @@ impl<'a> Write<'a> {
     ) -> InterfaceResult<Allowance> {
         self.begin(Some(caller))?;
         self.current_operation = Some(WriteOperation::JoinSpace);
+        self.ask_join(caller, space, (name, new_agent), pass).await
+    }
+
+    /// Asks the join policy for a space this write created; a refusal or a hold ends the write.
+    pub(crate) async fn ask_created_space_join(
+        &mut self,
+        caller: &Caller,
+        space: &str,
+        agent: (&str, bool),
+    ) -> Result<(), SpaceError> {
+        match self.ask_join(caller, space, agent, JoinPass::First).await? {
+            Allowance::Allowed => Ok(()),
+            Allowance::Refused(refusal) => Err(CallerError::Refused(refusal).into()),
+            // No join is left waiting, since the space is rolled back with the write.
+            Allowance::Hold(held) => Err(SpaceAccessError::AgentJoinWaiting {
+                detail: format!("Nothing was created. {}", held.line),
+            }
+            .into()),
+        }
+    }
+
+    async fn ask_join(
+        &mut self,
+        caller: &Caller,
+        space: &str,
+        (name, new_agent): (&str, bool),
+        pass: JoinPass,
+    ) -> InterfaceResult<Allowance> {
         self.join_new_agent = new_agent;
         let target = CallTarget::AgentJoin { space, name };
         let space = self.plan_space(caller, target).await?;

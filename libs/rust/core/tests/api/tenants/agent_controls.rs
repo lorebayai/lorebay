@@ -628,7 +628,8 @@ async fn assert_departure_once(fixture: &Fixture, last_space: &str) -> Result<()
         lorebay_core::create_space_for_agent(
             state,
             &personal,
-            NewSpace::new("Unavailable".into(), None)?
+            NewSpace::new("Unavailable".into(), None)?,
+            false
         )
         .await,
         Err(lorebay_core::SpaceError::FeatureUnsupported)
@@ -637,6 +638,7 @@ async fn assert_departure_once(fixture: &Fixture, last_space: &str) -> Result<()
         state,
         &fixture.agent,
         NewSpace::new("Agent-owned work".into(), None)?,
+        false,
     )
     .await?;
     assert_eq!(created.space.role, lorebay_core::SpaceRole::Contributor);

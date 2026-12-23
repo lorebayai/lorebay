@@ -1662,10 +1662,13 @@ pub fn space_address(web_base: &str, namespace: &str, slug: &str) -> String {
 }
 
 /// Creates a space and admits an already verified agent in the same write.
+///
+/// Asks the join policy, with `new_agent` as a join of this agent would have it.
 pub async fn create_space_for_agent_in(
     write: &mut Write<'_>,
     caller: &Caller,
     mut input: NewSpace,
+    new_agent: bool,
 ) -> Result<CreatedAgentSpace, SpaceError> {
     caller.agent()?;
     check_personal_release(write.state().settings(), caller.tenant_kind)?;
@@ -1674,6 +1677,11 @@ pub async fn create_space_for_agent_in(
         .begin_space_for_agent(caller, input.visibility)
         .await?;
     let (authorized, caller_person, _) = create_begun_space(write, caller, input).await?;
+    let agent = caller.agent.as_ref().ok_or(CallerError::AgentNotNamed)?;
+    let space_id = authorized.space.id.to_string();
+    write
+        .ask_created_space_join(caller, &space_id, (&agent.name, new_agent))
+        .await?;
     super::agent_members::admit_created_agent(write, caller, authorized.space.clone())
         .await
         .map_err(anyhow::Error::from)?;
@@ -1700,10 +1708,11 @@ pub async fn create_space_for_agent(
     state: &LibraryState,
     caller: &Caller,
     input: NewSpace,
+    new_agent: bool,
 ) -> Result<CreatedAgentSpace, SpaceError> {
     caller.agent()?;
     state
-        .run_write(async |write| create_space_for_agent_in(write, caller, input).await)
+        .run_write(async |write| create_space_for_agent_in(write, caller, input, new_agent).await)
         .await
 }
 

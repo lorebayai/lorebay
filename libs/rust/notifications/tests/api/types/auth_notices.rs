@@ -920,6 +920,7 @@ async fn admission_sources(
         state,
         &named,
         lorebay_core::NewSpace::new("Agent board".into(), None)?,
+        false,
     )
     .await?;
     state
