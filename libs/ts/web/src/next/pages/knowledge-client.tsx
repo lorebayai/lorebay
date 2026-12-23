@@ -106,6 +106,8 @@ export interface KnowledgeClientProps {
   webBase: string;
   spaceName: string;
   role: "owner" | "admin" | "contributor" | "viewer" | null;
+  /** The space is archived or held. */
+  readOnly?: boolean;
   personalContext?: {
     sessionKey: string;
     access: PersonalContextAccess;
@@ -259,6 +261,7 @@ function KnowledgeWorkspace({
   webBase,
   spaceName,
   role,
+  readOnly,
   personalContext,
   viewer,
   resolved,
@@ -409,6 +412,7 @@ function KnowledgeWorkspace({
     latestEditorRef.current = editor;
   }, [editor]);
   const canWrite =
+    !readOnly &&
     scene.navigation.permissions?.has("write_content") === true &&
     role !== null &&
     role !== "viewer";
@@ -1358,6 +1362,7 @@ function KnowledgeWorkspace({
         webBase={webBase}
         spaceName={spaceName}
         root={resolved.root}
+        edge={readOnly ? "readonly" : undefined}
         personalContext={
           personalContext && contextSource
             ? { ...personalContext, source: contextSource }
