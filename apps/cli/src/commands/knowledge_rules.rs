@@ -8,7 +8,7 @@ use crate::error::Result;
 use crate::http::invalid_response;
 use crate::output::Outcome;
 
-use super::{Listing, display_field, page_outcome, read_page};
+use super::{Listing, display_field, page_outcome, read_page, shown_of_total};
 
 pub(super) async fn list(store: &Store, supplied: Option<&str>, page: Page) -> Result<Outcome> {
     let space = Space::required(store, supplied, KNOWLEDGE_GROUP)?;
@@ -30,7 +30,7 @@ pub(super) async fn list(store: &Store, supplied: Option<&str>, page: Page) -> R
         .with_human_header(notice.to_owned())
         .with_human_header(line.to_owned());
     if outcome.next.is_some() {
-        outcome = outcome.with_human_footer(format!("{shown} of {total} shown."));
+        outcome = outcome.with_human_footer(shown_of_total(None, shown, total));
     }
     outcome
         .body
