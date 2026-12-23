@@ -19,11 +19,11 @@ export const hostedAccountAuth: WebAuth = {
   ...ossAuth,
   async handOffSignUp(form) {
     await record("handOffSignUp", { form });
-    if (form.email.startsWith("taken"))
+    if (form.email.startsWith("blocked"))
       return {
         kind: "refused",
         code: "validation.failed",
-        sentence: "Use another email address.",
+        sentence: "That email address can't sign up here.",
         field: "email",
       };
     return {
@@ -35,6 +35,12 @@ export const hostedAccountAuth: WebAuth = {
   },
   async resendConfirmation(form, cookies) {
     await record("resendConfirmation", { form, cookies });
+    if (form.email.startsWith("limited"))
+      return {
+        kind: "refused",
+        code: "rate.limited",
+        sentence: "Try again in 40 minutes.",
+      };
     return { kind: "sent" };
   },
   async signIn(form) {

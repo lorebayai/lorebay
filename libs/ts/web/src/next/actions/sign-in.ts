@@ -4,7 +4,7 @@ import { host } from "@host";
 import { cookies } from "next/headers";
 import { z } from "zod";
 
-import { resendConfirmation, startOidc } from "../../api/accounts";
+import { startOidc } from "../../api/accounts";
 import { isReleased, releasedSurfaces } from "../../capabilities";
 import { readAccountDiscovery } from "../../server/discovery";
 import { takeFreshChallenge } from "../../server/fresh-challenge";
@@ -91,14 +91,12 @@ export async function signInAction(
   }
 
   if (intent === "resend") {
-    const email = resendConfirmation.input.safeParse({
-      email: formText(form, "email"),
-    });
+    const email = emailInput.safeParse(formText(form, "email"));
     if (!email.success) return { ok: false, code: "validation.failed", draft };
-    draft.login = email.data.email;
+    draft.login = email.data;
     const result = await resendConfirmationEmail({
       from: "sign_in",
-      email: email.data.email,
+      email: email.data,
     });
     return { ...result, draft };
   }

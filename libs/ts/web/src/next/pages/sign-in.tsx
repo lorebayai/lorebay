@@ -7,6 +7,7 @@ import {
   documentBotCheck,
   entryMethods,
   releasedEntryAddress,
+  signUpDrawn,
 } from "../auth/account-entry";
 import { returnPath } from "../auth/auth-action";
 import {
@@ -41,7 +42,7 @@ export default withAuthPageRetry(async function SignInPage() {
       botCheck={botCheck}
       delivery={botCheck ? await challengeDelivery() : undefined}
       signUpHref={
-        signUpOffered(discovery, false)
+        signUpOffered(discovery, false) && signUpDrawn(discovery, false)
           ? releasedEntryAddress("sign_up", released, next)
           : undefined
       }

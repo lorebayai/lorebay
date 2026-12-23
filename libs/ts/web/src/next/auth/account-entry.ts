@@ -54,6 +54,14 @@ export function emailSignUpOffered(discovery: AccountDiscovery) {
   );
 }
 
+/** Whether the sign-up page has a way to draw: the email form, or without a setup link a provider. */
+export function signUpDrawn(discovery: AccountDiscovery, setup: boolean) {
+  return (
+    emailSignUpOffered(discovery) ||
+    (!setup && entryMethods(discovery).providers.length > 0)
+  );
+}
+
 export function entryMethods(discovery: AccountDiscovery) {
   const { sign_in_methods: methods } = discovery.capabilities;
   const released = releasedSurfaces(discovery);

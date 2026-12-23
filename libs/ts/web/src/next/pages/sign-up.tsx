@@ -13,6 +13,7 @@ import {
   emailSignUpOffered,
   entryMethods,
   releasedEntryAddress,
+  signUpDrawn,
 } from "../auth/account-entry";
 import { returnPath } from "../auth/auth-action";
 import {
@@ -54,9 +55,7 @@ export async function SignUpPageContent({
   const choices = setup ? [] : providers;
   if (
     signUpOffered(discovery, Boolean(setup)) &&
-    !offered.password &&
-    !offered.emailLink &&
-    choices.length === 0
+    !signUpDrawn(discovery, Boolean(setup))
   )
     return <AuthLinkNotice access={{ address: url.href }} />;
   const botCheck = await documentBotCheck(

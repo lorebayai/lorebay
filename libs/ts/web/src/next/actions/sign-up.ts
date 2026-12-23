@@ -3,11 +3,7 @@
 import { host } from "@host";
 import { z } from "zod";
 
-import {
-  createAccount,
-  resendConfirmation,
-  startOidc,
-} from "../../api/accounts";
+import { createAccount, startOidc } from "../../api/accounts";
 import {
   isReleased,
   releasedSurfaces,
@@ -230,14 +226,15 @@ export async function signUpAction(
   }
 
   if (intent === "resend") {
-    const input = resendConfirmation.input.safeParse({ email: draft.email });
-    if (!input.success || !signUp)
-      return { ok: false, code: "validation.failed", ...retry };
-    const result = await resendConfirmationEmail({
-      from: "sign_up",
-      email: input.data.email,
-      signUp,
-    });
+    const input = emailInput.safeParse(draft.email);
+    if (!signUp) return { ok: false, code: "validation.failed", ...retry };
+    const result = input.success
+      ? await resendConfirmationEmail({
+          from: "sign_up",
+          email: input.data,
+          signUp,
+        })
+      : ({ ok: false, code: "validation.failed" } as const);
     return {
       ...result,
       draft: previous?.draft ?? draft,

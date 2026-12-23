@@ -151,6 +151,9 @@ export function SignUpClient({
             <SignUpEmailSentView
               email={email}
               resend={resend}
+              notice={
+                resend.failed ? refusalNotice(result, outdated) : undefined
+              }
               changeEmailForm={result.signUp ? changeEmailForm : undefined}
             />
           )}

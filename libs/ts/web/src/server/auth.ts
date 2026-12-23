@@ -147,7 +147,10 @@ export interface WebAuth {
     form: SignUpForm,
     setupLink?: SetupLinkContext,
   ): Promise<AuthAnswer>;
-  /** Sends the confirmation link again; `cookies` are the ones on the request. */
+  /**
+   * Sends the confirmation link again. `email` is unverified: match it to the receipt or to the sign-in proof in `cookies`, and pace it.
+   * An adapter bounds each call it makes in time; `ossAuth` stops at 10 seconds.
+   */
   resendConfirmation(
     form: ResendConfirmation,
     cookies: SessionCookies,

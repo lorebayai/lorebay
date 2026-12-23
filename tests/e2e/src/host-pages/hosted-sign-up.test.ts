@@ -2,7 +2,8 @@ import { expect } from "../index";
 import { test as base } from "./fixture";
 
 const test = base.extend({ variant: "hosted" });
-const email = "elena@rowanfield.example";
+const email = "r&d@rowanfield.example";
+const limited = "limited@rowanfield.example";
 const botCheckScript = `
   window.turnstile = {
     render(node, { callback }) {
@@ -30,7 +31,7 @@ test("web/account/accounts: Sign up through the account store, send the link aga
   await expect(page.getByText("Use at least 8 characters.")).toBeVisible();
   await expect(create).toBeVisible();
   await nameField.fill("Elena Ortiz");
-  await emailField.fill("taken@rowanfield.example");
+  await emailField.fill("blocked@rowanfield.example");
   await passwordField.fill("seven77");
   await create.click();
   await expect(passwordField).toHaveAttribute("aria-invalid", "true");
@@ -38,9 +39,11 @@ test("web/account/accounts: Sign up through the account store, send the link aga
 
   await passwordField.fill("eight888");
   await create.click();
-  await expect(page.getByText("Use another email address.")).toBeVisible();
+  await expect(
+    page.getByText("That email address can't sign up here."),
+  ).toBeVisible();
   await expect(nameField).toHaveValue("Elena Ortiz");
-  await expect(emailField).toHaveValue("taken@rowanfield.example");
+  await expect(emailField).toHaveValue("blocked@rowanfield.example");
 
   await emailField.fill(email);
   await create.click();
@@ -74,11 +77,23 @@ test("web/account/accounts: Sign up through the account store, send the link aga
   await expect(page.getByText(email)).toBeVisible();
   expect(calls.at(-1)).toMatchObject({ form: { replaces: "receipt-1" } });
 
+  await page.getByRole("button", { name: "Change it" }).click();
+  await emailField.fill(limited);
+  await passwordField.fill("eight888");
+  await create.click();
+  await page.getByRole("button", { name: "Send it again" }).click();
+  await expect(
+    page.getByText("Try again in 40 minutes.").first(),
+  ).toBeVisible();
+
   hostRun.backend.set({ recovery: false });
   await page.goto(discovery.bases.web + "/sign-up");
   await expect(
     page.getByText("This server's web doesn't show this page."),
   ).toBeVisible();
+  await page.goto(discovery.bases.web + "/sign-in");
+  await expect(create).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Sign up" })).toHaveCount(0);
 
   await page.route("https://challenges.cloudflare.com/**", (route) =>
     route.fulfill({ contentType: "text/javascript", body: botCheckScript }),
@@ -111,4 +126,13 @@ test("web/account/accounts: Send the confirmation again from Sign in", async ({
     form: { from: "sign_in", email },
     cookies: { "lorebay-fixture-proof": "proof" },
   });
+
+  await page.goto(discovery.bases.web + "/sign-in");
+  await page.getByLabel("Username or email", { exact: true }).fill(limited);
+  await page.getByLabel("Password", { exact: true }).fill("eight888");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByRole("button", { name: "Send it again" }).click();
+  await expect(
+    page.getByText("Try again in 40 minutes.").first(),
+  ).toBeVisible();
 });

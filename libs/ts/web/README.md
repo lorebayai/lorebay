@@ -96,4 +96,5 @@ provider on the sign-in page carries no token.
 When account creation returns a session, `handOffSignUp` sets its cookies and continues to the return path.
 When it sends a link, it answers `check_email` at the form's own address with an opaque `signUp` receipt.
 `run` returns Core's `sign_up`, kept out of addresses, logs and cookies. Change it passes the receipt back
-as `replaces`; both account pages' Send it again calls `resendConfirmation`.
+as `replaces`; both account pages' Send it again calls `resendConfirmation`, whose `email` is unverified:
+the adapter matches it to the receipt or the sign-in proof, and paces it. It bounds its calls in time.
