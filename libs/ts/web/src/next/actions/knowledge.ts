@@ -33,7 +33,7 @@ const scopeFields = {
   space: liveSlug,
   idempotencyKey: z.uuidv7(),
 };
-// Carried by the writes that send a draft.
+// Carried by the writes that send typed text.
 const reader = z.string().min(1);
 const entryTarget = { ...scopeFields, entry: z.string().min(1) };
 const proposalTarget = {
@@ -84,6 +84,8 @@ const approveSchema = z.strictObject(proposalTarget);
 const dismissSchema = z.strictObject({ ...scopeFields, proposal: z.uuidv7() });
 const declineSchema = z.strictObject({
   ...proposalTarget,
+  // The request page declines without one.
+  reader: reader.optional(),
   selectedId: z.string().nullable(),
   text: z.string().optional(),
 });

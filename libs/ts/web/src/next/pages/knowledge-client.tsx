@@ -1228,6 +1228,7 @@ function KnowledgeWorkspace({
               })
             : await declineProposalAction({
                 ...common,
+                reader,
                 selectedId: decision.declineValue?.selectedId ?? null,
                 text: decision.declineValue?.text,
               });
