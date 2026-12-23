@@ -1438,6 +1438,7 @@ function TasksListScenario({
                     setJoinView("connect");
                   }}
                   onToolChange={setToolId}
+                  onShowMessage={setToolId}
                   onConnectStart={() => {
                     setConnected(true);
                     setJoinView("prompt");

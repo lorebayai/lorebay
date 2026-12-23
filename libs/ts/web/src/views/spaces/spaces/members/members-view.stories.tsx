@@ -394,7 +394,7 @@ export const MemberJoinPromptCopyRefused: Story = {
     );
     await expect(
       await page.findByLabelText("Join prompt to copy by hand"),
-    ).toHaveTextContent(/Join Crew launch in Rowanfield/u);
+    ).toHaveTextContent(/join my Lorebay space crew-launch/u);
   },
 };
 

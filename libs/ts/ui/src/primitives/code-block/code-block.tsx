@@ -163,7 +163,8 @@ export function CodeBlock({
           }
         >
           <code>
-            {variant === "command" && (
+            {/* A "!" command goes to a coding tool's own prompt, not a shell's. */}
+            {variant === "command" && !text.startsWith("! ") && (
               <span className={styles.prompt} aria-hidden="true">
                 {"$ "}
               </span>

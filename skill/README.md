@@ -12,12 +12,12 @@ commands), `PreToolUse`, `PostToolUse` (renewal, choices) and `Stop`.
 Install the CLI and sign in with `lorebay login --device --server <url>`; see
 the [root README](../README.md#getting-started) and
 [apps/cli/README.md](../apps/cli/README.md). Install the plugin from this
-repo's marketplace at the server's release tag (`v0.1.4`), or `main` for a
-server built from `main`. `<url>` is the server's HTTPS origin, such as
-`https://lorebay.example.com:8443` (OAuth rejects `http://` outside
-`localhost`, `127.0.0.1` and `::1`). `<mcp>` is your namespace's MCP address
-from Lorebay's connect step or `bases.mcp` in `curl <url>/v1/discovery` plus
-`/` and your namespace slug (from `lorebay namespace list`).
+repo's marketplace at the server's release tag (`v0.1.4`) or `main`; a server
+built with `LOREBAY_SOURCE_REF=<ref>` names that ref. `<url>` is the server's
+HTTPS origin, such as `https://lorebay.example.com:8443` (OAuth rejects
+`http://` outside `localhost`, `127.0.0.1` and `::1`). `<mcp>` is your
+namespace's MCP address from Lorebay's connect step, or `bases.mcp` in
+`curl <url>/v1/discovery` plus `/` and your namespace slug.
 
 With a private CA, set up each machine before the commands below: add `<server
 address> lorebay.example.com` to hosts, keep `ca.crt` at a fixed path (e.g.
@@ -61,9 +61,9 @@ remove the marketplace (`claude plugin marketplace remove lorebay` or `codex
 plugin marketplace remove lorebay`) and reinstall. Remove old manual links
 (`~/.claude/skills/lorebay`, `~/.agents/skills/lorebay`) so it loads once.
 
-Sign in and confirm the tool connection in the browser. Give the agent its name
-and `lorebay space join-prompt <space>` output; it calls `join_space` (another
-connection or agent asks for sponsor consent via browser link). Space and Host
+Sign in and confirm the tool connection in the browser. Give the agent the
+`lorebay space join-prompt <space> --prompt-only` output; it calls `join_space`
+(another connection or agent asks for sponsor consent via browser link). Space and Host
 approvals must pass before work starts. Each repo or folder's agent, space and
 server live in `${CLAUDE_PLUGIN_DATA}/choices.json` (fallback
 `$CLAUDE_CONFIG_DIR/lorebay-choices.json`) for Claude Code and

@@ -37,10 +37,18 @@ import { withPageQuery } from "../../routes/web-address";
 import { newIdempotencyKey } from "../../shell/action-result";
 import { filled } from "../../slots";
 import { noticeDate } from "../../tables/notice-change";
+import { joinTool } from "./join-tools";
+import { TextLines } from "../../views/agents/join-prompt/connect-steps";
 import {
-  ConnectSteps,
-  TextLines,
-} from "../../views/agents/join-prompt/connect-steps";
+  ConnectMessage,
+  messageWords,
+  type MessageToolId,
+} from "../../views/agents/join-prompt/connect-message";
+import {
+  AddressStep,
+  ClaudeConnect,
+  type JoinTool,
+} from "../../views/agents/join-prompt/join-view";
 import css from "./space-settings-client.module.css";
 import { ActionDialog } from "../../shell/dialog-parts";
 import type { RouteNavigation } from "../../shell/route-navigation";
@@ -107,8 +115,7 @@ export interface SpaceSettingsClientProps {
 
 const toolChoices: readonly { code: JoinPromptTool; label: string }[] = [
   { code: "claude-code", label: "Claude Code" },
-  { code: "claude-app", label: "Claude app" },
-  { code: "chatgpt", label: "ChatGPT" },
+  { code: "claude-app", label: "Claude" },
   { code: "codex", label: "Codex" },
   { code: "cursor", label: "Cursor" },
   { code: "copilot-cli", label: "Copilot CLI" },
@@ -147,9 +154,17 @@ type ConfirmationState =
       readonly kind: "connect";
       readonly tool: JoinPromptTool;
       readonly label: string;
-      readonly step: string;
+      readonly view: JoinTool;
+      readonly prompt: string;
+      /** Asked for by someone who already has a connected tool. */
+      readonly shown?: boolean;
+      readonly status?: string;
       readonly error?: string;
     };
+
+function messageToolFor(code: string): MessageToolId | undefined {
+  return code === "claude-code" || code === "codex" ? code : undefined;
+}
 
 function toolLabelFor(code: string): string {
   return toolChoices.find((choice) => choice.code === code)?.label ?? code;
@@ -190,20 +205,22 @@ function settingsAddress(
 function joinPromptEndpoint(
   webBase: string,
   namespaceSlug: string,
-  spaceSlug: string,
+  spaceId: string,
   tool: JoinPromptTool,
 ): string {
   const url = new URL(webBase.replace(/\/+$/u, "") + "/web/join-prompt");
   url.searchParams.set("namespace", namespaceSlug);
-  url.searchParams.set("space", spaceSlug);
+  // A slug can be renamed and then taken by another space; the ID stays this one.
+  url.searchParams.set("space", spaceId);
   url.searchParams.set("tool", tool);
+  url.searchParams.set("connect_step", "true");
   return url.toString();
 }
 
 async function fetchJoinPrompt(
   webBase: string,
   namespaceSlug: string,
-  spaceSlug: string,
+  spaceId: string,
   tool: JoinPromptTool,
 ): Promise<
   | { readonly ok: true; readonly answer: JoinPromptAnswer }
@@ -211,7 +228,7 @@ async function fetchJoinPrompt(
 > {
   try {
     const response = await fetch(
-      joinPromptEndpoint(webBase, namespaceSlug, spaceSlug, tool),
+      joinPromptEndpoint(webBase, namespaceSlug, spaceId, tool),
       { cache: "no-store" },
     );
     if (response.status === 401) {
@@ -232,7 +249,7 @@ async function fetchJoinPrompt(
       };
     }
     const parsed = joinPromptAnswer.safeParse(await response.json());
-    if (!parsed.success) {
+    if (!parsed.success || parsed.data.space.id !== spaceId) {
       return { ok: false, detail: joinPromptReadError };
     }
     return { ok: true, answer: parsed.data };
@@ -456,7 +473,7 @@ export function SpaceSettingsClient({
       const result = await fetchJoinPrompt(
         webBase,
         namespace.slug,
-        space.slug,
+        space.id,
         code,
       );
       if (!result.ok) {
@@ -489,12 +506,48 @@ export function SpaceSettingsClient({
           kind: "connect",
           tool: code,
           label,
-          step: next.connect_step,
+          view: joinTool(code, next, {
+            namespaceSlug: namespace.slug,
+            webBase,
+          }),
+          prompt: next.prompt,
         });
       }
     } finally {
       inFlightRef.current = false;
       setPending(null);
+    }
+  }
+
+  async function showMessage(tool: MessageToolId) {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    setRefusal(undefined);
+    try {
+      const result = await fetchJoinPrompt(
+        webBase,
+        namespace.slug,
+        space.id,
+        tool,
+      );
+      if (!result.ok) {
+        if (result.reload) window.location.reload();
+        else setRefusal(result.detail);
+        return;
+      }
+      setConfirmation({
+        kind: "connect",
+        tool,
+        label: toolLabelFor(tool),
+        view: joinTool(tool, result.answer, {
+          namespaceSlug: namespace.slug,
+          webBase,
+        }),
+        prompt: result.answer.prompt,
+        shown: true,
+      });
+    } finally {
+      inFlightRef.current = false;
     }
   }
 
@@ -504,14 +557,16 @@ export function SpaceSettingsClient({
     inFlightRef.current = true;
     setPending({ kind: "connect" });
     setConfirmation((current) =>
-      current?.kind === "connect" ? { ...current, error: undefined } : current,
+      current?.kind === "connect"
+        ? { ...current, status: undefined, error: undefined }
+        : current,
     );
 
     try {
       const result = await fetchJoinPrompt(
         webBase,
         namespace.slug,
-        space.slug,
+        space.id,
         confirmation.tool,
       );
       if (!result.ok) {
@@ -536,16 +591,16 @@ export function SpaceSettingsClient({
           },
       );
       setManualCopy(undefined);
-      const label = confirmation.label;
-      setConfirmation(undefined);
       if (next.connected_tool) {
         const connectedLabel = toolLabelFor(next.connected_tool);
+        setConfirmation(undefined);
         setReceipt(`${connectedLabel} is connected.`);
         setRefusal(undefined);
         setSaved(undefined);
       } else {
-        setRefusal(
-          `${label} hasn’t connected yet. Finish signing in from ${label}, then check again.`,
+        const status = `${confirmation.label} hasn’t connected yet.`;
+        setConfirmation((current) =>
+          current?.kind === "connect" ? { ...current, status } : current,
         );
       }
     } finally {
@@ -675,6 +730,11 @@ export function SpaceSettingsClient({
     ? toolLabelFor(joinPrompt.connected_tool)
     : undefined;
 
+  const connectedMessageTool = messageToolFor(joinPrompt?.connected_tool ?? "");
+  // The view opens no dialog for a held space or a reader, so neither is offered the message.
+  const mayShowMessage =
+    !space.held && Boolean(navigation.permissions?.has("write_content"));
+
   const generalRows: readonly SpaceSetting[] = [
     {
       id: "name",
@@ -790,9 +850,23 @@ export function SpaceSettingsClient({
       id: "tool",
       label: "Connected tool",
       value: joinPrompt?.connected_tool ? (
-        <ToolName tool={joinPrompt.connected_tool}>
-          {`${toolLabelFor(joinPrompt.connected_tool)} is connected`}
-        </ToolName>
+        <>
+          <ToolName tool={joinPrompt.connected_tool}>
+            {`${toolLabelFor(joinPrompt.connected_tool)} is connected`}
+          </ToolName>
+          {connectedMessageTool && mayShowMessage && (
+            <Button
+              className={css.showMessage}
+              variant="ghost"
+              size={phone ? "touch" : "sm"}
+              onClick={() => {
+                void showMessage(connectedMessageTool);
+              }}
+            >
+              {messageWords[connectedMessageTool].showMessage}
+            </Button>
+          )}
+        </>
       ) : (
         "Choose the tool you use with your agent."
       ),
@@ -1012,18 +1086,53 @@ export function SpaceSettingsClient({
       },
     };
   } else if (confirmation?.kind === "connect" && joinPrompt) {
+    const { shown = false, view, prompt } = confirmation;
     viewConfirmation = {
       kind: "action",
       title: `Connect ${confirmation.label}`,
-      description:
-        "Finish connecting in your tool, then paste this space’s join prompt into its chat.",
-      children: <ConnectSteps step={confirmation.step} />,
-      label: "I connected the tool",
-      cancelLabel: "Cancel",
+      description: undefined,
+      children:
+        view.kind === "message" ? (
+          <ConnectMessage
+            tool={view.id}
+            space={space.name}
+            message={view.message}
+            byHand={view.byHand}
+            shown={shown}
+            phone={phone}
+            offline={false}
+          />
+        ) : view.kind === "chat" ? (
+          <ClaudeConnect
+            tool={view}
+            prompt={prompt}
+            server=""
+            connection="ready"
+            phone={phone}
+            offline={false}
+            navigation={navigation}
+            onConnectStart={() => undefined}
+            onAdmin={() => undefined}
+            onCheck={() => undefined}
+          />
+        ) : (
+          <AddressStep
+            tool={view}
+            phone={phone}
+            offline={false}
+            navigation={navigation}
+            onConnectStart={() => undefined}
+          />
+        ),
+      label: shown ? "Done" : "Check connection",
+      cancelLabel: null,
+      quiet: true,
+      status: confirmation.status,
       pending: pending?.kind === "connect",
       error: confirmation.error,
       onConfirm: () => {
-        void confirmConnect();
+        if (shown) setConfirmation(undefined);
+        else void confirmConnect();
       },
     };
   } else if (confirmation?.kind === "visibility") {

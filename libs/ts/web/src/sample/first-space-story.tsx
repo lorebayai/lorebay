@@ -65,12 +65,17 @@ function FirstSpaceContent({
           tool={tool}
           connection={connection}
           server={server}
+          ownServer={[agentServer, ""].includes(server.trim())}
           onServerChange={setServer}
           onTargetChange={() => undefined}
           onConnect={() => {
             setView("connect");
           }}
           onToolChange={setToolId}
+          onShowMessage={(id) => {
+            setToolId(id);
+            setConnections((prior) => ({ ...prior, [id]: "shown" }));
+          }}
           onConnectStart={() => {
             connect("waiting");
           }}

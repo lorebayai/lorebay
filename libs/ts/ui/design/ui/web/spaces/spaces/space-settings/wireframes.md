@@ -10,7 +10,8 @@ General, Access, Agents and the Danger zone, in that order, then Advanced,
 collapsed. Access holds who can find the space, the role people join with and
 who adds people: Owners and Admins, or Contributors too. Connected tool shows the connect step while the lead has no
 connected tool, as the join prompt control does in
-[Agents screens](../../../agents/overview.md). An active space's Delete line has no button;
+[Agents screens](../../../agents/overview.md). Its dialog has
+Check connection, and stays open saying so while the tool hasn't connected. An active space's Delete line has no button;
 an archived space's adds [ Delete… ].
 
 Advanced, opened: the role agents join with, whether a new one waits for an

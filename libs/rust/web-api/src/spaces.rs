@@ -459,6 +459,8 @@ pub(crate) struct JoinPromptResponse {
     join_code: String,
     mcp_address: String,
     prompt: String,
+    /// The message to paste into Claude Code or Codex; null for every other tool.
+    connect_message: Option<String>,
     connect_step: Option<String>,
     connected_tool: Option<String>,
 }
@@ -470,6 +472,7 @@ impl From<lorebay_core::SpaceJoinPrompt> for JoinPromptResponse {
             join_code: prompt.join_code,
             mcp_address: prompt.mcp_address,
             prompt: prompt.prompt,
+            connect_message: prompt.connect_message,
             connect_step: prompt.connect_step,
             connected_tool: prompt.connected_tool,
         }

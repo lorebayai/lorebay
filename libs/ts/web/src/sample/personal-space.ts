@@ -1,5 +1,5 @@
 import { routePath } from "../routes";
-import { sampleBases } from "./ways-in";
+import { sampleJoinPrompt } from "./crew-join-prompt";
 import type { RosterPerson } from "../views/spaces/spaces/members/members-model";
 import type { FrameSpace } from "../shell/app-frame";
 import { agent, world } from "@lorebay/ui/story-data";
@@ -83,10 +83,7 @@ export function personalSpaceJoinPrompt(
   code: string,
   namespace = world.me.personal,
 ) {
-  return [
-    `Join ${name} in your personal namespace at ${sampleBases.mcp}/${namespace}. Join code ${code}.`,
-    "Keep this space’s material in this space.",
-  ].join("\n");
+  return sampleJoinPrompt(name, namespace, code);
 }
 
 export const personalSpaceHolder: RosterPerson = {

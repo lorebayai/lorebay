@@ -5,70 +5,102 @@ The Join prompt screen's text wireframes, one state per heading. [Agents screens
 ## Copy the join prompt
 
 On My agents, Copy the join prompt is a companion card on a computer and
-a sheet on a phone. Until the person has a connected tool in the org, it
-leads with connecting one. When the person picks Claude app, its step is
-two numbered pictures of the app’s settings. The connector’s name and
-Rowanfield’s address each have Copy. Lorebay's skill is the connected
-state's last step. A coding tool's step is one command, as
-[Connect a tool](#connect-a-tool) shows. Nothing is picked on a first
-visit; later, the person's last pick is.
+a sheet on a phone. Once the person has a connected tool in the org, it says
+which one, "Claude Code is connected ✓", offers the prompt to paste with
+Copy a prompt for your agent, and ends with "Connect another tool ›". The
+tool named is the one used most recently. For Claude Code a quiet line,
+"Not connected on this computer? Show the message", opens its
+[message](#connect-a-tool); for Codex it reads "Not connected here, or using
+another organization? Show the message".
 
-The picker also holds ChatGPT, Cursor, Copilot CLI, Gemini CLI and Other
-compatible tool, and "Open in Claude ›" sits beside Copy. The Space field starts on the space the person
-joined last and shows plain text for a person in one space.
-
-"Can't add connectors? ›" reads "Your workspace admin adds connectors in
-Claude. Send them this link." with Copy link. Once the person copies
-it, the picker stays. The waiting line replaces the steps until the
-Claude app connects or the person picks another tool.
-
-The link opens this page, which needs no sign-in, names no org and reads
-the same for any address. It gives the connector name and address to
-copy, then the two steps to add them in Claude.
-
-Once the person has a connected tool in the org, the control names the
-tool of their most recently used one. When the picked tool connects while
-the control is open, it turns to this state within 3 seconds.
-
-The last step opens a picture of where the skill goes, with "Get Lorebay's
-skill ›", which downloads its one file, and [ Done ], and stays until the
-person chooses Done or ✕. A coding tool's plugin carries the skill, so
-"Claude Code is connected ✓" has no last step. When the person's agent
-joins Annual plans while the control is open, the first line turns to
-"Harbor joined Annual plans ✓ · Open My agents ›" within 3 seconds.
-
-On a phone the control opens as a sheet, in the same two states.
-The tools stay grouped and their marks appear beside their names.
-The pictures turn one at a time.
+Without a connected tool it opens as [Connect a tool](#connect-a-tool) does.
+The Space field starts on the space the person joined last and shows plain
+text for a person in one space.
 
 Stories in Storybook
 
 - Copy the join prompt
 - Copy the join prompt on a phone
-- Pick a tool
-- Tool connected
-- Connector instructions for a workspace admin
+- Copy the join prompt, no connected tool
+- Copy the join prompt, no connected tool on a phone
+- Connected, message shown
+- Connected, message shown on a phone
+- Join prompt copy refused
 
 ## Connect a tool
 
-Opened from "Connect a tool ›" and "Connect another tool ›", with the
-picked tool selected. Its command or steps appear below the picker and
-carry Rowanfield’s address for agents.
+Opened from "Connect a tool ›" and "Connect another tool ›". The tools
+stand in one row, Claude, Claude Code and Codex first, and More holds the
+rest. Nothing is picked on a first visit. A tool that is already connected
+goes straight to the prompt to paste.
 
-Selecting a chat app shows its two pictures, with the connector's name and
-Rowanfield’s address to copy, and, where the app's connection doesn't carry the
-skill, ends with the quiet link "Lorebay's skill ›", which opens the app's skill
-picture. A coding tool’s instructions end with "Plugin commands ›", which lists
-the plugin's own controls. Other compatible tool shows its server address with
-Copy, "Lorebay's skill ›", "How it signs in ›" and "Not connected yet",
-together.
+Claude Code and Codex get one sentence, the message's first paragraph in a
+box with "Show the whole message ›", Copy the message, which always copies
+all of it, and three short steps.
 
-The last line, "Advanced ▸ Use another server", opens a server address,
-the server giving the page unless the person names another server, which
-then applies to every command, connector step and skill on the page.
+Copying the message turns on the waiting line, "Waiting for Claude Code…".
+When the tool connects, the line reads "Claude Code is connected. Go back
+and tell it you're signed in." For Codex it reads "Codex is connected. Start
+a new chat in Codex and paste the message again." and the button becomes
+Copy the message again. A wait that runs out reads "Codex hasn’t connected
+yet." with Check connection. When the clipboard refuses, the message is
+selected above "Copy the selected message by hand."
+
+Do it by hand opens the tool's own commands, each with Copy.
+
+Claude gets three numbered steps: open its connector settings, paste the
+connector's name and Rowanfield's address, then paste the prompt into a new
+chat. The name and the address are plain text with a copy icon. "My company
+manages Claude" swaps the first two steps for asking an owner of the Claude
+organization, with Copy admin link. Once the link is copied, the steps give
+way to "Waiting for your admin" with Check connection and Copy link again.
+Every tool under More gets the address to copy, a link to Lorebay's skill
+and the prompt to paste, as two numbered steps.
+
+"Use another server" opens a server address. While it names another server,
+the step reads "Copy the address from that server’s own page.", since the
+code and the address on this page belong to this server alone.
+
+The link for an owner of a Claude organization opens a page that needs no
+sign-in, names no org and reads the same for any address. It gives the
+connector name and address to copy, then where to add them in Claude.
+
+On a phone the control is a sheet with the same states, and Claude's steps
+start "Set this up on a computer. After that it works in Claude on your
+phone too."
 
 Stories in Storybook
 
 - Connect a tool
 - Connect a tool on a phone
 - Connect a tool, three tools
+- Pick a tool
+- Pick a tool on a phone
+- Connect Codex
+- Connect Codex on a phone
+- Whole message shown
+- Do it by hand
+- Connect Claude
+- Connect Claude on a phone
+- Connect Cursor
+- Connect Cursor on a phone
+- Connector instructions for a workspace admin
+- Waiting for Claude Code
+- Waiting for Claude Code on a phone
+- Waiting for Codex
+- Waiting for Codex on a phone
+- Tool connected
+- Tool connected on a phone
+- Connection expired
+- Connection expired on a phone
+- Waiting for Admin
+- Waiting for Admin on a phone
+- Offline
+- Long space name
+- Connect tools to another server
+- Message copy refused
+- Chat connector name copy refused
+- Connection address copy refused
+- Admin link copy refused
+- Admin link recopy refused
+- Other tool address copy refused
