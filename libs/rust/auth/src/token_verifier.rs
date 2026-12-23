@@ -9,7 +9,7 @@ use sea_orm::{DatabaseConnection, TransactionTrait};
 use typed_builder::TypedBuilder;
 
 use crate::caller_resolver::{VerifierParts, map_verification_refusal};
-use crate::domain::access::{PersonSignIn, verify_agent};
+use crate::domain::access::{PersonSignIn, save_use, verify_agent};
 use crate::domain::account_deletion::{refuse_deleted_account, refuse_deleted_identity};
 use crate::domain::person_sign_in::{self, LoginError};
 use crate::domain::session::{session_idle_cutoff, session_is_live};
@@ -165,13 +165,17 @@ async fn verify_outside_session(
     }
     let current_hour = truncate_hour(now);
     if truncate_hour(wire_time(session.last_used_at)) != current_hour {
-        let write = parts.database.begin_write().await?;
-        SessionRepository::builder()
-            .connection(&write)
-            .build()
-            .touch(session.id, stored_time(current_hour)?)
-            .await?;
-        parts.database.commit_write(write).await?;
+        save_use(parts.identity.use_saved_within, async {
+            let write = parts.database.begin_write().await?;
+            SessionRepository::builder()
+                .connection(&write)
+                .build()
+                .touch(session.id, stored_time(current_hour)?)
+                .await?;
+            parts.database.commit_write(write).await?;
+            Ok(())
+        })
+        .await;
     }
     Ok(Some(
         Verified::builder()
@@ -192,7 +196,9 @@ async fn verify_person_token(parts: &VerifierParts, claims: Claims) -> Result<Op
         .and_then(DateTime::from_timestamp_secs);
     let audiences = claims.aud.clone();
     let claim_tenant = claims.tenant_id.clone();
-    match person_sign_in::verify(&parts.database, claims, parts.clock.as_ref()).await {
+    let clock = parts.clock.as_ref();
+    let within = parts.identity.use_saved_within;
+    match person_sign_in::verify(&parts.database, claims, clock, within).await {
         Ok(caller) => {
             if claim_tenant.as_deref() != Some(caller.tenant_id.as_str()) {
                 return Ok(None);

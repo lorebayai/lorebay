@@ -1,4 +1,6 @@
 use std::cmp::Ordering;
+use std::future::Future;
+use std::time::Duration;
 
 use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_core::{
@@ -9,6 +11,8 @@ use lorebay_core::{
 use lorebay_types::{Clock, unix_millis};
 use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr};
 use thiserror::Error;
+use tokio::time::timeout;
+use tracing::warn;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -298,6 +302,16 @@ fn agent_token_ids(claims: &Claims) -> Result<(Uuid, Uuid), AccessError> {
     let account_id = stored_id(&claims.sub).ok_or(AccessError::Unauthorized)?;
     let sign_in_id = stored_id(&claims.sid).ok_or(AccessError::Unauthorized)?;
     Ok((account_id, sign_in_id))
+}
+
+/// Saves a sign-in's last use within `within`; the call has passed, so a failure only warns.
+pub(crate) async fn save_use(within: Duration, write: impl Future<Output = anyhow::Result<()>>) {
+    let failure = match timeout(within, write).await {
+        Ok(Ok(())) => return,
+        Ok(Err(error)) => error,
+        Err(elapsed) => elapsed.into(),
+    };
+    warn!(error = %format_args!("{failure:#}"), "could not save a sign-in's last use");
 }
 
 pub(super) async fn lock_account_link(

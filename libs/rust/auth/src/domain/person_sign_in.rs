@@ -32,7 +32,7 @@ use url::Url;
 
 use super::access::{
     AccessError, PersonCaller, PersonSignIn, account_has_active_person, linked_caller_person,
-    linked_person, lock_account_link, tenant_kind,
+    linked_person, lock_account_link, save_use, tenant_kind,
 };
 use super::account_deletion::refuse_deleted_account;
 use super::authorization::CLI_CLIENT_ID;
@@ -136,6 +136,8 @@ pub struct Identity {
     pub(crate) sign_up_window: FixedRateLimit,
     pub(crate) device_window: FixedRateLimit,
     pub(crate) device_verification_window: FixedRateLimit,
+    /// The longest one save of a sign-in's last use may take.
+    pub(crate) use_saved_within: Duration,
     #[builder(default = Arc::new(Notify::new()))]
     pub(crate) account_changes: Arc<Notify>,
     #[builder(default = password_check_slots())]
@@ -213,6 +215,7 @@ impl Identity {
             .sign_up_window(sign_up)
             .device_window(device)
             .device_verification_window(device_verification)
+            .use_saved_within(Duration::from_millis(config.sign_in_use_saved_within_ms))
             .setup_link_used(parts.get::<Arc<dyn SetupLinkUsedCallback>>())
             .build())
     }
@@ -1105,6 +1108,7 @@ pub(crate) async fn verify(
     database: &Database,
     claims: Claims,
     clock: &dyn Clock,
+    use_saved_within: Duration,
 ) -> Result<PersonCaller, LoginError> {
     if claims.kind != TokenKind::PersonSignIn {
         return Err(LoginError::Unauthorized);
@@ -1127,13 +1131,17 @@ pub(crate) async fn verify(
     .await?;
     let current_hour = truncate_hour(now);
     if truncate_hour(wire_time(sign_in.last_used_at)) != current_hour {
-        let write = database.begin_write().await?;
-        PersonSignInRepository::builder()
-            .connection(&write)
-            .build()
-            .touch_last_used(sign_in.id, stored_time(current_hour)?)
-            .await?;
-        database.commit_write(write).await?;
+        save_use(use_saved_within, async {
+            let write = database.begin_write().await?;
+            PersonSignInRepository::builder()
+                .connection(&write)
+                .build()
+                .touch_last_used(sign_in.id, stored_time(current_hour)?)
+                .await?;
+            database.commit_write(write).await?;
+            Ok(())
+        })
+        .await;
     }
     Ok(PersonCaller::builder()
         .expires_at(

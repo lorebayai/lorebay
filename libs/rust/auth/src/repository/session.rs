@@ -143,6 +143,7 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
         Entity::update_many()
             .col_expr(Column::LastUsedAt, Expr::value(hour))
             .filter(Column::Id.eq(id))
+            .filter(Column::LastUsedAt.lt(hour))
             .exec(self.connection)
             .await?;
         Ok(())
