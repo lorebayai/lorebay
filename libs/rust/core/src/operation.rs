@@ -1800,9 +1800,6 @@ impl<'a> Write<'a> {
             .await??;
         self.allow_space_creation(&sponsor, visibility).await?;
         self.caller = Some(caller.clone());
-        if let Some(agent) = &caller.agent {
-            self.charge_agent_write(&agent.id, &agent.name).await??;
-        }
         Ok(())
     }
 
@@ -2208,14 +2205,52 @@ impl<'a> Write<'a> {
     ) -> InterfaceResult<Allowance> {
         self.begin(Some(caller))?;
         self.current_operation = Some(WriteOperation::JoinSpace);
+        self.ask_join(caller, (space, None), (name, new_agent), pass)
+            .await
+    }
+
+    /// Asks the join policy for a space this write is about to create; a refusal or a hold ends it.
+    pub(crate) async fn ask_created_space_join(
+        &mut self,
+        caller: &Caller,
+        space: &TargetSpace,
+        agent: (&str, bool),
+    ) -> Result<(), SpaceError> {
+        let target = (space.id.as_str(), Some(space));
+        match self
+            .ask_join(caller, target, agent, JoinPass::First)
+            .await?
+        {
+            Allowance::Allowed => Ok(()),
+            Allowance::Refused(refusal) => Err(CallerError::Refused(refusal).into()),
+            Allowance::Hold(held) => Err(SpaceAccessError::AgentJoinWaiting {
+                detail: format!("Nothing was created. {}", held.line),
+            }
+            .into()),
+        }
+    }
+
+    async fn ask_join(
+        &mut self,
+        caller: &Caller,
+        (space, checked): (&str, Option<&TargetSpace>),
+        (name, new_agent): (&str, bool),
+        pass: JoinPass,
+    ) -> InterfaceResult<Allowance> {
         self.join_new_agent = new_agent;
         let target = CallTarget::AgentJoin { space, name };
-        let space = self.plan_space(caller, target).await?;
+        let planned = if let Some(checked) = checked {
+            self.planned_space = Some(Some(require_stored_id(&checked.id)?));
+            None
+        } else {
+            self.plan_space(caller, target).await?
+        };
+        let space = checked.or(planned.as_ref());
         let call = CallContext {
             caller,
             operation: CallOperation::Write(WriteOperation::JoinSpace),
             target,
-            space: space.as_ref(),
+            space,
             person_add: None,
             new_agent,
         };
@@ -2230,7 +2265,7 @@ impl<'a> Write<'a> {
                 .allow_write(
                     caller,
                     WriteOperation::JoinSpace,
-                    space.as_ref().map(|space| space.id.as_str()),
+                    space.map(|space| space.id.as_str()),
                     None,
                 )
                 .await?
