@@ -89,6 +89,9 @@ type Found = Omit<Notice, "back"> & {
   within?: { namespace: string; space?: { slug: string; name: string } };
 };
 
+/** A record's read, with its own page where it has one. */
+type Read = Found & { page?: string };
+
 function fileNotice(
   file: { key: string; title?: string; name: string } | { tombstone: string },
   space: string,
@@ -196,7 +199,7 @@ async function knowledgeNotice(
   spaceName: string,
   ref: string,
   query: URLSearchParams,
-): Promise<Found> {
+): Promise<Read> {
   const r = numberParam(query, "r");
   const [entry, newest] = await Promise.all([
     call(getKnowledge, { ...scope, entry: ref, r }),
@@ -227,6 +230,7 @@ async function knowledgeNotice(
       space: spaceName,
     },
     change,
+    page: routePath("knowledge", { ...scope, path: current.path }),
   };
 }
 
@@ -236,7 +240,7 @@ async function readObject(
   spaceName: string,
   ref: string,
   query: URLSearchParams,
-): Promise<Found> {
+): Promise<Read> {
   switch (kind) {
     case "goal": {
       const goal = await call(getGoal, {
@@ -261,6 +265,7 @@ async function readObject(
           title: task.title,
           space: task.space.name,
         },
+        page: routePath("task", { ...scope, key: task.key }),
       };
     }
     case "knowledge":
@@ -271,7 +276,12 @@ async function readObject(
         file: ref,
         v: noticeFileVersion(query),
       });
-      return fileNotice(file, spaceName);
+      // The file page shows only a file that a task delivered.
+      const page =
+        "tombstone" in file || !file.task
+          ? undefined
+          : routePath("file", { ...scope, path: file.key });
+      return { ...fileNotice(file, spaceName), page };
     }
   }
 }
@@ -306,6 +316,21 @@ function shortChange(
   if (link.version && link.latest_version && link.version < link.latest_version)
     return newerChange(t, link.latest_version, link.version);
   return own;
+}
+
+/** A record that still stands opens its page; the notice says what happened to the others. */
+function openRecord(
+  { notice }: { notice?: string | null },
+  { page, change }: Read,
+  query: URLSearchParams,
+) {
+  if (!page || notice || change?.kind === "removed") return;
+  redirectWithPageQuery(
+    host.bases.web,
+    webAddress(host.bases, page).href,
+    query,
+    ["namespace"],
+  );
 }
 
 const shortLinks = {
@@ -396,6 +421,7 @@ async function shortNotice(
       fileQuery,
     );
     const change = notice.change ?? shortChange(t, link, undefined);
+    openRecord(link, { ...notice, change }, fileQuery);
     return { ...notice, change, within };
   }
   // Other explained links may name a version that's gone.
@@ -410,6 +436,7 @@ async function shortNotice(
           link.key ?? link.id,
           read,
         );
+  openRecord(link, notice, query);
   return { ...notice, change: shortChange(t, link, notice.change), within };
 }
 
@@ -550,6 +577,18 @@ async function followStandIn(match: RouteMatch, query: URLSearchParams) {
   );
 }
 
+async function readFileFound(
+  match: RouteMatch,
+  query: URLSearchParams,
+  leadRequired: boolean,
+): Promise<Found> {
+  return resolveNotice(match, query, leadRequired).catch((error: unknown) => {
+    if (isDeletedVersion(error))
+      return { change: serverChange(error.detail ?? "File version deleted.") };
+    throw error;
+  });
+}
+
 async function readFileNoticeFrame(frame: LinkNoticeViewProps["frame"]) {
   const namespace = frame === "shell" ? await pageNamespace() : undefined;
   return { namespace, readAt: Date.now() };
@@ -580,6 +619,11 @@ export default async function LinkNoticePage() {
     await requireViewer(address);
     await gate(match.id);
     noticeFileVersion(parsed.searchParams);
+    // A link redirects while the page renders, so Back never returns to the link.
+    if (match.id === "file_link")
+      await guardedRead(address, () =>
+        readFileFound(match, parsed.searchParams, false),
+      );
     const { namespace, readAt } = await readFileNoticeFrame(frame);
     const pathname = parsed.pathname;
     const search = parsed.search;
@@ -590,17 +634,11 @@ export default async function LinkNoticePage() {
       const current = matchRoute(relativePath(pathname), readPageRoutes());
       if (!current) notFound();
       const access = await gate(current.id);
-      const found = await resolveNotice(
+      const found = await readFileFound(
         current,
         new URLSearchParams(search),
         access.kind === "open" && audience === "space_lead",
-      ).catch((error: unknown) => {
-        if (isDeletedVersion(error))
-          return {
-            change: serverChange(error.detail ?? "File version deleted."),
-          };
-        throw error;
-      });
+      );
       return finishNotice(found, new URL(pathname, host.bases.web).pathname);
     }
     return (
