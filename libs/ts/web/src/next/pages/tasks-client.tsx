@@ -16,6 +16,7 @@ import {
   sceneRouteHref,
   type SceneNavigation,
 } from "../../shell/route-navigation";
+import { useAppRefresh } from "../../shell/navigation";
 import { useSpacePanelKept } from "../layouts/space-panel";
 import { stylesFor } from "../../views/spaces/tasks/tasks-list/task-appearance";
 import {
@@ -185,6 +186,7 @@ export function TasksClient({
   canConnect: boolean;
 }) {
   const router = useRouter();
+  const refresh = useAppRefresh();
   const { key: openTask } = useParams<{ key?: string }>();
   const phone = usePhone();
   const { keptRecord, clearKeptRecord, panelOpen } = useSpacePanelKept();
@@ -347,9 +349,7 @@ export function TasksClient({
       keptTask={keptRecord}
       onAddress={onAddress}
       onOpen={onOpen}
-      onRetry={() => {
-        router.refresh();
-      }}
+      onRetry={refresh}
     />
   );
 }

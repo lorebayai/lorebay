@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { z } from "zod";
 
@@ -12,6 +11,7 @@ import type {
 import { emailOffered } from "../../capabilities";
 import { routePath } from "../../routes";
 import { newIdempotencyKey } from "../../shell/action-result";
+import { useAppRefresh } from "../../shell/navigation";
 import {
   formatDigestHour,
   preferencesFromSettings,
@@ -72,7 +72,7 @@ export function SettingsNotificationsClient({
   capabilities: Pick<Capabilities, "notifier_channels">;
   initialSettings?: NotificationSettings;
 }) {
-  const router = useRouter();
+  const refresh = useAppRefresh();
   const returnPath = routePath("settings_notifications");
   const hasEmail = emailOffered(capabilities) && initialSettings !== undefined;
 
@@ -190,7 +190,7 @@ export function SettingsNotificationsClient({
     } finally {
       drainingRef.current = false;
       if (committedInBatch) {
-        router.refresh();
+        refresh();
       }
     }
   };
@@ -240,9 +240,7 @@ export function SettingsNotificationsClient({
             saveError={saveError}
             onPreferencesChange={handlePreferencesChange}
             onUnmute={() => {}}
-            onRetry={() => {
-              router.refresh();
-            }}
+            onRetry={refresh}
             preview={preview}
             previewOpen={previewOpen}
             onPreviewOpenChange={setPreviewOpen}

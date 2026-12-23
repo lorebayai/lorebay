@@ -217,8 +217,9 @@ function ProfileContent({
     props.onDelete &&
     matchesDeletion(account, deletion),
   );
+  // An open text edit stays through a drop, so what is typed isn't lost.
   const active =
-    offline ||
+    (offline && (props.panel === "photo" || props.panel === "delete")) ||
     (props.panel === "photo" && !props.onSavePhoto) ||
     (props.panel === "delete" && !canDelete) ||
     (props.panel !== null &&
@@ -229,7 +230,8 @@ function ProfileContent({
       ? null
       : props.panel;
   const previousPanel = useRef<ProfilePanel | null>(null);
-  const blocked = offline || save?.state === "saving" || deleting;
+  const busy = save?.state === "saving" || deleting;
+  const blocked = offline || busy;
 
   useLayoutEffect(() => {
     // The main landmark survives account and availability changes within Profile.
@@ -247,7 +249,7 @@ function ProfileContent({
   }, [active, profile]);
 
   const close = () => {
-    if (!blocked) props.onPanelChange(null);
+    if (!busy) props.onPanelChange(null);
   };
 
   function follow(event: MouseEvent<HTMLAnchorElement>, href: string) {
@@ -325,7 +327,7 @@ function ProfileContent({
         hasWebhooks={hasWebhooks}
         confirmBoth={props.confirmBoth}
         onSave={(value) => {
-          if (!blocked) props.onSaveField(field, value);
+          if (!busy) props.onSaveField(field, value);
         }}
         onCancel={close}
       />

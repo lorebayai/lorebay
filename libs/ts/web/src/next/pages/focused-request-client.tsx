@@ -3,7 +3,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { newIdempotencyKey } from "../../shell/action-result";
-import { useAppNavigate } from "../../shell/navigation";
+import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import { Opening } from "../../shell/opening";
 import type { RouteNavigation } from "../../shell/route-navigation";
 import type {
@@ -138,6 +138,7 @@ export function FocusedRequestClient({
   onClose?: () => void;
 }) {
   const router = useRouter();
+  const refresh = useAppRefresh();
   const pathname = usePathname();
   const onNavigate = useAppNavigate();
   const mediaPhone = usePhone();
@@ -177,12 +178,12 @@ export function FocusedRequestClient({
     if (!hold) return;
     const timer = setTimeout(() => {
       setHold(undefined);
-      router.refresh();
+      refresh();
     }, holdDelay(hold.until));
     return () => {
       clearTimeout(timer);
     };
-  }, [hold, router]);
+  }, [hold, refresh]);
 
   const closeDrawer = useCallback(() => {
     startLeaving(() => {

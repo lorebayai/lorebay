@@ -16,3 +16,23 @@ export function newIdempotencyKey(): string {
   ).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
+
+export const connectionMissing =
+  "You appear to be offline. Reconnect and try again.";
+
+export function isDroppedConnection(error: unknown) {
+  return (
+    (error instanceof TypeError &&
+      /^(?:failed to fetch|fetch failed|load failed|network(?:error| error))/i.test(
+        error.message,
+      )) ||
+    (error instanceof DOMException && error.name === "NetworkError")
+  );
+}
+
+/** What a write that threw shows; only for writes that keep their idempotency key until answered. */
+export function thrownWrite(error: unknown) {
+  return isDroppedConnection(error)
+    ? { kind: "refused" as const, message: connectionMissing }
+    : { kind: "unknown" as const };
+}

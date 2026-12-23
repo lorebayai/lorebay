@@ -13,6 +13,7 @@ import {
   type SecondStepSettingsResult,
 } from "../actions/second-step-settings";
 import { networkResult } from "./network-result";
+import { useAppRefresh } from "../../shell/navigation";
 
 const failed = "We couldn’t change two-step sign-in. Try again.";
 const unconfirmed = "We didn’t hear back. The change may have gone through.";
@@ -36,6 +37,7 @@ export function useSecondStepSettings({
   setFeedback: (feedback: string | undefined) => void;
 }) {
   const router = useRouter();
+  const refresh = useAppRefresh();
   const pending = useRef(false);
   const startPending = useRef(false);
   // A refresh with the connection down replaces the page, so it waits for the dialog to close.
@@ -167,7 +169,7 @@ export function useSecondStepSettings({
   function closed() {
     if (!unread.current) return;
     unread.current = false;
-    router.refresh();
+    refresh();
   }
 
   return {

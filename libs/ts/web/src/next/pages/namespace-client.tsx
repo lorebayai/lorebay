@@ -36,6 +36,7 @@ import { words } from "./query-values";
 import type { FocusedRequestModel } from "./request-projection";
 import { useAddressQuery } from "./use-address-query";
 import { usePhone } from "./use-phone";
+import { useAppRefresh } from "../../shell/navigation";
 
 const keywordLimit = 200;
 const keywordCharacter = /\P{White_Space}/u;
@@ -76,6 +77,7 @@ export function NamespaceClient({
   spacesTabEmpty?: ReactNode;
 }) {
   const router = useRouter();
+  const refresh = useAppRefresh();
   const phone = usePhone();
   const [dialog, setDialog] = useState<DirectoryDialogState | undefined>();
   const [creation, setCreation] = useState<CreationState>({ pending: false });
@@ -371,9 +373,7 @@ export function NamespaceClient({
             change({ morePage: next + 1 });
           }}
           onDialog={changeDialog}
-          onRetry={() => {
-            router.refresh();
-          }}
+          onRetry={refresh}
           onJoin={(space) => {
             void handleJoin(space);
           }}

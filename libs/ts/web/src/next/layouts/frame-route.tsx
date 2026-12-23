@@ -10,6 +10,7 @@ import {
 import {
   startTransition,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useOptimistic,
@@ -60,7 +61,9 @@ import {
   FrameWebBase,
   type SpaceSection,
 } from "../../shell/app-frame";
-import { AppNavigateScope } from "../../shell/navigation";
+import { AppNavigateScope, AppRefreshScope } from "../../shell/navigation";
+import { CountOfflineNotice } from "../../shell/offline-retry";
+import { OfflineNotice } from "../../shell/state-view";
 import { SignOutForm } from "../../shell/sign-out-form";
 import { CurrentLiveView, CurrentNamespace } from "./current-namespace";
 
@@ -297,6 +300,41 @@ export default function FrameRoute({
   const [singleKeyShortcuts, showSingleKeyShortcuts] = useOptimistic(
     frame.singleKeyShortcuts,
   );
+  const [offline, setOffline] = useState(false);
+  // A page the server can't send becomes the browser's error page, so ask before leaving or refreshing.
+  const askServer = useCallback(async (url: URL, signal?: AbortSignal) => {
+    const response = await fetch(url, { signal }).catch(() => undefined);
+    const answer =
+      response && ![502, 503, 504].includes(response.status)
+        ? response
+        : undefined;
+    if (!signal?.aborted) setOffline(!answer);
+    return answer;
+  }, []);
+  const refresh = useCallback(() => {
+    void askServer(countsAddress(base, namespace)).then((response) => {
+      if (response) router.refresh();
+    });
+  }, [askServer, base, namespace, router]);
+  // Losing the network can leave the live stream open for minutes; the browser knows at once.
+  useEffect(() => {
+    const lost = () => {
+      setOffline(true);
+    };
+    window.addEventListener("offline", lost);
+    window.addEventListener("online", refresh);
+    return () => {
+      window.removeEventListener("offline", lost);
+      window.removeEventListener("online", refresh);
+    };
+  }, [refresh]);
+  const [pageNotices, setPageNotices] = useState(0);
+  const countNotice = useCallback(() => {
+    setPageNotices((count) => count + 1);
+    return () => {
+      setPageNotices((count) => count - 1);
+    };
+  }, []);
   const [singleKeyShortcutsRefused, setSingleKeyShortcutsRefused] =
     useState(false);
   const postedNamespace = useRef<string | undefined>(undefined);
@@ -370,8 +408,10 @@ export default function FrameRoute({
       const opensAlone =
         (destination?.id === "task" || destination?.id === "file") &&
         destination.params.space !== openSpace;
-      return pendingPost.current.then(() => {
+      return pendingPost.current.then(async () => {
         if (signingOut.current) return;
+        if (offline && !(await askServer(countsAddress(base, namespace))))
+          return;
         if (opensAlone) {
           window.location.assign(target.href);
           return;
@@ -391,7 +431,17 @@ export default function FrameRoute({
         else window.location.assign(target.href);
       });
     },
-    [base, baseOrigin, basePath, namespace.slug, openSpace, router, pages],
+    [
+      base,
+      baseOrigin,
+      basePath,
+      namespace,
+      openSpace,
+      router,
+      pages,
+      offline,
+      askServer,
+    ],
   );
 
   const countsScope = useRef<CountsScope | null>(null);
@@ -449,8 +499,7 @@ export default function FrameRoute({
   }, [base, namespaceId]);
   const onLiveRefused = (signal: AbortSignal) => {
     const scope = countsScope.current;
-    const answer = fetch(countsAddress(base, namespace), { signal });
-    const finish = (status?: number) => {
+    const finish = (status: number) => {
       if (
         signal.aborted ||
         countsScope.current !== scope ||
@@ -461,14 +510,9 @@ export default function FrameRoute({
       if (status === 404) leaveLostNamespace();
       else window.location.replace(window.location.href);
     };
-    void answer.then(
-      (response) => {
-        finish(response.status);
-      },
-      () => {
-        finish();
-      },
-    );
+    void askServer(countsAddress(base, namespace), signal).then((response) => {
+      if (response) finish(response.status);
+    });
   };
   const liveOutline = useLiveOutline(livePage, {
     base,
@@ -578,9 +622,9 @@ export default function FrameRoute({
         if (stillActive() && refreshAfterCounts) router.refresh();
       }
 
-      void fetch(url)
+      void askServer(url)
         .then(async (response) => {
-          if (!stillActive()) return;
+          if (!response || !stillActive()) return;
           if (response.status === 404) {
             liveOutline.session?.stop();
             leaveLostNamespace();
@@ -786,7 +830,16 @@ export default function FrameRoute({
     };
   }, []);
   const scope = settingsRouteScope(entry);
-  const pageBanner = scope === "person" ? personalBanner : namespaceBanner;
+  const pageBanner = (
+    <>
+      {offline && pageNotices === 0 && (
+        <CountOfflineNotice value={null}>
+          <OfflineNotice onRetry={refresh} />
+        </CountOfflineNotice>
+      )}
+      {scope === "person" ? personalBanner : namespaceBanner}
+    </>
+  );
   const content = (
     <>
       <CurrentLiveView.Provider
@@ -822,16 +875,18 @@ export default function FrameRoute({
             setPhoneWorkspaceFooter: setPhoneFooter,
           }}
         >
-          <AgentPanel panel={panel}>
-            {scope ? (
-              content
-            ) : (
-              <AppFrame {...frameProps}>
-                {pageBanner}
-                {content}
-              </AppFrame>
-            )}
-          </AgentPanel>
+          <CountOfflineNotice value={countNotice}>
+            <AgentPanel panel={panel}>
+              {scope ? (
+                content
+              ) : (
+                <AppFrame {...frameProps}>
+                  {pageBanner}
+                  {content}
+                </AppFrame>
+              )}
+            </AgentPanel>
+          </CountOfflineNotice>
         </FrameContext>
       </FrameWebBase.Provider>
     </CurrentNamespace.Provider>
@@ -839,8 +894,10 @@ export default function FrameRoute({
   return (
     <PageRoutesContext.Provider value={pages}>
       <AppNavigateScope.Provider value={navigate}>
-        <DropMovedNotice />
-        {shell}
+        <AppRefreshScope.Provider value={refresh}>
+          <DropMovedNotice />
+          {shell}
+        </AppRefreshScope.Provider>
       </AppNavigateScope.Provider>
     </PageRoutesContext.Provider>
   );

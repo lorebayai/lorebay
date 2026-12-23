@@ -16,6 +16,7 @@ import {
   sceneRouteHref,
   type SceneNavigation,
 } from "../../shell/route-navigation";
+import { useAppRefresh } from "../../shell/navigation";
 import {
   TaskPageView,
   type TaskPageViewProps,
@@ -114,6 +115,7 @@ export function TaskClient({
   clock: TaskClock;
 }) {
   const router = useRouter();
+  const refresh = useAppRefresh();
   const { panelOpen } = useSpacePanelKept();
   const pagePhone = usePhone();
   const panelPhone = useSidePanelPhone();
@@ -263,9 +265,7 @@ export function TaskClient({
     canAct,
     activeWaitingRequest?.id,
     initialHolds,
-    () => {
-      router.refresh();
-    },
+    refresh,
     clock.timeZone,
     reader,
   );
@@ -449,9 +449,7 @@ export function TaskClient({
             router.push(href, { scroll: false });
           }
         }}
-        onRetry={() => {
-          router.refresh();
-        }}
+        onRetry={refresh}
         stale={Boolean(staleVersion)}
         staleFromVersion={staleVersion?.fromVersion}
         reviewers={[]}

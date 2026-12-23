@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 
 import { routePath } from "../../routes";
 import { newIdempotencyKey } from "../../shell/action-result";
+import { useAppRefresh } from "../../shell/navigation";
 import type {
   BrowserSession,
   SecurityChange,
@@ -41,6 +42,7 @@ export function SettingsSecurityClient({
   codeRule?: string;
 }) {
   const router = useRouter();
+  const refresh = useAppRefresh();
   const [browsers, setBrowsers] = useState(initialBrowsers);
   const [prevInitial, setPrevInitial] = useState(initialBrowsers);
   if (prevInitial !== initialBrowsers) {
@@ -218,12 +220,8 @@ export function SettingsSecurityClient({
           onClose={closeDialog}
           onQrOpenChange={secondStep.setQrOpen}
           onSubmit={handleSubmit}
-          onRetry={() => {
-            router.refresh();
-          }}
-          onBack={() => {
-            router.refresh();
-          }}
+          onRetry={refresh}
+          onBack={refresh}
         />
       )}
     </PersonalSection>

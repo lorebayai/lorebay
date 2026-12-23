@@ -31,7 +31,7 @@ import { X } from "lucide-react";
 import { routePath, type RouteId } from "../../routes";
 import type { ResolvedKnowledge } from "../../server/knowledge";
 import type { KnowledgeReviewData } from "../../server/knowledge-review";
-import { newIdempotencyKey } from "../../shell/action-result";
+import { newIdempotencyKey, thrownWrite } from "../../shell/action-result";
 import { ConfirmDialogPresence } from "../../shell/confirm-dialog-presence";
 import { copyText } from "../../shell/copy-text";
 import { useAppNavigate } from "../../shell/navigation";
@@ -1332,8 +1332,8 @@ function KnowledgeWorkspace({
         if (decidingRef.current.has(marker)) return;
         decidingRef.current.add(marker);
         void settleProposal(focusedProposal, { [id]: decision })
-          .then(setFocusOutcome, () => {
-            setFocusOutcome({ kind: "unknown" });
+          .then(setFocusOutcome, (error: unknown) => {
+            setFocusOutcome(thrownWrite(error));
           })
           .finally(() => {
             decidingRef.current.delete(marker);

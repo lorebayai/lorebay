@@ -29,6 +29,7 @@ import {
   type RouteNavigation,
 } from "../../shell/route-navigation";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
+import { useAppRefresh } from "../../shell/navigation";
 import type { SpaceLayout } from "../../views/spaces/spaces/space-layout-editor";
 import { FilesPageView } from "../../views/spaces/files/files-page/files-page-view";
 import { ageText } from "../../views/spaces/requests/request";
@@ -201,6 +202,7 @@ export function FilesClient({
   timeZone: string;
 }) {
   const router = useRouter();
+  const refresh = useAppRefresh();
   const { panelOpen } = useSpacePanelKept();
   const openFileRoute = (href: string) => {
     if (panelOpen) router.replace(href, { scroll: false });
@@ -249,15 +251,7 @@ export function FilesClient({
   }, [query.all, search, current]);
   if (first === undefined) return <FilesLoading />;
   if (!first || !current)
-    return (
-      <AddressStateView
-        state="error"
-        phone={phone}
-        onRetry={() => {
-          router.refresh();
-        }}
-      />
-    );
+    return <AddressStateView state="error" phone={phone} onRetry={refresh} />;
   const filesHref = spaceFilesHref(webBase, scene) ?? "";
   const spaceHref = sceneRouteHref(webBase, scene, "space");
 
@@ -626,9 +620,7 @@ export function FilesClient({
       webBase={webBase}
       phone={phone}
       state="ready"
-      onRetry={() => {
-        router.refresh();
-      }}
+      onRetry={refresh}
       count={count}
       search=""
       onSearch={noop}

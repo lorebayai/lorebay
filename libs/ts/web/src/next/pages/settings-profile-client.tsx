@@ -11,7 +11,11 @@ import type {
 } from "../../views/account/accounts/profile/model";
 import { ProfileView } from "../../views/account/accounts/profile/profile-view";
 import { withPageQuery } from "../../routes/web-address";
-import { newIdempotencyKey } from "../../shell/action-result";
+import {
+  connectionMissing,
+  newIdempotencyKey,
+} from "../../shell/action-result";
+import { useAppRefresh } from "../../shell/navigation";
 import { updateProfileAction } from "../actions/personal-settings";
 import { networkResult } from "./network-result";
 import { PersonalSection } from "./personal-section";
@@ -55,6 +59,7 @@ export function SettingsProfileClient({
   exportHref?: string;
 }) {
   const router = useRouter();
+  const refresh = useAppRefresh();
   const [account, setAccount] = useState(initialAccount);
   const [prevInitial, setPrevInitial] = useState(initialAccount);
   if (prevInitial !== initialAccount) {
@@ -125,7 +130,7 @@ export function SettingsProfileClient({
                   returnPath,
                   ...patch,
                 }),
-              "We couldn’t save your profile. Try again.",
+              connectionMissing,
             )
               .then((result) => {
                 if (result.ok) {
@@ -206,11 +211,13 @@ export function SettingsProfileClient({
             onPanelChange={handlePanelChange}
             timeZones={timeZones}
             onDismissZoneOffer={() => {}}
-            onSaveField={handleSaveField}
-            exportHref={exportHref}
-            onRetry={() => {
-              router.refresh();
+            onSaveField={(field, value) => {
+              if (!offline) handleSaveField(field, value);
+              else
+                setSave({ field, state: "error", message: connectionMissing });
             }}
+            exportHref={exportHref}
+            onRetry={refresh}
           />
         );
       }}

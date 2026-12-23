@@ -3,7 +3,6 @@
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
-import { useRouter } from "next/navigation";
 import {
   useEffect,
   useEffectEvent,
@@ -27,7 +26,7 @@ import { matchRoute } from "../../routes";
 import type { FrameData } from "../../server/frame";
 import { newIdempotencyKey } from "../../shell/action-result";
 import type { NotificationGroup } from "../../slots";
-import { useAppNavigate } from "../../shell/navigation";
+import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import { usePageRoutes } from "../../shell/page-routes";
 import {
   routeIsVisible,
@@ -327,7 +326,7 @@ export function InboxClient({
   };
 }) {
   const { focusInbox, olderInbox, refreshInbox, prepare } = actions;
-  const router = useRouter();
+  const refreshPage = useAppRefresh();
   const navigate = useAppNavigate();
   const pageRoutes = usePageRoutes();
   const withPages = (navigation: RouteNavigation) => ({
@@ -1983,7 +1982,7 @@ export function InboxClient({
           data.items.length
         )
           restart();
-        else router.refresh();
+        else refreshPage();
       }}
     />
   );

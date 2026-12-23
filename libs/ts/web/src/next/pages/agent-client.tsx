@@ -33,6 +33,7 @@ import { FrameWebBase } from "../../shell/app-frame";
 import { copyText } from "../../shell/copy-text";
 import { FrameContext } from "../../shell/frame-context";
 import { basedRouteHref } from "../../shell/route-navigation";
+import { useAppRefresh } from "../../shell/navigation";
 import { AgentView } from "../../views/agents/agent-view/agent-view";
 import { AgentPromptCopy } from "../../views/agents/join-prompt/join-view";
 import { agentDetail, type AgentPageFacts } from "./agents-data";
@@ -121,6 +122,7 @@ export default function AgentClient({
   agentViewLines?: ReactNode;
 }) {
   const router = useRouter();
+  const refresh = useAppRefresh();
   const pagePhone = usePhone();
   const panelPhone = useSidePanelPhone();
   const phone = layout === "panel" ? panelPhone : pagePhone;
@@ -609,7 +611,7 @@ export default function AgentClient({
         offline
           ? () => {
               setOffline(false);
-              router.refresh();
+              refresh();
             }
           : undefined
       }
