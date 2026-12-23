@@ -37,6 +37,16 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
+# nginx writes a request's access log line after it sends the response.
+def wait_for_log(read, found):
+    deadline = time.monotonic() + 2
+    while True:
+        logs = read()
+        if found(logs) or time.monotonic() >= deadline:
+            return logs
+        time.sleep(0.1)
+
+
 class Suite:
     def __init__(self):
         self.prefix = "lorebay-deploy-" + uuid.uuid4().hex[:12]
@@ -516,13 +526,11 @@ class Suite:
             require(not loopback_readyz.search(before_logs), "Compose access log recorded loopback GET /readyz")
             before_readyz = readyz_lines(before_logs)
             self.drive("readyz_check", client=self.client_a)
-            deadline = time.monotonic() + 2
-            while True:
-                logs = self.docker("logs", self.nginx).stdout
-                after_readyz = readyz_lines(logs)
-                if len(after_readyz) > len(before_readyz) or time.monotonic() >= deadline:
-                    break
-                time.sleep(0.1)
+            logs = wait_for_log(
+                lambda: self.docker("logs", self.nginx).stdout,
+                lambda text: len(readyz_lines(text)) > len(before_readyz),
+            )
+            after_readyz = readyz_lines(logs)
             require(not loopback_readyz.search(logs), "Compose access log recorded loopback GET /readyz")
             client_ip = self.address(self.client_a, self.compose_network)
             added = after_readyz[len(before_readyz):]
@@ -1049,8 +1057,12 @@ class Suite:
         installed = self.execute(name, *self.install_command())
         self.say(installed.stdout.strip())
         self.ready()
-        access = self.execute(name, "cat", "/var/log/nginx/access.log").stdout
-        require('"GET /readyz HTTP/1.1" 200' in access, "Native client request is missing from the access log")
+        request = '"GET /readyz HTTP/1.1" 200'
+        access = wait_for_log(
+            lambda: self.execute(name, "cat", "/var/log/nginx/access.log").stdout,
+            lambda text: request in text,
+        )
+        require(request in access, "Native client request is missing from the access log")
         self.say("PASS native_logs_client_requests " + base)
         require(
             "nothing changed" in self.execute(name, *self.install_command()).stdout,
