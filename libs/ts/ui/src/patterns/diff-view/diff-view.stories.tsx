@@ -184,6 +184,11 @@ export const ChangedFields = {
           },
           {
             label: "Title",
+            before: "سياسة استرداد الشركاء لعام 2025.",
+            after: "مهلة الاسترداد 30 يومًا قبل التجديد!",
+          },
+          {
+            label: "Summary",
             before: "Partner refund caps",
             after: "Partner refund caps for annual orders and renewals",
           },
