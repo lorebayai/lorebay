@@ -8,7 +8,7 @@ use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_config::FieldPresence;
 use lorebay_types::Secret;
-use reqwest::{Client, StatusCode, redirect::Policy};
+use reqwest::{Client, ClientBuilder, StatusCode, redirect::Policy};
 use serde::de::{
     DeserializeOwned, Error as DeserializeError, MapAccess, SeqAccess, Visitor,
     value::MapAccessDeserializer,
@@ -17,7 +17,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use tokio::time::timeout;
 use typed_builder::TypedBuilder;
-use url::{Host, Url};
+use url::Url;
 
 use crate::AuthState;
 use crate::problem::{AuthProblem, bot_check_failed};
@@ -78,8 +78,6 @@ pub struct BotCheckConfig {
     pub site_key: Option<String>,
     #[builder(default = None)]
     pub secret_key: Option<Secret<String>>,
-    #[builder(default = None)]
-    pub verify_url: Option<String>,
     #[builder(default = Vec::new(), setter(skip))]
     invalid_keys: Vec<&'static str>,
 }
@@ -110,7 +108,6 @@ struct RawBotCheckConfig {
     provider: FieldPresence,
     site_key: FieldPresence,
     secret_key: FieldPresence,
-    verify_url: FieldPresence,
 }
 
 impl<'de> Deserialize<'de> for BotCheckConfig {
@@ -182,7 +179,6 @@ impl From<RawBotCheckConfig> for BotCheckConfig {
                 .unwrap_or_default(),
             site_key: configured_value(raw.site_key, "bot_check.site_key", &mut invalid_keys),
             secret_key: configured_value(raw.secret_key, "bot_check.secret_key", &mut invalid_keys),
-            verify_url: configured_value(raw.verify_url, "bot_check.verify_url", &mut invalid_keys),
             invalid_keys,
         }
     }
@@ -230,13 +226,6 @@ fn invalid_settings(config: &BotCheckConfig) -> Vec<&'static str> {
                 secret_key.is_some_and(|key| valid_key(key)),
                 "bot_check.secret_key",
             ),
-            (
-                config
-                    .verify_url
-                    .as_deref()
-                    .is_none_or(|url| parse_verify_url(url).is_ok()),
-                "bot_check.verify_url",
-            ),
         ] {
             if !valid && !invalid.contains(&key) {
                 invalid.push(key);
@@ -255,14 +244,9 @@ fn build_provider(config: &BotCheckConfig) -> Result<Arc<dyn BotCheck>> {
         .secret_key
         .clone()
         .ok_or_else(|| anyhow::anyhow!("bot_check.secret_key"))?;
-    let verify_url = config.verify_url.as_deref();
     match config.provider {
-        BotCheckProvider::Hcaptcha => Ok(Arc::new(HcaptchaBotCheck::new(
-            site_key, secret_key, verify_url,
-        )?)),
-        BotCheckProvider::Turnstile => Ok(Arc::new(TurnstileBotCheck::new(
-            site_key, secret_key, verify_url,
-        )?)),
+        BotCheckProvider::Hcaptcha => Ok(Arc::new(HcaptchaBotCheck::new(site_key, secret_key)?)),
+        BotCheckProvider::Turnstile => Ok(Arc::new(TurnstileBotCheck::new(site_key, secret_key)?)),
         BotCheckProvider::None => Ok(Arc::new(NoBotCheck)),
     }
 }
@@ -272,13 +256,18 @@ fn build_provider(config: &BotCheckConfig) -> Result<Arc<dyn BotCheck>> {
 pub struct TurnstileBotCheck(SiteVerify);
 
 impl TurnstileBotCheck {
-    pub fn new(
-        site_key: String,
-        secret_key: Secret<String>,
-        verify_url: Option<&str>,
-    ) -> Result<Self> {
-        let url = verify_url.unwrap_or("https://challenges.cloudflare.com/turnstile/v0/siteverify");
-        SiteVerify::new(site_key, secret_key, url).map(Self)
+    pub fn new(site_key: String, secret_key: Secret<String>) -> Result<Self> {
+        SiteVerify::new(
+            site_key,
+            secret_key,
+            "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+        )
+        .map(Self)
+    }
+
+    #[cfg(test)]
+    fn with_test_url(site_key: String, secret_key: Secret<String>, url: &str) -> Result<Self> {
+        SiteVerify::new_no_proxy(site_key, secret_key, url).map(Self)
     }
 }
 
@@ -301,13 +290,13 @@ impl BotCheck for TurnstileBotCheck {
 pub struct HcaptchaBotCheck(SiteVerify);
 
 impl HcaptchaBotCheck {
-    pub fn new(
-        site_key: String,
-        secret_key: Secret<String>,
-        verify_url: Option<&str>,
-    ) -> Result<Self> {
-        let url = verify_url.unwrap_or("https://api.hcaptcha.com/siteverify");
-        SiteVerify::new(site_key, secret_key, url).map(Self)
+    pub fn new(site_key: String, secret_key: Secret<String>) -> Result<Self> {
+        SiteVerify::new(site_key, secret_key, "https://api.hcaptcha.com/siteverify").map(Self)
+    }
+
+    #[cfg(test)]
+    fn with_test_url(site_key: String, secret_key: Secret<String>, url: &str) -> Result<Self> {
+        SiteVerify::new_no_proxy(site_key, secret_key, url).map(Self)
     }
 }
 
@@ -343,20 +332,36 @@ impl fmt::Debug for SiteVerify {
 
 impl SiteVerify {
     fn new(site_key: String, secret_key: Secret<String>, url: &str) -> Result<Self> {
-        ensure!(valid_key(&site_key), "bot_check.site_key");
-        ensure!(valid_key(secret_key.expose()), "bot_check.secret_key");
-        let url = parse_verify_url(url)?;
-        // Never forward the form to a redirect destination or send loopback HTTP through a proxy.
-        let mut builder = Client::builder()
+        Self::with_client(site_key, secret_key, url, Self::client_builder().build()?)
+    }
+
+    #[cfg(test)]
+    fn new_no_proxy(site_key: String, secret_key: Secret<String>, url: &str) -> Result<Self> {
+        Self::with_client(
+            site_key,
+            secret_key,
+            url,
+            Self::client_builder().no_proxy().build()?,
+        )
+    }
+
+    fn client_builder() -> ClientBuilder {
+        // Never forward the form to a redirect destination.
+        Client::builder()
             .timeout(BOT_CHECK_TIMEOUT)
             .connect_timeout(Duration::from_secs(3))
-            .redirect(Policy::none());
-        if url.scheme() == "http" {
-            builder = builder.no_proxy();
-        }
-        let client = builder
-            .build()
-            .map_err(|_| anyhow::anyhow!("bot_check.verify_url"))?;
+            .redirect(Policy::none())
+    }
+
+    fn with_client(
+        site_key: String,
+        secret_key: Secret<String>,
+        url: &str,
+        client: Client,
+    ) -> Result<Self> {
+        ensure!(valid_key(&site_key), "bot_check.site_key");
+        ensure!(valid_key(secret_key.expose()), "bot_check.secret_key");
+        let url = Url::parse(url)?;
         Ok(Self {
             site_key,
             secret_key,
@@ -425,27 +430,6 @@ fn valid_key(key: &str) -> bool {
             .any(|character| character.is_whitespace() || character.is_control())
 }
 
-fn parse_verify_url(url: &str) -> Result<Url> {
-    let url = Url::parse(url).map_err(|_| anyhow::anyhow!("bot_check.verify_url"))?;
-    ensure!(valid_verify_url(&url), "bot_check.verify_url");
-    Ok(url)
-}
-
-fn valid_verify_url(url: &Url) -> bool {
-    let loopback = match url.host() {
-        Some(Host::Domain("localhost")) => true,
-        Some(Host::Ipv4(address)) => address.is_loopback(),
-        Some(Host::Ipv6(address)) => address.is_loopback(),
-        _ => false,
-    };
-    (url.scheme() == "https" || url.scheme() == "http" && loopback)
-        && url.has_host()
-        && url.username().is_empty()
-        && url.password().is_none()
-        && url.query().is_none()
-        && url.fragment().is_none()
-}
-
 pub(crate) async fn verify_bot_check(
     state: &AuthState,
     token: Option<&Secret<String>>,
@@ -468,6 +452,103 @@ pub(crate) async fn verify_bot_check(
         _ => {
             tracing::warn!("bot check could not be completed");
             Err(bot_check_failed())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::net::IpAddr;
+    use std::sync::Arc;
+
+    use lorebay_types::Secret;
+    use serde_json::json;
+    use url::form_urlencoded;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::{BotCheck, HcaptchaBotCheck, TurnstileBotCheck};
+
+    #[tokio::test]
+    async fn bot_providers_accept_only_successful_verification() {
+        let remote: IpAddr = "192.0.2.31".parse().unwrap();
+        let server = MockServer::start().await;
+        let uri = format!("{}/siteverify", server.uri());
+        let turnstile: Arc<dyn BotCheck> = Arc::new(
+            TurnstileBotCheck::with_test_url(
+                "widget-key".into(),
+                Secret::from("verify-key".to_owned()),
+                &uri,
+            )
+            .unwrap(),
+        );
+        let hcaptcha: Arc<dyn BotCheck> = Arc::new(
+            HcaptchaBotCheck::with_test_url(
+                "widget-key".into(),
+                Secret::from("verify-key".to_owned()),
+                &uri,
+            )
+            .unwrap(),
+        );
+        for (check, name, expect_sitekey) in [
+            (turnstile, "turnstile", false),
+            (hcaptcha, "hcaptcha", true),
+        ] {
+            assert_eq!(check.capabilities().provider.as_deref(), Some(name));
+            assert_eq!(check.site_key(), Some("widget-key"));
+            check_provider_replies(&server, check.as_ref(), remote, expect_sitekey).await;
+        }
+    }
+
+    async fn check_provider_replies(
+        server: &MockServer,
+        check: &dyn BotCheck,
+        remote: IpAddr,
+        expect_sitekey: bool,
+    ) {
+        let redirect = format!("{}/verify-again", server.uri());
+        for (status, body, accepted) in [
+            (200, json!({"success":true}), true),
+            (200, json!({"success":false}), false),
+            (200, json!([true]), false),
+            (503, json!({"success":true}), false),
+            (302, json!({"success":true}), false),
+        ] {
+            let mut reply = ResponseTemplate::new(status).set_body_json(body);
+            if status == 302 {
+                reply = reply.insert_header("Location", redirect.as_str());
+            }
+            Mock::given(method("POST"))
+                .and(path("/siteverify"))
+                .respond_with(reply)
+                .expect(1)
+                .mount(server)
+                .await;
+            assert_eq!(
+                check.verify("challenge+token", Some(remote)).await.unwrap(),
+                accepted
+            );
+            let requests = server.received_requests().await.unwrap();
+            assert_eq!(
+                requests.len(),
+                1,
+                "verification keeps the form at the configured destination"
+            );
+            let form: BTreeMap<_, _> = form_urlencoded::parse(&requests[0].body).collect();
+            for (field, value) in [
+                ("secret", "verify-key"),
+                ("response", "challenge+token"),
+                ("remoteip", "192.0.2.31"),
+            ] {
+                assert_eq!(form.get(field).map(AsRef::as_ref), Some(value));
+            }
+            assert_eq!(
+                form.get("sitekey").map(AsRef::as_ref),
+                expect_sitekey.then_some("widget-key")
+            );
+            server.verify().await;
+            server.reset().await;
         }
     }
 }
