@@ -16,7 +16,7 @@ use crate::repository::{
     CheckpointRepository, MemberRepository, PersonRequestRepository, TaskRepository,
     TaskResultOpenNoteRepository, TaskResultRepository,
 };
-use crate::{CallTarget, Caller, CallerError, LibraryState, TenantError};
+use crate::{CallTarget, Caller, CallerError, LibraryState, OperationHandle, TenantError};
 
 /// One pending request waiting on the agent's sponsor in a readable space.
 #[derive(Clone, Debug, TypedBuilder)]
@@ -88,43 +88,24 @@ pub async fn read_agent_transaction<T, E>(
 where
     E: From<AgentListError> + From<CallerError> + From<anyhow::Error>,
 {
-    let now_ms = state.now_millis().map_err(AgentListError::from)?;
-    let claim_lease = state.settings().task_timers.claim_lease;
     state
         .run_read(caller, "get_agent", CallTarget::None, async |handle| {
-            handle
-                .check_live_tenant(&caller.tenant_id)
-                .await
-                .map_err(AgentListError::from)?;
-            let tx = handle.transaction();
-            let now = stored_time(now_ms)
-                .map_err(AgentListError::from)?
-                .with_timezone(&Utc);
-            let (prepared, agent_id, sponsor_id) = prepare(tx).await?;
-            let request = AgentListFactsRequest {
-                agent_ids: vec![agent_id],
-                ..Default::default()
-            };
-            let db_now = super::live_database_now(tx)
-                .await
-                .map_err(AgentListError::from)?;
-            let list_facts =
-                load_facts_in_tx((handle, state), caller, request, (now, db_now, claim_lease))
-                    .await?;
-            let agent = list_facts
-                .agents
-                .get(&agent_id)
-                .cloned()
-                .unwrap_or_default();
-            let waiting = load_agent_waiting_requests(
-                tx,
-                (&caller.tenant_id, caller.person_id()),
-                (agent_id, sponsor_id),
-                db_now,
-            )
-            .await?;
-            Ok((prepared, AgentDetailFacts { agent, waiting }))
+            load_agent_detail((handle, state), caller, prepare).await
         })
+        .await
+}
+
+/// Skips `get_agent`'s policy check, which could refuse the answer to an already committed write.
+pub async fn read_agent_after_write<T, E>(
+    state: &LibraryState,
+    caller: &Caller,
+    prepare: impl AsyncFnOnce(&DatabaseTransaction) -> Result<(T, Uuid, Uuid), E>,
+) -> Result<(T, AgentDetailFacts), E>
+where
+    E: From<AgentListError> + From<CallerError> + From<anyhow::Error>,
+{
+    state
+        .run_server_read(async |handle| load_agent_detail((handle, state), caller, prepare).await)
         .await
 }
 
@@ -155,6 +136,49 @@ where
             },
         )
         .await
+}
+
+async fn load_agent_detail<T, E>(
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    caller: &Caller,
+    prepare: impl AsyncFnOnce(&DatabaseTransaction) -> Result<(T, Uuid, Uuid), E>,
+) -> Result<(T, AgentDetailFacts), E>
+where
+    E: From<AgentListError> + From<CallerError> + From<anyhow::Error>,
+{
+    let now_ms = state.now_millis().map_err(AgentListError::from)?;
+    let claim_lease = state.settings().task_timers.claim_lease;
+    handle
+        .check_live_tenant(&caller.tenant_id)
+        .await
+        .map_err(AgentListError::from)?;
+    let tx = handle.transaction();
+    let now = stored_time(now_ms)
+        .map_err(AgentListError::from)?
+        .with_timezone(&Utc);
+    let (prepared, agent_id, sponsor_id) = prepare(tx).await?;
+    let request = AgentListFactsRequest {
+        agent_ids: vec![agent_id],
+        ..Default::default()
+    };
+    let db_now = super::live_database_now(tx)
+        .await
+        .map_err(AgentListError::from)?;
+    let list_facts =
+        load_facts_in_tx((handle, state), caller, request, (now, db_now, claim_lease)).await?;
+    let agent = list_facts
+        .agents
+        .get(&agent_id)
+        .cloned()
+        .unwrap_or_default();
+    let waiting = load_agent_waiting_requests(
+        tx,
+        (&caller.tenant_id, caller.person_id()),
+        (agent_id, sponsor_id),
+        db_now,
+    )
+    .await?;
+    Ok((prepared, AgentDetailFacts { agent, waiting }))
 }
 
 async fn load_agent_waiting_requests(

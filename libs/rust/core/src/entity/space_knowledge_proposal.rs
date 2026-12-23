@@ -80,6 +80,8 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     SpaceKnowledge1,
+    #[sea_orm(has_many = "super::space_knowledge_proposal_revision::Entity")]
+    SpaceKnowledgeProposalRevision,
     #[sea_orm(
         belongs_to = "super::space_person::Entity",
         from = "(Column::TenantId, Column::DecidedBy)",
@@ -122,6 +124,12 @@ impl Related<super::space::Entity> for Entity {
     }
 }
 
+impl Related<super::space_knowledge_proposal_revision::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceKnowledgeProposalRevision.def()
+    }
+}
+
 impl Related<super::space_person_request::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpacePersonRequest.def()
@@ -131,6 +139,19 @@ impl Related<super::space_person_request::Entity> for Entity {
 impl Related<super::space_request_relay::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceRequestRelay.def()
+    }
+}
+
+impl Related<super::space_person::Entity> for Entity {
+    fn to() -> RelationDef {
+        super::space_knowledge_proposal_revision::Relation::SpacePerson.def()
+    }
+    fn via() -> Option<RelationDef> {
+        Some(
+            super::space_knowledge_proposal_revision::Relation::SpaceKnowledgeProposal
+                .def()
+                .rev(),
+        )
     }
 }
 

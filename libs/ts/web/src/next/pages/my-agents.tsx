@@ -45,7 +45,8 @@ async function readJoinControl(
     memberSpaces.find(({ role }) => role !== "viewer") ?? memberSpaces[0];
   if (!presetSpace) return undefined;
   try {
-    const answer = await readJoinPrompt(namespace, presetSpace.slug);
+    const answer = await readJoinPrompt(namespace, presetSpace.id);
+    if (answer.space.id !== presetSpace.id) return undefined;
     return {
       spaceId: presetSpace.id,
       prompt: answer.prompt,

@@ -18,10 +18,7 @@ export async function GET(request: Request): Promise<Response> {
     request,
     joinPromptQuery,
     ({ connect_step: step, ...query }) =>
-      call(getJoinPrompt, {
-        ...query,
-        connect_step: step ? true : undefined,
-      }),
+      call(getJoinPrompt, { ...query, connect_step: step ? true : undefined }),
     ["space_settings", "my_agents"],
   );
 }

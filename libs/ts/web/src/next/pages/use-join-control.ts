@@ -10,7 +10,12 @@ import {
 } from "../../api/space-settings";
 import type { ToolConnection } from "../../views/agents/join-prompt/join-view";
 import type { AgentMemberSpace } from "./agents-data";
-import { joinTool, joinToolCatalog, joinToolLabel } from "./join-tools";
+import {
+  joinTool,
+  joinToolCatalog,
+  joinToolLabel,
+  serverAddress,
+} from "./join-tools";
 
 export type InitialJoin = {
   spaceId: string;
@@ -37,14 +42,15 @@ const joinPromptReadError =
 function joinPromptEndpoint(
   webBase: string,
   namespaceSlug: string,
-  space: string,
+  spaceId: string,
   tool: JoinPromptTool,
 ): string {
   const url = new URL(webBase.replace(/\/+$/u, "") + "/web/join-prompt");
   url.searchParams.set("namespace", namespaceSlug);
-  url.searchParams.set("space", space);
+  // A slug can be renamed and then taken by another space; the ID stays this one.
+  url.searchParams.set("space", spaceId);
   url.searchParams.set("tool", tool);
-  // The way by hand stays on the page after the tool connects.
+  // The way by hand and the skill link stay on the page after the tool connects.
   url.searchParams.set("connect_step", "true");
   return url.toString();
 }
@@ -52,18 +58,20 @@ function joinPromptEndpoint(
 async function fetchJoinPrompt(
   webBase: string,
   namespaceSlug: string,
-  space: string,
+  spaceId: string,
   tool: JoinPromptTool,
 ): Promise<FetchResult> {
   try {
     const response = await fetch(
-      joinPromptEndpoint(webBase, namespaceSlug, space, tool),
+      joinPromptEndpoint(webBase, namespaceSlug, spaceId, tool),
       { cache: "no-store" },
     );
     if (response.status === 401) return { ok: false, reload: true };
     if (!response.ok) return { ok: false };
     const parsed = joinPromptAnswer.safeParse(await response.json());
-    if (!parsed.success) return { ok: false };
+    if (!parsed.success || parsed.data.space.id !== spaceId) {
+      return { ok: false };
+    }
     return { ok: true, answer: parsed.data };
   } catch {
     return { ok: false };
@@ -84,17 +92,6 @@ function initialServer(mcpAddress: string | undefined): string {
   if (!mcpAddress) return "";
   const parsed = URL.parse(mcpAddress);
   return parsed?.host ?? "";
-}
-
-function isOwnServer(server: string, mcpAddress: string): boolean {
-  const input = server.trim();
-  if (!input) return true;
-  const original = URL.parse(mcpAddress);
-  if (!original) return true;
-  const parsed = URL.parse(
-    /^https?:\/\//iu.test(input) ? input : `https://${input}`,
-  );
-  return !parsed || parsed.host === original.host;
 }
 
 export function useJoinControl({
@@ -123,9 +120,11 @@ export function useJoinControl({
   const [view, setView] = useState<"prompt" | "connect">("prompt");
   const [toolId, setToolId] = useState<string | undefined>();
   const [connection, setConnection] = useState<ToolConnection>("ready");
-  const [connectedTool, setConnectedTool] = useState<string | null>(
-    initialJoin?.connectedTool ?? null,
+  // Most recently seen first.
+  const [liveTools, setLiveTools] = useState<readonly string[]>(() =>
+    initialJoin?.connectedTool ? [initialJoin.connectedTool] : [],
   );
+  const connectedTool = liveTools[0] ?? null;
   const [server, setServer] = useState(() =>
     initialServer(initialJoin?.mcpAddress),
   );
@@ -174,7 +173,7 @@ export function useJoinControl({
           ? current
           : seedSpaceId,
       );
-      setConnectedTool(seedConnected);
+      setLiveTools(seedConnected ? [seedConnected] : []);
     }
   }
 
@@ -207,7 +206,16 @@ export function useJoinControl({
   const currentSpace = memberSpaces.find(({ id }) => id === spaceId);
   const currentPrompt = spaceId ? prompts[spaceId] : undefined;
   const ownServer =
-    !currentPrompt || isOwnServer(server, currentPrompt.mcpAddress);
+    !currentPrompt ||
+    serverAddress(currentPrompt.mcpAddress, server) ===
+      currentPrompt.mcpAddress;
+  // A tool live here is connected to this server only.
+  const connectedHere =
+    ownServer && toolId !== undefined && liveTools.includes(toolId);
+  const shownConnection: ToolConnection =
+    connectedHere && connection !== "connected" && connection !== "shown"
+      ? "linked"
+      : connection;
 
   function answerFor(code: string): JoinPromptAnswer | undefined {
     if (!currentSpace || !currentPrompt) return undefined;
@@ -253,19 +261,23 @@ export function useJoinControl({
     [onReceipt],
   );
 
-  const store = useCallback(
-    (space: string, tool: JoinPromptTool, answer: JoinPromptAnswer) => {
+  const applyAnswer = useCallback(
+    (spaceKey: string, tool: JoinPromptTool, answer: JoinPromptAnswer) => {
       setPrompts((current) => ({
         ...current,
-        [space]: { prompt: answer.prompt, mcpAddress: answer.mcp_address },
+        [spaceKey]: { prompt: answer.prompt, mcpAddress: answer.mcp_address },
       }));
       setEntries((current) => ({
         ...current,
-        [`${space}:${tool}`]: {
+        [`${spaceKey}:${tool}`]: {
           message: answer.connect_message,
           step: answer.connect_step,
         },
       }));
+      setLiveTools((current) => {
+        const others = current.filter((entry) => entry !== tool);
+        return answer.connected_tool === tool ? [tool, ...others] : others;
+      });
     },
     [],
   );
@@ -274,7 +286,7 @@ export function useJoinControl({
     (
       space: string,
       tool: JoinPromptTool,
-      then: (answer: JoinPromptAnswer) => void,
+      then?: (answer: JoinPromptAnswer) => void,
     ) => {
       const seq = ++requestSeq.current;
       void (async () => {
@@ -289,31 +301,23 @@ export function useJoinControl({
           failed(result);
           return;
         }
-        store(space, tool, result.answer);
-        then(result.answer);
+        applyAnswer(space, tool, result.answer);
+        then?.(result.answer);
       })();
     },
-    [failed, namespace.slug, store, webBase],
+    [applyAnswer, failed, namespace.slug, webBase],
   );
 
-  const settle = useCallback(
-    (tool: JoinPromptTool, answer: JoinPromptAnswer) => {
-      if (answer.connected_tool === tool) {
-        setConnectedTool(tool);
-        return true;
-      }
-      setConnectedTool((current) => (current === tool ? null : current));
-      return false;
+  const open = useCallback(
+    (nextView: "prompt" | "connect") => {
+      requestSeq.current += 1;
+      setView(nextView);
+      setServer(initialServer(currentPrompt?.mcpAddress));
+      setToolId(undefined);
+      setConnection("ready");
     },
-    [],
+    [currentPrompt],
   );
-
-  const open = useCallback((nextView: "prompt" | "connect") => {
-    requestSeq.current += 1;
-    setView(nextView);
-    setToolId(undefined);
-    setConnection("ready");
-  }, []);
 
   const onToolChange = useCallback(
     (id?: string) => {
@@ -321,77 +325,56 @@ export function useJoinControl({
       setToolId(id);
       setConnection("ready");
       const parsed = joinPromptTool.safeParse(id);
-      if (!parsed.success || !spaceId) return;
-      read(spaceId, parsed.data, (answer) => {
-        if (settle(parsed.data, answer) && ownServer) setConnection("linked");
-      });
+      if (parsed.success && currentSpace) read(currentSpace.id, parsed.data);
     },
-    [ownServer, read, settle, spaceId],
+    [currentSpace, read],
   );
 
   const onShowMessage = useCallback(
     (id: string) => {
       const parsed = joinPromptTool.safeParse(id);
-      if (!parsed.success || !spaceId) return;
+      if (!parsed.success || !currentSpace) return;
       setToolId(id);
       setConnection("shown");
-      read(spaceId, parsed.data, () => undefined);
+      read(currentSpace.id, parsed.data);
     },
-    [read, spaceId],
+    [currentSpace, read],
   );
 
   const onCheck = useCallback(() => {
-    if (!toolId || !spaceId || !ownServer) return;
+    if (!toolId || !currentSpace || !ownServer) return;
     const parsed = joinPromptTool.safeParse(toolId);
     if (!parsed.success) return;
     const label = joinToolLabel(parsed.data);
-    read(spaceId, parsed.data, (answer) => {
-      if (settle(parsed.data, answer)) setConnection("connected");
+    read(currentSpace.id, parsed.data, (answer) => {
+      if (answer.connected_tool === parsed.data) setConnection("connected");
       else
         onReceipt(
           `${label} hasn’t connected yet. Finish signing in from ${label}, then check again.`,
         );
     });
-  }, [onReceipt, ownServer, read, settle, spaceId, toolId]);
+  }, [currentSpace, onReceipt, ownServer, read, toolId]);
 
   const onTargetChange = useCallback(
     (id: string) => {
-      if (id === spaceId || !memberSpaces.some((entry) => entry.id === id))
-        return;
-      const parsed = joinPromptTool.safeParse(
-        toolId ?? connectedTool ?? "other",
-      );
+      if (id === spaceId) return;
+      const space = memberSpaces.find((entry) => entry.id === id);
+      if (!space) return;
+      const requested = toolId ?? connectedTool ?? "other";
+      const parsed = joinPromptTool.safeParse(requested);
       if (!parsed.success) return;
-      const shown = connection === "shown";
-      if (!shown) setConnection("ready");
-      read(id, parsed.data, (answer) => {
-        setSpaceId(id);
-        const live = settle(parsed.data, answer);
-        if (!toolId) setConnectedTool(answer.connected_tool);
-        else if (live && ownServer && !shown) setConnection("linked");
+      setConnection((current) => (current === "shown" ? current : "ready"));
+      read(space.id, parsed.data, () => {
+        setSpaceId(space.id);
       });
     },
-    [
-      connectedTool,
-      connection,
-      memberSpaces,
-      ownServer,
-      read,
-      settle,
-      spaceId,
-      toolId,
-    ],
+    [connectedTool, memberSpaces, read, spaceId, toolId],
   );
 
-  const onServerChange = useCallback(
-    (next: string) => {
-      if (next === server) return;
-      requestSeq.current += 1;
-      setServer(next);
-      setConnection("ready");
-    },
-    [server],
-  );
+  const onServerChange = useCallback((next: string) => {
+    setServer(next);
+    setConnection("ready");
+  }, []);
 
   const onConnectStart = useCallback(() => {
     setConnection((current) =>
@@ -405,7 +388,7 @@ export function useJoinControl({
   }, []);
 
   const watched =
-    flowOpen && connection === "waiting" && ownServer && spaceId
+    flowOpen && shownConnection === "waiting" && ownServer && spaceId
       ? joinPromptTool.safeParse(toolId).data
       : undefined;
   const { checkIntervalSeconds, checkDurationSeconds } = check;
@@ -425,8 +408,8 @@ export function useJoinControl({
       );
       reading = false;
       if (!current || !result.ok) return;
-      store(spaceId, watched, result.answer);
-      if (settle(watched, result.answer)) setConnection("connected");
+      applyAnswer(spaceId, watched, result.answer);
+      if (result.answer.connected_tool === watched) setConnection("connected");
     };
     const wake = () => void look();
     const interval = window.setInterval(wake, checkIntervalSeconds * 1000);
@@ -443,12 +426,11 @@ export function useJoinControl({
       document.removeEventListener("visibilitychange", wake);
     };
   }, [
+    applyAnswer,
     checkDurationSeconds,
     checkIntervalSeconds,
     namespace.slug,
-    settle,
     spaceId,
-    store,
     watched,
     webBase,
   ]);
@@ -491,7 +473,7 @@ export function useJoinControl({
             view,
             tools,
             tool: activeTool,
-            connection,
+            connection: shownConnection,
             ownServer,
             onToolChange,
             onShowMessage,

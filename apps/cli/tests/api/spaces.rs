@@ -911,7 +911,7 @@ async fn agent_ok_hands_off_without_wait_and_refuses_multi_space_or_non_lead() {
         .await;
     assert_success(&admitted);
     assert_eq!(body(&admitted)["outcome"], "done");
-    assert_eq!(body(&admitted)["state"], "active");
+    assert_eq!(body(&admitted)["agent"]["spaces"][0]["slug"], space);
     let second = create(&server, "Second ok").await;
     assert_success(
         &server

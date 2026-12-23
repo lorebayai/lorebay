@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use bytes::Bytes;
@@ -16,7 +18,7 @@ use url::Url;
 
 use crate::wire::{
     FACTS_TRAILER, JOB_TIMEOUT, JsonObject, REASON_FAILED, RENDER_BUSY_CODE,
-    RENDER_SOURCE_FAILED_CODE, RENDER_UNRENDERABLE_CODE, RENDERS_PATH,
+    RENDER_SOURCE_FAILED_CODE, RENDER_UNAVAILABLE_CODE, RENDER_UNRENDERABLE_CODE, RENDERS_PATH,
 };
 use crate::{
     Facts, PreviewKind, PreviewRenderer, PreviewRendererCapabilities, RenderError, RenderRequest,
@@ -36,6 +38,7 @@ impl RendererClient {
     pub fn new(base: Url, kinds: Vec<PreviewKind>) -> Result<Self, RenderError> {
         let http = Client::builder()
             .redirect(Policy::none())
+            .connect_timeout(CONNECT_TIMEOUT)
             .timeout(JOB_TIMEOUT)
             .build()?;
         Ok(Self { http, base, kinds })
@@ -91,6 +94,8 @@ impl PreviewRenderer for RendererClient {
         }
     }
 }
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -178,8 +183,17 @@ fn incomplete() -> RenderError {
 
 async fn problem_error(response: Response) -> RenderError {
     let status = response.status();
+    // A proxy answers for a renderer that is out with either, often with a body of its own.
+    let down = matches!(
+        status,
+        StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE
+    );
+    let unavailable = || RenderError::Refused {
+        code: RENDER_UNAVAILABLE_CODE.into(),
+    };
     let refusal: Refusal = match response.json().await {
         Ok(JsonObject(refusal)) => refusal,
+        Err(_) if down => return unavailable(),
         Err(error) => return error.without_url().into(),
     };
     match (status, refusal.code.as_str()) {
@@ -188,6 +202,7 @@ async fn problem_error(response: Response) -> RenderError {
         (StatusCode::UNPROCESSABLE_ENTITY, RENDER_UNRENDERABLE_CODE) => RenderError::Unrenderable {
             reason: refusal.reason.unwrap_or_else(|| REASON_FAILED.into()),
         },
+        _ if down => unavailable(),
         _ => RenderError::Refused { code: refusal.code },
     }
 }

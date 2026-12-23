@@ -1,6 +1,7 @@
 use crate::helpers as api_helpers;
 use crate::helpers::done_result;
 use crate::idempotency;
+use crate::space_members::person_id;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, TimeDelta, Utc};
 use reqwest::{Method, StatusCode};
@@ -76,6 +77,11 @@ async fn new_space_is_open_unless_created_private() {
     server.stop().await;
 }
 
+async fn alice_preview(server: &Server, person: &Value) -> Value {
+    let id = person_id(server, person, "alice").await;
+    json!({"id":id, "name":"alice"})
+}
+
 async fn assert_member_space(
     server: &Server,
     person: &Value,
@@ -103,6 +109,7 @@ async fn assert_member_space(
         "agent_ok": false,
         "agent_role": "contributor",
         "counts": zero_counts(1, 0),
+        "member_preview": [alice_preview(server, person).await],
         "created_at": space["created_at"],
     });
     assert_eq!(space, expected);
@@ -150,10 +157,51 @@ async fn assert_agent_creates_private_space(server: &Server, person: &Value) {
     assert_eq!(member["visibility"], "private");
     assert_eq!(member["settings"], result["space"]["settings"]);
     assert_eq!(member["counts"], zero_counts(1, 1));
+
+    let path = namespace_path("/spaces");
+    let body = json!({"name":"Agent plans over HTTP","visibility":"private"});
+    let (created, key) = idempotency::replay(
+        server,
+        &agent.tokens,
+        (Method::POST, &path),
+        (body.clone(), None),
+        StatusCode::CREATED,
+    )
+    .await;
+    let again = idempotency::send(server, &agent.tokens, (Method::POST, &path, &key), body).await;
+    assert_eq!(again.headers()["cache-control"], "private, no-store");
+    let member = read(server, person, "agent-plans-over-http").await;
+    assert_eq!(member["id"], created["id"]);
+    assert_eq!(member["role"], "owner");
+    assert_eq!(member["counts"], zero_counts(1, 1));
+    assert_eq!(created["role"], member["settings"]["agent_role"]);
+    assert_eq!(created["session_start"]["space"]["id"], created["id"]);
+    assert_millis_rfc3339(&created["session_start"]["spaces"][0]["created_at"]);
+    assert!(
+        created["address"]
+            .as_str()
+            .unwrap()
+            .ends_with("/team/agent-plans-over-http")
+    );
+    let refused = assert_problem(
+        request(
+            server,
+            &agent.tokens,
+            Method::POST,
+            &path,
+            json!({"name":"Own role","agent_ok":null,"agent_role":null}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(refused["errors"][0]["field"], "agent_ok");
+    assert_eq!(refused["errors"][1]["field"], "agent_role");
 }
 
 #[tokio::test]
-async fn create_space_fails_when_caller_is_agent() {
+async fn change_space_fails_when_caller_is_agent() {
     let server = Server::start().await;
     let person = server.tokens().await;
     let mut space = create_space(&server, &person, "Research").await;
@@ -162,37 +210,25 @@ async fn create_space_fails_when_caller_is_agent() {
     assert_eq!(ns["slug"], "team");
     assert_eq!(ns["name"], "Team");
     space["counts"]["agents"] = json!(1);
-    let refusal = assert_problem(
-        request(
+    let mut refusals = Vec::new();
+    for key in ["research", "missing", "invalid"] {
+        let response = request(
             &server,
             &agent.tokens,
-            Method::POST,
-            &namespace_path("/spaces"),
+            Method::PATCH,
+            &namespace_space_path(key),
             json!({"name": "Forbidden"}),
         )
-        .await,
-        StatusCode::FORBIDDEN,
-        "caller.person_only",
-    )
-    .await;
-    for key in ["research", "missing", "invalid"] {
-        assert_eq!(
-            assert_problem(
-                request(
-                    &server,
-                    &agent.tokens,
-                    Method::PATCH,
-                    &namespace_space_path(key),
-                    json!({"name": "Forbidden"})
-                )
-                .await,
-                StatusCode::FORBIDDEN,
-                "caller.person_only",
-            )
-            .await,
-            refusal
-        );
+        .await;
+        refusals.push(assert_problem(response, StatusCode::FORBIDDEN, "caller.person_only").await);
     }
+    assert!(refusals.windows(2).all(|pair| pair[0] == pair[1]));
+    let prompt = format!(
+        "{}/join-prompt?tool=other",
+        namespace_space_path("research")
+    );
+    let response = request(&server, &agent.tokens, Method::GET, &prompt, Value::Null).await;
+    assert_problem(response, StatusCode::FORBIDDEN, "caller.person_only").await;
     assert_eq!(read(&server, &person, "research").await, space);
     assert_eq!(
         list_page(&server, &person, &namespace_path("/spaces"), &[]).await["items"]
@@ -604,6 +640,7 @@ async fn change_space_updates_name_and_about_when_caller_is_owner() {
         "agent_ok": false,
         "agent_role": "contributor",
         "counts": zero_counts(1, 0),
+        "member_preview": [alice_preview(&server, &person).await],
         "created_at": space["created_at"],
     });
     for changes in [
@@ -788,6 +825,7 @@ fn open_summary(space: &Value) -> Value {
     let mut expected = outside_identity(space);
     expected["about"] = Value::Null;
     expected["counts"] = json!({"people":1,"agents":0});
+    expected["member_preview"] = json!([]);
     expected
 }
 
@@ -1174,14 +1212,11 @@ async fn assert_live_tools(server: &Server, person: &Value, path: &str) {
         let connected = list_page(server, person, path, &[("tool", tool)]).await;
         assert_eq!(connected["connected_tool"], tool);
         assert!(connected["connect_step"].is_null());
-        let asked = list_page(
-            server,
-            person,
-            path,
-            &[("tool", tool), ("connect_step", "true")],
-        )
-        .await;
-        assert!(asked["connect_step"].is_string(), "{asked}");
+        let asked = [("tool", tool), ("connect_step", "true")];
+        let asked = list_page(server, person, path, &asked).await;
+        assert_eq!(asked["connected_tool"], tool);
+        let address = asked["mcp_address"].as_str().unwrap();
+        assert!(asked["connect_step"].as_str().unwrap().contains(address));
         assert!(asked["connect_message"].is_string(), "{asked}");
         if tool == "claude-code" {
             let named_other = list_page(server, person, path, &[("tool", "codex")]).await;

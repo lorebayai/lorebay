@@ -72,7 +72,7 @@ export async function SignUpPageContent({
       signUp={signUp}
       setupLink={entry}
       hosted={hosted}
-      passwordRule={hosted ? host.passwordRule?.sentence : passwordRule}
+      passwordRule={hosted ? undefined : passwordRule}
       providers={choices}
       methods={offered}
       delivery={botCheck ? await challengeDelivery() : undefined}

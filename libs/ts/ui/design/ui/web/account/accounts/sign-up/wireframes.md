@@ -25,6 +25,13 @@ Stories in Storybook
 - Six providers
 - Six providers on a phone
 
+Where the account store runs sign-up, the form asks for the email address
+alone and prints no password rule: the person gives their name and password
+when they confirm the address.
+
+- Sign up by email address alone
+- Sign up by email address alone on a phone
+
 Where sign-up is closed, the page says who may sign up and keeps the link
 to Sign in.
 
@@ -67,8 +74,17 @@ After an email link, Send it again runs the security check first. A failed
 check shows the same notice. Send it again reads “Checking…” while the
 retry runs by itself.
 
+A refused Send it again shows the account store's sentence. Where the account
+store runs sign-up, Change it fills in the address alone, and a server with
+sign-in providers adds “Nothing after a few minutes? Try Google or GitHub.”,
+the same for every address.
+
 Stories in Storybook
 
+- Check your email with other ways in
+- Check your email with other ways in on a phone
+- Send it again refused
+- Send it again refused on a phone
 - Check your email
 - Check your email on a phone
 - Security check failed before sending again
@@ -90,3 +106,39 @@ Stories in Storybook
 - Confirm an email change
 - Confirm the other address
 - Expired link
+
+## Confirm a sign-up the account store runs
+
+The lead reads “For maya@acme.com. Enter your name, choose a password and
+press Confirm. The link works once.” Below it are Name, Password with the
+account store's rule, and Confirm. A refused name or password shows at its
+field and keeps the typed name.
+
+- Confirm with a name and password
+- Confirm with a name and password on a phone
+- Name and password refused
+- Name and password refused on a phone
+
+An expired or used link adds “If a newer email from us arrived, use its link.”
+Its button is Send a new link, which opens Sign up. Where sign-up can't be
+offered it is Sign in, with “If you signed up with a setup link, open it
+again.” on an invite-only server. Signed in, it is Continue.
+
+- Dead sign-up link
+- Dead sign-up link on a phone
+- Dead sign-up link on an invite-only server
+- Dead sign-up link on an invite-only server on a phone
+- Dead sign-up link while signed in
+- Dead sign-up link while signed in on a phone
+
+Any other failure reads “Sign-up didn’t finish” over the account store's
+sentence, with no form. Where the password may not be saved it goes on to
+Forgot password, or to Sign in where recovery isn't offered. Every other
+refusal goes to Sign in.
+
+- Sign-up did not finish
+- Sign-up did not finish on a phone
+- Sign-up did not finish without recovery
+- Sign-up did not finish without recovery on a phone
+- Sign-up refused at the link
+- Sign-up refused at the link on a phone

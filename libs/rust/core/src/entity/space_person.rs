@@ -50,6 +50,8 @@ pub enum Relation {
     SpaceGoalTermCheck,
     #[sea_orm(has_many = "super::space_goal_terms::Entity")]
     SpaceGoalTerms,
+    #[sea_orm(has_many = "super::space_knowledge_proposal_revision::Entity")]
+    SpaceKnowledgeProposalRevision,
     #[sea_orm(has_many = "super::space_knowledge_version::Entity")]
     SpaceKnowledgeVersion,
     #[sea_orm(has_many = "super::space_personal_context_proposal::Entity")]
@@ -120,6 +122,12 @@ impl Related<super::space_goal_terms::Entity> for Entity {
     }
 }
 
+impl Related<super::space_knowledge_proposal_revision::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceKnowledgeProposalRevision.def()
+    }
+}
+
 impl Related<super::space_knowledge_version::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceKnowledgeVersion.def()
@@ -159,6 +167,19 @@ impl Related<super::space_task_verified_outcome::Entity> for Entity {
 impl Related<super::space_tenant::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceTenant.def()
+    }
+}
+
+impl Related<super::space_knowledge_proposal::Entity> for Entity {
+    fn to() -> RelationDef {
+        super::space_knowledge_proposal_revision::Relation::SpaceKnowledgeProposal.def()
+    }
+    fn via() -> Option<RelationDef> {
+        Some(
+            super::space_knowledge_proposal_revision::Relation::SpacePerson
+                .def()
+                .rev(),
+        )
     }
 }
 

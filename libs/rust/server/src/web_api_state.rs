@@ -3,13 +3,21 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use axum::extract::FromRef;
 use futures_util::future::BoxFuture;
-use lorebay_auth::{WEB_API_SURFACE, caller_resolver};
-use lorebay_core::{Caller, CallerResolver, FileStreams, LibraryState, LiveBus, PreviewError};
+use lorebay_auth::{AuthState, NamedAgentError, WEB_API_SURFACE, caller_resolver};
+use lorebay_core::{
+    Caller, CallerResolver, CreatedAgentSpace, FileStreams, LibraryState, LiveBus, NewSpace,
+    PreviewError,
+};
+use lorebay_http::KeyedWrite;
+use lorebay_problem::Problem;
 use lorebay_types::Parts;
 use lorebay_web_api::{GrantRequest, IssueItem, OpenedGrant, RenewItem, UploadSlots, WebApiState};
+use serde_json::Value;
 
 use crate::AppState;
+use crate::agent_tools::create_agent_space;
 use crate::preview_grants::PreviewGrants;
 
 #[derive(Clone)]
@@ -89,6 +97,28 @@ impl WebApiState for AppState {
                 self.web_api.agent_timers.unused,
             )
             .await
+        })
+    }
+
+    fn create_space_as_agent<'a>(
+        &'a self,
+        caller: &'a Caller,
+        input: NewSpace,
+        keyed: Option<KeyedWrite>,
+    ) -> BoxFuture<'a, Result<(CreatedAgentSpace, Value), Box<Problem>>> {
+        Box::pin(async move {
+            let state = AuthState::from_ref(self);
+            let session = caller.agent_session_key.as_deref();
+            let (created, session_start) =
+                create_agent_space(&state, caller, input, keyed, session)
+                    .await
+                    .map_err(|error| Box::new(Problem::from(error)))?;
+            let session_start = lorebay_auth::session_start_response(session_start)
+                .map_err(|error| Box::new(error.into_problem()))?;
+            let session_start = serde_json::to_value(session_start).map_err(|error| {
+                Box::new(Problem::from(NamedAgentError::Internal(error.into())))
+            })?;
+            Ok((created, session_start))
         })
     }
 

@@ -1,6 +1,12 @@
 use futures_util::future::BoxFuture;
 
-use lorebay_core::{Caller, CallerResolver, FileStreams, LibraryState, PreviewError};
+use lorebay_core::{
+    Caller, CallerError, CallerResolver, CreatedAgentSpace, FileStreams, LibraryState, NewSpace,
+    PreviewError,
+};
+use lorebay_http::KeyedWrite;
+use lorebay_problem::Problem;
+use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -31,6 +37,19 @@ pub trait WebApiState: Clone + Send + Sync + 'static {
         tenant_id: &str,
         person_id: &str,
     ) -> BoxFuture<'_, anyhow::Result<Vec<String>>>;
+
+    /// Creates a space for the agent's sponsor, as the Owner, and admits the agent.
+    ///
+    /// Returns the space with its session start in the HTTP representation, and returns both again
+    /// for a repeated key. A Host without agents keeps the default refusal.
+    fn create_space_as_agent<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _input: NewSpace,
+        _keyed: Option<KeyedWrite>,
+    ) -> BoxFuture<'a, Result<(CreatedAgentSpace, Value), Box<Problem>>> {
+        Box::pin(async { Err(Box::new(CallerError::PersonRequired.problem())) })
+    }
 
     fn caller_time_zone(&self, person_id: &str) -> BoxFuture<'_, anyhow::Result<Option<String>>>;
 

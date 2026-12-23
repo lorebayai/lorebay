@@ -1,0 +1,35 @@
+{
+  "lorebay": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./hooks/run.sh session-start antigravity",
+        "timeout": 3
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "call_mcp_tool|mcp_lorebay_.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./hooks/run.sh pre-tool-use antigravity",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./hooks/run.sh post-tool-use antigravity",
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  }
+}

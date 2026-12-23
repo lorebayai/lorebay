@@ -31,6 +31,18 @@ export function joinToolLabel(code: string): string {
 const skillAddress =
   /https:\/\/github\.com\/lorebayai\/lorebay\/tree\/\S+\/skill/u;
 
+export function serverAddress(mcpAddress: string, server: string): string {
+  const input = server.trim();
+  if (!input) return mcpAddress;
+  const original = URL.parse(mcpAddress);
+  if (!original) return mcpAddress;
+  const explicitScheme = /^https?:\/\//iu.test(input);
+  const parsed = URL.parse(explicitScheme ? input : `https://${input}`);
+  if (!parsed) return mcpAddress;
+  if (!explicitScheme && parsed.host === original.host) return mcpAddress;
+  return `${parsed.origin}${original.pathname}${original.search}${original.hash}`;
+}
+
 export function joinTool(
   code: JoinPromptTool,
   answer: JoinPromptAnswer,

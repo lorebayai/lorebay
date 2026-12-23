@@ -238,11 +238,7 @@ pub(super) async fn check_password_attempt(
     username: &str,
     password: &Secret<String>,
 ) -> Result<(LimiterKey, Uuid), PasswordAttemptError> {
-    let login = canonical_login(username);
-    let address_key = state.identity.address_limit_key(SIGN_IN_PREFIX, address);
-    let username_key = state
-        .identity
-        .username_limit_key(SIGN_IN_USERNAME_PREFIX, login.as_str());
+    let (address_key, username_key) = password_limit_keys(state, address, username);
     check_two_rate_limits(
         state.identity.rate_limits.as_ref(),
         &address_key,
@@ -267,6 +263,21 @@ pub(super) async fn check_password_attempt(
     let account_id = require_stored_id(&account_id)
         .map_err(|error| PasswordAttemptError::Internal(error.into()))?;
     Ok((address_key, account_id))
+}
+
+/// The keys a password sign-in counts against: the client address, then the login.
+pub(super) fn password_limit_keys(
+    state: &AuthState,
+    address: IpAddr,
+    username: &str,
+) -> (LimiterKey, LimiterKey) {
+    let login = canonical_login(username);
+    (
+        state.identity.address_limit_key(SIGN_IN_PREFIX, address),
+        state
+            .identity
+            .username_limit_key(SIGN_IN_USERNAME_PREFIX, login.as_str()),
+    )
 }
 
 const PASSWORD_LIMIT_WINDOW: Duration = Duration::from_secs(900);
@@ -310,7 +321,7 @@ fn rate_windows(config: &Config) -> anyhow::Result<[FixedRateLimit; 4]> {
     ])
 }
 
-fn password_address_limit() -> FixedRateLimit {
+pub(super) fn password_address_limit() -> FixedRateLimit {
     FixedRateLimit::doubling(
         PASSWORD_LIMIT_WINDOW,
         PASSWORD_ADDRESS_ATTEMPTS,
@@ -319,7 +330,7 @@ fn password_address_limit() -> FixedRateLimit {
     )
 }
 
-fn password_username_limit() -> FixedRateLimit {
+pub(super) fn password_username_limit() -> FixedRateLimit {
     FixedRateLimit::doubling(
         PASSWORD_LIMIT_WINDOW,
         PASSWORD_USERNAME_ATTEMPTS,

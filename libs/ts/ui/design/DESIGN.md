@@ -680,7 +680,9 @@ Only progress indicators loop. Marketing pages add their own rules in
 - Sign-in buttons, sign-in method rows, read-only provider chips and the
   fresh sign-in dialog use each provider's official mark. Pair each mark with
   its readable name. Lorebay, harness and provider logos are the exceptions
-  to the Lucide rule. Account sign-in buttons follow Google's
+  to the Lucide rule. A link card draws GitHub's official mark for an address
+  on github.com and a Lucide glyph for any other host; the words recorded
+  with a link never pick it. Account sign-in buttons follow Google's
   [custom sign-in button spec](https://developers.google.com/identity/branding-guidelines#custom-button),
   with the `provider-button` fill, outline, label and padding and 10px between
   the mark and label. This gives each provider equal prominence.
