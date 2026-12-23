@@ -9,7 +9,7 @@ handles departures. Hosts supply `reach`, `takes_ownerless` and Space-role caps.
 | Crate | Holds | Depend on it when |
 | --- | --- | --- |
 | `lorebay-types` | The secret type, SHA-256 hashing, the cursor codec and time conversion; no database, MCP or async dependency | You need only these, as a command-line client that keeps a token secret does |
-| `lorebay-core` | The operations, their rules, the interfaces a Host implements, the data layer and the image converter; a Host's `main` first returns any `run_image_child()` result | You build a Host that serves spaces and their content |
+| `lorebay-core` | The operations, their rules, the interfaces a Host implements, the data layer and the preview converters; a Host's `main` first returns any `run_image_child()` result | You build a Host that serves spaces and their content |
 | `lorebay-database` | Database connections and the locked migration runner | Your Host applies Core and Host migrations |
 | `lorebay-mcp` | The MCP tools and the router a Host mounts | Your Host also serves agents over MCP |
 | `lorebay-server` | The complete OSS migrator and server builder | Your Host applies the OSS set or builds on the server |

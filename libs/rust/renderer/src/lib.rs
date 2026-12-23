@@ -11,7 +11,7 @@ pub use lines::{
 };
 pub use markdown::{Block, BlockKind, MarkdownText};
 pub use pack::*;
-pub use raster::{Encoded, add_still, encode};
+pub use raster::{Encoded, add_still, encode, encode_png};
 pub use renderer::*;
 pub use rendition::*;
 #[cfg(feature = "sidecar")]

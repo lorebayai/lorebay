@@ -3271,6 +3271,7 @@ dependencies = [
  "sea-orm-migration",
  "serde",
  "serde_json",
+ "skrifa",
  "syntect",
  "thiserror",
  "tokio",

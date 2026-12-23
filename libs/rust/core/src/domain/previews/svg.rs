@@ -5,12 +5,20 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use image::{DynamicImage, RgbaImage};
+use lorebay_renderer::encode;
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::fontdb::{Database, Source};
 use resvg::usvg::{self, FontdbResolver, ImageHrefResolver, Options, Resolvers, Tree};
 
 use super::image::{DISPLAY_LONG_SIDE, display_of, shrinking, size_facts, still_of};
 use super::renditions::Rendition;
+
+pub(super) const FONTS: [&[u8]; 4] = [
+    include_bytes!("fonts/NotoSans-Regular.ttf"),
+    include_bytes!("fonts/NotoSans-Bold.ttf"),
+    include_bytes!("fonts/NotoSansMono-Regular.ttf"),
+    include_bytes!("fonts/NotoSansSC-Regular.otf"),
+];
 
 /// `None` when the parts pass the still's bound.
 pub(super) fn still(source: &[u8]) -> Result<Option<Rendition>> {
@@ -23,6 +31,7 @@ pub(super) fn still(source: &[u8]) -> Result<Option<Rendition>> {
     still_of(
         picture,
         &size_facts(pixels(size.width()), pixels(size.height())),
+        encode,
     )
 }
 
@@ -44,13 +53,15 @@ pub(super) fn display(source: &[u8]) -> Result<Option<Rendition>> {
     Ok(None)
 }
 
+/// The drawn pixels as a picture.
+pub(super) fn picture_of(pixmap: Pixmap) -> Result<DynamicImage> {
+    let (width, height) = (pixmap.width(), pixmap.height());
+    RgbaImage::from_raw(width, height, pixmap.take_demultiplied())
+        .map(DynamicImage::ImageRgba8)
+        .context("the drawing's pixels don't fill its size")
+}
+
 const DISPLAY_SHORTEST_LONG_SIDE: u32 = 1_600;
-const FONTS: [&[u8]; 4] = [
-    include_bytes!("fonts/NotoSans-Regular.ttf"),
-    include_bytes!("fonts/NotoSans-Bold.ttf"),
-    include_bytes!("fonts/NotoSansMono-Regular.ttf"),
-    include_bytes!("fonts/NotoSansSC-Regular.otf"),
-];
 const MONOSPACE_FAMILY: &str = "Noto Sans Mono";
 // The still's width and tallest aspect, as `add_still` keeps them.
 const STILL_MAX_ASPECT: u32 = 2;
@@ -90,9 +101,7 @@ fn draw(tree: &Tree, scale: f32, (width, height): (u32, u32)) -> Result<DynamicI
         Transform::from_scale(scale, scale),
         &mut pixmap.as_mut(),
     );
-    RgbaImage::from_raw(width, height, pixmap.take_demultiplied())
-        .map(DynamicImage::ImageRgba8)
-        .context("the drawing's pixels don't fill its size")
+    picture_of(pixmap)
 }
 
 /// The length in whole pixels, at least 1.
