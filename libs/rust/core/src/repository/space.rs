@@ -91,6 +91,20 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
             .await
     }
 
+    /// Open spaces the person could join, which they can find before they are in them.
+    pub async fn joinable_ids(&self, tenant: &str, person: Uuid) -> Result<Vec<Uuid>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(addressable_space((Entity, Column::Id)))
+            .filter(Column::TenantId.eq(stored_id(tenant)))
+            .filter(Column::State.eq("active"))
+            .filter(joinable_outside(person))
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn outside_page(
         &self,
         (tenant, person, reach): (&str, Uuid, bool),
