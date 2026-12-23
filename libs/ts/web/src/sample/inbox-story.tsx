@@ -144,6 +144,8 @@ export type Scenario = {
   allTab?: InboxViewProps["allTab"];
   /** Rows the page projected from server answers, listed with the state's own. */
   served?: readonly Activity[];
+  /** New for you, above what waits. */
+  newWork?: readonly Activity[];
   startOffline?: boolean;
   refuseFirstApproval?: boolean;
   alsoQuestion?: boolean;
@@ -353,6 +355,7 @@ export function InboxStory({
   confirmation,
   allTab,
   served = [],
+  newWork = [],
   startOffline,
   refuseFirstApproval,
   alsoQuestion,
@@ -1101,7 +1104,8 @@ export function InboxStory({
         resolved={resolved.filter(
           ({ request }) => !request || queueMatches(filters, request),
         )}
-        unread={visibleUnread}
+        unread={new Set([...visibleUnread, ...newWork.map(({ id }) => id)])}
+        newWork={newWork}
         spaces={currentSpaces}
         actors={
           me.frame.namespace.logo
@@ -1118,7 +1122,7 @@ export function InboxStory({
         provenance={provenance}
         readTime={activityTime}
         count={waiting.length}
-        counts={me.frame.counts}
+        counts={{ ...me.frame.counts, newWork: newWork.length }}
         namespaceId={world.org.slug}
         navigation={sampleNavigation(me.frame, navigateMounted, !offline)}
         decisions={Object.fromEntries(
@@ -1136,13 +1140,6 @@ export function InboxStory({
         filters={filters}
         filterChoices={filterChoices}
         markThrough={markThrough?.updateId}
-        head={{
-          blocking: waiting.filter(({ blocking }) => blocking).length,
-          verbs: Object.entries(requestVerbs).map(([kind, verb]) => ({
-            verb,
-            count: waiting.filter((request) => request.kind === kind).length,
-          })),
-        }}
         order={order}
         selected={selected}
         status={status}

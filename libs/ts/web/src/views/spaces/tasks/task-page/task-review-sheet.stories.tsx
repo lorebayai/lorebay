@@ -248,7 +248,7 @@ export const ReviewSheetRetired: Story = {
     await expect(sheet.queryByRole("textbox")).not.toBeInTheDocument();
     await expect(
       sheet.queryByRole("button", {
-        name: /Accept version|Request changes|Decline/u,
+        name: /Looks good|Accept version|Request changes|Decline/u,
       }),
     ).not.toBeInTheDocument();
     await expect(
@@ -292,7 +292,7 @@ export const DifferentHomeRequestRefused: Story = {
     ).not.toBeInTheDocument();
     await expect(
       sheet.queryByRole("button", {
-        name: /Accept version|Request changes|Decline/u,
+        name: /Looks good|Accept version|Request changes|Decline/u,
       }),
     ).not.toBeInTheDocument();
   },

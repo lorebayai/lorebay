@@ -45,16 +45,6 @@
   overflow-wrap: anywhere;
 }
 
-.summary {
-  margin: 0;
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-}
-
-.headFact {
-  white-space: nowrap;
-}
-
 .effects {
   --consequence-list-count-columns: minmax(0, 1fr);
 }
@@ -446,10 +436,6 @@
   column-gap: var(--space-2xs);
 }
 
-.summary[data-loading] {
-  visibility: hidden;
-}
-
 .filterRetry svg {
   color: var(--color-danger);
 }
@@ -549,16 +535,6 @@
 .page[data-phone] .markAll {
   inline-size: var(--space-target-touch);
   min-block-size: var(--space-target-touch);
-}
-
-.counts {
-  margin-inline-start: auto;
-}
-
-.page[data-phone] .counts {
-  order: -1;
-  flex-basis: 100%;
-  margin-inline-start: 0;
 }
 
 .foldTitle {

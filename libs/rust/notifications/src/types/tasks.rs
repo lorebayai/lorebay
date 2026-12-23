@@ -11,6 +11,8 @@ use super::{
     RenderedText, TypeHandler, UpdateKind, moments,
 };
 
+pub(crate) const TASKS_FINISHED: &str = "tasks.finished";
+
 const OWN_PARTY: &str = "own_party";
 const STATE: &str = "state";
 const TASK_KEY: &str = "task_key";
@@ -20,7 +22,7 @@ const VERSION: &str = "version";
 pub(super) fn types() -> [NotificationType; 3] {
     [
         NotificationType::builder()
-            .key("tasks.finished")
+            .key(TASKS_FINISHED)
             .class(NotificationClass::Activity { category: None })
             .update_kind(Some(UpdateKind::Task))
             .email(EmailRule::Never)
@@ -49,6 +51,11 @@ pub(super) fn types() -> [NotificationType; 3] {
             .handler(Arc::new(TaskNotice::Verdict))
             .build(),
     ]
+}
+
+/// Whether an update says a result was delivered on its task.
+pub(crate) fn delivered_result(type_key: &str, fields: &Value) -> bool {
+    type_key == TASKS_FINISHED && fields.get(STATE).and_then(Value::as_str) == Some(moments::DONE)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

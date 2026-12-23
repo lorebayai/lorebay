@@ -33,6 +33,7 @@ import {
 import type { DecisionDetails } from "../../requests/request";
 import type { ResultVerdict } from "../../requests/waiting-on-you/result-verdict";
 import { Pips } from "./frame";
+import { acceptWords } from "./model";
 import { TestedContent } from "./tested-popover";
 import { isOtherTaskKey } from "./task-verdict-reason";
 import { checkedWords, type TaskView } from "./use-task";
@@ -141,7 +142,7 @@ export function ReviewSheetBody({
       canDecline);
   const submitLabel =
     picked === "accepted"
-      ? `Accept version ${String(version)}`
+      ? acceptWords(t, version, true)
       : picked === "changes"
         ? "Send changes"
         : picked === "declined"
@@ -285,7 +286,7 @@ export function ReviewSheetBody({
                 value="accepted"
                 icon={Check}
                 disabled={pending}
-                label={`Accept version ${String(version)}`}
+                label={acceptWords(t, version, true)}
                 description={
                   <>
                     Closes this review and tells {agent}.

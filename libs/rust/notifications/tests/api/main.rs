@@ -9,6 +9,7 @@ mod footers;
 mod helpers;
 mod inbox;
 mod mailgun;
+mod new_work;
 mod pipeline;
 mod preferences;
 mod rebuild;

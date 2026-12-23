@@ -57,7 +57,7 @@ export const stylesFor: Record<
   },
   delivered: {
     glyph: SquareCheck,
-    word: "Delivered",
+    word: "Done",
     tone: "good",
     statusTone: "on",
   },

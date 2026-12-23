@@ -626,6 +626,7 @@ async fn assert_rule_proposal_mention(server: &Server, owner: &Value, bob: &Valu
     assert_eq!(detail["records"][1]["key"], request_row["key"]);
     assert_eq!(detail["records"][0]["state"], "In force");
     assert_eq!(detail["records"][1]["state"], "Pending");
+    assert_eq!(detail["record_id"], detail["records"][0]["id"]);
     assert_eq!(
         detail["records"][1]["title"],
         format!("Knowledge proposal for {key}")

@@ -3,7 +3,7 @@ import { routePath } from "../../../../routes";
 import { expect } from "storybook/test";
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { requests } from "../../../../sample/inbox";
+import { newWork, requests } from "../../../../sample/inbox";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { InboxStoryState } from "../../../../sample/inbox";
 import { InboxStory } from "../../../../sample/inbox-story";
@@ -35,6 +35,17 @@ export const Default = {
 export const DefaultPhone = {
   ...scenario("default", true),
   name: "Waiting on you on a phone, every kind",
+};
+
+export const NewForYou: Story = {
+  name: "New for you",
+  args: { state: "default", newWork },
+};
+
+export const NewForYouPhone: Story = {
+  ...scenario("default", true),
+  name: "New for you on a phone",
+  args: { state: "default", phone: true, newWork },
 };
 
 export const Held = { ...scenario("held"), name: "Held pick" };

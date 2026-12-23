@@ -17,7 +17,7 @@ use crate::{Fields, INBOX_KIND};
 
 pub(crate) use read::{
     InboxListOptions, InboxMarkError, InboxMarkTarget, InboxOrder, InboxReadError, MarkInboxCall,
-    inbox_unread_for_scope, list_inbox_page, mark_inbox_read, parse_inbox_code, show_inbox_update,
+    inbox_counts, list_inbox_page, mark_inbox_read, parse_inbox_code, show_inbox_update,
 };
 pub(crate) use render::{
     InboxActionResponse, InboxListItemResponse, InboxNamedResponse, InboxPageResponse,

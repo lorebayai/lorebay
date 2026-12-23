@@ -490,7 +490,7 @@ const sharedRoutes = {
     audience: { permission: "read_content" },
     frame: "shell",
     nav: "spaces",
-    hints: ["tasks", "requests"],
+    hints: ["tasks", "requests", "inbox"],
   },
   task: {
     path: "/[namespace]/[space]/tasks/[key]",
@@ -498,7 +498,7 @@ const sharedRoutes = {
     built: true,
     audience: { permission: "read_content" },
     frame: "shell",
-    hints: ["tasks", "requests", "comments", "files"],
+    hints: ["tasks", "requests", "comments", "files", "inbox"],
   },
   task_live: {
     path: "/[namespace]/[space]/tasks/[key]/live",

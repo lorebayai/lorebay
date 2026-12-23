@@ -3,7 +3,7 @@
 import { useTranslations } from "#translator";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import type {
   TaskDetail,
@@ -11,6 +11,7 @@ import type {
   VerdictTaskResult,
 } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
+import { markTaskOpenedAction } from "../actions/task";
 import { OpenedSignal, Opening } from "../../shell/opening";
 import {
   basedRouteHref,
@@ -95,6 +96,7 @@ function applyVerdictOverride(
 
 export function TaskClient({
   layout,
+  namespaceId,
   scene,
   webBase,
   reader,
@@ -106,6 +108,7 @@ export function TaskClient({
   clock,
 }: {
   layout: "page" | "panel";
+  namespaceId: string;
   scene: SceneNavigation;
   webBase: string;
   reader: string | undefined;
@@ -143,6 +146,30 @@ export function TaskClient({
     () => applyVerdictOverride(baseTask, verdictOverride),
     [baseTask, verdictOverride],
   );
+  const finished = task.state === "done";
+  // A closed side panel keeps its task mounted.
+  const onScreen = layout === "page" || panelOpen;
+  // Opening a finished task reads its results, which New for you and the Tasks list go by.
+  // A result can reach the Inbox after the page opened; its hint rereads `first`.
+  useEffect(() => {
+    if (!finished || !onScreen) return;
+    // A background tab is not on screen until it is shown.
+    const mark = () => {
+      if (document.visibilityState !== "visible") return;
+      document.removeEventListener("visibilitychange", mark);
+      void markTaskOpenedAction({
+        namespaceId,
+        task: task.task_id,
+      }).then((marked) => {
+        if (marked.ok && marked.value > 0) refresh();
+      });
+    };
+    document.addEventListener("visibilitychange", mark);
+    mark();
+    return () => {
+      document.removeEventListener("visibilitychange", mark);
+    };
+  }, [finished, first, namespaceId, onScreen, refresh, task.task_id]);
   const source = {
     webBase,
     namespace: scene.namespace,

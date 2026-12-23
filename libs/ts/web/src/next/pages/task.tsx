@@ -223,6 +223,7 @@ export async function TaskRoute({
       <TaskClient
         key={viewStateKey(namespace.id, space.id, task.task_id)}
         layout={layout}
+        namespaceId={namespace.id}
         scene={{
           namespace: namespace.slug,
           spaceId: space.id,

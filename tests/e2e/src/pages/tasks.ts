@@ -231,18 +231,10 @@ export class TaskPage {
     scope: Page | Locator = this.page,
   ): Promise<void> {
     const sheet = await this.openReviewSheet(version, scope);
-    await sheet
-      .getByRole("radio", {
-        name: `Accept version ${String(version)}`,
-        exact: true,
-      })
-      .click();
-    await sheet
-      .getByRole("button", {
-        name: `Accept version ${String(version)}`,
-        exact: true,
-      })
-      .click();
+    const name =
+      version === 1 ? "Looks good" : `Accept version ${String(version)}`;
+    await sheet.getByRole("radio", { name, exact: true }).click();
+    await sheet.getByRole("button", { name, exact: true }).click();
     await expect(sheet).toBeHidden();
   }
 
@@ -290,7 +282,7 @@ export class TaskPage {
   async expectNoVerdictsAnywhere(title: string): Promise<void> {
     await expect(
       this.page.getByRole("button", {
-        name: /^(Review(?:\s+(?:version|latest)|$)|Accept|Request changes|Decline)/u,
+        name: /^(Review(?:\s+(?:version|latest)|$)|Accept|Looks good|Request changes|Decline)/u,
       }),
     ).toHaveCount(0);
     await this.openMenu(title);
