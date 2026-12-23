@@ -45,7 +45,7 @@ pub(crate) struct EmailChangeRecord {
     links_sent: Option<Vec<String>>,
 }
 
-/// An account's profile, with its Personal namespace slug as the username.
+/// An account's profile, with the slug of the person's own org as the username.
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct AccountRecord {

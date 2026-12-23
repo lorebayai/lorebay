@@ -7,7 +7,10 @@ use std::time::Duration;
 use tokio::task::spawn;
 use uuid::Uuid;
 
-use lorebay_core::{Person, Tenant, TenantError, VendorMark, tenants_by_id, tenants_by_slug};
+use lorebay_core::{
+    NamespaceIdentity, Person, TenantError, VendorMark, namespace_name, tenants_by_id,
+    tenants_by_slug,
+};
 use lorebay_http::{
     ApiTime, AttemptLimit, Claim, Decision, FreshRun, IdempotencyError, KeyedWrite,
     RateLimitReservation, RecordedOutcome, TransactionHit, claim_write,
@@ -20,6 +23,7 @@ use url::Url;
 
 use super::access::{
     AccessError, active_account_namespaces, active_linked_person, linked_person, lock_account_link,
+    tenant_kind,
 };
 use super::account_change::read_personal_slug;
 use super::caller::{PersonCallerError, VerifiedCaller};
@@ -155,8 +159,8 @@ pub(crate) struct AuthorizationDetails {
 #[derive(Clone, Debug)]
 pub(crate) enum AuthorizationTarget {
     /// Each with whether the person can only read there.
-    Namespaces(Vec<(Tenant, bool)>),
-    Tenant(Tenant),
+    Namespaces(Vec<(NamespaceIdentity, bool)>),
+    Tenant(NamespaceIdentity),
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -184,6 +188,8 @@ pub(crate) async fn read_sign_in_request(
                 .await?
                 .remove(&tenant_id)
                 .ok_or(AuthorizationError::InvalidTarget)?;
+            let kind = tenant_kind(&transaction, &tenant_id).await?;
+            let tenant = NamespaceIdentity::new(kind, tenant);
             (AuthorizationTarget::Tenant(tenant), person)
         }
         None => {
@@ -196,7 +202,10 @@ pub(crate) async fn read_sign_in_request(
                 .ok_or(AuthorizationError::InvalidTarget)?;
             let tenants = namespaces
                 .into_iter()
-                .map(|namespace| (namespace.tenant, namespace.reads_only))
+                .map(|namespace| {
+                    let identity = NamespaceIdentity::new(namespace.kind, namespace.tenant);
+                    (identity, namespace.reads_only)
+                })
                 .collect();
             (AuthorizationTarget::Namespaces(tenants), person)
         }
@@ -443,11 +452,12 @@ async fn approve_target(
         .count_non_ended_for_account_tenant(account_id, tenant_uuid)
         .await?;
     if live_count >= u64::from(state.config.agent_sign_in_limit) {
-        let namespace = tenants_by_id(transaction, slice::from_ref(&tenant_id.to_owned()))
+        let tenant = tenants_by_id(transaction, slice::from_ref(&tenant_id.to_owned()))
             .await?
             .remove(tenant_id)
-            .ok_or(AuthorizationError::InvalidTarget)?
-            .name;
+            .ok_or(AuthorizationError::InvalidTarget)?;
+        let kind = tenant_kind(transaction, tenant_id).await?;
+        let namespace = namespace_name(kind, tenant.name).name;
         return Err(AuthorizationError::TooManySignIns {
             limit: state.config.agent_sign_in_limit,
             namespace,

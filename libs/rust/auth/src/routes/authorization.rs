@@ -6,8 +6,9 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::{
-    Caller, FoundLink, LinkKind, LinkedSpace, SpaceError, TenantError, VendorMark, find_link,
-    read_namespace, read_space_link, short_link_address, space_address, valid_link_token,
+    Caller, FoundLink, LinkKind, LinkedSpace, NamespaceIdentity, SpaceError, TenantError,
+    VendorMark, find_link, read_namespace, read_space_link, short_link_address, space_address,
+    valid_link_token,
 };
 use lorebay_http::WriteOutcome;
 use lorebay_http::{IdempotencyCaller, IdempotencyKey, KeyedWrite, RouteCall};
@@ -23,7 +24,7 @@ use uuid::Uuid;
 
 use crate::AuthState;
 use crate::caller::SignedInAccount;
-use crate::domain::access::{linked_person, person_in_tenant, reads_only};
+use crate::domain::access::{linked_person, person_in_tenant, reads_only, tenant_kind};
 use crate::domain::authorization::{
     self, AuthorizationDecision, AuthorizationError, AuthorizationInput, AuthorizationTarget,
     CLI_CLIENT_ID, SignInRequestDetails,
@@ -373,7 +374,7 @@ struct SignInRequestResponse {
     person: PersonResponse,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
-    tenant: Option<TenantResponse>,
+    tenant: Option<NamespaceIdentity>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     namespaces: Option<Vec<SignInNamespaceResponse>>,
@@ -429,28 +430,10 @@ struct PersonResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct TenantResponse {
-    id: String,
-    slug: String,
-    name: String,
-}
-
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
 struct SignInNamespaceResponse {
     #[serde(flatten)]
-    tenant: TenantResponse,
+    namespace: NamespaceIdentity,
     read_only: bool,
-}
-
-impl From<lorebay_core::Tenant> for TenantResponse {
-    fn from(tenant: lorebay_core::Tenant) -> Self {
-        Self::builder()
-            .id(tenant.id)
-            .slug(tenant.slug)
-            .name(tenant.name)
-            .build()
-    }
 }
 
 impl From<SignInRequestDetails> for SignInRequestResponse {
@@ -461,14 +444,14 @@ impl From<SignInRequestDetails> for SignInRequestResponse {
         let read_only =
             matches!(details.target, AuthorizationTarget::Tenant(_)) && reads_only(&details.person);
         let (tenant, namespaces) = match details.target {
-            AuthorizationTarget::Tenant(tenant) => (Some(TenantResponse::from(tenant)), None),
+            AuthorizationTarget::Tenant(tenant) => (Some(tenant), None),
             AuthorizationTarget::Namespaces(namespaces) => (
                 None,
                 Some(
                     namespaces
                         .into_iter()
-                        .map(|(tenant, read_only)| SignInNamespaceResponse {
-                            tenant: tenant.into(),
+                        .map(|(namespace, read_only)| SignInNamespaceResponse {
+                            namespace,
                             read_only,
                         })
                         .collect(),
@@ -576,6 +559,9 @@ async fn hand_off_response(
     .ok_or_else(not_found_problem)?;
     let existing_tool =
         hand_off_existing_tool(state, &transaction, row, &named, sign_in.id).await?;
+    let kind = tenant_kind(&transaction, &tenant_id)
+        .await
+        .map_err(|error| internal_problem(&error, "consent namespace"))?;
     transaction
         .commit()
         .await
@@ -583,7 +569,7 @@ async fn hand_off_response(
     Ok(hand_off_details(
         row,
         sign_in,
-        (tenant, person),
+        (NamespaceIdentity::new(kind, tenant), person),
         named,
         existing_tool,
     ))
@@ -634,7 +620,7 @@ async fn hand_off_existing_tool(
 fn hand_off_details(
     row: &consent_hand_off::Model,
     sign_in: agent_sign_in::Model,
-    (tenant, person): (lorebay_core::Tenant, lorebay_core::Person),
+    (tenant, person): (NamespaceIdentity, lorebay_core::Person),
     named: agent::Model,
     existing_tool: Option<PersonResponse>,
 ) -> SignInRequestResponse {
@@ -660,7 +646,7 @@ fn hand_off_details(
             id: person.id,
             name: person.name,
         },
-        tenant: Some(TenantResponse::from(tenant)),
+        tenant: Some(tenant),
         namespaces: None,
         posts: sign_in.posts,
         posts_set_by: match sign_in.posts_source.as_deref() {

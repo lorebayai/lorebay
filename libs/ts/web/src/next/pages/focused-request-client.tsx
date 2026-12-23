@@ -7,6 +7,7 @@ import { newIdempotencyKey } from "../../shell/action-result";
 import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import { OpenedSignal, Opening } from "../../shell/opening";
 import type { RouteNavigation } from "../../shell/route-navigation";
+import { unnamedComputer } from "../../views/account/accounts/sign-in/unnamed-computer";
 import type {
   DecisionDetails,
   Outcome,
@@ -37,6 +38,7 @@ import { usePhone } from "./use-phone";
 
 function normalizeAlreadyDecidedText(detail: string): string {
   return detail
+    .replaceAll(` CLI, ${unnamedComputer} `, " via CLI ")
     .replaceAll(" CLI, Lorebay CLI ", " via CLI ")
     .replace(/ CLI, ([^:]+?) at (\d{2}:\d{2}):/u, " via CLI ($1) at $2:")
     .replace(/ CLI at (\d{2}:\d{2}):/u, " via CLI at $1:");

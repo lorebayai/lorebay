@@ -294,7 +294,7 @@ async fn read_json_page(
     } else {
         None
     };
-    let items = hydrate_audit_items(tx, context.tenant_id, &context.web_base, &page.items)
+    let items = hydrate_audit_items(tx, context, &page.items)
         .await
         .map_err(|error| internal(&error, "hydrate audit entries"))?;
     let next_cursor = page.next.map(|cursor| {

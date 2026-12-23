@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { getTranslations } from "next-intl/server";
 import type { z } from "zod";
 
 import { createSignIn, getSignInRequest } from "../../api/accounts";
@@ -7,6 +8,7 @@ import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import { endSessionOnRefusal } from "../../server/session";
+import { namespaceName } from "../../shell/namespace-name";
 import {
   ConsentView,
   type ConsentRequest,
@@ -139,6 +141,7 @@ async function consentPageContent({ token }: { token?: string }) {
     throw error;
   }
 
+  const t = await getTranslations();
   const prompt = consentRequest(record);
   const allowed = record.tenant
     ? [{ ...record.tenant, read_only: record.read_only }]
@@ -152,10 +155,11 @@ async function consentPageContent({ token }: { token?: string }) {
     <ConsentClient
       request={prompt}
       tool={consentTool(record, request)}
-      namespaces={allowed.map(({ slug, name, read_only }) => ({
-        id: slug,
-        ...party(name),
-        readOnly: read_only,
+      namespaces={allowed.map((org) => ({
+        id: org.slug,
+        ...party(org.person_name ?? org.name),
+        name: namespaceName(t, org),
+        readOnly: org.read_only,
       }))}
       myAgents={isReleased("my_agents", await readReleasedSurfaces())}
       switchAccount={switchAccount}

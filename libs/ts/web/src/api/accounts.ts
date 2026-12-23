@@ -50,7 +50,10 @@ const ended = z.object({
   tokens: z.number().int().nonnegative(),
 });
 const named = z.object({ id: z.string(), name: z.string() });
-const scoped = named.extend({ slug: z.string() });
+const scoped = named.extend({
+  slug: z.string(),
+  person_name: z.string().optional(),
+});
 const email = z.object({ email: z.email() });
 const unreported = z.union([z.object({}), z.undefined()]);
 const authorization = z.object({

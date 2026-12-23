@@ -8,8 +8,8 @@ use std::slice::from_ref;
 use anyhow::anyhow;
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
-    CallTarget, Caller, CallerError, RecordRef, Refs, Tenant, TenantError, Write, WriteOperation,
-    tenants_by_id,
+    CallTarget, Caller, CallerError, NamespaceIdentity, RecordRef, Refs, TenantError, Write,
+    WriteOperation, tenants_by_id,
 };
 use lorebay_database::{Database, begin_read};
 use lorebay_http::ApiTime;
@@ -130,7 +130,7 @@ pub(crate) struct DeviceDetails {
 
 #[derive(Clone, Debug)]
 pub(crate) enum DeviceTarget {
-    Namespaces(Vec<Tenant>),
+    Namespaces(Vec<NamespaceIdentity>),
     Step(String),
 }
 
@@ -295,7 +295,7 @@ async fn read_device_target(
     let namespaces = active_account_namespaces(&read_tx, caller.account_id)
         .await?
         .into_iter()
-        .map(|namespace| namespace.tenant)
+        .map(|namespace| NamespaceIdentity::new(namespace.kind, namespace.tenant))
         .collect();
     read_tx.commit().await?;
     Ok((row, DeviceTarget::Namespaces(namespaces)))
@@ -606,7 +606,7 @@ pub(crate) async fn delete_approved_device_requests(
         .await
 }
 
-const CLI_DEVICE_NAME: &str = "Lorebay CLI";
+const CLI_DEVICE_NAME: &str = "Command line on an unnamed computer";
 const CODE_ALLOCATION_ATTEMPTS: usize = 5;
 const DEVICE_NAME_MAX_CHARS: usize = 100;
 const MILLIS_PER_SECOND: i64 = 1000;

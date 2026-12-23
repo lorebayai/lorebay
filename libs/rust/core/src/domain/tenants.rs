@@ -11,9 +11,11 @@ use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, IntoActiveModel,
     QueryFilter, Set,
 };
+use serde::Serialize;
 use serde_json::{Value, json};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
@@ -47,9 +49,9 @@ pub enum TenantError {
     Internal(#[from] anyhow::Error),
     #[error("Not found")]
     NotFound,
-    #[error("No one else can join {name}'s personal namespace.")]
+    #[error("{name}'s org is only for {name}, so no one else can join it.")]
     PersonalNamespace { name: String },
-    #[error("{name}'s personal namespace is deleted only with its account.")]
+    #[error("{name}'s org is deleted only with {name}'s account.")]
     PersonalNamespaceDeletion { name: String },
     #[error("{name} has changed its address {max} times. Choose one it had before.")]
     SlugLimit { max: NonZeroU32, name: String },
@@ -72,6 +74,31 @@ impl TenantError {
             Self::SlugTaken { .. } => "tenant.slug_taken",
         }
     }
+}
+
+/// How people and agents read a namespace's name, in English.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NamespaceName {
+    /// An org's own name, or "<person>'s org" for a person's own org.
+    pub name: String,
+    /// The person's own name, for their own org alone.
+    pub person_name: Option<String>,
+}
+
+/// A namespace as answers name it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NamespaceIdentity {
+    pub id: String,
+    pub slug: String,
+    /// An org's own name, or "<person>'s org" for a person's own org.
+    pub name: String,
+    #[schema(value_type = String)]
+    pub kind: TenantKind,
+    /// The person's own name, for their own org alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub person_name: Option<String>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -111,6 +138,35 @@ impl From<space_tenant::Model> for Tenant {
 pub struct TenantSlugAvailability {
     pub available: bool,
     pub suggestion: Option<String>,
+}
+
+impl NamespaceIdentity {
+    #[must_use]
+    pub fn new(kind: TenantKind, tenant: Tenant) -> Self {
+        let NamespaceName { name, person_name } = namespace_name(kind, tenant.name);
+        Self {
+            id: tenant.id,
+            slug: tenant.slug,
+            name,
+            kind,
+            person_name,
+        }
+    }
+}
+
+/// Words a namespace from its stored name, which for a Personal namespace is its person's.
+pub fn namespace_name(kind: TenantKind, stored: impl Into<String>) -> NamespaceName {
+    let stored = stored.into();
+    match kind {
+        TenantKind::Org => NamespaceName {
+            name: stored,
+            person_name: None,
+        },
+        TenantKind::Personal => NamespaceName {
+            name: format!("{stored}'s org"),
+            person_name: Some(stored),
+        },
+    }
 }
 
 /// The server supplies the kind and creation identities; no caller means no actor.
@@ -242,7 +298,7 @@ async fn move_slug(
     if !kept && slugs.count_old(tenant.id).await? >= u64::from(max.get()) {
         return Err(TenantError::SlugLimit {
             max,
-            name: tenant.name.clone(),
+            name: namespace_name(kind, tenant.name.clone()).name,
         });
     }
     claim_slug(transaction, slug, &id, kind).await?;

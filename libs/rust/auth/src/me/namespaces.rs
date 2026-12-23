@@ -5,7 +5,7 @@ use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     Caller, CallerError, OrgRole, PersonRequestError, SpaceAccessError, TenantError, TenantKind,
-    count_waiting_requests,
+    count_waiting_requests, namespace_name,
 };
 use lorebay_database::begin_read;
 use lorebay_http::{ApiTime, Page, PageQuery, ProblemResponse, invalid_cursor};
@@ -28,9 +28,13 @@ use crate::problem::{AuthProblem, internal, person_only, refused};
 pub(crate) struct NamespaceItem {
     id: String,
     slug: String,
+    /// An org's own name, or "<person>'s org" for a person's own org.
     name: String,
     #[schema(inline)]
     kind: NamespaceListKind,
+    /// The person's own name, for their own org alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    person_name: Option<String>,
     #[schema(required = true)]
     role: Option<NamespaceListRole>,
     joined_at: ApiTime,
@@ -114,6 +118,7 @@ struct NamespaceCandidate {
     id: String,
     slug: String,
     name: String,
+    person_name: Option<String>,
     kind: NamespaceListKind,
     core_kind: TenantKind,
     role: Option<NamespaceListRole>,
@@ -177,10 +182,12 @@ async fn load_candidates(
                     NamespaceSortKey::Org(namespace.joined_at.into(), id),
                 ),
             };
+            let named = namespace_name(namespace.kind, namespace.tenant.name);
             Ok(NamespaceCandidate {
                 id: namespace.tenant.id,
                 slug: namespace.tenant.slug,
-                name: namespace.tenant.name,
+                name: named.name,
+                person_name: named.person_name,
                 kind,
                 core_kind: namespace.kind,
                 role: namespace.org_role.map(NamespaceListRole::from),
@@ -225,6 +232,7 @@ async fn collect_page(
                 .id(candidate.id)
                 .slug(candidate.slug)
                 .name(candidate.name)
+                .person_name(candidate.person_name)
                 .kind(candidate.kind)
                 .role(candidate.role)
                 .joined_at(candidate.joined_at)

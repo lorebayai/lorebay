@@ -152,7 +152,7 @@ pub fn expected_device_name() -> String {
             .chars()
             .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
     {
-        return "Lorebay CLI".to_owned();
+        return "Command line on an unnamed computer".to_owned();
     }
     let bounded: String = host.chars().take(100).collect();
     bounded.trim_end().to_owned()

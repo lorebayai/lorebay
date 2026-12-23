@@ -471,6 +471,30 @@ async fn org_role_change_check_holds_locks_until_commit_when_changes_race() -> R
 }
 
 #[tokio::test]
+async fn setup_link_accept_names_personal_org_only_to_its_owner() -> Result<()> {
+    with_database(async |db| {
+        let (_harness, state, ..) = fixture(db, &["alice", "bob"]).await?;
+        for (username, status, code) in [
+            ("bob", StatusCode::NOT_FOUND, "not_found.generic"),
+            ("alice", StatusCode::CONFLICT, "tenant.personal_namespace"),
+        ] {
+            let session = create_browser_session(&state, username).await?;
+            let response = auth_request(
+                &state,
+                Method::POST,
+                "/namespaces/alice/people",
+                json!({"setup_link": Uuid::now_v7(), "revision": 1}),
+                Some(token(&session)?),
+            )
+            .await?;
+            assert_eq!(response_json(response, status).await?["code"], code);
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn org_role_change_returns_personal_namespace_refusal() -> Result<()> {
     with_database(async |db| {
         let f = RoleFixture::new(db, None, ROLE_PEOPLE).await?;
@@ -523,7 +547,7 @@ async fn org_role_change_returns_personal_namespace_refusal() -> Result<()> {
         assert_eq!(body["errors"][0]["field"], "role");
         assert_eq!(
             body["errors"][0]["detail"],
-            "Personal namespaces have no roles."
+            "A person's own org has no roles."
         );
         f.deleting_target(&bob).await?;
         Ok(())

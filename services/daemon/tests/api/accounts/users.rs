@@ -1083,12 +1083,12 @@ async fn startup_without_org_keys_creates_the_default_org() {
         messages,
         [
             "org.slug is not set; using the default team",
-            "org.name is not set; using the default Team",
+            "org.name is not set; using the default Our organization",
         ]
     );
     let owner = server.tokens().await;
     create_space(&server, &owner, "Team").await;
-    assert_org(&server, "Team", "team").await;
+    assert_org(&server, "Our organization", "team").await;
     let directory = server.stop().await;
     let mut server = Server::restart_configured(directory, |config| {
         config["org"] = json!({"name": "Acme", "slug": "acme"});
