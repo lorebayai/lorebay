@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use lorebay_database::one_unless_held;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, LockType, SimpleExpr};
 use sea_orm::{
@@ -9,7 +10,6 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::one_unless_held;
 use crate::entity::session::{ActiveModel, Column, Entity, Model};
 
 pub(crate) const SESSION_ID_BATCH_SIZE: usize = 500;
