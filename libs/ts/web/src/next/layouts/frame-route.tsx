@@ -11,6 +11,7 @@ import {
   startTransition,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useOptimistic,
@@ -39,6 +40,7 @@ import { DropMovedNotice } from "./space-moved";
 import type { AppFrameProps } from "../../shell/app-frame";
 import { PageRoutesContext } from "../../shell/page-routes";
 import { useLiveStream } from "../../live/live-stream";
+import { latestNavigation } from "../../live/navigation-start";
 import {
   useLiveOutline,
   type LiveOutlinePage,
@@ -366,7 +368,22 @@ export default function FrameRoute({
   const leavingNamespace = useRef<string | undefined>(undefined);
   const pendingPost = useRef<Promise<void>>(Promise.resolve());
   const pendingNavigation = useRef<() => void>(undefined);
+  // The stream outlives a navigation, so the new page can have been read before a hint arrives.
+  const drawn = useRef(latestNavigation());
+  type Shows = (page: typeof entry, at: typeof match) => boolean;
+  const missed = useRef<[during: object, shows: Shows][]>([]);
+  const refreshIfMissed = useEffectEvent(() => {
+    drawn.current = latestNavigation();
+    const stale = missed.current.some(
+      ([during, shows]) =>
+        during === drawn.current &&
+        (shows(entry, match) || shows(panelEntry, panelMatch)),
+    );
+    missed.current = [];
+    if (stale) refresh();
+  });
   useLayoutEffect(() => {
+    refreshIfMissed();
     pendingNavigation.current?.();
     pendingNavigation.current = undefined;
     return () => {
@@ -608,6 +625,9 @@ export default function FrameRoute({
                 structuralSwitcherHints[shownMatch.id]?.includes(hint) ===
                   true)),
         );
+      const during = latestNavigation();
+      if (!openingFailed && !resync && during !== drawn.current)
+        missed.current.push([during, (page, at) => shows(kind, page, at)]);
       const pageShowsHint =
         !openingFailed &&
         !resync &&
