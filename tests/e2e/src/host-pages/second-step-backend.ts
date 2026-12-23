@@ -62,7 +62,7 @@ export function answerSecondStep(
     const address = new URL(web + "/sign-in/second-step");
     if (input.next !== undefined) address.searchParams.set("next", input.next);
     return {
-      step: "backup",
+      step: step === "passed" ? step : "backup",
       answer: {
         kind: "next_page",
         page: "second_step",

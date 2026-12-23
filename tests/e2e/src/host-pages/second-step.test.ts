@@ -71,6 +71,15 @@ test("web/account/accounts: Finish a held session with a code and land on the pa
   await fillCode(page, "Authenticator code", secondStepFixture.code);
   await page.getByRole("button", { name: "Continue" }).click();
   await page.waitForURL(discovery.bases.web + settings);
+
+  hostRun.backend.set({ secondStep: "on" });
+  await page.goto(secondStepAddress(discovery.bases.web));
+  await page.getByRole("link", { name: "Use a backup code" }).click();
+  await fillCode(page, "Backup code", secondStepFixture.backupCode);
+  // The store passes the session while the form is open, then sends it back to the step.
+  hostRun.backend.set({ secondStep: "passed" });
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.waitForURL(discovery.bases.web + settings);
 });
 
 test("web/account/accounts: Set up a new authenticator after a backup code", async ({
