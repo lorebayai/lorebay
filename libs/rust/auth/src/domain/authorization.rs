@@ -322,10 +322,7 @@ async fn run_authorization_write(
         AuthorizationClaim::Fresh(run) => run,
     };
     require_locked_linked_person(transaction, account_id, tenant_id).await?;
-    OAuthClientRepository::new(transaction)
-        .lock_client_id(&input.client_id)
-        .await?;
-    let details = client_details(state, transaction, input).await?;
+    let details = decided_client(state, transaction, input, decision).await?;
     let (status, response) = match decision {
         AuthorizationDecision::Approve => {
             let target =
@@ -365,6 +362,28 @@ async fn run_authorization_write(
             .build(),
         reservation,
     ))
+}
+
+async fn decided_client(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    input: &AuthorizationInput,
+    decision: AuthorizationDecision,
+) -> Result<AuthorizationDetails, AuthorizationError> {
+    if names_document(&input.client_id) && !state.config.client_metadata_documents {
+        return Err(AuthorizationError::NotFound);
+    }
+    OAuthClientRepository::new(transaction)
+        .lock_client_id(&input.client_id)
+        .await?;
+    let details = client_details(state, transaction, input).await;
+    // Cancels have no limit, so one must not tell why the server can't use an app's document.
+    match (decision, details) {
+        (AuthorizationDecision::Decline, Err(AuthorizationError::AppRefused { .. })) => {
+            Err(AuthorizationError::NotFound)
+        }
+        (_, details) => details,
+    }
 }
 
 enum AuthorizationClaim {
@@ -564,7 +583,13 @@ async fn client_details<C: ConnectionTrait>(
     let client = OAuthClientRepository::new(connection)
         .by_client_id(&input.client_id)
         .await?
-        .ok_or(AuthorizationError::InvalidParameter("client_id"))?;
+        .ok_or_else(|| {
+            if names_document(&input.client_id) {
+                AuthorizationError::NotFound
+            } else {
+                AuthorizationError::InvalidParameter("client_id")
+            }
+        })?;
     require_current_document(state, &client)?;
     let metadata =
         RegisteredClientMetadata::parse(&client.metadata).map_err(anyhow::Error::from)?;

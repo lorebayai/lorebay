@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, SystemTime};
 
 use lorebay_http::RateLimitReservation;
-use lorebay_types::{Bases, hidden_chars, unix_millis};
+use lorebay_types::{Bases, unix_millis};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ActiveEnum, DatabaseTransaction, DeriveActiveEnum, EnumIter, Set};
 use serde::Deserialize;
@@ -12,7 +12,6 @@ use serde::de::IgnoredAny;
 use serde_json::{Map, Value};
 use tokio::sync::{Mutex as AsyncMutex, Semaphore};
 use typed_builder::TypedBuilder;
-use unicode_general_category::{GeneralCategory, get_general_category};
 use url::{Host, Url};
 use uuid::Uuid;
 
@@ -21,7 +20,7 @@ use crate::domain::session::retry_at;
 use crate::domain::stored::stored_time;
 use crate::domain::{
     AUTHORIZATION_CODE_GRANT, CODE_RESPONSE_TYPE, PUBLIC_CLIENT_AUTH_METHOD,
-    RegisteredClientMetadata, primary_key, random_uuid, valid_redirect_uri,
+    RegisteredClientMetadata, is_readable_name, primary_key, random_uuid, valid_redirect_uri,
 };
 use crate::entity::oauth_client::{ActiveModel, Model};
 use crate::rate_limit::{
@@ -215,10 +214,6 @@ pub(crate) async fn refresh_document_client(
 type AddressTurn = AsyncMutex<Option<AppRefusal>>;
 
 const ADDRESS_MAX_BYTES: usize = 512;
-// Fillers that print as empty space but count as letters, marks or symbols.
-const BLANKS: [char; 6] = [
-    '\u{34f}', '\u{115f}', '\u{1160}', '\u{2800}', '\u{3164}', '\u{ffa0}',
-];
 const FRESH_FOR: Duration = Duration::from_secs(5 * 60);
 // The longest a stored document serves, to a consent page or a decision.
 const LAST_GOOD_FOR: Duration = Duration::from_secs(24 * 60 * 60);
@@ -430,7 +425,9 @@ async fn over_limit(
             .map(|()| None)
             .map_err(AuthorizationError::from),
         Err(RateLimitError::Exceeded { retry_after }) => {
-            transaction.rollback().await?;
+            if let Err(error) = transaction.rollback().await {
+                tracing::warn!(%error, "could not roll back a client metadata document read count");
+            }
             Ok(Some(retry_after))
         }
         Err(error) => Err(anyhow::Error::from(error).into()),
@@ -516,38 +513,6 @@ fn check_document(
         .posts(document.posts)
         .build();
     Ok((name, metadata))
-}
-
-// A person approves an app by its name, so it must show, and hide, reorder or split nothing.
-fn is_readable_name(name: &str) -> bool {
-    hidden_chars(name).next().is_none()
-        && !name.chars().any(misleads)
-        && name.chars().any(is_visible)
-}
-
-// What `hidden_chars` lets through in running text. It alone judges the two joiners.
-fn misleads(character: char) -> bool {
-    let unseen = matches!(
-        get_general_category(character),
-        GeneralCategory::Control
-            | GeneralCategory::Format
-            | GeneralCategory::LineSeparator
-            | GeneralCategory::ParagraphSeparator
-    );
-    BLANKS.contains(&character) || (unseen && !matches!(character, '\u{200c}' | '\u{200d}'))
-}
-
-fn is_visible(character: char) -> bool {
-    !character.is_whitespace()
-        && !matches!(
-            get_general_category(character),
-            GeneralCategory::EnclosingMark
-                | GeneralCategory::Format
-                | GeneralCategory::NonspacingMark
-                | GeneralCategory::PrivateUse
-                | GeneralCategory::SpacingMark
-                | GeneralCategory::Unassigned
-        )
 }
 
 async fn store_document(

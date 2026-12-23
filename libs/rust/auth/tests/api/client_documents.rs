@@ -150,6 +150,12 @@ impl Apps {
             .await
     }
 
+    async fn cancel(&self, client: &str, expected: StatusCode) -> Result<Value> {
+        let body = json!({"request": request(client, CALLBACK), "decision": "cancel"});
+        self.call(Method::POST, "/namespaces/seed/sign-ins", body, expected)
+            .await
+    }
+
     async fn code(&self, client: &str, redirect: &str) -> Result<String> {
         let answer = self.decide(client, redirect, StatusCode::CREATED).await?;
         let redirect = Url::parse(answer["redirect"].as_str().context("redirect")?)?;
@@ -340,6 +346,8 @@ async fn token_refuses_code_when_document_no_longer_lists_its_redirect_address()
 async fn get_sign_in_request_refuses_removed_document_while_its_sign_in_refreshes() -> Result<()> {
     with_database(async |db| {
         let mut apps = Apps::new(db).await?;
+        // The first exchange fills the limit, which a refused document must not reveal.
+        apps.state.config.agent_sign_in_limit = 1;
         apps.documents
             .publish(APP, document(APP, "Ledger Desktop", CALLBACK));
         apps.consent(APP, CALLBACK, StatusCode::OK).await?;
@@ -361,11 +369,19 @@ async fn get_sign_in_request_refuses_removed_document_while_its_sign_in_refreshe
         let exchanged = apps
             .exchange(APP, CALLBACK, &unexchanged, StatusCode::BAD_REQUEST)
             .await?;
+        let unknown = apps
+            .exchange(APP, CALLBACK, "unknown", StatusCode::BAD_REQUEST)
+            .await?;
+        let never_read = "https://never.example/client.json";
+        let canceled = apps.cancel(APP, StatusCode::NOT_FOUND).await?;
+        let unread = apps.cancel(never_read, StatusCode::NOT_FOUND).await?;
 
         assert_eq!(refused["cause"], "response");
         assert_eq!(decided["code"], "sign_in.app_refused");
         assert_eq!(decided["cause"], "response");
         assert_eq!(exchanged["error"], "invalid_grant");
+        assert_eq!(exchanged, unknown);
+        assert_eq!(canceled, unread);
         apps.refresh(APP, &tokens, StatusCode::OK).await?;
         Ok(())
     })

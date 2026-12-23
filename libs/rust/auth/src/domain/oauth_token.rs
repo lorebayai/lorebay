@@ -174,6 +174,7 @@ async fn exchange_code(
         return Err(TokenError::InvalidGrant);
     }
     active_account(&transaction, code.account_id, code.tenant_id).await?;
+    require_usable_app(state, &client, &code.redirect_uri)?;
     let live_count = AgentSignInRepository::builder()
         .connection(&transaction)
         .build()
@@ -201,6 +202,21 @@ async fn exchange_code(
     repository.update(model).await?;
     database.commit_write(transaction).await?;
     Ok(tokens)
+}
+
+// A document can be withdrawn, or change its list, between the consent and this first exchange.
+fn require_usable_app(
+    state: &AuthState,
+    client: &oauth_client::Model,
+    redirect_uri: &str,
+) -> Result<(), TokenError> {
+    let metadata =
+        RegisteredClientMetadata::parse(&client.metadata).map_err(anyhow::Error::from)?;
+    require_current_document(state, client).map_err(|_| TokenError::InvalidGrant)?;
+    if !lists_redirect(&metadata, redirect_uri) {
+        return Err(TokenError::InvalidGrant);
+    }
+    Ok(())
 }
 
 async fn lock_code(
@@ -371,11 +387,6 @@ fn agent_sign_in_model(
 ) -> Result<ActiveModel, TokenError> {
     let metadata =
         RegisteredClientMetadata::parse(&client.metadata).map_err(anyhow::Error::from)?;
-    // A document can be withdrawn, or change its list, between the consent and this first exchange.
-    require_current_document(state, &client).map_err(|_| TokenError::InvalidGrant)?;
-    if !lists_redirect(&metadata, &code.redirect_uri) {
-        return Err(TokenError::InvalidGrant);
-    }
     let vendor = metadata.vendor_mark(&client);
     Ok(ActiveModel {
         id: Set(id),

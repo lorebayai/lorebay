@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 
 use crate::AuthState;
-use crate::domain::{self, NewOAuthClient, valid_redirect_uri};
+use crate::domain::{self, NewOAuthClient, is_readable_name, valid_redirect_uri};
 use crate::oauth::error::{OAuthError, no_store_headers};
 use crate::oauth::{
     AUTHORIZATION_CODE_GRANT, CODE_RESPONSE_TYPE, PUBLIC_CLIENT_AUTH_METHOD, REFRESH_TOKEN_GRANT,
@@ -73,7 +73,7 @@ impl RegistrationRequest {
             return Err(OAuthError::InvalidRedirectUri);
         }
         if self.token_endpoint_auth_method != PUBLIC_CLIENT_AUTH_METHOD
-            || self.client_name.trim().is_empty()
+            || !is_readable_name(&self.client_name)
             || self
                 .software_id
                 .as_deref()
