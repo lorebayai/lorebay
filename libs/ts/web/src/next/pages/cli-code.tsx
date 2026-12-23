@@ -8,7 +8,7 @@ import { gate } from "../../server/gate";
 import { endSessionOnRefusal } from "../../server/session";
 import { decideCliCodeAction } from "../actions/cli-code";
 import { entryAddress } from "../auth/account-entry";
-import { opaqueCode, signInAddress } from "../auth/auth-action";
+import { opaqueCode, refused, signInAddress } from "../auth/auth-action";
 import {
   AuthLinkNotice,
   authRequest,
@@ -42,6 +42,13 @@ export default withAuthPageRetry(async function CliCodePage() {
     endSessionOnRefusal(error, path);
     if (error instanceof WebApiError && error.code === "not_found.generic")
       return <CliCodeLapsed />;
+    if (error instanceof WebApiError && error.code === "sign_in.locked")
+      return (
+        <CliCodeClient
+          entryHref={entryAddress("cli_code")}
+          locked={refused(error)}
+        />
+      );
     throw error;
   }
 
