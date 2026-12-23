@@ -158,6 +158,11 @@
   box-shadow: 0 0 0 2px var(--color-surface-sunken);
 }
 
+/* The rail's count badge sits on the dot's corner. */
+.dot:has(~ [data-placement="rail"]) {
+  inset-inline: 7px auto;
+}
+
 .sidebar {
   container: app-shell-sidebar / inline-size;
   position: sticky;

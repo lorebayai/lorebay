@@ -199,7 +199,7 @@
   border-color: var(--color-dot-success);
 }
 
-.delivered {
+.noReview {
   display: grid;
   gap: var(--space-xs);
 }
@@ -216,6 +216,15 @@
 
 .acts[data-phone] > button {
   min-block-size: var(--space-2xl);
+}
+
+.noReview .acts:not([data-phone]) {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.noReview .acts:not([data-phone]) > button {
+  inline-size: auto;
 }
 
 .page[data-phone][data-reading] {

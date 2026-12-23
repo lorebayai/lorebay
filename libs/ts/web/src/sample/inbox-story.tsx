@@ -1122,7 +1122,7 @@ export function InboxStory({
         provenance={provenance}
         readTime={activityTime}
         count={waiting.length}
-        counts={me.frame.counts}
+        counts={{ ...me.frame.counts, newWork: newWork.length }}
         namespaceId={world.org.slug}
         navigation={sampleNavigation(me.frame, navigateMounted, !offline)}
         decisions={Object.fromEntries(

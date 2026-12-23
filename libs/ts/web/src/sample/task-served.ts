@@ -32,7 +32,7 @@ const doneScene: Scene = {
   id: "T-61",
   key: "T-61",
   title: "Plan changes for the launch brief",
-  why: "To you, no review asked",
+  why: "Finished on Nov 25",
   headline: undefined,
   facts: [agentFact("Lark")],
 };
@@ -110,7 +110,7 @@ const rolloutDoneScene: Scene = {
   key: "T-62",
   title: "Rollout notes for support",
   agent: "Harbor",
-  why: "To you, no review asked",
+  why: "Finished on Nov 25",
   headline: undefined,
   facts: [agentFact("Harbor")],
 };

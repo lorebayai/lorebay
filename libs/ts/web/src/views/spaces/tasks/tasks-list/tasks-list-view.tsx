@@ -1,7 +1,6 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { Icon } from "@lorebay/ui/icon";
 import {
   Menu,
   MenuContent,
@@ -337,15 +336,20 @@ function PresetMenu({
   return (
     <Menu presentation={phone ? "sheet" : "popover"}>
       <MenuTrigger
-        render={<Button variant="secondary" size={phone ? "touch" : "md"} />}
+        render={
+          <Button
+            variant="secondary"
+            size={phone ? "touch" : "md"}
+            trailingIcon={ChevronDown}
+          />
+        }
       >
         {
           (presets.find((preset) => preset.value === value) ?? presets[0])
             ?.label
         }
-        <Icon icon={ChevronDown} />
       </MenuTrigger>
-      <MenuContent aria-label="Tasks shown">
+      <MenuContent aria-label={t("web.tasks.tasksShown")}>
         <MenuRadioGroup
           value={value ?? ""}
           onValueChange={(next) => {
@@ -1224,24 +1228,22 @@ function ScopedTasksList(props: TasksListViewProps) {
           title={groupNames.done}
           count={past ? undefined : count}
         >
-          <RowGroup>
-            {unopened.map(row)}
-            {restCount > 0 && (
-              <TaskFold
-                key={defaultOpen ? "open" : "shut"}
-                label={
-                  past ? t("web.tasks.moreDone") : `${String(restCount)} done`
-                }
-                defaultOpen={defaultOpen}
-              >
-                <PagedRows
-                  {...paging}
-                  rows={rest}
-                  total={total === undefined ? undefined : restCount}
-                />
-              </TaskFold>
-            )}
-          </RowGroup>
+          {unopened.map(row)}
+          {restCount > 0 && (
+            <TaskFold
+              key={defaultOpen ? "open" : "shut"}
+              label={
+                past ? t("web.tasks.moreDone") : `${String(restCount)} done`
+              }
+              defaultOpen={defaultOpen}
+            >
+              <PagedRows
+                {...paging}
+                rows={rest}
+                total={total === undefined ? undefined : restCount}
+              />
+            </TaskFold>
+          )}
           {served?.moreUnopened && (
             <Link variant="inline" href={served.moreUnopened}>
               {t("web.tasks.moreInInbox")}

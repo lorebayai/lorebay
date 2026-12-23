@@ -141,7 +141,7 @@ export function DeliveredActs({ view }: { view: TaskView }) {
   )
     return null;
   return (
-    <div className={css.delivered}>
+    <div className={css.noReview}>
       {!view.canAccept && view.canDecideResult && view.acceptanceAuthority && (
         <p>{view.acceptanceAuthority}</p>
       )}
