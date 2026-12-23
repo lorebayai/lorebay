@@ -38,6 +38,25 @@ async function openSignIn(page: Page, web: string) {
   await page.getByLabel("Password", { exact: true }).fill("eight888");
 }
 
+test("web/account/accounts: Sign in while the security check still runs", async ({
+  page,
+  discovery,
+  hostRun,
+}) => {
+  const { calls } = hostRun.backend;
+  hostRun.backend.set({ botCheck: true });
+  await openSignIn(page, discovery.bases.web);
+  await page.waitForFunction(() => "fixtureCheck" in window);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Checking…" })).toBeVisible();
+  expect(calls).toHaveLength(0);
+  await answerCheck(page, "passed");
+  await expect(page.getByText("Confirm your email first.")).toBeVisible();
+  expect(calls).toMatchObject([
+    { call: "signIn", form: { botCheck: "passed" } },
+  ]);
+});
+
 test("web/account/accounts: Try the security check again after Sign in refuses it", async ({
   page,
   discovery,

@@ -70,7 +70,7 @@ export function ForgotPasswordClient({
             id={resendForm}
             action={formAction}
             onSubmit={(event) => {
-              if (holdForChallenge(challenge)) event.preventDefault();
+              if (holdForChallenge(challenge, event)) event.preventDefault();
               else onSubmit(event);
             }}
           >
