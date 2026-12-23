@@ -485,6 +485,9 @@ function useEditFocus(editing: boolean) {
   }, [editing]);
 }
 
+/** A save the server refuses for a reason the reader can act on; its message is shown. */
+export class SaveRefused extends Error {}
+
 export function HomePageView(props: HomePageViewProps) {
   const inheritedBase = useContext(FrameWebBase);
   const base = props.webBase ?? inheritedBase;
@@ -780,12 +783,16 @@ function HomePageContent({
       let saved = false;
       try {
         saved = (await run()) !== false;
-      } catch {
+      } catch (error) {
         if (
           mounted.current &&
           (saveSessionId === undefined || saveSessionId === saveSession.current)
         )
-          setActionError("Couldn’t save this change. Try again.");
+          setActionError(
+            error instanceof SaveRefused
+              ? error.message
+              : "Couldn’t save this change. Try again.",
+          );
       } finally {
         pending.current.delete(key);
         if (mounted.current) settle?.(saved);

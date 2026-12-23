@@ -13,7 +13,10 @@ import {
   type WidgetKind,
 } from "../../views/home/home-page/catalog";
 import type { LayoutItem } from "../../views/home/home-page/edit";
-import { HomePageView } from "../../views/home/home-page/home-page-view";
+import {
+  HomePageView,
+  SaveRefused,
+} from "../../views/home/home-page/home-page-view";
 import type {
   HomeEdit,
   HomeLayout,
@@ -325,9 +328,8 @@ export function HomeClient({
         setEditing((old) => old && { ...old, layoutChanged: true });
         return false;
       }
-      throw new Error(
-        !result.ok && result.code === "limit" ? tooMany : saveFailed,
-      );
+      if (!result.ok && result.code === "limit") throw new SaveRefused(tooMany);
+      throw new Error(saveFailed);
     },
     onCancel: () => {
       setEditing(undefined);
