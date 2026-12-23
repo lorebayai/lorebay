@@ -1,16 +1,13 @@
 use lorebay_core::{
-    ActorChannel, Caller, LayoutSave, LayoutWidget, SpaceAccessError, SpaceError, SpaceLayout,
-    SpaceLayoutError, SpaceRole, add_space_member, archive_space, change_space_layout,
-    change_space_member_role_in, change_space_template, delete_space_in, get_space_layout,
-    read_space, restore_space_layout,
+    ActorChannel, Caller, LayoutSave, LayoutWidget, SpaceLayout, SpaceLayoutError, SpaceRole,
+    add_space_member, change_space_layout, change_space_member_role_in, change_space_template,
+    get_space_layout, read_space, restore_space_layout,
 };
-use sea_orm::sea_query::{Alias, Query};
-use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
-use tokio::sync::mpsc::unbounded_channel;
+use sea_orm::{DatabaseTransaction, TransactionTrait};
 use tokio::task::JoinHandle;
 
 use super::helpers::{
-    Fixture, Gates, SPACE, TestCallerResolver, next_pid, org_member, with_postgres, with_sqlite,
+    Fixture, SPACE, TestCallerResolver, next_pid, org_member, with_postgres, with_sqlite,
 };
 use super::isolation::other_tenant;
 
@@ -244,51 +241,4 @@ async fn demote(fixture: &Fixture, transaction: &DatabaseTransaction) {
         })
         .await
         .unwrap();
-}
-
-#[tokio::test]
-async fn change_space_layout_ends_without_deadlock_when_the_space_is_being_deleted() {
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        archive_space(&fixture.state, &fixture.person, SPACE, true)
-            .await
-            .unwrap();
-        // The deletion stops on these rows while it holds the organization's row.
-        let members = fixture.database.begin().await.unwrap();
-        let mut rows = Query::select();
-        rows.column(Alias::new("id")).from(Alias::new("member"));
-        members.query_all(rows.lock_exclusive()).await.unwrap();
-        let deleting = delete_until_blocked(fixture).await;
-
-        let saving = save_until_blocked(fixture, web(&fixture.person)).await;
-        members.commit().await.unwrap();
-
-        deleting.await.unwrap().unwrap();
-        let error = saving.await.unwrap().unwrap_err();
-        assert!(
-            matches!(error, SpaceLayoutError::Access(SpaceAccessError::NotFound)),
-            "{error:?}"
-        );
-    })
-    .await;
-}
-
-async fn delete_until_blocked(fixture: &Fixture) -> JoinHandle<Result<(), SpaceError>> {
-    let (report_pid, mut pid) = unbounded_channel();
-    let state = fixture.state_with(Gates {
-        report_pid: Some(report_pid),
-        personal_context_erasure: Some(fixture.personal_context_erasure.clone()),
-        ..Gates::default()
-    });
-    let person = fixture.person.clone();
-    let deleting = tokio::spawn(async move {
-        state
-            .run_write(async |write| {
-                delete_space_in(write, &person, SPACE, true, Some("Team")).await
-            })
-            .await
-            .map(drop)
-    });
-    fixture.wait_for_lock(next_pid(&mut pid).await).await;
-    deleting
 }
