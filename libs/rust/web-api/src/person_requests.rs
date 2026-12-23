@@ -18,12 +18,12 @@ use lorebay_core::{
     PersonRequest, PersonRequestAction, PersonRequestContent, PersonRequestEntry,
     PersonRequestError, PersonRequestFilters, PersonRequestListItem, PersonRequestPerson,
     PersonRequestRejection, PersonRequestRevision, PersonRequestSource, PersonRequestStatus,
-    PersonRequestTarget, PersonRequestWrite, RequestAcknowledgement, RequestAsker,
-    RequestAssignment, RequestFold, RequestHandOff, RequestHandOffKind, RequestHeldUp,
-    RequestRevision, RequestState, RevisedPersonRequest, SubmittedPersonRequest, TaskTarget,
-    VersionedKnowledgeTarget, WaitingRequestFilters, WaitingRequestOrder, WaitingRequestView,
-    WaitingRequestsPage, approve_person_request, decode_task_id, list_inbox_requests,
-    list_person_requests, list_request_revisions, list_waiting_requests,
+    PersonRequestTarget, PersonRequestWrite, ProposalRevisionsTarget, RequestAcknowledgement,
+    RequestAsker, RequestAssignment, RequestFold, RequestHandOff, RequestHandOffKind,
+    RequestHeldUp, RequestRevision, RequestState, RevisedPersonRequest, SubmittedPersonRequest,
+    TaskTarget, VersionedKnowledgeTarget, WaitingRequestFilters, WaitingRequestOrder,
+    WaitingRequestView, WaitingRequestsPage, approve_person_request, decode_task_id,
+    list_inbox_requests, list_person_requests, list_request_revisions, list_waiting_requests,
     prepare_person_request_withdrawal, read_person_request, read_person_request_after_withdrawal,
     read_person_request_by_proposal_id, read_person_request_in_namespace, read_space,
     read_submitted_person_requests, read_task, record_pickup_if_needed, reject_person_request,
@@ -139,7 +139,8 @@ pub(crate) struct ListQuery {
 #[into_params(parameter_in = Query)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct RevisionsQuery {
-    proposal_id: String,
+    #[param(required = true)]
+    proposal_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -1323,15 +1324,13 @@ pub(crate) async fn revisions<S: WebApiState>(
     page: PageQuery,
     ApiQuery(query): ApiQuery<RevisionsQuery>,
 ) -> Result<Json<Page<RequestRevisionResponse>>, ApiProblem> {
-    let page = list_request_revisions(
-        state.library(),
-        &caller,
-        &path.space,
-        &path.request,
-        &query.proposal_id,
-        page_options(&page),
-    )
-    .await?;
+    let target = ProposalRevisionsTarget::builder()
+        .space(path.space.as_str())
+        .request(path.request.as_str())
+        .proposal_id(query.proposal_id.as_deref())
+        .build();
+    let page =
+        list_request_revisions(state.library(), &caller, target, page_options(&page)).await?;
     Ok(Json(api_page(page)?))
 }
 

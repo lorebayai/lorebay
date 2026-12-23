@@ -19,6 +19,16 @@ impl MigrationTrait for Migration {
         create_hold_indexes(manager).await?;
         manager.create_table(knowledge_proposal()).await?;
         manager.create_table(knowledge_proposal_revision()).await?;
+        manager
+            .create_index(index(
+                "space_knowledge_proposal_revision_tenant_id_author_idx",
+                SpaceKnowledgeProposalRevision::Table,
+                [
+                    SpaceKnowledgeProposalRevision::TenantId,
+                    SpaceKnowledgeProposalRevision::AuthorPersonId,
+                ],
+            ))
+            .await?;
         create_request_relay(manager).await?;
         manager.create_table(agent_approval()).await?;
         manager.create_table(assignment()).await?;

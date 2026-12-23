@@ -13,10 +13,7 @@ use super::{
     SpaceIdentity,
 };
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
-use crate::entity::{
-    space_knowledge, space_knowledge_proposal, space_knowledge_proposal_revision,
-    space_person_request,
-};
+use crate::entity::{space_knowledge, space_knowledge_proposal, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{
     KnowledgeProposalRepository, KnowledgeProposalRevisionRepository, KnowledgeRepository,
@@ -129,7 +126,6 @@ async fn revise_in_space(
     let changes = changes
         .map(|changes| clean_changes(changes, &mut sanitizer, &location))
         .transpose()?;
-    let superseded = revision_of(&proposal);
     let (proposal, was_outdated) =
         refresh_proposal(write, caller, proposal, changes, &entry).await?;
     let mut refs = object_refs("request", parent.id, Some(parent_space_id));
@@ -138,7 +134,7 @@ async fn revise_in_space(
         write,
         caller,
         (&mut parent, parent_space_id),
-        (superseded, proposal, &entry),
+        (proposal, &entry),
     )
     .await?;
     let result = person_request_result(
@@ -169,17 +165,8 @@ async fn persist_revised_proposal(
     write: &mut Write<'_>,
     caller: &Caller,
     (parent, parent_space_id): (&mut space_person_request::Model, uuid::Uuid),
-    (superseded, proposal, entry): (
-        space_knowledge_proposal_revision::Model,
-        space_knowledge_proposal::Model,
-        &space_knowledge::Model,
-    ),
+    (proposal, entry): (space_knowledge_proposal::Model, &space_knowledge::Model),
 ) -> Result<(), PersonRequestError> {
-    KnowledgeProposalRevisionRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .insert(superseded)
-        .await?;
     let proposal = KnowledgeProposalRepository::builder()
         .connection(write.transaction())
         .build()
@@ -238,6 +225,11 @@ async fn refresh_proposal(
     changes: Option<KnowledgeChanges>,
     entry: &space_knowledge::Model,
 ) -> Result<(space_knowledge_proposal::Model, bool), PersonRequestError> {
+    KnowledgeProposalRevisionRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .insert(revision_of(&proposal))
+        .await?;
     let was_outdated = proposal.action != "create"
         && (proposal.base_version != entry.latest_version
             || proposal.base_path.as_ref() != Some(&entry.path)

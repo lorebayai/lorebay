@@ -41,24 +41,30 @@ pub struct RequestRevision {
     pub base_name: Option<String>,
 }
 
+/// The proposal whose revisions are read, with the request it is in and that request's space.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ProposalRevisionsTarget<'a> {
+    pub space: &'a str,
+    pub request: &'a str,
+    pub proposal_id: Option<&'a str>,
+}
+
 /// Lists a proposal's revisions, newest first, to anyone but a team bot who may read its request.
 pub async fn list_request_revisions(
     state: &LibraryState,
     caller: &Caller,
-    space: &str,
-    key: &str,
-    proposal_id: &str,
+    target: ProposalRevisionsTarget<'_>,
     options: PageOptions,
 ) -> Result<Page<RequestRevision>, PersonRequestError> {
     options.validate()?;
     state
         .run_read(
             caller,
-            "get_request",
-            CallTarget::Space(space),
+            "list_request_revisions",
+            CallTarget::Space(target.space),
             async |handle| {
-                let item = ItemRef::parse(KeyKind::Request, key);
-                let (request, _) = request_in_space((handle, state), caller, space, item).await?;
+                // Asked first: a team bot learns nothing about a request, not even that it exists.
                 let audience = state
                     .request_audience(handle.transaction(), caller)
                     .await
@@ -66,7 +72,10 @@ pub async fn list_request_revisions(
                 if audience == RequestAudience::SharedChannel {
                     return Err(PersonRequestError::NotFound);
                 }
-                let proposal = proposal_of(handle, &request, proposal_id).await?;
+                let item = ItemRef::parse(KeyKind::Request, target.request);
+                let (request, _) =
+                    request_in_space((handle, state), caller, target.space, item).await?;
+                let proposal = proposal_of(handle, &request, target.proposal_id).await?;
                 revision_page(handle, caller, (&request, &proposal), &options).await
             },
         )
@@ -105,8 +114,14 @@ pub(super) fn revision_of(
 async fn proposal_of(
     handle: OperationHandle<'_>,
     request: &PersonRequest,
-    proposal_id: &str,
+    proposal_id: Option<&str>,
 ) -> Result<space_knowledge_proposal::Model, PersonRequestError> {
+    let Some(proposal_id) = proposal_id.filter(|id| !id.trim().is_empty()) else {
+        return Err(PersonRequestError::Validation {
+            field: "proposal_id",
+            detail: "Give the proposal's ID.".to_owned(),
+        });
+    };
     KnowledgeProposalRepository::builder()
         .connection(handle.transaction())
         .build()
@@ -123,7 +138,7 @@ async fn revision_page(
     options: &PageOptions,
 ) -> Result<Page<RequestRevision>, PersonRequestError> {
     let binding = revisions_binding(caller, request, proposal);
-    let before = cursor_revision(options, &binding)?;
+    let before = cursor_revision(options, &binding, proposal.id)?;
     let mut rows = Vec::from_iter(before.is_none().then(|| revision_of(proposal)));
     let wanted = options.page_size + 1 - rows.len() as u64;
     let kept = KnowledgeProposalRevisionRepository::builder()
@@ -161,6 +176,7 @@ fn revisions_binding(
 fn cursor_revision(
     options: &PageOptions,
     binding: &CursorBinding,
+    proposal_id: Uuid,
 ) -> Result<Option<i64>, PersonRequestError> {
     let Some(position) = decode_keyset(
         binding,
@@ -171,7 +187,9 @@ fn cursor_revision(
         return Ok(None);
     };
     match position.sort_key {
-        SortKey::Integer(revision) => Ok(Some(revision)),
+        SortKey::Integer(revision) if revision > 0 && position.id == proposal_id => {
+            Ok(Some(revision))
+        }
         _ => Err(PersonRequestError::InvalidCursor),
     }
 }

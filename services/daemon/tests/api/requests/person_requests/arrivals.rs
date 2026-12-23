@@ -512,7 +512,7 @@ async fn finish_task_keeps_held_answer_from_sibling_session() {
 #[tokio::test]
 async fn list_arrivals_gives_new_session_nothing_from_before_first_call() {
     let (server, owner, agent) = fixture().await;
-    pending_second_join(&server, &owner, &agent).await;
+    pending_second_join(&server, &owner, (&agent, "Arrival agent")).await;
     let to = person_id(&server, &owner, "alice").await;
     let question = post_json(
         &server,
@@ -812,7 +812,11 @@ async fn assert_arrivals_refusal(
     .await;
 }
 
-async fn pending_second_join(server: &Server, owner: &Value, agent: &Value) {
+pub(super) async fn pending_second_join(
+    server: &Server,
+    owner: &Value,
+    (agent, name): (&Value, &str),
+) {
     create_space_with_slug(server, owner, "Second", "second").await;
     let second = namespace_space_path("second");
     body(
@@ -844,7 +848,7 @@ async fn pending_second_join(server: &Server, owner: &Value, agent: &Value) {
         server,
         agent,
         "join_space",
-        json!({"name":"Arrival agent","code":prompt["join_code"],"session_id":"joining"}),
+        json!({"name":name,"code":prompt["join_code"],"session_id":"joining"}),
     )
     .await;
     assert_eq!(joined["join"], "pending", "{joined}");

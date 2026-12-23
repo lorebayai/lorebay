@@ -428,11 +428,11 @@ async fn clear_proposals(tx: &DatabaseTransaction, id: Uuid, limit: u64) -> Resu
         limit,
     );
     let removed = tx.execute(&revisions).await?.rows_affected();
-    if removed >= limit {
+    if removed != 0 {
         return Ok(removed);
     }
     let proposals = delete_batch(proposal::Entity, scope, limit);
-    Ok(removed + tx.execute(&proposals).await?.rows_affected())
+    Ok(tx.execute(&proposals).await?.rows_affected())
 }
 
 // Tasks' Knowledge links go before the entries and tasks they name.

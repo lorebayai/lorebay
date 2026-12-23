@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use tokio::signal::ctrl_c;
 use tokio::sync::oneshot;
 use tokio::time::sleep;
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::addressing::{Space, is_knowledge_key, resolve_sign_in};
@@ -22,7 +23,7 @@ use crate::credentials::{Session, Store, WriteTarget, WriteTargetKind};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response, on_bases};
 use crate::login::launch_browser;
-use crate::output::{self, Field, Fields, Outcome};
+use crate::output::{self, Field, Fields, Outcome, Render};
 use crate::writes::WriteKey;
 
 use super::knowledge::entry_named;
@@ -31,6 +32,22 @@ use super::{
     Listing, api_path, content, display_field, display_value, list_page, namespaces, next_page,
     page_outcome, read_page,
 };
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct Revisions {
+    blocks: Vec<Fields>,
+}
+
+impl Render for Revisions {
+    fn human(&self) -> String {
+        self.blocks
+            .iter()
+            .map(Render::human)
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
+}
 
 pub(super) async fn run(
     command: PersonRequestCommand,
@@ -339,16 +356,18 @@ async fn revisions(
         .build();
     let body = read_page(&space.session, &page, &listing).await?;
     let items = body["items"].as_array().ok_or_else(invalid_response)?;
-    let fields = items.iter().flat_map(revision_fields).collect::<Vec<_>>();
-    let mut outcome = Outcome::list(items.clone(), Fields::builder().values(fields).build());
+    let blocks = items.iter().map(revision_fields).collect::<Vec<_>>();
+    let human = Revisions::builder().blocks(blocks).build();
+    let mut outcome = Outcome::list(items.clone(), human);
     outcome.delivery = output::extract_delivery(&body);
     outcome.next = body["next_cursor"]
         .as_str()
+        .filter(|cursor| !cursor.is_empty())
         .map(|cursor| next_page(&listing.command, cursor));
     Ok(outcome)
 }
 
-fn revision_fields(revision: &Value) -> Vec<Field> {
+fn revision_fields(revision: &Value) -> Fields {
     let current = if revision["current"] == true {
         " (current)"
     } else {
@@ -358,8 +377,11 @@ fn revision_fields(revision: &Value) -> Vec<Field> {
     let mut fields = vec![
         Field::SingleLine("Revision", heading),
         Field::SingleLine("Author", display_value(&revision["author"]["name"])),
-        Field::SingleLine("Agent", display_value(&revision["agent"]["name"])),
     ];
+    if !revision["agent"].is_null() {
+        let agent = display_value(&revision["agent"]["name"]);
+        fields.push(Field::SingleLine("Agent", agent));
+    }
     fields.extend(
         [
             ("At", "at"),
@@ -374,13 +396,15 @@ fn revision_fields(revision: &Value) -> Vec<Field> {
             ("Base name", "base_name"),
             ("Rationale", "rationale"),
         ]
+        .into_iter()
+        .filter(|(_, field)| !revision[*field].is_null())
         .map(|(label, field)| Field::SingleLine(label, display_field(revision, field))),
     );
-    fields.push(Field::Multiline(
-        "Content",
-        display_field(revision, "content"),
-    ));
-    fields
+    if !revision["content"].is_null() {
+        let content = display_field(revision, "content");
+        fields.push(Field::Multiline("Content", content));
+    }
+    Fields::builder().values(fields).build()
 }
 
 async fn create(

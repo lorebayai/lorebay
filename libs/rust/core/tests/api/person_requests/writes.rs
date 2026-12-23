@@ -8,12 +8,12 @@ use lorebay_core::{
     NewSpace, NewTask, PageOptions, PersonDetails, PersonGrantChanges, PersonRequest,
     PersonRequestAction, PersonRequestContent, PersonRequestError, PersonRequestRejection,
     PersonRequestRevision, PersonRequestSource, PersonRequestStatus, PersonRequestTarget, Position,
-    RevisedPersonRequest, SpaceAccessError, SpaceMemberError, SpaceRole, SpaceRoleCapInput,
-    SubmittedPersonRequest, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding,
-    TaskFinishInput, TaskOutlineContent, TaskOutlineInput, TaskResultDraft, TaskResultInput,
-    TaskTimers, TaskTitle, TenantKind, VersionedKnowledgeTarget, WriteOperation, add_checkpoint,
-    add_person, add_space_member, approve_person_request, ask_question, cancel_task,
-    change_knowledge_entry, change_lapsed_claims, change_person, change_person_grants,
+    ProposalRevisionsTarget, RevisedPersonRequest, SpaceAccessError, SpaceMemberError, SpaceRole,
+    SpaceRoleCapInput, SubmittedPersonRequest, TaskCancelCode, TaskCancelReason, TaskChanges,
+    TaskEnding, TaskFinishInput, TaskOutlineContent, TaskOutlineInput, TaskResultDraft,
+    TaskResultInput, TaskTimers, TaskTitle, TenantKind, VersionedKnowledgeTarget, WriteOperation,
+    add_checkpoint, add_person, add_space_member, approve_person_request, ask_question,
+    cancel_task, change_knowledge_entry, change_lapsed_claims, change_person, change_person_grants,
     change_space_role_cap, change_task, claim_task, create_knowledge_entry, create_space_as_owner,
     create_space_as_owner_in, create_task, decode_task_id, delete_knowledge_entry, delete_task,
     deliver_ordinary_arrivals, finish_task, list_arrivals, list_knowledge_versions,
@@ -35,9 +35,9 @@ use uuid::Uuid;
 use super::super::catch_up::{index_change_at, read_seen, seen_at, space_counts};
 use super::super::events::{WAIT, eventually};
 use super::super::helpers::{
-    Fixture, Gates, Pause, Records, SPACE, admit_agent, change_space_member_role, complete, page,
-    put, register, target, wait_for_database_lock_waiters, wait_for_events, with_postgres,
-    with_sqlite,
+    Fixture, Gates, Pause, Records, RefuseRead, SPACE, admit_agent, change_space_member_role,
+    complete, page, put, register, target, wait_for_database_lock_waiters, wait_for_events,
+    with_postgres, with_sqlite,
 };
 use super::super::task_claims::StepClock;
 use crate::space_hold::hold_for_review;
@@ -747,38 +747,19 @@ async fn list_request_revisions_keeps_each_superseded_revision() {
 
 async fn superseded_revisions(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
-    let (key, submitted) = proposed_content_change(fixture).await?;
-    let id = submitted.person_request.details.id.clone();
-    let proposal = submitted.proposal_ids[0].clone();
-    let revise = async |changes| {
-        fixture
-            .state
-            .run_write(async |write| {
-                let revision = PersonRequestRevision {
-                    proposal_id: proposal.clone(),
-                    changes,
-                };
-                revise_person_request(write, &fixture.agent, SPACE, &id, revision).await
-            })
-            .await
-    };
-    revise(Some(content_and_summary("Second", Some("Revised"))?)).await?;
-    fixture
-        .state
-        .run_write(async |write| {
-            let changes = content_and_summary("Landed", None)?;
-            let target = versioned_target(&key, 1)?;
-            change_knowledge_entry(write, &fixture.person, SPACE, target, changes).await
-        })
-        .await?;
-    revise(None).await?;
+    let (id, proposal) = revised_twice(fixture).await?;
+    let target = ProposalRevisionsTarget::builder()
+        .space(SPACE)
+        .request(id.as_str())
+        .proposal_id(Some(proposal.as_str()))
+        .build();
 
     let read = async |caller: &Caller, cursor: Option<String>| {
         let page = PageOptions::builder()
             .page_size(2_u64)
             .cursor(cursor)
             .build();
-        list_request_revisions(&fixture.state, caller, SPACE, &id, &proposal, page).await
+        list_request_revisions(&fixture.state, caller, target.clone(), page).await
     };
     let first = read(&fixture.person, None).await?;
     let last = read(&fixture.person, first.next_cursor.clone()).await?;
@@ -808,7 +789,48 @@ async fn superseded_revisions(fixture: &Fixture) -> anyhow::Result<()> {
     let outsider = person(fixture, "outsider").await?;
     let refused = read(&outsider, None).await.unwrap_err();
     assert_eq!(refused.code(), "space.not_found");
+
+    let refusing = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation: "list_request_revisions",
+            space_id: None,
+        })),
+        ..Gates::default()
+    });
+    let page = PageOptions::builder().page_size(2_u64).cursor(None).build();
+    let refused = list_request_revisions(&refusing, &fixture.person, target, page).await;
+    assert_eq!(refused.unwrap_err().code(), "test.read_refused");
     Ok(())
+}
+
+// A revision over changed words, then a refresh onto the entry's newer version.
+async fn revised_twice(fixture: &Fixture) -> anyhow::Result<(String, String)> {
+    let (key, submitted) = proposed_content_change(fixture).await?;
+    let id = submitted.person_request.details.id.clone();
+    let proposal = submitted.proposal_ids[0].clone();
+    let revise = async |changes| {
+        fixture
+            .state
+            .run_write(async |write| {
+                let revision = PersonRequestRevision {
+                    proposal_id: proposal.clone(),
+                    changes,
+                };
+                revise_person_request(write, &fixture.agent, SPACE, &id, revision).await
+            })
+            .await
+    };
+    revise(Some(content_and_summary("Second", Some("Revised"))?)).await?;
+    fixture
+        .state
+        .run_write(async |write| {
+            let changes = content_and_summary("Landed", None)?;
+            let target = versioned_target(&key, 1)?;
+            change_knowledge_entry(write, &fixture.person, SPACE, target, changes).await
+        })
+        .await?;
+    revise(None).await?;
+    Ok((id, proposal))
 }
 
 async fn proposed_content_change(
