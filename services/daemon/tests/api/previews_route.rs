@@ -1,5 +1,8 @@
 use std::io::{Cursor, Error};
+use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -8,19 +11,25 @@ use image::codecs::png::PngDecoder;
 use image::metadata::LoopCount;
 use image::{AnimationDecoder, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
 use lorebay_config::SectionSources;
+use lorebay_http::readiness;
 use lorebay_server::{Server as Lorebay, ServerConfig, ServerListeners};
 use lorebay_storage::{
     GeneratedKey, KeyMaterial, KeyProvider, KeyProviderCapabilities, KeyProviderError,
     LocalKeyFile, TOKEN_SIGNING_CONTEXT, WrappedKey,
 };
+use reqwest::header::HeaderMap;
 use reqwest::{Method, Response, StatusCode};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+use tokio::time::{sleep, timeout};
 
 use crate::agents::agent_files::helpers::prepare;
-use crate::helpers::{DEVICE_A, Server, assert_problem, create_password_session_ok};
+use crate::helpers::{
+    DEVICE_A, STARTUP_TIMEOUT, Server, assert_problem, create_password_session_ok,
+};
 use crate::preview_grants::{issue_ok, start_with_bob};
 use crate::previews::{inline, ready_state, store_inline};
 
@@ -58,14 +67,8 @@ async fn read_preview_serves_stills_and_display() {
             let response = get_rendition(&server, &token, part).await;
             assert_eq!(response.status(), StatusCode::OK, "{name} {part}");
             let headers = response.headers().clone();
-            for (header, value) in SAFETY_HEADERS
-                .into_iter()
-                .chain([("content-type", media_type)])
-            {
-                assert_eq!(headers[header], value, "{name} {part}");
-            }
-            let policies: Vec<_> = headers.get_all("content-security-policy").iter().collect();
-            assert_eq!(policies, [STRICT_POLICY, "sandbox"]);
+            assert_safety_headers(&headers);
+            assert_eq!(headers["content-type"], media_type, "{name} {part}");
             let body = response.bytes().await.unwrap();
             assert_eq!(headers["content-length"], body.len().to_string());
             let picture = image::load_from_memory(&body).unwrap().to_rgb8();
@@ -84,6 +87,7 @@ async fn read_preview_serves_stills_and_display() {
                 .header("range", "bytes=0-3");
             let response = request.send().await.unwrap();
             assert_eq!(response.status(), StatusCode::OK);
+            assert!(!response.headers().contains_key("accept-ranges"));
             assert_eq!(
                 response.headers()["content-length"],
                 whole.len().to_string()
@@ -91,7 +95,9 @@ async fn read_preview_serves_stills_and_display() {
             assert_eq!(response.bytes().await.unwrap().len(), sent);
         }
         let response = get_rendition(&server, &token, "still/100").await;
-        assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+        assert_safety_headers(response.headers());
+        let body = assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+        assert!(body.get("exit_code").is_none());
     }
     server.stop().await;
 }
@@ -233,35 +239,25 @@ async fn read_preview_answers_503_when_keys_are_throttled() {
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     let file = inline(&server, &agent, &task, "photo.png").await;
-    let token = ready_grant(&server, &browser, &file).await;
+    let preview = ready_state(&server, &browser, file["id"].as_str().unwrap()).await;
     let client = server.client.clone();
     let directory = server.stop_gracefully().await;
-    let sources = SectionSources::builder()
-        .env_prefix("LOREBAY")
-        .json_file(Some(directory.path().join("server.json")))
-        .build();
-    let mut config = ServerConfig::load(&sources).unwrap();
-    // The builder then takes the accounts from the database and needs no account map.
-    config.users_file = None;
-    config.server_admins.clear();
-    let keys = ThrottledKeys(LocalKeyFile::new(Some(config.data_directory.join("keys"))));
-    let bind = async || TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let public = bind().await;
-    let address = public.local_addr().unwrap();
-    let listeners = ServerListeners::builder()
-        .public(public)
-        .internal(bind().await)
-        .render(bind().await)
-        .build();
-    let (shutdown, stopped) = oneshot::channel::<()>();
-    let serving = tokio::spawn(
-        Lorebay::builder(config)
-            .key_provider(Arc::new(keys))
-            .serve(listeners, async move { stopped.await.unwrap() }),
-    );
-    let url = format!("http://{address}/previews/{token}/display");
+    let ([public, internal], shutdown, serving) = serve_throttled(directory.path()).await;
+    // A grant lasts 60 s, so it is issued only after the slow start.
+    let items = json!([{"version_id": preview["version_id"], "purpose": "rendition"}]);
+    let request = client
+        .post(format!(
+            "http://{internal}/v1/namespaces/team/preview-grants"
+        ))
+        .header("Lorebay-Client-Address", "127.0.0.1")
+        .bearer_auth(browser["access_token"].as_str().unwrap())
+        .json(&json!({ "items": items }));
+    let issued: Value = request.send().await.unwrap().json().await.unwrap();
+    let token = issued["items"][0]["grant"]["token"].as_str().unwrap();
+    let url = format!("http://{public}/previews/{token}/display");
     let response = client.get(url).send().await.unwrap();
     assert_eq!(response.headers()["retry-after"], "1");
+    assert_safety_headers(response.headers());
     let (status, code) = (StatusCode::SERVICE_UNAVAILABLE, "storage.keys_unavailable");
     let body = assert_problem(response, status, code).await;
     let detail = "Couldn't open this file. Try again in a moment.";
@@ -269,6 +265,50 @@ async fn read_preview_answers_503_when_keys_are_throttled() {
     assert!(body.get("exit_code").is_none());
     shutdown.send(()).unwrap();
     serving.await.unwrap().unwrap();
+}
+
+/// Serves the stopped server's data with throttled keys until ready, on its public and internal
+/// addresses.
+async fn serve_throttled(
+    directory: &Path,
+) -> (
+    [SocketAddr; 2],
+    oneshot::Sender<()>,
+    JoinHandle<anyhow::Result<()>>,
+) {
+    let sources = SectionSources::builder()
+        .env_prefix("LOREBAY")
+        .json_file(Some(directory.join("server.json")))
+        .build();
+    let mut config = ServerConfig::load(&sources).unwrap();
+    // The builder then takes the accounts from the database and needs no account map.
+    config.users_file = None;
+    config.server_admins.clear();
+    let keys = ThrottledKeys(LocalKeyFile::new(Some(config.data_directory.join("keys"))));
+    let bind = async || TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (public, internal) = (bind().await, bind().await);
+    let addresses = [&public, &internal].map(|listener| listener.local_addr().unwrap());
+    let listeners = ServerListeners::builder()
+        .public(public)
+        .internal(internal)
+        .render(bind().await)
+        .build();
+    let (shutdown, stopped) = oneshot::channel::<()>();
+    let mut serving = tokio::spawn(
+        Lorebay::builder(config)
+            .key_provider(Arc::new(keys))
+            .serve(listeners, async move { stopped.await.unwrap() }),
+    );
+    let ready = async {
+        while readiness(addresses[0]).await.is_err() {
+            sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::select! {
+        ended = &mut serving => panic!("server ended before it was ready: {ended:?}"),
+        waited = timeout(STARTUP_TIMEOUT, ready) => waited.unwrap(),
+    }
+    (addresses, shutdown, serving)
 }
 
 /// Throttles every unwrap but the token signing key's, which starting the server needs.
@@ -305,6 +345,15 @@ impl KeyProvider for ThrottledKeys {
     ) -> BoxFuture<'a, Result<WrappedKey, KeyProviderError>> {
         self.0.wrap(context, key)
     }
+}
+
+/// The headers of a preview under the web base, which adds a second sandbox policy.
+fn assert_safety_headers(headers: &HeaderMap) {
+    for (header, value) in SAFETY_HEADERS {
+        assert_eq!(headers[header], value);
+    }
+    let policies: Vec<_> = headers.get_all("content-security-policy").iter().collect();
+    assert_eq!(policies, [STRICT_POLICY, "sandbox"]);
 }
 
 pub(crate) async fn get_rendition(server: &Server, token: &str, part: &str) -> Response {

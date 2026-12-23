@@ -253,7 +253,7 @@ async fn checked_version(
     Ok(Found { row, name, size })
 }
 
-fn stored_size(row: &version::Model) -> Result<u64, anyhow::Error> {
+pub(super) fn stored_size(row: &version::Model) -> Result<u64, anyhow::Error> {
     row.size
         .and_then(|size| u64::try_from(size).ok())
         .ok_or_else(|| StorageError::Corrupt.into())
@@ -272,18 +272,15 @@ async fn recorded_image(
         .map_err(AgentFileError::from)?;
     let tx = handle.transaction();
     let tenant = require_stored_id(&caller.tenant_id)?;
-    let (mut files, versions) = readable_versions(
+    let (row, name) = readable_versions(
         (tx, state),
         caller,
         "read_preview_rendition",
         (tenant, &[version]),
     )
-    .await?;
-    let row = versions
-        .into_iter()
-        .next()
-        .ok_or(AgentFileError::NotFound)?;
-    let (_, name) = files.remove(&row.file_id).ok_or(AgentFileError::NotFound)?;
+    .await?
+    .pop()
+    .ok_or(AgentFileError::NotFound)?;
     let size = stored_size(&row)?;
     let jobs = RenderJobRepository::builder()
         .connection(tx)
