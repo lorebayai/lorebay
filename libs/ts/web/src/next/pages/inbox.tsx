@@ -27,6 +27,7 @@ import {
   refreshInbox,
   type PrepareInboxSubmission,
 } from "../actions/inbox";
+import { DrawnNamespace } from "../layouts/current-namespace";
 import ShellNotFoundPage from "../shell-not-found";
 import { InboxClient } from "./inbox-client";
 import { type InboxFilters, readInbox, readLinkedRequest } from "./inbox-data";
@@ -151,13 +152,16 @@ export default async function InboxPage({
   const ctx = slotContext(await readDiscovery(), await pageNamespace(), null);
 
   return (
-    <InboxClient
-      key={`${String(result.scope.viewer.length)}:${result.scope.viewer}${result.scope.namespaceId}`}
-      {...result}
-      actions={{ focusInbox, olderInbox, refreshInbox, prepare }}
-      webBase={host.bases.web}
-      inboxBanner={host.slots.inboxBanner?.(ctx)}
-      notificationGroups={host.slots.notificationGroups?.(ctx) ?? null}
-    />
+    <>
+      <DrawnNamespace id={scope.namespaceId} address={address} />
+      <InboxClient
+        key={`${String(result.scope.viewer.length)}:${result.scope.viewer}${result.scope.namespaceId}`}
+        {...result}
+        actions={{ focusInbox, olderInbox, refreshInbox, prepare }}
+        webBase={host.bases.web}
+        inboxBanner={host.slots.inboxBanner?.(ctx)}
+        notificationGroups={host.slots.notificationGroups?.(ctx) ?? null}
+      />
+    </>
   );
 }
