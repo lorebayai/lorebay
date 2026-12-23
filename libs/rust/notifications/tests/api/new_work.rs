@@ -11,9 +11,11 @@ use lorebay_core::{
 };
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::core_types;
+use lorebay_storage::{ErasureCause, Scope, ScopeKind};
 use serde_json::json;
 use uuid::Uuid;
 
+use super::erasure::{erasure, tombstone};
 use super::helpers::{InboxHarness, TestDatabase, until, with_database};
 use super::pipeline::{Directory, commit_part, consumer};
 
@@ -61,6 +63,29 @@ async fn mark_inbox_read_by_task_changes_only_the_callers_updates_in_its_org() -
         assert_eq!(elsewhere["marked"], 0, "{elsewhere}");
         let (_, counted) = harness.get("team", "password:alice").await?;
         assert_eq!(counted["new_work"], 1, "{counted}");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn mark_inbox_read_by_task_leaves_removed_task_unread() -> Result<()> {
+    with_database(async |db| {
+        let harness = InboxHarness::new(db).await?;
+        harness.space("alice").await?;
+        let removed = finished_task(&harness, "alice", None).await?;
+        let stored = deliver_to_alice(db, &harness, 1).await?;
+        let scope = Scope::builder()
+            .kind(ScopeKind::Record)
+            .id(stored[0])
+            .build();
+        let removal = erasure(scope, Some(harness.tenant), ErasureCause::Removal);
+        tombstone(db, &removal).await?;
+
+        let task = json!({"task": removed});
+        let (_, marked) = harness.mark_read("team", "password:alice", &task).await?;
+
+        assert_eq!(marked["marked"], 0, "{marked}");
         Ok(())
     })
     .await
@@ -177,12 +202,13 @@ async fn admit(write: &mut Write<'_>, agent: &Caller, space: &str) -> Result<()>
     Ok(())
 }
 
-/// Projects the `finished` task events to Alice's Inbox, whoever Core addressed them to.
+/// Projects the `finished` task events to Alice's Inbox, whoever Core addressed them to;
+/// returns the stored IDs of their tasks.
 async fn deliver_to_alice(
     db: &TestDatabase,
     harness: &InboxHarness,
     finished: usize,
-) -> Result<()> {
+) -> Result<Vec<Uuid>> {
     let mut events = until(async || {
         let mut events = read_events(db.database.connection(), Position::START, 100).await?;
         events.retain(|event| event.kind == "task.finished");
@@ -203,5 +229,8 @@ async fn deliver_to_alice(
     for event in &events {
         commit_part(&db.database, &producer, event, &read, None).await?;
     }
-    Ok(())
+    Ok(events
+        .iter()
+        .filter_map(|event| event.refs.record.as_ref().map(|record| record.id))
+        .collect())
 }

@@ -5,9 +5,9 @@ use anyhow::{Result, anyhow};
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_auth::raise_display_revision_in;
 use lorebay_core::{
-    CallTarget, Caller, CallerError, InboxRecordRef, InboxScope, InboxTask, LibraryState,
-    SpaceAccessError, SpaceError, Write, WriteCall, WriteOperation, Written, inbox_scope_in,
-    inbox_task_record, inbox_tasks, read_inbox_record, write_once,
+    CallTarget, Caller, CallerError, InboxRecordRef, InboxRecords, InboxScope, LibraryState,
+    SpaceAccessError, SpaceError, Write, WriteCall, WriteOperation, Written, inbox_records,
+    inbox_scope_in, inbox_task_record, read_inbox_record, write_once,
 };
 use lorebay_database::cursor_timestamp;
 use lorebay_http::{IdempotencyError, KeyedWrite, RecordedOutcome};
@@ -228,20 +228,26 @@ pub(crate) async fn show_inbox_update(
         .visible_code(&canonical, &base)
         .await?
         .ok_or_else(|| InboxReadError::NotFound(raw_code.to_owned()))?;
+    let stored = resolved.update.row.record_id;
+    let named = reader
+        .db
+        .inbox_records(scope.person_id, stored.as_slice())
+        .await
+        .map_err(anyhow::Error::from)?;
+    let record_id = record_id(
+        &resolved.fields,
+        stored,
+        resolved.comment.as_deref(),
+        &named,
+    );
     let records = reader
         .records(&resolved.update, &resolved.fields, resolved.comment)
         .await?;
-    let stored = resolved.update.row.record_id;
-    let tasks = reader
-        .db
-        .inbox_tasks(scope.person_id, stored.as_slice())
-        .await
-        .map_err(anyhow::Error::from)?;
     let item = RenderedUpdate {
         fields: &resolved.fields,
         kind: &resolved.kind,
         names: &resolved.names,
-        record_id: record_id(&resolved.fields, stored, &tasks),
+        record_id,
         rendered: &resolved.rendered,
         update: &resolved.update,
     };
@@ -415,14 +421,14 @@ impl InboxDb<'_> {
         }
     }
 
-    async fn inbox_tasks(
+    async fn inbox_records(
         &self,
         person_id: Uuid,
         records: &[Uuid],
-    ) -> Result<HashMap<Uuid, InboxTask>, DbErr> {
+    ) -> Result<InboxRecords, DbErr> {
         match self {
-            Self::Pool(conn) => inbox_tasks(*conn, person_id, records).await,
-            Self::Tx(tx) => inbox_tasks(*tx, person_id, records).await,
+            Self::Pool(conn) => inbox_records(*conn, person_id, records).await,
+            Self::Tx(tx) => inbox_records(*tx, person_id, records).await,
         }
     }
 
@@ -824,11 +830,17 @@ impl<'a> InboxReader<'a> {
             .db
             .moment_facts(self.state.directory.as_ref(), &self.reader, &evs)
             .await?;
-        let tasks = self.tasks_of(&ready, req).await?;
+        let named = self.records_of(&ready, req).await?;
         for r in ready {
-            if !out.takes(req.filter.delivered, r.update.row.record_id, &tasks) {
+            if !out.takes(req.filter.delivered, r.update.row.record_id, &named) {
                 continue;
             }
+            let record_id = record_id(
+                &r.fields,
+                r.update.row.record_id,
+                r.comment.as_deref(),
+                &named,
+            );
             let Some((names, rendered)) = render_text(
                 self.state,
                 req.base,
@@ -847,7 +859,7 @@ impl<'a> InboxReader<'a> {
                 fields: &r.fields,
                 kind: &r.kind,
                 names: &names,
-                record_id: record_id(&r.fields, r.update.row.record_id, &tasks),
+                record_id,
                 rendered: &rendered,
                 update: &r.update,
             };
@@ -859,21 +871,19 @@ impl<'a> InboxReader<'a> {
         Ok(())
     }
 
-    /// The tasks a batch names, when its items show them or New for you picks by them.
-    async fn tasks_of(
+    /// The records a batch names, when its items show them or New for you picks by them.
+    async fn records_of(
         &self,
         ready: &[Resolved],
         req: &ScanRequest<'_>,
-    ) -> Result<HashMap<Uuid, InboxTask>, InboxReadError> {
-        if req.page.is_none() && req.filter.delivered != Some(Delivered::NewWork) {
-            return Ok(HashMap::new());
-        }
-        let records: Vec<_> = ready
+    ) -> Result<InboxRecords, InboxReadError> {
+        let shown = req.page.is_some() || req.filter.delivered == Some(Delivered::NewWork);
+        let ids: Vec<_> = ready
             .iter()
-            .filter_map(|update| update.update.row.record_id)
+            .filter_map(|update| update.update.row.record_id.filter(|_| shown))
             .collect();
-        let tasks = self.db.inbox_tasks(self.scope.person_id, &records).await;
-        Ok(tasks.map_err(anyhow::Error::from)?)
+        let named = self.db.inbox_records(self.scope.person_id, &ids).await;
+        Ok(named.map_err(anyhow::Error::from)?)
     }
 
     async fn visible_code(
@@ -1080,11 +1090,12 @@ impl ScanState {
         &self,
         delivered: Option<Delivered>,
         record: Option<Uuid>,
-        tasks: &HashMap<Uuid, InboxTask>,
+        named: &InboxRecords,
     ) -> bool {
         delivered != Some(Delivered::NewWork)
             || record.is_some_and(|id| {
-                tasks.get(&id).is_some_and(|task| task.new_for_reader) && !self.seen.contains(&id)
+                named.tasks.get(&id).is_some_and(|task| task.new_for_reader)
+                    && !self.seen.contains(&id)
             })
     }
 

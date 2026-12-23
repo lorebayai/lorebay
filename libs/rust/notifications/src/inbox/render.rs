@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use jiff::tz::TimeZone;
-use lorebay_core::{InboxRecordFact, InboxScope, InboxTask};
+use lorebay_core::{InboxRecordFact, InboxRecords, InboxScope};
 use lorebay_http::ApiTime;
 use sea_orm::DatabaseTransaction;
 use serde::Serialize;
@@ -307,19 +307,23 @@ pub(crate) fn record_key(fields: &Fields) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-/// The ID of the record an update names by key; a task's is its public ID, unset once it's gone.
+/// The ID of the record an update names by key, unset once it's gone; a task's is its public ID.
 pub(crate) fn record_id(
     fields: &Fields,
     stored: Option<Uuid>,
-    tasks: &HashMap<Uuid, InboxTask>,
+    comment: Option<&CommentNoticeFacts>,
+    records: &InboxRecords,
 ) -> Option<String> {
     record_key(fields)?;
+    // A comment names a record its update doesn't keep, as a proposal comment names its entry.
+    if let Some(comment) = comment {
+        return comment.records.first()?.id.clone();
+    }
     let stored = stored?;
-    let names_task =
-        fields.text("task_key").is_some() || fields.text("record_kind") == Some("result");
-    match tasks.get(&stored) {
+    match records.tasks.get(&stored) {
         Some(task) => Some(task.id.clone()),
-        None => (!names_task).then(|| stored.to_string()),
+        None => (fields.text("task_key").is_none() && !records.gone.contains(&stored))
+            .then(|| stored.to_string()),
     }
 }
 

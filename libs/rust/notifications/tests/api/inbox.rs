@@ -907,6 +907,7 @@ async fn assert_inbox_show_and_errors(
     assert_eq!(shown["records"][0]["key"], entry.key);
     assert_eq!(shown["records"][0]["title"], "Guide.md");
     assert_eq!(shown["records"][0]["state"], "In force");
+    assert_eq!(shown["record_id"], entry.id);
     assert_eq!(
         shown["records"][0]["read_command"],
         format!(
@@ -950,6 +951,7 @@ async fn assert_removed_and_error_cases(
     assert_eq!(status, StatusCode::OK);
     assert_eq!(tombstone["records"][0]["key"], entry_key);
     assert_eq!(tombstone["records"][0]["state"], "Removed");
+    assert_eq!(tombstone["record_id"], Value::Null);
     assert!(tombstone["records"][0].get("read_command").is_none());
     assert!(
         tombstone["records"][0]["title"]
