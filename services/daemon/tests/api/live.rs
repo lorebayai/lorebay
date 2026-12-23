@@ -195,6 +195,19 @@ async fn watch_changes_sends_shutdown_frame() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn watch_changes_resyncs_when_page_was_read_before_server_started() -> Result<()> {
+    let server = Server::start().await;
+    let tokens = create_password_session_ok(&server, DEVICE_A).await;
+
+    let path = "/v1/namespaces/team/changes?read_ms_ago=600000";
+    let mut page = events(&server, &tokens, path).await?;
+
+    let frame = page.frame().await?;
+    assert!(frame.starts_with("event: resync"), "{frame}");
+    Ok(())
+}
+
 async fn browser_get(server: &Server, tokens: &Value, path: &str) -> Result<Response> {
     Ok(server
         .internal(Method::GET, path, "127.0.0.1")
