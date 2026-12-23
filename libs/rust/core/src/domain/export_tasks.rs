@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use super::agent_names::agent_names;
 use super::export_build::exportable;
+use super::key::{KeyKind, format_key};
 use super::live_database_now;
 use super::people::people_names;
 use super::space_hold::HoldEpisodes;
@@ -16,7 +17,7 @@ use super::spaces::space_identity;
 use super::task_leases::{TaskTimers, agent_silent_flag, task_episodes_since};
 use super::task_results::{ResultVersionContext, hydrate_results_for_tasks, result_version};
 use super::task_review::{TaskReviewContext, apply_task_review};
-use super::task_verdicts::build_verdicts_by_result;
+use super::task_verdicts::{VerdictResultMeta, build_verdicts_by_result};
 use super::tasks::{
     apply_returned_task_reason, current_result_versions, goals_for, name_task_state_changer,
     named_checkpoint, named_task, parents_for,
@@ -254,19 +255,40 @@ impl TaskResults {
         )
         .await?;
         name_deleted_links(&mut hydrated);
-        let result_versions: HashMap<_, _> = rows.iter().map(|row| (row.id, row.version)).collect();
+        let result_meta: HashMap<_, _> = rows
+            .iter()
+            .filter_map(|row| {
+                let task_number = task_numbers.get(&row.task_id)?;
+                Some((
+                    row.id,
+                    VerdictResultMeta {
+                        version: row.version,
+                        agent_id: row.agent_id,
+                        task_key: format_key(KeyKind::Task, *task_number),
+                    },
+                ))
+            })
+            .collect();
         let verdict_rows = TaskVerdictRepository::builder()
             .connection(tx)
             .build()
-            .for_results(&result_versions.keys().copied().collect::<Vec<_>>())
+            .for_results(&result_meta.keys().copied().collect::<Vec<_>>())
             .await?;
-        let latest_verdicts = verdict_rows
+        let by_id: HashMap<_, _> = verdict_rows
             .iter()
-            .map(|row| (row.task_result_id, row.clone()))
+            .map(|row| (row.id, row.clone()))
             .collect();
         let verdicts =
-            build_verdicts_by_result((state, None), (tx, &tenant), &result_versions, verdict_rows)
+            build_verdicts_by_result((state, None), (tx, &tenant), &result_meta, verdict_rows)
                 .await?;
+        let latest_verdicts = verdicts
+            .iter()
+            .filter_map(|(result_id, list)| {
+                let standing = list.iter().rfind(|verdict| verdict.voided_by.is_none())?;
+                let id = Uuid::parse_str(&standing.id).ok()?;
+                Some((*result_id, by_id.get(&id)?.clone()))
+            })
+            .collect();
         let mut grouped = HashMap::<_, Vec<_>>::new();
         for row in rows {
             grouped.entry(row.task_id).or_default().push(row);

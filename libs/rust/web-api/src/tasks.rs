@@ -10,7 +10,7 @@ use lorebay_core::{
     Checkpoint, CheckpointAdded, CheckpointSteps, ConfidenceLevel, CreatedTask, DecisionInput,
     DecisionItem, DeclineTaskInput, HistoryPageInput, LatestCheckpoint, NamespaceTaskSummary,
     NewCheckpoint, NewTask, NotePassage, NotePassageInput, OpenNote, OpenNoteInput, OpenNoteKind,
-    PageArgument, PageOptions, ParentTask, ResultConfidence, ResultDeliverable,
+    PageArgument, PageOptions, ParentTask, RequestRelay, ResultConfidence, ResultDeliverable,
     ResultDeliverableTombstone, ResultSection, ReturnTaskInput, ReviewTaskInput, ReviewTaskResult,
     ReviewerRef, SpaceIdentity, TargetKind, TaskCancelCode, TaskCancelReason, TaskCancellation,
     TaskChanges, TaskClaim, TaskDeclineReason, TaskEnding, TaskFailure, TaskFailureInput,
@@ -564,6 +564,10 @@ pub(crate) struct TaskVerdictResponse {
     decline_reason: Option<ApiTaskDeclineReason>,
     #[schema(required = true)]
     decline_of: Option<ParentTaskResponse>,
+    #[schema(required = true)]
+    relay: Option<RequestRelay>,
+    #[schema(required = true)]
+    voided_by: Option<TaskVerdictPersonResponse>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -1167,6 +1171,8 @@ impl TryFrom<TaskVerdict> for TaskVerdictResponse {
             .tag(verdict.tag.map(Into::into))
             .decline_reason(verdict.decline_reason.map(Into::into))
             .decline_of(verdict.decline_of.map(Into::into))
+            .relay(verdict.relay)
+            .voided_by(verdict.voided_by.map(Into::into))
             .build())
     }
 }

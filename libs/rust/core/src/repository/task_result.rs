@@ -23,6 +23,28 @@ impl<C: ConnectionTrait> TaskResultRepository<'_, C> {
         Entity::find_by_id(id).one(self.connection).await
     }
 
+    pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids: Vec<_> = ids
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let mut rows = Vec::new();
+        for chunk in ids.chunks(500) {
+            rows.extend(
+                Entity::find()
+                    .filter(Column::Id.is_in(chunk.iter().copied()))
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
     pub async fn by_task_version(
         &self,
         task_id: Uuid,

@@ -42,7 +42,7 @@ use super::task_result_sections::ResultSection;
 use super::task_results::{delete_results_for_task, hydrate_task_results, result_page};
 use super::task_review::{TaskReviewContext, TaskReviewState, apply_task_review};
 use super::task_state::change_state;
-use super::task_verdicts::{TaskReturnTag, TaskVerdict, build_task_verdicts};
+use super::task_verdicts::{TaskReturnTag, TaskVerdict, VerdictResultMeta, build_task_verdicts};
 use super::{
     AgentCheckpointPreview, AgentFile, CHECKPOINT_MAX_CHARACTERS, CallerError, CheckpointBody,
     CheckpointHeadline, CheckpointSize, CheckpointSteps, NewCheckpoint, TaskCancelCode,
@@ -1876,14 +1876,24 @@ async fn populate_done_task_review(
     } else {
         None
     };
-    let latest_verdict = verdict_rows.last().cloned();
-    task.verdicts = build_task_verdicts(
+    let latest_id = verdict_rows.iter().map(|row| (row.id, row.clone())).collect::<HashMap<_, _>>();
+    let built = build_task_verdicts(
         (state, Some(caller)),
         (handle.transaction(), &caller.tenant_id),
-        result_row.version,
+        VerdictResultMeta {
+            version: result_row.version,
+            agent_id: result_row.agent_id,
+            task_key: task.key.clone(),
+        },
         verdict_rows,
     )
     .await?;
+    let latest_verdict = built
+        .iter()
+        .rfind(|verdict| verdict.voided_by.is_none())
+        .and_then(|verdict| Uuid::parse_str(&verdict.id).ok())
+        .and_then(|id| latest_id.get(&id).cloned());
+    task.verdicts = built;
     apply_task_review(
         task,
         TaskReviewContext {

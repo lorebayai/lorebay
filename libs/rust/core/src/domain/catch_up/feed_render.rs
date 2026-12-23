@@ -616,7 +616,7 @@ impl Records {
                 && row.actor_person_id == Some(verdict.decided_by)
         });
         let mut matches = matches.filter(|verdict| {
-            row.values.get("verdict_id").is_none() || verdict_id(row) == Some(verdict.id)
+            row.values.get("decision").is_none() || stored_decision(row) == Some(verdict.id)
         });
         let verdict = matches.next()?;
         // Rows indexed before verdict IDs were kept can only name an unambiguous verdict.
@@ -747,7 +747,7 @@ fn voided_decisions(
         .filter_map(|row| {
             let request = requests.get(&row.record_id)?;
             stored_decision(row).filter(|id| {
-                matches!(request.kind.as_str(), "approval" | "question")
+                matches!(request.kind.as_str(), "approval" | "question" | "result")
                     && request.decision_id != Some(*id)
             })
         })
@@ -757,6 +757,7 @@ fn voided_decisions(
 /// Words a relayed decision from its relay, which outlives the request's own outcome.
 fn relay_outcome(request: &request::Model, relay: &relay::Model) -> String {
     match relay.operation.as_str() {
+        "accept_task" => "Accepted".into(),
         "answer_request" => relay
             .mapped_option_id
             .and_then(|id| option_label(request, &id.to_string()))
@@ -764,6 +765,7 @@ fn relay_outcome(request: &request::Model, relay: &relay::Model) -> String {
         "approve_knowledge" => knowledge_decision_outcome("approved", None).1,
         "approve_request" => "Approved".into(),
         "decline_knowledge" => knowledge_decision_outcome("rejected", None).1,
+        "return_task" => "Returned".into(),
         _ => "Declined".into(),
     }
 }
@@ -833,9 +835,9 @@ async fn load_verdicts<'a>(
     let mut ids = Vec::new();
     let mut legacy = Vec::new();
     for row in rows.filter(|row| verdict_kind(row).is_some()) {
-        if let Some(id) = verdict_id(row) {
+        if let Some(id) = stored_decision(row) {
             ids.push(id);
-        } else if row.values.get("verdict_id").is_none() {
+        } else if row.values.get("decision").is_none() {
             legacy.extend(row.version_id);
         }
     }
@@ -858,10 +860,6 @@ async fn load_verdicts<'a>(
         }
     }
     Ok(verdicts)
-}
-
-fn verdict_id(row: &change::Model) -> Option<Uuid> {
-    Uuid::parse_str(row.values["verdict_id"].as_str()?).ok()
 }
 
 pub(super) fn tenant_scope(id: Uuid) -> Scope {

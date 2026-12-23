@@ -498,7 +498,6 @@ fn change_values(event: &Event) -> Value {
             "relayed",
             "request",
             "verdict",
-            "verdict_id",
             "before",
             "after",
         ]
@@ -506,7 +505,7 @@ fn change_values(event: &Event) -> Value {
         .filter_map(|field| {
             let input = event.metadata.get(field)?;
             let value = match field {
-                "decision" | "request" | "verdict_id" => json!(id(event, field)?),
+                "decision" | "request" => json!(id(event, field)?),
                 "edited" | "relayed" => json!(input.as_bool()?),
                 "before" | "after" => json!({"rule": input.get("rule")?.as_bool()?}),
                 "action" => json!(
