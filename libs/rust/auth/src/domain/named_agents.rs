@@ -30,7 +30,7 @@ use super::access::{
     AccessError, AgentCaller, AgentTenantLock, PersonCaller, PersonSignIn, active_linked_person,
     ended_sign_in_error, link_org_role, lock_agent_graph,
 };
-use super::agent_ending::{AgentEnding, agent_disconnected_sentence};
+use super::agent_ending::{AgentEnding, agent_disconnected_sentence, person_name};
 use super::agent_session_start::discover_agent_caller;
 use super::authorization::{AuthorizationDecision, validate_agent_name};
 use super::caller::VerifiedCaller;
@@ -2242,13 +2242,7 @@ async fn replay_join(
                         && wire_time(row.expires_at) > now
                 })
                 .ok_or(NamedAgentError::NotFound)?;
-            Ok(JoinAttempt::Answer(Box::new(
-                NamedJoin::builder()
-                    .outcome("waiting")
-                    .join(Some("waiting".into()))
-                    .short_link(Some(row.token))
-                    .build(),
-            )))
+            waiting_hand_off(transaction, caller, row.token).await
         }
         200 => replay_admission(transaction, web_base, caller, &recorded.result_ids).await,
         _ => Err(anyhow::anyhow!("invalid recorded join outcome").into()),
@@ -3041,11 +3035,23 @@ async fn hand_off(
         .insert(model)
         .await?;
     write.record(WriteOperation::JoinSpace, &caller.tenant_id, Vec::new());
+    waiting_hand_off(write.transaction(), caller, token).await
+}
+
+async fn waiting_hand_off(
+    transaction: &DatabaseTransaction,
+    caller: &AgentCaller,
+    token: String,
+) -> Result<JoinAttempt, NamedAgentError> {
+    let person = require_stored_id(&caller.person_id)?;
+    let waiting_on =
+        person_name(transaction, &caller.tenant_id, Some(person), "your sponsor").await?;
     Ok(JoinAttempt::Answer(Box::new(
         NamedJoin::builder()
             .outcome("waiting")
             .join(Some("waiting".into()))
             .short_link(Some(token))
+            .waiting_on(Some(waiting_on))
             .build(),
     )))
 }
