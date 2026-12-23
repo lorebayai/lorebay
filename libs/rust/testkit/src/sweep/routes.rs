@@ -162,6 +162,7 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "GET",
         "/v1/namespaces/{namespace}/spaces/{space}/join-prompt",
     ),
+    ("GET", "/v1/namespaces/{namespace}/files"),
     ("GET", "/v1/namespaces/{namespace}/people"),
     ("GET", "/v1/namespaces/{namespace}/requests"),
     ("GET", "/v1/namespaces/{namespace}/requests/{request}"),
@@ -687,6 +688,9 @@ pub async fn namespace_routes(
         }
         if template.ends_with("/since-you-looked") {
             path.push_str("?read=changed_spaces");
+        }
+        if *template == "/v1/namespaces/{namespace}/files" {
+            path.push_str("?view=results");
         }
         let method = Method::from_bytes(method.as_bytes())?;
         for base in [&server.internal, &server.public_api] {

@@ -124,6 +124,7 @@ use crate::{
     exports::by_scope,
     exports::by_id,
     exports::content,
+    files::latest,
     files::list,
     files::read,
     files::link,

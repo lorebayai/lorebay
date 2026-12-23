@@ -131,6 +131,7 @@ pub(crate) const CORE_NAMESPACE_AREAS: &[&str] = &[
     "bulk-runs",
     "changes",
     "feed",
+    "files",
     "goals",
     "home",
     "inbox",
