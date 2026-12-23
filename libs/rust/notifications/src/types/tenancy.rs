@@ -77,19 +77,15 @@ impl TypeHandler for TenancyNotice {
         let mut actor = event.actor.as_ref().map(|actor| actor.person_id);
         if *self == Self::Added {
             // A setup-link join is the joiner's own write; whoever gave the link added them.
-            let joined_by_link = event.metadata.contains_key(SETUP_LINK);
-            if joined_by_link {
+            if event.metadata.contains_key(SETUP_LINK) {
                 actor = event
                     .metadata
                     .get(ISSUED_BY)
                     .and_then(Value::as_str)
                     .and_then(|id| id.parse().ok());
             }
-            actor = actor.filter(|person| event.recipients != [*person]);
             // Nobody is told they joined what they created, or what no person added them to.
-            if actor.is_none() && !joined_by_link {
-                return None;
-            }
+            actor = Some(actor.filter(|person| event.recipients != [*person])?);
         }
         let mut fields = BTreeMap::from([
             (TENANT_ID.into(), json!(event.tenant_id?)),

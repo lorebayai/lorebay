@@ -153,13 +153,7 @@ async fn setup_link_creates_a_database_account() {
 /// A setup-link join is the joiner's own write, so its notice names whoever gave the link.
 async fn check_join_notices(auth: &AuthState, client: &Client, internal: SocketAddr) {
     let link = give_link(auth, None).await;
-    let (session, issuer) = join(auth, client, internal, "yuna", &link).await;
-    let notice = join_notice(client, internal, &session).await;
-    assert!(
-        !notice.contains(" by "),
-        "no person gave the link: {notice}"
-    );
-
+    let (unadded, issuer) = join(auth, client, internal, "yuna", &link).await;
     let offer = NewSetupLink::builder()
         .tenant_id(Uuid::parse_str(auth.org_tenant.get().unwrap()).unwrap())
         .role(OrgRole::Member)
@@ -172,6 +166,13 @@ async fn check_join_notices(auth: &AuthState, client: &Client, internal: SocketA
     let notice = join_notice(client, internal, &session).await;
     let by_issuer = format!(" by {}", issuer["name"].as_str().unwrap());
     assert!(notice.contains(&by_issuer), "{notice}");
+
+    // Events are read in order, so the earlier join has had its turn.
+    let earlier = inbox(client, internal, &unadded).await;
+    assert!(
+        !earlier.contains("You were added to "),
+        "no person gave the server's link: {earlier}"
+    );
 }
 
 /// A new account accepts the link; returns its session and its person in the org.
@@ -196,13 +197,18 @@ async fn join(
     (session, body["person"].take())
 }
 
-async fn join_notice(client: &Client, internal: SocketAddr, session: &Value) -> String {
+async fn inbox(client: &Client, internal: SocketAddr, session: &Value) -> String {
     let token = session["access_token"].as_str().unwrap();
-    let inbox = format!("http://{internal}/v1/namespaces/team/inbox");
+    let url = format!("http://{internal}/v1/namespaces/team/inbox");
+    let response = client.get(url).bearer_auth(token).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    response.text().await.unwrap()
+}
+
+async fn join_notice(client: &Client, internal: SocketAddr, session: &Value) -> String {
     timeout(NOTICE_TIMEOUT, async {
         loop {
-            let response = client.get(&inbox).bearer_auth(token).send().await;
-            let page = response.unwrap().text().await.unwrap();
+            let page = inbox(client, internal, session).await;
             if page.contains("You were added to ") {
                 return page;
             }
