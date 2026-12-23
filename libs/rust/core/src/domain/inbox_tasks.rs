@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use lorebay_storage::{Scope, ScopeKind, covering_tombstones};
 use sea_orm::{ConnectionTrait, DbErr};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -18,8 +19,8 @@ pub struct InboxTask {
     pub new_for_reader: bool,
 }
 
-/// Each of `records` that is a task, by the stored ID an update keeps. It checks no access, so
-/// pass only records of updates the reader may see.
+/// Each of `records` that is a task still kept, by the stored ID an update keeps. It checks no
+/// access, so pass only records of updates the reader may see.
 pub async fn inbox_tasks(
     connection: &impl ConnectionTrait,
     person_id: Uuid,
@@ -30,6 +31,16 @@ pub async fn inbox_tasks(
         .build()
         .by_ids(records)
         .await?;
+    let scopes: Vec<_> = tasks
+        .iter()
+        .map(|task| Scope::builder().kind(ScopeKind::Record).id(task.id).build())
+        .collect();
+    let gone: HashSet<_> = covering_tombstones(connection, &scopes)
+        .await
+        .map_err(|e| DbErr::Custom(e.to_string()))?
+        .into_iter()
+        .map(|tombstone| tombstone.scope.id)
+        .collect();
     let ids: Vec<_> = tasks.iter().map(|task| task.id).collect();
     let waiting: HashSet<_> = PersonRequestRepository::builder()
         .connection(connection)
@@ -42,6 +53,7 @@ pub async fn inbox_tasks(
         .collect();
     Ok(tasks
         .into_iter()
+        .filter(|task| !gone.contains(&task.id))
         .map(|task| {
             let new_for_reader =
                 task.state == TaskState::Done.as_str() && !waiting.contains(&task.id);

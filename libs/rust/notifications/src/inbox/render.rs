@@ -307,7 +307,7 @@ pub(crate) fn record_key(fields: &Fields) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-/// The ID of the record an update names by key; a task's is its public ID.
+/// The ID of the record an update names by key; a task's is its public ID, unset once it's gone.
 pub(crate) fn record_id(
     fields: &Fields,
     stored: Option<Uuid>,
@@ -315,11 +315,12 @@ pub(crate) fn record_id(
 ) -> Option<String> {
     record_key(fields)?;
     let stored = stored?;
-    Some(
-        tasks
-            .get(&stored)
-            .map_or_else(|| stored.to_string(), |task| task.id.clone()),
-    )
+    let names_task =
+        fields.text("task_key").is_some() || fields.text("record_kind") == Some("result");
+    match tasks.get(&stored) {
+        Some(task) => Some(task.id.clone()),
+        None => (!names_task).then(|| stored.to_string()),
+    }
 }
 
 pub(crate) fn record_response(fact: InboxRecordFact) -> InboxRecordResponse {
