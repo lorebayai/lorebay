@@ -337,7 +337,7 @@ async function shortNotice(
     if (scope) {
       target = webAddress(
         host.bases,
-        routePath("request", { ...scope, key: link.key ?? link.id }),
+        routePath("request", { ...scope, key: link.id }),
       );
     } else {
       target = webAddress(host.bases, routePath("inbox"));

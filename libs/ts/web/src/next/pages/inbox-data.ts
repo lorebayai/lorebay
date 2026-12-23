@@ -17,6 +17,7 @@ import { readTask, type TaskDetail } from "../../api/tasks";
 import { routePath } from "../../routes";
 import { call, WebApiError } from "../../server/caller";
 import { readSpace } from "../../server/space";
+import { isKnowledgeProposal } from "../../tables/request-notice";
 import { duplicateStoredFileNames, fileVersionHref } from "./files-data";
 import { readKnowledgeBatch } from "./knowledge-batch";
 import { deliverableFiles } from "./task-projection";
@@ -427,7 +428,7 @@ export async function readInboxReview(
 ): Promise<DecisionReview | undefined> {
   const { space, target, words } = row;
   if (!space || row.state !== "open") return;
-  if (row.kind === "proposal")
+  if (isKnowledgeProposal(row))
     return readKnowledgeBatch(namespace, space.slug, row.id);
   if (!target) return;
   const scope = { namespace, space: space.slug };
