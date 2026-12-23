@@ -33,6 +33,9 @@ impl Heard {
         for hint in hints {
             let mut hint = hint.clone();
             hint.take_display_revision();
+            if hint.kinds.is_empty() {
+                continue;
+            }
             let kinds = self.kinds.entry(hint.scope).or_default();
             kinds.extend(hint.kinds.into_iter().map(|kind| (kind, now)));
         }
@@ -42,7 +45,10 @@ impl Heard {
         self.prune(now);
         match resync {
             // Which streams a tenant covers is known only from their scopes, not from these.
-            Resync::All | Resync::Tenants(_) => self.complete_since = now,
+            Resync::All | Resync::Tenants(_) => {
+                self.complete_since = now;
+                self.kinds.clear();
+            }
             Resync::Scopes(scopes) => {
                 for scope in scopes {
                     let kinds = self.kinds.entry(*scope).or_default();
@@ -64,7 +70,7 @@ impl Heard {
         let began = (age <= self.window)
             .then(|| now.checked_sub(age))
             .flatten()
-            .filter(|began| *began >= self.complete_since)?;
+            .filter(|began| *began > self.complete_since)?;
         let everything = self.kinds_since(Scope::All, began).contains(RESYNC_KIND);
         let mut missed = held
             .iter()

@@ -216,19 +216,26 @@ async fn open_sends_nothing_when_page_was_read_after_last_hint() -> Result<()> {
 }
 
 #[tokio::test(start_paused = true)]
-async fn open_resyncs_when_page_was_read_before_hub_started() -> Result<()> {
-    let (_bus, hub, _stop) = start().await?;
+async fn open_resyncs_when_page_was_read_before_what_hub_remembers() -> Result<()> {
+    let bus = Arc::new(SignalBus::new());
+    let wake = EventWake::default();
+    let hub = Hub::start(bus.clone(), wake.clone(), CancellationToken::new()).await?;
     let scopes = StreamScopes::builder()
         .account_id(Uuid::now_v7())
         .read_age(Some(Duration::from_secs(1)))
         .build();
+    let resync = Frame::Resync(Some(vec![PageScope::Person]));
 
-    let mut page = hub.open(scopes, Arc::new(AllowAll), expiry());
+    let mut before_start = hub.open(scopes.clone(), Arc::new(AllowAll), expiry());
+    assert_eq!(next_frame(&mut before_start).await, resync);
 
-    assert_eq!(
-        next_frame(&mut page).await,
-        Frame::Resync(Some(vec![PageScope::Person]))
-    );
+    advance(Duration::from_secs(10)).await;
+    bus.send(LiveMessage::Resync(Resync::All))?;
+    bus_barrier(bus.as_ref(), &wake).await?;
+    // The read's age and the 2 s margin reach exactly back to the resync.
+    advance(Duration::from_secs(3)).await;
+    let mut at_resync = hub.open(scopes, Arc::new(AllowAll), expiry());
+    assert_eq!(next_frame(&mut at_resync).await, resync);
     Ok(())
 }
 
