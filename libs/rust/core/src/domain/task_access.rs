@@ -471,8 +471,6 @@ fn check_task_state(
         Err(TaskAccessError::Waiting {
             requests: String::new(),
         })
-    } else if action == TaskAction::Claim {
-        Err(claim_state_error(task, caller))
     } else {
         Err(TaskAccessError::StateInvalid(task.state.clone()))
     }

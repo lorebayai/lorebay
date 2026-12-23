@@ -295,9 +295,10 @@ async fn verify_passthrough_cases(
     server: &Server,
     agent: &Value,
     renewal: &str,
-    task_id: &str,
-    initial_lapses_at: &Value,
+    space_id: &str,
+    task: &Value,
 ) {
+    let task_id = task["task_id"].as_str().unwrap();
     let body = json!({"task_id": task_id, "session_id": "other-session"});
     let other = post_renewal(server, "team", renewal, body).await;
     let status = other.status();
@@ -307,7 +308,7 @@ async fn verify_passthrough_cases(
     assert_eq!(unchanged["state"], "working");
     assert_eq!(
         rfc3339_millis(&unchanged["claim"]["lapses_at"]),
-        rfc3339_millis(initial_lapses_at)
+        rfc3339_millis(&task["claim"]["lapses_at"])
     );
     let done = json!({
         "task_id": task_id,
@@ -321,6 +322,20 @@ async fn verify_passthrough_cases(
         post_renewal(server, "team", renewal, body).await,
         StatusCode::CONFLICT,
         "task.state_invalid",
+    )
+    .await;
+    let start = json!({"space_id": space_id, "title": "Canceled", "session_id": "sess-1"});
+    let canceled = call(server, agent, "start_task", start).await;
+    let cancel = json!({
+        "task_id": canceled["task_id"],
+        "reason": {"code": "not_needed", "words": "Stopped"},
+    });
+    call(server, agent, "cancel_task", cancel).await;
+    let body = json!({"task_id": canceled["task_id"], "session_id": "sess-1"});
+    assert_problem(
+        post_renewal(server, "team", renewal, body).await,
+        StatusCode::CONFLICT,
+        "task.canceled",
     )
     .await;
 }
@@ -363,14 +378,7 @@ async fn renewal_token_mint_caller_validation_and_passthrough() {
         .unwrap()
         .to_owned();
     check_claim_renewal_validation(&server, access, &renewal, task_id).await;
-    verify_passthrough_cases(
-        &server,
-        &agent.tokens,
-        &renewal,
-        task_id,
-        &t1["claim"]["lapses_at"],
-    )
-    .await;
+    verify_passthrough_cases(&server, &agent.tokens, &renewal, space_id, &t1).await;
     server.stop().await;
 }
 
@@ -492,38 +500,6 @@ async fn confirm_post(server: &Server, person: &Value, path: &str) {
     let status = resp.status();
     let text = resp.text().await.unwrap();
     assert_eq!(status, StatusCode::OK, "{path}: {text}");
-}
-
-#[tokio::test]
-async fn renewal_token_refuses_canceled_task_with_task_canceled() {
-    let server = Server::start().await;
-    let (person, space, agent) = setup_pair(&server).await;
-    let space_id = space["id"].as_str().unwrap();
-    let task = create_held(
-        (&server, &person, &agent.tokens),
-        space_id,
-        "Canceled",
-        "sess-1",
-    )
-    .await;
-    let access = agent.tokens["access_token"].as_str().unwrap();
-    let renewal = mint_ok(&server, access).await["renewal_token"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let cancel = json!({
-        "task_id": task["task_id"],
-        "reason": {"code": "not_needed", "words": "Stopped"},
-    });
-    call(&server, &agent.tokens, "cancel_task", cancel).await;
-    let body = json!({"task_id": task["task_id"], "session_id": "sess-1"});
-    assert_problem(
-        post_renewal(&server, "team", &renewal, body).await,
-        StatusCode::CONFLICT,
-        "task.canceled",
-    )
-    .await;
-    server.stop().await;
 }
 
 #[tokio::test]
