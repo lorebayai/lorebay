@@ -523,6 +523,7 @@ class Suite:
     def body_and_log_checks(self):
         self.stage = self.method + ": access logs"
         self.drive("wrong_host_file")
+        self.drive("preview_refusal")
         if self.method == "compose":
             remaining = 10 - (time.monotonic() - self.compose_healthy_at)
             if remaining > 0:
@@ -576,6 +577,9 @@ class Suite:
             "Upload query or Authorization value leaked into access log",
         )
         self.say("PASS access_log_omits_query_strings " + self.method)
+        require('"GET /previews/{token}/display HTTP/1.1"' in logs, "Preview access log missing")
+        require("preview-token-marker" not in logs, "Preview token leaked into access log")
+        self.say("PASS access_log_omits_preview_tokens " + self.method)
 
         self.stage = self.method + ": slow body and cap"
         before = self.upstream_established()

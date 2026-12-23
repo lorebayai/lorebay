@@ -608,7 +608,7 @@ pub(crate) async fn person_in_tenant(
     }))
 }
 
-pub(super) async fn linked_caller_person(
+pub(crate) async fn linked_caller_person(
     connection: &DatabaseTransaction,
     account: Uuid,
     tenant: &str,

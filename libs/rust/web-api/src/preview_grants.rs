@@ -108,8 +108,9 @@ const MAX_GRANT_ITEMS: usize = 100;
 const NOT_FOUND_DETAIL: &str = "It doesn't exist or you don't have access.";
 const PURPOSE_NOT_OFFERED_CODE: &str = "previews.purpose_not_offered";
 const PURPOSE_NOT_OFFERED_DETAIL: &str = "This file has no preview of that kind.";
-const GRANT_REFUSED_CODE: &str = "previews.grant_refused";
-const GRANT_REFUSED_DETAIL: &str = "This preview has ended. Open the file again in Lorebay.";
+pub(crate) const GRANT_REFUSED_CODE: &str = "previews.grant_refused";
+pub(crate) const GRANT_REFUSED_DETAIL: &str =
+    "This preview has ended. Open the file again in Lorebay.";
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]

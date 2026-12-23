@@ -22,6 +22,16 @@ for name, endpoint in [("registration", "register"), ("device", "device")]:
     ))
     assert entries == {f"POST:/api/oauth/{endpoint}": "$lorebay_caller"}, name
     assert re.search(r'default\s+"";', block[1]), name
+block = re.search(r"map \$uri \$lorebay_logged_uri \{(.*?)\n\}", rendered, re.S)
+assert block is not None, "Missing logged URI map"
+rows = re.findall(r"^\s*(\S+)\s+(\S+);\s*$", block[1], re.M)
+assert rows == [
+    ("default", "$uri"),
+    ('"~^/previews/[^/]+/still/[^/]+$"', '"/previews/{token}/still/{width}"'),
+    ('"~^/previews/[^/]+/display$"', '"/previews/{token}/display"'),
+    ('"~^/previews/"', "unmatched"),
+], rows
+assert re.search(r"log_format lorebay_redacted [^;]*\$lorebay_logged_uri\b", rendered), "log_format"
 if "--no-docker" in sys.argv[1:]:
     print("Deployment Python syntax and registration/device maps passed; Docker checks skipped")
     raise SystemExit(0)
@@ -92,7 +102,13 @@ with tempfile.TemporaryDirectory(prefix="lorebay-nginx-") as temporary:
         name.strip(): body
         for name, body in re.findall(r"\blocation\s+([^{]+)\{([^{}]*)\}", without_comments(dump.stdout))
     }
-    for location in ("~ ^/api/v1/namespaces/[^/]+/spaces/[^/]+/files/[^/]+/upload$", "/"):
+    if not re.search(r"\berror_log\s+/dev/null\s+emerg\s*;", locations.get("^~ /previews/", "")):
+        raise SystemExit("nginx must not log errors for preview paths")
+    for location in (
+        "~ ^/api/v1/namespaces/[^/]+/spaces/[^/]+/files/[^/]+/upload$",
+        "^~ /previews/",
+        "/",
+    ):
         header = r"\bproxy_set_header\s+X-Forwarded-For\s+\$remote_addr\s*;"
         if len(re.findall(header, locations.get(location, ""))) != 1:
             raise SystemExit(f"nginx must forward the client address in location {location}")
