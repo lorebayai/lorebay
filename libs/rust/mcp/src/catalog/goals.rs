@@ -50,3 +50,20 @@ pub(super) fn release_goal() -> (ToolName, Tool) {
         false,
     )
 }
+
+pub(super) fn add_finding() -> (ToolName, Tool) {
+    tool(
+        ToolName::AddFinding,
+        "Record what you found on a check of a goal you pursue, by goal_id and check_id. Send verdict, pass or fail, or on a target check reading with value and unit, in the check's own unit. evidence is an http or https link; a pass without one counts as no pass. wording_version is the check's wording_version as you read it; a check reworded since is refused with goal.check_changed. Your pass is a claim until someone else checks it, and your failure marks the check failed. Returns outcome done and the finding, the check and say, a sentence on what it means.",
+        json!({
+            "goal_id":{"type":"string"},
+            "check_id":{"type":"string"},
+            "verdict":{"type":"string","enum":["pass","fail"]},
+            "reading":{"type":"object","properties":{"value":{"type":"number"},"unit":{"type":"string"}},"required":["value","unit"],"additionalProperties":false},
+            "evidence":{"type":"string"},
+            "wording_version":{"type":"integer","minimum":1}
+        }),
+        &["goal_id", "check_id"],
+        false,
+    )
+}

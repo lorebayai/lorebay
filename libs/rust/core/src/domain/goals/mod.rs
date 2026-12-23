@@ -246,7 +246,7 @@ pub struct GoalInPlace {
 }
 
 /// What one author records on a check: a verdict, or a reading on a target check.
-#[derive(Clone, Debug, Default, TypedBuilder)]
+#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NewFinding {
     /// A pass or a fail, on a pass/fail or judgment check.

@@ -34,6 +34,7 @@ use crate::{
     goals::writes::reopen,
     goals::writes::pursue,
     goals::writes::release,
+    goals::findings::add,
     goals::set,
     goals::list,
     goals::list_namespace,

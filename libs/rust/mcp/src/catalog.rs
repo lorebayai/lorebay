@@ -20,6 +20,7 @@ mod knowledge;
 pub(crate) enum ToolName {
     AcceptTask,
     AddCheckpoint,
+    AddFinding,
     AnswerRequest,
     ApproveKnowledge,
     ApproveRequest,
@@ -73,6 +74,7 @@ impl ToolName {
         match self {
             Self::AcceptTask => "accept_task",
             Self::AddCheckpoint => "add_checkpoint",
+            Self::AddFinding => "add_finding",
             Self::ApproveKnowledge => "approve_knowledge",
             Self::NotMeKnowledge => "not_me_knowledge",
             Self::AnswerRequest => "answer_request",
@@ -153,7 +155,7 @@ pub(crate) fn tool_target(
     };
     let arg = |key: &str| tool_argument(arguments, key);
     match name {
-        ToolName::GetGoal | ToolName::PursueGoal | ToolName::ReleaseGoal => {
+        ToolName::AddFinding | ToolName::GetGoal | ToolName::PursueGoal | ToolName::ReleaseGoal => {
             arg("goal_id").map(|id| OwnedCallTarget::Object(TargetKind::Goal, id))
         }
         ToolName::ListGoals => {
@@ -263,6 +265,7 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         goals::list_goals(),
         goals::pursue_goal(),
         goals::release_goal(),
+        goals::add_finding(),
         knowledge::get_knowledge(),
         knowledge::propose_knowledge(),
         knowledge::list_person_requests(),

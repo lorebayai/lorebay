@@ -20,6 +20,8 @@ cargo run -p lorebay-cli -- agent ok Alpha --space acme/team --no-wait
 cargo run -p lorebay-cli -- goal set --outcome "Launch the partner program" --check "10 partners live" --due 2026-12-05 --space acme/team
 cargo run -p lorebay-cli -- goal list --space acme/team
 cargo run -p lorebay-cli -- goal drop G-1 --reason "Partner pulled out" --space acme/team --yes
+cargo run -p lorebay-cli -- goal pursue G-1 --space acme/team
+cargo run -p lorebay-cli -- goal check G-1 C-1 --reading '117 ms' --evidence https://ci.example.com/runs/4821 --wording-version 1 --space acme/team
 cargo run -p lorebay-cli -- goal release G-1 --reason "Wrong goal" --space acme/team
 cargo run -p lorebay-cli -- space list --visibility open --json
 cargo run -p lorebay-cli -- space create Team --visibility private
@@ -76,8 +78,7 @@ Sign in per server/namespace (`--namespace`) via device code; `login` alone uses
 A fresh sign-in opens the browser. In Claude Code and Codex shells, commands act as the agent (`--rationale` on `request create`/`change`/`delete`).
 `--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available. Multiple task continuations go to stderr.
 `member list` nests agents in its Agents column and JSON. `--space` takes a slug or `<namespace>/<space>`.
-`request approve`/`decline` decide Approvals or Knowledge proposals (`approve`
-opens browser for joins; `--no-wait` exits 5). `answer` uses `--proposal-id`.
+`request approve`/`decline` decide Approvals or Knowledge proposals (`approve` opens browser for joins; `--no-wait` exits 5). `answer` uses `--proposal-id`.
 Record targets take refs (`acme/team#T-1`) or URLs. Without `--space`, people act in the
 `space use` space and agents name keys in their session space; `request list` and `agent ok` cover the
 namespace, and request IDs need no space. `open` checks requests first.

@@ -161,6 +161,8 @@ pub(crate) enum AuditCommand {
 pub(crate) enum GoalCommand {
     /// Change a goal's terms and checks.
     Change(Box<GoalChange>),
+    /// Record a pass, a failure or a reading on a goal's check.
+    Check(GoalCheck),
     /// Drop a goal with a reason, keeping it read-only.
     Drop {
         #[command(flatten)]
@@ -181,6 +183,8 @@ pub(crate) enum GoalCommand {
         #[command(flatten)]
         page: Page,
     },
+    /// Start working on a goal, as the agent in this shell.
+    Pursue(GoalReference),
     /// Take the pursuing agent off a goal.
     Release {
         #[command(flatten)]
@@ -260,6 +264,28 @@ pub(crate) struct GoalChange {
     pub evidence: Vec<String>,
     #[arg(long, help = "Check key or ID to remove; repeat for more checks")]
     pub remove: Vec<String>,
+}
+
+#[derive(Clone, Debug, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[command(group(ArgGroup::new("result").required(true).args(["pass", "fail", "reading"])))]
+pub(crate) struct GoalCheck {
+    #[command(flatten)]
+    pub target: GoalReference,
+    #[arg(help = "Check key or ID")]
+    pub check: String,
+    #[arg(long, help = "Record a pass")]
+    pub pass: bool,
+    #[arg(long, help = "Record a failure")]
+    pub fail: bool,
+    #[arg(long, help = "Measurement on a target check, such as \"117 ms\"")]
+    pub reading: Option<String>,
+    #[arg(long, help = "Link that shows the result")]
+    pub evidence: Option<String>,
+    #[arg(long, help = "What you saw; from a person only")]
+    pub note: Option<String>,
+    #[arg(long, help = "Wording version of the check you read")]
+    pub wording_version: Option<i64>,
 }
 
 #[derive(Clone, Debug, Args, TypedBuilder)]
