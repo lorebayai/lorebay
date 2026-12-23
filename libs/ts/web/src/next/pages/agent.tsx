@@ -2,6 +2,7 @@ import { host } from "@host";
 import { notFound } from "next/navigation";
 
 import { getAgent } from "../../api/agents";
+import { decodeSegment } from "../../routes/web-address";
 import { readFrameTimeZone } from "../../server/frame";
 import { basedRouteHref, viewStateKey } from "../../shell/route-navigation";
 import { requestAddress } from "../../server/address";
@@ -50,7 +51,8 @@ async function readAgentPage(
 
   const detail = await call(getAgent, {
     namespace: namespace.slug,
-    agent: name,
+    // Route params arrive percent-encoded, and the API client encodes them again.
+    agent: decodeSegment(name),
   });
   const viewerId = namespace.person_id ?? viewer.userId;
   const facts = await readAgentPageFacts(namespace.slug, [detail], viewerId);
