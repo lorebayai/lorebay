@@ -105,7 +105,7 @@ export function returnAddress(value: unknown): URL {
 export function localAuthDestination(
   answer: Exclude<AuthAnswer, { kind: "refused" }>,
 ): URL {
-  if (answer.kind === "signed_in") return returnAddress(answer.next);
+  if (answer.kind === "signed_in") return signedInAddress(answer.next);
   // A next page's address may be absolute, which is followed on the web's own origin only.
   const base = new URL(host.bases.web);
   const target = URL.parse(answer.address, base);
@@ -118,6 +118,16 @@ export function localAuthDestination(
 
 export function redirectAfterAuth(value: unknown): never {
   redirect(returnAddress(value).href, RedirectType.replace);
+}
+
+/** Where a finished sign-in goes: the username page, which passes a confirmed account straight on. */
+export function signedInAddress(next: unknown): URL {
+  const target = returnAddress(next);
+  const address = webAddress(host.bases, routePath("sign_in_username"));
+  // The second-step page can send this address round again.
+  if (target.pathname === address.pathname) return target;
+  address.searchParams.set("next", returnPath(next));
+  return address;
 }
 
 export function signInAddress(next?: string): URL {
@@ -303,7 +313,10 @@ export async function localAuthAction(
   }
 
   if (answer.kind === "signed_in")
-    redirectAfterAuth(options.signedInNext ?? answer.next);
+    redirect(
+      signedInAddress(options.signedInNext ?? answer.next).href,
+      RedirectType.replace,
+    );
   if (answer.page === "oidc" || answer.page === "hosted") {
     const href = documentAddress(answer.address);
     return href

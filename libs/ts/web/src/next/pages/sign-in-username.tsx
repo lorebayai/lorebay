@@ -1,7 +1,7 @@
 import { host } from "@host";
 
 import { getProfile } from "../../api/accounts";
-import { call } from "../../server/caller";
+import { call, WebApiError } from "../../server/caller";
 import { gate } from "../../server/gate";
 import { endSessionOnRefusal } from "../../server/session";
 import { acceptUsernameAction } from "../actions/sign-in-username";
@@ -18,14 +18,21 @@ export { generateMetadata } from "../auth/auth-page";
 
 export default withAuthPageRetry(async function SignInUsernamePage() {
   const access = await gate("sign_in_username");
-  if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   const { path, url } = await authRequest();
-  const next = returnPath(singleQuery(url.searchParams, "next"));
+  const supplied = singleQuery(url.searchParams, "next");
+  const next = returnPath(supplied);
+  if (access.kind === "notice") {
+    // Every sign-in comes through here, so a server without this page must not stop one.
+    if (supplied !== undefined) redirectAfterAuth(next);
+    return <AuthLinkNotice access={access} />;
+  }
   const profile = await call(getProfile, {}).catch((error: unknown) => {
     endSessionOnRefusal(error, path);
+    if (error instanceof WebApiError) return undefined;
     throw error;
   });
-  if (profile.username_confirmed) redirectAfterAuth(next);
+  // An unreadable profile must not stop a sign-in either.
+  if (!profile || profile.username_confirmed) redirectAfterAuth(next);
   return (
     <SignInUsernameClient
       suggestion={profile.username}

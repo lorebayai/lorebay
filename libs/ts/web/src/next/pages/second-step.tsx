@@ -9,7 +9,11 @@ import {
   secondStepAction,
 } from "../actions/second-step";
 import { entryAddress, releasedEntryAddress } from "../auth/account-entry";
-import { returnAddress, returnPath, signInAddress } from "../auth/auth-action";
+import {
+  returnPath,
+  signedInAddress,
+  signInAddress,
+} from "../auth/auth-action";
 import {
   AuthLinkNotice,
   authRequest,
@@ -32,7 +36,7 @@ export default withAuthPageRetry(async function SecondStepPage() {
   const step = await host.auth.resumeSecondStep();
   // A finished setup renders here with its backup codes, which a redirect would lose.
   if (step === "next" && !(await answeredWithBackupCodes()))
-    redirect(returnAddress(next).href);
+    redirect(signedInAddress(next).href);
   if (step === "setup") {
     try {
       // The setup's own read: a session no longer admitted to it loads again and resumes.
@@ -66,7 +70,7 @@ export default withAuthPageRetry(async function SecondStepPage() {
         await readReleasedSurfaces(),
         next,
       )}
-      nextHref={returnAddress(next).href}
+      nextHref={signedInAddress(next).href}
       codeRules={host.secondStepCodeRules}
     />
   );
