@@ -78,13 +78,12 @@ the adapter matches it to the receipt or the sign-in proof, and paces it. It bou
 
 What people read comes from ICU MessageFormat catalogs, `messages/<locale>/<area>.json` here and in `@lorebay/ui`, for the languages the root `locales.json` lists. Root lint compares each with English, fails on a key that is missing, unused or read outside its area, and limits the compressed size a page is sent.
 
-- A key is `<package>.<area>.<component>.<name>` in camelCase. A file reads only the keys of its own area (the table below) and of the base areas, and `brand`, as full literals, with no namespace. Words from another area come through a function its owner exports, which takes the translator.
+- A key is `<package>.<area>.<component>.<name>` in camelCase. A file reads only the keys of its own area (the table below, where “by name” means the files of `next/pages/`, `next/actions/`, `tables/` and `server/`, and the most specific entry wins) and of the base areas, and `brand`, as full literals, with no namespace. Words from another area come through a function its owner exports, which takes the translator.
 - The browser gets the base areas on every page: `primitives`, `patterns`, `blocks`, `brand` and `shared` from `@lorebay/ui`, and `shell` from here. A page or layout adds the areas it draws with `withAreas` from `@lorebay/web/next/messages`, a Host's own included. Outside production, a missing message throws.
 - Components import `useTranslations` from `#translator`; async server components use `getTranslations` from `next-intl/server`.
 - Counts are ICU plurals. Markup and links inside a sentence are tags, filled with `t.rich`. The product name is `{brand}`.
 - A person's word sits in `<bdi>`, so a label that holds one is typed `ReactNode`; a plain string such as `aria-label` or `title` wraps it in U+2068 and U+2069.
-- A Host gives its catalogs from `Host.messages` under its own top-level key, types them by adding its English to the global `LorebayMessages` interface, lays another language over English with `withEnglish` from `@lorebay/ui/messages`, and checks them in its lint with `checkCatalogs` from `@lorebay/web/catalog-check`.
-- A Host's tasks take its `messages/**/*` and the root `locales.json` as inputs, and it passes `frame.pageNames` to `createPageRoutes` where it lists pages.
+- A Host gives its catalogs from `Host.messages` under its own top-level key, types them by adding its English to the global `LorebayMessages` interface, lays another language over English with `withEnglish` from `@lorebay/ui/messages`, and checks them in its lint with `checkCatalogs` from `@lorebay/web/catalog-check`. Its tasks take its `messages/**/*` and the root `locales.json` as inputs, and it passes `frame.pageNames` to `createPageRoutes` where it lists pages.
 
 | Area | Its folders and files under `src/` |
 | --- | --- |
@@ -99,5 +98,3 @@ What people read comes from ICU MessageFormat catalogs, `messages/<locale>/<area
 | `requests` | by name `request*`, `focused-request*`, `review-decision*`, `answer-action*` |
 | `spaces` | `widgets.ts`, `next/layouts/space*`, the rest of `views/spaces/`, and by name `space*`, `join-space*`, `namespace*`, `notice-namespace*` |
 | `shell` | everything else |
-
-“By name” means the files of `next/pages/`, `next/actions/`, `tables/` and `server/`. The most specific entry wins.
