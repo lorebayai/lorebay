@@ -563,3 +563,59 @@ async fn change_profile_returns_in_progress_when_call_loses_its_claim() -> Resul
     })
     .await
 }
+
+#[tokio::test]
+async fn change_profile_skips_waiting_row_when_retry_follows_confirmation() -> Result<()> {
+    with_database(async |db| {
+        let driver = hosted_driver(db).await?;
+        let (bearer, _, subject) = sign_in_hosted(&driver, "alice").await?;
+        let account = Uuid::parse_str(
+            get_profile(&driver, bearer.expose()).await?["id"]
+                .as_str()
+                .context("id")?,
+        )?;
+        driver
+            .provider_request(
+                "refuse_next",
+                json!({"subject": subject, "refusal": "lost_answer"}),
+            )
+            .await?;
+        let key = IdempotencyKey::mint();
+        let first = patch_email(
+            &driver,
+            bearer.expose(),
+            json!({"email": "new@example.com"}),
+            key,
+        )
+        .await?;
+        assert_eq!(first.status(), StatusCode::SERVICE_UNAVAILABLE);
+        driver.set_time(driver.state().clock.now() + Duration::from_secs(1));
+        AccountInbound::new(driver.state().clone())
+            .change_account_email(
+                account,
+                "new@example.com",
+                driver.state().clock.now().into(),
+            )
+            .await?;
+        driver.set_time(driver.state().clock.now() + Duration::from_secs(1));
+        let settled = response_json(
+            patch_email(
+                &driver,
+                bearer.expose(),
+                json!({"email": "new@example.com"}),
+                key,
+            )
+            .await?,
+            StatusCode::OK,
+        )
+        .await?;
+        assert_eq!(settled["email"], "new@example.com");
+        assert_eq!(settled["email_change"], Value::Null);
+        assert_eq!(
+            get_profile(&driver, bearer.expose()).await?["email_change"],
+            Value::Null
+        );
+        driver.finish().await
+    })
+    .await
+}

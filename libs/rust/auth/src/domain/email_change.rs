@@ -226,10 +226,10 @@ async fn finish_success_in_tx(
     if !has_live_claim(&account, claim.claim_id, state.clock.now())? {
         return Ok(WriteDecision::ClaimLost);
     }
-    let started_before_verified = account
-        .email_verified_at
-        .is_some_and(|verified_at| claim.started_at < verified_at);
-    let pending_id = if email_change.addresses.is_empty() || started_before_verified {
+    let already_confirmed = account.email_verified_at.is_some_and(|verified_at| {
+        claim.started_at < verified_at || account.email.as_deref() == Some(input.address.as_str())
+    });
+    let pending_id = if email_change.addresses.is_empty() || already_confirmed {
         None
     } else {
         Some(store_pending_change(transaction, input, claim, &email_change.addresses).await?)
