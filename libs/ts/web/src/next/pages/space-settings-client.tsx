@@ -927,7 +927,7 @@ export function SpaceSettingsClient({
         choices: spaceAdders.options.map((adders) => ({
           value: addersLabels[adders],
         })),
-        hint: "Space roles set what people can do here.",
+        hint: "Contributors add people as Contributor or Viewer.",
       },
       error: edit === "adders" ? editError : undefined,
       pending: pending?.kind === "edit" && pending.id === "adders",

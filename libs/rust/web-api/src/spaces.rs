@@ -87,13 +87,13 @@ pub(crate) struct ChangeSpaceRequest {
     )]
     #[schema(nullable = false)]
     joining_role: Option<String>,
-    /// Leads or contributors.
+    /// Leads or contributors. Omit in a Personal namespace.
     #[serde(
         default,
         deserialize_with = "present_string",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schema(nullable = false)]
+    #[schema(nullable = false, value_type = Option<SpaceAdders>)]
     adders: Option<String>,
 }
 
@@ -183,7 +183,7 @@ pub(crate) struct SpaceResponse {
 pub(crate) struct SpaceSettingsResponse {
     joining_role: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
+    #[schema(nullable = false, value_type = Option<SpaceAdders>)]
     adders: Option<&'static str>,
     agent_ok: bool,
     agent_role: String,
