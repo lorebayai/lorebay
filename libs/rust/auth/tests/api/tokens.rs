@@ -2063,6 +2063,25 @@ async fn run_cleanup_and_end_sessions(
 }
 
 #[tokio::test]
+async fn refresh_token_succeeds_after_89_days_with_default_config() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let t0 = aligned_now()?;
+        harness.clock.set(t0);
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let cli = cli_sign_in(&auth, "alice").await?;
+        let refresh_token = cli["refresh_token"].as_str().context("refresh token")?;
+
+        harness.clock.set(t0 + Duration::from_secs(89 * 86_400));
+        rotate_str(&auth, Some("lorebay-cli"), refresh_token).await?;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn refresh_reuse_window_returns_successor_within_ten_seconds_and_ends_owner_at_ten_seconds()
 -> Result<()> {
     with_database(async |db| {
@@ -2701,12 +2720,11 @@ async fn assert_expired_history_keeps_refreshed_owners(
     harness.clock.set(t0 + Duration::from_secs(20 * 86_400));
     let (r2, _) = rotate_str(auth, Some("lorebay-cli"), &r1).await?;
     let (ar2, _) = rotate_str(auth, Some(&agent2_client), &ar1).await?;
-    harness.clock.set(t0 + Duration::from_secs(31 * 86_400));
-    assert_oauth_invalid_grant(refresh_oauth_response(auth, "lorebay-cli", &r0).await?).await?;
-    rotate_str(auth, Some("lorebay-cli"), &r2).await?;
     harness.clock.set(t0 + Duration::from_secs(80 * 86_400));
     let (ar3, _) = rotate_str(auth, Some(&agent2_client), &ar2).await?;
-    harness.clock.set(t0 + Duration::from_secs(91 * 86_400));
+    harness.clock.set(t0 + Duration::from_secs(92 * 86_400));
+    assert_oauth_invalid_grant(refresh_oauth_response(auth, "lorebay-cli", &r0).await?).await?;
+    rotate_str(auth, Some("lorebay-cli"), &r2).await?;
     assert_oauth_invalid_grant(refresh_oauth_response(auth, &agent2_client, &ar0).await?).await?;
     rotate_str(auth, Some(&agent2_client), &ar3).await?;
 
@@ -2851,15 +2869,12 @@ async fn assert_unreplayed_cleanup_removes_after_original_expiry(
     harness.clock.set(t0 + Duration::from_secs(20 * 86_400));
     let (cx2, _) = rotate_str(auth, Some("lorebay-cli"), &cx1).await?;
     let (ax2, _) = rotate_str(auth, Some(&agent2_client), &ax1).await?;
-    harness.clock.set(t0 + Duration::from_secs(31 * 86_400));
-    let cleaned_31d = run_cleanup(auth).await?;
-    assert!(cleaned_31d.refresh_token_history >= 2);
-    assert_oauth_invalid_grant(refresh_oauth_response(auth, "lorebay-cli", &cx0).await?).await?;
-    rotate_str(auth, Some("lorebay-cli"), &cx2).await?;
     harness.clock.set(t0 + Duration::from_secs(60 * 86_400));
     let (ax3, _) = rotate_str(auth, Some(&agent2_client), &ax2).await?;
-    harness.clock.set(t0 + Duration::from_secs(91 * 86_400));
-    assert!(run_cleanup(auth).await?.refresh_token_history >= 1);
+    harness.clock.set(t0 + Duration::from_secs(92 * 86_400));
+    assert!(run_cleanup(auth).await?.refresh_token_history >= 2);
+    assert_oauth_invalid_grant(refresh_oauth_response(auth, "lorebay-cli", &cx0).await?).await?;
+    rotate_str(auth, Some("lorebay-cli"), &cx2).await?;
     assert_oauth_invalid_grant(refresh_oauth_response(auth, &agent2_client, &ax0).await?).await?;
     rotate_str(auth, Some(&agent2_client), &ax3).await?;
 

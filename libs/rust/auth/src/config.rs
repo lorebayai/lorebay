@@ -13,6 +13,9 @@ use url::{Host, Url};
 
 use crate::SignUpMode;
 
+/// A CLI sign-in unused for this long has ended.
+pub(crate) const CLI_INACTIVITY_SECONDS: u64 = 90 * 86_400;
+
 /// The server config's `identity` section.
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -261,7 +264,8 @@ impl Default for Config {
 const DEFAULT_ACCESS_TOKEN_LIFETIME_SECONDS: u64 = 900;
 const DEFAULT_AGENT_SIGN_IN_LIMIT: u32 = 25;
 const DEFAULT_AGENT_SIGN_IN_RATE_LIMIT: u32 = 20;
-const DEFAULT_REFRESH_TOKEN_LIFETIME_SECONDS: u64 = 2_592_000;
+// A day past the unused limit, so an idle CLI sign-in ends as "unused", not "expired".
+const DEFAULT_REFRESH_TOKEN_LIFETIME_SECONDS: u64 = CLI_INACTIVITY_SECONDS + 86_400;
 const DEFAULT_REGISTRATION_RATE_LIMIT: u32 = 200;
 const DEFAULT_REGISTRATION_RATE_WINDOW_SECONDS: u64 = 3600;
 const DEFAULT_REGISTRATION_CLIENT_NAME_MAX_BYTES: usize = 256;

@@ -39,9 +39,7 @@ use super::authorization::CLI_CLIENT_ID;
 use super::client_document::ClientDocumentReads;
 use super::mcp_resource;
 use super::session::{SESSION_IDLE_MILLIS, session_idle_cutoff};
-use super::stored::{
-    DAY_MILLIS, require_stored_id, stored_id, stored_time, truncate_hour, wire_time,
-};
+use super::stored::{require_stored_id, stored_id, stored_time, truncate_hour, wire_time};
 use super::tenant_deletion::{
     end_agent_sign_ins, end_browser_session, end_locked_browser_session, end_person_sign_ins,
 };
@@ -65,9 +63,12 @@ use crate::repository::person_sign_in::{PersonSignInRepository, decode_end_reaso
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 use crate::repository::session::SessionRepository;
 use crate::state::rate_window;
-use crate::{AccountStore, AuthState, Config, OrgTenant, OutsideTokens, SetupLinkUsedCallback};
+use crate::{
+    AccountStore, AuthState, CLI_INACTIVITY_SECONDS, Config, OrgTenant, OutsideTokens,
+    SetupLinkUsedCallback,
+};
 
-pub(super) const CLI_INACTIVITY_MILLIS: i64 = 90 * DAY_MILLIS;
+pub(super) const CLI_INACTIVITY_MILLIS: i64 = CLI_INACTIVITY_SECONDS as i64 * 1000;
 const REFRESH_REUSED_REASON: &str = "refresh_reused";
 const SIGNED_OUT_REASON: &str = "signed_out";
 
