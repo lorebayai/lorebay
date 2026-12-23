@@ -762,6 +762,9 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 ctx_unset = json.loads(res_unset.stdout)["hookSpecificOutput"]["additionalContext"]
                 self.assertIn("Fresh briefing #7", ctx_unset)
                 self.assertEqual(server.state["requests"][-1]["auth"], "Bearer tok-codex-path")
+
+                version = tomllib.loads((REPO_ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
+                self.assertEqual(set(server.state["user_agents"]), {f"lorebay-plugin/{version}"})
         finally:
             server.shutdown()
             server.server_close()
@@ -1658,14 +1661,6 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             self.assertEqual(sessions["sess-a"]["last_seen_arrival_id"], "arr-a1")
             self.assertEqual(sessions["sess-b"]["last_seen_arrival_id"], "arr-b1")
 
-    def test_requests_name_plugin_and_workspace_version(self):
-        version = tomllib.loads((REPO_ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
-        with _fake_server_ctx(lambda _q, _a, _n: (200, _named_session_start_payload())) as server, _hook_tmpdir() as tmp:
-            env, _ = _setup_claude_env(Path(tmp) / "home", f"http://127.0.0.1:{server.server_address[1]}/mcp/acme")
-            _run_hook("session-start", {"session_id": "s1", "cwd": tmp, "source": "startup"}, env)
-            self.assertEqual(len(server.state["renewal_token_requests"]), 1)
-            self.assertEqual(set(server.state["user_agents"]), {f"lorebay-plugin/{version}"})
-
     def test_session_start_says_so_in_one_line_when_firewall_refuses_every_request(self):
         class Refuse(BaseHTTPRequestHandler):
             def do_GET(self):
@@ -1675,7 +1670,11 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 return
 
         with _http_handler_ctx(Refuse) as server, tempfile.TemporaryDirectory() as tmp:
-            env, _ = _setup_claude_env(Path(tmp) / "home", f"http://127.0.0.1:{server.server_address[1]}/mcp/acme")
+            origin = f"http://127.0.0.1:{server.server_address[1]}"
+            env, data_dir = _setup_claude_env(Path(tmp) / "home", f"{origin}/mcp/acme")
+            # A cached address takes the request past discovery, to the session-start call itself.
+            cached = {"api_base": origin, "expires_at": time.time() + 300}
+            (data_dir / "discovery.json").write_text(json.dumps({"servers": {f"{origin}/mcp/acme": cached}}))
             res = _run_hook("session-start", {"session_id": "s1", "cwd": tmp, "source": "startup"}, env)
             self.assertEqual(res.returncode, 0, res.stderr)
             first, second = json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"].split("\n")

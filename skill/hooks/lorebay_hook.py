@@ -87,7 +87,7 @@ SESSION_START_TOO_LONG_LINE = (
 )
 SESSION_START_NO_ANSWER_LINE = (
     "Lorebay could not be reached or refused the request, so your Rules, tasks and waiting requests are "
-    "missing. Tell the user, work on, and call get_session_start over MCP to try again."
+    "missing. Tell your person, work on, and call get_session_start over MCP to try again."
 )
 CONTROL_RUN_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
 # Embeddings, overrides and isolates can reverse the text that follows them.
@@ -1503,7 +1503,7 @@ def handle_session_start(payload: dict[str, Any]) -> int:
                 "SessionStart",
                 f"Lorebay session_id: {session_id}\nLorebay sign-in expired or unauthorized; call get_session_start over MCP.",
             )
-        if check_status in {403, 404}:
+        if check_status in {403, 404} and isinstance(check_body, dict):
             return _emit_hook_context(
                 "SessionStart",
                 f"Lorebay session_id: {session_id}\n{_problem_detail(check_status, check_body)}",
@@ -1540,7 +1540,7 @@ def handle_session_start(payload: dict[str, Any]) -> int:
             "SessionStart",
             f"Lorebay session_id: {session_id}\nLorebay sign-in expired or unauthorized; call get_session_start over MCP.",
         )
-    if status in {403, 404}:
+    if status in {403, 404} and isinstance(body, dict):
         if status == 404:
             _take_session_agent(paths, session_id, mcp_url)
         return _emit_hook_context(
