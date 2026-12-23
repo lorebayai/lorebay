@@ -419,8 +419,10 @@ function CatchUp({
                 size="page-action"
                 density="compact"
                 onClick={() => {
+                  // Loaded chapters can have gaps, so count back by number.
+                  const seenThrough = Number(chapters.at(-1)?.id) - count;
                   const recent = chapters
-                    .slice(-count)
+                    .filter(({ id }) => Number(id) > seenThrough)
                     .map(({ id, title }) => ({ id, title }));
                   step(recent, 0);
                 }}

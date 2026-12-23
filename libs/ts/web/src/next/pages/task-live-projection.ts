@@ -379,9 +379,9 @@ function sceneChapters(
     (row) => row.chapter,
   );
   const checks = checkTitles(task, [...rows.values()].flat());
-  return [...headings.values()]
+  const chapters = [...headings.values()]
     .sort((a, b) => a.number - b.number)
-    .map((chapter) => {
+    .map((chapter): TaskLiveChapter => {
       const own = rows.get(chapter.number) ?? [];
       const checkpoint = own.find((row) => row.kind === "checkpoint");
       return {
@@ -401,6 +401,22 @@ function sceneChapters(
         state: chapter.number === open.number ? open.state : undefined,
       };
     });
+  const latest = index?.header?.latest_chapter;
+  if (!latest || headings.has(latest)) return chapters;
+  // Paging oldest first can leave the latest row unloaded; the header stands in.
+  const { headline, at } = task.latest_checkpoint ?? {};
+  return [
+    ...chapters,
+    {
+      id: String(latest),
+      title: headline ?? "Starting",
+      time: at ? moment(at, clock) : "",
+      href: chapterHref(latest),
+      records: [],
+      notes: [],
+      state: latest === open.number ? open.state : undefined,
+    },
+  ];
 }
 
 function questions(
@@ -572,7 +588,7 @@ export function projectLiveScene({
   const latestAt = index?.chapters.find(({ number }) => number === latest)?.at;
   const steps = [...(index?.objects ?? []), ...(open.body?.objects ?? [])]
     .filter((row) => row.kind === "checkpoint")
-    .sort((a, b) => b.chapter - a.chapter)[0]?.record.steps;
+    .find((row) => row.chapter === latest)?.record.steps;
   const verdict = standingVerdict(
     task.verdicts,
     task.result_version,
@@ -633,6 +649,6 @@ export function projectLiveScene({
     verdictBy: verdict?.by.name,
     verdictWhen: verdict && moment(verdict.at, clock),
     presence: faces(people, waits),
-    beforeFirst: chapters.length <= 1,
+    beforeFirst: (latest ?? chapters.length) <= 1,
   };
 }
