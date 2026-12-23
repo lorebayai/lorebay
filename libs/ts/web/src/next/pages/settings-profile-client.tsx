@@ -122,15 +122,13 @@ export function SettingsProfileClient({
 
             submittingRef.current = true;
             setSave({ field, state: "saving" });
-            void networkResult(
-              () =>
-                updateProfileAction({
-                  viewerId,
-                  idempotencyKey,
-                  returnPath,
-                  ...patch,
-                }),
-              connectionMissing,
+            void networkResult(() =>
+              updateProfileAction({
+                viewerId,
+                idempotencyKey,
+                returnPath,
+                ...patch,
+              }),
             )
               .then((result) => {
                 if (result.ok) {

@@ -117,15 +117,13 @@ export function SettingsSecurityClient({
       setDialog({ ...dialog, busy: true, error: undefined });
     }
 
-    void networkResult(
-      () =>
-        deleteSessionAction({
-          viewerId,
-          idempotencyKey,
-          returnPath,
-          target,
-        }),
-      "We couldn’t end that sign-in. Try again.",
+    void networkResult(() =>
+      deleteSessionAction({
+        viewerId,
+        idempotencyKey,
+        returnPath,
+        target,
+      }),
     )
       .then((result) => {
         if (result.ok) {

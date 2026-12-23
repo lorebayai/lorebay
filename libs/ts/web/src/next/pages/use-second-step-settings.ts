@@ -49,9 +49,8 @@ export function useSecondStepSettings({
     : undefined;
 
   function run(change: SecondStepChange): Promise<SecondStepSettingsResult> {
-    return networkResult(
-      () => secondStepSettingsAction({ viewerId, ...change }),
-      failed,
+    return networkResult(() =>
+      secondStepSettingsAction({ viewerId, ...change }),
     ).catch(() => ({
       ok: false as const,
       code: "unavailable",
@@ -111,7 +110,7 @@ export function useSecondStepSettings({
     setDialog(undefined);
     setFeedback(emailed);
     // Setting up signed the other browsers out.
-    router.refresh();
+    refresh();
   }
 
   function submit(kind: "setup" | "remove" | "new", code: string) {

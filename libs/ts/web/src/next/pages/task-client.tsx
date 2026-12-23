@@ -258,7 +258,7 @@ export function TaskClient({
   }, [task, readerHolds, activeWaitingRequest, waitingRequests, clock]);
   const cancel = useTaskCancel(source, canCancel, (canceled) => {
     if (canceled) setAnswered(canceled);
-    router.refresh();
+    refresh();
   });
   const decision = useTaskDecision(
     source,
@@ -335,9 +335,7 @@ export function TaskClient({
       onVersionChanged: (fromVersion) => {
         if (fromVersion > 0) pinVersion(fromVersion);
       },
-      onRefresh: () => {
-        router.refresh();
-      },
+      onRefresh: refresh,
     },
   );
   const versionConflict = review.conflict;
@@ -485,7 +483,7 @@ export function TaskClient({
           } else {
             selectLatest();
           }
-          router.refresh();
+          refresh();
         }}
         onVerdict={review.onVerdict}
         answerRecord={decision.answerRecord}

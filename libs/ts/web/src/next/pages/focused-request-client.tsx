@@ -212,9 +212,8 @@ export function FocusedRequestClient({
     setError(undefined);
     setErrorCode(undefined);
     try {
-      const result = await networkResult(
-        () => sendDecision(currentModel.writeTarget, intent, idempotencyKey),
-        requestUnavailable,
+      const result = await networkResult(() =>
+        sendDecision(currentModel.writeTarget, intent, idempotencyKey),
       );
 
       if (!result.ok) {

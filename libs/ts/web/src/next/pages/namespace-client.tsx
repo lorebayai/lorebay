@@ -150,21 +150,19 @@ export function NamespaceClient({
     }
     const { key } = attempt.current;
     try {
-      const result = await networkResult(
-        () =>
-          createSpaceAction({
-            namespace,
-            name: draft.name,
-            slug: draft.slug,
-            // The server refuses any visibility in a Personal namespace.
-            visibility: personal
-              ? undefined
-              : draft.visibility === "Private"
-                ? "private"
-                : "open",
-            idempotencyKey: key,
-          }),
-        unavailable,
+      const result = await networkResult(() =>
+        createSpaceAction({
+          namespace,
+          name: draft.name,
+          slug: draft.slug,
+          // The server refuses any visibility in a Personal namespace.
+          visibility: personal
+            ? undefined
+            : draft.visibility === "Private"
+              ? "private"
+              : "open",
+          idempotencyKey: key,
+        }),
       );
       if (result.ok) {
         attempt.current = undefined;
@@ -232,9 +230,8 @@ export function NamespaceClient({
     setJoins((current) => ({ ...current, [id]: { kind: "pending" } }));
     setReceipt(undefined);
     try {
-      const result = await networkResult(
-        () => joinSpaceAction({ namespace, space: id, idempotencyKey: key }),
-        unavailable,
+      const result = await networkResult(() =>
+        joinSpaceAction({ namespace, space: id, idempotencyKey: key }),
       );
       if (result.ok) {
         joinKeys.current.delete(id);

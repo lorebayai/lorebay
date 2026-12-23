@@ -54,7 +54,10 @@ import {
   type RouteId,
 } from "../../routes";
 import type { FrameData } from "../../server/frame";
-import type { ActionResult } from "../../shell/action-result";
+import {
+  isUnansweredStatus,
+  type ActionResult,
+} from "../../shell/action-result";
 import {
   AppFrame,
   FrameSpaceScope,
@@ -62,7 +65,10 @@ import {
   type SpaceSection,
 } from "../../shell/app-frame";
 import { AppNavigateScope, AppRefreshScope } from "../../shell/navigation";
-import { CountOfflineNotice } from "../../shell/offline-retry";
+import {
+  CountOfflineNotice,
+  FrameOfflineRetry,
+} from "../../shell/offline-retry";
 import { OfflineNotice } from "../../shell/state-view";
 import { SignOutForm } from "../../shell/sign-out-form";
 import { CurrentLiveView, CurrentNamespace } from "./current-namespace";
@@ -305,9 +311,7 @@ export default function FrameRoute({
   const askServer = useCallback(async (url: URL, signal?: AbortSignal) => {
     const response = await fetch(url, { signal }).catch(() => undefined);
     const answer =
-      response && ![502, 503, 504].includes(response.status)
-        ? response
-        : undefined;
+      response && !isUnansweredStatus(response.status) ? response : undefined;
     if (!signal?.aborted) setOffline(!answer);
     return answer;
   }, []);
@@ -361,7 +365,7 @@ export default function FrameRoute({
       let active = true;
       if (id !== namespaceId) {
         void pendingPost.current.then(() => {
-          if (active && !signingOut.current) router.refresh();
+          if (active && !signingOut.current) refresh();
         });
       } else {
         pendingPost.current = pendingPost.current
@@ -386,7 +390,7 @@ export default function FrameRoute({
         if (drawnNamespace.current === id) drawnNamespace.current = undefined;
       };
     },
-    [currentTenantAddress, namespaceId, router],
+    [currentTenantAddress, namespaceId, refresh],
   );
 
   const follow = useCallback(
@@ -596,7 +600,7 @@ export default function FrameRoute({
         (!openingFailed && !resync && shellMetadataHints.has(kind));
       if (!recheckNamespace && !reconcileSeen && hintedSpaces.length === 0) {
         if (pageShowsHint) {
-          router.refresh();
+          refresh();
           return;
         }
         if (!shellHints.has(kind)) return;
@@ -675,7 +679,10 @@ export default function FrameRoute({
           }
           finish();
         })
-        .catch(finish);
+        // The connection can drop between the status and the body.
+        .catch(() => {
+          if (stillActive() && refreshAfterCounts) refresh();
+        });
     },
     basePath,
     reader,
@@ -876,16 +883,18 @@ export default function FrameRoute({
           }}
         >
           <CountOfflineNotice value={countNotice}>
-            <AgentPanel panel={panel}>
-              {scope ? (
-                content
-              ) : (
-                <AppFrame {...frameProps}>
-                  {pageBanner}
-                  {content}
-                </AppFrame>
-              )}
-            </AgentPanel>
+            <FrameOfflineRetry value={offline ? refresh : null}>
+              <AgentPanel panel={panel}>
+                {scope ? (
+                  content
+                ) : (
+                  <AppFrame {...frameProps}>
+                    {pageBanner}
+                    {content}
+                  </AppFrame>
+                )}
+              </AgentPanel>
+            </FrameOfflineRetry>
           </CountOfflineNotice>
         </FrameContext>
       </FrameWebBase.Provider>

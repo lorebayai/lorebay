@@ -20,6 +20,11 @@ export function newIdempotencyKey(): string {
 export const connectionMissing =
   "You appear to be offline. Reconnect and try again.";
 
+/** Whether a status is a proxy saying the server didn't answer. */
+export function isUnansweredStatus(status: number) {
+  return status >= 502 && status <= 504;
+}
+
 export function isDroppedConnection(error: unknown) {
   return (
     (error instanceof TypeError &&

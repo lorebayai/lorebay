@@ -135,15 +135,13 @@ export function SettingsNotificationsClient({
 
         let result: NotificationSettingsActionResult;
         try {
-          result = await networkResult(
-            () =>
-              changeNotificationSettingsAction({
-                viewerId,
-                idempotencyKey,
-                returnPath,
-                ...item.patch,
-              }),
-            "We couldn’t save your email preferences. Try again.",
+          result = await networkResult(() =>
+            changeNotificationSettingsAction({
+              viewerId,
+              idempotencyKey,
+              returnPath,
+              ...item.patch,
+            }),
           );
         } catch {
           result = {

@@ -1,4 +1,5 @@
 import {
+  connectionMissing,
   isDroppedConnection,
   type ActionResult,
 } from "../../shell/action-result";
@@ -6,12 +7,15 @@ import {
 /** Runs a Server Action, answering a dropped connection as unavailable. */
 export async function networkResult<T extends ActionResult<unknown>>(
   run: () => Promise<T>,
-  detail: string,
 ) {
   try {
     return await run();
   } catch (error) {
     if (!isDroppedConnection(error)) throw error;
-    return { ok: false as const, code: "unavailable", detail };
+    return {
+      ok: false as const,
+      code: "unavailable",
+      detail: connectionMissing,
+    };
   }
 }

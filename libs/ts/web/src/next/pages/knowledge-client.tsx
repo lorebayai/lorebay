@@ -6,6 +6,7 @@ import { Opening } from "../../shell/opening";
 import {
   cloneElement,
   startTransition,
+  useContext,
   useEffect,
   useId,
   useMemo,
@@ -35,6 +36,8 @@ import { newIdempotencyKey, thrownWrite } from "../../shell/action-result";
 import { ConfirmDialogPresence } from "../../shell/confirm-dialog-presence";
 import { copyText } from "../../shell/copy-text";
 import { useAppNavigate } from "../../shell/navigation";
+import { FrameOfflineRetry } from "../../shell/offline-retry";
+import { OfflineNotice } from "../../shell/state-view";
 import {
   basedRouteHref,
   followRouteLink,
@@ -272,6 +275,7 @@ function KnowledgeWorkspace({
   const router = useRouter();
   const navigate = useAppNavigate();
   const phone = usePhone();
+  const offlineRetry = useContext(FrameOfflineRetry);
   const formId = useId();
   const knowledgeBase = useMemo(
     () =>
@@ -1410,8 +1414,15 @@ function KnowledgeWorkspace({
                 phone={phone}
                 formId={formId}
                 spaceName={spaceName}
-                // The phone editor covers the page's own banner.
-                spaceBanner={phone ? spaceBanner : undefined}
+                // The phone editor covers the page's own banners.
+                spaceBanner={
+                  phone ? (
+                    <>
+                      {offlineRetry && <OfflineNotice onRetry={offlineRetry} />}
+                      {spaceBanner}
+                    </>
+                  ) : undefined
+                }
                 base={editor.base}
                 draft={editor.draft}
                 // A stale tree holds this entry at its old folder, taking that path.
