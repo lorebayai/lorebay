@@ -18,6 +18,7 @@ import {
   AccountProviders,
   AccountTextField,
   holdForChallenge,
+  isChecking,
   providerRefusalNotice,
   UsernameSuggestion,
   type AccountBusy,
@@ -156,7 +157,7 @@ export function SignUpView({
   const closed =
     signUp === "closed" || (signUp === "invite_only" && !setupLink);
   const cannotSubmit = offline || busy !== undefined;
-  const checking = challenge?.state === "checking" && busy === undefined;
+  const checking = isChecking(challenge) && busy === undefined;
   const passwordForm = methods.password;
   const linkOnly = methods.emailLink && !passwordForm;
   const accountFields = passwordForm && !emailOnly;

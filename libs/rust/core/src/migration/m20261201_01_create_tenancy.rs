@@ -71,7 +71,7 @@ fn tenant_slug() -> TableCreateStatement {
             "space_tenant_slug_slug_check",
             length(SpaceTenantSlug::Slug).between(1, 63),
         ))
-        .col(uuid(SpaceTenantSlug::TenantId))
+        .col(uuid_null(SpaceTenantSlug::TenantId))
         .col(timestamp_with_time_zone_null(SpaceTenantSlug::RetainedAt))
         .foreign_key(
             ForeignKey::create()

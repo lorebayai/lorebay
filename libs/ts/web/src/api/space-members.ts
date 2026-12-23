@@ -154,6 +154,7 @@ export const changeMember = endpoint({
   input: memberScope.extend({
     role: spaceRole,
     confirm: z.boolean().optional(),
+    sponsor: z.string().optional(),
   }),
   answer: memberWriteAnswer,
   surface: "web_api",

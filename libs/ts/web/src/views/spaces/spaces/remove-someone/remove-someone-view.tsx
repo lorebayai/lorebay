@@ -86,7 +86,14 @@ export function RemoveSomeoneView({
   onConfirm,
 }: RemoveSomeoneViewProps) {
   const { agents, goals, requests, requestGroups, refusal } = data;
-  const first = person.name.split(" ")[0] ?? person.name;
+  // Only an agent's own role change lists the subject among its agents.
+  const agent = agents.find((entry) => entry.agent.id === person.id)?.agent;
+  const listed = agent
+    ? agents.filter(({ effects }) => effects.length > 0)
+    : agents;
+  const first = agent
+    ? person.name
+    : (person.name.split(" ")[0] ?? person.name);
   const leaving = change.kind === "leave";
   const demoting = change.kind === "viewer";
   const requestList = requestGroups?.length
@@ -195,7 +202,7 @@ export function RemoveSomeoneView({
       title={title}
       description={
         <span className={css.access}>
-          <Face name={person.name} />
+          {agent ? <Agent {...agent} /> : <Face name={person.name} />}
           <span>{access}</span>
         </span>
       }
@@ -217,7 +224,7 @@ export function RemoveSomeoneView({
         onConfirm(recipients);
       }}
     >
-      {options.length + agents.length > 0 && (
+      {options.length + listed.length > 0 && (
         <div
           className={css.preview}
           data-phone={phone || undefined}
@@ -225,19 +232,26 @@ export function RemoveSomeoneView({
           aria-label="Consequences"
           tabIndex={0}
         >
-          {agents.length > 0 && (
-            <section className={css.consequences} aria-label="Agents affected">
-              <h3>
-                {agents.length} {agents.length === 1 ? "agent" : "agents"}
-              </h3>
-              {agents.map(({ agent, effects }) => (
-                <div key={agent.id}>
-                  <div className={css.agentEffect}>
-                    <Agent {...agent} label />
-                    <span className={css.agentRoleOutcome}>
-                      {demoting ? "Reads only" : "Disconnects"}
-                    </span>
-                  </div>
+          {listed.length > 0 && (
+            <section
+              className={css.consequences}
+              aria-label={agent ? "Effects" : "Agents affected"}
+            >
+              {!agent && (
+                <h3>
+                  {agents.length} {agents.length === 1 ? "agent" : "agents"}
+                </h3>
+              )}
+              {listed.map(({ agent: affected, effects }) => (
+                <div key={affected.id}>
+                  {!agent && (
+                    <div className={css.agentEffect}>
+                      <Agent {...affected} label />
+                      <span className={css.agentRoleOutcome}>
+                        {demoting ? "Reads only" : "Disconnects"}
+                      </span>
+                    </div>
+                  )}
                   {effects.length > 0 && (
                     <div className={css.agentEffects}>
                       {effects.map(({ label, records }) =>

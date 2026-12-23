@@ -85,6 +85,8 @@ export function InboxRecord({
   onFoldChildChange,
   answerScope,
   focusPane,
+  written,
+  onWrite,
   viewed,
   onView,
   undo,
@@ -103,6 +105,8 @@ export function InboxRecord({
   onFoldChildChange: (id?: string) => void;
   answerScope: RefObject<HTMLElement | null>;
   focusPane: () => void;
+  written: Readonly<Record<string, string>>;
+  onWrite: (id: string, text: string) => void;
   viewed: Readonly<Record<string, readonly string[]>>;
   onView: (id: string, changes: readonly string[]) => void;
   undo: (request: Request) => (() => void) | undefined;
@@ -539,7 +543,9 @@ export function InboxRecord({
         navigation={navigation}
         isDecisionAllowed={editorAllowed}
         editorKeys={editorKeys}
-        actionsSuspended={suspended}
+        actionsSuspended={
+          suspended || writeRetries?.some((retry) => retry.sending)
+        }
         changesDecisions={changesDecisions || undefined}
         knowledgeReview={
           (allowed || Boolean(knowledgeDraft)) &&
@@ -579,6 +585,10 @@ export function InboxRecord({
         initialDecisionForm={view.initialDecisionForm}
         initialKnowledgeDecline={view.initialKnowledgeDecline}
         initialWriteAnswer={view.initialWriteAnswer}
+        written={written[id]}
+        onWrite={(text) => {
+          onWrite(id, text);
+        }}
         onDecision={(verb, answer, pointer, details) => {
           const binding = callbacks?.inline?.[verb];
           if (binding && inlineAllowed(verb))

@@ -7,7 +7,7 @@ use std::time::Duration;
 use tokio::task::spawn;
 use uuid::Uuid;
 
-use lorebay_core::{Person, Tenant, TenantError, VendorMark, tenants_by_id};
+use lorebay_core::{Person, Tenant, TenantError, VendorMark, tenants_by_id, tenants_by_slug};
 use lorebay_http::{
     ApiTime, AttemptLimit, Claim, Decision, FreshRun, IdempotencyError, KeyedWrite,
     RateLimitReservation, RecordedOutcome, TransactionHit, claim_write,
@@ -517,11 +517,15 @@ async fn resolve_authorized_tenant(
 ) -> Result<(String, Person), AuthorizationError> {
     let resource = resource.ok_or(AuthorizationError::InvalidTarget)?;
     let slug = resource_slug(&state.bases, resource)?;
-    // Reading only the account's own namespaces costs the same for an unknown slug and another's.
+    let named = tenants_by_slug(transaction, &[slug.to_owned()])
+        .await?
+        .remove(slug)
+        .map(|tenant| tenant.id);
+    // Another's address and an unknown one get the same answer.
     let Some(namespace) = active_account_namespaces(transaction, account_id)
         .await?
         .into_iter()
-        .find(|namespace| namespace.tenant.slug == slug)
+        .find(|namespace| named.as_ref() == Some(&namespace.tenant.id))
     else {
         return Err(wrong_account(transaction, account_id).await?);
     };

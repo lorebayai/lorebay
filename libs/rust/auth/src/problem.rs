@@ -841,6 +841,12 @@ pub(crate) const TASK_STATE_INVALID: ErrorCode = ErrorCode {
     title: "Wrong task state",
     exit_code: 1,
 };
+pub(crate) const TENANT_SLUG_LIMIT: ErrorCode = ErrorCode {
+    code: "tenant.slug_limit",
+    status: 409,
+    title: "Slug limit",
+    exit_code: 1,
+};
 const TENANT_SLUG_TAKEN: ErrorCode = ErrorCode {
     code: "tenant.slug_taken",
     status: 409,

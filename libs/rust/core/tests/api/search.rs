@@ -4,10 +4,10 @@ use lorebay_core::{
     ActorChannel, AgentIdentity, Caller, KnowledgeTarget, LinkAddress, NewAgentFileLink,
     NewKnowledgeEntry, NewSpace, PersonRequestContent, PersonRequestRejection, PersonRequestSource,
     RemovalConfirmation, SearchError, SearchKind, SearchQuery, SearchResults, SpaceAccessError,
-    SpaceVisibility, TaskChanges, VersionedKnowledgeTarget, archive_space, change_task,
-    create_knowledge_entry, create_space, delete_knowledge_entry, delete_space, delete_task,
-    link_agent_file, read_person_request, reject_person_request, remove_space_member,
-    search_records, submit_person_requests,
+    SpaceVisibility, TaskChanges, TenantDetails, TenantKind, VersionedKnowledgeTarget,
+    archive_space, change_task, change_tenant, create_knowledge_entry, create_space,
+    delete_knowledge_entry, delete_space, delete_task, link_agent_file, read_person_request,
+    reject_person_request, remove_space_member, search_records, submit_person_requests,
 };
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
@@ -21,6 +21,11 @@ use super::helpers::{
 #[tokio::test]
 async fn search_records_puts_the_current_spaces_exact_key_first() {
     both(assert_key_order).await;
+}
+
+#[tokio::test]
+async fn search_records_narrows_by_old_namespace_slug() {
+    both(assert_old_namespace_slug).await;
 }
 
 #[tokio::test]
@@ -116,6 +121,25 @@ async fn assert_key_order(fixture: &Fixture) {
         found(fixture, person, "other/ops#T-1", None)
             .await
             .is_empty()
+    );
+}
+
+async fn assert_old_namespace_slug(fixture: &Fixture) {
+    fixture.space().await;
+    fixture.task("Refunds batch").await;
+    let tenant = &fixture.person.tenant_id;
+    fixture
+        .state
+        .run_write(async |write| {
+            let slug = "acme".to_owned().try_into().unwrap();
+            let details = TenantDetails::new("Team".to_owned(), slug).unwrap();
+            change_tenant(write, None, tenant, details, TenantKind::Org).await
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        found(fixture, &fixture.person, "team/team#T-1", None).await,
+        ["Task Refunds batch @team"]
     );
 }
 

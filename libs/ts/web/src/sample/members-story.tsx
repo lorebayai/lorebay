@@ -481,9 +481,9 @@ function MembersScenario({
               task: undefined,
             },
             effects: [
-              { label: "2 tasks canceled" },
-              { label: "1 planned task returned to Planned" },
-              { label: "1 request withdrawn" },
+              { label: "2 tasks will be canceled" },
+              { label: "1 planned task will be free for others to take" },
+              { label: "1 request will be withdrawn" },
             ],
           })),
           goals: [],
