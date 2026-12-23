@@ -520,78 +520,63 @@ function PagedRows({
   const [request, setRequest] = useState({
     source: pageSource,
     query: queryKey,
-    page: 0,
+    starts: [0],
   });
-  const requestedPage =
+  const requested =
     request.source === pageSource && request.query === queryKey
-      ? request.page
-      : 0;
-  const maxPage = Math.max(0, Math.ceil(rows.length / 20) - 1);
-  const current = Math.min(requestedPage, maxPage);
-  const start = current * 20;
-  const next = start + 20;
+      ? request.starts
+      : [0];
+  // Pages start where the last one ended: `rows` can hold fewer than the group has loaded.
+  const starts = requested.filter((from) => !from || from < rows.length);
+  const start = starts.at(-1) ?? 0;
+  const end = Math.min(start + 20, rows.length);
   const count = Math.max(total ?? 0, rows.length);
-  const nextLoaded = next < rows.length;
+  const nextLoaded = end < rows.length;
+  function show(starts: number[]) {
+    setRequest({ source: pageSource, query: queryKey, starts });
+  }
+  function showNext() {
+    if (end > start) show([...starts, end]);
+    if (!nextLoaded) onNext?.();
+  }
   const size = phone ? "touch" : "lg";
   const content = (
     <>
-      {rows.slice(start, next).map(row)}
+      {rows.slice(start, end).map(row)}
       {(count > 20 || more) && (
         <nav className={css.pager} aria-label="Task group pages">
           <Button
             size={size}
-            disabled={!current}
+            disabled={starts.length === 1}
             focusableWhenDisabled
             onClick={() => {
-              setRequest({
-                source: pageSource,
-                query: queryKey,
-                page: current - 1,
-              });
+              show(starts.slice(0, -1));
             }}
           >
             Previous
           </Button>
           <span role="status">
-            {`${String(start + 1)}–${String(Math.min(next, rows.length))} of ${String(count)}`}
+            {end > start &&
+              `${String(start + 1)}–${String(end)} of ${String(count)}`}
           </span>
           <Button
             size={size}
             disabled={!nextLoaded && !more}
             focusableWhenDisabled
             loading={loading && !nextLoaded}
-            onClick={() => {
-              setRequest({
-                source: pageSource,
-                query: queryKey,
-                page: current + 1,
-              });
-              if (!nextLoaded) onNext?.();
-            }}
+            onClick={showNext}
           >
             Next
           </Button>
         </nav>
       )}
-      {failed && requestedPage > current && !nextLoaded && (
+      {failed && !nextLoaded && (
         <Notice
           tone="danger"
           role="alert"
           className={css.pageFailed}
           action={
-            onNext
-              ? {
-                  label: "Try again",
-                  onClick: () => {
-                    setRequest({
-                      source: pageSource,
-                      query: queryKey,
-                      page: current + 1,
-                    });
-                    onNext();
-                  },
-                }
-              : undefined
+            onNext ? { label: "Try again", onClick: showNext } : undefined
           }
         >
           Couldn’t load more tasks.
@@ -605,7 +590,7 @@ function PagedRows({
       more={Math.max(0, count - 2)}
       oldestFirst={reviewFold.oldestFirst}
       onOpenChange={(open) => {
-        if (!open) setRequest({ source: pageSource, query: queryKey, page: 0 });
+        if (!open) show([0]);
       }}
     >
       {content}
