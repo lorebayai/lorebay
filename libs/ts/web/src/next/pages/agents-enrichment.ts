@@ -126,8 +126,11 @@ function requestLine(
   if ("action" in words) candidates.push(words.action);
   if ("ask" in words) candidates.push(words.ask);
   if ("proposals" in words) {
-    candidates.push(words.proposals?.[0]?.difference?.[0]);
-    candidates.push(words.proposals?.[0]?.target?.key);
+    const first = words.proposals?.[0];
+    if (first && "target" in first) {
+      candidates.push(first.difference?.[0]);
+      candidates.push(first.target?.key);
+    }
   }
   if ("checks" in words) candidates.push(words.checks?.[0]?.wording);
   for (const value of candidates) {

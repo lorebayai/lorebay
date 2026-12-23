@@ -29,7 +29,7 @@ import {
 } from "../actions/inbox";
 import ShellNotFoundPage from "../shell-not-found";
 import { InboxClient } from "./inbox-client";
-import { type InboxFilters, readInbox } from "./inbox-data";
+import { type InboxFilters, readInbox, readLinkedRequest } from "./inbox-data";
 
 type Search = Record<string, string | string[] | undefined>;
 
@@ -52,11 +52,15 @@ async function inboxPage(query: Search) {
       typeof query.space === "string" && query.space ? query.space : undefined,
     kind: typeof query.kind === "string" && query.kind ? query.kind : undefined,
   };
-  const [data, { frame, spacesComplete }, displayTimeZone] = await Promise.all([
-    readInbox(namespace.slug, namespace.id, filters),
-    readFrameProjection(),
-    readFrameTimeZone(),
-  ]);
+  const addressed =
+    typeof query.request === "string" ? query.request : undefined;
+  const [data, linked, { frame, spacesComplete }, displayTimeZone] =
+    await Promise.all([
+      readInbox(namespace.slug, namespace.id, filters),
+      readLinkedRequest(namespace.slug, addressed),
+      readFrameProjection(),
+      readFrameTimeZone(),
+    ]);
   return {
     kind: "ready" as const,
     scope: {
@@ -70,7 +74,8 @@ async function inboxPage(query: Search) {
     displayTimeZone,
     filters,
     permissions: namespace.permissions,
-    addressed: typeof query.request === "string" ? query.request : undefined,
+    addressed,
+    linked,
   };
 }
 
