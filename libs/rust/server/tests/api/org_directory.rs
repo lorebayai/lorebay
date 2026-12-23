@@ -163,7 +163,7 @@ async fn first_start_without_org_keys_makes_the_default_org() {
     start_then_stop(fixture.config.clone()).await.unwrap();
     let orgs = read_orgs(&fixture).await.unwrap();
     assert_eq!(orgs.len(), 1);
-    assert_eq!(orgs[0].name, "Team");
+    assert_eq!(orgs[0].name, "Our organization");
     assert_eq!(orgs[0].slug, "team");
     assert_eq!(orgs[0].creator_person_id, None);
     fixture.close().await;

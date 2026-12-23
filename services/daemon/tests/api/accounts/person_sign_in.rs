@@ -429,7 +429,7 @@ async fn log_out_ends_person_sign_in() {
         ended["detail"]
             .as_str()
             .unwrap()
-            .contains("Lorebay CLI was signed out.")
+            .contains("Command line on an unnamed computer was signed out.")
     );
     assert_oauth_error(
         server

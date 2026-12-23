@@ -606,7 +606,7 @@ pub(crate) async fn delete_approved_device_requests(
         .await
 }
 
-const CLI_DEVICE_NAME: &str = "Lorebay CLI";
+const CLI_DEVICE_NAME: &str = "Command line on an unnamed computer";
 const CODE_ALLOCATION_ATTEMPTS: usize = 5;
 const DEVICE_NAME_MAX_CHARS: usize = 100;
 const MILLIS_PER_SECOND: i64 = 1000;

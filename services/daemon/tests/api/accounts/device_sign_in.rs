@@ -18,6 +18,7 @@ use api_helpers::{
 
 const CLI_CLIENT: &str = "lorebay-cli";
 const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
+const UNNAMED_DEVICE: &str = "Command line on an unnamed computer";
 
 fn read_path(user_code: &str) -> String {
     format!("/v1/me/device-requests/{user_code}")
@@ -64,7 +65,7 @@ async fn request_device_code_returns_user_code_and_verification_address() {
     assert_eq!(response.status(), StatusCode::OK);
     let details = response.json::<Value>().await.unwrap();
     assert_eq!(details["user_code"], code);
-    assert_eq!(details["device_name"], "Lorebay CLI");
+    assert_eq!(details["device_name"], UNNAMED_DEVICE);
     let namespaces = details["namespaces"].as_array().unwrap();
     assert_eq!(namespaces.len(), 2);
     assert_eq!(namespaces[0]["slug"], "alice");
@@ -79,7 +80,7 @@ async fn request_device_code_returns_user_code_and_verification_address() {
         "{expires_at}"
     );
     DateTime::parse_from_rfc3339(expires_at).unwrap();
-    assert_ended_device_name(&server, &person, &body, "Lorebay CLI").await;
+    assert_ended_device_name(&server, &person, &body, UNNAMED_DEVICE).await;
     assert_device_name_limits(&server, &person).await;
     server.stop().await;
 }
@@ -96,7 +97,7 @@ async fn assert_device_name_limits(server: &Server, person: &Value) {
     let surrounded = format!(" {limit} ");
     for (name, expected) in [
         (surrounded.as_str(), limit.as_str()),
-        ("   ", "Lorebay CLI"),
+        ("   ", UNNAMED_DEVICE),
     ] {
         let codes: Value = request(name).await.unwrap().json().await.unwrap();
         let response = read(server, codes["user_code"].as_str().unwrap(), person).await;
