@@ -7,7 +7,7 @@ pub const VENDORS: &[VendorSpec] = &[
         code: "claude",
         name: "Claude",
         tools: &["claude-app", "claude-code"],
-        redirect_origins: &[],
+        redirect_origins: &["https://claude.ai"],
         key_set_url: None,
         data_terms: None,
     },

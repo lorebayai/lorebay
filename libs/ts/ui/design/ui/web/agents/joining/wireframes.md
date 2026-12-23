@@ -29,6 +29,12 @@ posts only to the person, as What exactly › says. There the Receives line
 names your Personal context when the tool posts only to you and leaves it
 out when it posts in a shared team channel.
 
+For an app that describes itself in a document, a line under the name
+warning reads "App details come from claude.ai." and "Sign-in returns to
+claude.ai.", or "Sign-in returns to this computer." When Lorebay can't
+accept the app's details, the page shows "This app can't connect", one
+sentence saying why and what to do, then "Nothing was connected."
+
 Stories in Storybook
 
 - Consent
@@ -40,6 +46,11 @@ Stories in Storybook
 - Choose where the tool posts
 - Shared channel declared by the tool
 - Verified personal tool
+- App from a document
+- App from a document on a phone
+- App from a document on this computer
+- Refused app
+- Refused app on a phone
 
 ## Choose the org
 

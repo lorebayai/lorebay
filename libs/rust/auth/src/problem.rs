@@ -18,8 +18,9 @@ use lorebay_http::{
     payload_too_large, prepend_problem_notice, server_internal, server_timeout,
     unsupported_media_type, validation_failed,
 };
-use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem};
+use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem, ProblemMembers};
 use serde::de::DeserializeOwned;
+use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 use url::Position;
 
@@ -27,6 +28,7 @@ use crate::account_store::AccountChangeError;
 use crate::domain::access::AccessError;
 use crate::domain::authorization::AuthorizationError;
 use crate::domain::caller::{BrowserCallerError, PersonCallerError};
+use crate::domain::client_document::AppRefusal;
 use crate::domain::device_sign_in::DeviceError;
 use crate::domain::email_change::EmailChangeError;
 use crate::domain::password_change::PasswordChangeError;
@@ -92,6 +94,35 @@ impl AuthProblem {
             .detail(format!(
                 "You've started {connections} this hour. \
                  Try again at {formatted_retry_at}."
+            ))
+            .retry_after(Some(retry_after))
+            .retry_at(Some(formatted_retry_at.into_boxed_str()))
+            .build()
+            .into()
+    }
+
+    fn app_refused(refusal: AppRefusal, host: Option<&str>) -> Self {
+        let mut members = Map::from_iter([("cause".to_owned(), Value::from(refusal.cause()))]);
+        if let Some(host) = host {
+            members.insert("host".to_owned(), Value::from(host));
+        }
+        match ProblemMembers::try_from(members) {
+            Ok(members) => Problem::builder()
+                .code(SIGN_IN_APP_REFUSED)
+                .detail(refusal.sentence(host))
+                .members(members)
+                .build()
+                .into(),
+            Err(error) => internal_problem(&error, "could not describe an app refusal").into(),
+        }
+    }
+
+    fn too_many_app_checks(retry_after: Duration, retry_at: ApiTime) -> Self {
+        let formatted_retry_at = retry_at.0.to_rfc3339_opts(SecondsFormat::Millis, true);
+        Problem::builder()
+            .code(SIGN_IN_TOO_MANY_APP_CHECKS)
+            .detail(format!(
+                "Lorebay has checked too many apps just now. Try again at {formatted_retry_at}."
             ))
             .retry_after(Some(retry_after))
             .retry_at(Some(formatted_retry_at.into_boxed_str()))
@@ -362,6 +393,13 @@ impl From<AuthorizationError> for AuthProblem {
     fn from(error: AuthorizationError) -> Self {
         match error {
             AuthorizationError::AccountDeleted => account_deleted().into(),
+            AuthorizationError::AppRefused { refusal, host } => {
+                Self::app_refused(refusal, host.as_deref())
+            }
+            AuthorizationError::TooManyAppChecks {
+                retry_after,
+                retry_at,
+            } => Self::too_many_app_checks(retry_after, retry_at),
             AuthorizationError::Tenant(error) => error.into(),
             AuthorizationError::Unauthorized => Self::unauthorized(),
             AuthorizationError::Caller(error) => error.into(),
@@ -714,6 +752,12 @@ pub(crate) const SETUP_LINK_ENDED: ErrorCode = ErrorCode {
     title: "Setup link ended",
     exit_code: 1,
 };
+const SIGN_IN_APP_REFUSED: ErrorCode = ErrorCode {
+    code: "sign_in.app_refused",
+    status: 422,
+    title: "App can't connect",
+    exit_code: 2,
+};
 const SIGN_IN_FAILED: ErrorCode = ErrorCode {
     code: "sign_in.failed",
     status: 401,
@@ -724,6 +768,12 @@ const SIGN_IN_LOCKED: ErrorCode = ErrorCode {
     code: "sign_in.locked",
     status: 429,
     title: "Too many tries",
+    exit_code: 1,
+};
+const SIGN_IN_TOO_MANY_APP_CHECKS: ErrorCode = ErrorCode {
+    code: "sign_in.too_many_app_checks",
+    status: 429,
+    title: "Too many app checks",
     exit_code: 1,
 };
 pub(crate) const SIGN_UP_NOT_ALLOWED: ErrorCode = ErrorCode {

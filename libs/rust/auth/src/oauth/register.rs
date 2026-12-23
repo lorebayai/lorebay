@@ -1,5 +1,3 @@
-use std::net::{Ipv4Addr, Ipv6Addr};
-
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, FromRequest, Request, State};
 use axum::http::StatusCode;
@@ -10,10 +8,9 @@ use lorebay_types::LimiterKey;
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
 use typed_builder::TypedBuilder;
-use url::{Host, Url};
 
 use crate::AuthState;
-use crate::domain::{self, NewOAuthClient};
+use crate::domain::{self, NewOAuthClient, is_readable_name, valid_redirect_uri};
 use crate::oauth::error::{OAuthError, no_store_headers};
 use crate::oauth::{
     AUTHORIZATION_CODE_GRANT, CODE_RESPONSE_TYPE, OAUTH_TIMEOUT, PUBLIC_CLIENT_AUTH_METHOD,
@@ -81,7 +78,7 @@ impl RegistrationRequest {
             return Err(OAuthError::InvalidRedirectUri);
         }
         if self.token_endpoint_auth_method != PUBLIC_CLIENT_AUTH_METHOD
-            || self.client_name.trim().is_empty()
+            || !is_readable_name(&self.client_name)
             || self
                 .software_id
                 .as_deref()
@@ -190,24 +187,6 @@ fn refused_limit(error: RateLimitError) -> OAuthError {
         OAuthError::RateLimited(seconds) => OAuthError::RefusedRateLimited(seconds),
         error => error,
     }
-}
-
-fn valid_redirect_uri(value: &str) -> bool {
-    let Ok(url) = Url::parse(value) else {
-        return false;
-    };
-    let loopback = match url.host() {
-        Some(Host::Domain("localhost")) => true,
-        Some(Host::Ipv4(address)) => address == Ipv4Addr::LOCALHOST,
-        Some(Host::Ipv6(address)) => address == Ipv6Addr::LOCALHOST,
-        _ => false,
-    };
-    (url.scheme() == "https" || url.scheme() == "http" && loopback)
-        && url.has_host()
-        && url.username().is_empty()
-        && url.password().is_none()
-        && url.fragment().is_none()
-        && value.trim() == value
 }
 
 fn json_error(error: JsonRejection) -> OAuthError {

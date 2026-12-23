@@ -5,12 +5,16 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 use tokio::process::Command;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
+use crate::accounts::authorization::read_request;
 use crate::helpers::{
-    SECOND_LOOPBACK, Server, TEST_TIMEOUT, list_response, mcp_path, namespace_path, oauth,
+    DEVICE_A, SECOND_LOOPBACK, Server, TEST_TIMEOUT, create_password_session_ok, list_response,
+    mcp_path, namespace_path, oauth,
 };
 
 #[tokio::test]
@@ -45,7 +49,8 @@ async fn get_authorization_server_metadata_returns_endpoints_under_bases() {
             "grant_types_supported": ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"],
             "code_challenge_methods_supported": ["S256"],
             "token_endpoint_auth_methods_supported": ["none"],
-            "authorization_response_iss_parameter_supported": true
+            "authorization_response_iss_parameter_supported": true,
+            "client_id_metadata_document_supported": true
         })
     );
     assert_eq!(
@@ -56,6 +61,33 @@ async fn get_authorization_server_metadata_returns_endpoints_under_bases() {
         StatusCode::NOT_FOUND
     );
     assert_jwks_and_signed_token(&server).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn get_authorization_server_metadata_offers_no_client_documents_when_switched_off() {
+    let server = Server::configured(|config| {
+        config["identity"]["client_metadata_documents"] = json!(false);
+    })
+    .await;
+    let response = server
+        .get("/.well-known/oauth-authorization-server/api")
+        .await;
+    let metadata: Value = response.json().await.unwrap();
+    assert_eq!(
+        metadata["client_id_metadata_document_supported"],
+        json!(false)
+    );
+    let session = create_password_session_ok(&server, DEVICE_A).await;
+    let input = json!({
+        "client_id": "https://app.invalid/client.json",
+        "redirect_uri": "https://app.invalid/callback",
+        "response_type": "code",
+        "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+        "code_challenge_method": "S256",
+    });
+    let consent = read_request(&server, input, Some(&session)).await;
+    assert_eq!(consent.status(), StatusCode::NOT_FOUND);
     server.stop().await;
 }
 
@@ -359,24 +391,27 @@ async fn register_client_refuses_address_over_limit_before_reading_body() {
     assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
     assert!(refused.headers().contains_key("retry-after"));
 
-    // Not JSON and over the body limit, so reading it would answer 400 or 413.
-    let response = server
-        .client
-        .post(format!("http://{}{}", server.address, oauth("/register")))
-        .header("content-type", "application/json")
-        .body("x".repeat(32_001))
-        .send()
+    // Over the body limit and never sent: only a server that reads none of it can answer 429.
+    let head = format!(
+        "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: 32001\r\nConnection: close\r\n\r\n",
+        oauth("/register"),
+        server.address
+    );
+    let mut stream = TcpStream::connect(server.address).await.unwrap();
+    stream.write_all(head.as_bytes()).await.unwrap();
+    let mut answer = String::new();
+    timeout(TEST_TIMEOUT, stream.read_to_string(&mut answer))
         .await
+        .unwrap()
         .unwrap();
 
-    assert!(response.headers().contains_key("retry-after"));
-    assert_error(
-        response,
-        StatusCode::TOO_MANY_REQUESTS,
-        "slow_down",
-        "Too many clients were registered from this network address. Try again in 60 minutes.",
-    )
-    .await;
+    let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+    assert!(head.starts_with("HTTP/1.1 429 "), "{head}");
+    assert!(head.contains("\r\nretry-after: "), "{head}");
+    assert_eq!(
+        serde_json::from_str::<Value>(body).unwrap()["error"],
+        "slow_down"
+    );
     server.stop().await;
 }
 

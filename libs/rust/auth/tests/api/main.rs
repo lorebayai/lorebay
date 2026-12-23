@@ -3,6 +3,7 @@ mod account_deletion;
 mod account_events;
 mod agent_moments;
 mod bot_checks;
+mod client_documents;
 mod conformance;
 mod fresh_sign_in;
 mod helpers;

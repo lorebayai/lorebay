@@ -1,4 +1,5 @@
-use sea_orm::sea_query::{Condition, Expr, Query};
+use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::sea_query::{Condition, Expr, LockType, OnConflict, Query};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect,
@@ -8,6 +9,7 @@ use uuid::Uuid;
 
 use super::delete_matching_ids;
 use crate::domain::id::decode_random_id;
+use crate::domain::names_document;
 use crate::domain::stored::stored_time;
 use crate::entity::oauth_client::{ActiveModel, Column, Entity, Model};
 use crate::entity::oauth_code;
@@ -29,19 +31,61 @@ impl<'a, C: ConnectionTrait> OAuthClientRepository<'a, C> {
 
     pub(crate) async fn by_client_id(&self, client_id: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
-            .filter(Column::ClientId.eq(decode_random_id(client_id)))
+            .filter(client_condition(client_id))
             .one(self.connection)
             .await
     }
 
     pub(crate) async fn lock_client_id(&self, client_id: &str) -> Result<(), DbErr> {
         if self.connection.get_database_backend() == DbBackend::Postgres {
+            // All who connect a document app share its row, so this lock only stops a delete.
+            let lock = if names_document(client_id) {
+                LockType::KeyShare
+            } else {
+                LockType::Update
+            };
             Entity::find()
-                .filter(Column::ClientId.eq(decode_random_id(client_id)))
-                .lock_exclusive()
+                .filter(client_condition(client_id))
+                .lock(lock)
                 .one(self.connection)
                 .await?;
         }
+        Ok(())
+    }
+
+    /// Stores a document app's latest metadata on the one row its address has.
+    pub(crate) async fn upsert_document(&self, model: ActiveModel) -> Result<(), DbErr> {
+        Entity::insert(model)
+            .on_conflict(
+                OnConflict::column(Column::MetadataUrl)
+                    .update_columns([
+                        Column::ClientName,
+                        Column::Metadata,
+                        Column::MetadataFetchedAt,
+                        Column::MetadataRefusal,
+                    ])
+                    .to_owned(),
+            )
+            .exec_without_returning(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    /// Stops a document app's stored copy from serving until it is read again.
+    pub(crate) async fn forget_document(
+        &self,
+        metadata_url: &str,
+        refusal: String,
+    ) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(
+                Column::MetadataFetchedAt,
+                Expr::value(None::<DateTimeWithTimeZone>),
+            )
+            .col_expr(Column::MetadataRefusal, Expr::value(refusal))
+            .filter(Column::MetadataUrl.eq(metadata_url))
+            .exec(self.connection)
+            .await?;
         Ok(())
     }
 
@@ -110,6 +154,16 @@ impl<'a, C: ConnectionTrait> OAuthClientRepository<'a, C> {
     }
 }
 
+fn client_condition(client_id: &str) -> Condition {
+    if names_document(client_id) {
+        Condition::all().add(Column::MetadataUrl.eq(client_id))
+    } else {
+        Condition::all()
+            .add(Column::ClientId.eq(decode_random_id(client_id)))
+            .add(Column::MetadataUrl.is_null())
+    }
+}
+
 fn unused_condition(created_before: i64) -> Result<Condition, DbErr> {
     let referenced_clients = Query::select()
         .column(oauth_code::Column::OauthClientId)
@@ -118,5 +172,11 @@ fn unused_condition(created_before: i64) -> Result<Condition, DbErr> {
     Ok(Condition::all()
         .add(Column::FirstAuthorizedAt.is_null())
         .add(Column::CreatedAt.lt(stored_time(created_before)?))
+        .add(
+            // A document app still being read stays.
+            Condition::any()
+                .add(Column::MetadataFetchedAt.is_null())
+                .add(Column::MetadataFetchedAt.lt(stored_time(created_before)?)),
+        )
         .add(Column::Id.not_in_subquery(referenced_clients)))
 }

@@ -405,6 +405,7 @@ export const getSignInRequest = {
     kind: z.enum(["first_sign_in", "second_sign_in", "second_agent"]),
     tool: z.object({
       name: z.string(),
+      document_host: z.string().optional(),
       vendor: z.object({
         code: z.string().nullish(),
         name: z.string(),
