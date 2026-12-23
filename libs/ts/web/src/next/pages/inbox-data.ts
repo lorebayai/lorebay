@@ -7,6 +7,7 @@ import { getInboxCounts, listInbox } from "../../api/notifications";
 import { getGoal, getKnowledge, getTask } from "../../api/objects";
 import {
   getInboxNamespaceRequest,
+  getLinkedInboxRequest,
   getInboxRequest,
   listInboxRequests,
   listWaitingFirst,
@@ -267,7 +268,7 @@ export type InboxRequestAddress = z.output<typeof requestAddress>;
 export async function readLinkedRequest(namespace: string, address?: string) {
   const request = z.uuidv7().safeParse(address).data;
   if (!request) return;
-  return call(getInboxNamespaceRequest, { namespace, request }).catch(
+  return call(getLinkedInboxRequest, { namespace, request }).catch(
     (error: unknown) => {
       // A stale link still opens the Inbox.
       if (

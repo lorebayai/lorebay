@@ -11,7 +11,6 @@ import { call } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
-import { isAgentJoinRequest } from "../../tables/request-name";
 import { isKnowledgeProposal } from "../../tables/request-notice";
 import { basedRouteHref, viewStateKey } from "../../shell/route-navigation";
 import { DrawnNamespace } from "../layouts/current-namespace";
@@ -115,8 +114,6 @@ async function RequestPage({ params }: { params: Promise<Params> }) {
 
   // The request page draws questions and approvals only.
   if (!target && !isSupportedFocusedRequest(req)) {
-    if (focused && !isAgentJoinRequest(req) && req.target?.kind !== "goal")
-      notFound();
     if (!isReleased("inbox", released)) return <LinkNoticePage />;
     redirectWithPageQuery(
       host.bases.web,

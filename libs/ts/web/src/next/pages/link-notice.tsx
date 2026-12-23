@@ -563,9 +563,9 @@ export default async function LinkNoticePage() {
   if (!entry) notFound();
   const { frame, audience } = entry;
   const title = readPageNames(await getLocale())[match.id] ?? "Settings";
-  const wrap = (children: ReactNode) =>
+  const wrap = (heading: string, children: ReactNode) =>
     settingsRouteScope(entry) ? (
-      <SettingsSection title={title}>{children}</SettingsSection>
+      <SettingsSection title={heading}>{children}</SettingsSection>
     ) : (
       children
     );
@@ -645,6 +645,7 @@ export default async function LinkNoticePage() {
     );
   if (page.kind === "failed")
     return wrap(
+      title,
       <AddressStateView
         state="error"
         outside={frame === "standalone" ? "standalone" : undefined}
@@ -653,7 +654,13 @@ export default async function LinkNoticePage() {
       />,
     );
   const { namespace, notice } = page.value;
+  // An address that names no thing is told apart by the title alone.
+  const heading =
+    settingsRouteScope(entry) && !notice.object
+      ? (await getTranslations())("web.shell.linkNotice.unavailable")
+      : title;
   return wrap(
+    heading,
     <>
       {namespace && <DrawnNamespace id={namespace.id} address={address} />}
       <LinkNoticeView

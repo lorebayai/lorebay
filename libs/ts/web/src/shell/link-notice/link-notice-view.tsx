@@ -147,7 +147,7 @@ export function LinkNoticeView({
   const body = membershipRequired ? (
     <Notice>{t("web.shell.linkNotice.notInSpace")}</Notice>
   ) : (
-    (object ?? settings) && (
+    object && (
       <>
         <CapabilityLine cause="unsupported">
           {t("web.shell.linkNotice.unsupported")}

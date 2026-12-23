@@ -8,9 +8,9 @@ import { readSpaceAddress } from "../../server/space";
 import { firstSpaceSection } from "../../shell/route-navigation";
 import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
-import type { Search } from "./query-values";
+import { type Search, words } from "./query-values";
 import { guardedRead } from "./read-guard";
-import { noteMovedSpace, readSpacePage } from "./space-page";
+import { noteMovedSpace, readSpacePage, SpacePageFailure } from "./space-page";
 
 type Params = { namespace: string; space: string };
 
@@ -38,14 +38,13 @@ async function SpaceFrontPage({
     });
     return { kind: "open", record, navigation } as const;
   });
-  // The notice repeats the read to say what failed.
-  if (result.kind === "failed" || result.value.kind === "notice")
-    return <LinkNoticePage />;
+  if (result.kind === "failed")
+    return <SpacePageFailure address={address} detail={result.detail} />;
+  if (result.value.kind === "notice") return <LinkNoticePage />;
   // The space layout draws the join offer here, and a redirect would skip it.
   if (result.value.kind === "join") return null;
   const { record, navigation } = result.value;
-  const request =
-    typeof search.request === "string" ? search.request : undefined;
+  const request = words(search.request);
   const route = request
     ? "request"
     : firstSpaceSection(

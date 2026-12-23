@@ -423,6 +423,7 @@ export function OrgSpacesView({
             origin={origin}
             offline={offline}
             showLooks={looks}
+            showGoals={routeIsVisible(navigation, "goals")}
             canJoin={mayJoin(shown.space)}
             canRestore={
               canRestore &&
