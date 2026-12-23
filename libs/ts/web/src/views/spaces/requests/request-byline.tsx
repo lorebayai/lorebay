@@ -13,17 +13,17 @@ export function AskerLine({
   after?: string;
 }) {
   return (
-    <>
-      {name && <bdi className={harness ? css.name : undefined}>{name}</bdi>}
+    <span className={css.line}>
+      {name && <bdi className={css.text}>{name}</bdi>}
       {name && harness && (
-        <>
+        <span className={css.fixed}>
           {" "}
           <HarnessLogo harness={harness} presentation="nested" />
-        </>
+        </span>
       )}
-      {name && after && " · "}
-      {after}
-    </>
+      {name && after && <span className={css.fixed}> · </span>}
+      {after && <bdi className={css.text}>{after}</bdi>}
+    </span>
   );
 }
 
