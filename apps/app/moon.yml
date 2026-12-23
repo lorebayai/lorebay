@@ -52,7 +52,6 @@ tasks:
       - "/.moon/web-notices.mjs"
       - "/deny.toml"
       - "/LICENSE"
-      - "/pnpm-lock.yaml"
       - project: "^"
         filter: ["src/**/*", "package.json"]
       - project: "@lorebay/ui"

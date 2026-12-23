@@ -36,21 +36,53 @@ for name in ("docker/lorebayd.json", "native/install.py"):
     assert "device_verification_rate_limit" not in (HERE.parent / name).read_text(), name
 notices_check = (
     "import assert from 'node:assert/strict'; "
-    "import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'; "
+    "import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'; "
     "import { join } from 'node:path'; "
     "import { tmpdir } from 'node:os'; "
-    "import { checkPackage, loadAllowed } from './.moon/web-notices.mjs'; "
+    "import { checkPackage, generateWebNotices, loadAllowed } from './.moon/web-notices.mjs'; "
     "const policy = loadAllowed('.'); "
     "const d = mkdtempSync(join(tmpdir(), 'wn-')); "
     "try { "
-    "mkdirSync(join(d, 'nonfont')); "
+    "for (const name of ['nonfont', 'codefont', 'busboy', 'noticeonly', 'fastjwt', 'badapp']) "
+    "mkdirSync(join(d, name)); "
+    "writeFileSync(join(d, 'codefont/a.ttf'), ''); "
+    "writeFileSync(join(d, 'codefont/index.js'), ''); "
+    "writeFileSync(join(d, 'codefont/OFL.txt'), 'SIL OPEN FONT LICENSE'); "
+    "writeFileSync(join(d, 'busboy/LICENSE'), 'Copyright Brian White. All rights reserved.\\n\\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software.'); "
+    "writeFileSync(join(d, 'noticeonly/NOTICE'), 'Custom notice'); "
+    "writeFileSync(join(d, 'fastjwt/LICENSE'), 'Licensed under the Apache License, Version 2.0'); "
     "assert.throws(() => checkPackage(new Map(), policy, { label: 'bad-gpl', lic: 'GPL-3.0', pkgDir: d }), /Disallowed license GPL-3\\.0 for bad-gpl/); "
     "assert.throws(() => checkPackage(new Map(), policy, { label: 'no-lic', lic: '', pkgDir: d }), /No license declared for no-lic/); "
     "assert.throws(() => checkPackage(new Map(), policy, { label: 'nonfont-ofl', lic: 'OFL-1.1', pkgDir: join(d, 'nonfont') }), /Disallowed license OFL-1\\.1 for nonfont-ofl/); "
+    "assert.throws(() => checkPackage(new Map(), policy, { label: 'code-ofl', lic: 'OFL-1.1', pkgDir: join(d, 'codefont') }), /Disallowed license OFL-1\\.1 for code-ofl/); "
     "assert.throws(() => checkPackage(new Map(), policy, { label: 'sharp', lic: 'Apache-2.0', pkgDir: d }), /Unused package must not be shipped: sharp/); "
+    "assert.throws(() => checkPackage(new Map(), policy, { label: '@img/sharp-linux-x64', lic: 'Apache-2.0', pkgDir: d }), /Unused package must not be shipped: @img\\/sharp-linux-x64/); "
+    "const e = new Map(); "
+    "checkPackage(e, policy, { label: 'mit-pkg', lic: 'MIT', pkgDir: join(d, 'nonfont') }); "
+    "checkPackage(e, policy, { label: 'mit0-pkg', lic: 'MIT-0', pkgDir: join(d, 'nonfont') }); "
+    "checkPackage(e, policy, { label: 'next/dist/compiled/busboy', lic: '', pkgDir: join(d, 'busboy') }); "
+    "checkPackage(e, policy, { label: 'notice-pkg', lic: 'Apache-2.0', pkgDir: join(d, 'noticeonly') }); "
+    "checkPackage(e, policy, { label: 'fastjwt-pkg', lic: 'Apache-2.0', pkgDir: join(d, 'fastjwt') }); "
+    "assert.match(e.get('mit-pkg@').text, /FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT/); "
+    "assert.match(e.get('mit0-pkg@').text, /FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT/); "
+    "assert.doesNotMatch(e.get('mit0-pkg@').text, /subject to the following conditions/); "
+    "assert.equal(e.get('next/dist/compiled/busboy@').lic, 'MIT'); "
+    "assert.match(e.get('notice-pkg@').text, /TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION/); "
+    "assert.match(e.get('notice-pkg@').text, /Custom notice/); "
+    "assert.match(e.get('fastjwt-pkg@').text, /TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION/); "
+    "assert.throws(() => generateWebNotices({ root: '.', appDir: join(d, 'badapp'), out: join(d, 'out.txt') }), /Missing directory/); "
+    "for (const rel of ['.next/standalone/node_modules/.pnpm', '.next/standalone/apps/app/.next/server', '.next/static']) "
+    "mkdirSync(join(d, 'badapp', rel), { recursive: true }); "
+    "assert.throws(() => generateWebNotices({ root: '.', appDir: join(d, 'badapp'), out: join(d, 'out.txt') }), /Empty directory/); "
     "} finally { rmSync(d, { recursive: true, force: true }); }"
 )
 run("node", "--input-type=module", "-e", notices_check, cwd=HERE.parents[1])
+dockerfile = (HERE.parent / "docker/Dockerfile").read_text()
+assert "&& node .moon/web-notices.mjs\n" in dockerfile, "Dockerfile must run .moon/web-notices.mjs without arguments"
+assert (
+    "COPY --from=web /repo/apps/app/.next/THIRD-PARTY-NOTICES-WEB.txt /usr/share/doc/lorebayd/\n"
+    in dockerfile
+), "Dockerfile must copy THIRD-PARTY-NOTICES-WEB.txt"
 if "--no-docker" in sys.argv[1:]:
     print("Deployment Python syntax, registration/device maps and default wrong-code limit passed; Docker checks skipped")
     raise SystemExit(0)
