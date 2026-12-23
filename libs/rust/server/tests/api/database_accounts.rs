@@ -344,7 +344,7 @@ async fn check_host_sign_up(client: &Client) {
     let mut fixture = Fixture::new().await;
     fixture.config.web_process_url = Some(origin);
     fixture.config.http.trusted_proxies = vec!["127.0.0.1/32".parse().unwrap()];
-    fixture.config.identity.registration_rate_limit = 3;
+    fixture.config.identity.sign_up_rate_limit = 3;
     let (fixture, serving, (public, api, _), auth) = start_fixture(fixture, |builder, _| {
         builder.sign_up_policy(Arc::new(HostPolicy))
     })

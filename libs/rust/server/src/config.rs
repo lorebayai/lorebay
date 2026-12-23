@@ -297,6 +297,10 @@ impl ServerConfig {
                 self.identity.device_poll_interval_seconds,
             ),
             (
+                "identity.sign_up_rate_window_seconds",
+                self.identity.sign_up_rate_window_seconds,
+            ),
+            (
                 "identity.device_rate_window_seconds",
                 self.identity.device_rate_window_seconds,
             ),
@@ -318,6 +322,10 @@ impl ServerConfig {
             ));
         }
         for (key, value) in [
+            (
+                "identity.sign_up_rate_limit",
+                self.identity.sign_up_rate_limit,
+            ),
             (
                 "identity.device_rate_limit",
                 self.identity.device_rate_limit,
