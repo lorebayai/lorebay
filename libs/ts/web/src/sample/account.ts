@@ -52,30 +52,9 @@ export const previewBackup = "demo-code";
 export const authenticatorCodeRule =
   "Enter the 6-digit code from your authenticator app.";
 export const accountProviders = {
-  google: {
-    id: "google",
-    name: "Google",
-    logo: new URL("./provider-marks/google-g.png", import.meta.url).href,
-  },
-  github: {
-    id: "github",
-    name: "GitHub",
-    logo: {
-      light: new URL(
-        "./provider-marks/github-invertocat-black.svg",
-        import.meta.url,
-      ).href,
-      dark: new URL(
-        "./provider-marks/github-invertocat-white.svg",
-        import.meta.url,
-      ).href,
-    },
-  },
+  google: { id: "google", name: "Google" },
+  github: { id: "github", name: "GitHub" },
 } as const;
-
-export const accountProviderLogos = Object.fromEntries(
-  Object.values(accountProviders).map(({ id, logo }) => [id, logo]),
-);
 
 export const sixProviders = [
   ...Object.values(accountProviders),

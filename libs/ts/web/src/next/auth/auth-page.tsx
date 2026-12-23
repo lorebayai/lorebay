@@ -65,7 +65,7 @@ export function singleQuery(query: URLSearchParams, name: string) {
 export function AuthLinkNotice({
   access,
 }: {
-  access: Extract<GateAnswer, { kind: "notice" }>;
+  access: Pick<Extract<GateAnswer, { kind: "notice" }>, "address">;
 }) {
   const address = new URL(access.address, host.bases.web);
   address.searchParams.delete("code");

@@ -3,7 +3,8 @@
 `lorebay-renderer` provides the `PreviewRenderer` port, the `RendererClient`
 HTTP adapter, and a sidecar that renders rich previews. With
 `previews.renderer_url` set, the server sends PDF, Office, video, web page and
-archive files to the sidecar. Without it, `NoPreviews` offers no renderer kinds.
+archive files to the sidecar. Files uploaded before the setting are sent too,
+newest first. Without it, `NoPreviews` offers no renderer kinds.
 
 ## Usage
 

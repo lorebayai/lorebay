@@ -192,20 +192,18 @@ export function useTaskReview(
     const callTask = source.task;
     const callScope = `${source.task}:${String(testedVersion)}`;
     try {
-      const answer = await networkResult(
-        () =>
-          verifyTaskAction({
-            namespace: source.namespace,
-            space: source.space,
-            task: source.task,
-            version: testedVersion,
-            item,
-            pass,
-            ...(evidence !== undefined && { evidence }),
-            ...(note !== undefined && { note }),
-            idempotencyKey: key,
-          }),
-        checkUnavailable,
+      const answer = await networkResult(() =>
+        verifyTaskAction({
+          namespace: source.namespace,
+          space: source.space,
+          task: source.task,
+          version: testedVersion,
+          item,
+          pass,
+          ...(evidence !== undefined && { evidence }),
+          ...(note !== undefined && { note }),
+          idempotencyKey: key,
+        }),
       );
       if (activeTask.current !== callTask) {
         return { ok: false, error: checkUnavailable };
@@ -377,18 +375,16 @@ export function useTaskReview(
     );
 
     try {
-      const answer = await networkResult(
-        () =>
-          decideTaskResultAction({
-            namespace: source.namespace,
-            space: source.space,
-            task: callTask,
-            version: submittedVersion,
-            reviewRevision: revision,
-            idempotencyKey: key,
-            ...payload,
-          }),
-        verdictUnavailable,
+      const answer = await networkResult(() =>
+        decideTaskResultAction({
+          namespace: source.namespace,
+          space: source.space,
+          task: callTask,
+          version: submittedVersion,
+          reviewRevision: revision,
+          idempotencyKey: key,
+          ...payload,
+        }),
       );
       if (activeTask.current !== callTask) {
         return { ok: false, error: verdictUnavailable };

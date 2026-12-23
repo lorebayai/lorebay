@@ -38,6 +38,7 @@ import { SettingsLayout, SettingsPhoneRow } from "@lorebay/ui/settings-layout";
 import { SettingsRow } from "@lorebay/ui/settings-row";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Tray, TrayHeader } from "@lorebay/ui/tray";
+import { VendorMark } from "@lorebay/ui/vendor-mark";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
   Archive,
@@ -45,6 +46,7 @@ import {
   Bot,
   Globe2,
   LockKeyhole,
+  Plug,
   Settings2,
   Shield,
   SlidersHorizontal,
@@ -74,10 +76,32 @@ import {
 } from "../../../../shell/route-navigation";
 import css from "./space-settings-view.module.css";
 
+export function ToolName({
+  tool,
+  children,
+}: {
+  tool: string;
+  children: string;
+}) {
+  return (
+    <span className={css.tool}>
+      <VendorMark
+        vendor={tool}
+        kind="tool"
+        tone="brand"
+        fallback={<Icon icon={Plug} className={css.toolFallback} />}
+      />
+      <bdi>{children}</bdi>
+    </span>
+  );
+}
+
 type Choice = {
   value: string;
   description?: ReactNode;
   icon?: LucideIcon;
+  /** An agent tool's code or name, to draw its mark beside the value. */
+  tool?: string;
   disabled?: boolean;
 };
 type SpaceSettingEditor =
@@ -472,6 +496,7 @@ function Editor({
       </Field>
     );
   } else if (field.kind === "select") {
+    const chosen = field.choices.find((choice) => choice.value === value);
     input = (
       <Field invalid={!!error}>
         <VisuallyHidden>
@@ -486,13 +511,17 @@ function Editor({
           }}
         >
           <SelectTrigger id={id}>
-            <SelectValue placeholder={field.label} />
+            <SelectValue placeholder={field.label}>
+              {chosen?.tool && (
+                <ToolName tool={chosen.tool}>{chosen.value}</ToolName>
+              )}
+            </SelectValue>
           </SelectTrigger>
           <SelectContent>
             <SelectList>
-              {field.choices.map(({ value, disabled }) => (
+              {field.choices.map(({ value, tool, disabled }) => (
                 <SelectItem key={value} value={value} disabled={disabled}>
-                  {value}
+                  {tool ? <ToolName tool={tool}>{value}</ToolName> : value}
                 </SelectItem>
               ))}
             </SelectList>

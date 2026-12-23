@@ -2,8 +2,9 @@
 
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { useContext, useSyncExternalStore } from "react";
+import { useTranslations } from "#translator";
 
-import { coreRoles } from "../../host";
+import { coreRoleList } from "../../core-roles";
 import { matchRoute, pageRoute, routes } from "../../routes";
 import { FrameWebBase } from "../../shell/app-frame";
 import { FrameContext } from "../../shell/frame-context";
@@ -27,6 +28,7 @@ function useUtcToday() {
 }
 
 export default function NamespaceSettingsLoading() {
+  const t = useTranslations();
   const context = useContext(FrameContext);
   const webBase = useContext(FrameWebBase);
   const phone = useMedia(settingsCompactViewport);
@@ -78,7 +80,7 @@ export default function NamespaceSettingsLoading() {
           restrictedTo={restrictedTo}
           webBase={webBase}
           viewerId=""
-          roles={coreRoles}
+          roles={coreRoleList(t)}
           members={[]}
           phone={phone}
           filters={{}}

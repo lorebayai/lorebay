@@ -8,6 +8,8 @@ import { redirectWithPageQuery } from "../../server/page-routes";
 import { call } from "../../server/caller";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
+import { isAgentJoinRequest } from "../../tables/request-name";
+import { isKnowledgeProposal } from "../../tables/request-notice";
 import { basedRouteHref, viewStateKey } from "../../shell/route-navigation";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { FocusedRequestClient } from "./focused-request-client";
@@ -72,7 +74,7 @@ export default async function RequestPage({
       routePath("knowledge", { ...scope, path: req.target.path }),
     );
     target.searchParams.set("request", requestKey);
-  } else if (req.kind === "proposal" || req.proposals.length > 0) {
+  } else if (isKnowledgeProposal(req) || req.proposals.length > 0) {
     const taskKey = req.task && !unpublished ? req.task.key : undefined;
     target = taskKey
       ? webAddress(host.bases, routePath("task", { ...scope, key: taskKey }))
@@ -91,11 +93,21 @@ export default async function RequestPage({
     }
   }
 
+  // The request page draws neither an agent's join nor a goal's decision.
+  if (!target && !isSupportedFocusedRequest(req)) {
+    if (!isAgentJoinRequest(req) && req.target?.kind !== "goal") notFound();
+    const inbox = webAddress(host.bases, routePath("inbox"));
+    // TODO(#1525): pass the namespace's ID once `?namespace=` takes one.
+    inbox.searchParams.set("namespace", scope.namespace);
+    // A request key is unique only within its space.
+    inbox.searchParams.set("request", req.id);
+    redirectWithPageQuery(host.bases.web, inbox.href, address);
+  }
+
   if (target) {
     noteMovedSpace(target, space, page.space);
     redirectWithPageQuery(host.bases.web, target.href, address);
   }
-  if (!isSupportedFocusedRequest(req)) notFound();
 
   if (key !== requestKey || space !== page.space.slug) {
     const canonical = webAddress(
@@ -108,8 +120,6 @@ export default async function RequestPage({
     noteMovedSpace(canonical, space, page.space);
     redirectWithPageQuery(host.bases.web, canonical.href, address);
   }
-  // The space root serves no Overview, so a request with no target shows its link notice here (addresses §5.14).
-  if (!req.target) return <LinkNoticePage />;
   const model = projectFocusedRequest(req, {
     webBase: host.bases.web,
     now,

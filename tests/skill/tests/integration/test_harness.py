@@ -408,7 +408,8 @@ class SkillHarnessIntegrationTest(unittest.TestCase):
                         check=False,
                     )
                     self.assertEqual(res.returncode, 0, res.stderr)
-                    self.assertEqual(res.stdout, "")
+                    context = json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"]
+                    self.assertIn("Lorebay could not be reached or refused the request", context)
 
                     # Non-Lorebay traffic still passes through the selective proxy.
                     proxy = hook_env.get("HTTP_PROXY")
@@ -550,7 +551,8 @@ class SkillHarnessIntegrationTest(unittest.TestCase):
                         check=False,
                     )
                     self.assertEqual(res_claude.returncode, 0, res_claude.stderr)
-                    self.assertEqual(res_claude.stdout, "")
+                    context = json.loads(res_claude.stdout)["hookSpecificOutput"]["additionalContext"]
+                    self.assertIn("Lorebay could not be reached or refused the request", context)
                 claude_circuit = json.loads((claude_data / "circuit.json").read_text(encoding="utf-8"))
                 self.assertGreaterEqual(
                     claude_circuit["servers"].get(https_url, {}).get("skip_until", 0), claude_start + 50

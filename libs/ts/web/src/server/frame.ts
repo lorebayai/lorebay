@@ -1,6 +1,8 @@
 import "server-only";
 
 import { host } from "@host";
+import { getLocale } from "next-intl/server";
+
 import type { HostPageRoute } from "../host";
 import { modeRedirect } from "../routes/page-navigation";
 import { cache } from "react";
@@ -25,6 +27,7 @@ import {
   readFrameCounts,
 } from "./frame-counts";
 import { pageNamespace } from "./namespace";
+import { readPageNames } from "./page-names";
 import { readPageRoutes } from "./page-routes";
 import { endSessionOnRefusal } from "./session";
 import { namespaceSettingsStart } from "./settings";
@@ -41,7 +44,10 @@ export type FrameData = Pick<
   | "navItems"
   | "personalSettingsNavItems"
   | "namespaceMenuEnd"
-> & { hostPages: readonly HostPageRoute[] };
+> & {
+  hostPages: readonly HostPageRoute[];
+  pageNames: Readonly<Record<string, string>>;
+};
 
 function initials(name: string, limit: number): string {
   return name
@@ -99,14 +105,16 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
     pageNamespace().catch(onRefusal),
     readInboxDocumentRestriction(),
   ]);
+  const locale = await getLocale();
   const availability = frameAvailability(
     discovery,
     namespace,
+    locale,
     restriction === "denied",
   );
   const { released, restrictedTo } = availability;
-  const ctx = slotContext(discovery, namespace, null);
-  const mode = personalFrameMode(discovery, namespace);
+  const ctx = slotContext(discovery, namespace, null, locale);
+  const mode = personalFrameMode(discovery, namespace, locale);
   const profileAvailable = isReleased("profile", released);
   const appearanceAvailable =
     profileAvailable ||
@@ -145,7 +153,8 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
       ? (profile.name.trim().split(/\s+/u)[0] ?? namespace.name)
       : namespace.name;
   const personalSettingsNavItems = (
-    host.slots.settingsNavItems?.(slotContext(discovery, null, null)) ?? []
+    host.slots.settingsNavItems?.(slotContext(discovery, null, null, locale)) ??
+    []
   ).filter(
     ({ id }) =>
       mode == null ||
@@ -154,9 +163,11 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
 
   const changed = new Set(changedSpaces);
   const frame: FrameData = {
-    hostPages: host.routes.filter(
-      (entry): entry is HostPageRoute => !("handler" in entry),
+    // A function can't cross to the browser, which gets the worded names in `pageNames`.
+    hostPages: host.routes.flatMap((entry) =>
+      "handler" in entry ? [] : [{ ...entry, searchName: undefined }],
     ),
+    pageNames: readPageNames(locale),
     namespace: {
       name: namespaceName,
       initial: initials(namespaceName, 1),

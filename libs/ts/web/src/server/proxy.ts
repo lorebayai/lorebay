@@ -23,6 +23,7 @@ import {
 import {
   addressHeader,
   inboxDocumentHeader,
+  languageHeader,
   namespaceHeader,
   webAddress,
   type InboxDocumentRestriction,
@@ -35,7 +36,14 @@ import {
 } from "./caller";
 import { getConfig } from "./config";
 import { inboxNavigation, isInboxScopeDenial } from "./gate";
+import {
+  acceptedLanguages,
+  languageCookie,
+  matchLocale,
+  offeredLocales,
+} from "./locale";
 import { collectNamespaces, resolveNamespace } from "./namespace";
+import { requestLocale } from "./request-locale";
 import { sessionRefusalAddress, signInAddress } from "./session";
 import {
   deviceCookie,
@@ -182,6 +190,15 @@ function pathnameAtBase(
     : { path: pathname, prefix: "" };
 }
 
+function isMalformed(path: string): boolean {
+  try {
+    decodeURIComponent(path);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 async function authDocument(
   route: AccountDocumentRoute,
   query: URLSearchParams,
@@ -278,6 +295,7 @@ async function preflightInbox(
       surfaces,
       capabilities: discovery.capabilities,
       space: null,
+      locale: (await requestLocale(request.headers)) ?? "en",
     };
   } catch (error) {
     if (!(error instanceof WebApiError)) throw error;
@@ -294,18 +312,44 @@ async function preflightInbox(
     return { kind: "denied" };
 }
 
+// Next answers 500 when its route matcher can't decode a parameter, so no route may see one.
+function notFoundPage(request: NextRequest, headers: Headers): NextResponse {
+  const target = request.nextUrl.clone();
+  target.pathname = "/_not-found";
+  return NextResponse.rewrite(target, { status: 404, request: { headers } });
+}
+
+function emptyNotFound(): NextResponse {
+  return new NextResponse(null, {
+    status: 404,
+    headers: { "Cache-Control": "private, no-store" },
+  });
+}
+
 /** Applies request context, the document policy and any refresh cookie changes. */
 export function createProxy(
   host: Host,
 ): (request: NextRequest) => Promise<NextResponse> {
   checkHost(host);
-  const pages = createPageRoutes(host.routes);
+  const pages = createPageRoutes(host.routes, {});
   const configuredPrefix = new URL(host.bases.web).pathname.replace(
     /\/+$/u,
     "",
   );
 
   return async (request) => {
+    // Set before any API read and over a caller's own value, so pages and reads agree.
+    const picked = request.cookies.get(languageCookie)?.value;
+    request.headers.set(
+      languageHeader,
+      matchLocale(
+        [
+          ...(picked ? [picked] : []),
+          ...acceptedLanguages(request.headers.get("accept-language")),
+        ],
+        offeredLocales(host.locales, getConfig().localeFixture),
+      ),
+    );
     const { path, prefix } = pathnameAtBase(request, configuredPrefix);
     const query = new URLSearchParams(
       Array.from(request.nextUrl.searchParams).filter(
@@ -324,11 +368,19 @@ export function createProxy(
     const accountRoute = accountDocumentRoute(
       mountedRoute && isRouteId(mountedRoute) ? mountedRoute : undefined,
     );
+    const isData =
+      path.startsWith("/web/") ||
+      documentPath === "/web" ||
+      path.startsWith("/_next/");
+    const malformed = isMalformed(path);
+    const isPageRequest =
+      !isData &&
+      !request.headers.has("next-action") &&
+      (request.method === "GET" || request.method === "HEAD");
     const isDocument =
-      !path.startsWith("/web/") &&
-      documentPath !== "/web" &&
+      !isData &&
+      !(malformed && !isPageRequest) &&
       documentPath !== "/auth/callback" &&
-      !path.startsWith("/_next/") &&
       !staticPaths.has(documentPath) &&
       !request.headers.has("rsc") &&
       !request.headers.has("next-action") &&
@@ -407,13 +459,18 @@ export function createProxy(
     const response =
       preflight?.kind === "redirect"
         ? NextResponse.redirect(preflight.address)
-        : NextResponse.next({
-            status:
-              preflight?.kind === "denied" || preflight?.kind === "scope-denied"
-                ? 404
-                : undefined,
-            request: { headers },
-          });
+        : malformed
+          ? isPageRequest
+            ? notFoundPage(request, headers)
+            : emptyNotFound()
+          : NextResponse.next({
+              status:
+                preflight?.kind === "denied" ||
+                preflight?.kind === "scope-denied"
+                  ? 404
+                  : undefined,
+              request: { headers },
+            });
     if (changes) {
       for (const [name, value] of Object.entries(changes.headers)) {
         response.headers.set(name, value);

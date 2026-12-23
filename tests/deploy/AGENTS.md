@@ -16,11 +16,12 @@ and must not import a crate or substitute source builds for release files.
   It must not change unrelated host resources or existing credentials.
 - Check file integrity, install refusals, HTTPS, caller limits, large-file
   streaming, certificate replacement, persistence and removal. Run the
-  `@lorebay/e2e` journeys against Compose; deployment-specific streaming and
-  restart checks stay in this suite.
+  `@lorebay/e2e` journeys against Compose and both native installs;
+  deployment-specific streaming and restart checks stay in this suite.
 - Never print or log credentials or passwords. Clients must trust the
   supplied authority without disabling certificate verification.
 - The deployment task sets `runInCI: false`. Run it with
   `moon run tests/deploy:deploy`.
-- A pull request that changes `deploy/` or `tests/deploy/` must run the
-  suite, and the run must pass before the pull request lands.
+- A pull request that changes `deploy/` or `tests/deploy/` needs a passing
+  `image-smoke.yml` run on its branch, which includes this suite, before it
+  lands.

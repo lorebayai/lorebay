@@ -54,9 +54,9 @@ bash <(curl -fsSL https://moonrepo.dev/install/moon.sh)
 ```
 
 moon installs the Node.js and pnpm releases that `.prototools` pins
-the first time a task needs them. Postgres scenarios and entity generation
+the first time a task needs them. Postgres tests and entity generation
 need Docker. The test kit starts a Postgres 18.7 container through
-Testcontainers on demand. Scenarios in a test process share the container and
+Testcontainers on demand. Tests in a test process share the container and
 each gets a fresh database. The test kit removes the container when the last
 database handle is released. The entity generator uses the empty `public`
 schema of the database in `DATABASE_URL` and drops and recreates it when
@@ -76,7 +76,7 @@ To run every check, use this command from the repo root:
 moon ci
 ```
 
-`moon ci` runs the server functional scenarios on SQLite and Postgres through
+`moon ci` runs the server functional tests on SQLite and Postgres through
 `services/daemon:integration` and `services/daemon:integration-postgres`.
 It regenerates the entities of every crate with an `entity-tables.txt` on
 Postgres, through `root:entities-check-<crate>`, and compares them with the

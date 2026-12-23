@@ -1,6 +1,7 @@
 "use server";
 
 import { z } from "zod";
+import { getLocale } from "next-intl/server";
 
 import {
   disconnectAgent,
@@ -156,10 +157,11 @@ async function runGatedAgentAction<T>(
         );
       }
       const record = await call(getNamespace, { namespace });
-      const mode = personalFrameMode(discovery, {
-        ...record,
-        permissions: new Set(record.permissions),
-      });
+      const mode = personalFrameMode(
+        discovery,
+        { ...record, permissions: new Set(record.permissions) },
+        await getLocale(),
+      );
       const visible = visibleModeEntries(mode);
       if (visible && !open.some(({ entryId }) => visible.includes(entryId))) {
         throw new WebApiError(
