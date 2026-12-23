@@ -1,4 +1,5 @@
 use std::io::{self, IsTerminal, Write};
+use std::iter::once;
 use std::slice;
 
 use chrono::{DateTime, Local};
@@ -726,7 +727,6 @@ async fn join_prompt(
     Ok(Outcome::new(body, Fields::builder().values(values).build()))
 }
 
-/// A connected tool gets the prompt to paste; any other gets what connects it.
 fn join_prompt_fields(body: &Value, prompt: String) -> Vec<Field> {
     if let Some(tool) = body["connected_tool"].as_str() {
         return vec![
@@ -734,10 +734,19 @@ fn join_prompt_fields(body: &Value, prompt: String) -> Vec<Field> {
             Field::Multiline("Prompt", prompt),
         ];
     }
-    [("Message", "connect_message"), ("Connect", "connect_step")]
-        .into_iter()
-        .filter_map(|(label, field)| Some(Field::Multiline(label, body[field].as_str()?.into())))
-        .collect()
+    let step = body["connect_step"]
+        .as_str()
+        .map(|step| Field::Multiline("Connect", step.into()));
+    match body["connect_message"].as_str() {
+        Some(message) => once(Field::Multiline("Message", message.into()))
+            .chain(step)
+            .collect(),
+        // Without a message, only the prompt carries the join code.
+        None => step
+            .into_iter()
+            .chain([Field::Multiline("Prompt", prompt)])
+            .collect(),
+    }
 }
 
 fn choose_tool() -> Result<&'static str> {

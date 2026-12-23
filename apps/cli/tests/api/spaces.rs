@@ -1060,6 +1060,12 @@ async fn assert_join_connect_steps(server: &Server, space: &str, codex_prompt: &
             .as_str()
             .is_some_and(|message| message.contains("--config mcp_url='"))
     );
+    let cursor = server
+        .run(&["space", "join-prompt", space, "--tool", "cursor"])
+        .await;
+    assert_success(&cursor);
+    let stdout = String::from_utf8_lossy(&cursor.stdout);
+    assert!(stdout.contains("join_space"), "{stdout}");
 }
 
 #[expect(
