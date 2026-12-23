@@ -240,7 +240,16 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .col_expr(Column::UpdatedAt, Expr::value(stored_time(now)?))
             .col_expr(Column::RemovedCause, Expr::value(cause))
             .col_expr(Column::RemovedActorName, Expr::value(actor))
-            .col_expr(Column::RemovedAt, Expr::value(stored_time(now)?))
+            .col_expr(
+                Column::RemovedAt,
+                // A waiting rejoin keeps its admission date, so no leave date lists it as former.
+                Expr::case(
+                    Expr::col(Column::State).eq("pending"),
+                    Expr::col(Column::RemovedAt),
+                )
+                .finally(stored_time(now)?)
+                .into(),
+            )
             .filter(Column::Id.is_in(ids.iter().copied()))
             .filter(Column::AgentId.is_not_null())
             .filter(Column::State.is_in(["active", "pending"]))

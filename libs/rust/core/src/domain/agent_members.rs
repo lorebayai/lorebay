@@ -2454,6 +2454,7 @@ async fn save_agent_membership(
 ) -> Result<member::Model, AgentMembershipError> {
     let agent = require_stored_id(&input.agent.id)?;
     let now = stored_time(input.now)?;
+    let admitted_at = existing.as_ref().and_then(|member| member.admitted_at);
     let model = member::ActiveModel {
         id: Set(existing
             .as_ref()
@@ -2475,7 +2476,7 @@ async fn save_agent_membership(
         removed_cause: Set(None),
         removed_actor_name: Set(None),
         removed_at: Set(None),
-        admitted_at: Set((state == "active").then_some(now)),
+        admitted_at: Set((state == "active").then_some(now).or(admitted_at)),
     };
     let repo = MemberRepository::builder()
         .connection(write.transaction())
