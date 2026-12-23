@@ -262,7 +262,7 @@ async fn list_namespace_files_serves_results_to_a_person_only() -> Result<()> {
     let org = tenants.org_a.as_ref().unwrap();
     let files = format!("/v1/namespaces/{}/files", org.slug);
     let results = format!("{files}?view=results&limit=5");
-    let filtered = format!("{results}&space=ops");
+    let filtered = format!("{results}&folder=ops");
     let agent = server
         .host
         .mint_token(&tenants.alice, org, AuthKind::AgentSignIn)
