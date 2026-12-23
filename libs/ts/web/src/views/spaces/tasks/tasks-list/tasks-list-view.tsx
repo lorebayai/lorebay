@@ -539,11 +539,16 @@ function PagedRows({
     if (end > start) show([...starts, end]);
     if (!nextLoaded) onNext?.();
   }
+  // Every loaded row can be drawn above the fold these pages sit in; open on the next ones.
+  const empty = !rows.length && more && !loading && !failed;
+  useEffect(() => {
+    if (empty) onNext?.();
+  }, [empty, onNext]);
   const size = phone ? "touch" : "lg";
   const content = (
     <>
       {rows.slice(start, end).map(row)}
-      {(count > 20 || more) && (
+      {(count > 20 || more || starts.length > 1) && (
         <nav className={css.pager} aria-label="Task group pages">
           <Button
             size={size}
