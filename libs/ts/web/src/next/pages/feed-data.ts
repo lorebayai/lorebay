@@ -11,6 +11,8 @@ import {
 } from "../../api/catch-up";
 import { liveSlug } from "../../live/scope";
 import { call, WebApiError } from "../../server/caller";
+import { readAllSpaces } from "../../server/frame";
+import { walkMembers } from "../../server/people-data";
 import type { Search } from "./query-values";
 
 export const kindOptions = {
@@ -51,6 +53,11 @@ export type FeedPage = {
   cursor: string | null;
   asOf?: string;
 };
+type Actor = NonNullable<FeedCard["lines"][number]["actor"]>;
+export type ActorSource = {
+  space: string;
+  actors: (Actor & { username?: string })[];
+}[];
 type RetainedCard = { card: FeedCard; unseen: string[]; markId?: string };
 export type RetainedRead = { items: RetainedCard[]; asOf?: string };
 
@@ -177,6 +184,61 @@ export async function readUnseen(
     }
   }
   throw new WebApiError(503, "server.timeout", "problem");
+}
+
+async function spaceActors(
+  namespace: string,
+  space: string,
+): Promise<ActorSource[number]> {
+  const groups = await Promise.all(
+    [false, true].map((former) => walkMembers(namespace, space, former)),
+  ).catch((error: unknown) => {
+    const refused =
+      error instanceof WebApiError && [403, 404].includes(error.status);
+    if (refused) return [];
+    throw error;
+  });
+  return {
+    space,
+    actors: groups.flat().flatMap(({ person, agents }) => {
+      const { id, name, username } = person;
+      return [
+        { kind: "person" as const, id, name, username, sponsor: null },
+        ...agents
+          .filter(({ state }) => state !== "pending")
+          .map(({ agent }) => ({
+            kind: "agent" as const,
+            id: agent.id,
+            name: agent.name,
+            sponsor: { id, name },
+          })),
+      ];
+    }),
+  };
+}
+
+const ACTOR_SPACES_AT_ONCE = 8;
+
+/** Former members and removed agents too: the Feed keeps their changes. */
+export async function readActors(namespace: string, space?: string) {
+  const spaces = space
+    ? [space]
+    : (
+        await Promise.all([
+          readAllSpaces(namespace),
+          readAllSpaces(namespace, "archived"),
+        ])
+      )
+        .flat()
+        .map(({ slug }) => slug);
+  const actors: ActorSource = [];
+  for (let next = 0; next < spaces.length; next += ACTOR_SPACES_AT_ONCE) {
+    const batch = spaces.slice(next, next + ACTOR_SPACES_AT_ONCE);
+    actors.push(
+      ...(await Promise.all(batch.map((slug) => spaceActors(namespace, slug)))),
+    );
+  }
+  return actors;
 }
 
 export async function readFeed(

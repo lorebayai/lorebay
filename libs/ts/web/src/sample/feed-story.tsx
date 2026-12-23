@@ -70,6 +70,43 @@ import {
 } from "./spaces-shared";
 import css from "../views/spaces/spaces/space-content.module.css";
 
+const lateTask = routePath("task", {
+  namespace: world.org.slug,
+  space: "crew",
+  key: "T-18",
+});
+// A verdict given long after its delivery forms a card of its own.
+const lateVerdictCards: readonly StreamCard[] = [
+  {
+    id: "late-verdict",
+    space: "crew",
+    title: "Write the launch FAQ",
+    key: "T-18",
+    href: lateTask,
+    date: "Today",
+    time: "12 min ago",
+    author: "Priya Nair",
+    person: true,
+    changes: [
+      {
+        kind: "Results",
+        author: "Priya Nair",
+        person: true,
+        text: "Accepted version 2",
+        href: lateTask,
+      },
+    ],
+    covers: [
+      {
+        id: "launch-faq",
+        kind: "document",
+        title: "Write the launch FAQ",
+        version: 2,
+        state: "Accepted",
+      },
+    ],
+  },
+];
 const fields = ["space", "goal", "agent", "kind", "people"] as const;
 type Field = (typeof fields)[number];
 const labels: Record<Field, string> = {
@@ -265,7 +302,7 @@ function driveCard(
       .map(changePresentation),
     results: !!card.covers?.length && (
       <FileShelf
-        title={`Results from ${card.title}`}
+        title={card.covers[0]?.state ? "Result" : `Results from ${card.title}`}
         variant="attachments"
         items={card.covers.map((file) => {
           const record = libraryFiles.find(({ id }) => id === file.id);
@@ -274,6 +311,7 @@ function driveCard(
             title: file.title,
             preview: file.preview ?? resultThumbnail(file),
             note: file.detail,
+            state: file.state,
             href: record
               ? routePath("file", {
                   namespace: world.org.slug,
@@ -390,7 +428,9 @@ function FeedScenario({
       ? []
       : state === "worst-case"
         ? stressCards
-        : (capCards ?? cards);
+        : state === "late-verdict"
+          ? lateVerdictCards
+          : (capCards ?? cards);
   const actorId =
     inheritedReader?.access.id ??
     [...world.people].find((actor) => actor.name === profile.name)?.id ??

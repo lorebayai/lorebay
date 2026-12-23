@@ -89,6 +89,7 @@ export type FeedViewProps = {
     onChange: (value: FilterSelections) => void;
     getCount?: (value: FilterSelections) => number;
     phoneOpen?: boolean;
+    onOpenChange?: (open: boolean) => void;
     onMore: () => void;
     expanded: boolean;
   };
@@ -569,6 +570,7 @@ export function FeedView(props: FeedViewProps) {
             value={filter.value}
             onValueChange={filter.onChange}
             defaultOpen={filter.phoneOpen}
+            onOpenChange={filter.onOpenChange}
             getResultCount={filter.getCount}
             labels={{ results: (count) => `${String(count)} cards` }}
           />

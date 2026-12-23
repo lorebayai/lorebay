@@ -33,7 +33,7 @@ import {
   type FeedViewProps,
 } from "../../views/catch-up/catch-up/feed/feed-view";
 import { ActivityView } from "../../views/spaces/spaces/activity/activity-view";
-import type { FeedData, FeedPage, FeedScope } from "./feed-data";
+import type { ActorSource, FeedData, FeedPage, FeedScope } from "./feed-data";
 import { readCardStates, useFeedMarks } from "./feed-reading";
 import { useAddressQuery } from "./use-address-query";
 import { usePhone } from "./use-phone";
@@ -132,6 +132,8 @@ type Stream = {
   relatedIds: string[];
   pages: number;
   earlier?: FeedPage;
+  // Earlier card ids whose state read failed, for Try again.
+  missing: string[];
   awaitingBulkRead?: boolean;
 };
 
@@ -153,6 +155,7 @@ function stream(data: FeedData, access: Map<string, boolean>): Stream {
     cursor: data.cursor,
     relatedIds: data.relatedIds,
     pages: 0,
+    missing: [],
   };
 }
 
@@ -186,18 +189,61 @@ async function readPage<T>(
   return (await response.json()) as T;
 }
 
+const CARD_BATCH = 100;
+
 function cardStateQueries(scope: Scope, ids: Iterable<string>, seen: boolean) {
   const cards = [...new Set(ids)];
   const batches = [];
-  for (let index = 0; index < cards.length; index += 100) {
+  for (let index = 0; index < cards.length; index += CARD_BATCH) {
     batches.push(
       pageSearch(scope, "card_states", {
-        cards: cards.slice(index, index + 100).join(","),
+        cards: cards.slice(index, index + CARD_BATCH).join(","),
         ...(seen ? { seen: "1" } : {}),
       }),
     );
   }
   return batches;
+}
+
+/** The ids, unique and in query order, whose batch had no answer. */
+function unanswered(ids: readonly string[], answers: readonly unknown[]) {
+  return ids.filter((_, index) => !answers[Math.floor(index / CARD_BATCH)]);
+}
+
+function actorOptions(
+  source: ActorSource,
+  kind: "person" | "agent",
+  space?: string,
+  keep?: string,
+) {
+  // The second part tells apart people, or agents, who share a name.
+  const found = new Map<string, { name: string; detail?: string }>();
+  for (const group of source) {
+    const add = (id: string, name: string, detail?: string) => {
+      if (space && group.space !== space && id !== keep) return;
+      found.set(id, { name, detail: detail ?? found.get(id)?.detail });
+    };
+    for (const actor of group.actors) {
+      if (actor.kind === kind)
+        add(
+          actor.id,
+          actor.name,
+          kind === "agent" ? actor.sponsor?.name : actor.username,
+        );
+      if (kind === "person" && actor.sponsor)
+        add(actor.sponsor.id, actor.sponsor.name);
+    }
+  }
+  const names = [...found.values()].map(({ name }) => name);
+  return [...found]
+    .map(([value, { name, detail }]) => ({
+      value,
+      label:
+        detail && names.indexOf(name) !== names.lastIndexOf(name)
+          ? `${name} · ${detail}`
+          : name,
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label));
 }
 
 function project(
@@ -315,23 +361,25 @@ function project(
   }
 
   const lines = card.lines.flatMap(leaves);
-  const reviews = new Map<number, string>();
-  for (const line of lines) {
-    const reading = line.records[0]?.version;
+  const reviews = new Map<
+    string,
+    { record: (typeof lines)[number]["records"][number]; state: string }
+  >();
+  for (const { counts, records } of lines) {
+    const record = records[0];
+    const state = counts.verdict_accepted
+      ? "Accepted"
+      : counts.verdict_declined
+        ? "Declined"
+        : counts.task_returned
+          ? "Returned"
+          : undefined;
     if (
-      reading &&
-      (line.counts.verdict_accepted ||
-        line.counts.verdict_declined ||
-        line.counts.task_returned)
+      state &&
+      record?.version &&
+      record.version > (reviews.get(record.id)?.record.version ?? 0)
     )
-      reviews.set(
-        reading,
-        line.counts.verdict_accepted
-          ? "Accepted"
-          : line.counts.verdict_declined
-            ? "Declined"
-            : "Returned",
-      );
+      reviews.set(record.id, { record, state });
   }
   const delivery = lines.find(
     (line) =>
@@ -345,7 +393,43 @@ function project(
   );
   const file = delivery?.records[0];
   const title = delivery?.text.replace(/^result delivered: /u, "");
-  const review = file?.version && reviews.get(file.version);
+  const review = file && reviews.get(file.id);
+  const shelfItem = (
+    record: NonNullable<typeof file>,
+    heading: string,
+    state?: string,
+  ) => ({
+    id: record.id,
+    title: heading,
+    preview: { kind: "md" as const, head: heading, lines: [] },
+    state,
+    href: link(record),
+  });
+  const results = [
+    ...(file && title
+      ? [
+          shelfItem(
+            file,
+            title,
+            review?.record.version === file.version ? review.state : undefined,
+          ),
+        ]
+      : []),
+    // A late verdict's card has no delivery line to carry its state.
+    ...[...reviews.values()].flatMap(({ record, state }) =>
+      record.id !== file?.id && record.key
+        ? [
+            shelfItem(
+              record,
+              card.record.kind === "task" && card.record.id === record.id
+                ? card.record.title
+                : record.key,
+              state,
+            ),
+          ]
+        : [],
+    ),
+  ];
 
   return {
     id: card.id,
@@ -373,19 +457,11 @@ function project(
         label: line.text,
         changes: leaves(line).map(lineWords),
       })),
-    results: file && title && (
+    results: results.length > 0 && (
       <FileShelf
-        title="Result"
+        title={results.length === 1 ? "Result" : "Results"}
         variant="attachments"
-        items={[
-          {
-            id: file.id,
-            title,
-            preview: { kind: "md", head: title, lines: [] },
-            state: review || undefined,
-            href: link(file),
-          },
-        ]}
+        items={results}
       />
     ),
     recordByline: `${card.space.name} · ${time(card.newest_at)}`,
@@ -462,6 +538,8 @@ export function FeedClient({
   const acknowledged = useRef(new Set<string>());
   const [receipt, setReceipt] = useState<string>();
   const [refreshFailed, setRefreshFailed] = useState(false);
+  const [actors, setActors] = useState<ActorSource>();
+  const [sheet, setSheet] = useState(false);
   const loadRequest = useRef<AbortController>(undefined);
   const refreshRequest = useRef<AbortController>(undefined);
   const reading = view.source !== data || Boolean(view.awaitingBulkRead);
@@ -482,6 +560,37 @@ export function FeedClient({
       router.refresh();
     },
   );
+
+  const readActors = useEffectEvent((signal: AbortSignal) =>
+    readPage<{ actors: ActorSource }>(
+      webBase,
+      {
+        namespace: scope.namespace,
+        space: space?.slug,
+        activity: current.activity,
+        kind: [],
+      },
+      "actors",
+      {},
+      signal,
+    ),
+  );
+
+  useEffect(() => {
+    if (actors || !(expanded || sheet || query.agent || query.person)) return;
+    const controller = new AbortController();
+    readActors(controller.signal).then(
+      (answer) => {
+        setActors(answer.actors);
+      },
+      () => {
+        // The loaded rows' actors stay; opening the filter again reads again.
+      },
+    );
+    return () => {
+      controller.abort();
+    };
+  }, [actors, expanded, sheet, query.agent, query.person]);
 
   function cancelLoad() {
     loadRequest.current?.abort();
@@ -521,15 +630,52 @@ export function FeedClient({
       ...previous.keys(),
       ...held.keys(),
       ...history.map(({ id }) => id),
+      ...view.missing,
     ]);
     const results = await readCardStates(
       webBase,
       cardStateQueries(current, requested, Boolean(data.asOf)),
       signal,
     );
-    if (signal.aborted) return;
 
     const latest = new Map(fresh.map((row) => [row.card.id, row]));
+    // An updated card pushed past the pages read has no position to mark it with.
+    const wanted = new Set(
+      (data.asOf && !moreFailed ? results : [])
+        .flatMap((batch) => batch?.items ?? [])
+        .flatMap(({ card, unseen }) => {
+          const ids = [card.id, ...(card.requested_ids ?? [])];
+          const old = ids
+            .flatMap((id) => [previous.get(id), held.get(id)])
+            .filter((row) => row !== undefined);
+          const updated =
+            allowed(card) &&
+            changes(card).some((id) => unseen.includes(id)) &&
+            !ids.some((id) => latest.has(id)) &&
+            old.length > 0 &&
+            old.every(
+              (row) => version({ card: row.card }) !== version({ card }),
+            );
+          return updated ? [card.id] : [];
+        }),
+    );
+    try {
+      for (let cursor = at.cursor; wanted.size && cursor;) {
+        const page: FeedPage = await readPage(
+          webBase,
+          current,
+          "more",
+          { cursor },
+          signal,
+        );
+        for (const row of rows(page))
+          if (wanted.delete(row.card.id)) latest.set(row.card.id, row);
+        cursor = page.cursor;
+      }
+    } catch {
+      moreFailed = true;
+    }
+    if (signal.aborted) return;
     const ready: Row[] = [];
     const earlier: FeedCard[] = [];
     const staged: Row[] = [];
@@ -642,8 +788,17 @@ export function FeedClient({
     const nextBulk =
       stalePosition || withheld.length || failed ? undefined : at.bulk;
     const nextShown = combine(ready, []);
-    const nextEarlier =
-      view.earlier && !failed ? { ...view.earlier, items: earlier } : undefined;
+    const historyIds = new Set([
+      ...history.map(({ id }) => id),
+      ...view.missing,
+    ]);
+    const missing = unanswered([...requested], results).filter((id) =>
+      historyIds.has(id),
+    );
+    const nextEarlier = view.earlier && {
+      ...view.earlier,
+      items: earlier.sort(order),
+    };
     draw({
       ...at,
       shown: nextShown,
@@ -661,6 +816,7 @@ export function FeedClient({
         : at.relatedIds
       ).filter((id) => access.has(id)),
       earlier: nextEarlier,
+      missing: nextEarlier ? missing : [],
     });
     const drawable = new Set([
       ...nextShown.map(({ card }) => card.id),
@@ -790,6 +946,7 @@ export function FeedClient({
             relatedIds: [],
             pages: 0,
             earlier: undefined,
+            missing: [],
             bulk: undefined,
             awaitingBulkRead: true,
           }
@@ -835,33 +992,50 @@ export function FeedClient({
         !old || !old.asOf || version({ card: old.card }) !== version({ card })
       );
     };
-    async function historyItems(items: FeedCard[]) {
+    async function historyItems(ids: string[]) {
       const batches = await readCardStates(
         webBase,
-        cardStateQueries(
-          current,
-          items.map(({ id }) => id),
-          true,
-        ),
+        cardStateQueries(current, ids, true),
         controller.signal,
       );
-      if (batches.some((batch) => !batch)) throw new Error("Feed read failed");
-      return batches.flatMap((batch) =>
-        (batch?.items ?? []).flatMap(({ card, unseen }) =>
-          newCard(card) && !changes(card).some((id) => unseen.includes(id))
-            ? [card]
-            : [],
+      return {
+        items: batches.flatMap((batch) =>
+          (batch?.items ?? []).flatMap(({ card, unseen }) =>
+            newCard(card) && !changes(card).some((id) => unseen.includes(id))
+              ? [card]
+              : [],
+          ),
         ),
-      );
+        missing: unanswered(ids, batches),
+      };
     }
 
     let cursor = earlier ? historyBase?.cursor : view.cursor;
     try {
+      if (earlier && view.missing.length) {
+        const { items, missing } = await historyItems(view.missing);
+        if (controller.signal.aborted) return;
+        draw((before) => ({
+          ...before,
+          missing,
+          earlier: before.earlier && {
+            ...before.earlier,
+            items: combine(
+              rows({ items, cursor: null }),
+              rows(before.earlier),
+            ).map(({ card }) => card),
+          },
+        }));
+        setContinuation(undefined);
+        return;
+      }
+      const first =
+        earlier && !view.earlier
+          ? await historyItems((historyBase?.items ?? []).map(({ id }) => id))
+          : undefined;
+      if (first?.missing.length) throw new Error("Feed read failed");
       let page: FeedPage = {
-        items:
-          earlier && !view.earlier
-            ? await historyItems(historyBase?.items ?? [])
-            : [],
+        items: first?.items ?? [],
         cursor: cursor ?? null,
       };
       while (!page.items.length && cursor) {
@@ -973,33 +1147,17 @@ export function FeedClient({
       }),
     ),
   ];
-  const fields = (["person", "agent"] as const).map((id) => {
-    function options(spaceSlug?: string) {
-      const names = new Map<string, string>();
-      for (const { space, actors } of actorSource) {
-        if (id === "agent" && spaceSlug && space !== spaceSlug) continue;
-        for (const actor of actors) {
-          if (actor.kind === id) names.set(actor.id, actor.name);
-          if (actor.sponsor && id === "person")
-            names.set(actor.sponsor.id, actor.sponsor.name);
-        }
-      }
-      return [...names]
-        .map(([value, label]) => ({ value, label }))
-        .sort((a, b) => a.label.localeCompare(b.label));
-    }
-    return {
-      id,
-      label: id === "person" ? "Person" : "Agent",
-      single: true,
-      options: options(query.space),
-      optionsFor:
-        id === "agent" && !space
-          ? (value: Readonly<Record<string, readonly string[]>>) =>
-              options(value.space?.[0])
-          : undefined,
-    };
-  });
+  const allActors: ActorSource = [...actorSource, ...(actors ?? [])];
+  const fields = (["person", "agent"] as const).map((id) => ({
+    id,
+    label: id === "person" ? "Person" : "Agent",
+    single: true,
+    options: actorOptions(allActors, id, query.space, query[id]),
+    optionsFor: space
+      ? undefined
+      : (value: Readonly<Record<string, readonly string[]>>) =>
+          actorOptions(allActors, id, value.space?.[0], value[id]?.[0]),
+  }));
 
   const props = {
     navigation: nav,
@@ -1039,9 +1197,12 @@ export function FeedClient({
         const agent = value.agent?.[0];
         change({
           space: nextSpace,
+          // Core refuses an agent that isn't in the space.
           agent:
             nextSpace === query.space ||
-            fields[1]?.optionsFor?.(value).some(({ value }) => value === agent)
+            actorOptions(allActors, "agent", nextSpace).some(
+              (option) => option.value === agent,
+            )
               ? agent
               : undefined,
           person: value.person?.[0],
@@ -1052,6 +1213,7 @@ export function FeedClient({
       onMore: () => {
         expand(!expanded);
       },
+      onOpenChange: setSheet,
     },
     days: groupDays(
       shown.map(({ card }) => card),
@@ -1123,10 +1285,14 @@ export function FeedClient({
           ({ id }) =>
             ![...shown, ...pending].some(({ card }) => card.id === id),
         ))
-        ? view.earlier?.cursor === null
+        ? view.earlier?.cursor === null && !view.missing.length
           ? { kind: "end" }
           : {
-              kind: continuationKind("earlier"),
+              // A failed batch outranks the end of Earlier: its cards are still to read.
+              kind:
+                view.missing.length && continuationKind("earlier") !== "loading"
+                  ? "failed"
+                  : continuationKind("earlier"),
               load: () => {
                 void load("earlier");
               },
