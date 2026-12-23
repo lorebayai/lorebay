@@ -127,10 +127,16 @@ export function PersonalLandingView(props: PersonalLandingProps) {
   };
   if (!routeIsVisible(navigation, location === "home" ? "home" : "namespace"))
     return null;
-  if (!frame)
-    return (
+  if (!frame) {
+    const content = (
       <PersonalContent {...props} navigation={navigation} webBase={base} />
     );
+    return location === "spaces" ? (
+      <div className={css.workspace}>{content}</div>
+    ) : (
+      content
+    );
+  }
   return (
     <FrameWebBase.Provider value={base}>
       <AppFrame
