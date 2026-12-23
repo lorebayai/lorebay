@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { newIdempotencyKey } from "../../shell/action-result";
 import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
-import { Opening } from "../../shell/opening";
+import { OpenedSignal, Opening } from "../../shell/opening";
 import type { RouteNavigation } from "../../shell/route-navigation";
 import type {
   DecisionDetails,
@@ -451,6 +451,12 @@ export function FocusedRequestClient({
           namespace={currentModel.namespace}
           space={currentModel.spaceSlug}
           object={{ kind: "request", id: currentModel.id }}
+        />
+      )}
+      {currentModel.waitsOnReader && (
+        <OpenedSignal
+          namespace={currentModel.namespace}
+          request={currentModel.id}
         />
       )}
       {view}

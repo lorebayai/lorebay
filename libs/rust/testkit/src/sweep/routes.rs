@@ -148,6 +148,7 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "/v1/namespaces/{namespace}/spaces/{space}/personal-context",
     ),
     ("GET", "/v1/namespaces/{namespace}/tasks"),
+    ("GET", "/v1/namespaces/{namespace}/tasks/{task}"),
     ("GET", "/v1/namespaces/{namespace}"),
     ("GET", "/v1/namespaces/{namespace}/agents"),
     ("GET", "/v1/namespaces/{namespace}/agents/{agent}"),

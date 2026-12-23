@@ -341,6 +341,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | OkAgent
         | PassPersonRequest
         | RecordRequestPickup
+        | MarkRequestOpened
         | RecordSpaceContextDelivery
         | RefuseAgentFile
         | RegisterAgentFile
@@ -495,6 +496,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | OkAgent
         | PassPersonRequest
         | RecordRequestPickup
+        | MarkRequestOpened
         | RefuseAgentFile
         | RegisterAgentFile
         | RejectPersonRequest

@@ -71,6 +71,8 @@ export interface ReviewViewProps extends SceneNavigation {
   ) => GoalDecisionResult | Promise<GoalDecisionResult>;
   completedAction?: ReactNode;
   spaceBanner?: ReactNode;
+  /** Rendered while `proposal` is the one on screen. */
+  signal?: (proposal: ReviewProposal) => ReactNode;
   paneRef?: Ref<HTMLElement>;
   commentsFor?: (proposal: ReviewProposal) => RecordComments | undefined;
   editOnApprove?: boolean;
@@ -154,6 +156,7 @@ function KnowledgeReview({
   onSettle,
   completedAction,
   spaceBanner,
+  signal,
   paneRef,
   commentsFor,
   editOnApprove = true,
@@ -424,6 +427,7 @@ function KnowledgeReview({
       </header>
       {spaceBanner}
       <OutcomeLine outcome={outcome} />
+      {current && signal?.(current)}
       <div
         className={css.split}
         data-single={!current || undefined}

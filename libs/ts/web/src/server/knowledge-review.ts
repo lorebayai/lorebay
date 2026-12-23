@@ -51,6 +51,8 @@ export interface KnowledgeReviewData {
   bindings: Readonly<Record<string, ProposalChangeBinding>>;
   focusedKey?: string;
   focusedRequestId?: string;
+  /** Request IDs by review row, for the rows that wait on the viewer. */
+  waitingOnViewer: Readonly<Record<string, string>>;
   ruleLimit?: RuleLimit;
 }
 
@@ -587,8 +589,22 @@ export async function readKnowledgeReviewData({
     waiting,
     hiddenRules,
     bindings,
+    waitingOnViewer: Object.fromEntries(
+      detailed
+        .filter(
+          (req) =>
+            req.status === "pending" &&
+            !!viewerPersonId &&
+            req.waits_on?.id === viewerPersonId,
+        )
+        .map((req) => [req.key ?? req.id, req.id]),
+    ),
     ...(focusedKey ? { focusedKey } : {}),
-    ...(focus ? { focusedRequestId: focus.id } : {}),
+    ...(focus
+      ? {
+          focusedRequestId: focus.id,
+        }
+      : {}),
     ...(ruleLimit ? { ruleLimit } : {}),
   };
 }

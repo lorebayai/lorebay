@@ -25,7 +25,8 @@ use lorebay_core::{
     claim_task, create_task, decline_task, decode_task_id, encode_task_id, finish_task,
     list_namespace_tasks, list_task_groups, plan_task, read_checkpoint, read_review_outcome,
     read_task, read_task_by_id, read_task_history, read_task_outline, read_task_verdict,
-    read_verified_item, return_task as core_return_task, review_task, verify_task,
+    read_verified_item, record_task_opening_if_needed, return_task as core_return_task,
+    review_task, verify_task,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::WriteOutcome;
@@ -43,7 +44,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::WebApiState;
-use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
+use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller, opening_id};
 use crate::files::{LinkRecordResponse, SpaceFileResponse};
 use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::pagination::{api_items, api_page, page_options};
@@ -505,6 +506,12 @@ pub(crate) struct TaskPath {
     pub(crate) task: Secret<String>,
 }
 
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct NamespaceTaskPath {
+    task: Secret<String>,
+}
+
 #[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
 #[into_params(parameter_in = Query)]
 #[builder(field_defaults(setter(into)))]
@@ -537,6 +544,8 @@ pub(crate) struct ReadTaskQuery {
     include_outline: bool,
     #[serde(default)]
     include_results: bool,
+    /// The opening's UUIDv7, which the web sends once a failed task is on screen.
+    opening: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, ToSchema)]
@@ -2448,15 +2457,7 @@ pub(crate) async fn read<S: WebApiState>(
     page: Result<PageQuery, ProblemResponse>,
     query: Result<ApiQuery<ReadTaskQuery>, ApiProblem>,
 ) -> Result<Json<TaskResponse>, ApiProblem> {
-    let include = match query {
-        Ok(ApiQuery(query)) if TaskInclude::previews(&caller, query.included()) => {
-            Some(TaskInclude::Preview(checkpoint_size))
-        }
-        query => {
-            let page = page?;
-            query?.0.include(&caller, &page)?
-        }
-    };
+    let (include, opening) = read_arguments(&state, &caller, (page, query))?;
     let task = read_task(
         state.library(),
         &caller,
@@ -2465,6 +2466,45 @@ pub(crate) async fn read<S: WebApiState>(
         include,
     )
     .await?;
+    record_task_opening_if_needed(state.library(), &caller, &task, opening).await?;
+    Ok(Json(task.try_into()?))
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/namespaces/{namespace}/tasks/{task}",
+    operation_id = "get_namespace_task",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("task" = String, Path, description = "The task's ID"),
+        PageQuery,
+        ReadTaskQuery,
+    ),
+    responses(
+        (status = 200, body = TaskResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "A refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+    )
+)]
+pub(crate) async fn read_by_id<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<NamespaceTaskPath>,
+    page: Result<PageQuery, ProblemResponse>,
+    query: Result<ApiQuery<ReadTaskQuery>, ApiProblem>,
+) -> Result<Json<TaskResponse>, ApiProblem> {
+    let (include, opening) = read_arguments(&state, &caller, (page, query))?;
+    let task = read_task_by_id(state.library(), &caller, path.task.expose(), include).await?;
+    record_task_opening_if_needed(state.library(), &caller, &task, opening).await?;
     Ok(Json(task.try_into()?))
 }
 
@@ -2967,9 +3007,35 @@ pub(crate) async fn cancel<S: WebApiState>(
     Ok(Json(task.try_into()?))
 }
 
+// The include and the opening a task read asks for.
+fn read_arguments<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    (page, query): (
+        Result<PageQuery, ProblemResponse>,
+        Result<ApiQuery<ReadTaskQuery>, ApiProblem>,
+    ),
+) -> Result<(Option<TaskInclude>, Option<Uuid>), ApiProblem> {
+    let opening = match &query {
+        Ok(ApiQuery(query)) => opening_id(state, query.opening.as_deref())?,
+        Err(_) => None,
+    };
+    let include = match query {
+        Ok(ApiQuery(query)) if TaskInclude::previews(caller, query.included()) => {
+            Some(TaskInclude::Preview(checkpoint_size))
+        }
+        query => {
+            let page = page?;
+            query?.0.include(caller, &page)?
+        }
+    };
+    Ok((include, opening))
+}
+
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
         .route("/namespaces/{namespace}/tasks", get(list_namespace::<S>))
+        .route("/namespaces/{namespace}/tasks/{task}", get(read_by_id::<S>))
         .route(
             "/namespaces/{namespace}/spaces/{space}/tasks",
             get(list::<S>).post(create::<S>),
