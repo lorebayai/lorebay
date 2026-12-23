@@ -1689,19 +1689,16 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         AddMember | ChangeMember | ChangeSpace | RemoveMember | RotateJoinCode => {
             Ok(RepeatAccess::Roles(CHANGE_ROLES))
         }
-        AcceptTask
-        | AddComment
+        AddComment
         | DismissKnowledge
         | ChangeKnowledgeEntry
         | CreateKnowledgeEntry
         | CreateSpace
         | DeclineAgent
-        | DeclineTask
         | DeleteComment
         | DeleteKnowledgeEntry
         | EditComment
         | OkAgent
-        | ReturnTask
         | RollBackKnowledgeEntry
         | RuleKnowledge => {
             caller.person()?;
@@ -1790,10 +1787,13 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | RevisePersonRequest
         | SubmitPersonRequest
         | VerifyTask
+        | AcceptTask
+        | DeclineTask
         | RejectPersonRequest
         | ApprovePersonRequest
         | NotMeKnowledge
         | NotMeRequest
+        | ReturnTask
         | WithdrawPersonRequest => Ok(RepeatAccess::Roles(WRITE_ROLES)),
     }
 }

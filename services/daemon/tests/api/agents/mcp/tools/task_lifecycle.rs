@@ -1343,8 +1343,13 @@ async fn assert_mcp_person_only_and_returned(
             json!({"task_id": task_id, "version": 1, "reason": "not_needed"}),
         ),
     ] {
+        let expected = if tool == "accept_task" {
+            "request.relay_not_allowed"
+        } else {
+            "validation.failed"
+        };
         let err = call_error(server, alice_agent, tool, args).await;
-        assert_eq!(err["code"], "caller.person_only");
+        assert_eq!(err["code"], expected);
     }
     let returned = request(
         server,

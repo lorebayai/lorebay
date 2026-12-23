@@ -7,7 +7,7 @@ use futures_util::future::BoxFuture;
 use lorebay_auth::{WEB_API_SURFACE, caller_resolver};
 use lorebay_core::{Caller, CallerResolver, FileStreams, LibraryState, LiveBus, PreviewError};
 use lorebay_types::Parts;
-use lorebay_web_api::{GrantRequest, IssueItem, RenewItem, UploadSlots, WebApiState};
+use lorebay_web_api::{GrantRequest, IssueItem, OpenedGrant, RenewItem, UploadSlots, WebApiState};
 
 use crate::AppState;
 use crate::preview_grants::PreviewGrants;
@@ -127,5 +127,12 @@ impl WebApiState for AppState {
         tokens: &'a [String],
     ) -> BoxFuture<'a, Result<Vec<RenewItem>, PreviewError>> {
         Box::pin(self.web_api.preview_grants.renew(caller, namespace, tokens))
+    }
+
+    fn open_preview_grant<'a>(
+        &'a self,
+        token: &'a str,
+    ) -> BoxFuture<'a, anyhow::Result<Option<OpenedGrant>>> {
+        Box::pin(self.web_api.preview_grants.open(token))
     }
 }

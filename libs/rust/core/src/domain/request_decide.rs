@@ -1180,7 +1180,7 @@ async fn decide(
     let quote = input.quote.take();
     let relay_target = RelayTarget::Request(&row);
     let act_name = relay_act(operation);
-    let relay = relay_context(write, caller, &row, relay_target, (quote, act_name)).await?;
+    let relay = relay_context(write, caller, relay_target, (quote, act_name)).await?;
     let mut cleaner = TextSanitizer::new();
     clean_decision(&row, operation, &mut input, &mut cleaner)?;
     let mut removed = cleaner.into_removals();
@@ -1310,7 +1310,7 @@ async fn validate_decider(
         if caller.is_agent() {
             let act = relay_act(operation);
             let target = RelayTarget::Request(row);
-            let words = refusal_words(write, caller, row, target, act).await?;
+            let words = refusal_words(write, caller, target, act).await?;
             return Err(PersonRequestError::NotDecider(format!(
                 "{} It waits on {name}, so {name} {} at {}.",
                 words.prefix,
@@ -1579,22 +1579,13 @@ async fn resolve_immediate(
     }
     let (decided_channel, decided_device) = decided_channel_and_device(caller);
     let decision = Uuid::now_v7();
-    if let Some(mut hold) = hold
-        && hold.state == "held"
-    {
-        hold.state = "beaten".into();
-        hold.beaten_by = stored_id(caller.person_id());
-        hold.beaten_channel = Some(decided_channel.into());
-        // Names the relay whose words the beaten pick reads, even once that decision is voided.
-        hold.decision_id = relay.is_some().then_some(decision);
-        hold.beaten_at = Some(now.fixed_offset());
-        hold.updated_at = now.fixed_offset();
-        RequestHoldRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .update(hold.into_active_model().reset_all())
-            .await?;
-    }
+    mark_beaten_hold(
+        write,
+        caller,
+        hold,
+        (decision, decided_channel, relay.is_some(), now),
+    )
+    .await?;
     row.status = "resolved".into();
     row.decided_by = stored_id(caller.person_id());
     row.decided_at = Some(now.fixed_offset());
@@ -1609,7 +1600,9 @@ async fn resolve_immediate(
     if let Some(relay) = relay {
         let mapped = row.resolution_option_id;
         let recorded = (None, decision, relay_act(operation), None, mapped);
-        relay.record(write, caller, row, recorded).await?;
+        relay
+            .record(write, caller, RelayTarget::Request(row), recorded)
+            .await?;
     }
     host_effect(write, row, &decider, (operation, &input)).await?;
     request_event(write, caller, row, operation, Some("pending")).await?;
@@ -1626,6 +1619,30 @@ async fn resolve_immediate(
             ),
         );
     }
+    Ok(())
+}
+
+async fn mark_beaten_hold(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    hold: Option<space_request_hold::Model>,
+    (decision, decided_channel, has_relay, now): (Uuid, &str, bool, DateTime<Utc>),
+) -> Result<(), PersonRequestError> {
+    let Some(mut hold) = hold.filter(|row| row.state == "held") else {
+        return Ok(());
+    };
+    hold.state = "beaten".into();
+    hold.beaten_by = stored_id(caller.person_id());
+    hold.beaten_channel = Some(decided_channel.into());
+    // Names the relay whose words the beaten pick reads, even once that decision is voided.
+    hold.decision_id = has_relay.then_some(decision);
+    hold.beaten_at = Some(now.fixed_offset());
+    hold.updated_at = now.fixed_offset();
+    RequestHoldRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(hold.into_active_model().reset_all())
+        .await?;
     Ok(())
 }
 
@@ -1778,6 +1795,7 @@ async fn decline_attached_members(
                 BTreeMap::from([
                     ("member_state".into(), serde_json::json!("declined")),
                     ("membership_changed".into(), serde_json::json!(true)),
+                    ("server_ok".into(), serde_json::json!(true)),
                 ]),
             );
         }

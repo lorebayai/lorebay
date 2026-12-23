@@ -1450,7 +1450,7 @@ fn request_relay() -> TableCreateStatement {
         .col(uuid(R::Id).primary_key())
         .col(uuid(R::TenantId))
         .col(uuid(R::SpaceId))
-        .col(uuid(R::RequestId))
+        .col(uuid_null(R::RequestId))
         .col(uuid_null(R::ProposalId))
         .col(uuid_null(R::KnowledgeId))
         .col(big_integer_null(R::Version))
@@ -1485,6 +1485,9 @@ fn request_relay() -> TableCreateStatement {
                 "decline_request",
                 "decline_knowledge",
                 "approve_knowledge",
+                "accept_task",
+                "return_task",
+                "decline_task",
             ]),
         ))
         .check((
@@ -1576,6 +1579,18 @@ fn request_relay_checks(table: &mut TableCreateStatement) {
                     .add(Expr::col(R::VoidedAt).is_not_null()),
             ),
     ));
+    request_relay_target_checks(table);
+    table.index(
+        Index::create()
+            .name("space_request_relay_knowledge_id_version_key")
+            .unique()
+            .col(R::KnowledgeId)
+            .col(R::Version),
+    );
+}
+
+fn request_relay_target_checks(table: &mut TableCreateStatement) {
+    use SpaceRequestRelay as R;
     table.check((
         "space_request_relay_version_check",
         Cond::any()
@@ -1614,11 +1629,10 @@ fn request_relay_checks(table: &mut TableCreateStatement) {
             .add(Expr::col(R::MappedOptionId).is_null())
             .add(Expr::col(R::Operation).eq("answer_request")),
     ));
-    table.index(
-        Index::create()
-            .name("space_request_relay_knowledge_id_version_key")
-            .unique()
-            .col(R::KnowledgeId)
-            .col(R::Version),
-    );
+    table.check((
+        "space_request_relay_request_id_check",
+        Cond::any()
+            .add(Expr::col(R::RequestId).is_not_null())
+            .add(Expr::col(R::Operation).is_in(["accept_task", "return_task", "decline_task"])),
+    ));
 }

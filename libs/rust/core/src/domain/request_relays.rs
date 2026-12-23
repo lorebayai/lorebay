@@ -2,10 +2,10 @@ use sea_orm::Set;
 use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
-use super::request_ask::{clean_text, invalid, space_request_destination};
+use super::request_ask::{clean_text, invalid, space_request_destination, space_task_destination};
 use super::{CHECKPOINT_MAX_CHARACTERS, PersonRequestError, agent_join_destination};
 use crate::domain::stored::{require_stored_id, stored_time};
-use crate::entity::{space_knowledge, space_person_request, space_request_relay};
+use crate::entity::{space_knowledge, space_person_request, space_request_relay, space_task};
 use crate::repository::{
     PersonRepository, RequestRelayRepository, SpaceRepository, TaskRepository,
 };
@@ -22,41 +22,51 @@ pub(super) type RelayedDecision = (
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum RelayAct {
+    AcceptTask,
     Answer,
     Approve,
     ApproveRequest,
     Decide,
     Decline,
     DeclineRequest,
+    DeclineTask,
+    ReturnTask,
     TakeBack,
 }
 
 impl RelayAct {
     pub(super) fn does(self) -> &'static str {
         match self {
+            Self::AcceptTask => "accepts it",
             Self::Answer => "answers it",
             Self::Approve | Self::ApproveRequest => "approves it",
             Self::Decide => "decides it",
-            Self::Decline | Self::DeclineRequest => "declines it",
+            Self::Decline | Self::DeclineRequest | Self::DeclineTask => "declines it",
+            Self::ReturnTask => "returns it",
             Self::TakeBack => "takes it back",
         }
     }
     fn verb(self) -> &'static str {
         match self {
+            Self::AcceptTask => "accepted",
             Self::Answer => "answered",
             Self::Approve | Self::ApproveRequest => "approved",
             Self::Decide => "decided",
-            Self::Decline | Self::DeclineRequest => "declined",
+            Self::Decline | Self::DeclineRequest | Self::DeclineTask => "declined",
+            Self::ReturnTask => "returned",
             Self::TakeBack => "taken back",
         }
     }
     fn operation(self) -> Option<&'static str> {
         match self {
+            Self::AcceptTask => Some("accept_task"),
             Self::Answer => Some("answer_request"),
             Self::Approve => Some("approve_knowledge"),
             Self::ApproveRequest => Some("approve_request"),
             Self::Decline => Some("decline_knowledge"),
             Self::DeclineRequest => Some("decline_request"),
+            Self::DeclineTask => Some("decline_task"),
+            Self::ReturnTask => Some("return_task"),
             Self::Decide | Self::TakeBack => None,
         }
     }
@@ -65,16 +75,49 @@ impl RelayAct {
 /// What a relay decides, which words its refusals.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum RelayTarget<'a> {
-    Entry(&'a space_knowledge::Model),
+    Entry(&'a space_person_request::Model, &'a space_knowledge::Model),
     Request(&'a space_person_request::Model),
+    Result {
+        task: &'a space_task::Model,
+        version: i64,
+        request: Option<&'a space_person_request::Model>,
+    },
 }
 
-impl RelayTarget<'_> {
+impl<'a> RelayTarget<'a> {
     fn space(self) -> Result<Uuid, PersonRequestError> {
         match self {
-            Self::Entry(entry) => Ok(entry.space_id),
+            Self::Entry(_, entry) => Ok(entry.space_id),
             Self::Request(row) => row.space_id.ok_or(PersonRequestError::NotFound),
+            Self::Result { task, .. } => Ok(task.space_id),
         }
+    }
+
+    fn tenant(self) -> Uuid {
+        match self {
+            Self::Entry(parent, _) | Self::Request(parent) => parent.tenant_id,
+            Self::Result { task, .. } => task.tenant_id,
+        }
+    }
+
+    fn request(self) -> Option<&'a space_person_request::Model> {
+        match self {
+            Self::Entry(parent, _) | Self::Request(parent) => Some(parent),
+            Self::Result { request, .. } => request,
+        }
+    }
+
+    fn quote_location(self) -> Result<String, PersonRequestError> {
+        let key = match self {
+            Self::Result { task, .. } => format_key(KeyKind::Task, task.number),
+            Self::Entry(parent, _) | Self::Request(parent) => format_key(
+                KeyKind::Request,
+                parent
+                    .number
+                    .ok_or_else(|| anyhow::anyhow!("Missing request number"))?,
+            ),
+        };
+        Ok(format!("{key}'s relay quote"))
     }
 }
 
@@ -86,26 +129,24 @@ pub(super) struct RelayContext {
 
 pub(super) struct RelayWords {
     pub prefix: String,
-    person: String,
+    pub person: String,
     pub link: String,
-    agent: String,
+    pub agent: String,
 }
 
 pub(super) async fn relay_context(
     write: &Write<'_>,
     caller: &Caller,
-    parent: &space_person_request::Model,
     target: RelayTarget<'_>,
     (quote, act): (Option<String>, RelayAct),
 ) -> Result<Option<RelayContext>, PersonRequestError> {
-    let sign_in = relay_gate(write, caller, parent, target, (quote.is_some(), act)).await?;
-    relay_words(write, caller, parent, target, (sign_in, quote, act)).await
+    let sign_in = relay_gate(write, caller, target, (quote.is_some(), act)).await?;
+    relay_words(write, caller, target, (sign_in, quote, act)).await
 }
 
 pub(super) async fn relay_gate(
     write: &Write<'_>,
     caller: &Caller,
-    parent: &space_person_request::Model,
     target: RelayTarget<'_>,
     (has_quote, act): (bool, RelayAct),
 ) -> Result<Option<RelaySignIn>, PersonRequestError> {
@@ -124,7 +165,7 @@ pub(super) async fn relay_gate(
         .await?
         .ok_or(CallerError::AgentNotFound)?;
     if sign_in.posts {
-        let words = refusal_words(write, caller, parent, target, act).await?;
+        let words = refusal_words(write, caller, target, act).await?;
         let action = act.does();
         return Err(PersonRequestError::RelayNotAllowed(format!(
             "{} {} posts in a shared channel, so {} {action} at {}.",
@@ -137,25 +178,18 @@ pub(super) async fn relay_gate(
 pub(super) async fn relay_words(
     write: &Write<'_>,
     caller: &Caller,
-    parent: &space_person_request::Model,
     target: RelayTarget<'_>,
     (sign_in, quote, act): (Option<RelaySignIn>, Option<String>, RelayAct),
 ) -> Result<Option<RelayContext>, PersonRequestError> {
     let Some(sign_in) = sign_in else {
         return Ok(None);
     };
-    let key = format_key(
-        KeyKind::Request,
-        parent
-            .number
-            .ok_or_else(|| anyhow::anyhow!("Missing request number"))?,
-    );
-    let location = format!("{key}'s relay quote");
+    let location = target.quote_location()?;
     let mut cleaner = TextSanitizer::new();
     let mut quote = quote;
     cleaner.clean_optional(&mut quote, &location);
     let Some(mut quote) = quote.filter(|quote| !quote.trim().is_empty()) else {
-        let words = refusal_words(write, caller, parent, target, act).await?;
+        let words = refusal_words(write, caller, target, act).await?;
         return Err(invalid(
             "quote",
             &format!(
@@ -181,54 +215,87 @@ pub(super) async fn relay_words(
 pub(super) async fn refusal_words(
     write: &Write<'_>,
     caller: &Caller,
-    parent: &space_person_request::Model,
     target: RelayTarget<'_>,
     act: RelayAct,
 ) -> Result<RelayWords, PersonRequestError> {
     let space = target.space().ok();
-    let names = relay_names(write, caller, parent, space).await?;
+    let parent = target.request();
+    let names = relay_names(write, caller, target, space).await?;
     // A Host request in no space has no number, so its words name no key.
-    let key = parent.number.map_or_else(String::new, |number| {
-        format!(" ({})", format_key(KeyKind::Request, number))
-    });
-    let (asker, verb) = (names.asker, act.verb());
+    let key = parent
+        .and_then(|row| row.number)
+        .map_or_else(String::new, |number| {
+            format!(" ({})", format_key(KeyKind::Request, number))
+        });
+    let verb = act.verb();
     let prefix = match target {
-        RelayTarget::Entry(entry) => {
-            format!("{asker}'s change to {} isn't {verb} yet{key}.", entry.path)
+        RelayTarget::Entry(_, entry) => {
+            format!(
+                "{}'s change to {} isn't {verb} yet{key}.",
+                names.asker, entry.path
+            )
         }
         RelayTarget::Request(row) => {
             let subject = request_subject(write, caller, row).await?;
-            format!("{asker}'s {subject} isn't {verb} yet{key}.")
+            format!("{}'s {subject} isn't {verb} yet{key}.", names.asker)
+        }
+        RelayTarget::Result { task, version, .. } => {
+            let task_key = format_key(KeyKind::Task, task.number);
+            format!("{task_key}'s v{version} isn't {verb} yet.")
         }
     };
-    let link = match space {
-        Some(space) => {
-            space_request_destination(
-                write.transaction(),
-                &write.state().settings().web_base,
-                &caller.tenant_id,
-                space,
-                parent
-                    .number
-                    .ok_or_else(|| anyhow::anyhow!("Missing request number"))?,
-            )
-            .await?
-        }
-        None => agent_join_destination(
-            write.transaction(),
-            &write.state().settings().web_base,
-            &caller.tenant_id,
-            &parent.id.to_string(),
-        )
-        .await
-        .map_err(anyhow::Error::from)?,
-    };
+    let link = refusal_destination(write, caller, target).await?;
     Ok(RelayWords {
         prefix,
         person: names.person,
         link,
         agent: names.agent,
     })
+}
+
+async fn refusal_destination(
+    write: &Write<'_>,
+    caller: &Caller,
+    target: RelayTarget<'_>,
+) -> Result<String, PersonRequestError> {
+    let base = &write.state().settings().web_base;
+    match target {
+        RelayTarget::Result {
+            task,
+            request: None,
+            ..
+        } => {
+            space_task_destination(
+                write.transaction(),
+                base,
+                &caller.tenant_id,
+                task.space_id,
+                task.number,
+            )
+            .await
+        }
+        RelayTarget::Request(parent) if parent.space_id.is_none() => Ok(agent_join_destination(
+            write.transaction(),
+            base,
+            &caller.tenant_id,
+            &parent.id.to_string(),
+        )
+        .await
+        .map_err(anyhow::Error::from)?),
+        RelayTarget::Entry(parent, _)
+        | RelayTarget::Request(parent)
+        | RelayTarget::Result {
+            request: Some(parent),
+            ..
+        } => {
+            let space = target.space()?;
+            let number = parent
+                .number
+                .ok_or_else(|| anyhow::anyhow!("Missing request number"))?;
+            space_request_destination(write.transaction(), base, &caller.tenant_id, space, number)
+                .await
+        }
+    }
 }
 
 struct RelayNames {
@@ -240,19 +307,21 @@ struct RelayNames {
 async fn relay_names(
     write: &Write<'_>,
     caller: &Caller,
-    parent: &space_person_request::Model,
+    target: RelayTarget<'_>,
     space: Option<Uuid>,
 ) -> Result<RelayNames, PersonRequestError> {
+    let parent_asker = match target {
+        RelayTarget::Entry(parent, _) | RelayTarget::Request(parent) => Some(parent),
+        RelayTarget::Result { .. } => None,
+    };
+    let mut person_ids = vec![caller.person_id().to_owned()];
+    if let Some(parent) = parent_asker {
+        person_ids.push(parent.requested_by.to_string());
+    }
     let people = PersonRepository::builder()
         .connection(write.transaction())
         .build()
-        .by_ids(
-            &caller.tenant_id,
-            &[
-                parent.requested_by.to_string(),
-                caller.person_id().to_owned(),
-            ],
-        )
+        .by_ids(&caller.tenant_id, &person_ids)
         .await?;
     let name = |id| {
         people
@@ -270,13 +339,13 @@ async fn relay_names(
     if let Some((id, agent)) = caller.agent_id().zip(caller.agent.as_ref()) {
         agents.entry(id).or_insert_with(|| agent.name.clone());
     }
-    let asker = if parent.reverses_decision.is_some() {
-        "Lorebay".to_owned()
-    } else {
-        match parent.requester_agent_id {
+    let asker = match parent_asker {
+        Some(parent) if parent.reverses_decision.is_some() => "Lorebay".to_owned(),
+        Some(parent) => match parent.requester_agent_id {
             Some(id) => super::agent_names::agent_name(&agents, id)?,
             None => name(parent.requested_by)?.to_owned(),
-        }
+        },
+        None => String::new(),
     };
     Ok(RelayNames {
         agent: super::agent_names::agent_name(
@@ -340,7 +409,7 @@ impl RelayContext {
         &self,
         write: &Write<'_>,
         caller: &Caller,
-        parent: &space_person_request::Model,
+        target: RelayTarget<'_>,
         (proposal, decision, act, approved, mapped): RelayedDecision,
     ) -> Result<(), PersonRequestError> {
         let at = stored_time(write.now_millis()?)?;
@@ -349,9 +418,9 @@ impl RelayContext {
             .build()
             .insert(space_request_relay::ActiveModel {
                 id: Set(decision),
-                tenant_id: Set(parent.tenant_id),
-                space_id: Set(parent.space_id.ok_or(PersonRequestError::NotFound)?),
-                request_id: Set(parent.id),
+                tenant_id: Set(target.tenant()),
+                space_id: Set(target.space()?),
+                request_id: Set(target.request().map(|row| row.id)),
                 proposal_id: Set(proposal),
                 operation: Set(act
                     .operation()
@@ -392,8 +461,8 @@ pub(super) async fn kept_from_relay(
     entry: &space_knowledge::Model,
     rule: bool,
 ) -> Result<PersonRequestError, PersonRequestError> {
-    let target = RelayTarget::Entry(entry);
-    let words = refusal_words(write, caller, parent, target, RelayAct::Approve).await?;
+    let target = RelayTarget::Entry(parent, entry);
+    let words = refusal_words(write, caller, target, RelayAct::Approve).await?;
     let detail = if rule {
         format!(
             "The change to {} isn't approved yet. It changes a Rule, so {} approves it at {}.",
@@ -415,7 +484,7 @@ pub(super) async fn kept_for_web(
     row: &space_person_request::Model,
 ) -> Result<PersonRequestError, PersonRequestError> {
     let target = RelayTarget::Request(row);
-    let words = refusal_words(write, caller, row, target, RelayAct::Decide).await?;
+    let words = refusal_words(write, caller, target, RelayAct::Decide).await?;
     Ok(PersonRequestError::RelayNotAllowed(format!(
         "{} Only the step-up page takes this decision, so {} decides it at {}.",
         words.prefix, words.person, words.link

@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use super::agent_names::{agent_name, agent_names};
 use super::id::primary_key;
+use super::key::{KeyKind, format_key};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::task_result_sections::{
@@ -19,16 +20,17 @@ use super::task_result_sections::{
     resolve_verified_checkpoints, snapshot_deliverables,
 };
 use super::task_review::{TaskReviewState, unreviewed_to_review_words};
-use super::task_verdicts::{TaskVerdict, build_verdicts_by_result};
+use super::task_verdicts::{TaskVerdict, VerdictResultMeta, build_verdicts_by_result};
 use super::task_verified::{insert_verified_items, load_verified_for_results};
 use super::tasks::task_in_space;
 use super::{Page, PageOptions, TaskError, TaskResult};
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::{space_person_request, space_task, space_task_result};
 use crate::repository::{
-    CheckpointRepository, PersonRequestRepository, TaskResultDecisionRepository,
-    TaskResultDeliverableRepository, TaskResultOpenNoteRepository, TaskResultRepository,
-    TaskVerdictRepository, TaskVerifiedItemRepository, TaskVerifiedOutcomeRepository,
+    CheckpointRepository, PersonRequestRepository, RequestRelayRepository,
+    TaskResultDecisionRepository, TaskResultDeliverableRepository, TaskResultOpenNoteRepository,
+    TaskResultRepository, TaskVerdictRepository, TaskVerifiedItemRepository,
+    TaskVerifiedOutcomeRepository,
 };
 use crate::{CallTarget, Caller, LibraryState, OperationHandle};
 
@@ -204,6 +206,11 @@ pub(super) async fn delete_results_for_task(
     if result_ids.is_empty() {
         return Ok(());
     }
+    RequestRelayRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_for_results(&result_ids)
+        .await?;
     verdicts.delete_for_results(&result_ids).await?;
     let item_repo = TaskVerifiedItemRepository::builder()
         .connection(transaction)
@@ -510,7 +517,10 @@ pub(super) fn result_version(
     context: &ResultVersionContext<'_>,
 ) -> Result<TaskResultVersion, TaskError> {
     let review = TaskReviewState::try_from(row.review_state.as_str())?;
-    let review_revision = verdicts.last().map_or(0, |verdict| verdict.sequence);
+    let review_revision = verdicts
+        .iter()
+        .rfind(|verdict| verdict.voided_by.is_none())
+        .map_or(0, |verdict| verdict.sequence);
     let person = context
         .names
         .get(&row.person_id.to_string())
@@ -550,8 +560,20 @@ async fn load_result_reviews(
     rows: &[space_task_result::Model],
 ) -> Result<ResultReviewExtras, TaskError> {
     let result_ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
-    let result_versions: HashMap<Uuid, i64> =
-        rows.iter().map(|row| (row.id, row.version)).collect();
+    let task_key = format_key(KeyKind::Task, task.number);
+    let result_meta: HashMap<Uuid, VerdictResultMeta> = rows
+        .iter()
+        .map(|row| {
+            (
+                row.id,
+                VerdictResultMeta {
+                    version: row.version,
+                    agent_id: row.agent_id,
+                    task_key: task_key.clone(),
+                },
+            )
+        })
+        .collect();
     let verdict_rows = TaskVerdictRepository::builder()
         .connection(transaction)
         .build()
@@ -560,8 +582,8 @@ async fn load_result_reviews(
     let verdicts = build_verdicts_by_result(
         (state, Some(caller)),
         (transaction, &caller.tenant_id),
-        &result_versions,
-        verdict_rows,
+        &result_meta,
+        &verdict_rows,
     )
     .await?;
     let has_unreviewed = rows.iter().any(|row| row.review_state == "unreviewed");

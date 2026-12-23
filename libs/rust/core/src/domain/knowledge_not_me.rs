@@ -111,21 +111,20 @@ pub async fn not_me_knowledge(
     let sign_in = relay_gate(
         write,
         caller,
-        &context.locked.parent,
-        RelayTarget::Entry(&context.locked.entry),
+        RelayTarget::Entry(&context.locked.parent, &context.locked.entry),
         (input.quote.is_some(), RelayAct::TakeBack),
     )
     .await?;
     if !input.confirm {
         return Err(PersonRequestError::ConfirmRequired {
-            preview: take_back_preview(write, &context).await?,
+            noun: "approval",
+            preview: vec![take_back_preview(write, &context).await?],
         });
     }
     let words = relay_words(
         write,
         caller,
-        &context.locked.parent,
-        RelayTarget::Entry(&context.locked.entry),
+        RelayTarget::Entry(&context.locked.parent, &context.locked.entry),
         (sign_in, input.quote, RelayAct::TakeBack),
     )
     .await?;
@@ -673,11 +672,12 @@ async fn lock_approval_target(
     caller: &Caller,
     relay: relay::Model,
 ) -> Result<(LockedProposalChild, relay::Model), PersonRequestError> {
+    let request_id = relay.request_id.ok_or(PersonRequestError::NotFound)?;
     let (locked, _) = lock_proposal_rows(
         write,
         caller,
         &relay.space_id.to_string(),
-        ItemRef::Id(&relay.request_id.to_string()),
+        ItemRef::Id(&request_id.to_string()),
         (
             &relay
                 .proposal_id
@@ -691,7 +691,7 @@ async fn lock_approval_target(
     let relay = RequestRelayRepository::builder()
         .connection(write.transaction())
         .build()
-        .locked(relay.request_id, relay.id)
+        .locked(request_id, relay.id)
         .await?
         .filter(|row| row.voided_at.is_none() && row.person_id == relay.person_id)
         .ok_or(PersonRequestError::NotFound)?;

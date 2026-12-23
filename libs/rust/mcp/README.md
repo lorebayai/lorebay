@@ -81,9 +81,10 @@ task as `done` (with optional `review` or `reviewer`) or `failed`, and
 return the committed task projection with `outcome: done` and `task_title`.
 `verify_task` records an outcome on one Verified item, and `review_task` asks for
 review on a Done task. `accept_task`, `return_task` and `decline_task` record
-person-only review verdicts (refusing agents with `caller.person_only` on
-reachable spaces), `list_tasks` exposes the `returned` group, and `claim_task`
-lets the same sponsor claim a returned task for its next attempt.
+review verdicts (agents never give a verdict of their own, and relay their
+person's only with that person's exact words in `quote`), `list_tasks` exposes
+the `returned` group, and `claim_task` lets the same sponsor claim a returned
+task for its next attempt.
 
 Run `moon run libs/rust/mcp:format libs/rust/mcp:lint libs/rust/mcp:build`
 from the workspace root. `moon run root:request-card` checks the request

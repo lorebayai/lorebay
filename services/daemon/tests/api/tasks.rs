@@ -29,6 +29,7 @@ mod filters;
 mod passages;
 mod planned;
 mod results;
+mod verdict_relays;
 
 #[tokio::test]
 async fn create_task_returns_task_id_and_key() {

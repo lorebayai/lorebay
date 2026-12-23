@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use lorebay_storage::{Scope, StorageError, covering_tombstones};
+use lorebay_storage::{Scope, covering_tombstones};
 use sea_orm::DatabaseTransaction;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -9,7 +9,7 @@ use super::super::agent_file_stores::version_scopes;
 use super::super::space_access::{READ_ROLES, check_caller_namespace, readable_space_roles};
 use super::super::stored::{require_stored_id, stored_id};
 use super::kinds::takes_rendition;
-use super::read::{FilePreview, PreviewError, file_preview, require_preview_browser};
+use super::read::{FilePreview, PreviewError, file_preview, require_preview_browser, stored_size};
 use crate::entity::space_agent_file_version as version;
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, RESULT_BATCH, RenderJobRepository,
@@ -71,13 +71,24 @@ async fn read_versions(
         return Ok(vec![None; parsed.len()]);
     }
     let tenant = require_stored_id(&caller.tenant_id)?;
+    let surviving = readable_versions((tx, state), caller, operation, (tenant, &valid_ids)).await?;
+    build_results((tx, state), tenant, surviving, (parsed, with_previews)).await
+}
+
+/// The asked versions that are live and that the caller may read, each with its file's name.
+pub(super) async fn readable_versions(
+    (tx, state): (&DatabaseTransaction, &LibraryState),
+    caller: &Caller,
+    operation: &'static str,
+    (tenant, ids): (Uuid, &[Uuid]),
+) -> Result<Vec<(version::Model, String)>, PreviewError> {
     let versions = AgentFileVersionRepository::builder()
         .connection(tx)
         .build()
-        .live_in_tenant(tenant, &valid_ids)
+        .live_in_tenant(tenant, ids)
         .await?;
     if versions.is_empty() {
-        return Ok(vec![None; parsed.len()]);
+        return Ok(Vec::new());
     }
     let file_ids: Vec<_> = versions.iter().map(|row| row.file_id).collect();
     let files: HashMap<_, _> = AgentFileRepository::builder()
@@ -106,14 +117,10 @@ async fn read_versions(
         })
         .collect();
     let surviving = unerased_versions(tx, candidates).await?;
-    build_results(
-        (tx, state),
-        tenant,
-        &files,
-        surviving,
-        (parsed, with_previews),
-    )
-    .await
+    Ok(surviving
+        .into_iter()
+        .filter_map(|row| files.get(&row.file_id).map(|(_, name)| (row, name.clone())))
+        .collect())
 }
 
 async fn allowed_readable_spaces(
@@ -183,13 +190,12 @@ async fn unerased_versions(
 async fn build_results(
     (tx, state): (&DatabaseTransaction, &LibraryState),
     tenant: Uuid,
-    files: &HashMap<Uuid, (Uuid, String)>,
-    surviving: Vec<version::Model>,
+    surviving: Vec<(version::Model, String)>,
     (parsed, with_previews): (&[Option<Uuid>], bool),
 ) -> Result<Vec<Option<PreviewVersion>>, PreviewError> {
     let mut jobs_by_version: HashMap<Uuid, Vec<_>> = HashMap::new();
     if with_previews && !surviving.is_empty() {
-        let ids: Vec<_> = surviving.iter().map(|row| row.id).collect();
+        let ids: Vec<_> = surviving.iter().map(|(row, _)| row.id).collect();
         for row in RenderJobRepository::builder()
             .connection(tx)
             .build()
@@ -201,17 +207,11 @@ async fn build_results(
     }
     let renderer = &state.settings().preview_kinds;
     let mut by_id = HashMap::with_capacity(surviving.len());
-    for row in surviving {
-        let Some((_, name)) = files.get(&row.file_id) else {
-            continue;
-        };
+    for (row, name) in surviving {
         let preview = if with_previews {
-            let size = row
-                .size
-                .and_then(|size| u64::try_from(size).ok())
-                .ok_or_else(|| anyhow::Error::from(StorageError::Corrupt))?;
+            let size = stored_size(&row)?;
             let jobs = jobs_by_version.remove(&row.id).unwrap_or_default();
-            Some(file_preview(row.id, name, size, renderer, &jobs)?)
+            Some(file_preview(row.id, &name, size, renderer, &jobs)?)
         } else {
             None
         };
@@ -223,7 +223,7 @@ async fn build_results(
                 task_id: row.task_id,
                 file_id: row.file_id,
                 version_id: row.id,
-                takes_rendition: takes_rendition(name, renderer),
+                takes_rendition: takes_rendition(&name, renderer),
                 preview,
             },
         );

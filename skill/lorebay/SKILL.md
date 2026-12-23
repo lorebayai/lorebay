@@ -346,11 +346,12 @@ follow practice 13.
   `change_task`. `done` means you report the work done, not that it is accepted.
   To ask for review, pass `review` or `reviewer` on `finish_task`, or call
   `review_task` after ending `done`; only the task's agent or sponsor may ask,
-  and `list_members` or `list_people` supply reviewer IDs. Only people give
-  verdicts (`accept_task`, `return_task`, `decline_task`) — agents never give a
-  verdict of their own: Owners and Admins decide any result, Contributors
-  accept only other parties' results (and return or decline own), and Viewers
-  give none.
+  and `list_members` or `list_people` supply reviewer IDs. Agents never give a
+  verdict of their own (`accept_task`, `return_task`, `decline_task`), and relay
+  their person's only with that person's exact words in `quote` (an agent cannot
+  relay an acceptance of a result it made itself): Owners and Admins decide any
+  result, Contributors accept only other parties' results (and return or decline
+  own), and Viewers give none.
 - **`failed` (`finish_task`):** when it could not be done, with a one-line
   `reason`, and `tried`, `needs` and `next` where they apply.
 - **`canceled` (`cancel_task`):** when the work is dropped or duplicated, with

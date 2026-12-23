@@ -189,7 +189,7 @@ async fn not_me_read_context(
     let ids: Vec<_> = pairs
         .iter()
         .map(|(id, _)| *id)
-        .chain(knowledge_relays.iter().map(|row| row.request_id))
+        .chain(knowledge_relays.iter().filter_map(|row| row.request_id))
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
@@ -200,7 +200,7 @@ async fn not_me_read_context(
         .for_reader(reader.id, &pairs)
         .await?
         .into_iter()
-        .map(|relay| ((relay.request_id, relay.id), relay))
+        .filter_map(|relay| Some(((relay.request_id?, relay.id), relay)))
         .collect();
     let entry_ids: Vec<_> = knowledge_pairs
         .iter()
@@ -362,7 +362,7 @@ impl NotMeReadContext {
                 let Some(relay) = self.knowledge_relays.get(&(entry_id, version)) else {
                     return Ok(NotMeRead::Hidden);
                 };
-                let Some(request) = self.requests.get(&relay.request_id) else {
+                let Some(request) = relay.request_id.and_then(|id| self.requests.get(&id)) else {
                     return Ok(NotMeRead::NotFound);
                 };
                 (relay, request)
@@ -454,7 +454,17 @@ fn not_me_state(
             ),
         }));
         state.decision = Some(relay.id.to_string());
-        state.mode = Some("hold".into());
+        state.mode = Some(
+            if matches!(
+                relay.operation.as_str(),
+                "accept_task" | "return_task" | "decline_task"
+            ) {
+                "preview"
+            } else {
+                "hold"
+            }
+            .into(),
+        );
     }
     Ok(state)
 }
@@ -502,10 +512,14 @@ pub struct NotMeRequestInput {
     /// From the web: keep the decision by ending the held Not me.
     #[serde(default)]
     pub undo: Option<bool>,
+    #[serde(default)]
+    pub confirm: Option<bool>,
+    #[serde(default)]
+    pub preview: Option<Vec<String>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum NotMeStep {
+pub(super) enum NotMeStep {
     Hold,
     Undo,
     Void,
@@ -531,6 +545,10 @@ pub async fn not_me_request(
         .map_err(|_| super::request_ask::invalid("decision", "Provide a decision UUID."))?;
     let observed = not_me_parent(write, caller, target).await?;
     let relay = relay_for_void(write, caller, &observed, decision).await?;
+    if observed.kind == "result" {
+        return super::verdict_not_me::not_me_verdict(write, caller, target, (&relay, step, input))
+            .await;
+    }
     if observed.kind != "knowledge" {
         return not_me_decision(write, caller, target, (&relay, step, input.quote)).await;
     }
@@ -595,8 +613,8 @@ async fn not_me_proposal(
         return hold_not_me(write, caller, &locked.parent, relay.id).await;
     }
     let act = (quote, RelayAct::TakeBack);
-    let target = RelayTarget::Entry(&locked.entry);
-    let context = relay_context(write, caller, &locked.parent, target, act).await?;
+    let target = RelayTarget::Entry(&locked.parent, &locked.entry);
+    let context = relay_context(write, caller, target, act).await?;
     let removed = context.map_or_else(Vec::new, |context| context.removed);
     finish_not_me(write, caller, locked, relay, removed).await
 }
@@ -762,7 +780,7 @@ async fn not_me_decision(
         return hold_not_me(write, caller, &row, relay.id).await;
     }
     let act = (quote, RelayAct::TakeBack);
-    let context = relay_context(write, caller, &row, RelayTarget::Request(&row), act).await?;
+    let context = relay_context(write, caller, RelayTarget::Request(&row), act).await?;
     let removed = context.map_or_else(Vec::new, |context| context.removed);
     let at = write.now_millis()?;
     let before = row.clone();
@@ -774,7 +792,7 @@ async fn not_me_decision(
 }
 
 /// Voids a relay and records it, once its request waits again.
-async fn record_void(
+pub(super) async fn record_void(
     write: &mut crate::Write<'_>,
     caller: &crate::Caller,
     (before, parent): (&request::Model, &request::Model),
@@ -805,7 +823,15 @@ fn void_fact(
         crate::REQUEST_DECISION_VOIDED,
         false,
     );
-    metadata.insert("waits_on_after".into(), serde_json::json!(parent.waits_on));
+    metadata.insert("after".into(), serde_json::json!(parent.status));
+    metadata.insert(
+        crate::REQUEST_WAITS_ON_AFTER.into(),
+        serde_json::json!(
+            (parent.status == "pending")
+                .then_some(parent.waits_on)
+                .flatten()
+        ),
+    );
     metadata.insert("decision".into(), serde_json::json!(decision));
     let refs = vec![object_refs("request", parent.id, parent.space_id)];
     (refs, metadata)
@@ -889,7 +915,7 @@ async fn declined_child(
     Ok((proposal, entry))
 }
 
-async fn not_me_result(
+pub(super) async fn not_me_result(
     write: &crate::Write<'_>,
     caller: &crate::Caller,
     parent: &request::Model,
@@ -906,7 +932,7 @@ async fn not_me_result(
     Ok(super::DecidedRequest { request, removed })
 }
 
-async fn locked_relay(
+pub(super) async fn locked_relay(
     write: &crate::Write<'_>,
     caller: &crate::Caller,
     request: Uuid,
@@ -926,10 +952,12 @@ async fn locked_relay(
 }
 
 /// What a decision is called where Not me names it.
-fn decision_noun(operation: Option<&str>) -> &'static str {
+pub(super) fn decision_noun(operation: Option<&str>) -> &'static str {
     match operation {
+        Some("accept_task") => "acceptance",
         Some("answer_request") => "answer",
         Some("approve_request") => "approval",
+        Some("return_task") => "request for changes",
         _ => "decline",
     }
 }

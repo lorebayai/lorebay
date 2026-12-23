@@ -217,6 +217,15 @@ def wrong_host_file():
         stream.close()
 
 
+def preview_refusal():
+    try:
+        urllib.request.urlopen(f"{ORIGIN}/previews/preview-token-marker/display", context=CONTEXT, timeout=20)
+    except urllib.error.HTTPError as error:
+        require(error.code in (403, 501), f"Preview request returned {error.code}")
+    else:
+        require(False, "Preview request with no grant was served")
+
+
 def body_cap():
     state = json.loads(STATE.read_text())
     mcp_headers = {

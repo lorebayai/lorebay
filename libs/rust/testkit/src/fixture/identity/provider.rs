@@ -111,6 +111,13 @@ macro_rules! __identity_provider {
                         None,
                     ));
                 }
+                if refusal.as_deref() == Some("provider_sign_in_required") {
+                    return Err(refusal_error(
+                        StatusCode::FORBIDDEN,
+                        "provider_sign_in_required",
+                        None,
+                    ));
+                }
                 validate_credential_update(state, action, subject, value, body)?;
                 let value = state
                     .accounts

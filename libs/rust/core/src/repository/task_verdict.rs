@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::Expr;
+use sea_orm::sea_query::{Expr, ExprTrait, Query, SimpleExpr};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect,
@@ -9,8 +9,8 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::entity::space_task_result;
 use crate::entity::space_task_verdict::{ActiveModel, Column, Entity, Model};
+use crate::entity::{space_request_relay, space_task_result};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -76,6 +76,7 @@ impl<C: ConnectionTrait> TaskVerdictRepository<'_, C> {
     pub async fn latest_for_result(&self, result_id: Uuid) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::TaskResultId.eq(result_id))
+            .filter(standing_verdict())
             .order_by_desc(Column::Sequence)
             .one(self.connection)
             .await
@@ -98,6 +99,7 @@ impl<C: ConnectionTrait> TaskVerdictRepository<'_, C> {
         for chunk in ids.chunks(500) {
             let rows = Entity::find()
                 .filter(Column::TaskResultId.is_in(chunk.iter().copied()))
+                .filter(standing_verdict())
                 .order_by_asc(Column::TaskResultId)
                 .order_by_desc(Column::Sequence)
                 .all(self.connection)
@@ -151,4 +153,24 @@ impl<C: ConnectionTrait> TaskVerdictRepository<'_, C> {
         }
         Ok(())
     }
+}
+
+fn standing_verdict() -> SimpleExpr {
+    Expr::not_exists(
+        Query::select()
+            .column(space_request_relay::Column::Id)
+            .from(space_request_relay::Entity)
+            .and_where(
+                Expr::col((space_request_relay::Entity, space_request_relay::Column::Id))
+                    .eq(Expr::col((Entity, Column::Id))),
+            )
+            .and_where(
+                Expr::col((
+                    space_request_relay::Entity,
+                    space_request_relay::Column::VoidedAt,
+                ))
+                .is_not_null(),
+            )
+            .to_owned(),
+    )
 }

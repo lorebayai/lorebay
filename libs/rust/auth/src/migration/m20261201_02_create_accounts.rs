@@ -1,6 +1,6 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, boolean, text, text_null, text_uniq, timestamp_with_time_zone,
+    big_integer, boolean, json_binary, text, text_null, text_uniq, timestamp_with_time_zone,
     timestamp_with_time_zone_null, uuid, uuid_null,
 };
 
@@ -16,6 +16,7 @@ impl MigrationTrait for Migration {
         manager.create_table(account()).await?;
         manager.create_table(account_password()).await?;
         create_previous_email_table(manager).await?;
+        create_email_change_table(manager).await?;
         manager.create_table(account_change()).await?;
         manager.create_table(account_deletion()).await?;
         manager.create_table(account_identity()).await?;
@@ -147,6 +148,47 @@ async fn create_previous_email_table(manager: &SchemaManager<'_>) -> Result<(), 
             "account_previous_email_account_id_idx",
             AccountPreviousEmail::Table,
             [AccountPreviousEmail::AccountId],
+        ))
+        .await
+}
+
+async fn create_email_change_table(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    let table = Table::create()
+        .table(AccountEmailChange::Table)
+        .col(uuid(AccountEmailChange::Id))
+        .primary_key(
+            Index::create()
+                .name("account_email_change_pkey")
+                .col(AccountEmailChange::Id),
+        )
+        .col(uuid(AccountEmailChange::AccountId))
+        .col(text(AccountEmailChange::NewAddress))
+        .col(json_binary(AccountEmailChange::Addresses))
+        .col(timestamp_with_time_zone(AccountEmailChange::StartedAt))
+        .col(timestamp_with_time_zone(AccountEmailChange::ExpiresAt))
+        .index(
+            Index::create()
+                .name("account_email_change_account_id_key")
+                .unique()
+                .col(AccountEmailChange::AccountId),
+        )
+        .check((
+            "account_email_change_new_address_check",
+            length(AccountEmailChange::NewAddress).between(1, 254),
+        ))
+        .foreign_key(
+            ForeignKey::create()
+                .name("account_email_change_account_id_fkey")
+                .from(AccountEmailChange::Table, AccountEmailChange::AccountId)
+                .to(Account::Table, Account::Id),
+        )
+        .to_owned();
+    manager.create_table(table).await?;
+    manager
+        .create_index(index(
+            "account_email_change_expires_at_idx",
+            AccountEmailChange::Table,
+            [AccountEmailChange::ExpiresAt],
         ))
         .await
 }
@@ -286,6 +328,10 @@ fn account() -> TableCreateStatement {
         ))
         .col(text_null(Account::EmailKey))
         .col(timestamp_with_time_zone_null(Account::EmailVerifiedAt))
+        .col(uuid_null(Account::HostedChangeClaimId))
+        .col(timestamp_with_time_zone_null(
+            Account::HostedChangeClaimExpiresAt,
+        ))
         .col(timestamp_with_time_zone_null(Account::UsernameConfirmedAt))
         .col(text(Account::TimeZone))
         .col(uuid_null(Account::PhotoObjectId))
@@ -294,6 +340,12 @@ fn account() -> TableCreateStatement {
         .col(big_integer(Account::DisplayRevision).default(0))
         .col(timestamp_with_time_zone(Account::CreatedAt))
         .col(timestamp_with_time_zone(Account::UpdatedAt))
+        .check((
+            "account_hosted_change_claim_check",
+            Expr::col(Account::HostedChangeClaimId)
+                .is_null()
+                .eq(Expr::col(Account::HostedChangeClaimExpiresAt).is_null()),
+        ))
         .index(
             Index::create()
                 .name("account_namespace_tenant_id_key")

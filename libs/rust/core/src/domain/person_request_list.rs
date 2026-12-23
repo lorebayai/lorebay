@@ -23,7 +23,7 @@ use super::request_not_me::{apply_due_void, reopened_proposal};
 use super::request_relays::relay_channel;
 use super::space_access::{READ_ROLES, SpaceRole, check_space, readable_space_roles};
 use super::spaces::SpaceIdentity;
-use super::task_verdicts::{readable_duplicates, verdict_from_row};
+use super::task_verdicts::{VerdictRelayContext, readable_duplicates, verdict_from_row};
 use super::tasks::ParentTask;
 use super::{
     ApprovalValue, DeclineReason, DuplicateEntryRef, IfNoAnswer, Page, PageOptions,
@@ -35,7 +35,7 @@ use crate::entity::{
     space_agent_approval, space_knowledge as entry, space_knowledge_proposal as proposal,
     space_knowledge_version as version, space_person_request,
     space_request_assignment as assignment, space_request_hold, space_request_relay as relay,
-    space_task, space_task_verdict,
+    space_task, space_task_result, space_task_verdict,
 };
 use crate::operation::OperationAccess;
 use crate::repository::pending_attachments;
@@ -43,7 +43,7 @@ use crate::repository::{
     AgentApprovalRepository, KnowledgeProposalRepository, KnowledgeRepository,
     KnowledgeVersionRepository, PersonRequestAfter, PersonRequestListRequest,
     PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository, SpaceRepository,
-    TaskRepository, TaskVerdictRepository, WaitingRequestRepository,
+    TaskRepository, TaskResultRepository, TaskVerdictRepository, WaitingRequestRepository,
 };
 use crate::{
     AgentVendorMark, CallTarget, Caller, HostTarget, LibraryState, OperationHandle, VendorStrength,
@@ -550,17 +550,10 @@ pub(super) async fn project_requests_at(
     let (mut children, assignments, approvals, versions, duplicates) =
         projection_history((handle, state), reader, rows, &ids).await?;
     reopen_voided_proposals(&mut children, &holds, &picks)?;
-    let (verdicts, decline_tasks) = result_verdicts((handle, state), caller, rows).await?;
+    let (verdicts, results, decline_tasks) = result_verdicts((handle, state), caller, rows).await?;
     let (relays, not_me) = projection_relays(handle, tenant, caller, (rows, &holds)).await?;
     let mut people = projection_people(rows, &children, &assignments, &approvals);
-    people.extend(
-        rows.iter()
-            .filter_map(|row| row.decided_by)
-            .chain(holds.iter().filter_map(|hold| hold.beaten_by))
-            .chain(verdicts.values().map(|verdict| verdict.decided_by))
-            .map(|id| id.to_string()),
-    );
-    people.extend(relays.values().map(|relay| relay.person_id.to_string()));
+    extend_projection_people(&mut people, rows, &holds, &verdicts, &relays);
     let names = people_names(handle.transaction(), tenant, &people).await?;
     let (spaces, roles, tasks, attached) = projection_context(handle, caller, rows).await?;
     let agent_counts = request_agent_counts(handle, caller, rows, (mode, now)).await?;
@@ -585,6 +578,7 @@ pub(super) async fn project_requests_at(
         spaces: &spaces,
         attached: &attached,
         tasks: &tasks,
+        results: &results,
         verdicts: &verdicts,
         decline_tasks: &decline_tasks,
         agent_counts: &agent_counts,
@@ -598,6 +592,29 @@ type RelayedRequests = (
     HashMap<Uuid, relay::Model>,
     HashMap<super::DecisionTarget, super::NotMeRead>,
 );
+
+fn extend_projection_people(
+    people: &mut Vec<String>,
+    rows: &[space_person_request::Model],
+    holds: &[space_request_hold::Model],
+    verdicts: &HashMap<Uuid, space_task_verdict::Model>,
+    relays: &HashMap<Uuid, relay::Model>,
+) {
+    people.extend(
+        rows.iter()
+            .filter_map(|row| row.decided_by)
+            .chain(holds.iter().filter_map(|hold| hold.beaten_by))
+            .chain(verdicts.values().map(|verdict| verdict.decided_by))
+            .map(|id| id.to_string()),
+    );
+    people.extend(
+        relays
+            .values()
+            .flat_map(|relay| [Some(relay.person_id), relay.voided_by])
+            .flatten()
+            .map(|id| id.to_string()),
+    );
+}
 
 async fn projection_relays(
     handle: OperationHandle<'_>,
@@ -630,9 +647,11 @@ async fn projection_relays(
         let targets: Vec<_> = relays
             .values()
             .filter(|relay| Some(relay.person_id) == stored_id(reader.person_id()))
-            .map(|relay| super::DecisionTarget::Request {
-                request_id: relay.request_id,
-                decision_id: relay.id,
+            .filter_map(|relay| {
+                Some(super::DecisionTarget::Request {
+                    request_id: relay.request_id?,
+                    decision_id: relay.id,
+                })
             })
             .collect();
         super::read_not_me_states(
@@ -766,6 +785,7 @@ struct RequestProjection<'a> {
     spaces: &'a HashMap<Uuid, SpaceIdentity>,
     attached: &'a HashMap<Uuid, Vec<Uuid>>,
     tasks: &'a HashMap<Uuid, space_task::Model>,
+    results: &'a HashMap<Uuid, space_task_result::Model>,
     verdicts: &'a HashMap<Uuid, space_task_verdict::Model>,
     decline_tasks: &'a HashMap<Uuid, ParentTask>,
     agent_counts: &'a HashMap<(Uuid, Uuid), i64>,
@@ -1061,23 +1081,8 @@ impl RequestProjection<'_> {
         let at = row
             .decided_at
             .ok_or_else(|| anyhow::anyhow!("Resolved request has no time"))?;
-        let verdict = row
-            .decision_id
-            .filter(|_| row.kind == "result")
-            .and_then(|id| self.verdicts.get(&id));
-        let outcome = match (verdict, knowledge) {
-            (Some(verdict), _) => {
-                verdict_from_row(
-                    verdict.clone(),
-                    row.target_version,
-                    self.names,
-                    self.decline_tasks,
-                )?
-                .words
-            }
-            (None, Some((_, outcome))) => outcome,
-            (None, None) => decision_outcome(row),
-        };
+        let resolution_relay = self.relay(row)?;
+        let outcome = self.resolution_outcome(row, knowledge.as_ref(), &resolution_relay)?;
         Ok(Some(RequestResolution {
             by: person(self.names, by)?,
             resolved_at: ApiTime(at.with_timezone(&Utc)),
@@ -1086,7 +1091,7 @@ impl RequestProjection<'_> {
             outcome,
             version: row.target_version,
             bound: self.resolution_bound(row),
-            relay: self.relay(row)?,
+            relay: resolution_relay,
             not_me: row
                 .decision_id
                 .and_then(|id| {
@@ -1100,6 +1105,37 @@ impl RequestProjection<'_> {
                     _ => None,
                 }),
         }))
+    }
+
+    fn resolution_outcome(
+        &self,
+        row: &space_person_request::Model,
+        knowledge: Option<&(&'static str, String)>,
+        resolution_relay: &Option<RequestRelay>,
+    ) -> Result<String, PersonRequestError> {
+        let verdict = row
+            .decision_id
+            .filter(|_| row.kind == "result")
+            .and_then(|id| self.verdicts.get(&id));
+        if let Some(verdict) = verdict {
+            let relay = self
+                .relays
+                .get(&verdict.id)
+                .zip(resolution_relay.clone())
+                .map(|(row, built)| VerdictRelayContext { row, built });
+            return Ok(verdict_from_row(
+                verdict,
+                row.target_version,
+                self.names,
+                self.decline_tasks,
+                relay,
+            )?
+            .words);
+        }
+        Ok(match knowledge {
+            Some((_, outcome)) => outcome.clone(),
+            None => decision_outcome(row),
+        })
     }
 
     fn resolution_bound(&self, row: &space_person_request::Model) -> DecisionBound {
@@ -1141,36 +1177,43 @@ impl RequestProjection<'_> {
             return Ok(None);
         };
         let name = agent_name(self.agents, relay.agent_id)?;
-        Ok(Some(RequestRelay {
-            agent: PersonRequestPerson {
-                id: relay.agent_id.to_string(),
-                name: name.clone(),
-            },
-            sponsor: person(self.names, relay.person_id)?,
-            vendor: crate::RelayVendor {
-                code: relay.vendor_code.clone(),
-                name: relay.vendor_name.clone(),
-                strength: relay.vendor_strength.clone(),
-            },
-            sign_in: RelaySignInRef {
-                id: relay.sign_in_id.to_string(),
-                tool: RelayTool {
-                    name: relay.tool_name.clone(),
-                    version: relay.tool_version.clone(),
-                },
-            },
-            quote: relay.quote.clone(),
-            mapped_option: relay.mapped_option_id.and_then(|id| {
-                let id = id.to_string();
-                option_label(row, &id).map(|label| RelayOption { id, label })
-            }),
-            attribution: (row.requester_agent_id == Some(relay.agent_id)).then(|| {
+        let mapped_option = relay.mapped_option_id.and_then(|id| {
+            let id = id.to_string();
+            option_label(row, &id).map(|label| RelayOption { id, label })
+        });
+        let attribution = if row.kind == "result" {
+            let made_it = row
+                .decision_id
+                .and_then(|id| self.verdicts.get(&id))
+                .and_then(|verdict| self.results.get(&verdict.task_result_id))
+                .is_some_and(|result| result.agent_id == relay.agent_id);
+            made_it
+                .then(|| {
+                    row.from_task_id
+                        .and_then(|id| self.tasks.get(&id))
+                        .map(|task| {
+                            format!(
+                                "relayed by {name}, which made {}",
+                                format_key(KeyKind::Task, task.number)
+                            )
+                        })
+                })
+                .flatten()
+        } else {
+            (row.requester_agent_id == Some(relay.agent_id)).then(|| {
                 format!(
                     "relayed by {name}, which raised {}",
                     format_key(KeyKind::Request, row.number.unwrap_or_default())
                 )
-            }),
-        }))
+            })
+        };
+        Ok(Some(build_request_relay(
+            relay,
+            name,
+            person(self.names, relay.person_id)?,
+            mapped_option,
+            attribution,
+        )))
     }
 
     /// The winner's channel words, read from its relay so they outlive a later Not me.
@@ -2042,6 +2085,7 @@ fn reopen_voided_proposals(
 
 type ResultVerdictContext = (
     HashMap<Uuid, space_task_verdict::Model>,
+    HashMap<Uuid, space_task_result::Model>,
     HashMap<Uuid, ParentTask>,
 );
 
@@ -2060,10 +2104,50 @@ async fn result_verdicts(
         .build()
         .by_ids(&verdict_ids)
         .await?;
+    let result_ids: Vec<Uuid> = verdict_rows.iter().map(|row| row.task_result_id).collect();
+    let results = TaskResultRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_ids(&result_ids)
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row))
+        .collect();
     let decline_tasks =
         readable_duplicates(state, handle.transaction(), caller, &verdict_rows).await?;
     let verdicts = verdict_rows.into_iter().map(|row| (row.id, row)).collect();
-    Ok((verdicts, decline_tasks))
+    Ok((verdicts, results, decline_tasks))
+}
+
+pub(super) fn build_request_relay(
+    relay: &relay::Model,
+    agent_name: String,
+    sponsor: PersonRequestPerson,
+    mapped_option: Option<RelayOption>,
+    attribution: Option<String>,
+) -> RequestRelay {
+    RequestRelay {
+        agent: PersonRequestPerson {
+            id: relay.agent_id.to_string(),
+            name: agent_name,
+        },
+        sponsor,
+        vendor: crate::RelayVendor {
+            code: relay.vendor_code.clone(),
+            name: relay.vendor_name.clone(),
+            strength: relay.vendor_strength.clone(),
+        },
+        sign_in: RelaySignInRef {
+            id: relay.sign_in_id.to_string(),
+            tool: RelayTool {
+                name: relay.tool_name.clone(),
+                version: relay.tool_version.clone(),
+            },
+        },
+        quote: relay.quote.clone(),
+        mapped_option,
+        attribution,
+    }
 }
 
 type RequestHistory = (

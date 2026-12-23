@@ -2,7 +2,6 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use chrono::{DateTime, Utc};
-use jiff::Timestamp;
 use lorebay_database::Database;
 use uuid::Uuid;
 
@@ -11,6 +10,7 @@ use crate::entity::notification_delivery::Model;
 use crate::repository::digest_setting::DigestSettingRows;
 use crate::repository::notification::{DigestPage, NotificationRows, StoredUpdate};
 use crate::repository::notification_delivery::DeliveryRows;
+use crate::zone::short_date;
 use crate::{
     Action, CommentNoticeFacts, CurrentNotification, DeliveryWorker, DigestAsk,
     DigestContributions, DigestUpdateLine, DigestUpdates, Fields, Link, NotificationCandidate,
@@ -331,12 +331,7 @@ fn digest_content(
     cadence: Cadence,
     digest_rows: Vec<DigestRow>,
 ) -> Result<Content, Resolution> {
-    let stamp = Timestamp::from_microsecond(ask.window.end.timestamp_micros())
-        .map_err(|_| unrenderable())?;
-    let date = stamp
-        .to_zoned_datetime(ask.zone.clone())
-        .strftime("%b %-d")
-        .to_string();
+    let date = short_date(ask.window.end, &ask.zone).ok_or_else(unrenderable)?;
     Ok(Content {
         request_why: None,
         text: RenderedText {

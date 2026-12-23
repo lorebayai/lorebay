@@ -616,7 +616,7 @@ pub(crate) async fn inline(server: &Server, agent: &Value, task: &Value, name: &
     store_inline(server, agent, task, name, bytes).await
 }
 
-async fn store_inline(
+pub(crate) async fn store_inline(
     server: &Server,
     agent: &Value,
     task: &Value,

@@ -1,3 +1,6 @@
+use std::ops::Range;
+
+use serde::de::Error as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Error as JsonError;
 use thiserror::Error;
@@ -20,7 +23,7 @@ pub enum PackError {
     Header,
     #[error(transparent)]
     Index(#[from] JsonError),
-    #[error("the pack index extends past the input")]
+    #[error("the pack index passes the input or its size limit")]
     IndexBounds,
     #[error("a part extends past the pack's payload")]
     PartBounds,
@@ -45,6 +48,65 @@ pub fn read_pack(input: &[u8]) -> Result<Vec<PackPart<'_>>, PackError> {
         .into_iter()
         .map(|entry| read_part(payload, entry))
         .collect()
+}
+
+/// A part's place in its pack, in bytes from the pack's start.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PackRange {
+    pub name: String,
+    pub media_type: String,
+    pub range: Range<u64>,
+}
+
+/// A pack's parts in index order, and the size in bytes of the whole pack they end.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PackIndex {
+    pub parts: Vec<PackRange>,
+    pub size: u64,
+}
+
+/// What a pack's first bytes tell of its index.
+#[derive(Clone, Debug)]
+pub enum PackPrefix {
+    Index(PackIndex),
+    /// The index ends further on: give this many bytes from the pack's start.
+    NeedsMore(u64),
+}
+
+/// Reads a pack's index from its first bytes, without the parts' bytes.
+///
+/// Refuses a wrong header, an index over 1 MiB or without parts, and ranges that overflow.
+pub fn read_pack_index(prefix: &[u8]) -> Result<PackPrefix, PackError> {
+    let Some((header, tail)) = prefix.split_at_checked(HEADER_BYTES) else {
+        return Ok(PackPrefix::NeedsMore(HEADER_BYTES as u64));
+    };
+    let length = header.strip_prefix(MAGIC).ok_or(PackError::Header)?;
+    let length = u32::from_be_bytes(length.try_into().map_err(|_| PackError::Header)?);
+    let length = usize::try_from(length).map_err(|_| PackError::IndexBounds)?;
+    if length > INDEX_LIMIT {
+        return Err(PackError::IndexBounds);
+    }
+    let start = (HEADER_BYTES + length) as u64;
+    let Some(index) = tail.get(..length) else {
+        return Ok(PackPrefix::NeedsMore(start));
+    };
+    let JsonObject(index): JsonObject<Index> = serde_json::from_slice(index)?;
+    if index.parts.is_empty() {
+        return Err(JsonError::custom("the pack index names no parts").into());
+    }
+    let parts = index
+        .parts
+        .into_iter()
+        .map(|entry| place_part(start, entry))
+        .collect::<Result<Vec<_>, _>>()?;
+    let size = parts
+        .iter()
+        .fold(start, |size, part| size.max(part.range.end));
+    Ok(PackPrefix::Index(
+        PackIndex::builder().parts(parts).size(size).build(),
+    ))
 }
 
 /// The parts of a pack to write, in index order.
@@ -135,12 +197,31 @@ fn read_part(payload: &[u8], entry: IndexEntry) -> Result<PackPart<'_>, PackErro
         .build())
 }
 
+fn place_part(payload: u64, entry: IndexEntry) -> Result<PackRange, PackError> {
+    let place = |offset: usize| {
+        u64::try_from(offset)
+            .ok()
+            .and_then(|offset| payload.checked_add(offset))
+    };
+    let end = entry.offset.checked_add(entry.length);
+    let (Some(start), Some(end)) = (place(entry.offset), end.and_then(place)) else {
+        return Err(PackError::PartBounds);
+    };
+    Ok(PackRange::builder()
+        .name(entry.name)
+        .media_type(entry.media_type)
+        .range(start..end)
+        .build())
+}
+
+const HEADER_BYTES: usize = MAGIC.len() + LENGTH_BYTES;
+const INDEX_LIMIT: usize = 1_048_576;
 const LENGTH_BYTES: usize = size_of::<u32>();
 const MAGIC: &[u8; 4] = b"LBRN";
 
 #[cfg(test)]
 mod tests {
-    use super::{Pack, read_pack, write_pack};
+    use super::{Pack, PackPrefix, read_pack, read_pack_index, write_pack};
 
     #[test]
     fn pack_round_trips_parts_and_refuses_malformed_ranges() {
@@ -205,6 +286,53 @@ mod tests {
                 read_pack(malformed).is_err(),
                 "each declared range must fit the input"
             );
+        }
+        index_alone_places_parts_and_refuses_bad_prefixes();
+    }
+
+    fn index_alone_places_parts_and_refuses_bad_prefixes() {
+        let index = br#"{"parts":[{"name":"b","type":"image/png","offset":3,"length":2},{"name":"a","type":"image/jpeg","offset":0,"length":3}]}"#;
+        let start = 8 + index.len() as u64;
+        let prefix = fixture(index, b"");
+        let PackPrefix::Index(read) = read_pack_index(&prefix).expect("the index is whole") else {
+            panic!("the whole index needs no more bytes");
+        };
+        let placed: Vec<_> = read
+            .parts
+            .iter()
+            .map(|part| {
+                (
+                    part.name.as_str(),
+                    part.media_type.as_str(),
+                    part.range.clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            placed,
+            [
+                ("b", "image/png", start + 3..start + 5),
+                ("a", "image/jpeg", start..start + 3),
+            ]
+        );
+        assert_eq!(read.size, start + 5, "the largest end closes the pack");
+
+        for (short, needed) in [(&prefix[..7], 8), (&prefix[..9], start)] {
+            assert!(
+                matches!(read_pack_index(short), Ok(PackPrefix::NeedsMore(bytes)) if bytes == needed)
+            );
+        }
+        let overflow = br#"{"parts":[{"name":"a","type":"image/png","offset":1,"length":18446744073709551615}]}"#;
+        let far = br#"{"parts":[{"name":"a","type":"image/png","offset":18446744073709551615,"length":0}]}"#;
+        for refused in [
+            b"BAD!\0\0\0\0".to_vec(),
+            [b"LBRN".as_slice(), &1_048_577_u32.to_be_bytes()].concat(),
+            fixture(br#"{"parts":[]}"#, b""),
+            fixture(b"[[]]", b""),
+            fixture(overflow, b""),
+            fixture(far, b""),
+        ] {
+            assert!(read_pack_index(&refused).is_err(), "{refused:?}");
         }
     }
 

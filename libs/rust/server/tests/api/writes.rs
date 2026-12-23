@@ -26,7 +26,8 @@ use lorebay_server::Server;
 use lorebay_storage::{LocalKeyFile, Root, ScopeKeys, default_blob_store};
 use lorebay_types::{Bases, Parts, Released, SystemClock};
 use lorebay_web_api::{
-    GrantRequest, IssueItem, RenewItem, UploadSlots, WebApiState, routes as web_api_routes,
+    GrantRequest, IssueItem, OpenedGrant, RenewItem, UploadSlots, WebApiState,
+    routes as web_api_routes,
 };
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
 use sea_orm::{
@@ -1631,6 +1632,13 @@ impl WebApiState for TestWebApiState {
             "preview grants unused in writes test"
         )
         .into())))
+    }
+
+    fn open_preview_grant<'a>(
+        &'a self,
+        _token: &'a str,
+    ) -> BoxFuture<'a, anyhow::Result<Option<OpenedGrant>>> {
+        Box::pin(ready(Ok(None)))
     }
 }
 

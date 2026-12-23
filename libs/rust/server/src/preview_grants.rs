@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use lorebay_auth::{BrowserSessionIds, browser_session_caller};
 use lorebay_core::{
     Caller, FilePreview, LibraryState, PREVIEWS_SURFACE, PreviewError, PreviewVersion,
     read_preview_versions, require_preview_browser,
@@ -11,7 +12,7 @@ use lorebay_database::Database;
 use lorebay_storage::{Scope, ScopeKind, StorageError, covering_tombstones};
 use lorebay_types::{Bases, Clock, Parts};
 use lorebay_web_api::{
-    GrantPurpose, GrantRefusal, GrantRequest, IssueItem, IssuedGrant, RenewItem,
+    GrantPurpose, GrantRefusal, GrantRequest, IssueItem, IssuedGrant, OpenedGrant, RenewItem,
 };
 use sea_orm::Set;
 use sea_orm::prelude::DateTimeUtc;
@@ -163,6 +164,50 @@ impl PreviewGrants {
             .collect())
     }
 
+    /// The grant a preview address stands for, or `None` when the token no longer opens one.
+    pub(crate) async fn open(&self, token: &str) -> Result<Option<OpenedGrant>> {
+        let Some((keys, (id, mac))) = self.keys.as_ref().zip(PreviewGrantKeys::parse(token)) else {
+            return Ok(None);
+        };
+        let connection = self.database.connection();
+        let row = PreviewGrantRepository::builder()
+            .connection(connection)
+            .build()
+            .by_id(id)
+            .await?;
+        let now = DateTimeUtc::from(self.clock.now());
+        let Some(row) = row.filter(|row| keys.verify(&row.into(), &mac) && row.expires_at > now)
+        else {
+            return Ok(None);
+        };
+        let account = Scope {
+            kind: ScopeKind::Account,
+            id: row.account_id,
+        };
+        // A database restored from a backup can hold a deleted account's session until its purge.
+        if !covering_tombstones(connection, &[account])
+            .await?
+            .is_empty()
+        {
+            return Ok(None);
+        }
+        let session = BrowserSessionIds::builder()
+            .session_id(row.person_sign_in_id)
+            .account_id(row.account_id)
+            .person_id(row.person_id)
+            .tenant_id(row.tenant_id)
+            .build();
+        let caller = browser_session_caller(&self.database, self.clock.as_ref(), session).await?;
+        let grant = caller.zip(GrantPurpose::parse(&row.purpose));
+        Ok(grant.map(|(caller, purpose)| {
+            OpenedGrant::builder()
+                .caller(caller)
+                .version_id(row.version_id)
+                .purpose(purpose)
+                .build()
+        }))
+    }
+
     fn keys(&self) -> Result<&PreviewGrantKeys, PreviewError> {
         self.keys
             .as_ref()
@@ -278,6 +323,18 @@ fn caller_ids(caller: &Caller) -> Result<CallerIds, PreviewError> {
     })
 }
 
+impl<'a> From<&'a Model> for GrantFields<'a> {
+    fn from(row: &'a Model) -> Self {
+        Self {
+            id: row.id,
+            person_id: row.person_id,
+            person_sign_in_id: row.person_sign_in_id,
+            version_id: row.version_id,
+            purpose: &row.purpose,
+        }
+    }
+}
+
 type IssueSlot = Result<(PreviewVersion, FilePreview), GrantRefusal>;
 type SettledGrant = Result<(Uuid, Uuid, FilePreview), GrantRefusal>;
 
@@ -383,14 +440,8 @@ fn matching_candidates(
             {
                 return None;
             }
-            let fields = GrantFields {
-                id: row.id,
-                person_id: row.person_id,
-                person_sign_in_id: row.person_sign_in_id,
-                version_id: row.version_id,
-                purpose: &row.purpose,
-            };
-            keys.verify(&fields, &mac).then_some((id, row.version_id))
+            keys.verify(&row.into(), &mac)
+                .then_some((id, row.version_id))
         })
         .collect()
 }

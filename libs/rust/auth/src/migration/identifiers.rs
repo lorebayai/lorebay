@@ -142,6 +142,8 @@ pub(super) enum Account {
     Email,
     EmailKey,
     EmailVerifiedAt,
+    HostedChangeClaimExpiresAt,
+    HostedChangeClaimId,
     Id,
     Name,
     NamespaceTenantId,
@@ -152,6 +154,17 @@ pub(super) enum Account {
     TimeZone,
     UpdatedAt,
     UsernameConfirmedAt,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum AccountEmailChange {
+    AccountId,
+    Addresses,
+    ExpiresAt,
+    Id,
+    NewAddress,
+    StartedAt,
+    Table,
 }
 
 #[derive(DeriveIden)]

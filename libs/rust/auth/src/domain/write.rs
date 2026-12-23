@@ -117,7 +117,7 @@ where
     }
 }
 
-async fn rollback(transaction: DatabaseTransaction, operation: &str) {
+pub(super) async fn rollback(transaction: DatabaseTransaction, operation: &str) {
     if let Err(error) = transaction.rollback().await {
         tracing::warn!(%error, operation, "could not roll back write transaction");
     }

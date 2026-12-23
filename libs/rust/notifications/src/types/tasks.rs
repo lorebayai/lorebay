@@ -24,7 +24,7 @@ pub(super) fn types() -> [NotificationType; 3] {
             .class(NotificationClass::Activity { category: None })
             .update_kind(Some(UpdateKind::Task))
             .email(EmailRule::Never)
-            .extra_policies(vec![finished_policy(UpdateKind::Result)])
+            .extra_policies(vec![super::activity_policy(UpdateKind::Result)])
             .moments(BTreeMap::from([("task.finished".into(), vec![1])]))
             .handler(Arc::new(TaskNotice::Finished))
             .build(),
@@ -49,14 +49,6 @@ pub(super) fn types() -> [NotificationType; 3] {
             .handler(Arc::new(TaskNotice::Verdict))
             .build(),
     ]
-}
-
-fn finished_policy(update_kind: UpdateKind) -> EventPolicy {
-    EventPolicy::builder()
-        .class(NotificationClass::Activity { category: None })
-        .update_kind(Some(update_kind))
-        .email(EmailRule::Never)
-        .build()
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -102,7 +94,7 @@ impl TypeHandler for TaskNotice {
     fn policy(&self, fields: &Fields) -> Option<EventPolicy> {
         match self {
             Self::Finished if fields.text(STATE) == Some(moments::DONE) => {
-                Some(finished_policy(UpdateKind::Result))
+                Some(super::activity_policy(UpdateKind::Result))
             }
             Self::Finished | Self::Canceled | Self::Verdict => None,
         }

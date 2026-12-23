@@ -2,6 +2,7 @@
 
 pub use account_store::*;
 pub use bot_check::*;
+pub use browser_session::*;
 pub use caller::{AGENT_HEADER, PersonAccount, SESSION_HEADER, reads_agent_headers};
 pub use caller_resolver::*;
 pub use config::*;
@@ -72,6 +73,7 @@ pub use token_verifier::*;
 
 mod account_store;
 mod bot_check;
+mod browser_session;
 mod caller;
 mod caller_resolver;
 mod config;

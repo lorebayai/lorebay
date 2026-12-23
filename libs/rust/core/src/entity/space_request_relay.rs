@@ -14,7 +14,7 @@ pub struct Model {
     #[sea_orm(unique_key = "space_request_relay_tenant_id_id_key")]
     pub tenant_id: Uuid,
     pub space_id: Uuid,
-    pub request_id: Uuid,
+    pub request_id: Option<Uuid>,
     pub proposal_id: Option<Uuid>,
     #[sea_orm(unique_key = "space_request_relay_knowledge_id_version_key")]
     pub knowledge_id: Option<Uuid>,

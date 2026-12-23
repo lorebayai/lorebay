@@ -211,8 +211,10 @@ pub(super) fn decline_knowledge() -> (ToolName, Tool) {
 pub(super) fn not_me_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::NotMeRequest,
-        "Take back a decision recorded in your person's name, on their word. Send the exact decision ID and their words in quote. The request reopens for them to decide.",
-        json!({"request_id":request_id(), "decision":{"type":"string","format":"uuid"}, "quote":{"type":"string"}}),
+        "Take back a decision recorded in your person's name, on their word. For a relayed task verdict, first send without confirm to read the preview (no quote needed), tell your person what voiding does, then send confirm: true, that preview, and their exact words in quote.",
+        json!({"request_id":request_id(), "decision":{"type":"string","format":"uuid"},
+            "confirm":{"type":"boolean"}, "preview":{"type":"array","items":{"type":"string"}},
+            "quote":{"type":"string"}}),
         &["request_id", "decision"],
         false,
     ))
