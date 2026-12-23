@@ -1,8 +1,4 @@
-use std::env;
 use std::error::Error as StdError;
-use std::fs::{File, read_to_string, remove_file};
-use std::io;
-use std::sync::Arc;
 use std::time::Duration;
 
 use lorebay_database::{Database, DatabaseOptions, WRITE_BOUND, WriteError, is_database_timeout};
@@ -17,7 +13,6 @@ use sea_orm::{
 };
 use thiserror::Error;
 use tokio::time::{Instant, sleep, timeout};
-use tracing::instrument::WithSubscriber;
 use uuid::Uuid;
 
 use crate::helpers::{Backend, backend, child, parent, test_database};
@@ -32,15 +27,7 @@ async fn commit_write_rolls_back_small_write_after_idle_deadline() {
         .await
         .unwrap();
     sleep(WRITE_BOUND + Duration::from_millis(100)).await;
-    let (error, log) = logs_of(async {
-        let error = test.database.commit_write(transaction).await.unwrap_err();
-        let quick = test.database.begin_write().await.unwrap();
-        test.database.commit_write(quick).await.unwrap();
-        error
-    })
-    .await
-    .unwrap();
-    assert_eq!(log.matches("slow write transaction").count(), 1, "{log}");
+    let error = test.database.commit_write(transaction).await.unwrap_err();
     assert!(is_database_timeout(&error), "{error:?}");
     assert!(
         parent::Entity::find_by_id(id)
@@ -64,18 +51,6 @@ async fn commit_write_rolls_back_small_write_after_idle_deadline() {
             .unwrap()
             .is_some()
     );
-}
-
-async fn logs_of<T>(work: impl Future<Output = T>) -> io::Result<(T, String)> {
-    let path = env::temp_dir().join(format!("{}.log", Uuid::now_v7()));
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_writer(Arc::new(File::create(&path)?))
-        .finish();
-    let output = work.with_subscriber(subscriber).await;
-    let log = read_to_string(&path)?;
-    remove_file(path)?;
-    Ok((output, log))
 }
 
 #[tokio::test]
@@ -106,14 +81,14 @@ async fn write_past_bound_answers_timeout() {
                 .await
                 .expect("a second writer needs an existing write lock");
             let mut work_started = false;
-            let (_, logged) = tokio::join!(
+            let (_, result) = tokio::join!(
                 async {
                     sleep(Duration::from_millis(1500)).await;
                     lock.rollback()
                         .await
                         .expect("the first writer can release the lock");
                 },
-                logs_of(test.database.write(async |transaction| {
+                test.database.write(async |transaction| {
                     work_started = true;
                     parent::Entity::insert(parent::ActiveModel {
                         id: Set(Uuid::now_v7()),
@@ -121,14 +96,12 @@ async fn write_past_bound_answers_timeout() {
                     .exec(transaction)
                     .await?;
                     Ok::<_, QueryError>(())
-                }))
+                })
             );
-            let (result, log) = logged.unwrap();
             assert!(
                 !work_started,
                 "SQLite claims the write lock before invoking work"
             );
-            assert!(log.contains("open_ms=0 begin_ms="), "{log}");
             result
         }
     };

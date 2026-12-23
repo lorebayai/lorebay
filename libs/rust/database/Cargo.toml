@@ -31,7 +31,6 @@ url.workspace = true
 [dev-dependencies]
 lorebay-testkit.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
-tracing-subscriber.workspace = true
 uuid.workspace = true
 
 [[test]]
