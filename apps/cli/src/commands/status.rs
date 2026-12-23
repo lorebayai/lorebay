@@ -67,7 +67,7 @@ async fn agent_status(store: &Store, agent: &AgentShell) -> Result<Outcome> {
         ),
         Err(error) => return Err(error),
     };
-    let (tool_short, tool_long) = agent.tool_names();
+    let (tool_short, tool_long) = agent.tool.names();
     let line = format!(
         "Signed in as {} ({tool_short}) for {} in {ns_label} · through {tool_long}'s connection",
         names.agent, names.sponsor_name

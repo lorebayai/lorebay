@@ -70,10 +70,9 @@ cargo run -p lorebay-cli -- open https://lorebay.example.com/acme/team/tasks/T-1
 cargo run -p lorebay-cli -- audit list --actor people --csv
 cargo run -p lorebay-cli -- logout
 ```
-
 Sign in per server/namespace (`--namespace`) via device code; fresh sign-in
-opens the browser. In Claude Code shells (`LOREBAY_AGENT_SHELL`), commands act
-as the agent (`--rationale` on `request create`/`change`/`delete`).
+opens the browser. In Claude Code and Codex shells, commands act as the agent
+(`--rationale` on `request create`/`change`/`delete`).
 `--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available. Multiple task continuations go to stderr.
 `member list` nests agents in its Agents column and JSON. `--space` takes a slug or `<namespace>/<space>`.
 `request approve`/`decline` decide Approvals or Knowledge proposals (`approve`
@@ -81,7 +80,8 @@ opens browser for joins; `--no-wait` exits 5). `answer` uses `--proposal-id`.
 Record targets take refs (`acme/team#T-1`) or URLs. Keys need `--space` (or
 the agent's session space) unless by request ID. `open` checks requests first.
 Agent IDs survive renames; `agent show` keeps history. `agent ok` opens browser.
-Removal needs `--yes`; last link is kept; `disconnect`/`--sponsor` need manage.
+Removal asks first in a terminal; elsewhere it needs `--yes`; last link is kept;
+`disconnect`/`--sponsor` need manage.
 `space join-prompt --tool <tool>` gives connection steps. Omit the tool to select a live one or prompt in a terminal (exit 2 otherwise). `--prompt-only` prints the text to paste. Nothing is remembered.
 Org spaces default to Open. `member add` uses the joining role unless you supply `--role`.
 `space change --agent-ok` and `--agent-role` apply to future agent joins. `space rotate-join-code` leaves members connected.
@@ -95,6 +95,6 @@ Rule approvals step up. `context` takes `--revision` and accepts text through `-
 | Environment variable | Default | Values |
 | --- | --- | --- |
 | `LOREBAY_HOME` | `$HOME/.lorebay` | Nonempty directory for `credentials.json`, `credentials.lock` and `agents/` |
-| `HOME` | Operating environment | Home directory when `LOREBAY_HOME` is unset |
+| `HOME` | Operating environment | Home directory when `LOREBAY_HOME` is unset; always holds Codex's `.lorebay/agent-shells/` |
 | `SSL_CERT_FILE` | System trust store | PEM certificate authorities; replaces system trust |
 | `BROWSER` | System browser | Browser opener preference on Linux |

@@ -57,6 +57,7 @@ from typing import Any
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 
 # Keep below the 3s hook timeout so timeouts always exit 0 and trip backoff cleanly.
 REQUEST_DEADLINE_SECONDS = 2.5
@@ -208,6 +209,24 @@ def read_json(path: Path) -> dict[str, Any]:
         return {}
 
 
+def _replace_json_file(path: Path, data: dict[str, Any]) -> None:
+    tmp_fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        os.chmod(tmp_name, 0o600)
+        with os.fdopen(tmp_fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, indent=2)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
 def update_json_file(path: Path, mutator: Callable[[dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     lock_path = path.with_suffix(".lock")
@@ -220,21 +239,7 @@ def update_json_file(path: Path, mutator: Callable[[dict[str, Any]], dict[str, A
         # A person edits choices.json without the lock, so a write that changes nothing could undo the edit.
         if updated == before:
             return updated
-        tmp_fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
-        try:
-            os.chmod(tmp_name, 0o600)
-            with os.fdopen(tmp_fd, "w", encoding="utf-8") as handle:
-                json.dump(updated, handle, indent=2)
-                handle.write("\n")
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(tmp_name, path)
-        except Exception:
-            try:
-                os.unlink(tmp_name)
-            except OSError:
-                pass
-            raise
+        _replace_json_file(path, updated)
         return updated
     finally:
         try:
@@ -1237,25 +1242,32 @@ def _format_session_start(session_id: str, data: dict[str, Any], namespace: str,
     return rendered
 
 
-def _write_agent_shell_pointer(mcp_url: str, session_id: str) -> None:
-    env_file = _nonempty_str(os.environ.get("CLAUDE_ENV_FILE"))
-    if not env_file:
-        return
-    pointer = {
-        "tool": "claude-code",
+def _agent_shell_pointer(tool: str, harness: str, env: list[str], mcp_url: str, session_id: str) -> dict[str, Any]:
+    return {
+        "tool": tool,
         "server": mcp_url,
         "session": session_id,
         "command": [
             "env",
-            f"CLAUDE_CONFIG_DIR={os.environ.get('CLAUDE_CONFIG_DIR', '')}",
-            f"CLAUDE_PLUGIN_DATA={os.environ.get('CLAUDE_PLUGIN_DATA', '')}",
+            *env,
             str(Path(__file__).resolve().parent / "run.sh"),
             "agent-sign-in",
-            "claude",
+            harness,
             mcp_url,
             session_id,
         ],
     }
+
+
+def _write_agent_shell_pointer(mcp_url: str, session_id: str) -> None:
+    env_file = _nonempty_str(os.environ.get("CLAUDE_ENV_FILE"))
+    if not env_file:
+        return
+    env = [
+        f"CLAUDE_CONFIG_DIR={os.environ.get('CLAUDE_CONFIG_DIR', '')}",
+        f"CLAUDE_PLUGIN_DATA={os.environ.get('CLAUDE_PLUGIN_DATA', '')}",
+    ]
+    pointer = _agent_shell_pointer("claude-code", "claude", env, mcp_url, session_id)
     line = f"export LOREBAY_AGENT_SHELL={shlex.quote(json.dumps(pointer, separators=(',', ':')))}"
     try:
         with open(env_file, "a+b") as handle:
@@ -1272,14 +1284,50 @@ def _write_agent_shell_pointer(mcp_url: str, session_id: str) -> None:
         return
 
 
+def _write_codex_agent_shell_pointer(mcp_url: str, session_id: str) -> None:
+    # Codex hooks can't set a shell variable, so the CLI finds this file by the shell's CODEX_SESSION_ID.
+    try:
+        # The ID becomes a file name.
+        if str(uuid.UUID(session_id)) != session_id:
+            return
+        # Under HOME, not LOREBAY_HOME: Codex can keep the latter out of the shell.
+        root = Path.home() / ".lorebay"
+        shells = root / "agent-shells"
+        for folder in (root, shells):
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(shells, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            if os.fstat(fd).st_uid != os.geteuid():
+                return
+            os.fchmod(fd, 0o700)
+        finally:
+            os.close(fd)
+        codex = os.environ.get("CODEX_HOME", "").strip()
+        env = [f"CODEX_HOME={os.path.abspath(codex) if codex else ''}"]
+        pointer = _agent_shell_pointer("codex", "codex", env, mcp_url, session_id)
+        _replace_json_file(shells / f"{session_id}.json", pointer)
+    except (OSError, ValueError):
+        return
+    folders = [root / "agents"]
+    if _nonempty_str(os.environ.get("LOREBAY_HOME")):
+        own = Path(os.environ["LOREBAY_HOME"])
+        folders += [own, own / "agents"]
+    # Codex's sandbox skips a missing writable root; these follow the pointer so their errors can't cost it.
+    for folder in folders:
+        try:
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        except OSError:
+            pass
+
+
 def handle_agent_sign_in(harness: str, server: str, session_id: str) -> int:
-    if harness != "claude" or not _nonempty_str(session_id):
+    if harness not in {"claude", "codex"} or not _nonempty_str(session_id):
         return 0
     mcp_url = _normalize_url(server)
     if not mcp_url:
         return 0
-    token = read_access_token("claude", mcp_url)
-    sessions_doc = read_json(state_paths("claude")["sessions"])
+    token = read_access_token(harness, mcp_url)
+    sessions_doc = read_json(state_paths(harness)["sessions"])
     sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
     entry = sessions.get(session_id) if isinstance(sessions.get(session_id), dict) else None
     if entry is not None and _normalize_url(entry.get("server")) == mcp_url:
@@ -1306,6 +1354,8 @@ def handle_session_start(payload: dict[str, Any]) -> int:
     harness, mcp_url, namespace, session_id = ctx
     if harness == "claude":
         _write_agent_shell_pointer(mcp_url, session_id)
+    else:
+        _write_codex_agent_shell_pointer(mcp_url, session_id)
     raw_cwd = payload.get("cwd")
     real_cwd = os.path.realpath(raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd())
     source = payload.get("source") if isinstance(payload.get("source"), str) else "startup"
