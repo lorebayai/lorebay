@@ -1,5 +1,9 @@
-use lorebay_renderer::{Facts, PreviewKind, PreviewText, RenditionKind, read_pack};
-use lorebay_storage::{Location, ObjectKind, ScopeChain, StorageError, sealed_len};
+use lorebay_renderer::{
+    Facts, PackPrefix, PreviewKind, PreviewText, RenditionKind, read_pack, read_pack_index,
+};
+use lorebay_storage::{
+    ByteStream, FRAME_LEN, Location, ObjectKind, ScopeChain, StorageError, sealed_len,
+};
 use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -11,9 +15,11 @@ use super::super::agent_file_stores::{
 };
 use super::super::agent_files::path_file;
 use super::super::key::{ItemRef, KeyKind};
-use super::super::space_access::check_caller_namespace;
-use super::super::stored::stored_id;
+use super::super::space_access::{check_active_person, check_caller_namespace};
+use super::super::stored::{require_stored_id, stored_id};
+use super::image::DISPLAY_PART;
 use super::kinds::{Planned, PreviewFileKind, Reason, plan, rendition_name};
+use super::versions::readable_versions;
 use super::{RenditionState, TEXT_PART};
 use crate::entity::{render_job, space_agent_file as file, space_agent_file_version as version};
 use crate::repository::{AgentFileVersionRepository, RenderJobRepository};
@@ -41,6 +47,24 @@ pub struct FileRendition {
     pub state: &'static str,
     pub reason: Option<String>,
     pub parts: u32,
+}
+
+/// One image of a version's renditions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PreviewPart {
+    Display,
+    /// The still that wide in pixels: 240, 480 or 960.
+    Still(u32),
+}
+
+/// A preview image's bytes, decrypted as the stream is read.
+#[derive(TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PreviewImage {
+    /// `image/jpeg` or `image/png`.
+    pub media_type: &'static str,
+    pub length: u64,
+    pub bytes: ByteStream<'static>,
 }
 
 #[derive(Debug, Error)]
@@ -134,12 +158,38 @@ pub async fn get_file_preview_text(
                     .build()
                     .for_version(found.row.id)
                     .await?;
-                recorded_text(&found, &state.settings().preview_kinds, &jobs)
+                let kinds = &state.settings().preview_kinds;
+                recorded_rendition(&found, kinds, &jobs, RenditionKind::Text)
             },
         )
         .await;
     let recorded = hide_deleted(result)?;
     read_text(streams, recorded).await
+}
+
+/// Reads one recorded image of a live version for a browser session that may read the version.
+///
+/// `None` when the caller may read the version but that image isn't recorded for it.
+pub async fn read_preview_rendition(
+    (state, streams): (&LibraryState, &FileStreams),
+    caller: &Caller,
+    version: Uuid,
+    part: PreviewPart,
+) -> Result<Option<PreviewImage>, PreviewError> {
+    require_preview_browser(state, caller)?;
+    let recorded = state
+        .run_read(
+            caller,
+            "read_preview_rendition",
+            CallTarget::None,
+            async |handle| recorded_image(handle, (state, caller), version, part).await,
+        )
+        .await?;
+    let Some(recorded) = recorded else {
+        return Ok(None);
+    };
+    let image = read_image(streams, &recorded, part).await;
+    Ok(Some(image.map_err(gone_since_read)?))
 }
 
 pub(crate) fn browser_only_refusal(state: &LibraryState) -> String {
@@ -199,23 +249,113 @@ async fn checked_version(
     let name = parent.file_name.clone().ok_or(AgentFileError::NotFound)?;
     let row = preview_version(tx, &parent, version).await?;
     check_scopes(tx, &row).await?;
-    let size = row
-        .size
-        .and_then(|size| u64::try_from(size).ok())
-        .ok_or_else(|| anyhow::Error::from(StorageError::Corrupt))?;
+    let size = stored_size(&row)?;
     Ok(Found { row, name, size })
 }
 
-fn recorded_text(
+fn stored_size(row: &version::Model) -> Result<u64, anyhow::Error> {
+    row.size
+        .and_then(|size| u64::try_from(size).ok())
+        .ok_or_else(|| StorageError::Corrupt.into())
+}
+
+const IMAGE_MEDIA_TYPES: [&str; 2] = ["image/jpeg", "image/png"];
+
+async fn recorded_image(
+    handle: OperationHandle<'_>,
+    (state, caller): (&LibraryState, &Caller),
+    version: Uuid,
+    part: PreviewPart,
+) -> Result<Option<RecordedRendition>, PreviewError> {
+    check_active_person(handle, caller)
+        .await
+        .map_err(AgentFileError::from)?;
+    let tx = handle.transaction();
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let (mut files, versions) = readable_versions(
+        (tx, state),
+        caller,
+        "read_preview_rendition",
+        (tenant, &[version]),
+    )
+    .await?;
+    let row = versions
+        .into_iter()
+        .next()
+        .ok_or(AgentFileError::NotFound)?;
+    let (_, name) = files.remove(&row.file_id).ok_or(AgentFileError::NotFound)?;
+    let size = stored_size(&row)?;
+    let jobs = RenderJobRepository::builder()
+        .connection(tx)
+        .build()
+        .for_version(row.id)
+        .await?;
+    let kind = match part {
+        PreviewPart::Display => RenditionKind::Display,
+        PreviewPart::Still(_) => RenditionKind::Still,
+    };
+    let found = Found { row, name, size };
+    match recorded_rendition(&found, &state.settings().preview_kinds, &jobs, kind) {
+        Ok(recorded) => Ok(Some(recorded)),
+        Err(PreviewError::File(AgentFileError::NotFound) | PreviewError::NotReady { .. }) => {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Reads the pack's index from its first frame, then only the frames of the asked part.
+async fn read_image(
+    streams: &FileStreams,
+    recorded: &RecordedRendition,
+    part: PreviewPart,
+) -> Result<PreviewImage, AgentFileError> {
+    let key = streams.keys.for_read(&recorded.chain).await?;
+    let read = async |range| {
+        let sealed = sealed_len(recorded.size);
+        content_bytes(streams, &key, &recorded.location, sealed, Some(range)).await
+    };
+    let first = recorded.size.min(FRAME_LEN as u64);
+    let prefix = collect_stream(read(0..first).await?, FRAME_LEN).await?;
+    let corrupt = || AgentFileError::from(StorageError::Corrupt);
+    let Ok(PackPrefix::Index(index)) = read_pack_index(&prefix) else {
+        return Err(corrupt());
+    };
+    if index.size != recorded.size {
+        return Err(corrupt());
+    }
+    let name = match part {
+        PreviewPart::Display => DISPLAY_PART.to_owned(),
+        PreviewPart::Still(width) => width.to_string(),
+    };
+    let found = index
+        .parts
+        .into_iter()
+        .find(|entry| entry.name == name)
+        .ok_or_else(corrupt)?;
+    // The pack is untrusted, so no other type it names is ever sent.
+    let media_type = IMAGE_MEDIA_TYPES
+        .into_iter()
+        .find(|allowed| *allowed == found.media_type)
+        .ok_or_else(corrupt)?;
+    Ok(PreviewImage::builder()
+        .media_type(media_type)
+        .length(found.range.end - found.range.start)
+        .bytes(read(found.range).await?)
+        .build())
+}
+
+fn recorded_rendition(
     found: &Found,
     renderer: &[PreviewKind],
     jobs: &[render_job::Model],
+    kind: RenditionKind,
 ) -> Result<RecordedRendition, PreviewError> {
     let file_kind = match plan(&found.name, found.size, renderer) {
-        Planned::Jobs(kind, kinds) if kinds.contains(&RenditionKind::Text) => kind,
+        Planned::Jobs(file_kind, kinds) if kinds.contains(&kind) => file_kind,
         _ => return Err(AgentFileError::NotFound.into()),
     };
-    let rendition = rendition_state(RenditionKind::Text, file_kind, jobs)?;
+    let rendition = rendition_state(kind, file_kind, jobs)?;
     if rendition.state != RenditionState::Recorded.preview_state() {
         return Err(PreviewError::NotReady {
             state: rendition.state,
@@ -248,13 +388,9 @@ async fn read_text(
     streams: &FileStreams,
     recorded: RecordedRendition,
 ) -> Result<PreviewText, PreviewError> {
-    // A removal since the read's snapshot takes the key or the object with it.
-    let gone = |error| match error {
-        AgentFileError::Storage(StorageError::ScopeErased(_) | StorageError::NotFound)
-        | AgentFileError::VersionDeleted { .. } => AgentFileError::NotFound,
-        error => error,
-    };
-    let bytes = rendition_bytes(streams, &recorded).await.map_err(gone)?;
+    let bytes = rendition_bytes(streams, &recorded)
+        .await
+        .map_err(gone_since_read)?;
     let corrupt = || anyhow::Error::from(StorageError::Corrupt);
     let part = read_pack(&bytes)
         .map_err(|_| corrupt())?
@@ -262,6 +398,15 @@ async fn read_text(
         .find(|part| part.name == TEXT_PART)
         .ok_or_else(corrupt)?;
     Ok(serde_json::from_slice(part.bytes).map_err(|_| corrupt())?)
+}
+
+// A removal since the read's snapshot takes the key or the object with it.
+fn gone_since_read(error: AgentFileError) -> AgentFileError {
+    match error {
+        AgentFileError::Storage(StorageError::ScopeErased(_) | StorageError::NotFound)
+        | AgentFileError::VersionDeleted { .. } => AgentFileError::NotFound,
+        error => error,
+    }
 }
 
 async fn rendition_bytes(

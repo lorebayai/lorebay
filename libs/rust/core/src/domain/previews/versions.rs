@@ -32,6 +32,9 @@ pub struct PreviewVersion {
     pub preview: Option<FilePreview>,
 }
 
+/// Each live version's file's space and name, by the file's ID.
+pub(super) type VersionFiles = HashMap<Uuid, (Uuid, String)>;
+
 /// Reads live preview versions and optional preview states for a browser session in its namespace.
 pub async fn read_preview_versions(
     state: &LibraryState,
@@ -71,16 +74,35 @@ async fn read_versions(
         return Ok(vec![None; parsed.len()]);
     }
     let tenant = require_stored_id(&caller.tenant_id)?;
+    let (files, surviving) =
+        readable_versions((tx, state), caller, operation, (tenant, &valid_ids)).await?;
+    build_results(
+        (tx, state),
+        tenant,
+        &files,
+        surviving,
+        (parsed, with_previews),
+    )
+    .await
+}
+
+/// The asked versions that are live and that the caller may read, with their files.
+pub(super) async fn readable_versions(
+    (tx, state): (&DatabaseTransaction, &LibraryState),
+    caller: &Caller,
+    operation: &'static str,
+    (tenant, ids): (Uuid, &[Uuid]),
+) -> Result<(VersionFiles, Vec<version::Model>), PreviewError> {
     let versions = AgentFileVersionRepository::builder()
         .connection(tx)
         .build()
-        .live_in_tenant(tenant, &valid_ids)
+        .live_in_tenant(tenant, ids)
         .await?;
     if versions.is_empty() {
-        return Ok(vec![None; parsed.len()]);
+        return Ok((VersionFiles::new(), Vec::new()));
     }
     let file_ids: Vec<_> = versions.iter().map(|row| row.file_id).collect();
-    let files: HashMap<_, _> = AgentFileRepository::builder()
+    let files: VersionFiles = AgentFileRepository::builder()
         .connection(tx)
         .build()
         .in_tenant(tenant, &file_ids)
@@ -106,14 +128,7 @@ async fn read_versions(
         })
         .collect();
     let surviving = unerased_versions(tx, candidates).await?;
-    build_results(
-        (tx, state),
-        tenant,
-        &files,
-        surviving,
-        (parsed, with_previews),
-    )
-    .await
+    Ok((files, surviving))
 }
 
 async fn allowed_readable_spaces(
@@ -183,7 +198,7 @@ async fn unerased_versions(
 async fn build_results(
     (tx, state): (&DatabaseTransaction, &LibraryState),
     tenant: Uuid,
-    files: &HashMap<Uuid, (Uuid, String)>,
+    files: &VersionFiles,
     surviving: Vec<version::Model>,
     (parsed, with_previews): (&[Option<Uuid>], bool),
 ) -> Result<Vec<Option<PreviewVersion>>, PreviewError> {

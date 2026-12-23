@@ -19,7 +19,8 @@ use crate::helpers::{
     create_password_session_for, create_password_session_ok, create_space, decode_claims,
     join_agent_in_space, namespace_space_path, request,
 };
-use crate::previews::{inline, large_image, preview, ready_state};
+use crate::previews::{inline, large_image, preview, ready_state, store_inline};
+use crate::previews_route::{get_rendition, ready_grant};
 use crate::tasks::helpers::{SPACE, create};
 
 const DEVICE_B: &str = "Dw4NDAsKCQgHBgUEAwIBAAECAwQFBgcICQoLDA0ODxA";
@@ -47,7 +48,7 @@ async fn post_grants(
         .unwrap()
 }
 
-async fn issue_ok(server: &Server, caller: &Value, items: &[(&str, &str)]) -> Value {
+pub(crate) async fn issue_ok(server: &Server, caller: &Value, items: &[(&str, &str)]) -> Value {
     let payload: Vec<_> = items
         .iter()
         .map(|(version_id, purpose)| json!({"version_id": version_id, "purpose": purpose}))
@@ -116,6 +117,10 @@ async fn issue_preview_grants_grants_renditions_and_refuses_other_purposes() {
     assert_eq!(list[1]["grant"]["preview"]["state"], "ready");
     assert_eq!(list[2]["grant"]["preview"]["state"], "failed");
     assert_eq!(list[2]["grant"]["preview"]["reason"], "over_limit");
+    // The Markdown file's renditions hold no display.
+    let token = list[0]["grant"]["token"].as_str().unwrap();
+    let display = get_rendition(&server, token, "display").await;
+    assert_problem(display, StatusCode::NOT_FOUND, "not_found.generic").await;
     for item in &list[3..7] {
         assert_refused_item(item, "previews.purpose_not_offered");
     }
@@ -137,8 +142,8 @@ async fn issue_preview_grants_addresses_the_preview_base() {
     .await;
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let notes = inline(&server, &agent, &task, "notes.md").await;
-    let version = preview_json(&server, &browser, notes["id"].as_str().unwrap()).await;
+    let photo = inline(&server, &agent, &task, "photo.png").await;
+    let version = ready_state(&server, &browser, photo["id"].as_str().unwrap()).await;
     let body = issue_ok(
         &server,
         &browser,
@@ -150,6 +155,18 @@ async fn issue_preview_grants_addresses_the_preview_base() {
     assert_eq!(
         grant["address"],
         format!("https://lorebay.test/previews/edge/previews/{token}/")
+    );
+    let url = format!(
+        "{}/previews/edge/previews/{token}/still/240",
+        server.public_url
+    );
+    let request = server.client.get(url).header("host", "lorebay.test");
+    let response = request.send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let policies = response.headers().get_all("content-security-policy");
+    assert_eq!(
+        policies.iter().collect::<Vec<_>>(),
+        ["sandbox; default-src 'none'"]
     );
     server.stop().await;
 }
@@ -352,12 +369,13 @@ async fn renew_preview_grants_renews_own_session_only() {
 async fn preview_grants_refuse_after_access_or_version_ends() {
     let server = start_with_bob().await;
     let (person, agent, task) = prepare(&server).await;
-    let a = inline(&server, &agent, &task, "a.md").await;
-    let b = inline(&server, &agent, &task, "b.md").await;
+    let image = include_bytes!("../fixtures/photo.png");
+    let a = store_inline(&server, &agent, &task, "a.png", image).await;
+    let b = store_inline(&server, &agent, &task, "b.png", image).await;
     add_viewer(&server, &person, "bob").await;
     let bob = create_password_session_for(&server, "bob", DEVICE_A).await;
-    let pa = preview_json(&server, &bob, a["id"].as_str().unwrap()).await;
-    let pb = preview_json(&server, &bob, b["id"].as_str().unwrap()).await;
+    let pa = ready_state(&server, &bob, a["id"].as_str().unwrap()).await;
+    let pb = ready_state(&server, &bob, b["id"].as_str().unwrap()).await;
     let (va, vb) = (
         pa["version_id"].as_str().unwrap(),
         pb["version_id"].as_str().unwrap(),
@@ -365,6 +383,10 @@ async fn preview_grants_refuse_after_access_or_version_ends() {
     let issued = issue_ok(&server, &bob, &[(va, "rendition"), (vb, "rendition")]).await;
     let ta = issued["items"][0]["grant"]["token"].as_str().unwrap();
     let tb = issued["items"][1]["grant"]["token"].as_str().unwrap();
+    for token in [ta, tb] {
+        let response = get_rendition(&server, token, "still/240").await;
+        assert_eq!(response.status(), StatusCode::OK);
+    }
     let removed = request(
         &server,
         &person,
@@ -374,6 +396,10 @@ async fn preview_grants_refuse_after_access_or_version_ends() {
     )
     .await;
     assert_eq!(removed.status(), StatusCode::OK);
+    for token in [ta, tb] {
+        let response = get_rendition(&server, token, "still/240").await;
+        assert_problem(response, StatusCode::FORBIDDEN, "previews.grant_refused").await;
+    }
     let removed_renew = renew_ok(&server, &bob, &[ta, tb]).await;
     assert_refused_item(&removed_renew["items"][0], "previews.grant_refused");
     assert_refused_item(&removed_renew["items"][1], "previews.grant_refused");
@@ -382,6 +408,10 @@ async fn preview_grants_refuse_after_access_or_version_ends() {
     assert_refused_item(&removed_issue["items"][1], "not_found.generic");
     add_viewer(&server, &person, "bob").await;
     erase_version(&server, va).await;
+    let erased = get_rendition(&server, ta, "still/240").await;
+    assert_problem(erased, StatusCode::FORBIDDEN, "previews.grant_refused").await;
+    let kept = get_rendition(&server, tb, "still/240").await;
+    assert_eq!(kept.status(), StatusCode::OK);
     let erased_issue = issue_ok(&server, &bob, &[(va, "rendition"), (vb, "rendition")]).await;
     assert_refused_item(&erased_issue["items"][0], "not_found.generic");
     assert!(erased_issue["items"][1]["grant"].is_object());
@@ -421,15 +451,8 @@ async fn renewal_revives_a_lapsed_grant_across_one_rotation() {
     .await;
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let notes = inline(&server, &agent, &task, "notes.md").await;
-    let version = preview_json(&server, &browser, notes["id"].as_str().unwrap()).await;
-    let issued = issue_ok(
-        &server,
-        &browser,
-        &[(version["version_id"].as_str().unwrap(), "rendition")],
-    )
-    .await;
-    let token = issued["items"][0]["grant"]["token"].as_str().unwrap();
+    let photo = inline(&server, &agent, &task, "photo.png").await;
+    let token = &ready_grant(&server, &browser, &photo).await;
     server
         .set_timestamp_by_id(
             ("preview_grant", "expires_at"),
@@ -437,8 +460,12 @@ async fn renewal_revives_a_lapsed_grant_across_one_rotation() {
             (Utc::now() - TimeDelta::minutes(10)).fixed_offset(),
         )
         .await;
+    let lapsed = get_rendition(&server, token, "still/240").await;
+    assert_problem(lapsed, StatusCode::FORBIDDEN, "previews.grant_refused").await;
     let revived = renew_ok(&server, &browser, &[token]).await;
     assert!(revived["items"][0]["expires_at"].is_string());
+    let served = get_rendition(&server, token, "still/240").await;
+    assert_eq!(served.status(), StatusCode::OK);
     let dir = server.stop().await;
     let server = Server::restart_configured(dir, |settings| {
         settings["release"]["previews"] = json!(true);
@@ -448,6 +475,8 @@ async fn renewal_revives_a_lapsed_grant_across_one_rotation() {
     .await;
     let rotated = renew_ok(&server, &browser, &[token]).await;
     assert!(rotated["items"][0]["expires_at"].is_string());
+    let served = get_rendition(&server, token, "still/240").await;
+    assert_eq!(served.status(), StatusCode::OK);
     let dir = server.stop().await;
     let server = Server::restart_configured(dir, |settings| {
         settings["release"]["previews"] = json!(true);
@@ -457,6 +486,8 @@ async fn renewal_revives_a_lapsed_grant_across_one_rotation() {
     .await;
     let retired = renew_ok(&server, &browser, &[token]).await;
     assert_refused_item(&retired["items"][0], "previews.grant_refused");
+    let refused = get_rendition(&server, token, "still/240").await;
+    assert_problem(refused, StatusCode::FORBIDDEN, "previews.grant_refused").await;
     server.stop().await;
 }
 
@@ -487,6 +518,8 @@ async fn account_deletion_purges_its_grants() {
         .unwrap()
         .to_owned();
     erase_account(&server, &account_id).await;
+    let refused = get_rendition(&server, &alice_tok, "still/240").await;
+    assert_problem(refused, StatusCode::FORBIDDEN, "previews.grant_refused").await;
     let reissued = issue_ok(&server, &alice, &[(version, "rendition")]).await;
     assert_refused_item(&reissued["items"][0], "not_found.generic");
     timeout(TEST_TIMEOUT, async {
@@ -555,7 +588,7 @@ async fn retention_deletes_grants_a_day_after_they_lapse() {
     server.stop().await;
 }
 
-async fn start_with_bob() -> Server {
+pub(crate) async fn start_with_bob() -> Server {
     Server::restart_with_users_configured(
         TempDir::new().unwrap(),
         &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],

@@ -66,8 +66,8 @@ connection limit; nginx buffers non-upload bodies and bounds clients by its work
 connections. `up --wait` waits for all three services to be healthy (`ps` reports
 them); all restart unless stopped, and nginx follows `lorebayd`'s DNS address. Use the
 same env/file flags for `logs`, `restart` and `down` (retains data). Only nginx serves
-HTTPS; access logs omit query strings and loopback `GET /readyz`. Replace certs with:
-
+HTTPS; access logs omit query strings, preview tokens, loopback `GET /readyz`.
+Replace certs with:
 ```bash
 python3 -B deploy/common/replace-certificate.py --domain "$DOMAIN" \
   --certificate /srv/inputs/new.pem --key /srv/inputs/new-key.pem \

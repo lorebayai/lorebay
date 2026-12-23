@@ -61,7 +61,7 @@ changes no process environment. Relative paths use the working directory. The de
 | `bases.web` | `http://127.0.0.1:8080` | Public web base; omission logs one notice |
 | `bases.api` | Web origin + `/api` | Web API `/v1`, OAuth protocol and issuer base; stock Docker/native nginx covers default bases only: custom API prefixes require updating the content upload location and the login, registration, device and verification per-caller maps in [nginx.conf.in](../../deploy/common/nginx.conf.in), then validating with `nginx -t` and reloading nginx |
 | `bases.mcp` | Web origin + `/mcp` | Base of each namespace's MCP address, `<base>/<namespace>`, and allowed Origin |
-| `bases.previews` | None | Base for public `/previews/...` paths (501 without `exit_code`); omission uses the web base |
+| `bases.previews` | None | Base for public `/previews/…` paths, without `exit_code`: `{token}/still/{width}` and `{token}/display` serve a grant's images (501 with `previews` off), other paths answer 501; omission uses the web base. The shipped [nginx.conf.in](../../deploy/common/nginx.conf.in) hides tokens only under `/previews/`, so a base with its own path needs that map and location changed |
 | `org.name` | `Team` | 1..100 characters, with at least one non-whitespace character |
 | `org.slug` | `team` | 1..63 lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit; words on the [shared reserved list](../../libs/rust/types/src/reserved.rs) and all one- or two-character words are refused |
 | `org.bootstrap` | `true` | Off refuses a users file |
@@ -85,7 +85,7 @@ changes no process environment. Relative paths use the working directory. The de
 | `jobs.leases` | `in_process` | `in_process` or `postgres`; use `postgres` across several processes |
 | `telemetry.log_filter`, `telemetry.log_format` | `info`, `json` | Tracing filter and `json` or `text` stdout logs |
 | `telemetry.otlp_endpoint`, `telemetry.export_interval_ms` | Unset, `10000` | Optional collector URL and positive export interval |
-| `notifier`, `notifications`, `previews` | Empty | Email delivery, unsubscribe keys (`notifications`/`unsubscribe`/`inbox` on; `inbox/counts` and `inbox/mark-read` Internal-only), and `previews.grant_key`/`previews.grant_key_previous` (64 lowercase hex chars; unset logs an error when `previews` is on and refuses grants with 500, invalid refuses start) ([notifications](../../libs/rust/notifications/README.md#configuration)) |
+| `notifier`, `notifications`, `previews` | Empty | Email delivery, unsubscribe keys (`notifications`/`unsubscribe`/`inbox` on; `inbox/counts` and `inbox/mark-read` Internal-only), and `previews.grant_key`/`previews.grant_key_previous` (64 lowercase hex chars; unset logs an error when `previews` is on and refuses grants with 500 and preview images with 403, invalid refuses start) ([notifications](../../libs/rust/notifications/README.md#configuration)) |
 | `credential_cleanup_interval_seconds` | `300` | Credential cleanup job interval in seconds |
 | `timers.<name>` | `claim_lease=30m`, `quiet=4h`, `quiet_early=30m`, `request_reminder=4h`, `lapse=24h`, `digest=24h`, `sign_in_unused=45d`, `sign_in_disconnect=90d`, `sign_in_retention=30d`, `oauth_client_unused=7d` | Whole durations with `s`, `m`, `h` or `d`; 1 second to 3650 days (`sign_in_retention` defaults with diagnostics) |
 

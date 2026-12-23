@@ -79,7 +79,7 @@ pub(super) fn size_facts(width: u32, height: u32) -> Facts {
     Facts::builder().width(width).height(height).build()
 }
 
-const DISPLAY_PART: &str = "display";
+pub(super) const DISPLAY_PART: &str = "display";
 const STILL_PARTS: u32 = 3;
 
 fn fitted(

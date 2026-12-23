@@ -1,8 +1,19 @@
 use futures_util::future::BoxFuture;
 
 use lorebay_core::{Caller, CallerResolver, FileStreams, LibraryState, PreviewError};
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
-use crate::{GrantRequest, IssueItem, RenewItem, UploadSlots};
+use crate::{GrantPurpose, GrantRequest, IssueItem, RenewItem, UploadSlots};
+
+/// What a live preview token stands for: its person now, one version and one purpose.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct OpenedGrant {
+    pub caller: Caller,
+    pub version_id: Uuid,
+    pub purpose: GrantPurpose,
+}
 
 /// Supplies per-server dependencies shared by Core Web API and content handlers.
 pub trait WebApiState: Clone + Send + Sync + 'static {
@@ -47,4 +58,12 @@ pub trait WebApiState: Clone + Send + Sync + 'static {
         namespace: &'a str,
         tokens: &'a [String],
     ) -> BoxFuture<'a, Result<Vec<RenewItem>, PreviewError>>;
+
+    /// Opens the grant a preview address carries, without counting as a use of its session.
+    ///
+    /// `None` when the token opens nothing now, whatever the reason. An error is a fault here.
+    fn open_preview_grant<'a>(
+        &'a self,
+        token: &'a str,
+    ) -> BoxFuture<'a, anyhow::Result<Option<OpenedGrant>>>;
 }
