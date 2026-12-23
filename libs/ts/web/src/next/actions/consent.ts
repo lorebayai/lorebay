@@ -3,8 +3,9 @@
 import { z } from "zod";
 
 import { createSignIn } from "../../api/accounts";
-import { call, newIdempotencyKey } from "../../server/caller";
+import { call, newIdempotencyKey, WebApiError } from "../../server/caller";
 import { endSessionOnRefusal } from "../../server/session";
+import { appRefusal, type AppRefusal } from "../auth/app-refusal";
 import {
   authAccess,
   documentAddress,
@@ -18,7 +19,7 @@ export type ConsentResult = AuthState<
   | { kind: "connected" | "canceled"; href?: string }
   | { kind: "review"; namespace: string },
   { namespace?: string; posting?: "shared" | "private" }
-> & { namespace?: string };
+> & { namespace?: string; refusal?: AppRefusal };
 
 type ConsentDecision = {
   request: z.input<typeof createSignIn.input.shape.request>;
@@ -129,6 +130,8 @@ export async function consentAction(
     return { ok: true, value: { kind } };
   } catch (error) {
     endSessionOnRefusal(error, address);
-    return { ...refused(error), namespace };
+    const refusal =
+      error instanceof WebApiError ? appRefusal(error) : undefined;
+    return { ...refused(error), namespace, refusal };
   }
 }

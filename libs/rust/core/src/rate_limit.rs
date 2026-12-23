@@ -15,6 +15,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         WriteOperation::AskApproval
         | WriteOperation::AskQuestion
         | WriteOperation::AddCheckpoint
+        | WriteOperation::AddFinding
         | WriteOperation::CancelTask
         | WriteOperation::ChangeTask
         | WriteOperation::ClaimTask
@@ -50,6 +51,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::ChangeMember
         | WriteOperation::ChangePerson
         | WriteOperation::ChangePersonGrants
+        | WriteOperation::ChangePassword
         | WriteOperation::ChangeProfile
         | WriteOperation::ChangeNotificationSettings
         | WriteOperation::ChangeSpace

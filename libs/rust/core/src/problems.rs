@@ -623,12 +623,17 @@ impl crate::GoalError {
 
     fn conflict(&self) -> Option<(&'static str, u16, &'static str)> {
         Some(match self {
+            Self::CheckChanged(_) => ("goal.check_changed", 409, "Check changed"),
             Self::DeciderNotAllowed(_) => ("goal.decider_not_allowed", 409, "Decider not allowed"),
+            Self::NotJoined(_) => ("goal.not_joined", 409, "Not joined"),
             Self::NotPursuer(_) => ("goal.not_pursuer", 409, "Not the pursuer"),
+            Self::NotTargetCheck { .. } => ("goal.not_target_check", 409, "Not a target check"),
             Self::Pursued(_) => ("goal.pursued", 409, "Goal pursued"),
             Self::RoleNotAllowed(_) => ("access.role_not_allowed", 403, "Role not allowed"),
             Self::StateInvalid(_) => ("goal.state_invalid", 409, "Goal state invalid"),
-            Self::UnitMismatch { .. } => ("goal.unit_mismatch", 409, "Unit mismatch"),
+            Self::ReadingUnit { .. } | Self::UnitMismatch { .. } => {
+                ("goal.unit_mismatch", 409, "Unit mismatch")
+            }
             Self::VersionChanged { .. } => ("goal.version_changed", 409, "Goal version changed"),
             _ => return None,
         })

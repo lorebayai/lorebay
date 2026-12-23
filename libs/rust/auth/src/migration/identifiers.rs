@@ -69,6 +69,9 @@ pub(super) enum OauthClient {
     FirstAuthorizedAt,
     Id,
     Metadata,
+    MetadataFetchedAt,
+    MetadataRefusal,
+    MetadataUrl,
     Table,
 }
 
@@ -246,6 +249,9 @@ pub(super) enum Session {
     OutsideSession,
     QualifyingMethod,
     QualifyingSignedInAt,
+    RecoveryExpiresAt,
+    RecoveryHash,
+    RecoveryKey,
     RefreshTokenHash,
     SecondStepPassedAt,
     SignedInAt,

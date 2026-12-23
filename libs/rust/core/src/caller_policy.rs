@@ -269,6 +269,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::ChangeMember
             | WriteOperation::ChangePerson
             | WriteOperation::ChangePersonGrants
+            | WriteOperation::ChangePassword
             | WriteOperation::ChangeProfile
             | WriteOperation::ChangeNotificationSettings
             | WriteOperation::ChangeSpace
@@ -286,6 +287,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::AddRenditions
             | WriteOperation::ChangeGoalHealth
             | WriteOperation::DropGoal
+            | WriteOperation::AddFinding
             | WriteOperation::PursueGoal
             | WriteOperation::ReleaseGoal
             | WriteOperation::ReopenGoal

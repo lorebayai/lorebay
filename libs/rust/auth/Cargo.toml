@@ -18,6 +18,7 @@ base64.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
+ipnet.workspace = true
 jsonwebtoken.workspace = true
 lorebay-config.workspace = true
 lorebay-core.workspace = true
@@ -35,9 +36,10 @@ serde_json = { workspace = true, features = ["raw_value"] }
 serde_path_to_error.workspace = true
 serde_yaml_ng.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["fs", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "net", "rt", "sync", "time"] }
 tracing.workspace = true
 typed-builder.workspace = true
+unicode-general-category.workspace = true
 unicode-normalization.workspace = true
 url.workspace = true
 utoipa.workspace = true
@@ -45,6 +47,7 @@ uuid.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+http-body.workspace = true
 lorebay-database = { workspace = true, features = ["postgres", "sqlite"] }
 lorebay-testkit.workspace = true
 tempfile.workspace = true

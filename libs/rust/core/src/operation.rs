@@ -448,6 +448,8 @@ pub struct LibrarySettings {
     pub task_timers: crate::TaskTimers,
     #[builder(default = Duration::from_secs(14_400))]
     pub request_reminder: Duration,
+    #[builder(default = crate::Config::default().check_findings_shown)]
+    pub check_findings_shown: NonZeroU32,
     #[builder(default = ServerWords::default())]
     pub server_words: ServerWords,
     #[builder(default = RequestKinds::default())]
@@ -2856,6 +2858,7 @@ pub enum WriteOperation {
     AddCheckpoint,
     AddComment,
     AddExportContents,
+    AddFinding,
     AddHomeOpen,
     AddMember,
     AddPerson,
@@ -2881,6 +2884,7 @@ pub enum WriteOperation {
     ChangeLapsedClaims,
     ChangeMember,
     ChangeNotificationSettings,
+    ChangePassword,
     ChangePerson,
     ChangePersonGrants,
     ChangeProfile,

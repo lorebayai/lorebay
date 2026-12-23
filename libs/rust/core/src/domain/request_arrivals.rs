@@ -17,11 +17,11 @@ use crate::entity::{
 };
 use crate::operation::{ArrivalRoute, OperationHandle};
 use crate::repository::{
-    AckSessionKey, AgentApprovalRepository, AgentArrivalRepository, GoalPursuitRepository,
-    GoalRepository, KnowledgeProposalRepository, MemberRepository, PersonRequestRepository,
-    RequestAssignmentRepository, RequestHoldRepository, RequestRelayRepository,
-    SpaceSlugRepository, TaskRepository, TaskVerdictRepository, WaitingAccess,
-    WaitingRequestRepository, unique_uuids,
+    AckSessionKey, AgentApprovalRepository, AgentArrivalRepository, GoalCheckRepository,
+    GoalFindingRepository, GoalPursuitRepository, GoalRepository, KnowledgeProposalRepository,
+    MemberRepository, PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository,
+    RequestRelayRepository, SpaceSlugRepository, TaskRepository, TaskVerdictRepository,
+    WaitingAccess, WaitingRequestRepository, unique_uuids,
 };
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, LibraryState, RequestAudience, ServerWordsInput,
@@ -35,13 +35,17 @@ use super::live::readable_live_tasks;
 use super::people::people_names;
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::request_arrivals_format::{
-    ArrivalLookups, format_acceptance, format_answer, format_cancellation, format_goal_changed,
-    format_goal_dropped, format_handoff, format_pursuit_released, format_readable_request,
-    format_sent_back, format_unreadable_request, format_upstream_canceled,
+    ArrivalLookups, FlippedCheck, format_acceptance, format_answer, format_cancellation,
+    format_check_flipped, format_goal_changed, format_goal_dropped, format_handoff,
+    format_pursuit_released, format_readable_request, format_sent_back, format_unreadable_request,
+    format_upstream_canceled,
 };
 use super::request_decide::live_database_now;
 use super::request_not_me::apply_due_void;
 use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson};
+
+/// The arrival kind that names a finding in `source_id`.
+const CHECK_FLIPPED: &str = "check_flipped";
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -277,6 +281,22 @@ impl NewArrival {
         }
     }
 
+    /// Tells a goal's pursuing agent a check changed state, naming the finding in place of a task.
+    pub(super) fn check_flipped(
+        (space_id, agent_id): (Uuid, Uuid),
+        finding_id: Uuid,
+        actor_person_id: Uuid,
+        created_at: DateTimeWithTimeZone,
+    ) -> Self {
+        Self::pursuit_notice(
+            "check_flipped",
+            (space_id, agent_id),
+            (finding_id, None),
+            actor_person_id,
+            created_at,
+        )
+    }
+
     pub(super) fn request(
         space_id: Option<Uuid>,
         person_id: Uuid,
@@ -407,6 +427,7 @@ struct LoadedLookups {
     tasks: HashMap<Uuid, space_task::Model>,
     goals: HashMap<Uuid, space_goal::Model>,
     pursuits: HashMap<Uuid, space_goal_pursuit::Model>,
+    flips: HashMap<Uuid, FlippedCheck>,
     requests: HashMap<Uuid, space_person_request::Model>,
     assignments: HashMap<Uuid, space_request_assignment::Model>,
     proposals: HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
@@ -701,7 +722,8 @@ async fn load_lookups(
     let mut tasks = load_tasks(tx, rows, &requests).await?;
     let verdicts = load_sent_back(tx, rows, &mut tasks).await?;
     let pursuits = load_pursuits(tx, rows).await?;
-    let goals = load_goals(tx, rows, &tasks, &pursuits).await?;
+    let flips = load_flips(tx, rows).await?;
+    let goals = load_goals(tx, rows, &tasks, (&pursuits, &flips)).await?;
     let assignments = load_latest_assignments(tx, rows, &requests).await?;
     let mut proposals = load_proposals_by_request(tx, rows, &requests).await?;
     let expired_picks = apply_due_holds(tx, (&mut requests, &mut proposals), context.now).await?;
@@ -723,6 +745,7 @@ async fn load_lookups(
         tasks,
         goals,
         pursuits,
+        flips,
         requests,
         assignments,
         proposals,
@@ -742,7 +765,9 @@ async fn load_pursuits(
 ) -> Result<HashMap<Uuid, space_goal_pursuit::Model>, DbErr> {
     let ids: Vec<Uuid> = rows
         .iter()
-        .filter(|row| row.task_id.is_none() && is_goal_notice(&row.kind))
+        .filter(|row| {
+            row.task_id.is_none() && is_goal_notice(&row.kind) && row.kind != CHECK_FLIPPED
+        })
         .filter_map(|row| row.source_id)
         .collect();
     Ok(GoalPursuitRepository::builder()
@@ -755,18 +780,54 @@ async fn load_pursuits(
         .collect())
 }
 
-fn is_goal_notice(kind: &str) -> bool {
-    matches!(kind, "goal_changed" | "goal_dropped" | "pursuit_released")
+async fn load_flips(
+    tx: &DatabaseTransaction,
+    rows: &[agent_arrival::Model],
+) -> Result<HashMap<Uuid, FlippedCheck>, DbErr> {
+    let ids: Vec<Uuid> = rows
+        .iter()
+        .filter(|row| row.kind == CHECK_FLIPPED)
+        .filter_map(|row| row.source_id)
+        .collect();
+    let findings = GoalFindingRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&unique_uuids(&ids))
+        .await?;
+    let checks: Vec<_> = findings.iter().map(|finding| finding.check_id).collect();
+    let numbers: HashMap<_, _> = GoalCheckRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&unique_uuids(&checks))
+        .await?
+        .into_iter()
+        .map(|check| (check.id, check.number))
+        .collect();
+    Ok(findings
+        .into_iter()
+        .filter_map(|finding| {
+            let number = *numbers.get(&finding.check_id)?;
+            Some((finding.id, FlippedCheck { finding, number }))
+        })
+        .collect())
 }
 
-/// The goal a notice is about, through its task or else its pursuit.
+fn is_goal_notice(kind: &str) -> bool {
+    matches!(
+        kind,
+        CHECK_FLIPPED | "goal_changed" | "goal_dropped" | "pursuit_released"
+    )
+}
+
+/// The goal a notice is about, through its task, or else its finding or pursuit.
 fn notice_goal_id(
     row: &agent_arrival::Model,
     tasks: &HashMap<Uuid, space_task::Model>,
-    pursuits: &HashMap<Uuid, space_goal_pursuit::Model>,
+    (pursuits, flips): GoalSources<'_>,
 ) -> Option<Uuid> {
     match row.task_id {
         Some(task) => tasks.get(&task)?.goal_id,
+        None if row.kind == CHECK_FLIPPED => Some(flips.get(&row.source_id?)?.finding.goal_id),
         None => Some(pursuits.get(&row.source_id?)?.goal_id),
     }
 }
@@ -775,12 +836,12 @@ async fn load_goals(
     tx: &DatabaseTransaction,
     rows: &[agent_arrival::Model],
     tasks: &HashMap<Uuid, space_task::Model>,
-    pursuits: &HashMap<Uuid, space_goal_pursuit::Model>,
+    sources: GoalSources<'_>,
 ) -> Result<HashMap<Uuid, space_goal::Model>, DbErr> {
     let ids: Vec<Uuid> = rows
         .iter()
         .filter(|row| is_goal_notice(&row.kind))
-        .filter_map(|row| notice_goal_id(row, tasks, pursuits))
+        .filter_map(|row| notice_goal_id(row, tasks, sources))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
@@ -1094,6 +1155,10 @@ async fn load_space_slugs(
         .collect())
 }
 
+type GoalSources<'a> = (
+    &'a HashMap<Uuid, space_goal_pursuit::Model>,
+    &'a HashMap<Uuid, FlippedCheck>,
+);
 type PeopleSources<'a> = (
     &'a HashMap<Uuid, space_person_request::Model>,
     &'a HashMap<Uuid, space_task::Model>,
@@ -1173,8 +1238,8 @@ fn row_reaches_caller(
             .task_id
             .is_some_and(|id| lookups.tasks.contains_key(&id)),
         "upstream_canceled" => upstream_canceled_reaches_caller(lookups, row),
-        "goal_changed" | "goal_dropped" | "pursuit_released" => {
-            notice_goal_id(row, &lookups.tasks, &lookups.pursuits)
+        CHECK_FLIPPED | "goal_changed" | "goal_dropped" | "pursuit_released" => {
+            notice_goal_id(row, &lookups.tasks, (&lookups.pursuits, &lookups.flips))
                 .is_some_and(|id| lookups.goals.contains_key(&id))
         }
         "return" | "decline" => row
@@ -1276,6 +1341,7 @@ fn assemble_items(
         tasks: &lookups.tasks,
         goals: &lookups.goals,
         pursuits: &lookups.pursuits,
+        flips: &lookups.flips,
         requests: &lookups.requests,
         assignments: &lookups.assignments,
         proposals: &lookups.proposals,
@@ -1353,6 +1419,7 @@ fn render_agent_row(
         "cancellation" => Ok(format_cancellation(row, lookups)),
         "acceptance" => Ok(format_acceptance(row, lookups)),
         "upstream_canceled" => Ok(format_upstream_canceled(row, lookups)),
+        CHECK_FLIPPED => Ok(format_check_flipped(row, lookups)),
         "goal_changed" => Ok(format_goal_changed(row, lookups)),
         "goal_dropped" => Ok(format_goal_dropped(row, lookups)),
         "pursuit_released" => Ok(format_pursuit_released(row, lookups)),

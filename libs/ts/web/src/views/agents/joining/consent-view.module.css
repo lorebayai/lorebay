@@ -18,3 +18,8 @@
 .review > button {
   margin-block-start: 6px;
 }
+
+/* A document's host name can be longer than the card and has nowhere else to break. */
+.breakable {
+  overflow-wrap: anywhere;
+}

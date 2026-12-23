@@ -291,13 +291,18 @@ def release(args, directory):
     except (tarfile.TarError, EOFError, OSError, zlib.error) as error:
         fail(f"Web release archive is damaged or not gzip: {error}")
     has_server = False
+    has_notices = False
     for member in members:
         name = member.name.rstrip("/")
         if (
             not name
             or member.name.startswith("/")
             or any(part in ("", ".", "..") for part in name.split("/"))
-            or not (name == "LICENSE" or name == "web" or name.startswith("web/"))
+            or not (
+                name in ("LICENSE", "THIRD-PARTY-NOTICES-WEB.txt")
+                or name == "web"
+                or name.startswith("web/")
+            )
         ):
             fail(f"Web release archive contains an unexpected entry: {member.name}")
         if member.issym():
@@ -317,12 +322,16 @@ def release(args, directory):
                 )
             if name == "web/apps/app/server.js" and member.isfile():
                 has_server = True
+            elif name == "THIRD-PARTY-NOTICES-WEB.txt" and member.isfile():
+                has_notices = True
         else:
             fail(
                 f"Web release archive contains an unsupported entry type: {member.name}"
             )
     if not has_server:
         fail("Web release archive must contain web/apps/app/server.js")
+    if not has_notices:
+        fail("Web release archive must contain THIRD-PARTY-NOTICES-WEB.txt")
 
 
 def nginx_preflight(domain):
@@ -442,6 +451,7 @@ def install(args):
                 "--file",
                 directory / WEB_ARCHIVE,
                 "web",
+                "THIRD-PARTY-NOTICES-WEB.txt",
             )
             shutil.copytree(
                 HERE.parent,

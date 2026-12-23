@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 mod changes;
 mod departure;
+mod findings;
 mod health;
 mod pursuit;
 mod tasks;
@@ -147,23 +148,10 @@ fn assert_record(value: &Value) {
         value["health"],
         json!({"health":null,"reason":"New · no agent yet","stated":null,"fired":[],"history":[]})
     );
-    for (number, check) in value["checks"].as_array().unwrap().iter().enumerate() {
-        assert_eq!(check["key"], format!("C-{}", number + 1));
-        assert_eq!(check["state_line"], "Not checked");
-        assert_eq!(check["state"], "not_checked");
-        assert_eq!(check["wording_version"], 1);
-        assert_eq!(check["evidence_needed"], Value::Null);
-        assert_eq!(check["reset"], Value::Null);
-        assert_eq!(check["findings"], json!([]));
-    }
-    assert_eq!(
-        value["checks"][1]["target"],
-        json!({"name":"Latency","unit":"ms","direction":"at_most","baseline":200.0,"target":120.0})
-    );
+    assert_new_checks(value);
     assert_eq!(value["terms"]["made"]["by"], value["owner"]);
     assert_eq!(value["terms"]["made"]["relayed"], Value::Null);
     assert_eq!(value["terms"]["made"]["edited"], Value::Null);
-    assert_eq!(value["checks"][2]["decider"], value["owner"]);
     for field in [
         "pursuer",
         "released",
@@ -193,6 +181,38 @@ fn assert_record(value: &Value) {
     );
     assert_eq!(value["no_agent"]["prompt"]["words"], "Work on G-1 in Team:");
     assert_eq!(value["no_agent"]["needs_connect"], false);
+}
+
+fn assert_new_checks(value: &Value) {
+    for (number, check) in value["checks"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(check["key"], format!("C-{}", number + 1));
+        assert_eq!(check["state"], "not_checked");
+        assert_eq!(check["wording_version"], 1);
+        assert_eq!(check["evidence_needed"], Value::Null);
+        assert_eq!(check["reset"], Value::Null);
+        assert_eq!(check["findings"], json!([]));
+    }
+    let lines: Vec<_> = value["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| &c["state_line"])
+        .collect();
+    let decides = format!(
+        "{} decides · not decided yet",
+        value["owner"]["name"].as_str().unwrap()
+    );
+    assert_eq!(
+        lines,
+        ["Not checked", "No reading yet · at most 120 ms", &decides]
+    );
+    assert_eq!(
+        value["checks"][1]["target"],
+        json!({"name":"Latency","unit":"ms","direction":"at_most","baseline":200.0,"target":120.0})
+    );
+    let mut decider = value["owner"].clone();
+    decider["in_place"] = Value::Null;
+    assert_eq!(value["checks"][2]["decider"], decider);
 }
 
 fn assert_goal_optional_terms(value: &Value) {
