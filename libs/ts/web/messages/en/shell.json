@@ -32,5 +32,25 @@
     "knowledge": "Knowledge",
     "files": "Files",
     "space_feed": "Feed"
+  },
+  "linkNotice": {
+    "space": "A space",
+    "goal": "A goal",
+    "task": "A task",
+    "request": "A request",
+    "knowledge": "A Knowledge entry",
+    "file": "A file",
+    "suggestion": "A suggestion",
+    "unavailable": "This page isn’t on the web yet",
+    "onHost": "On {host}",
+    "inSpace": "{kind} in {space}",
+    "notInSpace": "You’re not in this space yet.",
+    "unsupported": "This isn’t on the web yet.",
+    "ask": "Ask your agent:",
+    "show": "Show me what’s at {address}",
+    "copy": "Copy",
+    "open": "Open <v>{name}</v>",
+    "openInbox": "Open Inbox",
+    "goBack": "Go back"
   }
 }

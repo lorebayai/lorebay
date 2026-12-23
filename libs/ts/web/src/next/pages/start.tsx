@@ -13,6 +13,7 @@ import {
 } from "../../server/namespace";
 import { endSessionOnRefusal, getViewer } from "../../server/session";
 import { slotContext } from "../../slots";
+import { routeIsVisible } from "../../shell/route-navigation";
 import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
 import { namespaceNotice } from "./notice-namespace";
 
@@ -40,7 +41,7 @@ export default async function StartPage() {
 
   const discovery = await readDiscovery();
   const released = releasedSurfaces(discovery);
-  const destination = isReleased("home", released)
+  const destination = routeIsVisible({ released }, "home")
     ? "home"
     : isReleased("inbox", released)
       ? "inbox"

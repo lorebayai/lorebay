@@ -2,10 +2,11 @@ import { expect, type Page } from "@playwright/test";
 
 /** Expects the link notice a signed-in person gets at an address whose page this server's web doesn't show. */
 export async function expectLinkNotice(page: Page): Promise<void> {
+  // With no object the title says it; otherwise the line under the header.
   await expect(
-    page.getByText("This server's web doesn't show this page.", {
-      exact: true,
-    }),
+    page.getByText(
+      /^(?:This isn’t on the web yet\.|This page isn’t on the web yet)$/u,
+    ),
   ).toBeVisible();
 }
 

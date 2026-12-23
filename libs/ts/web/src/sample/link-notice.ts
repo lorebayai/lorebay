@@ -122,6 +122,19 @@ function readerFrame(
   };
 }
 
+function openSpace(namespace: string, space: { slug: string; name: string }) {
+  return {
+    href:
+      sampleBases.web + routePath("space", { namespace, space: space.slug }),
+    label: `Open ${space.name}`,
+  };
+}
+
+const openInbox = {
+  href: `${sampleBases.web}${routePath("inbox")}?namespace=${world.org.slug}`,
+  label: "Open Inbox",
+};
+
 function proposalNotice(
   read: RequestRead & {
     key: string;
@@ -131,12 +144,8 @@ function proposalNotice(
   namespace = world.org.slug,
 ): LinkNoticeSample {
   return {
-    ...requestNotice(
-      read,
-      read.key,
-      `${namespace}/${read.space.slug}`,
-      readerId,
-    ),
+    ...requestNotice(read, readerId),
+    back: openSpace(namespace, read.space),
     address:
       sampleBases.web +
       routePath("request", {
@@ -181,36 +190,6 @@ export const oneKnowledgeChange = proposalNotice(
   refundChange,
   readerFrame(opsRead.id, true, 1),
 );
-
-const refundChangeLink =
-  sampleBases.web + routePath("request_link", { token: "b7Qm2xK9tR" });
-
-export const requestShortLink = {
-  ...requestNotice(refundChange, refundChangeLink, undefined, readerId),
-  address: refundChangeLink,
-  frame: "standalone",
-  back: { href: sampleBases.web + routePath("start") },
-} satisfies LinkNoticeSample;
-
-export const reversingShortLink = {
-  ...requestShortLink,
-  ...requestNotice(
-    {
-      ...refundChange,
-      proposals: [
-        {
-          decisions: [
-            { operation: "approve_knowledge" },
-            { operation: "dismiss_knowledge" },
-          ],
-        },
-      ],
-    },
-    refundChangeLink,
-    undefined,
-    readerId,
-  ),
-} satisfies LinkNoticeSample;
 
 export const knowledgeBatch = proposalNotice(
   {
@@ -336,6 +315,7 @@ export const namespaceNotice = {
   address:
     sampleBases.web + routePath("namespace", { namespace: world.org.slug }),
   frame: "shell",
+  back: openInbox,
 } satisfies LinkNoticeSample;
 
 export const agentJoinRequest = proposalNotice(
@@ -365,12 +345,19 @@ export const agentJoinRequest = proposalNotice(
   readerFrame(opsRead.id, true, 1),
 );
 
-export const spaceWithJoin = {
+const opsNotice = {
   object: { kind: "space", key: opsRead.slug, title: opsRead.name },
-  join: `${world.org.slug}/${opsRead.slug}`,
+  back: openSpace(world.org.slug, opsRead),
+} as const;
+
+export const spaceNotice = {
+  ...opsNotice,
   address:
     sampleBases.web +
-    routePath("space", { namespace: world.org.slug, space: opsRead.slug }),
+    routePath("space_settings", {
+      namespace: world.org.slug,
+      space: opsRead.slug,
+    }),
   frame: "shell",
   appFrame: readerFrame(opsRead.id, true, 0),
 } satisfies LinkNoticeSample;
@@ -379,10 +366,14 @@ const joinedSpaces = defaultNoticeFrame.spaces.filter(
   ({ id }) => id !== opsRead.id,
 );
 export const openSpaceNotice = {
-  object: spaceWithJoin.object,
-  address: spaceWithJoin.address,
+  ...opsNotice,
+  address:
+    sampleBases.web +
+    routePath("space_settings", {
+      namespace: world.org.slug,
+      space: opsRead.slug,
+    }),
   frame: "shell",
-  joinSpace: `${world.org.slug}/${opsRead.slug}`,
   membershipRequired: true,
   appFrame: {
     ...defaultNoticeFrame,
@@ -402,9 +393,21 @@ export const startPage = {
 } satisfies LinkNoticeSample;
 
 export const noObject = {
-  address: sampleBases.web + routePath("api_reference"),
+  address: sampleBases.web + routePath("step_up_link", { token: "b7Qm2xK9tR" }),
   frame: "standalone",
-  back: { href: sampleBases.web + routePath("start") },
+  back: openInbox,
+} satisfies LinkNoticeSample;
+
+export const goalShortLink = {
+  object: {
+    kind: "goal",
+    key: "G-1",
+    title: requiredFixture(world.goals[0], "the first goal").name,
+    space: crewRead.name,
+  },
+  address: sampleBases.web + routePath("goal_link", { token: "b7Qm2xK9tR" }),
+  frame: "standalone",
+  back: openSpace(world.org.slug, crewRead),
 } satisfies LinkNoticeSample;
 
 function knowledgeAddress(
@@ -428,6 +431,7 @@ export const removedEntry = {
   change: removedChange(dana.name, "2026-11-19T10:00:00Z", "UTC", goalNow),
   address: knowledgeAddress(world.org.slug, opsRead.slug, vendorList.path),
   frame: "shell",
+  back: openSpace(world.org.slug, opsRead),
   appFrame: readerFrame(opsRead.id, true, 0),
 } satisfies LinkNoticeSample;
 
@@ -450,6 +454,7 @@ export const longRemovedEntry = {
     "policies/refunds/partner-orders-shipped-outside-the-eu-before-the-holiday-cutoff",
   ),
   frame: "shell",
+  back: openSpace(longOrg.slug, longSpaceRead),
   appFrame: longKnowledgeChange.appFrame,
 } satisfies LinkNoticeSample;
 
@@ -468,5 +473,6 @@ export const earlierVersion = {
     "?r=2",
   ),
   frame: "shell",
+  back: openSpace(world.org.slug, opsRead),
   appFrame: readerFrame(opsRead.id, true, 0),
 } satisfies LinkNoticeSample;

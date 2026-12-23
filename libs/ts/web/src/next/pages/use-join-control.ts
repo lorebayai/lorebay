@@ -93,6 +93,7 @@ export function useJoinControl({
   namespace,
   memberSpaces,
   initialJoin,
+  initialView = "prompt",
   webBase,
   flowOpen,
   onReceipt,
@@ -100,6 +101,7 @@ export function useJoinControl({
   namespace: { slug: string; name: string };
   memberSpaces: readonly AgentMemberSpace[];
   initialJoin?: InitialJoin;
+  initialView?: "prompt" | "connect";
   webBase: string;
   flowOpen: boolean;
   onReceipt: (message: string) => void;
@@ -110,7 +112,7 @@ export function useJoinControl({
   const [prompts, setPrompts] = useState<Record<string, PromptEntry>>(() =>
     initialPrompts(initialJoin, memberSpaces),
   );
-  const [view, setView] = useState<"prompt" | "connect">("prompt");
+  const [view, setView] = useState(initialView);
   const [toolId, setToolId] = useState<string | undefined>();
   const [connection, setConnection] = useState<ToolConnection>("ready");
   const [connectedTool, setConnectedTool] = useState<string | null>(

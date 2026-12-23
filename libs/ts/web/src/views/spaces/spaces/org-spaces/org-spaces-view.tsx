@@ -761,6 +761,7 @@ export function OrgSpacesView({
             showOverview={!nameQuery && filter === "all"}
             showFilters={showVisibility}
             showPeopleFaces={showVisibility}
+            showGoals={routeIsVisible(navigation, "goals")}
             title={filter === "archived" ? "Archived spaces" : "Your spaces"}
             controls={controls}
             pager={

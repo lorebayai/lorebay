@@ -1,4 +1,4 @@
-import { expect } from "../index";
+import { expect, expectLinkNotice } from "../index";
 import { test as base } from "./fixture";
 
 const test = base.extend({ variant: "hosted" });
@@ -88,9 +88,7 @@ test("web/account/accounts: Sign up through the account store, send the link aga
 
   hostRun.backend.set({ recovery: false });
   await page.goto(discovery.bases.web + "/sign-up");
-  await expect(
-    page.getByText("This server's web doesn't show this page."),
-  ).toBeVisible();
+  await expectLinkNotice(page);
   await page.goto(discovery.bases.web + "/sign-in");
   await expect(create).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Sign up" })).toHaveCount(0);

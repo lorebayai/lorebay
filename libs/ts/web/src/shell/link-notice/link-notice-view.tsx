@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Banner } from "@lorebay/ui/banner";
 import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
@@ -22,24 +23,18 @@ import {
   Sparkles,
   Target,
 } from "lucide-react";
-import {
-  useState,
-  type Dispatch,
-  type ReactNode,
-  type SetStateAction,
-} from "react";
-import { quoteCliArgument } from "../../tables/request-commands";
+import { useState, type ReactNode } from "react";
 import styles from "./link-notice-view.module.css";
 
 const kinds = {
-  space: { label: "A space", icon: Layers },
-  goal: { label: "A goal", icon: Target },
-  task: { label: "A task", icon: ListChecks },
-  request: { label: "A request", icon: MessageSquare },
-  knowledge: { label: "A Knowledge entry", icon: BookOpen },
-  file: { label: "A file", icon: File },
-  suggestion: { label: "A suggestion", icon: Sparkles },
-};
+  space: { label: "web.shell.linkNotice.space", icon: Layers },
+  goal: { label: "web.shell.linkNotice.goal", icon: Target },
+  task: { label: "web.shell.linkNotice.task", icon: ListChecks },
+  request: { label: "web.shell.linkNotice.request", icon: MessageSquare },
+  knowledge: { label: "web.shell.linkNotice.knowledge", icon: BookOpen },
+  file: { label: "web.shell.linkNotice.file", icon: File },
+  suggestion: { label: "web.shell.linkNotice.suggestion", icon: Sparkles },
+} as const;
 
 type NoticeObject = { space?: string } & (
   | {
@@ -68,45 +63,32 @@ export type NoticeWayBack = { href: string; label?: ReactNode };
 export type LinkNoticeViewProps = {
   object?: NoticeObject;
   address: string;
-  decide?: { verb?: string; commands: readonly string[] };
   change?: NoticeChange;
-  join?: string;
-  joinSpace?: string;
   membershipRequired?: boolean;
   settings?: boolean;
-} & (
-  | { frame: "shell"; back?: never }
-  | { frame: "standalone"; back?: NoticeWayBack }
-);
+  frame: "shell" | "standalone";
+  /** The one way on from the notice; without a label it reads "Go back". */
+  back?: NoticeWayBack;
+};
 
-function NoticeCommand({
-  command,
-  refused,
-  setRefused,
-}: {
-  command: string;
-  refused: symbol | undefined;
-  setRefused: Dispatch<SetStateAction<symbol | undefined>>;
-}) {
-  // A restored command mounts with an idle button and needs its own hint identity.
-  const [occurrence] = useState(() => Symbol());
+function AgentSentence({ address }: { address: string }) {
+  const t = useTranslations();
+  const [refused, setRefused] = useState(false);
 
   return (
-    <div className={styles.command}>
+    <div className={styles.ask}>
       <CodeBlock
-        variant="command"
-        text={command}
+        variant="prompt"
+        label={t("web.shell.linkNotice.ask")}
+        copyLabel={t("web.shell.linkNotice.copy")}
+        text={t("web.shell.linkNotice.show", {
+          address: address.replace(/^https?:\/\//u, ""),
+        })}
         onCopyResult={(result) => {
-          if (result === "failed") {
-            setRefused(occurrence);
-          } else {
-            setRefused((current) =>
-              current === occurrence ? undefined : current,
-            );
-          }
+          setRefused(result === "failed");
         }}
       />
-      {refused === occurrence && <ManualCopyHint />}
+      {refused && <ManualCopyHint />}
     </div>
   );
 }
@@ -114,61 +96,21 @@ function NoticeCommand({
 export function LinkNoticeView({
   object,
   address,
-  decide,
   change,
-  join,
-  joinSpace,
   membershipRequired = false,
   frame,
   back,
   settings = false,
 }: LinkNoticeViewProps) {
-  const [refused, setRefused] = useState<symbol>();
+  const t = useTranslations();
   const record = object?.kind === "namespace" ? undefined : object;
   const kind = record && kinds[record.kind];
   const keyed = record?.title !== undefined && record.kind !== "space";
   const waitsOn = record?.kind === "request" ? record.waitsOn : undefined;
-  const verb = decide?.verb?.trim() || "decide";
-  const groups: {
-    id: "read" | "decide" | "join";
-    sentence: string;
-    commands: readonly string[];
-  }[] = [];
-  if (!membershipRequired && (object || settings)) {
-    groups.push({
-      id: "read",
-      sentence:
-        object?.kind === "namespace"
-          ? "Read its spaces through your agent, or with the Lorebay CLI:"
-          : "Read it through your agent, or with the Lorebay CLI:",
-      commands: [`lorebay open ${quoteCliArgument(address)}`],
-    });
-  }
-  if (object?.kind === "request" && decide && decide.commands.length > 0) {
-    groups.push({
-      id: "decide",
-      sentence: `${verb.charAt(0).toUpperCase()}${verb.slice(1)} it with the Lorebay CLI:`,
-      commands: decide.commands,
-    });
-  }
-  if (object?.kind === "space" && joinSpace) {
-    groups.push({
-      id: "join",
-      sentence: "To join it, use the Lorebay CLI:",
-      commands: [`lorebay space join ${quoteCliArgument(joinSpace)}`],
-    });
-  } else if (object?.kind === "space" && join) {
-    groups.push({
-      id: "join",
-      sentence:
-        "To bring an agent in, get its join prompt with the Lorebay CLI:",
-      commands: [`lorebay space join-prompt ${quoteCliArgument(join)}`],
-    });
-  }
 
   const title = object
     ? (object.title ?? object.key)
-    : "This page isn’t available here";
+    : t("web.shell.linkNotice.unavailable");
   const recordKey = keyed && record.key ? record.key : undefined;
   const banner = change && (
     <Banner
@@ -193,37 +135,36 @@ export function LinkNoticeView({
   );
   const metadata =
     object?.kind === "namespace"
-      ? `On ${object.host}`
+      ? t("web.shell.linkNotice.onHost", { host: object.host })
       : kind &&
-        (record.space ? `${kind.label} in ${record.space}` : kind.label);
-  const body = (
-    <>
-      {membershipRequired ? (
-        <Notice>You&apos;re not in this space yet.</Notice>
-      ) : (
-        <CapabilityLine
-          cause="unsupported"
-          className={
-            frame === "standalone" && !object ? styles.lead : undefined
-          }
-        >
-          This server's web doesn't show this page.
+        (record.space
+          ? t("web.shell.linkNotice.inSpace", {
+              kind: t(kind.label),
+              space: record.space,
+            })
+          : t(kind.label));
+  // With no object, the title says all there is to say.
+  const body = membershipRequired ? (
+    <Notice>{t("web.shell.linkNotice.notInSpace")}</Notice>
+  ) : (
+    (object ?? settings) && (
+      <>
+        <CapabilityLine cause="unsupported">
+          {t("web.shell.linkNotice.unsupported")}
         </CapabilityLine>
-      )}
-      {groups.map(({ id, sentence, commands }) => (
-        <div className={styles.group} key={id}>
-          <p>{sentence}</p>
-          {commands.map((command, index) => (
-            <NoticeCommand
-              key={`${id}:${String(index)}:${command}`}
-              command={command}
-              refused={refused}
-              setRefused={setRefused}
-            />
-          ))}
-        </div>
-      ))}
-    </>
+        <AgentSentence key={address} address={address} />
+      </>
+    )
+  );
+  const action = back && (
+    <Button
+      className={styles.action}
+      variant="primary"
+      size={frame === "standalone" ? "lg" : "page-action"}
+      render={<a href={back.href} />}
+    >
+      {back.label ?? t("web.shell.linkNotice.goBack")}
+    </Button>
   );
 
   if (frame === "standalone") {
@@ -260,13 +201,7 @@ export function LinkNoticeView({
             </span>
           )
         }
-        primaryAction={
-          back && (
-            <Button variant="primary" size="lg" render={<a href={back.href} />}>
-              {back.label ?? "Go back"}
-            </Button>
-          )
-        }
+        primaryAction={action}
         actionLayout="stack"
       >
         {body}
@@ -288,6 +223,7 @@ export function LinkNoticeView({
         />
       )}
       {body}
+      {action}
     </section>
   );
 }
