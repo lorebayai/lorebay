@@ -375,10 +375,12 @@ pub(super) async fn insert_links(
 }
 
 /// Tells the planner of every open task blocked by one of the just canceled tasks.
+/// A task in `told` hears of its canceled parent from the caller.
 pub(super) async fn queue_upstream_canceled(
     write: &mut Write<'_>,
     tenant: &str,
     canceled: &[Uuid],
+    told: &[Uuid],
 ) -> anyhow::Result<()> {
     let tx = write.transaction();
     let links = TaskBlockerRepository::builder()
@@ -404,7 +406,8 @@ pub(super) async fn queue_upstream_canceled(
         .iter()
         .filter_map(|link| {
             let task = tasks.get(&link.task_id)?;
-            (task.parent_id != Some(link.blocked_by_id)).then_some((task, link.blocked_by_id))
+            let heard = task.parent_id == Some(link.blocked_by_id) && told.contains(&task.id);
+            (!heard).then_some((task, link.blocked_by_id))
         })
         .collect();
     queue_new_plan_notices(write, tenant, &blocked).await

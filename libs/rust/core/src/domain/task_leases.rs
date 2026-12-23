@@ -1312,7 +1312,12 @@ async fn finish_canceled_task(
     ended.extend(planned.iter().cloned());
     let ended_ids: Vec<Uuid> = ended.iter().map(|t| t.id).collect();
     withdraw_tasks_requests(write, (tenant, caller.map(Caller::person_id)), &ended).await?;
-    queue_upstream_canceled(write, tenant, &ended_ids).await?;
+    let told: Vec<Uuid> = held
+        .iter()
+        .filter(|child| cancel_target(child).0.is_some())
+        .map(|child| child.id)
+        .collect();
+    queue_upstream_canceled(write, tenant, &ended_ids, &told).await?;
     let stored_tenant = require_stored_id(tenant)?;
     for child in held {
         if let (Some(parent_id), (Some(agent_id), session)) =
