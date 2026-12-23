@@ -1513,7 +1513,12 @@ async fn waiting_silent_lifecycle(
     lorebay_core::record_agent_call(state, &silent_agent)
         .await
         .unwrap();
-    clock.advance(86_399);
+    // A call within the save interval leaves the last call as it was.
+    clock.advance(30);
+    lorebay_core::record_agent_call(state, &silent_agent)
+        .await
+        .unwrap();
+    clock.advance(86_369);
     assert!(
         read_at(state, &fixture.person, &task)
             .await
@@ -2172,4 +2177,103 @@ async fn assert_ending_hidden(fixture: &Fixture) {
             .unwrap_err();
         assert_eq!(refused.code(), code);
     }
+}
+
+#[tokio::test]
+async fn record_agent_call_passes_when_org_and_activity_rows_are_held() {
+    with_postgres(async |fixture| {
+        let state = an_hour_after_first_call(fixture).await;
+        let tables = ["space_tenant", "agent_activity"];
+        record_while_held(fixture, &state, &fixture.agent, &tables).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn record_agent_call_opens_new_session_when_activity_row_is_held() {
+    with_postgres(async |fixture| {
+        let state = an_hour_after_first_call(fixture).await;
+        let asked = state
+            .run_write(async |w| {
+                let question = serde_json::from_value(serde_json::json!({
+                    "to": fixture.person.person_id,
+                    "question": "Go on?"
+                }))
+                .unwrap();
+                ask_question(w, &fixture.agent, SPACE, question).await
+            })
+            .await
+            .unwrap();
+        let session = Caller {
+            agent_session_key: Some("second".into()),
+            ..fixture.agent.clone()
+        };
+        record_while_held(fixture, &state, &session, &["agent_activity"]).await;
+        let answer = RequestAnswer {
+            text: Some("Yes".into()),
+            ..RequestAnswer::default()
+        };
+        let id = &asked.request.details.id;
+        state
+            .run_write(async |w| answer_request(w, &fixture.person, SPACE, id, answer).await)
+            .await
+            .unwrap();
+        let arrived = lorebay_core::list_arrivals(&state, &session, None)
+            .await
+            .unwrap();
+        let kinds: Vec<_> = arrived.items.iter().map(|item| &item.kind).collect();
+        assert_eq!(kinds, ["answer"]);
+    })
+    .await;
+}
+
+/// A state an hour past the agent's first call, so that its next call is due a save.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a failed setup fails the call scenarios"
+)]
+async fn an_hour_after_first_call(fixture: &Fixture) -> lorebay_core::LibraryState {
+    fixture.space().await;
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let state = fixture.state_with(Gates {
+        clock: Some(clock.clone()),
+        ..Gates::default()
+    });
+    lorebay_core::record_agent_call(&state, &fixture.agent)
+        .await
+        .unwrap();
+    clock.advance(3600);
+    state
+}
+
+/// Records a call while every row of `tables` is held, and fails if it waits for one.
+#[expect(clippy::unwrap_used, reason = "a failed call fails the call scenarios")]
+async fn record_while_held(
+    fixture: &Fixture,
+    state: &lorebay_core::LibraryState,
+    caller: &Caller,
+    tables: &[&str],
+) {
+    let held = fixture.database.begin().await.unwrap();
+    for table in tables {
+        let rows = Query::select()
+            .column(Asterisk)
+            .from(Alias::new(*table))
+            .lock(LockType::Update)
+            .to_owned();
+        assert!(held.query_one(&rows).await.unwrap().is_some());
+    }
+    // Test writes have no time limit, so a call that waits shows as a lock waiter.
+    let waited = tokio::select! {
+        recorded = lorebay_core::record_agent_call(state, caller) => {
+            recorded.unwrap();
+            false
+        }
+        waiting = wait_for_database_lock_waiters(&fixture.database, 1, |_| true) => {
+            waiting.unwrap();
+            true
+        }
+    };
+    held.rollback().await.unwrap();
+    assert!(!waited, "the call waited for a held row");
 }
