@@ -15,16 +15,14 @@ export function knowledgeProposalName(
     return t("web.requests.name.knowledgeTarget", {
       path: request.target.path,
     });
-  const changes = t("web.requests.name.knowledgeChanges", {
-    count: request.proposals.length,
-  });
+  const count = request.proposals.length;
   if (request.task)
     return t("web.requests.name.knowledgeChangesFrom", {
-      changes,
+      count,
       key: request.task.key,
     });
   const name = request.requester_agent_name ?? request.requested_by;
-  return t("web.requests.name.proposes", { name, changes });
+  return t("web.requests.name.proposes", { name, count });
 }
 
 /** Names a Question or an Approval by its asker, as a request with no target is named. */

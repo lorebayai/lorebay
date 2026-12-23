@@ -2,7 +2,7 @@ import type { Translate } from "@lorebay/ui/messages";
 import { requestAddress } from "@lorebay/ui/widget-content";
 import type { FileThumbnailPreview } from "@lorebay/ui/file-thumbnail";
 import type { MarkdownEntryLink } from "@lorebay/ui/markdown-view";
-import { requestPhrase, type RequestKind } from "@lorebay/ui/request-chip";
+import type { RequestKind } from "@lorebay/ui/request-chip";
 import type { DecisionReview } from "../../../api/decision-review";
 import type { OwnAgentApproval } from "./own-agent-approval/model";
 
@@ -27,7 +27,9 @@ export function spaceOnlyTarget(
   return {
     spaceId,
     section: "tasks",
-    title: name ? `${name} ${requestPhrase(t, kind)}` : kind,
+    title: name
+      ? t("web.requests.name.spaceOnly", { name, kind })
+      : t("web.requests.name.spaceOnlyUnnamed", { kind }),
     spaceOnly: true,
   };
 }

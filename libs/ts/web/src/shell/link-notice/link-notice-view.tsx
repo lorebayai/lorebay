@@ -29,7 +29,10 @@ import {
   type ReactNode,
   type SetStateAction,
 } from "react";
-import { quoteCliArgument } from "../../tables/request-commands";
+import {
+  quoteCliArgument,
+  type DecisionAction,
+} from "../../tables/request-commands";
 import styles from "./link-notice-view.module.css";
 
 const kinds = {
@@ -69,7 +72,12 @@ export type NoticeWayBack = { href: string; label?: ReactNode };
 export type LinkNoticeViewProps = {
   object?: NoticeObject;
   address: string;
-  decide?: { verb?: string; commands: readonly string[] };
+  /** `action` picks the decision sentence; without one, `verb` is a plugin kind's own word. */
+  decide?: {
+    action?: DecisionAction;
+    verb?: string;
+    commands: readonly string[];
+  };
   change?: NoticeChange;
   join?: string;
   joinSpace?: string;
@@ -131,7 +139,8 @@ export function LinkNoticeView({
   const kind = record && kinds[record.kind];
   const keyed = record?.title !== undefined && record.kind !== "space";
   const waitsOn = record?.kind === "request" ? record.waitsOn : undefined;
-  const verb = decide?.verb?.trim() || "decide";
+  const verb = decide?.verb?.trim() ?? "";
+  const action = decide?.action ?? (verb ? "other" : "decide");
   const groups: {
     id: "read" | "decide" | "join";
     sentence: string;
@@ -151,6 +160,7 @@ export function LinkNoticeView({
     groups.push({
       id: "decide",
       sentence: t("web.shell.linkNotice.decide", {
+        action,
         verb: `${verb.charAt(0).toUpperCase()}${verb.slice(1)}`,
         brand,
       }),
@@ -202,7 +212,7 @@ export function LinkNoticeView({
       : kind &&
         (record.space
           ? t("web.shell.linkNotice.inSpace", {
-              kind: t(kind.label),
+              kind: record.kind,
               space: record.space,
             })
           : t(kind.label));

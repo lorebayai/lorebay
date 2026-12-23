@@ -18,49 +18,30 @@
   },
   "name": {
     "knowledgeTarget": "The change to {path}",
-    "knowledgeChanges": "{count, plural, other {# Knowledge changes}}",
-    "knowledgeChangesFrom": "{changes} from {key}",
-    "proposes": "{name} proposes {changes}",
-    "asked": "{name}'s {kind}",
+    "knowledgeChangesFrom": "{count, plural, other {# Knowledge changes from {key}}}",
+    "proposes": "{count, plural, other {{name} proposes # Knowledge changes}}",
+    "asked": "{kind, select, question {{name}'s question} other {{name}'s approval}}",
     "joinSpace": "{name}'s request to work in {space}",
     "join": "{name}'s request to join",
-    "request": "Request"
+    "request": "Request",
+    "spaceOnly": "{kind, select, Question {{name} asks you} Approval {{name} asks you to approve} Review {{name} has a change for you} other {{name} asks you to decide}}",
+    "spaceOnlyUnnamed": "{kind, select, Question {Question} Approval {Approval} Review {Review} other {Goal decision}}"
   },
   "channel": {
-    "cli": "via CLI",
-    "cliDevice": "via CLI ({device})",
-    "web": "on the web"
-  },
-  "pastVerb": {
-    "answered": "answered",
-    "approved": "approved",
-    "declined": "declined",
-    "accepted": "accepted",
-    "requestedChanges": "requested changes",
-    "dismissed": "dismissed",
-    "confirmed": "confirmed",
-    "notYet": "not yet",
-    "provided": "provided",
-    "acknowledged": "acknowledged",
-    "handedOff": "handed off",
-    "reassigned": "reassigned",
-    "resolved": "resolved"
+    "words": "{channel, select, cli {via CLI} cliDevice {via CLI ({device})} web {on the web} other {{custom}}}"
   },
   "stale": {
-    "thisRequest": "This request",
-    "answeredByYou": "Nothing new was recorded. You already answered {label} {channel}{timed, select, yes { at {when}} other {}}: “{outcome}”.",
-    "answeredBy": "Nothing new was recorded. {label} was already answered by {name} {channel}{timed, select, yes { at {when}} other {}}: “{outcome}”.",
-    "decidedByYou": "Nothing new was recorded. You already {verb} {label} {channel}{timed, select, yes { at {when}} other {}}{reasoned, select, yes {: “{reason}”} other {}}.",
-    "decidedBy": "Nothing new was recorded. {label} was already {verb} by {name} {channel}{timed, select, yes { at {when}} other {}}{reasoned, select, yes {: “{reason}”} other {}}."
+    "answeredByYou": "Nothing new was recorded. You already answered {keyed, select, yes {{key}} other {This request}} {channel, select, cli {via CLI} cliDevice {via CLI ({device})} web {on the web} other {{custom}}}{timed, select, yes { at {when}} other {}}: “{outcome}”.",
+    "answeredBy": "Nothing new was recorded. {keyed, select, yes {{key}} other {This request}} was already answered by {actor, select, named {{name}} other {Someone}} {channel, select, cli {via CLI} cliDevice {via CLI ({device})} web {on the web} other {{custom}}}{timed, select, yes { at {when}} other {}}: “{outcome}”.",
+    "decidedByYou": "Nothing new was recorded. You already {decision, select, answered {answered} approved {approved} declined {declined} accepted {accepted} requestedChanges {requested changes} dismissed {dismissed} confirmed {confirmed} notYet {not yet} provided {provided} acknowledged {acknowledged} handedOff {handed off} reassigned {reassigned} other {resolved}} {keyed, select, yes {{key}} other {This request}} {channel, select, cli {via CLI} cliDevice {via CLI ({device})} web {on the web} other {{custom}}}{timed, select, yes { at {when}} other {}}{reasoned, select, yes {: “{reason}”} other {}}.",
+    "decidedBy": "Nothing new was recorded. {keyed, select, yes {{key}} other {This request}} was already {decision, select, answered {answered} approved {approved} declined {declined} accepted {accepted} requestedChanges {requested changes} dismissed {dismissed} confirmed {confirmed} notYet {not yet} provided {provided} acknowledged {acknowledged} handedOff {handed off} reassigned {reassigned} other {resolved}} by {actor, select, named {{name}} other {Someone}} {channel, select, cli {via CLI} cliDevice {via CLI ({device})} web {on the web} other {{custom}}}{timed, select, yes { at {when}} other {}}{reasoned, select, yes {: “{reason}”} other {}}."
   },
   "resolved": {
-    "you": "You",
-    "someone": "Someone",
-    "answered": "{name} answered “{outcome}”",
-    "declinedWith": "{name} declined: “{outcome}”",
-    "declined": "{name} declined",
-    "decidedWith": "{name} {verb}: “{outcome}”",
-    "decided": "{name} {verb}"
+    "answered": "{actor, select, you {You} someone {Someone} other {{name}}} answered “{outcome}”",
+    "declinedWith": "{actor, select, you {You} someone {Someone} other {{name}}} declined: “{outcome}”",
+    "declined": "{actor, select, you {You} someone {Someone} other {{name}}} declined",
+    "decidedWith": "{actor, select, you {You} someone {Someone} other {{name}}} {decision, select, answered {answered} approved {approved} declined {declined} accepted {accepted} requestedChanges {requested changes} dismissed {dismissed} confirmed {confirmed} notYet {not yet} provided {provided} acknowledged {acknowledged} handedOff {handed off} reassigned {reassigned} other {resolved}}: “{outcome}”",
+    "decided": "{actor, select, you {You} someone {Someone} other {{name}}} {decision, select, answered {answered} approved {approved} declined {declined} accepted {accepted} requestedChanges {requested changes} dismissed {dismissed} confirmed {confirmed} notYet {not yet} provided {provided} acknowledged {acknowledged} handedOff {handed off} reassigned {reassigned} other {resolved}}"
   },
   "notice": {
     "answeredByYou": "Already answered by you",
