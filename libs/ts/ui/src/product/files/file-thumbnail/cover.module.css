@@ -17,7 +17,9 @@
   place-items: center;
   inline-size: 88px;
   min-inline-size: 0;
-  block-size: 66px;
+  max-inline-size: 100%;
+  block-size: auto;
+  aspect-ratio: 4 / 3;
   overflow: hidden;
   background: var(--tray);
   border-radius: var(--radius-sm);
@@ -85,8 +87,16 @@
   font: var(--type-label-sm);
   font-size: min(0.8125rem, 7cqi);
   line-height: 1.2;
-  white-space: nowrap;
+  text-align: center;
   transform: translateX(-50%);
+}
+
+.excerpt > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 .excerpt > :first-child {
@@ -99,7 +109,16 @@
   min-inline-size: 0;
   color: var(--color-on-surface);
   font: var(--type-label-sm);
-  overflow-wrap: normal;
+  font-size: min(0.8125rem, 7cqi);
+  line-height: 1.2;
+}
+
+.mailExcerpt > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 .cover[data-draft] .page {
