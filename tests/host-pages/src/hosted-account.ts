@@ -1,7 +1,11 @@
 import "server-only";
+import { createSession } from "@lorebay/web/api";
 import {
+  call,
   cookieChange,
+  encodeSessionCookies,
   getConfig,
+  newIdempotencyKey,
   ossAuth,
   recoveryCookie,
   webAddress,
@@ -48,22 +52,35 @@ const refusals: Partial<Record<string, typeof dead>> = {
   },
 };
 
-/** Signs the fixture's person in and keeps a recovery's reference, as a confirmed link does. */
+/** Opens a confirmed recovery link's session and keeps its reference. */
 async function confirmRecovery() {
-  const answer = await ossAuth.signIn({
-    method: "password",
-    login: "person@example.com",
-    password: "fixture-password",
-    next: "/forgot-password/new-password",
-  });
-  if (answer.kind !== "signed_in") return answer;
-  const reference = cookieChange(recoveryCookie, "reference-1", 600);
+  // What the account store answers the link's code with.
+  const subject = Buffer.from(JSON.stringify({ sub: "viewer" }));
+  const tokens = {
+    accessToken: `e30.${subject.toString("base64url")}.signature`,
+    refreshToken: "refresh",
+    expiresAt: Date.now() + 3_600_000,
+  };
+  const linkEnd = new Date(Date.now() + 600_000).toISOString();
+  // This is the token's first request, and nothing later extends the end it sends.
+  const proof = await call(
+    createSession,
+    { method: "hosted", recovery_expires_at: linkEnd },
+    { token: tokens.accessToken, idempotencyKey: newIdempotencyKey() },
+  );
+  const session = encodeSessionCookies(tokens);
+  if (!session || !proof.recovery_reference || !proof.recovery_expires_at)
+    return { kind: "refused" as const, ...dead };
+  const left = Date.parse(proof.recovery_expires_at) - Date.now();
+  const reference = cookieChange(
+    recoveryCookie,
+    proof.recovery_reference,
+    Math.floor(left / 1000),
+  );
   return {
-    ...answer,
-    changes: {
-      ...answer.changes,
-      cookies: [...answer.changes.cookies, reference],
-    },
+    kind: "signed_in" as const,
+    changes: { cookies: [...session, reference], headers: {} },
+    next: "/forgot-password/new-password",
   };
 }
 

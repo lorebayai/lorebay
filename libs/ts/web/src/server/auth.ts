@@ -198,7 +198,7 @@ export interface WebAuth {
    * - `hosted_start` counts each try before it looks the account up.
    * - A recovery `confirm_link` answers `signed_in` with `next` at the new password page, and keeps the reference for `readRecoveryReference`.
    * - A recovery `confirm_link` accepts only a recovery's code.
-   * - The session it opens ends when the link does, and nothing extends it.
+   * - A recovery `confirm_link` calls `create_session` with the link's own end as `recovery_expires_at` before any other request carries its token, and nothing extends that end.
    * - The reference stays in an `HttpOnly` cookie named `recoveryCookie`, and out of addresses, logs, errors and HTML.
    * - `new_password` forwards `key` as the write's idempotency key.
    * - `new_password` answers `password_saved`; its `session.fresh_sign_in_required` and `session.provider_sign_in_required` refusals offer a new link.

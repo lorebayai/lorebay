@@ -43,8 +43,13 @@ async function answerSignIn(
   response: ServerResponse,
   login: string,
 ): Promise<void> {
-  const body = (await readBody(request)) as { login?: string };
-  if (body.login !== login) {
+  const body = (await readBody(request)) as {
+    method?: string;
+    login?: string;
+    recovery_expires_at?: string;
+  };
+  const recovery = body.method === "hosted";
+  if (!recovery && body.login !== login) {
     response.writeHead(401, { "Content-Type": "application/problem+json" });
     response.end(JSON.stringify({ code: "sign_in.failed" }));
     return;
@@ -57,13 +62,20 @@ async function answerSignIn(
       outcome: "done",
       session: {
         id: "session",
-        method: "password",
+        method: recovery ? "recovery" : "password",
         signed_in_at: now,
         new_device: false,
       },
-      access_token: token,
-      refresh_token: "refresh",
-      expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+      ...(recovery
+        ? {
+            recovery_reference: "reference-1",
+            recovery_expires_at: body.recovery_expires_at,
+          }
+        : {
+            access_token: token,
+            refresh_token: "refresh",
+            expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+          }),
     }),
   );
 }
