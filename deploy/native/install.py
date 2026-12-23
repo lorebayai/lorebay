@@ -170,12 +170,16 @@ def node_executable():
     node = shutil.which("node")
     if not node:
         fail("Node.js 26 is required; install it for all users")
-    if not node.startswith("/") or any(
-        c.isspace() or ord(c) < 0x20 or ord(c) == 0x7F or c == "%" for c in node
+    if (
+        not re.fullmatch(r"/[A-Za-z0-9_./+-]+", node)
+        or os.path.normpath(node) != node
+        or node.startswith("//")
     ):
         fail(
-            f"Node.js path must be absolute without spaces, control characters or %: {node}"
+            f"Node.js path must be normalized and use only safe path characters: {node}"
         )
+    trusted_path(Path(node), "Node.js executable and its ancestors")
+    trusted_path(Path(node).resolve(), "Node.js executable and its ancestors")
     try:
         result = run_as_nobody(node, "--version")
     except OSError as error:
@@ -269,6 +273,40 @@ def release(args, directory):
     version = result.stdout.strip()
     if version != f"lorebayd {args.version.removeprefix('v')}":
         fail("Archive executable does not match the selected version")
+    with tarfile.open(directory / WEB_ARCHIVE) as archive:
+        has_server = False
+        for member in archive:
+            name = member.name.rstrip("/")
+            if (
+                not name
+                or member.name.startswith("/")
+                or any(part in ("", ".", "..") for part in name.split("/"))
+                or not (name == "LICENSE" or name == "web" or name.startswith("web/"))
+            ):
+                fail(f"Web release archive contains an unexpected entry: {member.name}")
+            if member.issym():
+                target = os.path.normpath(
+                    os.path.join(os.path.dirname(name), member.linkname)
+                )
+                if member.linkname.startswith("/") or not (
+                    target == "web" or target.startswith("web/")
+                ):
+                    fail(
+                        f"Web release archive symlink escapes web directory: {member.name}"
+                    )
+            elif member.isfile() or member.isdir():
+                if member.mode & 0o7022:
+                    fail(
+                        f"Web release archive entry has unsafe mode {oct(member.mode)}: {member.name}"
+                    )
+                if name == "web/apps/app/server.js" and member.isfile():
+                    has_server = True
+            else:
+                fail(
+                    f"Web release archive contains an unsupported entry type: {member.name}"
+                )
+        if not has_server:
+            fail("Web release archive must contain web/apps/app/server.js")
 
 
 def nginx_preflight(domain):

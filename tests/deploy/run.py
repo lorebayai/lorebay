@@ -149,6 +149,8 @@ class Suite:
             "--show-error",
             "--noproxy",
             "*",
+            "--max-time",
+            "5",
             "--cacert",
             self.root / "authority.pem",
             "--resolve",
@@ -156,7 +158,7 @@ class Suite:
             *extra,
             f"https://{self.domain}:{self.port}{path}",
             check=False,
-            timeout=5,
+            timeout=15,
         )
 
     def ready(self):
@@ -877,7 +879,9 @@ class Suite:
             re.fullmatch(r"[0-9a-f]{64}", config["identity"]["hash_key"]) is not None
             and config["http"]["trusted_proxies"] == ["127.0.0.1/32"]
             and self.execute(name, "stat", "-c", "%U:%G %a", "/etc/lorebay/lorebayd.json").stdout.strip()
-            == "root:lorebay 640",
+            == "root:lorebay 640"
+            and self.execute(name, "stat", "-c", "%U:%G %a", "/etc/lorebay/web.env").stdout.strip()
+            == "root:root 600",
             "Native config must have a private hash key and trust loopback nginx",
         )
         self.say("PASS native_config_preserves_private_hash_key_and_trusted_proxy")
@@ -938,6 +942,23 @@ class Suite:
             name, "python3", "-B", "/srv/fixtures.py", "tamper", "/srv/tampered/SHA256SUMS", f"lorebayd-{TARGET}.tar.gz"
         )
         self.refusal(name, "checksum mismatch or missing archive entry", archives="/srv/tampered")
+        self.execute(name, "cp", "-a", "/srv/archives", "/srv/bad-web")
+        self.execute(
+            name,
+            "python3",
+            "-c",
+            (
+                "import hashlib, io, tarfile; from pathlib import Path; "
+                "d = Path('/srv/bad-web'); p = d / '" + WEB_ARCHIVE + "'; "
+                "t = tarfile.open(p, 'w:gz'); "
+                "i = tarfile.TarInfo('web/apps/app/server.js'); i.mode = 0o4755; i.size = 0; "
+                "t.addfile(i, io.BytesIO(b'')); t.close(); "
+                "h = hashlib.sha256(p.read_bytes()).hexdigest(); s = d / 'SHA256SUMS'; "
+                "s.write_text('\\n'.join(f'{h}  " + WEB_ARCHIVE + "' "
+                "if l.endswith('  " + WEB_ARCHIVE + "') else l for l in s.read_text().splitlines()) + '\\n')"
+            ),
+        )
+        self.refusal(name, "Web release archive", archives="/srv/bad-web")
         self.execute(name, "mv", "/usr/local/bin/node", "/usr/local/bin/node.real")
         try:
             cases = (
@@ -957,6 +978,13 @@ class Suite:
                     "&& ln -s /root/private-node/node /usr/local/bin/node",
                     "An unprivileged user cannot run /usr/local/bin/node:",
                 ),
+                (
+                    "rm -f /usr/local/bin/node && mkdir -m 0755 /tmp/node-test "
+                    "&& cp -p /usr/local/bin/node.real /tmp/node-test/node "
+                    "&& chmod 0755 /tmp/node-test/node "
+                    "&& ln -s /tmp/node-test/node /usr/local/bin/node",
+                    "Node.js executable and its ancestors must be owned by root and not writable by group or others:",
+                ),
             )
             for setup, message in cases:
                 if setup:
@@ -967,7 +995,7 @@ class Suite:
                 name,
                 "sh",
                 "-c",
-                "rm -rf /root/private-node && mv -f /usr/local/bin/node.real /usr/local/bin/node",
+                "rm -rf /root/private-node /tmp/node-test && mv -f /usr/local/bin/node.real /usr/local/bin/node",
                 check=False,
             )
 
@@ -1011,6 +1039,8 @@ class Suite:
         self.execute(name, "systemctl", "restart", "lorebay", "lorebay-web")
         self.ready()
         self.sign_in_ready()
+        journal = self.execute(name, "journalctl", "-u", "lorebay-web", "--no-pager").stdout
+        require("Failed with result" not in journal, "lorebay-web did not stop cleanly")
         self.drive("persist")
         self.docker("restart", name)
         self.ready()

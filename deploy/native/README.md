@@ -7,9 +7,9 @@ reach `lorebayd` on loopback without nginx's per-caller limits.
 
 ## Usage
 
-As root, use Python 3.11+, install Node.js 26 on `PATH` for all users (from
-nodejs.org with `libatomic1` or a package source with version 26; distribution
-packages are older), and supply `/srv/inputs/password.txt` with mode `0600`.
+As root, use Python 3.11+, install root-owned Node.js 26 on `PATH` (from
+nodejs.org with `tar --no-same-owner` and `libatomic1`; distro packages are
+older) for all users, and supply `/srv/inputs/password.txt` with mode `0600`.
 
 ```bash
 apt-get update
@@ -42,11 +42,12 @@ journalctl -u lorebay -u lorebay-web
 curl https://lorebay.example.com/readyz
 ```
 
-HTTPS downloads are checked against `SHA256SUMS`; the optional attestation check
-needs GitHub CLI. `--archives "$PWD"` reuses both root-owned regular archives and
-sums without group/other write access (same for ancestors). `--release-url`
-selects an HTTPS mirror. Identical repeats do nothing; changed inputs or
-versions are refused. nginx installs if absent without upgrades. Restart
+HTTPS downloads check `SHA256SUMS`; optional attestation uses GitHub CLI.
+`--archives "$PWD"` reuses root-owned
+`lorebayd-x86_64-unknown-linux-musl.tar.gz`,
+`lorebay-web-x86_64-unknown-linux-gnu.tar.gz`, and `SHA256SUMS` (no group/other
+write on files or ancestors). `--release-url` picks an HTTPS mirror. Repeats do
+nothing; changes fail. nginx installs if absent without upgrades. Restart
 `lorebay-web` after patching Node.js.
 
 Use an empty root-owned data directory or a missing path on a writable local
@@ -81,20 +82,19 @@ Uninstall retains nginx, transfers kept data and its contents to root, removes
 the service account, and reloads running nginx. Reinstall with a new empty path.
 
 For loopback access, set `bases.web` in `/etc/lorebay/lorebayd.json` and the
-three `WEB__BASES__*` addresses in `/etc/lorebay/web.env` to `http://127.0.0.1:8080`
-(keeping `/api` and `/mcp`), restart `lorebay` and `lorebay-web`, and forward
-8080 over SSH. Origin changes invalidate tokens; restore HTTPS and restart both.
+three `WEB__BASES__*` keys in `/etc/lorebay/web.env` to `http://127.0.0.1:8080`
+(keep `/api` and `/mcp`), restart `lorebay` and `lorebay-web`, and forward 8080
+over SSH. Origin changes invalidate tokens; restore HTTPS and restart both.
 
 ## Configuration
 
-Paths use letters, digits, `/`, `.`, `_`, `-` and must be absolute. Required:
-`--domain` (lowercase DNS), `--users`, `--certificate`, `--key`, `--data`, `--admin`
-(Server admin's username); `--org-slug`/`--org-name` default to `team`/`Team`.
-Loopback ports 8080 to 8083 must be free; select `--version` explicitly.
-Addresses live in `/etc/lorebay/lorebayd.json` (`root:lorebay`, 0640) and
-`/etc/lorebay/web.env` (`root:root`, 0600); back up both generated keys.
-nginx forwards IPs (trust 127.0.0.1) with default bases and two app budgets of
-1000. Custom API prefixes update the content upload location and registration and
-device maps in [nginx.conf.in](../common/nginx.conf.in). Keep its 9 MiB body
-limit for 8 MiB parts; run `nginx -t` before reload.
+Paths must be absolute (`[A-Za-z0-9_./-]`). Required: `--domain` (lowercase
+DNS), `--users`, `--certificate`, `--key`, `--data`, `--admin` (Server admin);
+`--org-slug`/`--org-name` default to `team`/`Team`. Loopback ports 8080–8083
+must be free; select `--version` explicitly. `/etc/lorebay/lorebayd.json`
+(`root:lorebay`, 0640) and `/etc/lorebay/web.env` (`root:root`, 0600) hold
+addresses and generated keys. nginx forwards IPs (trust 127.0.0.1) with default
+bases and two app budgets of 1000. Custom API prefixes update the upload
+location, registration/device maps in [nginx.conf.in](../common/nginx.conf.in).
+Keep its 9 MiB body limit for 8 MiB parts; run `nginx -t` before reload.
 [All keys](../../services/daemon/README.md#configuration).
