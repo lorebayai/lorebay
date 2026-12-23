@@ -1,3 +1,4 @@
+import type { LoadMoreState } from "@lorebay/ui/load-more";
 import type { ReactNode } from "react";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import type { KindActor } from "@lorebay/ui/kind-mark";
@@ -48,6 +49,12 @@ export type InboxWriteReceipt = {
 export type InboxStatus =
   "ready" | "loading" | "list-error" | "stale" | "no-access";
 export type OlderStatus = "idle" | "loading" | "error" | "done";
+export const pagingStates = {
+  idle: "more",
+  loading: "loading",
+  error: "failed",
+  done: "end",
+} as const satisfies Record<OlderStatus, LoadMoreState>;
 export type InboxFrameOptions = Omit<
   AppFrameProps,
   | "children"
@@ -120,6 +127,9 @@ interface InboxContentProps {
   selected?: InboxSelection;
   status?: InboxStatus;
   older?: OlderStatus;
+  /** New for you's own pages; unset while its first page holds everything. */
+  newWorkOlder?: OlderStatus;
+  onLoadNewWork?: () => void;
   failedSpaceFilter?: boolean;
   firstRun?: boolean;
   offline?: boolean;

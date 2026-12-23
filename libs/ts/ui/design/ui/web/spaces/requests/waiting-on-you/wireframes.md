@@ -101,7 +101,9 @@ Stories in Storybook
 The tab opens with New for you: the finished results the reader hasn't
 opened, newest first, each task once, in the All tab's row form. A row opens
 its task and leaves once opened. A result whose review waits on the reader
-stays with what waits instead. With nothing new there is no heading.
+stays with what waits instead. With nothing new there is no heading. Load more
+finished tasks, under the rows, adds the next page while there is one. Mark as
+read on a row reads every result of its task.
 
 Stories in Storybook
 

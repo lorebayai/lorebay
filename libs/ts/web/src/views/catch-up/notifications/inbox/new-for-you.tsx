@@ -1,3 +1,4 @@
+import { LoadMore } from "@lorebay/ui/load-more";
 import { useContext, useId } from "react";
 import { useTranslations } from "#translator";
 
@@ -6,7 +7,7 @@ import { allowedRouteHref } from "../../../../shell/route-navigation";
 import type { Activity } from "./activity";
 import { ActivityRow } from "./all";
 import css from "./all.module.css";
-import type { InboxViewProps } from "./inbox-model";
+import { type InboxViewProps, pagingStates } from "./inbox-model";
 
 /** Finished results the reader hasn't opened; each row opens its task. */
 export function NewForYou({
@@ -22,14 +23,15 @@ export function NewForYou({
   const heading = useId();
   const t = useTranslations();
   const rows = view.newWork?.filter(({ id }) => view.unread.has(id));
-  if (!rows?.length) return null;
+  const more = view.newWorkOlder && view.newWorkOlder !== "done";
+  if (!rows?.length && !more) return null;
   return (
     <section className={css.activityList} aria-labelledby={heading}>
       <h2 id={heading} className={css.day}>
         {t("web.catchUp.newForYou")}
       </h2>
       <ul className={css.activityRows}>
-        {rows.map((item) => (
+        {rows?.map((item) => (
           <ActivityRow
             key={item.id}
             item={item}
@@ -52,6 +54,16 @@ export function NewForYou({
           />
         ))}
       </ul>
+      {view.newWorkOlder && (
+        <LoadMore
+          state={pagingStates[view.newWorkOlder]}
+          label={t("web.catchUp.moreFinished")}
+          loadingLabel={t("web.catchUp.loadingFinished")}
+          failedLabel={t("web.catchUp.finishedFailed")}
+          endLabel={t("web.catchUp.finishedEnd")}
+          onLoad={() => view.onLoadNewWork?.()}
+        />
+      )}
     </section>
   );
 }

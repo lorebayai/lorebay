@@ -4,7 +4,7 @@ import { Button } from "@lorebay/ui/button";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { EmptyState } from "@lorebay/ui/empty-state";
-import { LoadMore, type LoadMoreState } from "@lorebay/ui/load-more";
+import { LoadMore } from "@lorebay/ui/load-more";
 import { Notice } from "@lorebay/ui/notice";
 import {
   Tabs,
@@ -55,6 +55,7 @@ import { FailedWrites } from "./failed-writes";
 import { InboxControls } from "./inbox-controls";
 import {
   countLabel,
+  pagingStates,
   requestWaits,
   requestSubject,
   requestWords,
@@ -63,7 +64,6 @@ import {
   type InboxDecisionResult,
   type InboxSelection,
   type InboxViewProps,
-  type OlderStatus,
 } from "./inbox-model";
 import { InboxPane } from "./inbox-pane";
 import { InboxRecord, receiptOf } from "./inbox-record";
@@ -169,13 +169,6 @@ export function InboxView(view: InboxViewProps) {
     </FrameWebBase.Provider>
   );
 }
-
-const pagingStates = {
-  idle: "more",
-  loading: "loading",
-  error: "failed",
-  done: "end",
-} as const satisfies Record<OlderStatus, LoadMoreState>;
 
 type AcceptedAction = {
   key: string;
