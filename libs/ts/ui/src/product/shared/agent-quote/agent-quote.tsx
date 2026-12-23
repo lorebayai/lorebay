@@ -125,7 +125,7 @@ export function AgentQuote({
                 {label && <span className={styles.label}>{label}</span>}
               </figcaption>
               {hasWords ? (
-                <blockquote className={styles.words}>
+                <blockquote className={styles.words} data-prose="">
                   {preview ? (
                     <details
                       className={styles.disclosure}

@@ -3,6 +3,7 @@
 import { AnswerOptions } from "@lorebay/ui/answer-options";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import { Link } from "@lorebay/ui/link";
+import { isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
 import { Notice } from "@lorebay/ui/notice";
 import {
   ProvenanceLine,
@@ -48,22 +49,6 @@ import { SelectedReview, type KnowledgeReviewActions } from "./review-evidence";
 import css from "./request-detail.module.css";
 
 const ownAnswer = { id: "own", label: "Write my own answer" };
-const objectKey = /\b[A-Z]-\d+\b/u;
-
-function withObjectKeys(text: string) {
-  return text
-    .split(new RegExp(`(${objectKey.source})`, "u"))
-    .map((part, index) =>
-      objectKey.test(part) ? (
-        <span key={index} className={css.objectKey}>
-          {part}
-        </span>
-      ) : (
-        part
-      ),
-    );
-}
-
 export function RequestDetail({
   request,
   shortcuts,
@@ -366,7 +351,7 @@ export function RequestDetail({
           blocking={!receipt && (!outcome || !!onUndo) && request.blocking}
         />
         <span className={css.paneMetaEnd}>
-          {currentReceipt?.when ?? request.age}
+          <LtrValue>{currentReceipt?.when ?? request.age}</LtrValue>
           {!receipt && !outcome && management}
         </span>
       </div>
@@ -380,14 +365,19 @@ export function RequestDetail({
         data-pane-heading
         tabIndex={-1}
         className={request.question.length > 140 ? css.longWords : css.question}
+        dir="auto"
       >
         {request.person ? (
-          withObjectKeys(request.question)
+          isolateValues(request.question)
         ) : (
-          <>“{withObjectKeys(request.question)}”</>
+          <>“{isolateValues(request.question)}”</>
         )}
       </h2>
-      {request.why && <p className={css.subdued}>{request.why}</p>}
+      {request.why && (
+        <p className={css.subdued} dir="auto">
+          {isolateValues(request.why)}
+        </p>
+      )}
       {request.heldSpaceDetail && <Notice>{request.heldSpaceDetail}</Notice>}
       {request.approval && (
         <>
@@ -396,18 +386,22 @@ export function RequestDetail({
               {request.approval.values.map(({ name, value }, index) => (
                 <div key={index}>
                   <dt>{name}</dt>
-                  <dd>{value}</dd>
+                  <dd dir="auto">{isolateValues(value)}</dd>
                 </div>
               ))}
             </dl>
           )}
           {request.approval.gate && (
-            <p className={css.subdued}>{request.approval.gate}</p>
+            <p className={css.subdued} dir="auto">
+              {isolateValues(request.approval.gate)}
+            </p>
           )}
           {!!request.approval.preview?.length && (
             <ul>
               {request.approval.preview.map((line, index) => (
-                <li key={index}>{line}</li>
+                <li key={index}>
+                  <bdi>{isolateValues(line)}</bdi>
+                </li>
               ))}
             </ul>
           )}
@@ -483,10 +477,14 @@ export function RequestDetail({
         <p className={css.subdued}>{readOnlyHint}</p>
       )}
       {!receipt && request.ifNoAnswer && (
-        <p className={css.subdued}>{request.ifNoAnswer}</p>
+        <p className={css.subdued} dir="auto">
+          {isolateValues(request.ifNoAnswer)}
+        </p>
       )}
       {!receipt && request.meanwhile && (
-        <p className={css.subdued}>Meanwhile · “{request.meanwhile}”</p>
+        <p className={css.subdued} dir="auto">
+          Meanwhile · <bdi>“{isolateValues(request.meanwhile)}”</bdi>
+        </p>
       )}
     </RequestPane>
   );
@@ -559,7 +557,11 @@ export function RequestReference({
       )}
       {hasTarget && (
         <span>
-          {target.objectKey && `${target.objectKey} `}
+          {target.objectKey && (
+            <>
+              <LtrValue>{target.objectKey}</LtrValue>{" "}
+            </>
+          )}
           {href ? (
             <Link
               href={href}
@@ -567,10 +569,10 @@ export function RequestReference({
                 followRouteLink(event, href, navigation.onNavigate);
               }}
             >
-              {target.title}
+              <bdi>{target.title}</bdi>
             </Link>
           ) : (
-            target.title
+            <bdi>{target.title}</bdi>
           )}
         </span>
       )}

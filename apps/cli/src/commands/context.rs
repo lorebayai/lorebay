@@ -533,7 +533,7 @@ fn print_share_preview(preview: &Value, mode: OutputMode, yes: bool) -> Result<(
     Ok(())
 }
 
-fn confirm_or_preview(
+pub(super) fn confirm_or_preview(
     action: &str,
     target: &str,
     preview: Value,

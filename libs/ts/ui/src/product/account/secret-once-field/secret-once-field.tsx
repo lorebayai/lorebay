@@ -262,7 +262,7 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
     );
     const value = (
       <div className={styles.tokenField}>
-        <code ref={selection} className={styles.token}>
+        <code ref={selection} className={styles.token} dir="ltr">
           {token && (open ? token.value : maskOnceToken(token.value))}
         </code>
       </div>

@@ -3,6 +3,7 @@
 import { Button } from "../../../primitives/button";
 import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Tile } from "../../../primitives/tile";
+import { isolateValues, LtrValue } from "../../../primitives/ltr-value";
 import { Icon } from "../../../icon";
 import {
   mergeProps,
@@ -70,10 +71,14 @@ export function QueueRow({
           />
         )}
         <span className={css.indexInside}>
-          <strong className={css.indexWords}>{words}</strong>
+          <strong className={css.indexWords} dir="auto">
+            {isolateValues(words)}
+          </strong>
           <span className={css.indexAttribution}>{detail}</span>
         </span>
-        <span className={css.indexAge}>{when}</span>
+        <span className={css.indexAge}>
+          <LtrValue>{when}</LtrValue>
+        </span>
       </>
     ) : (
       <>
@@ -81,9 +86,13 @@ export function QueueRow({
         <span className={css.indexInside}>
           <span className={css.indexMeta}>
             {kind}
-            <span>{when}</span>
+            <span>
+              <LtrValue>{when}</LtrValue>
+            </span>
           </span>
-          <strong className={css.indexWords}>{words}</strong>
+          <strong className={css.indexWords} dir="auto">
+            {isolateValues(words)}
+          </strong>
           <span
             className={css.indexTarget}
             data-has-suffix={detailSuffix ? "" : undefined}

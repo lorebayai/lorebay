@@ -6,6 +6,7 @@ import { CheckPip } from "@lorebay/ui/check-pips";
 import { Checkbox, CheckboxIndicator } from "@lorebay/ui/checkbox";
 import { DiffView } from "@lorebay/ui/diff-view";
 import { Link } from "@lorebay/ui/link";
+import { isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useId } from "react";
 import { PaymentEvidence } from "../waiting-on-you/decision-view";
@@ -105,7 +106,11 @@ export function Provenance({
           )}
           {asker.kind === "agent" && <span>for {asker.sponsor}</span>}
         </span>
-        {age && <span className={css.age}>· {age}</span>}
+        {age && (
+          <span className={css.age}>
+            · <LtrValue>{age}</LtrValue>
+          </span>
+        )}
       </div>
       <p className={css.context}>
         {showRequestKey && requestKey && `${requestKey} · `}
@@ -284,7 +289,7 @@ function Facts({
       {rows.map(({ id, label, value }) => (
         <div key={id}>
           <dt>{label}</dt>
-          <dd>{value}</dd>
+          <dd dir="auto">{isolateValues(value)}</dd>
         </div>
       ))}
     </dl>

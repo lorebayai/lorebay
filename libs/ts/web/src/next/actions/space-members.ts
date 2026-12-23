@@ -43,6 +43,7 @@ const changeSchema = z.strictObject({
   space: liveSlug,
   member: usernameSegment,
   role: spaceRole,
+  confirm: z.literal(true).optional(),
   idempotencyKey: z.uuidv7(),
 });
 

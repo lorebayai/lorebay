@@ -1,0 +1,359 @@
+use std::convert::Infallible;
+use std::future::ready;
+
+use axum::body::Body;
+use axum::extract::State;
+use axum::http::header::TRAILER;
+use axum::http::{HeaderMap, StatusCode as Answer};
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use axum::{Json, Router};
+use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
+use futures_util::stream;
+use http_body_util::BodyExt;
+use reqwest::StatusCode;
+use serde_json::{Value, json};
+use tokio::net::TcpListener;
+use tokio::sync::{mpsc, oneshot};
+use tokio::time::timeout;
+use uuid::Uuid;
+
+use crate::agents::agent_files::helpers::prepare;
+use crate::helpers::{DEVICE_A, Server, TEST_TIMEOUT, assert_problem, create_password_session_ok};
+use crate::previews::{preview, preview_text, ready_state, store_inline};
+
+const PDF: &[u8] = include_bytes!("../../../../libs/rust/core/tests/fixtures/empty.pdf");
+const HTML: &[u8] = b"<p>Page</p>";
+const STILL: &[(&str, &[u8])] = &[("240", b"a"), ("480", b"b"), ("960", b"c")];
+const PAGES: &[(&str, &[u8])] = &[("1", b"page one"), ("2", b"page two")];
+
+#[tokio::test]
+async fn render_preview_reads_ready_when_renderer_offers_pdf() {
+    let mut renderer = Renderer::start().await;
+    let server = renderer.lorebayd().await;
+    let discovery: Value = server.get("/v1/discovery").await.json().await.unwrap();
+    assert_eq!(
+        discovery["capabilities"]["preview_kinds"],
+        json!(["pdf", "office", "page", "media", "archive"])
+    );
+    let (_, agent, task) = prepare(&server).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let file = store_inline(&server, &agent, &task, "report.pdf", PDF).await;
+    for _ in 0..2 {
+        answer_pdf_call(&server, renderer.call().await).await;
+    }
+    let body = ready_state(&server, &browser, file["id"].as_str().unwrap()).await;
+    assert_eq!(body["state"], "ready");
+    assert_eq!(
+        body["renditions"],
+        json!([
+            {"kind":"still","state":"ready","reason":null,"parts":3},
+            {"kind":"pages","state":"ready","reason":null,"parts":2},
+        ])
+    );
+    assert_eq!(body["facts"]["pages"], 2);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn render_preview_reads_password_protected_when_archive_is_locked() {
+    let mut renderer = Renderer::start().await;
+    let server = renderer.lorebayd().await;
+    let (_, agent, task) = prepare(&server).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let file = store_inline(&server, &agent, &task, "locked.zip", b"PK").await;
+    for _ in 0..3 {
+        let call = renderer.call().await;
+        assert_eq!(
+            [&call.request["kind"], &call.request["rendition_kind"]],
+            [&json!("archive"), &json!("listing")]
+        );
+        call.answer(refusal(
+            Answer::UNPROCESSABLE_ENTITY,
+            "render.unrenderable",
+            Some("password_protected"),
+        ));
+    }
+    let body = ready_state(&server, &browser, file["id"].as_str().unwrap()).await;
+    assert_eq!(body["state"], "failed");
+    assert_eq!(body["reason"], "password_protected");
+    assert_eq!(body["detail"], "preview failed");
+    assert_eq!(
+        body["renditions"],
+        json!([{"kind":"listing","state":"failed","reason":"password_protected","parts":0}])
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn render_preview_reads_ready_when_renderer_was_busy() {
+    let mut renderer = Renderer::start().await;
+    let server = renderer.lorebayd().await;
+    let (_, agent, task) = prepare(&server).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let file = store_inline(&server, &agent, &task, "index.html", HTML).await;
+    for _ in 0..4 {
+        let call = renderer.call().await;
+        call.answer(refusal(Answer::SERVICE_UNAVAILABLE, "render.busy", None));
+    }
+    renderer
+        .call()
+        .await
+        .answer(rendered(pack(STILL), json!({})));
+    let body = ready_state(&server, &browser, file["id"].as_str().unwrap()).await;
+    assert_eq!(body["state"], "ready");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn read_render_source_refuses_grant_of_ended_attempt() {
+    let mut renderer = Renderer::start().await;
+    let server = renderer.lorebayd().await;
+    let (_, agent, task) = prepare(&server).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let file = store_inline(&server, &agent, &task, "index.html", HTML).await;
+    let first = renderer.call().await;
+    let (ended_source, ended) = (first.source().to_owned(), first.grant().to_owned());
+    first.answer(refusal(
+        Answer::UNPROCESSABLE_ENTITY,
+        "render.unrenderable",
+        None,
+    ));
+    let second = renderer.call().await;
+    let (source, grant) = (second.source().to_owned(), second.grant().to_owned());
+    let (sources, _) = source.rsplit_once('/').unwrap();
+    let wrong = "0".repeat(64);
+    let unknown = format!("{sources}/{}", Uuid::now_v7());
+    let malformed = format!("{sources}/not-an-attempt");
+    for (address, bearer) in [
+        (&ended_source, Some(&ended)),
+        (&source, Some(&ended)),
+        (&source, Some(&wrong)),
+        (&source, None),
+        (&unknown, Some(&grant)),
+        (&malformed, Some(&grant)),
+    ] {
+        assert_refused(&server, address, bearer.map(String::as_str)).await;
+    }
+    let response = read(&server, &source, Some(&grant)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.bytes().await.unwrap(), HTML);
+    second.answer(rendered(pack(STILL), json!({})));
+    let body = ready_state(&server, &browser, file["id"].as_str().unwrap()).await;
+    assert_eq!(body["state"], "ready");
+    assert_refused(&server, &source, Some(&grant)).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn render_preview_reads_failed_when_rendition_is_too_long_or_short() {
+    let mut renderer = Renderer::start().await;
+    let server = renderer.lorebayd().await;
+    let (_, agent, task) = prepare(&server).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    // A still stops at 4 MB.
+    let long = pack(&[("240", &vec![0; 4_000_000])]);
+    let mut short = pack(STILL);
+    short.pop();
+    for (name, bytes, attempts) in [("long.html", long, 1), ("short.html", short, 3)] {
+        let file = store_inline(&server, &agent, &task, name, HTML).await;
+        for _ in 0..attempts {
+            let call = renderer.call().await;
+            call.answer(rendered(bytes.clone(), json!({})));
+        }
+        let body = ready_state(&server, &browser, file["id"].as_str().unwrap()).await;
+        assert_eq!(body["state"], "failed", "{name}");
+        assert_eq!(body["reason"], "failed", "{name}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn office_preview_leaves_out_text_when_unscanned() {
+    let mut renderer = Renderer::start().await;
+    let server = renderer.lorebayd().await;
+    let (_, agent, task) = prepare(&server).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let document = store_inline(&server, &agent, &task, "notes.docx", b"PK").await;
+    for _ in 0..2 {
+        let call = renderer.call().await;
+        let parts = if call.request["rendition_kind"] == "still" {
+            STILL
+        } else {
+            PAGES
+        };
+        call.answer(rendered(pack(parts), json!({"pages":2})));
+    }
+    let id = document["id"].as_str().unwrap();
+    let body = ready_state(&server, &browser, id).await;
+    assert_eq!(
+        body["renditions"],
+        json!([
+            {"kind":"still","state":"ready","reason":null,"parts":3},
+            {"kind":"pages","state":"ready","reason":null,"parts":2},
+        ])
+    );
+    let response = preview_text(&server, &browser, id, "1").await;
+    assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+    let sheet = store_inline(&server, &agent, &task, "figures.xlsx", b"PK").await;
+    let response = preview(&server, &browser, sheet["id"].as_str().unwrap(), "1").await;
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["reason"], "no_preview");
+    server.stop().await;
+}
+
+/// A renderer sidecar the test drives, one call at a time.
+struct Renderer {
+    url: String,
+    calls: mpsc::UnboundedReceiver<Call>,
+}
+
+struct Call {
+    request: Value,
+    reply: oneshot::Sender<Response>,
+}
+
+impl Renderer {
+    async fn start() -> Self {
+        let (sender, calls) = mpsc::unbounded_channel();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let routes = Router::new()
+            .route("/v1/renders", post(renders))
+            .with_state(sender);
+        tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+        Self { url, calls }
+    }
+
+    /// A `lorebayd` that releases previews and renders with this double.
+    async fn lorebayd(&self) -> Server {
+        Server::configured(|settings| {
+            settings["release"]["previews"] = json!(true);
+            settings["previews"]["renderer_url"] = json!(self.url);
+        })
+        .await
+    }
+
+    async fn call(&mut self) -> Call {
+        timeout(TEST_TIMEOUT, self.calls.recv())
+            .await
+            .unwrap()
+            .unwrap()
+    }
+}
+
+impl Call {
+    fn source(&self) -> &str {
+        self.request["source"].as_str().unwrap()
+    }
+
+    fn grant(&self) -> &str {
+        self.request["grant"].as_str().unwrap()
+    }
+
+    fn answer(self, response: Response) {
+        self.reply.send(response).unwrap();
+    }
+}
+
+async fn renders(
+    State(calls): State<mpsc::UnboundedSender<Call>>,
+    Json(request): Json<Value>,
+) -> Response {
+    let (reply, answered) = oneshot::channel();
+    calls.send(Call { request, reply }).unwrap();
+    answered.await.unwrap()
+}
+
+/// Checks what one of a PDF's two calls sends, reads its source and answers it.
+async fn answer_pdf_call(server: &Server, call: Call) {
+    let request = &call.request;
+    let attempt = Uuid::parse_str(request["attempt_id"].as_str().unwrap()).unwrap();
+    let still = request["rendition_kind"] == "still";
+    let (rendition, bound, parts) = if still {
+        ("still", 4_000_000, STILL)
+    } else {
+        ("pages", 100_000_000, PAGES)
+    };
+    let source = format!(
+        "http://{}/render-sources/{attempt}",
+        server.listener_addresses[2]
+    );
+    for (key, value) in [
+        ("kind", json!("pdf")),
+        ("file_kind", json!("pdf")),
+        ("extension", json!("pdf")),
+        ("size", json!(PDF.len())),
+        ("rendition_kind", json!(rendition)),
+        ("bound", json!(bound)),
+        ("hidden_runs", json!([])),
+        ("source", json!(source)),
+    ] {
+        assert_eq!(request[key], value, "{key}");
+    }
+    let response = read(server, call.source(), Some(call.grant())).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    for (header, value) in [
+        ("content-type", "application/octet-stream"),
+        ("content-length", &PDF.len().to_string()),
+        ("cache-control", "no-store"),
+    ] {
+        assert_eq!(response.headers()[header], value, "{header}");
+    }
+    assert_eq!(response.bytes().await.unwrap(), PDF);
+    call.answer(rendered(pack(parts), json!({"pages":2})));
+}
+
+async fn read(server: &Server, source: &str, grant: Option<&str>) -> reqwest::Response {
+    let request = server.client.get(source);
+    let request = match grant {
+        Some(grant) => request.bearer_auth(grant),
+        None => request,
+    };
+    request.send().await.unwrap()
+}
+
+async fn assert_refused(server: &Server, source: &str, grant: Option<&str>) {
+    let response = read(server, source, grant).await;
+    let problem = assert_problem(response, StatusCode::FORBIDDEN, "render.grant_refused").await;
+    assert_eq!(
+        problem["detail"],
+        "This render attempt can't read its source."
+    );
+    assert!(problem.get("exit_code").is_none(), "{problem}");
+}
+
+/// A rendition's pack of `parts`, in the documented form.
+fn pack(parts: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut offset = 0;
+    let index: Vec<Value> = parts
+        .iter()
+        .map(|(name, bytes)| {
+            let part =
+                json!({"name":name,"type":"image/webp","offset":offset,"length":bytes.len()});
+            offset += bytes.len();
+            part
+        })
+        .collect();
+    let index = serde_json::to_vec(&json!({ "parts": index })).unwrap();
+    let mut pack = b"LBRN".to_vec();
+    pack.extend(u32::try_from(index.len()).unwrap().to_be_bytes());
+    pack.extend(index);
+    pack.extend(parts.iter().flat_map(|(_, bytes)| *bytes));
+    pack
+}
+
+/// A finished render: the pack in chunks, then the facts trailer.
+fn rendered(pack: Vec<u8>, facts: Value) -> Response {
+    let mut trailers = HeaderMap::new();
+    let facts = BASE64_URL_SAFE_NO_PAD.encode(facts.to_string());
+    trailers.insert("lorebay-facts", facts.parse().unwrap());
+    let chunks: Vec<_> = pack.chunks(65_536).map(<[u8]>::to_vec).collect();
+    let body = Body::from_stream(stream::iter(chunks.into_iter().map(Ok::<_, Infallible>)))
+        .with_trailers(ready(Some(Ok(trailers))));
+    ([(TRAILER, "lorebay-facts")], Body::new(body)).into_response()
+}
+
+fn refusal(status: Answer, code: &str, reason: Option<&str>) -> Response {
+    (status, Json(json!({"code":code,"reason":reason}))).into_response()
+}

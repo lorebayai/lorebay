@@ -41,10 +41,6 @@
   font-variation-settings: var(--type-headline-md-variation);
 }
 
-.objectKey {
-  white-space: nowrap;
-}
-
 .longWords {
   font: var(--type-body-md);
 }

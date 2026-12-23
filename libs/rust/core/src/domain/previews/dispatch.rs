@@ -3,36 +3,48 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
+use futures_util::StreamExt;
 use futures_util::future::BoxFuture;
-use futures_util::{StreamExt, stream};
 use lorebay_jobs::{Job, JobContext, ProcessRole, RunMode, every};
-use lorebay_renderer::RenditionKind;
-use lorebay_storage::{Location, ObjectKind, Root, Scope, ScopeKind, StorageError, seal};
+use lorebay_renderer::{Facts, PreviewKind, PreviewRenderer, RenditionKind};
+use lorebay_storage::{
+    Location, ObjectKind, Root, Scope, ScopeKind, StorageError, seal, sealed_len,
+};
+use lorebay_types::{Secret, sha256_hex};
 use tokio::sync::Mutex;
 use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout_at};
 use uuid::Uuid;
 
 use super::super::agent_file_stores::scope_chain;
+use super::super::id::random_render_grant;
 use super::super::request_decide::database_now;
 use super::csv_table;
 use super::image_process;
-use super::kinds::{PreviewFileKind, rendition_name};
+use super::kinds::{PreviewFileKind, Reason, renderer_pairs, rendition_name, renditions};
 use super::plain_text;
 use super::renditions::{
-    Failing, MAX_JOB_ATTEMPTS, Rendition, fail_job, record_rendition, reserve_rendition,
+    Failing, MAX_JOB_ATTEMPTS, RenditionStream, fail_job, hand_back, record_rendition,
+    reserve_rendition,
 };
+use super::rich;
 use crate::entity::{render_job, space_agent_file_version as version};
 use crate::repository::{AgentFileRepository, AgentFileVersionRepository, RenderJobRepository};
 use crate::{AgentFileError, FileStreams, LibraryState, PREVIEWS_SURFACE, Write};
 
 /// Why an attempt made no rendition.
 pub(super) enum AttemptFailure {
+    /// The renderer had no room to start, so the attempt doesn't count.
+    Busy,
     Failed(anyhow::Error),
+    /// The archive or document needs a password.
+    Locked,
     /// The rendition passes its kind's bound, so no later attempt can record it.
     OverBound,
     /// The version or its key is gone; the removal that took it settles the job.
     Refused,
+    /// No connection to the renderer: the claim is left to lapse, so a restart doesn't use every attempt up.
+    Unreached(anyhow::Error),
 }
 
 /// Renders pending preview jobs, a few at once in each `work` process.
@@ -89,7 +101,7 @@ const CLAIM: Duration = Duration::from_secs(60);
 const ATTEMPT_LIMIT: Duration = Duration::from_secs(50);
 
 enum Claimed {
-    Attempt(render_job::Model, Uuid, Location),
+    Attempt(render_job::Model, Uuid, Location, Secret<String>),
     /// Every attempt is used and the last one's claim lapsed.
     Exhausted(render_job::Model),
 }
@@ -101,6 +113,7 @@ struct Attempt {
     job: render_job::Model,
     id: Uuid,
     location: Location,
+    grant: Secret<String>,
 }
 
 impl Attempt {
@@ -115,7 +128,7 @@ impl Attempt {
         let Some(converted) = self.until(deadline, self.convert()).await else {
             return Ok(());
         };
-        let (version, rendition) = match converted {
+        let (version, bound, rendition) = match converted {
             Ok(converted) => converted,
             Err(failure) => return self.settle(failure).await,
         };
@@ -130,15 +143,13 @@ impl Attempt {
         if !reserved {
             return Ok(());
         }
-        let (size, parts, facts) = (rendition.bytes.len(), rendition.parts, rendition.facts);
-        match self
-            .until(deadline, self.store(&version, rendition.bytes))
-            .await
-        {
+        let (size, parts) = (rendition.size, rendition.parts);
+        let stored = self.store(&version, bound, rendition);
+        let facts = match self.until(deadline, stored).await {
             None => return Ok(()),
             Some(Err(failure)) => return self.settle(failure).await,
-            Some(Ok(())) => {}
-        }
+            Some(Ok(facts)) => facts,
+        };
         self.context
             .step(self.state.run_write(async |write| {
                 record_rendition(write, &self.job, attempt, (size, parts, &facts)).await
@@ -160,34 +171,54 @@ impl Attempt {
         }
     }
 
-    async fn convert(&self) -> Result<(version::Model, Rendition), AttemptFailure> {
-        use PreviewFileKind::{Code, Image, Json, Markdown, PlainText, Svg};
+    /// The job's version, its rendition's byte bound and the rendition on its way.
+    async fn convert(&self) -> Result<(version::Model, u64, RenditionStream), AttemptFailure> {
+        use PreviewFileKind::{Code, Csv, Image, Json, Markdown, PlainText, Svg};
+        use RenditionKind::{Display, Still, Text};
+        let none = || AttemptFailure::Failed(anyhow!("no converter for this job"));
+        let file_kind = PreviewFileKind::parse(&self.job.file_kind).ok_or_else(none)?;
+        let wanted = renditions(file_kind, &self.state.settings().preview_kinds)
+            .into_iter()
+            .find(|&kind| rendition_name(kind) == self.job.rendition_kind)
+            .ok_or_else(none)?;
         let (version, name) = self.source().await?;
-        let rendition = match (
-            PreviewFileKind::parse(&self.job.file_kind),
-            self.job.rendition_kind.as_str(),
-        ) {
-            (Some(PreviewFileKind::Csv), "text") => {
-                csv_table::convert(&self.streams, &version).await?
+        let rendition = match (file_kind, wanted) {
+            (Csv, Text) => csv_table::convert(&self.streams, &version).await?.into(),
+            (kind @ (Code | Json | Markdown | PlainText), Text) => {
+                plain_text::convert(&self.streams, &version, (kind, name))
+                    .await?
+                    .into()
             }
-            (Some(kind @ (Code | Json | Markdown | PlainText)), "text") => {
-                plain_text::convert(&self.streams, &version, (kind, name)).await?
+            (Image | Svg, Display | Still) | (Code | Json | Markdown | PlainText, Still) => {
+                image_process::convert(&self.streams, &version, (file_kind, wanted)).await?
             }
-            (Some(kind @ (Image | Svg)), wanted @ ("display" | "still")) => {
-                let rendition = if wanted == "still" {
-                    RenditionKind::Still
-                } else {
-                    RenditionKind::Display
-                };
-                image_process::convert(&self.streams, &version, (kind, rendition)).await?
-            }
-            (Some(kind @ (Code | Json | Markdown | PlainText)), "still") => {
-                let wanted = (kind, RenditionKind::Still);
-                image_process::convert(&self.streams, &version, wanted).await?
-            }
-            _ => return Err(AttemptFailure::Failed(anyhow!("no converter for this job"))),
+            _ => self.render_rich(&name, (file_kind, wanted)).await?,
         };
-        Ok((version, rendition))
+        Ok((version, wanted.bound_limit(), rendition))
+    }
+
+    async fn render_rich(
+        &self,
+        name: &str,
+        kinds: (PreviewFileKind, RenditionKind),
+    ) -> Result<RenditionStream, AttemptFailure> {
+        let renderer = self
+            .context
+            .parts()
+            .get::<Arc<dyn PreviewRenderer>>()
+            .context("Renderer is missing")
+            .map_err(AttemptFailure::Failed)?;
+        let source = self
+            .state
+            .settings()
+            .render_source_url
+            .as_ref()
+            .context("previews.render_source_url is unset")
+            .map_err(AttemptFailure::Failed)?;
+        let size =
+            u64::try_from(self.job.size).map_err(|error| AttemptFailure::Failed(error.into()))?;
+        let attempt = (self.id, &self.grant);
+        rich::convert(renderer.as_ref(), source, attempt, (name, size), kinds).await
     }
 
     /// The job's version, and its file's name, which gives a code file its language.
@@ -218,30 +249,66 @@ impl Attempt {
         Ok((version, name))
     }
 
-    async fn store(&self, version: &version::Model, bytes: Vec<u8>) -> Result<(), AttemptFailure> {
+    /// Stores the rendition's bytes as they arrive, refusing them past `bound`, then waits for its facts.
+    async fn store(
+        &self,
+        version: &version::Model,
+        bound: u64,
+        rendition: RenditionStream,
+    ) -> Result<Facts, AttemptFailure> {
         let key = self.streams.keys.for_write(&scope_chain(version)?).await?;
-        let plain = stream::iter([Ok(bytes.into())]).boxed();
-        lorebay_storage::write(
+        let mut left = bound;
+        let bounded = rendition.bytes.map(move |chunk| {
+            let chunk = chunk?;
+            left = left
+                .checked_sub(chunk.len() as u64)
+                .ok_or(StorageError::TooLarge { limit: bound })?;
+            Ok(chunk)
+        });
+        let stored = lorebay_storage::write(
             self.streams.blobs.clone(),
             self.location.as_str(),
-            seal(&key, &self.location, plain),
+            seal(&key, &self.location, bounded.boxed()),
         )
-        .await?;
-        Ok(())
+        .await
+        .map_err(|error| match error {
+            StorageError::TooLarge { .. } => AttemptFailure::OverBound,
+            error => error.into(),
+        })?;
+        if stored != sealed_len(rendition.size) {
+            let error = anyhow!("the rendition isn't the size its pack gives");
+            return Err(AttemptFailure::Failed(error));
+        }
+        rendition.facts.await
     }
 
     async fn settle(&self, failure: AttemptFailure) -> Result<()> {
-        let over_bound = match failure {
+        let (over_bound, reason) = match failure {
+            AttemptFailure::Busy => {
+                return self
+                    .context
+                    .step(
+                        self.state
+                            .run_write(async |write| hand_back(write, &self.job, self.id).await),
+                    )
+                    .await;
+            }
             AttemptFailure::Failed(error) => {
                 tracing::warn!(%error, job = %self.job.id, "preview attempt failed");
-                false
+                (false, Reason::Failed)
             }
-            AttemptFailure::OverBound => true,
+            AttemptFailure::Locked => (false, Reason::PasswordProtected),
+            AttemptFailure::OverBound => (true, Reason::Failed),
             AttemptFailure::Refused => return Ok(()),
+            AttemptFailure::Unreached(error) => {
+                tracing::warn!(%error, job = %self.job.id, "could not reach the preview renderer");
+                return Ok(());
+            }
         };
         let failing = Failing::Attempt {
             id: self.id,
             over_bound,
+            reason,
         };
         self.context
             .step(
@@ -253,8 +320,9 @@ impl Attempt {
     }
 }
 
-/// The `(file kind, rendition kind)` pairs this build converts; other jobs stay pending.
-fn converted_pairs() -> Vec<(&'static str, &'static str)> {
+/// The `(file kind, rendition kind)` pairs this server converts, with the `offered` renderer kinds' own;
+/// other jobs stay pending.
+fn converted_pairs(offered: &[PreviewKind]) -> Vec<(&'static str, &'static str)> {
     use PreviewFileKind::{Code, Csv, Image, Json, Markdown, PlainText, Svg};
     let texts = [Code, Csv, Json, Markdown, PlainText].map(|kind| (kind, RenditionKind::Text));
     let pictures = [Image, Svg]
@@ -266,6 +334,7 @@ fn converted_pairs() -> Vec<(&'static str, &'static str)> {
         .chain(pictures)
         .chain(text_stills)
         .map(|(kind, rendition)| (kind.as_str(), rendition_name(rendition)))
+        .chain(renderer_pairs(offered))
         .collect()
 }
 
@@ -301,9 +370,13 @@ async fn claim_attempts(
 ) -> Result<()> {
     // A job no write changed, or one just claimed, is not claimed again in this tick.
     let mut skipped = Vec::new();
+    let pairs = converted_pairs(&state.settings().preview_kinds);
     while attempts.len() < MAX_ATTEMPTS && !context.is_stopping() {
         let claimed = context
-            .step(state.run_write(async |write| claim(write, &streams.root, &skipped).await))
+            .step(
+                state
+                    .run_write(async |write| claim(write, &streams.root, (&pairs, &skipped)).await),
+            )
             .await?;
         match claimed {
             None => break,
@@ -317,7 +390,7 @@ async fn claim_attempts(
                     skipped.push(job.id);
                 }
             }
-            Some(Claimed::Attempt(job, id, location)) => {
+            Some(Claimed::Attempt(job, id, location, grant)) => {
                 skipped.push(job.id);
                 let attempt = Attempt {
                     context: context.clone(),
@@ -326,6 +399,7 @@ async fn claim_attempts(
                     job,
                     id,
                     location,
+                    grant,
                 };
                 attempts.spawn(attempt.run());
             }
@@ -334,15 +408,16 @@ async fn claim_attempts(
     Ok(())
 }
 
-async fn claim(write: &mut Write<'_>, root: &Root, skipped: &[Uuid]) -> Result<Option<Claimed>> {
+async fn claim(
+    write: &mut Write<'_>,
+    root: &Root,
+    (pairs, skipped): (&[(&str, &str)], &[Uuid]),
+) -> Result<Option<Claimed>> {
     write.begin_server_operation()?;
     let tx = write.transaction();
     let now = database_now(tx).await?;
     let jobs = RenderJobRepository::builder().connection(tx).build();
-    let claimed = match jobs
-        .claim(&converted_pairs(), skipped, now.fixed_offset())
-        .await?
-    {
+    let claimed = match jobs.claim(pairs, skipped, now.fixed_offset()).await? {
         None => None,
         Some(job) if job.attempts >= MAX_JOB_ATTEMPTS => Some(Claimed::Exhausted(job)),
         Some(job) => {
@@ -356,10 +431,12 @@ async fn claim(write: &mut Write<'_>, root: &Root, skipped: &[Uuid]) -> Result<O
                 ObjectKind::Renditions,
                 id,
             )?;
+            let grant = random_render_grant()?;
+            let attempt = (id, location.as_str(), sha256_hex(grant.expose()));
             let until = (now + CLAIM).fixed_offset();
-            jobs.start_attempt(&job, (id, location.as_str()), (now.fixed_offset(), until))
+            jobs.start_attempt(&job, attempt, (now.fixed_offset(), until))
                 .await?;
-            Some(Claimed::Attempt(job, id, location))
+            Some(Claimed::Attempt(job, id, location, grant))
         }
     };
     write.finish_without_record();

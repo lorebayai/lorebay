@@ -9,10 +9,10 @@ use lorebay_core::{
     write_once,
 };
 use lorebay_core::{
-    FoundSpace, ListedSpace, NewSpace, OpenSpace, Space, SpaceChanges, SpaceInputError, SpaceRole,
-    SpaceRoleCap, SpaceView, SpaceVisibility, TaskKeyword, change_space, create_space_as_owner_in,
-    get_space_with_reach, join_space_as_owner_in, list_spaces_filtered, read_space,
-    resolve_reach_space,
+    FoundSpace, ListedSpace, NewSpace, OpenSpace, Space, SpaceAdders, SpaceChanges,
+    SpaceInputError, SpaceRole, SpaceRoleCap, SpaceView, SpaceVisibility, TaskKeyword,
+    change_space, create_space_as_owner_in, get_space_with_reach, join_space_as_owner_in,
+    list_spaces_filtered, read_space, resolve_reach_space,
 };
 use lorebay_http::WriteResult;
 use lorebay_http::{ApiTime, Page, PageQuery};
@@ -89,6 +89,14 @@ pub(crate) struct ChangeSpaceRequest {
     )]
     #[schema(nullable = false)]
     joining_role: Option<String>,
+    /// Leads or contributors. Omit in a Personal namespace.
+    #[serde(
+        default,
+        deserialize_with = "present_string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false, value_type = Option<SpaceAdders>)]
+    adders: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -187,6 +195,9 @@ type CreateAnswer = (StatusCode, Json<WriteResult<CreatedSpaceResponse>>);
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SpaceSettingsResponse {
     joining_role: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false, value_type = Option<SpaceAdders>)]
+    adders: Option<&'static str>,
     agent_ok: bool,
     agent_role: String,
 }
@@ -311,6 +322,7 @@ impl TryFrom<Space> for SpaceResponse {
             .visibility(space.visibility.map(SpaceVisibility::as_str))
             .settings(SpaceSettingsResponse {
                 joining_role: space.settings.joining_role.as_str(),
+                adders: space.settings.adders.map(SpaceAdders::as_str),
                 agent_ok: space.settings.agent_ok,
                 agent_role: space.settings.agent_role,
             })
@@ -378,12 +390,17 @@ impl TryFrom<ChangeSpaceRequest> for SpaceChanges {
                 SpaceRole::try_from(value).map_err(|_| SpaceInputError::InvalidJoiningRole)
             })
             .transpose()?;
+        let adders = request
+            .adders
+            .as_deref()
+            .map(SpaceAdders::try_from)
+            .transpose()?;
         Self::with_access(
             request.name,
             request.about,
             request.slug,
             (request.agent_ok, agent_role(request.agent_role.as_deref())?),
-            (visibility, joining_role),
+            (visibility, joining_role, adders),
         )
         .map_err(Into::into)
     }

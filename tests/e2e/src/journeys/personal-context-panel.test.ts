@@ -282,6 +282,7 @@ test("web/spaces/knowledge: Check Personal context as a Viewer and a Contributor
       "viewer",
       "--space",
       space.slug,
+      "--yes",
     ),
   );
 

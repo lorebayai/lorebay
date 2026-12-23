@@ -1,6 +1,7 @@
 "use client";
 
 import { ageHistogramLabels, countWaitAges } from "@lorebay/ui/age-histogram";
+import { isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
 import { FilterBar, type FilterSelections } from "@lorebay/ui/filter-bar";
 import { KindMark, type KindActor } from "@lorebay/ui/kind-mark";
 import {
@@ -345,7 +346,12 @@ export function PeoplePanel({
                     : undefined;
                 const actor = actors[person] ?? { name: person };
                 const words = `“${request.question}”`;
-                const detail = `Waiting on ${person === "You" ? "you" : person} · ${request.target.title}`;
+                const detail = (
+                  <>
+                    <bdi>Waiting on {person === "You" ? "you" : person}</bdi> ·{" "}
+                    <bdi>{request.target.title}</bdi>
+                  </>
+                );
                 const key = `${request.target.spaceId}:${request.id}`;
                 if (!destination)
                   return (
@@ -353,9 +359,9 @@ export function PeoplePanel({
                       <KindMark actor={actor} kind={request.kind} />
                       <div className={css.readOnlyCopy}>
                         <span className={css.summary}>
-                          {request.kind} · {request.age}
+                          {request.kind} · <LtrValue>{request.age}</LtrValue>
                         </span>
-                        <strong>{words}</strong>
+                        <strong dir="auto">{isolateValues(words)}</strong>
                         <span className={css.summary}>{detail}</span>
                       </div>
                     </div>

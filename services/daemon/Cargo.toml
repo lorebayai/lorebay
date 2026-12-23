@@ -45,6 +45,7 @@ argon2.workspace = true
 aws-lc-rs.workspace = true
 base64.workspace = true
 chrono.workspace = true
+http-body-util.workspace = true
 image = { workspace = true, features = ["jpeg", "png"] }
 jiff.workspace = true
 lorebay-database = { workspace = true, features = ["postgres", "sqlite"] }

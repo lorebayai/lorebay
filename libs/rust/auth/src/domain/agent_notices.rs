@@ -134,7 +134,6 @@ pub(super) async fn append_unused_notice(
             .await?;
     let ending = super::agent_ending::AgentEnding::new(now, "unused_marked", None);
     let (mut event, names) = connection_moment(transaction, connection, &agents, &ending).await?;
-    event.recipients = vec![connection.sponsor_person_id];
     let tool = connection
         .tool_code
         .as_deref()
@@ -322,6 +321,14 @@ async fn connection_moment(
         "refresh_reused" | "code_replayed" => "agent_sign_in.credential_reused",
         _ => "agent_sign_in.disconnected",
     };
+    let recipients = if matches!(
+        kind,
+        "agent_sign_in.unused" | "agent_sign_in.credential_reused"
+    ) {
+        vec![connection.sponsor_person_id]
+    } else {
+        Vec::new()
+    };
     let event = Event::builder()
         .id(Uuid::now_v7())
         .kind(kind)
@@ -336,7 +343,7 @@ async fn connection_moment(
                 .ok_or_else(|| anyhow::anyhow!("invalid connection event time"))?,
         )
         .tenant_id(Some(connection.tenant_id))
-        .recipients(Vec::new())
+        .recipients(recipients)
         .actor(ending.actor.map(|person| {
             Actor::builder()
                 .kind(ActorKind::Person)

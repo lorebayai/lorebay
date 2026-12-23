@@ -8,11 +8,14 @@ const scope = z.object({ namespace: z.string(), space: z.string() });
 const agentRole = z.enum(["contributor", "viewer"]);
 export const joiningRole = spaceRole.exclude(["owner"]);
 export type JoiningRole = z.infer<typeof joiningRole>;
+export const spaceAdders = z.enum(["leads", "contributors"]);
+export type SpaceAdders = z.infer<typeof spaceAdders>;
 const writeOutcome = z.enum(["done", "partly_done", "waiting"]);
 
 export const spaceAccessPatch = {
   visibility: spaceVisibility.optional(),
   joining_role: joiningRole.optional(),
+  adders: spaceAdders.optional(),
 };
 
 export const spaceAccessRecord = {
@@ -21,7 +24,9 @@ export const spaceAccessRecord = {
   hold: z.object({ sentence: z.string() }).nullish(),
   archived_at: z.iso.datetime({ offset: true }).nullish(),
   archived_by: z.string().nullish(),
-  settings: z.object({ joining_role: joiningRole }).optional(),
+  settings: z
+    .object({ joining_role: joiningRole, adders: spaceAdders.optional() })
+    .optional(),
 };
 
 export const joinPromptToolCodes = [

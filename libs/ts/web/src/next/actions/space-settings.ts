@@ -31,14 +31,15 @@ const changeSpaceSchema = z
     idempotencyKey: z.uuidv7(),
   })
   .refine(
-    ({ name, about, slug, agent_ok, agent_role, visibility, joining_role }) =>
+    ({ name, about, slug, agent_ok, agent_role, ...access }) =>
       name !== undefined ||
       about !== undefined ||
       slug !== undefined ||
       agent_ok !== undefined ||
       agent_role !== undefined ||
-      visibility !== undefined ||
-      joining_role !== undefined,
+      access.visibility !== undefined ||
+      access.joining_role !== undefined ||
+      access.adders !== undefined,
   );
 
 const rotateJoinCodeSchema = z.strictObject({

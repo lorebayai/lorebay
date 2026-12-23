@@ -6,6 +6,7 @@ import { Button } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
 import { FocusedPage } from "@lorebay/ui/focused-page";
 import { Logo } from "@lorebay/ui/logo";
+import { isolateValues } from "@lorebay/ui/ltr-value";
 import { Notice } from "@lorebay/ui/notice";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -159,8 +160,8 @@ function Frame({
       width={wide ? "wide" : "standard"}
       brand={<Logo size="lg" />}
       title={
-        <h1 ref={heading} tabIndex={heading ? -1 : undefined}>
-          {title}
+        <h1 ref={heading} tabIndex={heading ? -1 : undefined} dir="auto">
+          {isolateValues(title)}
         </h1>
       }
       status={status}
@@ -532,7 +533,7 @@ function DecisionScreen({
         <figure className={css.claim}>
           <figcaption>{request.asker.name}’s claim</figcaption>
           <blockquote>
-            <q>{request.claim}</q>
+            <q dir="auto">{isolateValues(request.claim)}</q>
           </blockquote>
         </figure>
       )}
@@ -574,7 +575,11 @@ function DecisionScreen({
               {refusal}
             </Notice>
           )}
-          {consequence && <p className={css.next}>{consequence}</p>}
+          {consequence && (
+            <p className={css.next} dir="auto">
+              {isolateValues(consequence)}
+            </p>
+          )}
           {subject.kind === "result" ? (
             <ResultVerdictActions
               asker={request.asker.name}
@@ -871,13 +876,13 @@ function RelayScreen({
                 <div>
                   <dt>{relay.actor.name}’s reply</dt>
                   <dd>
-                    <q>{relay.reply}</q>
+                    <q dir="auto">{relay.reply}</q>
                   </dd>
                 </div>
                 <div>
                   <dt>{relay.agent.name} read it as</dt>
                   <dd>
-                    <q>{relay.reading}</q>
+                    <q dir="auto">{relay.reading}</q>
                   </dd>
                 </div>
               </dl>

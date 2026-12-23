@@ -15,9 +15,16 @@ export function TaskRequestBar({
   outlined,
   open,
   actor,
+  readerId,
 }: Pick<
   TaskLiveViewProps,
-  "scene" | "address" | "answers" | "canAnswer" | "onUndo" | "phone"
+  | "scene"
+  | "address"
+  | "answers"
+  | "canAnswer"
+  | "onUndo"
+  | "phone"
+  | "readerId"
 > & {
   actor: (name: string) => RoadActor;
   outlined: boolean;
@@ -52,6 +59,11 @@ export function TaskRequestBar({
   const entry = entries[position];
   const question = entry?.kind === "question" ? entry.question : undefined;
   const selectedQuestion = other ?? question;
+  const mine = other?.answererId
+    ? other.answererId === readerId
+    : other?.answerer === scene.viewer;
+  // The reader's own review is theirs to do, though not from this page.
+  const theirs = mine && other?.reviewHref ? undefined : other;
   const result = entry?.kind === "result" ? entry.review : undefined;
   if (!entry && !other) return null;
   const held =
@@ -59,21 +71,25 @@ export function TaskRequestBar({
       ? answers[question.id]
       : undefined;
   const title =
-    other?.answerer ??
-    (held ? `Answered ${held.text}` : (result?.title ?? question?.short));
+    theirs?.answerer ??
+    (held
+      ? `Answered ${held.text}`
+      : (result?.title ?? selectedQuestion?.short));
   return (
     <WaitingRequestBar
-      actor={actor(other?.answerer ?? question?.asker ?? scene.agent)}
+      actor={actor(theirs?.answerer ?? selectedQuestion?.asker ?? scene.agent)}
       title={title ?? ""}
       amount={question?.amount}
       action={
-        other
+        theirs && !theirs.reviewHref
           ? "View question"
           : held
             ? "Undo"
             : result
               ? "Review"
-              : "Open question"
+              : selectedQuestion?.reviewHref
+                ? "Review on the task"
+                : "Open question"
       }
       position={position + 1}
       total={total}
@@ -81,13 +97,14 @@ export function TaskRequestBar({
       layout={outlined ? "outline" : "canvas"}
       neutral={Boolean(address.selection)}
       taskRequest={
-        other
+        theirs
           ? {
               state: "other",
-              detail:
-                other.answerer === scene.viewer
-                  ? "Answering is on hold"
-                  : `answers here${other.chat ? " or in their own chat" : ""}`,
+              detail: mine
+                ? "Answering is on hold"
+                : theirs.reviewHref
+                  ? "reviews it on the task"
+                  : `answers here${theirs.chat ? " or in their own chat" : ""}`,
             }
           : held
             ? { state: "held" }

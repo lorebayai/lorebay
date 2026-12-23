@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Children,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -112,10 +113,17 @@ export function InlineOverflow({
   }, [control, element, scrolling.tabIndex]);
 
   const usesControl = !!control && scrolling.tabIndex === 0;
+  // Elements may be several pieces in a row, which their own direction would reorder.
+  const dir = Children.toArray(children).every(
+    (child) => typeof child !== "object",
+  )
+    ? "auto"
+    : undefined;
   return (
     <>
       <Element
         className={className}
+        dir={dir}
         {...scrolling}
         ref={ref}
         aria-hidden={usesControl || undefined}

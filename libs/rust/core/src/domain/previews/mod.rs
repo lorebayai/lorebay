@@ -9,6 +9,7 @@ pub use lorebay_renderer::{
 pub(crate) use purge::queue_rendition_bytes;
 pub use purge::{render_job_location_owners, render_job_purge_functions};
 pub use read::*;
+pub use render_source::read_render_source;
 pub use versions::*;
 
 mod code;
@@ -22,7 +23,9 @@ mod markdown;
 mod plain_text;
 mod purge;
 mod read;
+mod render_source;
 mod renditions;
+mod rich;
 mod svg;
 mod text_still;
 mod versions;

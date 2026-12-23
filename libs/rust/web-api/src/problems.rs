@@ -429,17 +429,14 @@ impl From<SpaceMemberError> for ApiProblem {
         match error {
             SpaceMemberError::Access(error) => error.into(),
             SpaceMemberError::Caller(error) => error.into(),
-            SpaceMemberError::ConfirmPreview(preview) => {
-                let mut problem = validation_failed(vec![
-                    InvalidField::builder()
-                        .field("confirm")
-                        .code("required")
-                        .detail("Confirm this member removal.")
-                        .build(),
-                ]);
-                problem.preview = Some(render_member_removal_preview(preview));
-                problem.into()
-            }
+            SpaceMemberError::ConfirmPreview(preview) => confirm_member_change(
+                "Confirm this member removal.",
+                render_member_removal_preview(*preview),
+            ),
+            SpaceMemberError::ConfirmViewerPreview(preview) => confirm_member_change(
+                "Confirm making this person a Viewer.",
+                render_member_effects(*preview),
+            ),
             SpaceMemberError::InvalidCursor => invalid_cursor().into(),
             SpaceMemberError::InvalidInput {
                 field,
@@ -462,6 +459,9 @@ impl From<SpaceMemberError> for ApiProblem {
             }
             SpaceMemberError::LastOwner => Self::new(SPACE_LAST_OWNER, error.to_string()),
             SpaceMemberError::NotFound => Self::not_found(),
+            SpaceMemberError::RemovedByLead { .. } => {
+                Self::new(ACCESS_ROLE_NOT_ALLOWED, error.to_string())
+            }
             SpaceMemberError::UserNotFound => Self::new(MEMBER_NOT_IN_TENANT, error.to_string()),
             error => Self::internal(&error),
         }
@@ -779,6 +779,18 @@ fn invalid_request_input(error: PersonRequestError) -> ApiProblem {
     ApiProblem::invalid(field, code, error.to_string())
 }
 
+fn confirm_member_change(detail: &'static str, preview: Vec<PreviewItem>) -> ApiProblem {
+    let mut problem = validation_failed(vec![
+        InvalidField::builder()
+            .field("confirm")
+            .code("required")
+            .detail(detail)
+            .build(),
+    ]);
+    problem.preview = Some(preview);
+    problem.into()
+}
+
 fn render_member_removal_preview(preview: lorebay_core::MemberRemovalPreview) -> Vec<PreviewItem> {
     let mut items = vec![
         PreviewItem::Line(format!(
@@ -790,6 +802,31 @@ fn render_member_removal_preview(preview: lorebay_core::MemberRemovalPreview) ->
             preview.person_name
         )),
     ];
+    items.extend(render_member_effects(preview));
+    items
+}
+
+fn render_member_effects(preview: lorebay_core::MemberRemovalPreview) -> Vec<PreviewItem> {
+    let person = |person: lorebay_core::PreviewPerson| {
+        let (id, username, name) = (person.id, person.username, person.name);
+        serde_json::json!({"id": id, "username": username, "name": name})
+    };
+    let mut items: Vec<_> = preview
+        .goals
+        .into_iter()
+        .map(|goal| {
+            PreviewItem::Record(
+                [
+                    ("kind".into(), serde_json::json!("goal")),
+                    ("goal_id".into(), serde_json::json!(goal.goal_id)),
+                    ("key".into(), serde_json::json!(goal.key)),
+                    ("title".into(), serde_json::json!(goal.title)),
+                    ("recipient".into(), person(goal.recipient)),
+                ]
+                .into(),
+            )
+        })
+        .collect();
     items.extend(preview.agents.into_iter().map(|agent| {
         PreviewItem::Record(
             [
@@ -816,11 +853,16 @@ fn render_member_removal_preview(preview: lorebay_core::MemberRemovalPreview) ->
             .into(),
         )
     }));
-    items.extend(preview.requests.into_iter().map(|group| PreviewItem::Record([
-        ("kind".into(), serde_json::json!("requests")),
-        ("count".into(), serde_json::json!(group.count)),
-        ("recipient".into(), serde_json::json!({"id": group.recipient.id, "username": group.recipient.username, "name": group.recipient.name})),
-    ].into())));
+    items.extend(preview.requests.into_iter().map(|group| {
+        PreviewItem::Record(
+            [
+                ("kind".into(), serde_json::json!("requests")),
+                ("count".into(), serde_json::json!(group.count)),
+                ("recipient".into(), person(group.recipient)),
+            ]
+            .into(),
+        )
+    }));
     items
 }
 

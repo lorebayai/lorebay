@@ -48,7 +48,8 @@ pub async fn check_person_goal_departure(
     let memberships = members.memberships(person).await?;
     let spaces = departure_spaces(transaction, tenant, person, &memberships).await?;
     members.lock_spaces(&spaces).await?;
-    goal_departure_roster(state, transaction, tenant, &spaces, Some(departing.id)).await?;
+    let departing = (Some(departing.id), None);
+    goal_departure_roster(state, transaction, tenant, &spaces, departing).await?;
     Ok(())
 }
 
@@ -57,13 +58,15 @@ pub(crate) async fn goal_departure_roster(
     transaction: &DatabaseTransaction,
     tenant: &str,
     spaces: &[Uuid],
-    departing: Option<Uuid>,
+    (departing, drop_from_roster): (Option<Uuid>, Option<Uuid>),
 ) -> Result<Vec<member::Model>, SpaceAccessError> {
     let mut roster = MemberRepository::builder()
         .connection(transaction)
         .build()
         .active_in_spaces(tenant, spaces)
         .await?;
+    // A preview drops its target as the write will, without counting them as departing.
+    roster.retain(|row| Some(row.account_id) != drop_from_roster);
     let mut excluded = state
         .pending_account_deletion_people_in(transaction, require_stored_id(tenant)?)
         .await?;

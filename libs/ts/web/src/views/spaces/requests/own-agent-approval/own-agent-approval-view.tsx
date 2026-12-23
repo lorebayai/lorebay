@@ -4,6 +4,7 @@ import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Button } from "@lorebay/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@lorebay/ui/field";
 import { Icon } from "@lorebay/ui/icon";
+import { isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
 import { Notice } from "@lorebay/ui/notice";
 import { RequestChip } from "@lorebay/ui/request-chip";
 import { RequestPane } from "@lorebay/ui/request-pane";
@@ -47,8 +48,8 @@ function Heading({
 }: Pick<OwnAgentApprovalViewProps, "approval" | "presentation">) {
   const Tag = presentation === "step-up" ? "h1" : "h2";
   return (
-    <Tag className={css.title} tabIndex={-1} data-pane-heading>
-      {approval.title}
+    <Tag className={css.title} tabIndex={-1} data-pane-heading dir="auto">
+      {isolateValues(approval.title)}
     </Tag>
   );
 }
@@ -73,9 +74,10 @@ function Block({
           harness={asker.harness}
           tone={asker.tone}
         />
-        <span>for {asker.sponsor}</span>
+        <span dir="auto">for {asker.sponsor}</span>
         <span>
-          · Approval · {approval.age} · {approval.requestKey}
+          · Approval · <LtrValue>{approval.age}</LtrValue> ·{" "}
+          <LtrValue>{approval.requestKey}</LtrValue>
         </span>
       </p>
       {approval.facts.length > 0 && (
@@ -83,7 +85,7 @@ function Block({
           {approval.facts.map(({ label, value }) => (
             <div key={label}>
               <dt>{label}</dt>
-              <dd>{value}</dd>
+              <dd dir="auto">{isolateValues(value)}</dd>
             </div>
           ))}
         </dl>

@@ -1,6 +1,9 @@
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { copyText } from "../../../../../shell/copy-text";
-import { allowedRouteHref } from "../../../../../shell/route-navigation";
+import {
+  allowedRouteHref,
+  sceneRouteHref,
+} from "../../../../../shell/route-navigation";
 import { Button } from "@lorebay/ui/button";
 import { Byline } from "@lorebay/ui/byline";
 import { CopyButton } from "@lorebay/ui/copy-button";
@@ -498,10 +501,18 @@ export function History({
       </button>
     );
 
+  const live = sceneRouteHref(
+    view.webBase ?? "",
+    view,
+    "task_live",
+    view.taskKey,
+  );
   const link = allowedRouteHref(
     view.webBase ?? "",
     view.navigation,
-    chapter.href ?? chapter.path,
+    chapter.href ??
+      chapter.path ??
+      (live && `${live}?at=${String(chapter.number)}`),
     ["task", "task_live"],
     { spaceId: view.spaceId, params: { key: view.taskKey } },
   );
