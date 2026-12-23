@@ -30,7 +30,8 @@ for (const [size, viewport] of Object.entries(sizes)) {
         ...signInNeeds,
         "surface.web_api",
       )) ||
-      !test.needs("surface.space_pages")
+      !test.needs("surface.space_pages") ||
+      !test.needs("surface.live")
     ) {
       return;
     }
@@ -53,9 +54,14 @@ for (const [size, viewport] of Object.entries(sizes)) {
 
       relay.cut();
       await expect(offline).toBeVisible();
+      // `toBeVisible` passes under a full-screen view; a trial click doesn't.
+      await writer
+        .getByRole("button", { name: "Try again" })
+        .click({ trial: true });
       const confirm = await knowledge.submit("Publish");
       await expect(confirm).toContainText("You appear to be offline.");
       await confirm.getByRole("button", { name: "Cancel" }).click();
+      await knowledge.write();
       await expect(body).toHaveValue(written);
 
       await createEntry(session, space, "away.md", "Away", "Added meanwhile.");
@@ -63,7 +69,7 @@ for (const [size, viewport] of Object.entries(sizes)) {
       // The live stream backs off while the connection is down, so reconnecting takes a while.
       await expect(offline).toBeHidden({ timeout: 40_000 });
       await expect(
-        writer.getByRole("link", { name: /^away\b/i }),
+        writer.getByText("After Away", { exact: true }),
       ).toBeVisible();
       await expect(body).toHaveValue(written);
       await knowledge.submit("Publish");

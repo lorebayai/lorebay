@@ -75,10 +75,15 @@ export class KnowledgePage {
     submitLabel: "Publish" | "Ask for approval",
   ): Promise<void> {
     await this.openEntryAction(entryName, "Edit entry");
-    await this.page.getByRole("radio", { name: "Write", exact: true }).click();
-    const field = this.page.getByRole("textbox", { name: "Body", exact: true });
+    const field = await this.write();
     await field.fill(body);
     await this.submit(submitLabel);
+  }
+
+  /** Shows the open editor's Write tab and returns its body field. */
+  async write(): Promise<Locator> {
+    await this.page.getByRole("radio", { name: "Write", exact: true }).click();
+    return this.page.getByRole("textbox", { name: "Body", exact: true });
   }
 
   /** Starts a new entry from the landing page and returns its body field. */
@@ -88,8 +93,7 @@ export class KnowledgePage {
       .click();
     await this.page.getByRole("textbox", { name: "Title" }).fill(title);
     await this.page.getByRole("textbox", { name: "Summary" }).fill(title);
-    await this.page.getByRole("radio", { name: "Write", exact: true }).click();
-    const field = this.page.getByRole("textbox", { name: "Body", exact: true });
+    const field = await this.write();
     await field.fill(body);
     return field;
   }
@@ -101,7 +105,8 @@ export class KnowledgePage {
       label === "Publish" ? "Publish this change?" : "Ask for approval?";
     const confirm = this.page
       .getByRole("region", { name, exact: true })
-      .or(this.page.getByRole("alertdialog", { name, exact: true }));
+      .or(this.page.getByRole("alertdialog", { name, exact: true }))
+      .or(this.page.getByRole("dialog", { name, exact: true }));
     await confirm.getByRole("button", { name: label, exact: true }).click();
     return confirm;
   }
