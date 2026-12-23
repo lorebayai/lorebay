@@ -195,7 +195,10 @@ pub(super) fn open_locked_space(
     if matches!(entry, SpaceEntry::Target(_) | SpaceEntry::Private(_)) {
         write.check_planned_space(space.id)?;
     }
-    if space.state == "archived" && !allows_archived(write.current_operation(), entry) {
+    if space.state == "archived"
+        && write.archived_removal != Some(space.id)
+        && !allows_archived(write.current_operation(), entry)
+    {
         return Err(SpaceAccessError::Archived {
             space: space.name.clone(),
         });

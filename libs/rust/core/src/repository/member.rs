@@ -65,6 +65,7 @@ pub(crate) struct MemberRepository<'a, C> {
 pub(crate) enum MemberRemovalActor {
     Lead,
     SelfDeparture,
+    Server,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -603,7 +604,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
     ) -> Result<(), DbErr> {
         let cause = match actor {
             MemberRemovalActor::Lead => Some("lead_removed"),
-            MemberRemovalActor::SelfDeparture => None,
+            MemberRemovalActor::SelfDeparture | MemberRemovalActor::Server => None,
         };
         self.remove_people(Cond::all().add(Column::Id.eq(id)), now, cause)
             .await

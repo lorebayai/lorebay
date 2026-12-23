@@ -158,7 +158,7 @@ pub(crate) async fn depart_memberships(
     Ok(effects)
 }
 
-async fn planned_owner_promotions(
+pub(super) async fn planned_owner_promotions(
     transaction: &DatabaseTransaction,
     tenant: &str,
     memberships: &[member::Model],

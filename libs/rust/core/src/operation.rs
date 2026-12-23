@@ -908,6 +908,7 @@ impl LibraryState {
             unchanged_person: None,
             write_limit_charged: false,
             join_new_agent: false,
+            archived_removal: None,
             pending_arrival_moves: BTreeMap::new(),
             pending_arrivals: Vec::new(),
         };
@@ -1377,6 +1378,8 @@ pub struct Write<'a> {
     first_authorized_caller: Option<Caller>,
     unchanged_person: Option<(String, String)>,
     pub(crate) join_new_agent: bool,
+    /// The archived space a Host's removal may open while it runs.
+    pub(crate) archived_removal: Option<Uuid>,
     pending_arrival_moves: BTreeMap<(Uuid, Uuid, Uuid), (Uuid, String)>,
     pending_arrivals: Vec<(Uuid, NewArrival)>,
 }
@@ -2425,6 +2428,19 @@ impl<'a> Write<'a> {
         fact_names: BTreeMap<Uuid, FactName>,
     ) {
         self.record(operation, tenant, refs);
+        if let Some(record) = self.records.last_mut() {
+            record.fact_names = fact_names;
+        }
+    }
+
+    pub(crate) fn record_metadata_with_names(
+        &mut self,
+        operation: WriteOperation,
+        tenant: &str,
+        (refs, metadata): (Vec<Refs>, BTreeMap<String, serde_json::Value>),
+        fact_names: BTreeMap<Uuid, FactName>,
+    ) {
+        self.record_metadata(operation, tenant, refs, metadata);
         if let Some(record) = self.records.last_mut() {
             record.fact_names = fact_names;
         }

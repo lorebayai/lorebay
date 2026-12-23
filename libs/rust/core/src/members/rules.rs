@@ -1,23 +1,27 @@
 use crate::domain::pass_ineligible_goals;
-use lorebay_storage::PurgeClass;
+use lorebay_storage::{PurgeClass, Scope, ScopeKind};
 use lorebay_types::{CursorBinding, SortKey, now_millis, sha256_hex};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::slice::from_ref;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::departure::{assign_owners, planned_owner_promotions};
 use super::{PersonMemberRoles, parse_role};
 use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use crate::domain::request_routing::{
     PlannedRoster, pass_ineligible_requests, preview_passing_requests,
 };
-use crate::domain::space_state::space_hold_at;
-use crate::domain::stored::{require_stored_id, stored_time};
+use crate::domain::space_state::{open_spaces, space_hold_at};
+use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::domain::{
     PersonalContextScope, check_active_person, delete_revision_private_rows,
     erase_personal_context, has_revision_private_rows, role_in_space, stored_joining_role,
-    stored_visibility, tenant_space,
+    stored_visibility, tenant_space, valid_host_reason_code,
 };
 use crate::entity::{member, space, space_person};
 use crate::operation::object_refs;
@@ -28,12 +32,13 @@ use crate::repository::{
 };
 use crate::{
     AgentDepartureInput, AgentMembershipEffect, AgentMembershipError, CallContext, CallTarget,
-    Caller, CallerError, LibraryState, OperationHandle, PageOptions, PageSizeError, Preview,
+    Caller, CallerError, FactName, HOST_WORDS_FACT, HostReason, LibraryState, OperationHandle,
+    PERSON_REQUEST_REASON_MAX_CHARACTERS, PageOptions, PageSizeError, Preview, Refs,
     SpaceAccessError, SpaceEntry, SpaceReference, SpaceRole, SpaceRoleCap, SpaceVisibility,
-    TargetSpace, TaskKeyword, TenantError, TenantKind, Write, WriteAsk, WriteOperation,
-    WriteSubject, agent_work_reason, end_agent_work, end_locked_space_sponsored_agent_work,
-    lock_tenant_for_write, open_space, person_name_search_key, require_live_tenant, resolve_space,
-    retry_stale_plan,
+    TargetSpace, TaskKeyword, TenantError, TenantKind, TextSanitizer, Write, WriteAsk,
+    WriteOperation, WriteSubject, agent_work_reason, end_agent_work,
+    end_locked_space_sponsored_agent_work, lock_tenant_for_person_change, lock_tenant_for_write,
+    open_space, person_name_search_key, require_live_tenant, resolve_space, retry_stale_plan,
 };
 
 /// Names a sponsored agent, optionally bound to sponsor and agent IDs for a keyed write.
@@ -985,34 +990,167 @@ pub async fn remove_space_member_in(
             .await?,
         ));
     }
-    apply_member_removal(write, caller, target, removing_lead).await
+    let remover = removing_lead.map_or(Remover::Themself, Remover::Lead);
+    apply_member_removal(write, &caller.tenant_id, target, remover).await
+}
+
+/// A Host removes a person from one space as the server, in its own write, with its reason.
+/// Changes nothing if the person isn't in the space; `LastOwner` if no one can take the space.
+pub async fn remove_space_member_for_host(
+    write: &mut Write<'_>,
+    tenant: &str,
+    space: Uuid,
+    person: Uuid,
+    reason: HostReason,
+) -> Result<(), SpaceMemberError> {
+    write.begin_task_time(WriteOperation::RemoveMember)?;
+    let reason = clean_host_reason(reason)?;
+    let Some(target) = lock_host_removal_target(write, tenant, space, person).await? else {
+        write.finish_without_record();
+        return Ok(());
+    };
+    write.archived_removal = Some(space);
+    let removed = remove_for_host(write, tenant, target, reason).await;
+    write.archived_removal = None;
+    removed
+}
+
+async fn remove_for_host(
+    write: &mut Write<'_>,
+    tenant: &str,
+    target: member::Model,
+    reason: HostReason,
+) -> Result<(), SpaceMemberError> {
+    open_spaces(write, &[target.space_id], SpaceEntry::Other).await?;
+    promote_host_removal_successors(write, tenant, &target).await?;
+    apply_member_removal(write, tenant, target, Remover::Host(reason)).await
+}
+
+fn clean_host_reason(mut reason: HostReason) -> Result<HostReason, SpaceMemberError> {
+    if !valid_host_reason_code(reason.code) {
+        return Err(SpaceMemberError::InvalidInput {
+            field: "code",
+            code: "invalid",
+            detail: "Reason code must be 1 to 100 portable ASCII key characters.",
+        });
+    }
+    TextSanitizer::new().clean(&mut reason.words, "member removal");
+    let words = &reason.words;
+    if words.trim().is_empty()
+        || words.contains('\0')
+        || words.chars().count() > PERSON_REQUEST_REASON_MAX_CHARACTERS
+    {
+        return Err(SpaceMemberError::InvalidInput {
+            field: "words",
+            code: "invalid",
+            detail: "Words must be 1 to 2,000 characters without NUL bytes.",
+        });
+    }
+    Ok(reason)
+}
+
+async fn lock_host_removal_target(
+    write: &Write<'_>,
+    tenant: &str,
+    space: Uuid,
+    person: Uuid,
+) -> Result<Option<member::Model>, SpaceMemberError> {
+    let transaction = write.transaction();
+    lock_tenant_for_person_change(transaction, tenant)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    // With no caller, opening a space trusts the tenant on its own row.
+    SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .live_by_id(&space.to_string())
+        .await?
+        .filter(|row| Some(row.tenant_id) == stored_id(tenant))
+        .ok_or(SpaceAccessError::NotFound)?;
+    PersonRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_by_id(tenant, &person.to_string())
+        .await?;
+    let members = MemberRepository::builder().connection(transaction).build();
+    members.lock_spaces(&[space]).await?;
+    Ok(members
+        .by_space_and_account(&space.to_string(), &person.to_string())
+        .await?)
+}
+
+async fn promote_host_removal_successors(
+    write: &mut Write<'_>,
+    tenant: &str,
+    target: &member::Model,
+) -> Result<(), SpaceMemberError> {
+    let roster = MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .active_in_spaces(tenant, &[target.space_id])
+        .await?;
+    let (promotions, people) =
+        planned_owner_promotions(write.transaction(), tenant, from_ref(target), &roster, &[])
+            .await?;
+    let another_owner = roster
+        .iter()
+        .any(|row| row.account_id != target.account_id && row.role == "owner");
+    // A person's space-role cap can keep a planned successor below Owner.
+    let mut successor_owns = false;
+    for person in people
+        .iter()
+        .filter(|person| promotions.iter().any(|(_, id)| *id == person.id))
+    {
+        successor_owns |=
+            PersonMemberRoles::of(person, SpaceRole::Owner)?.authorized() == SpaceRole::Owner;
+    }
+    if target.role == "owner" && !another_owner && !successor_owns {
+        return Err(SpaceMemberError::LastOwner);
+    }
+    // Owners are in place before the departing person's goals and requests pass on.
+    assign_owners(write, tenant, &promotions, &roster, &people).await?;
+    Ok(())
+}
+
+enum Remover {
+    Host(HostReason),
+    Lead(Uuid),
+    Themself,
 }
 
 async fn apply_member_removal(
     write: &mut Write<'_>,
-    caller: &Caller,
+    tenant: &str,
     target: member::Model,
-    removing_lead: Option<Uuid>,
+    remover: Remover,
 ) -> Result<(), SpaceMemberError> {
     let affected_space = target.space_id;
     let changed_person = target.account_id;
     let refs = object_refs("person", target.account_id, Some(target.space_id));
-    let (actor, sponsor_cause, member_cause) = match removing_lead {
-        Some(_) => (
+    let (actor, sponsor_cause, member_cause, removing_lead) = match &remover {
+        Remover::Host(_) => (
+            MemberRemovalActor::Server,
+            "sponsor_removed",
+            "member_removed",
+            None,
+        ),
+        Remover::Lead(lead) => (
             MemberRemovalActor::Lead,
             "sponsor_removed",
             "member_removed",
+            Some(*lead),
         ),
-        None => (
+        Remover::Themself => (
             MemberRemovalActor::SelfDeparture,
             "sponsor_left",
             "member_left",
+            None,
         ),
     };
     retire_removed_member(write, &target, actor).await?;
     pass_ineligible_goals(
         write,
-        &caller.tenant_id,
+        tenant,
         &[affected_space],
         (changed_person, None),
         (member_cause, removing_lead),
@@ -1020,7 +1158,7 @@ async fn apply_member_removal(
     .await?;
     let effects = end_locked_space_sponsored_agent_work(
         write,
-        &caller.tenant_id,
+        tenant,
         &changed_person.to_string(),
         (affected_space, crate::AgentMembershipEffect::Remove),
         sponsor_cause,
@@ -1028,20 +1166,43 @@ async fn apply_member_removal(
     .await?;
     pass_ineligible_requests(
         write,
-        &caller.tenant_id,
+        tenant,
         &[affected_space],
         changed_person,
         (member_cause, removing_lead),
     )
     .await?;
-    write.record_metadata(
-        WriteOperation::RemoveMember,
-        &caller.tenant_id,
-        vec![refs],
-        effects.removal_metadata(),
-    );
+    record_removal(write, tenant, refs, (effects.removal_metadata(), remover));
     write.record_departure(&effects)?;
     Ok(())
+}
+
+fn record_removal(
+    write: &mut Write<'_>,
+    tenant: &str,
+    refs: Refs,
+    (mut metadata, remover): (BTreeMap<String, Value>, Remover),
+) {
+    let mut names = BTreeMap::new();
+    if let Remover::Host(reason) = remover {
+        metadata.insert("cause".into(), json!(reason.code));
+        // Event fields hold no text, so the words are a moment fact.
+        let scopes = refs.space_id.map(|id| Scope {
+            kind: ScopeKind::Space,
+            id,
+        });
+        let words = FactName {
+            name: reason.words,
+            scopes: scopes.into_iter().collect(),
+        };
+        names.insert(HOST_WORDS_FACT, words);
+    }
+    write.record_metadata_with_names(
+        WriteOperation::RemoveMember,
+        tenant,
+        (vec![refs], metadata),
+        names,
+    );
 }
 
 async fn retire_removed_member(

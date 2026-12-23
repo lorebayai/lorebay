@@ -1041,6 +1041,12 @@ mod host_kinds;
 
 #[expect(
     clippy::unwrap_used,
+    reason = "integration scenario assertions fail on missing public outcomes"
+)]
+mod host_removal;
+
+#[expect(
+    clippy::unwrap_used,
     reason = "integration scenario assertions fail on unexpected responses"
 )]
 mod held_joins;
