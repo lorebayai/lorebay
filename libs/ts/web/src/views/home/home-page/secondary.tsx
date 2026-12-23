@@ -1,3 +1,4 @@
+import { useLocale, useTranslations } from "#translator";
 import type { Activity } from "../../catch-up/notifications/inbox/activity";
 import { routePath, type RouteId } from "../../../routes";
 import { ageText, type Request } from "../../spaces/requests/request";
@@ -518,6 +519,7 @@ function Pinned({
   filters,
   offline,
 }: BodyProps) {
+  const words = healthWords(useTranslations());
   const feedback = usePinUndoFeedback();
   const removePin = data.pinned.onUnpin;
   const records = homePinRecords(
@@ -579,7 +581,7 @@ function Pinned({
               ),
               note:
                 pin.kind === "goal"
-                  ? `${pin.space?.name ?? "Goal"} · ${healthWords[pin.state] ?? pin.state}`
+                  ? `${pin.space?.name ?? "Goal"} · ${words[pin.state] ?? pin.state}`
                   : pin.kind === "live-view"
                     ? pin.summary
                     : pin.space?.name,
@@ -748,6 +750,7 @@ function CantOpen({
   contributors,
   order,
 }: BodyProps) {
+  const dayFormat = date(useLocale());
   const records = data.inaccessible
     .filter((record) => inScope(scope, record.spaceId))
     .sort(
@@ -814,7 +817,7 @@ function CantOpen({
               ),
             mark: (
               <time dateTime={record.date}>
-                {date.format(new Date(record.date))}
+                {dayFormat.format(new Date(record.date))}
               </time>
             ),
             icon: <Icon icon={Link2Off} />,

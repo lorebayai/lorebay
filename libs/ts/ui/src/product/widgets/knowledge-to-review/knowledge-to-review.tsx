@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { BookOpen } from "lucide-react";
 import { useState } from "react";
 import {
@@ -211,6 +212,7 @@ function FlaggedKnowledge({
 }: {
   spaceFlags: readonly KnowledgeToReviewSpaceFlags[];
 }) {
+  const t = useTranslations();
   const name = "Flagged Knowledge, by space";
   const rows = spaceFlags
     .map(
@@ -246,7 +248,7 @@ function FlaggedKnowledge({
 
   const most = rows[0];
   if (!most) return null;
-  const table = barListTable(rows, {
+  const table = barListTable(t, rows, {
     caption: name,
     rowColumn: "Space",
     valueColumn: "Flags",

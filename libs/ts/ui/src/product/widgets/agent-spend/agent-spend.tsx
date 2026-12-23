@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { ChevronRight, Coins } from "lucide-react";
 import { useState } from "react";
 import { Icon } from "../../../icon";
@@ -194,6 +195,7 @@ export function SpendHistory({
   chartStops,
   intervals,
 }: Omit<ReturnType<typeof spendHistory>, "todayTotal">) {
+  const t = useTranslations();
   const first = points[0];
   const latest = points.at(-1);
   if (!first || !latest) return null;
@@ -239,7 +241,10 @@ export function SpendHistory({
             : undefined
       }
       takeawayPosition="footnote"
-      table={barSeriesTable(points, { caption: name, valueColumn: "Reported" })}
+      table={barSeriesTable(t, points, {
+        caption: name,
+        valueColumn: "Reported",
+      })}
     >
       <BarSeries
         name="Agent spend per day"

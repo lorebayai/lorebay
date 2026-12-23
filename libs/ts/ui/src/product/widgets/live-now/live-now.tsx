@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Radio } from "lucide-react";
 import { useCallback, useState, useSyncExternalStore } from "react";
 import { StackedBar, type StackedBarPart } from "../../../patterns/stacked-bar";
@@ -176,6 +177,7 @@ function RunTally({
   title: string;
   showBar: boolean;
 }) {
+  const t = useTranslations();
   const { chapters, checks, counts } = tally;
   const parts: readonly StackedBarPart[] = [
     { id: "done", label: "Done", tone: "success", count: counts.done },
@@ -209,7 +211,7 @@ function RunTally({
               key={check.key}
               state={check.state}
               size="md"
-              aria-label={`${check.key} ${check.text}. ${checkPipWords(check)}`}
+              aria-label={`${check.key} ${check.text}. ${checkPipWords(t, check)}`}
             />
           ))}
           <span>

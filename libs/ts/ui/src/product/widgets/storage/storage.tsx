@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale, useTranslations } from "#translator";
 import { HardDrive } from "lucide-react";
 import type { ReactNode } from "react";
 import { BarList, barListTable } from "../../../patterns/bar-list";
@@ -112,7 +113,9 @@ function PartsFigure({
   parts: readonly StoragePart[];
   limitGb?: number;
 }) {
-  const unit = (gb: number) => formatStorage(gb, limitGb);
+  const t = useTranslations();
+  const locale = useLocale();
+  const unit = (gb: number) => formatStorage(locale, gb, limitGb);
   const rows = parts.map(({ id, label, gb }) => ({ id, label, value: gb }));
   // BarList's default scale never drops below 1, which would shrink a small space's bars.
   const largestGb = Math.max(...parts.map(({ gb }) => gb));
@@ -120,7 +123,7 @@ function PartsFigure({
     <Figure
       className={styles.chart}
       name={partsName}
-      table={barListTable(rows, {
+      table={barListTable(t, rows, {
         caption: partsName,
         rowColumn: "Part",
         valueColumn: "Stored",
@@ -143,9 +146,11 @@ function ProjectionFigure({
   limitGb?: number;
   projection: StorageProjection;
 }) {
+  const t = useTranslations();
+  const locale = useLocale();
   const { recorded, projected, atLimit, perWeekGb } = projection;
   const hasProjection = projected.length > 0;
-  const format = (gb: number) => formatStorage(gb, limitGb);
+  const format = (gb: number) => formatStorage(locale, gb, limitGb);
   const toPoint = ({ id, label, gb }: StorageWeek) => ({
     id,
     label,
@@ -162,7 +167,7 @@ function ProjectionFigure({
             {
               id: "stop",
               value: limitGb,
-              label: `New files stop at ${formatStorage(limitGb)}`,
+              label: `New files stop at ${formatStorage(locale, limitGb)}`,
             },
           ],
     formatValue: format,
@@ -176,12 +181,12 @@ function ProjectionFigure({
       title="Storage"
       takeaway={
         hasProjection && limitGb !== undefined && atLimit
-          ? `Past ${formatStorage(limitGb)} around ${atLimit}.`
+          ? `Past ${formatStorage(locale, limitGb)} around ${atLimit}.`
           : undefined
       }
       continuation={
         hasProjection
-          ? `Projected at ${perWeekGb < 0 ? "-" : ""}${formatStorage(Math.abs(perWeekGb))} a week.`
+          ? `Projected at ${perWeekGb < 0 ? "-" : ""}${formatStorage(locale, Math.abs(perWeekGb))} a week.`
           : undefined
       }
       legend={
@@ -198,7 +203,7 @@ function ProjectionFigure({
           )}
         </p>
       }
-      table={lineChartTable(chart, {
+      table={lineChartTable(t, chart, {
         dateColumn: "Week",
         valueColumn: "Stored",
       })}
@@ -226,6 +231,8 @@ export function Storage({
   cardClassName,
   ...frameProps
 }: StorageProps) {
+  const t = useTranslations();
+  const locale = useLocale();
   const pending = state?.kind === "loading" || state?.kind === "failed";
   const frameState =
     state?.kind === "stale"
@@ -252,10 +259,10 @@ export function Storage({
         <p className={styles.lead}>
           {usedGb > 0 && usedGb >= limitGb
             ? "Full."
-            : `${storageShare(usedGb, limitGb)} used.`}
+            : `${storageShare(t, usedGb, limitGb)} used.`}
           {breakdown && (
             <span className={styles.continuation}>
-              {` ${breakdown.label} holds ${formatStorage(breakdown.totalGb, limitGb)}.`}
+              {` ${breakdown.label} holds ${formatStorage(locale, breakdown.totalGb, limitGb)}.`}
             </span>
           )}
         </p>
@@ -271,7 +278,7 @@ export function Storage({
       {limitGb !== undefined && limitLineEnd}
       {showParts && <PartsFigure parts={parts} limitGb={limitGb} />}
       {nearLimit && (
-        <p className={styles.consequence}>{storageLimitConsequence}</p>
+        <p className={styles.consequence}>{storageLimitConsequence(t)}</p>
       )}
       {onTrimOlderVersions && (
         <div className={styles.actions}>

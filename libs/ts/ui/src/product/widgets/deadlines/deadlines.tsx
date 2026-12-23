@@ -1,3 +1,5 @@
+import type { Translate } from "../../../../messages";
+import { useTranslations } from "#translator";
 import { Hourglass } from "lucide-react";
 import { Figure } from "../../../patterns/figure";
 import {
@@ -184,13 +186,17 @@ function nextDay(record: DeadlineRecord, today: number) {
 
 type ScheduledRecord = { record: DeadlineRecord; due: number };
 
-function timelineTakeaway(rows: readonly ScheduledRecord[], today: number) {
+function timelineTakeaway(
+  t: Translate,
+  rows: readonly ScheduledRecord[],
+  today: number,
+) {
   const overdue = rows.find(
     ({ record, due }) => record.kind === "goal" && due < today,
   );
   if (overdue) {
     return {
-      takeaway: `${overdue.record.title} is ${relativeDue(overdue.due, today)}.`,
+      takeaway: `${overdue.record.title} is ${relativeDue(t, overdue.due, today)}.`,
     };
   }
 
@@ -205,7 +211,7 @@ function timelineTakeaway(rows: readonly ScheduledRecord[], today: number) {
     return {
       takeaway: `A request is due today, by ${nextRequest.time}.`,
       continuation: next
-        ? `Then ${next.record.title}, ${relativeDue(next.due, today)}.`
+        ? `Then ${next.record.title}, ${relativeDue(t, next.due, today)}.`
         : undefined,
     };
   }
@@ -214,7 +220,7 @@ function timelineTakeaway(rows: readonly ScheduledRecord[], today: number) {
   return {
     takeaway: `${countLabel(rows.length)} in 4 weeks.`,
     continuation: first
-      ? `${first.record.title} is first, ${relativeDue(first.due, today)}.`
+      ? `${first.record.title} is first, ${relativeDue(t, first.due, today)}.`
       : undefined,
   };
 }
@@ -230,6 +236,7 @@ export function Deadlines({
   cardClassName,
   ...frameProps
 }: DeadlinesProps) {
+  const t = useTranslations();
   const day = calendarDay(today);
   const scheduled = records
     .filter(({ spaceId }) => !scopeIds?.length || scopeIds.includes(spaceId))
@@ -299,8 +306,8 @@ export function Deadlines({
         <Figure
           className={styles.figure}
           name="Deadlines, the next 4 weeks"
-          {...timelineTakeaway(rows, day)}
-          table={timelineChartTable(chartItems, { today })}
+          {...timelineTakeaway(t, rows, day)}
+          table={timelineChartTable(t, chartItems, { today })}
         >
           <TimelineChart
             name={name}

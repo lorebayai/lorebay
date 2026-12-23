@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { RequestChip } from "@lorebay/ui/request-chip";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@lorebay/ui/tooltip";
 import { useState, type ReactNode } from "react";
@@ -127,6 +128,8 @@ export function HomeGoals({
   limit?: number;
   variant?: "check-progress";
 }) {
+  const t = useTranslations();
+  const words = healthWords(t);
   if (!goals.length)
     return (
       <p className={css.empty}>
@@ -145,7 +148,7 @@ export function HomeGoals({
       data-variant={variant}
     >
       {visibleGoals.map((goal) => {
-        const word = healthWords[goal.state] ?? "On track";
+        const word = words[goal.state] ?? t("ui.widgets.healthWords.onTrack");
         const href = `${spaces.find(({ id }) => id === goal.space)?.href ?? "/spaces"}/goals/${goal.key}`;
         const states = checkStates(goal);
         const passed = states.filter((state) => state === "passed").length;
@@ -160,7 +163,7 @@ export function HomeGoals({
         const weeks = !phone && history ? goal.history?.slice(-7) : undefined;
         const historyWords = weeks?.map(
           ({ label, health }) =>
-            `${label}: ${(health && (healthWords[health] ?? health)) || "No report"}`,
+            `${label}: ${(health && (words[health] ?? health)) || "No report"}`,
         );
         const body = (
           <>

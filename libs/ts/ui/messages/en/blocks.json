@@ -1,1 +1,7 @@
-{}
+{
+  "settingsNav": {
+    "members": "Members",
+    "auditLog": "Audit log",
+    "agents": "Agents"
+  }
+}

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   Archive,
   AudioLines,
@@ -255,6 +256,7 @@ export function arrivalPoints(
 }
 
 export function Arrivals({ points }: { points: readonly BarSeriesPoint[] }) {
+  const t = useTranslations();
   const total = points.reduce((sum, point) => sum + point.value, 0);
 
   return (
@@ -263,7 +265,7 @@ export function Arrivals({ points }: { points: readonly BarSeriesPoint[] }) {
       name={arrivalsTitle}
       takeaway={`${number.format(total)} in 30 days.`}
       continuation={`${number.format(points.at(-1)?.value ?? 0)} so far today.`}
-      table={barSeriesTable(points, {
+      table={barSeriesTable(t, points, {
         caption: arrivalsTitle,
         unit: "count",
         valueColumn: "Results",

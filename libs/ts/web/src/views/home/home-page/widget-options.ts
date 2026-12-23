@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import type { WidgetKind } from "./catalog";
 import type { HomePageViewProps } from "./home-page-view";
 import { changeKinds, healthWords } from "./model";
@@ -98,6 +99,7 @@ const values = (options: readonly (string | undefined)[]) =>
   named([...new Set(options.filter((item): item is string => !!item))].sort());
 
 export function widgetOptions(
+  t: Translate,
   kind: WidgetKind,
   data: Pick<
     HomePageViewProps,
@@ -162,7 +164,7 @@ export function widgetOptions(
         key: "health",
         label: "Health",
         options: key(
-          Object.entries(healthWords).filter(([state]) =>
+          Object.entries(healthWords(t)).filter(([state]) =>
             goals.some((goal) => goal.state === state),
           ),
         ),
@@ -232,7 +234,7 @@ export function widgetOptions(
       {
         key: "kind",
         label: "Kind",
-        options: changeKinds.map((kind, index) => ({
+        options: changeKinds(t).map((kind, index) => ({
           value: String(index),
           label: kind.charAt(0).toUpperCase() + kind.slice(1),
         })),

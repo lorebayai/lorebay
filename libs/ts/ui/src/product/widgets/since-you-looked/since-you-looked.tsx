@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { History } from "lucide-react";
 import { useState } from "react";
 import {
@@ -188,6 +189,7 @@ function ChangeBody({
   space?: SinceYouLookedSpace;
   byKind: boolean;
 }) {
+  const t = useTranslations();
   const parts = kindParts(
     Object.fromEntries(
       kinds.map(({ id }) => [
@@ -236,7 +238,7 @@ function ChangeBody({
   const rows = changeRows(changes, byKind, withUpdates, limits[size]);
   const subject = byKind ? "Kind" : space ? "Goal" : "Space";
   const grouping = subject.toLowerCase();
-  const table = barListTable(rows, {
+  const table = barListTable(t, rows, {
     caption: `Changes by ${grouping}`,
     rowColumn: subject,
     valueColumn: "Changes",

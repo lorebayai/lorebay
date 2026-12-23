@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { Link2Off } from "lucide-react";
 import { useState } from "react";
 import { Icon } from "../../../icon";
@@ -43,6 +44,7 @@ export function LinkReports({
   /** Announced when the viewer reports the link, such as “Reported that you can't open PR #482. Elena is told.” */
   reportedAnnouncement: string;
 }) {
+  const t = useTranslations();
   const reported = action?.reported;
   const [lastReported, setLastReported] = useState(reported);
   const [announcement, setAnnouncement] = useState("");
@@ -65,7 +67,7 @@ export function LinkReports({
     ? names.length
       ? `${names.join(", ")} and you`
       : "You"
-    : joinNames(names);
+    : joinNames(t, names);
 
   const dates = [
     ...(hasReports ? (reports?.dates ?? []) : []),
@@ -77,7 +79,7 @@ export function LinkReports({
     reports?.dateRange && firstDate && lastDate && dates.length > 1
       ? `${firstDate} to ${lastDate}`
       : viewer
-        ? joinNames(dates)
+        ? joinNames(t, dates)
         : dates.join(", ");
   const faces = [...people.slice(0, 3), ...(viewer ? [viewer] : [])];
 

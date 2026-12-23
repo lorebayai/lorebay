@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -794,7 +795,8 @@ export function TimelineChart({
   render,
   ...props
 }: TimelineChartProps) {
-  const text = { ...timelineChartLabels, ...labels };
+  const t = useTranslations();
+  const text = { ...timelineChartLabels(t), ...labels };
   const day = calendarDay(today);
   const entries = items.map((item) => resolveItem(item, day, text));
   return renderElement(

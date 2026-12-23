@@ -1,5 +1,6 @@
 "use client";
 
+import type { Translate } from "../../../../messages";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { Button } from "@lorebay/ui/button";
@@ -105,16 +106,18 @@ export function relativeAge(minutes: number) {
   if (minutes >= 60) return `${String(Math.floor(minutes / 60))} h`;
   return `${String(Math.max(1, minutes))} min`;
 }
-export const healthWords: Record<string, string> = {
-  off: "Off track",
-  risk: "At risk",
-  on: "On track",
-  missing: "Update missing",
-  blocked: "Blocked",
-  noagent: "New",
-  achieved: "Achieved",
-  proposed: "Proposed",
-};
+export function healthWords(t: Translate): Record<string, string> {
+  return {
+    off: t("ui.widgets.healthWords.offTrack"),
+    risk: t("ui.widgets.healthWords.atRisk"),
+    on: t("ui.widgets.healthWords.onTrack"),
+    missing: t("ui.widgets.healthWords.updateMissing"),
+    blocked: t("ui.widgets.healthWords.blocked"),
+    noagent: t("ui.widgets.healthWords.new"),
+    achieved: t("ui.widgets.healthWords.achieved"),
+    proposed: t("ui.widgets.healthWords.proposed"),
+  };
+}
 
 export type WidgetContentProps = {
   spaces: readonly HomeSpace[];
@@ -151,11 +154,13 @@ export type Row = {
 
 export const minute = 60_000;
 export const day = 86_400_000;
-export const date = new Intl.DateTimeFormat("en-US", {
-  month: "short",
-  day: "numeric",
-  timeZone: "UTC",
-});
+export function date(locale: string) {
+  return new Intl.DateTimeFormat([locale, "en"], {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+}
 export const weekday = new Intl.DateTimeFormat("en-US", {
   weekday: "short",
   timeZone: "UTC",
