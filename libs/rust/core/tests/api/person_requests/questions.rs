@@ -8,16 +8,17 @@ use std::time::Duration as StdDuration;
 use chrono::{DateTime, Duration, Timelike, Utc};
 use lorebay_core::{
     ActorChannel, AgentDeparture, ApproveRequestOutcome, AskApproval, AskQuestion, AskedRequest,
-    Caller, CancelTaskInput, CreatedTask, DecidedRequest, Event, PageArgument, PageOptions,
-    PersonRequest, PersonRequestError, PersonRequestFilters, PersonRequestStatus,
-    PersonRequestTarget, Position, RequestAnswer, RequestApproval, RequestDecline,
-    SettleHeldDecisionsJob, SpaceRole, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding,
-    TaskFailureInput, TaskFinishInput, TaskOutlineContent, TaskOutlineInput, TaskResultDraft,
-    TaskResultInput, WaitingRequestFilters, answer_request, approve_request, ask_approval,
-    ask_question, cancel_task, change_space_member_role, change_task, decline_request, finish_task,
-    list_agent_waiting_requests, list_person_requests, list_waiting_requests, plan_task,
-    read_agent_waiting, read_events, read_person_request, read_task_outline,
-    record_pickup_if_needed, record_request_pickup, remove_agent, withdraw_person_request,
+    Caller, CancelTaskInput, CreatedTask, DecidedRequest, Event, FeedFilters, FeedPosition,
+    PageArgument, PageOptions, PersonRequest, PersonRequestError, PersonRequestFilters,
+    PersonRequestStatus, PersonRequestTarget, Position, RequestAnswer, RequestApproval,
+    RequestDecline, SettleHeldDecisionsJob, SpaceRole, TaskCancelCode, TaskCancelReason,
+    TaskChanges, TaskEnding, TaskFailureInput, TaskFinishInput, TaskOutlineContent,
+    TaskOutlineInput, TaskResultDraft, TaskResultInput, WaitingRequestFilters, answer_request,
+    approve_request, ask_approval, ask_question, cancel_task, change_space_member_role,
+    change_task, decline_request, finish_task, list_agent_waiting_requests, list_feed,
+    list_person_requests, list_waiting_requests, plan_task, read_agent_waiting, read_events,
+    read_person_request, read_task_outline, record_pickup_if_needed, record_request_pickup,
+    remove_agent, withdraw_person_request,
 };
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings, RunningJobs,
@@ -30,6 +31,7 @@ use sea_orm::{
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::super::catch_up::{index_change_at, request_event};
 use super::super::helpers::{
     Fixture, Gates, SPACE, append, new_task, target, title, wait_for_events, with_postgres,
     with_sqlite,
@@ -2257,4 +2259,62 @@ async fn pick_clock_offset(fixture: &Fixture, id: &str) -> anyhow::Result<Durati
     let db: DateTime<Utc> = pick.try_get("", "created_at")?;
     let app: DateTime<Utc> = pick.try_get("", "app_created_at")?;
     Ok(app - db)
+}
+
+#[tokio::test]
+async fn list_feed_drops_blocking_when_held_pick_expires() {
+    with_postgres(assert_feed_drops_blocking).await;
+    with_sqlite(async |fixture, _| assert_feed_drops_blocking(fixture).await).await;
+}
+
+async fn assert_feed_drops_blocking(fixture: &Fixture) {
+    fixture.space().await;
+    let holder = Caller {
+        channel: Some(ActorChannel::Web),
+        ..fixture.person.clone()
+    };
+    let asked = hold_question(fixture, &holder).await.unwrap();
+    let id = &asked.request.details.id;
+    let words = serde_json::to_value(asked.request.details.words.as_ref().unwrap()).unwrap();
+    let option = words["options"][0]["id"].as_str().unwrap();
+    answer(
+        fixture,
+        &holder,
+        id,
+        json!({"option": option, "hold": true}),
+    )
+    .await
+    .unwrap();
+    set_pick_deadline(fixture, id, Utc::now() + Duration::hours(1))
+        .await
+        .unwrap();
+    let asked_event = request_event(fixture, id, "request.created").await;
+    index_change_at(fixture, &asked_event, asked_event.occurred_at)
+        .await
+        .unwrap();
+
+    let read_state = || async {
+        let req = read_person_request(&fixture.state, &holder, SPACE, id)
+            .await
+            .unwrap();
+        let page = list_feed(
+            &fixture.state,
+            &holder,
+            "team",
+            FeedFilters::default(),
+            FeedPosition::default(),
+        )
+        .await
+        .unwrap();
+        (req.details.blocking, page.items[0].lines.clone())
+    };
+    let (blocking, lines) = read_state().await;
+    assert!(blocking);
+    assert!(lines[0].text.contains("Blocking"));
+
+    backdate(fixture, id).await.unwrap();
+    let (blocking, lines) = read_state().await;
+    assert!(!blocking);
+    assert_eq!(lines.len(), 1);
+    assert!(!lines[0].text.contains("Blocking"));
 }

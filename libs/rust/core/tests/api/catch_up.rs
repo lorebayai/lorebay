@@ -898,6 +898,7 @@ async fn check_feed_pages(
     )
     .await;
     assert_eq!(printed.total, first.total);
+    assert_eq!(cursor.total, first.total);
     assert_eq!(printed.items[0].id, top.id.min(tied.id));
     assert_eq!(
         printed.items.iter().map(|card| card.id).collect::<Vec<_>>(),
@@ -1315,7 +1316,7 @@ async fn remove_feed_words(fixture: &Fixture, event: &Event, kind: ScopeKind, id
     .await;
 }
 
-async fn request_event(fixture: &Fixture, request: &str, kind: &str) -> Event {
+pub(super) async fn request_event(fixture: &Fixture, request: &str, kind: &str) -> Event {
     let id = Uuid::parse_str(request).unwrap();
     let matches = |event: &Event| {
         event.kind == kind
@@ -2913,4 +2914,89 @@ async fn display_rows(fixture: &Fixture, table: &str) -> i64 {
         .unwrap()
         .try_get_by_index(0)
         .unwrap()
+}
+
+#[tokio::test]
+async fn list_feed_bounds_later_part_reads_by_limit() {
+    with_postgres(check_bounded_later_parts).await;
+    with_sqlite(async |fixture, _| check_bounded_later_parts(fixture).await).await;
+}
+
+async fn check_bounded_later_parts(fixture: &Fixture) {
+    let (_, events) = seed_purge_events(fixture).await;
+    let finished = events
+        .iter()
+        .find(|event| event.kind == "task.finished")
+        .unwrap();
+    let consumer = change_index_consumer(Arc::new(Hints::default()), []);
+    let handler = consumer.after_commit().unwrap();
+    let base = Utc::now();
+    let batch: Vec<_> = (0..1_000)
+        .map(|offset| feed_event(finished, base - TimeDelta::hours(offset)))
+        .collect();
+    apply_batch(&fixture.runtime, handler, &batch)
+        .await
+        .unwrap();
+    let first = list_feed(
+        &fixture.state,
+        &fixture.person,
+        "team",
+        FeedFilters::default(),
+        FeedPosition {
+            limit: Some(1),
+            ..FeedPosition::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(first.total, 1_000);
+    let policy = Arc::new(MarkPolicy::default());
+    let metered = fixture.state_with(Gates {
+        caller_policy: Some(policy.clone()),
+        ..Gates::default()
+    });
+    let second = list_feed(
+        &metered,
+        &fixture.person,
+        "team",
+        FeedFilters::default(),
+        FeedPosition {
+            limit: Some(1),
+            cursor: first.next_cursor,
+            ..FeedPosition::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(second.total, 1_000);
+    assert!(*policy.task_reads.lock().unwrap() <= 2);
+    assert_bounded_feed_pages(fixture).await;
+}
+
+async fn assert_bounded_feed_pages(fixture: &Fixture) {
+    let mut cursor = None;
+    let mut seen = Vec::new();
+    loop {
+        let page = list_feed(
+            &fixture.state,
+            &fixture.person,
+            "team",
+            FeedFilters::default(),
+            FeedPosition {
+                limit: Some(100),
+                cursor,
+                ..FeedPosition::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(page.total, 1_000);
+        seen.extend(page.items.into_iter().map(|card| card.id));
+        if page.next_cursor.is_none() {
+            break;
+        }
+        cursor = page.next_cursor;
+    }
+    assert_eq!(seen.len(), 1_000);
+    assert_eq!(seen.into_iter().collect::<BTreeSet<_>>().len(), 1_000);
 }
