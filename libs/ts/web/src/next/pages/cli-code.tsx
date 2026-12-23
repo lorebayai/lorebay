@@ -11,8 +11,8 @@ import { entryAddress } from "../auth/account-entry";
 import {
   opaqueCode,
   refused,
-  signedInAddress,
   signInAddress,
+  usernameAddress,
 } from "../auth/auth-action";
 import {
   AuthLinkNotice,
@@ -40,7 +40,7 @@ export default withAuthPageRetry(async function CliCodePage() {
     : undefined;
   // Without `sign_in` the username page sends the person straight back here.
   if (profile && !profile.username_confirmed && isReleased("sign_in", released))
-    redirect(signedInAddress(path).href);
+    redirect(usernameAddress(path).href);
   const code = singleQuery(url.searchParams, "code");
   if (code === undefined && !url.searchParams.has("code"))
     return <CliCodeClient entryHref={entryAddress("cli_code")} />;

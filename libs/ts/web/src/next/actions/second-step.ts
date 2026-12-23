@@ -120,6 +120,6 @@ export async function secondStepAction(
           value: { kind: "backup_codes", codes: answer.backupCodes },
         };
       }
-      redirect(signedInAddress(next).href, RedirectType.replace);
+      redirect((await signedInAddress(next)).href, RedirectType.replace);
   }
 }

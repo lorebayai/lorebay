@@ -22,7 +22,7 @@ export default withAuthPageRetry(async function SignInUsernamePage() {
   const supplied = singleQuery(url.searchParams, "next");
   const next = returnPath(supplied);
   if (access.kind === "notice") {
-    // Every sign-in comes through here, so a server without this page must not stop one.
+    // A sign-in on its way to `next` must not stop on a page the server lacks.
     if (supplied !== undefined) redirectAfterAuth(next);
     return <AuthLinkNotice access={access} />;
   }
