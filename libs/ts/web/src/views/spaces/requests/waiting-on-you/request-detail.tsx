@@ -409,9 +409,6 @@ export function RequestDetail({
           )}
         </>
       )}
-      {request.alreadyHolds && (
-        <Notice>{isolateValues(request.alreadyHolds)}</Notice>
-      )}
       {request.review || request.reviewError ? (
         <SelectedReview
           request={request}
@@ -493,6 +490,9 @@ export function RequestDetail({
             “<bdi>{isolateValues(request.meanwhile)}</bdi>”
           </bdi>
         </p>
+      )}
+      {waiting && request.alreadyHolds && (
+        <Notice>{isolateValues(request.alreadyHolds)}</Notice>
       )}
     </RequestPane>
   );
