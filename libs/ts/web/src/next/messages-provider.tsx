@@ -8,6 +8,27 @@ import { noMessage, reportMessageError } from "./message-fallbacks";
 type Messages = ComponentProps<typeof NextIntlClientProvider>["messages"];
 type AreaCatalogs = Record<"ui" | "web", Record<string, unknown>>;
 
+function Catalogs({
+  locale,
+  messages,
+  children,
+}: {
+  locale: string;
+  messages: Messages;
+  children: ReactNode;
+}) {
+  return (
+    <NextIntlClientProvider
+      locale={locale}
+      messages={messages}
+      onError={reportMessageError}
+      getMessageFallback={noMessage}
+    >
+      {children}
+    </NextIntlClientProvider>
+  );
+}
+
 export function MessagesProvider({
   locale,
   messages,
@@ -21,14 +42,9 @@ export function MessagesProvider({
   const [held, setHeld] = useState({ locale, messages });
   if (held.locale !== locale) setHeld({ locale, messages });
   return (
-    <NextIntlClientProvider
-      locale={held.locale}
-      messages={held.messages}
-      onError={reportMessageError}
-      getMessageFallback={noMessage}
-    >
+    <Catalogs locale={held.locale} messages={held.messages}>
       {children}
-    </NextIntlClientProvider>
+    </Catalogs>
   );
 }
 
@@ -60,8 +76,8 @@ export function AreaMessagesProvider({
   if (held.locale !== locale || held.areas !== areas || held.above !== above)
     setHeld(merged);
   return (
-    <NextIntlClientProvider locale={held.locale} messages={held.messages}>
+    <Catalogs locale={held.locale} messages={held.messages}>
       {children}
-    </NextIntlClientProvider>
+    </Catalogs>
   );
 }
