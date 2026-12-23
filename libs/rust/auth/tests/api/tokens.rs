@@ -119,14 +119,64 @@ async fn create_session_suggests_username_when_name_claims_are_nested() -> Resul
 }
 
 #[tokio::test]
-async fn create_session_cleans_display_name_when_claim_holds_control_characters() -> Result<()> {
-    with_database(async |db| {
-        let extra = json!({"name": format!("\u{0}Zoe\n{}", "a".repeat(200))});
-        let profile = first_hosted_profile(db, Default::default(), extra).await?;
-        assert_eq!(profile["name"], format!("Zoe {}", "a".repeat(96)));
-        Ok(())
-    })
+async fn create_session_skips_claim_when_it_holds_an_email_address() -> Result<()> {
+    assert_first_names(&[
+        (
+            json!({"preferred_username": "maya@acme.com", "name": "Maya Chen"}),
+            "Maya Chen",
+            "maya-chen",
+        ),
+        (
+            json!({"preferred_username": "mchen", "name": "maya@acme.com"}),
+            "mchen",
+            "mchen",
+        ),
+        (json!({"name": "maya@acme.com"}), "person", "person"),
+    ])
     .await
+}
+
+#[tokio::test]
+async fn create_session_suggests_username_when_name_is_not_ascii() -> Result<()> {
+    assert_first_names(&[
+        (json!({"name": "José García"}), "José García", "jose-garcia"),
+        (json!({"name": "陈美"}), "陈美", "person"),
+    ])
+    .await
+}
+
+#[tokio::test]
+async fn create_session_cleans_display_name_when_claim_holds_hidden_characters() -> Result<()> {
+    assert_first_names(&[
+        (json!({"name": "\u{0}Zoe\n"}), "Zoe", "zoe"),
+        (json!({"name": "\u{202E}Maya\u{200F}"}), "Maya", "maya"),
+        (
+            json!({"name": "\u{200B}\u{200F}", "preferred_username": "mchen"}),
+            "mchen",
+            "mchen",
+        ),
+        (json!({"name": "می\u{200C}نا"}), "می\u{200C}نا", "person"),
+        (
+            json!({"name": "Maya 👩\u{200D}💻"}),
+            "Maya 👩\u{200D}💻",
+            "maya",
+        ),
+    ])
+    .await
+}
+
+/// Signs in one new person per row, each on a fresh database, and checks their names.
+async fn assert_first_names(rows: &[(Value, &str, &str)]) -> Result<()> {
+    for (extra, name, username) in rows {
+        with_database(async |db| {
+            let profile = first_hosted_profile(db, Default::default(), extra.clone()).await?;
+            assert_eq!(profile["name"], *name, "{extra}");
+            assert_eq!(profile["username"], *username, "{extra}");
+            Ok(())
+        })
+        .await?;
+    }
+    Ok(())
 }
 
 /// Signs a new person in with a hosted token that also holds `extra`, and reads their profile.

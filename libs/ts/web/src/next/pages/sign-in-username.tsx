@@ -33,9 +33,14 @@ export default withAuthPageRetry(async function SignInUsernamePage() {
   });
   // An unreadable profile must not stop a sign-in either.
   if (!profile || profile.username_confirmed) redirectAfterAuth(next);
+  // The server numbers `person` where it could make no username, and the person types one.
+  const unnamed =
+    /^person(-\d+)?$/u.test(profile.username) &&
+    (profile.name === profile.username ||
+      !/[a-z0-9]/iu.test(profile.name.normalize("NFKD")));
   return (
     <SignInUsernameClient
-      suggestion={profile.username}
+      suggestion={unnamed ? "" : profile.username}
       webBase={host.bases.web}
       action={acceptUsernameAction.bind(null, next)}
     />
