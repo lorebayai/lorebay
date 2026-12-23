@@ -195,7 +195,7 @@ export function SuggestionEditor({
               <p>
                 Addressed · {receipt.time.label} · {receipt.result.label}
               </p>
-              {receipt.note && <p>{receipt.note}</p>}
+              {receipt.note && <p dir="auto">{receipt.note}</p>}
             </div>
           ) : (
             <ReceiptRow

@@ -78,7 +78,6 @@ import {
   type TaskResultBinding,
 } from "./tasks-list-model";
 import css from "./tasks-list-view.module.css";
-import { LtrValue } from "@lorebay/ui/ltr-value";
 
 export interface TasksListAddress {
   mode: "list" | "board" | "map";
@@ -1013,10 +1012,10 @@ function ScopedTasksList(props: TasksListViewProps) {
                 states && (
                   <span className={css.foldTested}>
                     <CheckPipsTrack states={states} variant="compact" />
-                    <LtrValue>
+                    <bdi>
                       {states.filter((state) => state === "passed").length} of{" "}
                       {states.length} checked
-                    </LtrValue>
+                    </bdi>
                   </span>
                 )
               }

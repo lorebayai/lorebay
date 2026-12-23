@@ -821,7 +821,7 @@ function ReportedReason({
   if (!actor)
     return (
       <div className={css.sentence}>
-        <p>{words}</p>
+        <p dir="auto">{words}</p>
       </div>
     );
   return (

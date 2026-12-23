@@ -947,7 +947,7 @@ export function EntryConfirmation({
           <b>
             {target.folder} › {target.name}
           </b>
-          <p>{target.summary}</p>
+          <p dir="auto">{target.summary}</p>
         </div>
       )}
       {takingBack && version?.relayedBy && version.reply && (
@@ -990,7 +990,7 @@ export function EntryConfirmation({
         />
       )}
       {!takingBack && ruleLimit.max > 0 && (base.rule || target.rule) && (
-        <p>{impact.text}</p>
+        <p dir="auto">{impact.text}</p>
       )}
       {!takingBack && target.attachment && <p>Attaches {target.attachment}</p>}
       {!takingBack && contributor && (

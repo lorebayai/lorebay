@@ -16,7 +16,6 @@ import type { TaskPanelContext } from "./panel-context";
 import { PageLink, PanelFrame } from "./panel-frame";
 import { PersonLine } from "../goal-live-view/request-panel";
 import css from "./task-panel.module.css";
-import { LtrValue } from "@lorebay/ui/ltr-value";
 
 function targetOf(scene: TaskLiveScene): Request["target"] {
   return {
@@ -138,7 +137,7 @@ function ScopedQuestion({
       context={
         <PersonLine name={question.asker} actor={view.actor(question.asker)}>
           {" "}
-          asks · <LtrValue>{question.age}</LtrValue>
+          asks · <bdi>{question.age}</bdi>
         </PersonLine>
       }
       actions={actions}
@@ -151,8 +150,7 @@ function ScopedQuestion({
           </PersonLine>
           <strong dir="auto">{answer.text}</strong>
           <span>
-            {answer.channel ?? "on the web"} ·{" "}
-            <LtrValue>{answer.when}</LtrValue>
+            {answer.channel ?? "on the web"} · <bdi>{answer.when}</bdi>
           </span>
         </div>
       ) : (

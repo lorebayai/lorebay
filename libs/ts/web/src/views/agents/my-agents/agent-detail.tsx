@@ -45,7 +45,6 @@ import { AgentPane, type AgentPaneFocusReturn } from "./agent-pane";
 import { AgentFocusedRequest, inlineAgentRequest } from "./agent-request";
 import type { AgentActions, AgentRecord, AgentStatus as Status } from "./model";
 import styles from "./agent-detail.module.css";
-import { LtrValue } from "@lorebay/ui/ltr-value";
 
 export const statusTones: Partial<Record<Status, AgentStatusTone>> = {
   "Waiting on you": "waiting",
@@ -425,7 +424,7 @@ function AgentRecordCards({
                 tone={identity.tone}
                 nested
               />{" "}
-              asks, <LtrValue>{request.age} ago</LtrValue>
+              asks, <bdi>{request.age} ago</bdi>
             </p>
             <CardTitle level={3} variant="record">
               {request.question}
@@ -475,10 +474,10 @@ function AgentRecordCards({
                 label={record.workWord}
                 tone={statusTones[identity.status]}
               />{" "}
-              <LtrValue>{record.workAge}</LtrValue>
+              <bdi>{record.workAge}</bdi>
             </span>
           </div>
-          {identity.outcome && <p>{identity.outcome}</p>}
+          {identity.outcome && <p dir="auto">{identity.outcome}</p>}
           {prompt && (
             <div className={layout.line}>
               <AgentPromptCopy

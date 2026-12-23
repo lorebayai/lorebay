@@ -32,7 +32,6 @@ import {
   type GoalListGoal,
 } from "./goals-list-model";
 import css from "./goals-list-view.module.css";
-import { LtrValue } from "@lorebay/ui/ltr-value";
 
 const marks = {
   "Off track": X,
@@ -76,7 +75,7 @@ export function ChecksFigure({
     >
       {!trackOnly && (
         <span className={css.checkCount}>
-          <LtrValue>{checkTally(checks)}</LtrValue>
+          <bdi>{checkTally(checks)}</bdi>
         </span>
       )}
       <Pips checks={checks} />
@@ -356,7 +355,7 @@ export function GoalListRecord({
         <Disclosure>
           <DisclosureTrigger>Terms</DisclosureTrigger>
           <DisclosurePanel className={css.requestFacts}>
-            {goal.outcome && <p>{goal.outcome}</p>}
+            {goal.outcome && <p dir="auto">{goal.outcome}</p>}
             {goal.constraints && (
               <p>{keepTogether(`Constraints · ${goal.constraints}`)}</p>
             )}

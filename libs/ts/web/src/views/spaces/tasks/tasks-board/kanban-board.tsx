@@ -33,7 +33,6 @@ import {
 } from "@lorebay/ui/review-drag";
 import { showScrollEdges } from "@lorebay/ui/scroll-edges";
 import css from "./kanban.module.css";
-import { LtrValue } from "@lorebay/ui/ltr-value";
 
 export type GroupBy = "status" | "agent" | "goal";
 
@@ -319,7 +318,7 @@ function TaskCard({
           )}
           {task.age && (
             <span className={css.age}>
-              <LtrValue>{task.age}</LtrValue>
+              <bdi>{task.age}</bdi>
             </span>
           )}
         </span>
@@ -1103,7 +1102,7 @@ export function KanbanBoard({
                 type="button"
                 onClick={onShowCanceled}
               >
-                <LtrValue>{canceledCount} canceled</LtrValue>
+                <bdi>{canceledCount} canceled</bdi>
                 <Icon icon={ChevronRight} />
               </button>
             </div>

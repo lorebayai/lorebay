@@ -22,6 +22,7 @@ import {
 } from "../../../../shell/route-navigation";
 import { ResultCard } from "../../../spaces/requests/waiting-on-you/result-card";
 import css from "./all.module.css";
+import { isolateValues, DotValues } from "@lorebay/ui/ltr-value";
 
 function Sentence({ item }: { item: Activity }) {
   if (item.text) return item.text;
@@ -33,7 +34,7 @@ function Sentence({ item }: { item: Activity }) {
     <>
       {before && `${before} `}
       <strong>
-        <bdi>{item.object}</bdi>
+        <bdi>{isolateValues(item.object ?? "")}</bdi>
       </strong>
       {item.after && ` ${item.after}`}
     </>
@@ -144,10 +145,11 @@ export function AllList({
               const spaceName = item.space && spaces[item.space]?.name;
               const otherSpace =
                 !item.spaceInText && spaceName !== item.object && spaceName;
-              const subline = [item.note, otherSpace]
-                .filter(Boolean)
-                .join(" · ");
-              const hasContext = Boolean(subline || item.state);
+              // The server sends the note as one string of values.
+              const subline = [...item.note.split(" · "), otherSpace].filter(
+                Boolean,
+              );
+              const hasContext = Boolean(subline.length || item.state);
               return (
                 <li
                   key={item.id}
@@ -164,11 +166,16 @@ export function AllList({
                       kind={item.kind}
                     />
                   )}
-                  <span className={css.activitySentence} aria-hidden="true">
+                  {/* The cut line takes its direction from here, not from a child. */}
+                  <span
+                    className={css.activitySentence}
+                    aria-hidden="true"
+                    dir="auto"
+                  >
                     <strong>
-                      <bdi>
-                        {item.title ?? item.text ?? capital(item.object ?? "")}
-                      </bdi>
+                      {isolateValues(
+                        item.title ?? item.text ?? capital(item.object ?? ""),
+                      )}
                     </strong>
                   </span>
                   {error ? (
@@ -181,8 +188,10 @@ export function AllList({
                   ) : (
                     hasContext && (
                       <span className={css.activityContext} aria-hidden="true">
-                        {subline && (
-                          <span className={css.activitySpace}>{subline}</span>
+                        {subline.length > 0 && (
+                          <span className={css.activitySpace}>
+                            <DotValues values={subline} leads />
+                          </span>
                         )}
                         {item.state && (
                           <span
@@ -385,7 +394,7 @@ export function ActivityDetail({
                 </span>
               )}
               <span className={css.objectWords}>
-                <strong>{capital(item.object ?? "")}</strong>
+                <strong>{isolateValues(capital(item.object ?? ""))}</strong>
                 {(item.fact || space) && (
                   <span>
                     {item.fact}

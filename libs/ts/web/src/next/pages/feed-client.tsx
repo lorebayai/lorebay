@@ -37,6 +37,7 @@ import type { FeedData, FeedPage, FeedScope } from "./feed-data";
 import { readCardStates, useFeedMarks } from "./feed-reading";
 import { useAddressQuery } from "./use-address-query";
 import { usePhone } from "./use-phone";
+import { DotValues } from "@lorebay/ui/ltr-value";
 
 type Space = { id: string; slug: string; name: string; archived: boolean };
 type Scope = FeedScope & { activity?: "1" };
@@ -370,7 +371,8 @@ function project(
       .filter((line) => line.folded.length)
       .map((line) => ({
         id: line.changes.join(","),
-        label: line.text,
+        // The server sends the fold's label as one string.
+        label: <DotValues values={line.text.split(" · ")} />,
         changes: leaves(line).map(lineWords),
       })),
     results: file && title && (
@@ -388,7 +390,9 @@ function project(
         ]}
       />
     ),
-    recordByline: `${card.space.name} · ${time(card.newest_at)}`,
+    recordByline: (
+      <DotValues values={[card.space.name, time(card.newest_at)]} />
+    ),
     actions: [],
     target: {
       href: link(card.record),

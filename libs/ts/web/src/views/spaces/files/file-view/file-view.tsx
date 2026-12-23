@@ -416,7 +416,7 @@ function Confirmation({
         {dialog.kind === "chapter" && file.live && (
           <>
             <Author actor={copy.author} />
-            <p>{file.live.question}</p>
+            <p dir="auto">{file.live.question}</p>
           </>
         )}
       </Modal>

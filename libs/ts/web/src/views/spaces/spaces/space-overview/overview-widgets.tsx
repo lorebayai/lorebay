@@ -55,7 +55,6 @@ import {
 import type { useQuestionAcceptance } from "../../tasks/task-page/use-task";
 import { InlineDecision } from "../../requests/waiting-on-you/inline-decision";
 import css from "../space-content.module.css";
-import { LtrValue } from "@lorebay/ui/ltr-value";
 type SummaryRow = {
   id: string;
   title: string;
@@ -769,7 +768,7 @@ function WaitingOnPeople({
         <p className={css.actor}>
           {phone && <span>{waitCount} waiting · </span>}
           <span>
-            <LtrValue>{blockingCount} blocking</LtrValue>
+            <bdi>{blockingCount} blocking</bdi>
             {oldestWait && (
               <>
                 {" "}
@@ -804,7 +803,7 @@ function WaitingOnPeople({
               asks
             </span>
             <span>
-              <LtrValue>{question.age}</LtrValue>
+              <bdi>{question.age}</bdi>
             </span>
           </p>
           <CardTitle level={3} variant="question">
@@ -864,7 +863,7 @@ function WaitingOnPeople({
             name={reviewRequest.asker}
           />{" "}
           Review · <bdi>{reviewRequest.target.title}</bdi> ·{" "}
-          <LtrValue>{reviewRequest.age}</LtrValue>
+          <bdi>{reviewRequest.age}</bdi>
         </Button>
       )}
       {!phone &&
@@ -875,7 +874,7 @@ function WaitingOnPeople({
               <Identity actor={actors[agent]} name={agent} /> {q} · for {who}
             </span>
             <span>
-              <LtrValue>{age}</LtrValue>
+              <bdi>{age}</bdi>
             </span>
           </div>
         ))}

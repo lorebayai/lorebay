@@ -40,6 +40,7 @@ import {
   type Option,
   type Preferences,
 } from "./widget-options";
+import { DotValues } from "@lorebay/ui/ltr-value";
 
 export function WidgetOptions({
   title,
@@ -609,18 +610,17 @@ export function QuestionContext({
       </span>
       <RequestChip kind={request.kind} blocking={request.blocking} />
       <RequestLink href={href} onNavigate={onNavigate}>
-        {space?.name ?? request.target.spaceId}
-        {target && (
-          <>
-            {" · "}
-            {target.objectKey ? `${target.objectKey} · ` : ""}
-            {target.title}
-          </>
-        )}
+        <DotValues
+          values={[
+            space?.name ?? request.target.spaceId,
+            target?.objectKey,
+            target?.title,
+          ]}
+        />
       </RequestLink>
       {request.meanwhile && (
         <p>
-          Meanwhile, <bdi>{request.asker}</bdi>: {request.meanwhile}
+          Meanwhile, <bdi>{request.asker}</bdi>: <bdi>{request.meanwhile}</bdi>
         </p>
       )}
     </div>

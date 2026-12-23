@@ -437,11 +437,11 @@ function AgentRequest({
         </p>
       )}
       <DialogTitle className={styles.question} render={<h2 />}>
-        “{request.question}”
+        “<bdi>{request.question}</bdi>”
       </DialogTitle>
       {request.meanwhile && (
         <p className={styles.meanwhile}>
-          Meanwhile{"\u00a0"}· “{request.meanwhile}”
+          Meanwhile{"\u00a0"}· “<bdi>{request.meanwhile}</bdi>”
         </p>
       )}
     </div>
@@ -1108,7 +1108,7 @@ export function MyAgentsView({
       </p>
       {answer.request.meanwhile && (
         <p className={styles.meanwhile}>
-          Meanwhile{"\u00a0"}· “{answer.request.meanwhile}”
+          Meanwhile{"\u00a0"}· “<bdi>{answer.request.meanwhile}</bdi>”
         </p>
       )}
     </AgentPane>

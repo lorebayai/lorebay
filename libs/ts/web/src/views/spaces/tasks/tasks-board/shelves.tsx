@@ -22,7 +22,6 @@ import css from "./shelf-layout.module.css";
 import { TaskFold } from "../tasks-list/task-fold";
 import { CardAgent, type GroupBy } from "./kanban-board";
 import shelves from "./shelves.module.css";
-import { LtrValue } from "@lorebay/ui/ltr-value";
 
 function ShelfFold({
   initiallyOpen = false,
@@ -130,9 +129,9 @@ function ShelfGoal({
             <CheckPip key={check.key} state={check.state} size="md" />
           ))}
           <span>
-            <LtrValue>
+            <bdi>
               {goal.passed} of {goal.total}
-            </LtrValue>{" "}
+            </bdi>{" "}
             checks
           </span>
         </span>
@@ -140,9 +139,9 @@ function ShelfGoal({
           <div className={shelves.goalBudget}>
             <span>
               Spend{" "}
-              <LtrValue>
+              <bdi>
                 {money(budget.used)} of {money(budget.cap)}
-              </LtrValue>
+              </bdi>
             </span>
             <div className={shelves.goalSpend}>
               <Meter
@@ -306,7 +305,7 @@ export function Shelves({
         />
         {task.age && (
           <small>
-            <LtrValue>{task.age}</LtrValue>
+            <bdi>{task.age}</bdi>
           </small>
         )}
       </span>
@@ -405,8 +404,8 @@ export function Shelves({
                         <span title={latest.headline}>{latest.headline}</span>
                         <small title={latest.elapsed + " elapsed"}>
                           <VisuallyHidden>Elapsed </VisuallyHidden>
-                          <LtrValue>{latest.elapsed}</LtrValue> ·{" "}
-                          <LtrValue>{latest.updatedAge} ago</LtrValue>
+                          <bdi>{latest.elapsed}</bdi> ·{" "}
+                          <bdi>{latest.updatedAge} ago</bdi>
                         </small>
                       </span>
                     )}

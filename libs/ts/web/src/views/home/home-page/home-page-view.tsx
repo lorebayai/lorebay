@@ -133,7 +133,6 @@ import {
   WidgetCard,
   WidgetOptions,
 } from "./widgets";
-import { LtrValue } from "@lorebay/ui/ltr-value";
 
 type HomeFrame = Omit<AppFrameProps, "children" | "area">;
 
@@ -228,9 +227,9 @@ const paginationLabels = {
   page: (number: string) => `Page ${number}`,
   range: (range: ReactNode, total: ReactNode) => (
     <>
-      <LtrValue>
+      <bdi>
         {range} of {total}
-      </LtrValue>
+      </bdi>
     </>
   ),
 };
@@ -1514,7 +1513,7 @@ function HomePageContent({
       <>
         {staleAge && (
           <p className={css.stale} dir="auto">
-            Last updated <LtrValue>{staleAge}</LtrValue>
+            Last updated <bdi>{staleAge}</bdi>
           </p>
         )}
         <HomeSinceYouLooked
@@ -1665,7 +1664,7 @@ function HomePageContent({
         >
           {staleAge && !offline && kind !== "changes" && (
             <p className={css.stale} dir="auto">
-              Last updated <LtrValue>{staleAge}</LtrValue>
+              Last updated <bdi>{staleAge}</bdi>
             </p>
           )}
           {body}

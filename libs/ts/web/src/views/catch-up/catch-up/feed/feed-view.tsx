@@ -53,7 +53,6 @@ import {
 } from "react";
 import { useFeedArrivals } from "./feed-arrivals";
 import css from "./feed-view.module.css";
-import { LtrValue } from "@lorebay/ui/ltr-value";
 
 export type FeedItem = Omit<FeedEntryProps, "onOpen" | "actions"> & {
   id: string;
@@ -61,7 +60,7 @@ export type FeedItem = Omit<FeedEntryProps, "onOpen" | "actions"> & {
 };
 export type FeedDay = { day: string; cards: readonly FeedItem[] };
 export type FeedRecord = FeedItem & {
-  recordByline: string;
+  recordByline: ReactNode;
   decision?: {
     request: Request;
     decide?: Decide;
@@ -211,7 +210,7 @@ function Decision({
       <p className={css.asker}>
         <AgentMark name={request.asker} harness={undefined} nested />
         <span>
-          asks · <LtrValue>{request.age}</LtrValue>
+          asks · <bdi>{request.age}</bdi>
         </span>
       </p>
       <CardTitle level={3} variant="record">
