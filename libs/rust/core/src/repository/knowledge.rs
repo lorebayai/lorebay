@@ -7,10 +7,12 @@ use sea_orm::sea_query::{
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, DeriveIden,
     EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect, RelationTrait,
+    TryIntoModel,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::SearchNameRepository;
 use crate::KnowledgeTarget;
 use crate::domain::key::ItemRef;
 use crate::domain::stored::{stored_id, stored_time};
@@ -359,18 +361,29 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
     }
 
     pub async fn insert(&self, model: ActiveModel) -> Result<u64, DbErr> {
-        Entity::insert(model)
+        let row = model.clone().try_into_model()?;
+        let inserted = Entity::insert(model)
             .on_conflict(
                 OnConflict::columns([Column::SpaceId, Column::PathKey])
                     .do_nothing()
                     .to_owned(),
             )
             .exec_without_returning(self.connection)
-            .await
+            .await?;
+        if inserted > 0 {
+            SearchNameRepository(self.connection)
+                .set_or_remove(&row)
+                .await?;
+        }
+        Ok(inserted)
     }
 
     pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
-        model.update(self.connection).await
+        let row = model.update(self.connection).await?;
+        SearchNameRepository(self.connection)
+            .set_or_remove(&row)
+            .await?;
+        Ok(row)
     }
 
     pub async fn list(
