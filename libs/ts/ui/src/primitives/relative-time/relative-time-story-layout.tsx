@@ -55,7 +55,7 @@ export function TimeRows({
             <span className={styles.rowText}>
               <b>
                 <span className={styles.identifier}>{row.id}</span>
-                {row.title}
+                <bdi>{row.title}</bdi>
               </b>
               <small>{row.subtitle}</small>
             </span>

@@ -282,7 +282,7 @@ export function EmailPreview({
                       .join(" ")}
                   </p>
                   <blockquote className={styles.quote}>
-                    “{request.question}”
+                    “<bdi>{request.question}</bdi>”
                   </blockquote>
                   {asksQuestion && request.options?.length ? (
                     <p>

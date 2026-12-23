@@ -57,12 +57,18 @@ export function FactList({
             <dd>
               <InlineOverflow as="span" className={styles.value}>
                 {valueStyle === "plain" ? (
-                  <span>{value}</span>
+                  <span>
+                    <bdi>{value}</bdi>
+                  </span>
                 ) : (
-                  <strong>{value}</strong>
+                  <strong>
+                    <bdi>{value}</bdi>
+                  </strong>
                 )}
                 {detail && (
-                  <small data-keep={keepDetail || undefined}>{detail}</small>
+                  <small data-keep={keepDetail || undefined}>
+                    <bdi>{detail}</bdi>
+                  </small>
                 )}
               </InlineOverflow>
               {figure}

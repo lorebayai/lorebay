@@ -16,6 +16,7 @@ import {
   latestResultsSizeLimits,
   type LatestResultsHistoricalArrival,
 } from "./latest-results";
+import { DotValues } from "../../../primitives/ltr-value";
 type CoverKind = "page" | "letter" | "slide" | "grid";
 
 export type ResultCard = {
@@ -205,11 +206,10 @@ export function HomeLatestResults({
               {fullList && (
                 <span className={css.resultDetails}>
                   <span>
-                    {space} · {record.goal}
+                    <DotValues values={[space, record.goal]} />
                   </span>
                   <span>
-                    {record.file}
-                    {record.version && ` · ${record.version}`}
+                    <DotValues values={[record.file, record.version]} />
                   </span>
                 </span>
               )}

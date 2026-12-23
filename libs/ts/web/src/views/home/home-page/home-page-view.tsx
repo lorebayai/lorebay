@@ -228,7 +228,9 @@ const paginationLabels = {
   page: (number: string) => `Page ${number}`,
   range: (range: ReactNode, total: ReactNode) => (
     <>
-      {range} of {total}
+      <bdi>
+        {range} of {total}
+      </bdi>
     </>
   ),
 };
@@ -441,6 +443,18 @@ function EditLayoutButton({
     >
       Edit layout
     </Button>
+  );
+}
+
+function Greeting({ text, name }: { text: string; name: string }) {
+  const at = text.lastIndexOf(name);
+  if (at < 0) return text;
+  return (
+    <>
+      {text.slice(0, at)}
+      <bdi>{name}</bdi>
+      {text.slice(at + name.length)}
+    </>
   );
 }
 
@@ -1502,7 +1516,11 @@ function HomePageContent({
       />
     ) : kind === "changes" ? (
       <>
-        {staleAge && <p className={css.stale}>Last updated {staleAge}</p>}
+        {staleAge && (
+          <p className={css.stale} dir="auto">
+            Last updated <bdi>{staleAge}</bdi>
+          </p>
+        )}
         <HomeSinceYouLooked
           spaces={spaces}
           activityHref={activityHref}
@@ -1650,7 +1668,9 @@ function HomePageContent({
           }
         >
           {staleAge && !offline && kind !== "changes" && (
-            <p className={css.stale}>Last updated {staleAge}</p>
+            <p className={css.stale} dir="auto">
+              Last updated <bdi>{staleAge}</bdi>
+            </p>
           )}
           {body}
         </WidgetCard>
@@ -2029,10 +2049,13 @@ function HomePageContent({
               <PageHeader title="Home" />
             ) : (
               <header className={css.pageHead}>
-                <h1 className={css.sentence} data-home-heading>
+                <h1 className={css.sentence} data-home-heading dir="auto">
                   <span className={css.sentenceMeasure} aria-hidden="true">
                     <span className={css.sentenceGreeting}>
-                      {initialSentence.greeting}
+                      <Greeting
+                        text={initialSentence.greeting}
+                        name={firstName}
+                      />
                       {initialSentence.clauses.length ? " " : ""}
                     </span>
                     {initialSentence.clauses.map((clause, index) => (
@@ -2055,7 +2078,7 @@ function HomePageContent({
                   </span>
                   <span aria-live="polite">
                     <span className={css.sentenceGreeting}>
-                      {sentence.greeting}
+                      <Greeting text={sentence.greeting} name={firstName} />
                       {sentence.clauses.length ? " " : ""}
                     </span>
                     {sentence.clauses.map((clause, index) => {

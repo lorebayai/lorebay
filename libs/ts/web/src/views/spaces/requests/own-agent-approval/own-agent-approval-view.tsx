@@ -76,7 +76,7 @@ function Block({
         />
         <span dir="auto">for {asker.sponsor}</span>
         <span>
-          · Approval · <LtrValue>{approval.age}</LtrValue> ·{" "}
+          · Approval · <bdi>{approval.age}</bdi> ·{" "}
           <LtrValue>{approval.requestKey}</LtrValue>
         </span>
       </p>
@@ -182,7 +182,7 @@ function DeclineDialog({
         </FieldLabel>
         <Textarea rows={3} value={reason} onValueChange={setReason} />
         <FieldDescription>
-          {approval.asker.name} gets your words.
+          <bdi>{approval.asker.name}</bdi> gets your words.
         </FieldDescription>
       </Field>
     </ActionDialog>

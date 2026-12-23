@@ -566,7 +566,7 @@ export function ReceiptRow({
               <AgentMark {...recipient} />
             </div>
             <p className={styles.suggestion} dir="auto">
-              “{suggestion}”
+              “<bdi>{suggestion}</bdi>”
             </p>
             <p className={styles.anchor}>
               {anchorLabel} <bdi>{anchor}</bdi>

@@ -183,6 +183,7 @@ export const GradedWorstCase: Story = {
 };
 
 export const Sentence: Story = {
+  tags: ["rtl"],
   render: () => (
     <TimeSentences
       note="Gray means stale: nothing new for hours."
@@ -250,6 +251,7 @@ export const Sentence: Story = {
 };
 
 export const OnPhone: Story = {
+  tags: ["rtl"],
   globals: { viewport: { value: "phone", isRotated: false } },
   render: () => (
     <TimeRows
