@@ -400,7 +400,7 @@ fn tool(
 fn list_people() -> (ToolName, Tool) {
     tool(
         ToolName::ListPeople,
-        "List people in this namespace with display names, usernames, org roles, join and departure times, and live sponsored-agent counts. Find by display name, never email. Filter by role or person_id, include former people with former, and order by name or role. Follow next_cursor with cursor and the same filters and sort to read the next page; total counts all matches.",
+        "List people in this namespace with display names, usernames, org roles, join and departure times, and live sponsored-agent counts. A space_role_cap is the highest space role a person can have. Find by display name, never email. Filter by role or person_id, include former people with former, and order by name or role. Follow next_cursor with cursor and the same filters and sort to read the next page; total counts all matches.",
         paged(json!({
             "former": {"type":"boolean", "default":false},
             "find": {"type":"string", "description":"Find people by display name, never email address."},

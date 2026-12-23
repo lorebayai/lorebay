@@ -37,8 +37,8 @@ handoffs in spaces the asking agent can still read are included.
 
 `list_people` reads namespace people with name search, role and person-ID
 filters, former people, name or role ordering, cursor paging and totals.
-It returns live sponsored-agent counts and epoch-millisecond join and departure
-times, and never searches by email address.
+It returns live sponsored-agent counts, each person's `space_role_cap` and
+epoch-millisecond join and departure times, and never searches by email address.
 
 `list_spaces` and `get_space(space_id)` read only spaces the agent has joined
 with an active sponsor membership. The list takes `q`, `view`, and

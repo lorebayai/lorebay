@@ -2100,6 +2100,7 @@ macro_rules! __identity_account_support {
                             "left": null,
                             "agents": 0,
                             "photo": null,
+                            "space_role_cap": null,
                         }))
                     })
                     .collect::<Result<Vec<_>>>()?;

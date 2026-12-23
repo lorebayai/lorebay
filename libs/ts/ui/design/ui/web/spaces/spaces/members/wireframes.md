@@ -36,6 +36,16 @@ Stories in Storybook
 - Add people · phone
 - Delegated Add
 
+## Add people, someone read-only
+
+Where a server limits a person's role, the form offers nothing above the
+limit and says why under the role. A single role left reads as plain text.
+
+Stories in Storybook
+
+- Add people, someone read-only
+- Add people, someone read-only · phone
+
 ## Add people, someone not in the org
 
 When the name typed matches nobody in Rowanfield, the form adds no one and

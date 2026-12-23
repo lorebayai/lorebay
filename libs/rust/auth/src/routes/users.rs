@@ -6,7 +6,7 @@ use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
 use lorebay_core::{
     ListedDirectoryPerson, MAX_PEOPLE_FILTER_IDS, OrgRole, PageOptions, PeopleListOptions,
-    PeopleSort, read_namespace,
+    PeopleSort, SpaceRoleCap, read_namespace,
 };
 use lorebay_http::{
     ApiTime, PageQuery, ProblemResponse, malformed, server_internal, validation_failed,
@@ -248,6 +248,22 @@ impl<S: Send + Sync> FromRequestParts<S> for PeopleListQuery {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct PersonRoleCap {
+    role: &'static str,
+    set_by: String,
+}
+
+impl From<SpaceRoleCap> for PersonRoleCap {
+    fn from(cap: SpaceRoleCap) -> Self {
+        Self::builder()
+            .role(cap.role.as_str())
+            .set_by(cap.set_by)
+            .build()
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct PersonListItem {
     id: String,
     username: String,
@@ -262,6 +278,9 @@ pub(crate) struct PersonListItem {
     agents: u64,
     #[schema(required = true)]
     photo: Option<String>,
+    /// The highest Space role the server allows this person.
+    #[schema(required = true)]
+    space_role_cap: Option<PersonRoleCap>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -347,5 +366,6 @@ fn person_list_item(item: ListedDirectoryPerson) -> Result<PersonListItem, Probl
         .left(left)
         .agents(item.agents)
         .photo(None)
+        .space_role_cap(item.person.space_role_cap.map(PersonRoleCap::from))
         .build())
 }

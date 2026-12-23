@@ -8,6 +8,7 @@ import type {
 import { noticeDate } from "../../tables/notice-change";
 import {
   roles,
+  withinCap,
   type AddPersonCandidate,
   type RoleChoice,
   type RosterAgent,
@@ -219,9 +220,7 @@ function choicesUnderCap(
   cap: SpaceMemberRole | undefined,
 ): readonly RoleChoice[] | undefined {
   if (!choices || !cap) return choices;
-  const allowed = choices.filter(
-    ({ role }) => roles.indexOf(role) >= roles.indexOf(viewRole(cap)),
-  );
+  const allowed = choices.filter(({ role }) => withinCap(role, viewRole(cap)));
   return allowed.length > 1 ? allowed : undefined;
 }
 
@@ -394,10 +393,11 @@ export function rosterRows(
 export function candidates(people: readonly Person[]): AddPersonCandidate[] {
   return people
     .filter((person) => person.removed_at === null)
-    .map((person) => ({
-      id: person.id,
-      name: person.name,
-      email: person.username,
+    .map(({ id, name, username, space_role_cap: cap }) => ({
+      id,
+      name,
+      email: username,
+      ...(cap ? { cap: { role: viewRole(cap.role), setBy: cap.set_by } } : {}),
     }));
 }
 

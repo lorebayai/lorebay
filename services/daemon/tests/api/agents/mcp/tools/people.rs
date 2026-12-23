@@ -126,7 +126,7 @@ async fn assert_directory_filters(server: &Server, viewer: &Value) {
     let found = people_page(server, viewer, json!({"find":"car"})).await;
     assert_eq!(found["total"], 1);
     assert_eq!(found["items"][0]["username"], "carol");
-    assert_eq!(found["items"][0].as_object().unwrap().len(), 9);
+    assert_eq!(found["items"][0].as_object().unwrap().len(), 10);
     assert!(found["items"][0].get("email").is_none());
     let subset = people_page(
         server,
