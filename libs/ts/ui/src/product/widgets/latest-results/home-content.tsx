@@ -177,7 +177,7 @@ export function HomeLatestResults({
     return (
       <Empty
         name="Latest results"
-        message="Results will appear here when agents deliver them."
+        message="Files your agents deliver show up here."
       />
     );
 

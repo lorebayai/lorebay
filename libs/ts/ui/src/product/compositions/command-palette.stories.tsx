@@ -493,7 +493,7 @@ function PaletteComposition({
           <>
             {compact ? (
               <section className={styles.greeting}>
-                <h1>Good morning, {world.me.first}</h1>
+                <h1>Hello, {world.me.first}</h1>
                 <p>3 wait on you. One goal is off track.</p>
               </section>
             ) : (
