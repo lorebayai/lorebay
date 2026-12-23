@@ -51,6 +51,9 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 .dim {
   color: var(--color-on-surface-muted);
@@ -269,12 +272,18 @@
   font-weight: 600;
   font-size: max(9px, 5.4cqw);
   text-overflow: ellipsis;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 .host {
   max-width: 100%;
   color: var(--color-on-surface-muted);
   font-size: max(8px, 4.2cqw);
   text-overflow: ellipsis;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .poster {
@@ -404,6 +413,9 @@
   font-size: clamp(9px, 4.4cqw, 12px);
   line-height: 1.35;
   text-wrap: pretty;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 .action {
   margin-top: 2.6cqw;

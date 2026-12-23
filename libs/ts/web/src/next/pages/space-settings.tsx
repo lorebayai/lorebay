@@ -1,5 +1,6 @@
 import { host } from "@host";
 import { notFound } from "next/navigation";
+import { getLocale } from "next-intl/server";
 
 import { requestAddress } from "../../server/address";
 import { readDiscovery } from "../../server/discovery";
@@ -74,10 +75,12 @@ export default async function SpaceSettingsPage({
 
   const { namespace, space, navigation, joinPrompt, discovery, timeZone } =
     result.value;
-  const ctx = slotContext(discovery, namespace, {
-    id: space.id,
-    slug: space.slug,
-  });
+  const ctx = slotContext(
+    discovery,
+    namespace,
+    { id: space.id, slug: space.slug },
+    await getLocale(),
+  );
 
   return (
     <>

@@ -278,9 +278,7 @@ async fn receive_digest_email(
     let is_digest = |m: &RecordedMail| {
         m.domain == "act.example.com"
             && m.to.as_deref() == Some("carol@example.com")
-            && m.subject
-                .as_deref()
-                .is_some_and(|x| x.to_ascii_lowercase().contains("digest"))
+            && m.subject.as_deref().is_some_and(|x| x.contains(" update"))
     };
     let mail = timeout(TEST_TIMEOUT, async {
         loop {

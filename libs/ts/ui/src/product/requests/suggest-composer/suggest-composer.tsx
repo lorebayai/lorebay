@@ -472,7 +472,7 @@ function Composer({
   const body = receipt ? (
     <div className={styles.sent}>
       <p className={styles.quote} dir="auto">
-        “{text}”
+        “<bdi>{text}</bdi>”
       </p>
       <p className={styles.on}>
         {labels.on} {subject.label}
@@ -528,6 +528,7 @@ function Composer({
       </div>
       <Textarea
         ref={textarea}
+        dir="auto"
         className={styles.textarea}
         data-initial-suggestion=""
         value={text}

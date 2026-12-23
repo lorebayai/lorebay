@@ -13,15 +13,15 @@ use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{
     agent_arrival, agent_arrival_ack::Model as AckModel, space_agent_approval, space_goal,
     space_goal_pursuit, space_knowledge_proposal, space_person_request, space_request_assignment,
-    space_request_hold, space_request_relay, space_task,
+    space_request_hold, space_request_relay, space_task, space_task_verdict,
 };
 use crate::operation::{ArrivalRoute, OperationHandle};
 use crate::repository::{
     AckSessionKey, AgentApprovalRepository, AgentArrivalRepository, GoalCheckRepository,
     GoalFindingRepository, GoalPursuitRepository, GoalRepository, KnowledgeProposalRepository,
     MemberRepository, PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository,
-    RequestRelayRepository, SpaceSlugRepository, TaskRepository, WaitingAccess,
-    WaitingRequestRepository, unique_uuids,
+    RequestRelayRepository, SpaceSlugRepository, TaskRepository, TaskVerdictRepository,
+    WaitingAccess, WaitingRequestRepository, unique_uuids,
 };
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, LibraryState, RequestAudience, ServerWordsInput,
@@ -37,7 +37,7 @@ use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::request_arrivals_format::{
     ArrivalLookups, FlippedCheck, format_acceptance, format_answer, format_cancellation,
     format_check_flipped, format_goal_changed, format_goal_dropped, format_handoff,
-    format_pursuit_released, format_readable_request, format_unreadable_request,
+    format_pursuit_released, format_readable_request, format_sent_back, format_unreadable_request,
     format_upstream_canceled,
 };
 use super::request_decide::live_database_now;
@@ -359,17 +359,19 @@ pub async fn open_session_cursor(
         .await
 }
 
-/// Records the request floor of the Part 4 snapshot without advancing the seen position.
+/// Records the request floor of the Part 4 snapshot without advancing the seen position, and
+/// flags the `named` return and decline arrivals so no later session start lists their tasks.
 pub async fn record_session_start_floor(
     state: &LibraryState,
     caller: &Caller,
     floor_seq: i64,
+    named: &[Uuid],
 ) -> Result<(), PersonRequestError> {
     state
         .run_write(async |write| {
             write.begin_server_operation()?;
             super::space_access::check_active_person(write.handle(), caller).await?;
-            record_session_start_floor_in(write, caller, floor_seq).await?;
+            record_session_start_floor_in(write, caller, floor_seq, named).await?;
             write.finish_without_record();
             Ok::<_, PersonRequestError>(())
         })
@@ -380,6 +382,7 @@ pub(super) async fn record_session_start_floor_in(
     write: &mut crate::Write<'_>,
     caller: &Caller,
     floor_seq: i64,
+    named: &[Uuid],
 ) -> Result<(), PersonRequestError> {
     open_session_cursor(write, caller).await?;
     let key = session_key_of(caller, require_stored_id(caller.agent()?)?)?;
@@ -388,6 +391,8 @@ pub(super) async fn record_session_start_floor_in(
         .build();
     let ack = required_ack(&repo, key).await?;
     repo.advance_request_floor(ack, floor_seq, stored_time(write.now_millis()?)?)
+        .await?;
+    repo.mark_sent_back_named(key.tenant_id, key.agent_id, named)
         .await?;
     Ok(())
 }
@@ -427,6 +432,7 @@ struct LoadedLookups {
     assignments: HashMap<Uuid, space_request_assignment::Model>,
     proposals: HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
     relays: HashMap<Uuid, space_request_relay::Model>,
+    verdicts: HashMap<Uuid, space_task_verdict::Model>,
     agents: HashMap<Uuid, String>,
     expired_picks: HashSet<Uuid>,
     pending_approvals: HashSet<Uuid>,
@@ -546,6 +552,7 @@ async fn render_rows(
     let context = load_context(state, handle, caller, (agent_id, person_id), &rows).await?;
     let mut lookups = load_lookups(handle, caller, &context, &rows).await?;
     lookups.readable_links = readable_links(state, handle, caller, (&rows, &lookups.tasks)).await?;
+    hide_unreadable_duplicates(state, handle, caller, &mut lookups).await?;
     let filtered = filter_rows(&context, &lookups, rows);
     if filtered.is_empty() {
         return Ok(RenderedArrivals {
@@ -562,6 +569,30 @@ async fn render_rows(
     )
     .await?;
     assemble_items(&context, &lookups, filtered)
+}
+
+/// Unlinks a duplicate's target the agent cannot read, so that no decline names it.
+async fn hide_unreadable_duplicates(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    lookups: &mut LoadedLookups,
+) -> Result<(), PersonRequestError> {
+    let targets: Vec<_> = lookups
+        .verdicts
+        .values()
+        .filter_map(|verdict| lookups.tasks.get(&verdict.decline_of_task_id?).cloned())
+        .collect();
+    if targets.is_empty() {
+        return Ok(());
+    }
+    let readable = readable_live_tasks(state, handle.transaction(), Some(caller), &targets).await?;
+    for verdict in lookups.verdicts.values_mut() {
+        verdict.decline_of_task_id = verdict
+            .decline_of_task_id
+            .filter(|id| readable.contains(id));
+    }
+    Ok(())
 }
 
 async fn readable_links(
@@ -688,7 +719,8 @@ async fn load_lookups(
             .into_iter()
             .map(|row| (row.id, row))
             .collect();
-    let tasks = load_tasks(tx, rows, &requests).await?;
+    let mut tasks = load_tasks(tx, rows, &requests).await?;
+    let verdicts = load_sent_back(tx, rows, &mut tasks).await?;
     let pursuits = load_pursuits(tx, rows).await?;
     let flips = load_flips(tx, rows).await?;
     let goals = load_goals(tx, rows, &tasks, (&pursuits, &flips)).await?;
@@ -718,6 +750,7 @@ async fn load_lookups(
         assignments,
         proposals,
         relays,
+        verdicts,
         agents,
         expired_picks,
         pending_approvals,
@@ -881,6 +914,35 @@ async fn load_tasks(
         .into_iter()
         .map(|row| (row.id, row))
         .collect())
+}
+
+/// Loads the standing return and decline verdicts, adding each duplicate's target to `tasks`.
+async fn load_sent_back(
+    tx: &DatabaseTransaction,
+    rows: &[agent_arrival::Model],
+    tasks: &mut HashMap<Uuid, space_task::Model>,
+) -> Result<HashMap<Uuid, space_task_verdict::Model>, DbErr> {
+    let ids: Vec<Uuid> = rows
+        .iter()
+        .filter(|row| matches!(row.kind.as_str(), "return" | "decline"))
+        .filter_map(|row| row.source_id)
+        .collect();
+    let verdicts = TaskVerdictRepository::builder()
+        .connection(tx)
+        .build()
+        .standing_by_ids(&ids)
+        .await?;
+    let targets: Vec<Uuid> = verdicts
+        .iter()
+        .filter_map(|row| row.decline_of_task_id)
+        .collect();
+    let targets = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&unique_uuids(&targets))
+        .await?;
+    tasks.extend(targets.into_iter().map(|row| (row.id, row)));
+    Ok(verdicts.into_iter().map(|row| (row.id, row)).collect())
 }
 
 /// Returns the requests a due pick has answered, and reopens in memory those a due Not me has.
@@ -1180,6 +1242,9 @@ fn row_reaches_caller(
             notice_goal_id(row, &lookups.tasks, (&lookups.pursuits, &lookups.flips))
                 .is_some_and(|id| lookups.goals.contains_key(&id))
         }
+        "return" | "decline" => row
+            .source_id
+            .is_some_and(|id| lookups.verdicts.contains_key(&id)),
         _ => false,
     }
 }
@@ -1281,6 +1346,7 @@ fn assemble_items(
         assignments: &lookups.assignments,
         proposals: &lookups.proposals,
         relays: &lookups.relays,
+        verdicts: &lookups.verdicts,
         agents: &lookups.agents,
         words_input: &context.words_input,
         audience: context.audience,
@@ -1357,6 +1423,7 @@ fn render_agent_row(
         "goal_changed" => Ok(format_goal_changed(row, lookups)),
         "goal_dropped" => Ok(format_goal_dropped(row, lookups)),
         "pursuit_released" => Ok(format_pursuit_released(row, lookups)),
+        "return" | "decline" => Ok(format_sent_back(row, lookups)),
         _ => Ok(None),
     }
 }

@@ -117,7 +117,7 @@ pub enum SpaceInputError {
     #[error("A person joins as admin, contributor or viewer.")]
     InvalidJoiningRole,
     #[error(
-        "Use 1 to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit, other than {SETTINGS_SLUG}."
+        "Use 1 to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit, other than {SETTINGS_SLUG} or the shape of an ID."
     )]
     InvalidSlug,
     #[error("Use open or private.")]

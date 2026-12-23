@@ -232,7 +232,9 @@ export function DiffView({
                   />
                 </div>
               )}
-              <span className={styles.count}>{count}</span>
+              <span className={styles.count}>
+                <bdi>{count}</bdi>
+              </span>
             </div>
           </>
         )}
@@ -250,7 +252,12 @@ export function DiffView({
         />
       )}
       {body && (
-        <div key={index} className={styles.body} data-variant={layout}>
+        <div
+          key={index}
+          className={styles.body}
+          data-variant={layout}
+          data-prose=""
+        >
           {layout === "side-by-side" && (
             <ComparedDiff
               rows={rows}

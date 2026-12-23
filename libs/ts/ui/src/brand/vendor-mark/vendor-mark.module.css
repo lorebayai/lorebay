@@ -1,0 +1,44 @@
+/* No specificity, so that a caller's size always wins. */
+:where(.mark) {
+  flex: none;
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
+}
+
+img.mark {
+  object-fit: contain;
+}
+
+.mark[data-tone="brand"] {
+  color: var(--color-on-surface);
+}
+
+.mark[data-tone="brand"][data-vendor="claude"] {
+  color: var(--harness-logo-claude-text-color);
+}
+
+.mark[data-tone="brand"][data-vendor="gemini"] {
+  color: var(--harness-logo-gemini-text-color);
+}
+
+.dark {
+  display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  :global(:root:not([data-theme="light"])) .light {
+    display: none;
+  }
+
+  :global(:root:not([data-theme="light"])) .dark {
+    display: block;
+  }
+}
+
+:global(:root[data-theme="dark"]) .light {
+  display: none;
+}
+
+:global(:root[data-theme="dark"]) .dark {
+  display: block;
+}

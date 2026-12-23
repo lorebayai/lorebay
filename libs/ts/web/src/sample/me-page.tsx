@@ -20,7 +20,11 @@ import {
 } from "../views/account/accounts/sign-up/email-link-view";
 import type { NotificationPreview } from "../views/catch-up/notifications/notification-settings/model";
 import { NotificationSettingsView } from "../views/catch-up/notifications/notification-settings/notification-settings-view";
-import { accountLinks, authenticatorCodeRule } from "./account";
+import {
+  accountLinks,
+  accountProviders,
+  authenticatorCodeRule,
+} from "./account";
 import { activeWork } from "./people";
 import { sampleBases } from "./ways-in";
 import {
@@ -502,7 +506,7 @@ export function ProfileStory({
         deletion={pendingAction}
         frame={mountedFrame}
         webBase={sampleBases.web}
-        providers={[]}
+        providers={Object.values(accountProviders)}
         codeRequired={needsCode}
         codeRule={authenticatorCodeRule}
         error={authError}

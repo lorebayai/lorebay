@@ -18,6 +18,7 @@ export { getConfig, type Config } from "./config";
 export { deviceId, startDevice } from "./device";
 export { readDiscovery } from "./discovery";
 export { freshChallengeCookie } from "./fresh-challenge";
+export { coreRoles } from "./core-roles";
 export { readFrame, type FrameData } from "./frame";
 export { gate, type GateAnswer } from "./gate";
 export { DrawnNamespace } from "../next/layouts/current-namespace";

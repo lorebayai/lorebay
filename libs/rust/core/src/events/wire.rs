@@ -245,7 +245,8 @@ pub const MEMBER_LEFT: EventKind = EventKind {
     name: "member.left",
     version: 1,
 };
-/// `AddPerson`: a moment for the person.
+/// `AddPerson`: a moment for the person. A setup-link join holds `metadata.setup_link` and,
+/// when a person gave the link, `metadata.issued_by`.
 pub const PERSON_ADDED: EventKind = EventKind {
     name: "person.added",
     version: 1,

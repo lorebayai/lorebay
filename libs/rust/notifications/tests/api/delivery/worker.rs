@@ -770,7 +770,7 @@ fn assert_extra_policy_emails(emails: &[RenderedEmail]) -> Result<()> {
 
     let summary = emails
         .iter()
-        .find(|mail| mail.subject == "More from Harbor are waiting · open your Inbox")
+        .find(|mail| mail.subject == "More from Harbor are waiting")
         .context("missing batched summary email")?;
     assert_eq!(summary.class, EmailClass::Activity);
     assert!(summary.unsubscribe.is_some());

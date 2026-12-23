@@ -193,7 +193,7 @@ async fn prepare_confirm(
     ] {
         let key = identity.hash_key.limiter_key(prefix, &id.to_string());
         identity
-            .registration_window
+            .sign_up_window
             .reserve(identity.rate_limits.as_ref(), tx, &key, reservations)
             .await?;
     }

@@ -115,6 +115,9 @@
   white-space: nowrap;
   text-overflow: ellipsis;
   border-inline-start: var(--space-3xs) solid var(--color-outline);
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .note .quote[data-pre] {

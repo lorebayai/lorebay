@@ -18,6 +18,7 @@ import {
 import { showScrollEdges } from "../../../styles/scroll-edges";
 import { blockChanged, type Block, type Doc, type Text } from "./document";
 import css from "./result-paper.module.css";
+import { isolateValues } from "../../../primitives/ltr-value";
 
 /** The type a document is set in, for passages shown outside their file. */
 export const ink = css.ink;
@@ -157,10 +158,14 @@ export function BlockView({
   const AnswerHeading = answerLevel === 4 ? "h4" : "h3";
   switch (block.kind) {
     case "title":
-      return <h2 className={css.title}>{block.text}</h2>;
+      return (
+        <h2 className={css.title} dir="auto">
+          {isolateValues(block.text)}
+        </h2>
+      );
     case "lead":
       return (
-        <p className={css.lead}>
+        <p className={css.lead} dir="auto">
           <Words
             text={block.text}
             changes={changes}
@@ -170,7 +175,11 @@ export function BlockView({
         </p>
       );
     case "heading":
-      return <h3 className={css.heading}>{block.text}</h3>;
+      return (
+        <h3 className={css.heading} dir="auto">
+          {isolateValues(block.text)}
+        </h3>
+      );
     case "table":
       return (
         <TableFrame
@@ -190,7 +199,7 @@ export function BlockView({
                     <td key={index} />
                   ) : (
                     <th key={index} scope="col">
-                      {cell}
+                      <bdi>{isolateValues(cell)}</bdi>
                     </th>
                   ),
                 )}
@@ -202,21 +211,25 @@ export function BlockView({
                   {row.map((cell, column) =>
                     column === 0 ? (
                       <th key={column} scope="row">
-                        <Words
-                          text={cell}
-                          changes={changes}
-                          version={version}
-                          side={side}
-                        />
+                        <bdi>
+                          <Words
+                            text={cell}
+                            changes={changes}
+                            version={version}
+                            side={side}
+                          />
+                        </bdi>
                       </th>
                     ) : (
                       <td key={column}>
-                        <Words
-                          text={cell}
-                          changes={changes}
-                          version={version}
-                          side={side}
-                        />
+                        <bdi>
+                          <Words
+                            text={cell}
+                            changes={changes}
+                            version={version}
+                            side={side}
+                          />
+                        </bdi>
                       </td>
                     ),
                   )}
@@ -229,11 +242,11 @@ export function BlockView({
     case "answer":
       return (
         <section className={css.answer} data-marked={marked || undefined}>
-          <AnswerHeading>
+          <AnswerHeading dir="auto">
             <span className={css.number}>{block.n}</span>
-            {block.ask}
+            <span>{isolateValues(block.ask)}</span>
           </AnswerHeading>
-          <p>
+          <p dir="auto">
             <Words
               text={block.text}
               changes={changes}
@@ -246,28 +259,32 @@ export function BlockView({
     case "field":
       return (
         <p className={css.field}>
-          <span>{block.label}</span>
           <span>
-            <Words
-              text={block.text}
-              changes={changes}
-              version={version}
-              side={side}
-            />
+            <bdi>{isolateValues(block.label)}</bdi>
+          </span>
+          <span>
+            <bdi>
+              <Words
+                text={block.text}
+                changes={changes}
+                version={version}
+                side={side}
+              />
+            </bdi>
           </span>
         </p>
       );
     case "text":
       if (block.pre && typeof block.text === "string")
         return (
-          <pre className={css.pre}>
+          <pre className={css.pre} dir="ltr">
             <code>{block.text}</code>
           </pre>
         );
       if (block.literal && typeof block.text === "string")
         return <p className={css.literal}>{block.text}</p>;
       return (
-        <p className={css.text}>
+        <p className={css.text} dir="auto">
           <Words
             text={block.text}
             changes={changes}
@@ -283,11 +300,13 @@ export function BlockView({
         </li>
       ));
       return block.ordered ? (
-        <ol className={css.list} start={block.start}>
+        <ol className={css.list} start={block.start} dir="auto">
           {items}
         </ol>
       ) : (
-        <ul className={css.list}>{items}</ul>
+        <ul className={css.list} dir="auto">
+          {items}
+        </ul>
       );
     }
     case "button":
@@ -497,6 +516,7 @@ export function Paper({
       data-continuous={continuous || undefined}
       data-passage={Boolean(from) || undefined}
       data-phone-passage={(phonePassage && Boolean(from)) || undefined}
+      data-prose=""
       tabIndex={0}
     >
       {!titleVisible && (

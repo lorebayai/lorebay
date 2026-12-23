@@ -6,12 +6,12 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
-use lorebay_core::Event;
+use lorebay_core::{Event, RecordRef};
 use lorebay_notifications::{
     Action, CurrentNotification, DEFAULT_DIGEST_TIMER, DIGEST_TYPE_KEY, Delivery, DeliveryIntent,
-    DeliveryState, DigestAsk, DigestContributions, DigestSections, EmailClass, Fields, Link,
-    NotificationFacts, NotificationType, RenderContext, RenderedEmail, RenderedText, TypeHandler,
-    TypeRegistry, core_types, list_inbox,
+    DeliveryState, DigestAsk, DigestContributions, DigestSections, DigestSpace, EmailClass, Fields,
+    Link, NotificationFacts, NotificationType, RenderContext, RenderedEmail, RenderedText,
+    TypeHandler, TypeRegistry, core_types, list_inbox,
 };
 use uuid::Uuid;
 
@@ -131,13 +131,36 @@ async fn digest_excludes_account_updates_from_every_namespace() -> Result<()> {
             .filter(|email| email.class == EmailClass::Activity)
             .collect();
         assert_eq!(digests.len(), 1);
+        assert_eq!(digests[0].subject, "Acme: 4 updates · Dec 4");
+        assert_space_links(digests[0]);
         for part in [&digests[0].text, &digests[0].html] {
             assert!(part.contains("You were added to Acme"));
+            assert!(part.contains("new in Acme · Dec 4"));
             assert!(!part.contains("Your Lorebay password changed"));
         }
         Ok(())
     })
     .await
+}
+
+fn assert_space_links(email: &RenderedEmail) {
+    let link = "href=\"https://lorebay.example.com/team/acme/";
+    assert!(
+        email.html.contains(&format!("{link}annual\"")),
+        "a space update links the space"
+    );
+    assert!(
+        !email.html.contains(&format!("{link}closed\"")),
+        "a removal links no space"
+    );
+    assert!(
+        !email.html.contains(&format!("{link}private\"")),
+        "a space the reader can't see gets no link"
+    );
+    assert!(email.text.contains("You were removed from Closed books"));
+    assert!(email.text.contains("a space you were in"));
+    let all = "https://lorebay.example.com/team/inbox?namespace=acme&view=all";
+    assert!(email.text.contains(&format!("Open your Inbox: {all}")));
 }
 
 async fn scoped_digest_inbox(
@@ -162,6 +185,8 @@ async fn scoped_digest_inbox(
     directory
         .current_digest
         .insert((ACCOUNT, changed.id), current_org(tenant, "Acme"));
+    directory.slugs.insert(tenant, "acme".into());
+    let moments = space_moments(&mut directory, &changed, tenant);
     let security = inbox_event(&account_event(1)?, at);
     let security_id = security.id;
     let facts = CurrentNotification::Ready(NotificationFacts::default());
@@ -172,7 +197,8 @@ async fn scoped_digest_inbox(
         .current_digest
         .insert((ACCOUNT, security_id), facts);
     seed_directory(db, Some(tenant), &directory).await?;
-    queue_mail(db, types, &directory, clock, &[changed, security]).await?;
+    let events: Vec<_> = [changed, security].into_iter().chain(moments).collect();
+    queue_mail(db, types, &directory, clock, &events).await?;
     let inbox = list_inbox(
         db.database.connection(),
         &inbox_query(ACCOUNT, QUIET_TENANT, 10),
@@ -185,6 +211,35 @@ async fn scoped_digest_inbox(
         "The usual Inbox includes the unread account notice"
     );
     Ok((directory, tenant))
+}
+
+/// A space the reader joined, one they were removed from and one they can no longer see.
+fn space_moments(directory: &mut Directory, template: &Event, tenant: Uuid) -> Vec<Event> {
+    let person = template.recipients[0];
+    let spaces = [
+        (24, "member.added", Some("Annual plans"), "acme/annual"),
+        (25, "member.removed", Some("Closed books"), "acme/closed"),
+        (26, "member.added", None, "acme/private"),
+    ];
+    let moment = |(id, kind, name, path): (u128, &str, Option<&str>, &str)| {
+        let space = Uuid::from_u128(id);
+        let mut event = inbox_event(template, template.occurred_at);
+        event.kind = kind.into();
+        event.refs.space_id = Some(space);
+        event.refs.record = Some(RecordRef::builder().id(person).kind("person").build());
+        directory.space_paths.insert(space, path.into());
+        let mut names = BTreeMap::from([(tenant, "Acme".into())]);
+        names.extend(name.map(|name| (space, name.into())));
+        let facts = NotificationFacts {
+            names,
+            ..NotificationFacts::default()
+        };
+        directory
+            .current_digest
+            .insert((ACCOUNT, event.id), CurrentNotification::Ready(facts));
+        event
+    };
+    spaces.map(moment).into()
 }
 
 async fn namespace_digest(db: &TestDatabase, tenant: Uuid) -> Result<DeliveryIntent> {
@@ -368,21 +423,31 @@ fn assert_messages(mail: &[RenderedEmail]) -> Result<()> {
             .find("A request waits")
             .context("requests lead the digest")?;
         let updates = text
-            .find("Also for you")
+            .find("New for you (7)")
             .context("Inbox follows requests")?;
         let goals = text
-            .find("A goal changed")
-            .context("goals finish the digest")?;
+            .find("Annual plans\nA goal changed")
+            .context("goals finish the digest under their space's name")?;
         assert!(requests < updates && updates < goals);
         for part in [&email.text, &email.html] {
             assert!(part.contains("Waiting on you (7)"));
             assert!(part.contains("+2 more waiting on you"));
             assert!(!part.contains("Waiting request 6") && !part.contains("Waiting request 7"));
         }
-        assert!(text.contains("+2 more in your Inbox"));
+        assert!(text.contains(
+            "+2 more in your Inbox\nhttps://lorebay.example.com/team/inbox?namespace=acme&view=all"
+        ));
         assert!(!text.contains("Next slot org"));
-        assert!(email.subject.contains("Acme"));
-        assert!(text.contains("Open Waiting on you to answer them."));
+        assert!(
+            email
+                .subject
+                .starts_with("Acme: 7 waiting on you, 10 updates · Dec ")
+        );
+        for part in [&email.text, &email.html] {
+            assert!(part.contains("Sent daily at 8:00 "));
+            assert!(part.contains(" time when something is new."));
+            assert!(!part.contains("to answer them"), "the button says it all");
+        }
         assert!(
             text.contains(
                 "Answer what waits on you: https://lorebay.example.com/team/inbox?namespace=acme"
@@ -514,13 +579,17 @@ impl DigestSections for Sections {
                     &request_target(id),
                 )?);
             }
-            Ok(DigestContributions {
-                requests,
+            let goals = DigestSpace {
+                name: "Annual plans".into(),
                 goals: vec![
                     section("A goal changed", GOAL_TARGET)?,
                     section("A goal from another origin", OTHER_ORIGIN)?,
                     section("A goal outside the web prefix", OTHER_PREFIX)?,
                 ],
+            };
+            Ok(DigestContributions {
+                requests,
+                goals: vec![goals],
             })
         })
     }
@@ -555,7 +624,12 @@ async fn digest_quotes_current_comment_words_up_to_three_hundred_characters() ->
         };
         assert!(email.text.contains(&"é".repeat(300)));
         assert!(!email.text.contains(&"é".repeat(301)));
-        assert!(email.text.contains("K-2") && email.text.contains("Erased"));
+        assert!(email.text.contains("K-2"));
+        assert!(
+            email
+                .text
+                .contains("A comment that mentioned you on K-3 was erased")
+        );
         assert!(
             !email.text.contains("K-4"),
             "A deleted comment has no digest item"

@@ -1,6 +1,7 @@
+import { useTranslations } from "#translator";
 import type { RoleChange, RoleChangeEffect } from "../../../host";
 import { roles as spaceRoles } from "../../spaces/spaces/members/members-model";
-import { counted, peopleText } from "./model";
+import { peopleText } from "./model";
 import styles from "./members.module.css";
 
 function roleLabel(role: string) {
@@ -18,6 +19,7 @@ function SpaceEffect({
 }: {
   effect: Extract<RoleChangeEffect, { kind: "space" }>;
 }) {
+  const t = useTranslations();
   const name = peopleText(space.name);
   return (
     <li>
@@ -32,16 +34,16 @@ function SpaceEffect({
       </div>
       {goals.map(({ id, key }) => (
         <div key={id}>
-          <bdi>{peopleText(key)}</bdi>
-          {" · passes to "}
-          <bdi>{name}</bdi>’s Owner
+          {t.rich("web.people.roleChange.passes", {
+            key: peopleText(key),
+            space: name,
+            v: (chunks) => <bdi>{chunks}</bdi>,
+          })}
         </div>
       ))}
       {requests > 0 && (
         <div>
-          {peopleText(
-            `${counted(requests, "open request")} ${requests === 1 ? "passes" : "pass"} on`,
-          )}
+          {t("web.people.roleChange.openRequests", { count: requests })}
         </div>
       )}
       {effectLines(lines)}
@@ -50,34 +52,31 @@ function SpaceEffect({
 }
 
 export function RoleChangeEffects({ change }: { change: RoleChange }) {
+  const t = useTranslations();
   const groups = change.preview.flatMap((effect) => {
     if (effect.kind === "space")
       return <SpaceEffect key={effect.space.id} effect={effect} />;
 
     const { goals, requests, spaces, lines } = effect;
     if (goals === 0 && requests === 0 && lines.length === 0) return [];
-    const scope = counted(spaces, "private space");
-    const recipient =
-      spaces === 1 ? "Its space’s Owner" : "Their spaces’ Owners";
     return (
       <li key="private_spaces">
         {goals > 0 && (
           <div>
-            {peopleText(`${counted(goals, "goal")} in ${scope} · ${recipient}`)}
+            {t("web.people.roleChange.privateGoals", { goals, spaces })}
           </div>
         )}
         {requests > 0 && (
           <div>
-            {peopleText(
-              `${counted(requests, "request")} in ${scope} · ${recipient}`,
-            )}
+            {t("web.people.roleChange.privateRequests", { requests, spaces })}
           </div>
         )}
         {effectLines(lines)}
       </li>
     );
   });
-  if (!groups.length && !change.hostLines.length) return "Nothing";
+  if (!groups.length && !change.hostLines.length)
+    return t("web.people.roleChange.nothing");
   return (
     <ul className={styles.roleEffects} role="list">
       {groups}

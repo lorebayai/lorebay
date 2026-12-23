@@ -4,7 +4,7 @@ import { Button, type ButtonProps } from "@lorebay/ui/button";
 import { CheckPip, CheckPipsTrack } from "@lorebay/ui/check-pips";
 import { DialogFooter } from "@lorebay/ui/dialog";
 import { Link } from "@lorebay/ui/link";
-import { isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
+import { isolateValues, LtrValue, DotValues } from "@lorebay/ui/ltr-value";
 import { Textarea } from "@lorebay/ui/textarea";
 import { useContext, useId, useRef, useState, type ReactNode } from "react";
 import { isReleased } from "../../../../capabilities";
@@ -150,7 +150,9 @@ export function DecisionEvidence({
             />
           )}
           <span>
-            {target.title} · {goalFact.owner} · Due {goalFact.due}
+            <DotValues
+              values={[target.title, goalFact.owner, `Due ${goalFact.due}`]}
+            />
           </span>
         </div>
         {request.achievement && (

@@ -74,6 +74,18 @@ pub struct RenderedEmail {
     /// The one-click address for `List-Unsubscribe` on email of a category.
     #[builder(default = None)]
     pub unsubscribe: Option<Url>,
+    /// Images the HTML part shows by `cid:`. A notifier sends each inline with the message.
+    #[builder(default = Vec::new())]
+    pub inline_images: Vec<InlineImage>,
+}
+
+/// A PNG that travels inside the message, so it loads without reaching any server.
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct InlineImage {
+    /// The file name, which the HTML part addresses as `cid:<name>`.
+    pub name: &'static str,
+    pub png: &'static [u8],
 }
 
 /// Offers no channel. People read every notification in the Inbox.
