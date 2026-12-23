@@ -6,7 +6,7 @@ use futures_util::future::BoxFuture;
 use httpdate::parse_http_date;
 use lorebay_types::Secret;
 use reqwest::header::RETRY_AFTER;
-use reqwest::multipart::Form;
+use reqwest::multipart::{Form, Part};
 use reqwest::redirect::Policy;
 use reqwest::{Client, Response, StatusCode};
 use serde::Deserialize;
@@ -135,11 +135,17 @@ impl Notifier for MailgunNotifier {
                 base.trim_end_matches('/'),
                 sender.domain
             );
+            let Ok(form) = message_form(email) else {
+                return Delivery::Failed {
+                    reason: "unrenderable".into(),
+                    status: None,
+                };
+            };
             match self
                 .client
                 .post(url)
                 .basic_auth(API_USERNAME, Some(sender.key.expose()))
-                .multipart(message_form(email))
+                .multipart(form)
                 .send()
                 .await
             {
@@ -204,7 +210,7 @@ fn invalid_setting_char(character: char) -> bool {
     character.is_whitespace() || character.is_control()
 }
 
-fn message_form(email: &RenderedEmail) -> Form {
+fn message_form(email: &RenderedEmail) -> Result<Form, reqwest::Error> {
     let form = Form::new()
         .text("from", email.from.clone())
         .text("to", email.to.clone())
@@ -214,12 +220,18 @@ fn message_form(email: &RenderedEmail) -> Form {
         .text("o:tracking", TRACKING_DISABLED)
         .text("o:tracking-clicks", TRACKING_DISABLED)
         .text("o:tracking-opens", TRACKING_DISABLED);
-    match &email.unsubscribe {
+    let form = email.inline_images.iter().try_fold(form, |form, image| {
+        let part = Part::bytes(image.png)
+            .file_name(image.name)
+            .mime_str("image/png")?;
+        Ok::<_, reqwest::Error>(form.part("inline", part))
+    })?;
+    Ok(match &email.unsubscribe {
         Some(url) => form
             .text("h:List-Unsubscribe", format!("<{url}>"))
             .text("h:List-Unsubscribe-Post", "List-Unsubscribe=One-Click"),
         None => form,
-    }
+    })
 }
 
 async fn response_outcome(response: Response, class: EmailClass) -> Delivery {

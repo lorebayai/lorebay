@@ -73,6 +73,8 @@ GIT_TIMEOUT_SECONDS = 0.5
 STOP_REMINDER_COOLDOWN_SECONDS = 1800.0
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 MCP_PROTOCOL_VERSION = "2026-07-28"
+# Web firewalls refuse Python's default User-Agent.
+USER_AGENT = "lorebay-plugin/0.1.4"
 CLAUDE_SESSION_START_UTF16_CAP = 10_000
 CODEX_SESSION_START_TOKEN_CAP = 2_500
 CODEX_APPROX_BYTES_PER_TOKEN = 4
@@ -82,6 +84,10 @@ SESSION_START_LIST_PART_LIMIT = 1_999
 SESSION_START_TOO_LONG_LINE = (
     "This briefing is longer than this tool shows at once. If it was saved to a file, "
     "read the whole file before you work; otherwise call get_session_start."
+)
+SESSION_START_NO_ANSWER_LINE = (
+    "Lorebay could not be reached or refused the request, so your Rules, tasks and waiting requests are "
+    "missing. Tell your person, work on, and call get_session_start over MCP to try again."
 )
 CONTROL_RUN_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
 # Embeddings, overrides and isolates can reverse the text that follows them.
@@ -492,7 +498,8 @@ def _http_json(
         urllib.request.HTTPSHandler(context=ssl_ctx),
     )
     data = json.dumps(payload, separators=(",", ":")).encode("utf-8") if payload is not None else None
-    request = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
+    headers = {"User-Agent": USER_AGENT, **(headers or {})}
+    request = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with opener.open(request, timeout=max(0.1, timeout)) as response:
             body = response.read().decode("utf-8", errors="replace")
@@ -1360,6 +1367,10 @@ def handle_agent_sign_in(harness: str, server: str, session_id: str) -> int:
     return 0
 
 
+def _emit_no_answer(session_id: str) -> int:
+    return _emit_hook_context("SessionStart", f"Lorebay session_id: {session_id}\n{SESSION_START_NO_ANSWER_LINE}")
+
+
 def handle_session_start(payload: dict[str, Any]) -> int:
     ctx = _session_hook_context(payload)
     if ctx is None:
@@ -1453,7 +1464,7 @@ def handle_session_start(payload: dict[str, Any]) -> int:
         update_json_file(paths["sessions"], init_session)
 
     if _circuit_open(paths["circuit"], mcp_url):
-        return 0
+        return _emit_no_answer(session_id)
 
     token = read_access_token(harness, mcp_url)
     if not token:
@@ -1475,20 +1486,20 @@ def handle_session_start(payload: dict[str, Any]) -> int:
             ),
         )
         if check_resp is None:
-            return 0
+            return _emit_no_answer(session_id)
         check_status, check_body = check_resp
         if check_status == 401:
             return _emit_hook_context(
                 "SessionStart",
                 f"Lorebay session_id: {session_id}\nLorebay sign-in expired or unauthorized; call get_session_start over MCP.",
             )
-        if check_status in {403, 404}:
+        if check_status in {403, 404} and isinstance(check_body, dict):
             return _emit_hook_context(
                 "SessionStart",
                 f"Lorebay session_id: {session_id}\n{_problem_detail(check_status, check_body)}",
             )
         if check_status != 200 or not isinstance(check_body, dict):
-            return 0
+            return _emit_no_answer(session_id)
         resolved_agent = check_body.get("agent") if isinstance(check_body.get("agent"), dict) else None
         resolved_id = _nonempty_str(resolved_agent.get("id")) if resolved_agent else None
         if not resolved_id:
@@ -1511,7 +1522,7 @@ def handle_session_start(payload: dict[str, Any]) -> int:
         ),
     )
     if response is None:
-        return 0
+        return _emit_no_answer(session_id)
     status, body = response
 
     if status == 401:
@@ -1519,7 +1530,7 @@ def handle_session_start(payload: dict[str, Any]) -> int:
             "SessionStart",
             f"Lorebay session_id: {session_id}\nLorebay sign-in expired or unauthorized; call get_session_start over MCP.",
         )
-    if status in {403, 404}:
+    if status in {403, 404} and isinstance(body, dict):
         if status == 404:
             _take_session_agent(paths, session_id, mcp_url)
         return _emit_hook_context(
@@ -1527,7 +1538,7 @@ def handle_session_start(payload: dict[str, Any]) -> int:
             f"Lorebay session_id: {session_id}\n{_problem_detail(status, body)}",
         )
     if status != 200 or not isinstance(body, dict):
-        return 0
+        return _emit_no_answer(session_id)
 
     is_selection = (
         isinstance(body.get("agents"), list)

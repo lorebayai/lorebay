@@ -5,6 +5,7 @@ import {
   taskOutline,
   taskPresence,
 } from "../api/outlines";
+import { isUnansweredStatus } from "../shell/action-result";
 
 export type Outline = z.output<typeof taskOutline>;
 type RecordRow = Outline["objects"][number];
@@ -62,6 +63,7 @@ export class OutlineFailure extends Error {
   constructor(
     readonly field: string | undefined,
     readonly refused = false,
+    readonly unanswered = false,
   ) {
     super("Couldn't read the task outline.");
   }
@@ -272,6 +274,7 @@ export function outlineClient(page: LiveOutlinePage, base: string) {
     throw new OutlineFailure(
       error?.data?.field,
       response.status === 401 || response.status === 404,
+      isUnansweredStatus(response.status),
     );
   }
 

@@ -10,6 +10,7 @@ import { FrameWebBase } from "../../shell/app-frame";
 import { FrameContext } from "../../shell/frame-context";
 import { settingsCompactViewport } from "../../shell/settings-frame";
 import { SettingsSection } from "../../shell/settings-section";
+import { useAppRefresh } from "../../shell/navigation";
 import styles from "../../views/people/audit-log/audit-log-view.module.css";
 import { AuditLogExport } from "../../views/people/audit-log/audit-log-export";
 import {
@@ -218,7 +219,7 @@ export function AuditLogFailure({
 }) {
   const context = useContext(FrameContext);
   const webBase = useContext(FrameWebBase);
-  const router = useRouter();
+  const refresh = useAppRefresh();
   const match = context
     ? matchRoute(context.path, context.frame.pageRoutes ?? routes)
     : undefined;
@@ -240,9 +241,7 @@ export function AuditLogFailure({
       who={[]}
       today={today}
       availability="failed"
-      onRetry={() => {
-        router.refresh();
-      }}
+      onRetry={refresh}
     />
   );
 }

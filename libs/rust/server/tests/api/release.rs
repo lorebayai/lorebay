@@ -292,7 +292,7 @@ pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference 
     sign_in sign_up recovery social_sign_in second_step sign_in_security
     profile notifications unsubscribe inbox me_tab
      live live_view presence short_links focused_view namespace_page namespace_settings members audit_log my_agents
-    agent_view agent_registry connector space_pages files_page space_settings comments pins personal_spaces feed activity seen_state home previews rich_previews";
+    agent_view agent_registry connector space_pages files_page space_settings comments pins search_by_key search_by_name personal_spaces feed activity seen_state home previews rich_previews";
 pub(super) const DEFAULT_OFF_SURFACES: &str =
     "comments personal_spaces home previews rich_previews";
 const ABSENT_SURFACES: &str = "account_deletion appearance single_key_shortcuts
@@ -302,7 +302,7 @@ const ABSENT_SURFACES: &str = "account_deletion appearance single_key_shortcuts
     knowledge_view library_view web_uploads trim figures
     overview goal_page goals_timeline goal_check_forms
     copy_done_condition achievement_requests template_suggestions step_up
-    mutes space_order admin_links search_by_key search_by_name tokens server_settings
+    mutes space_order admin_links tokens server_settings
     suggestions board goal_map returned_failed target_readings opened_signal";
 
 fn configuration_sources(fixture: &Fixture, release: Value) -> SectionSources {

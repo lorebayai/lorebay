@@ -6,10 +6,12 @@ The Emails screen's text wireframes, one state per heading. [Notifications scree
 
 The email at once for a question, in
 [DESIGN.md's email layout](../../../../../DESIGN.md#email): one action, no
-answer buttons, times in the person's time zone. Its button reads Answer in
+answer buttons, times in the person's time zone. The heading leaves the space
+and task to the line below it, and the question is quoted below only when the
+subject had to cut it. Its button reads Answer in
 Lorebay for a request counted "to answer", a question or a Blocked goal, and
 Open in Lorebay for any other. Every request email follows it, with a subject that
-names the request, its quote cut at 80 characters, and a footer with
+names the request, the asker's words cut there at 80 characters, and a footer with
 the one-click unsubscribe from Waiting on you. The footer adds "or in your own
 agent's chat" only while the person has a chat for the request.
 
@@ -20,8 +22,9 @@ agent's chat" only while the person has a chat for the request.
 │ Refund in full?" · Refunds batch 3 · Annual plans                      │
 │ ────────────────────────────────────────────────────────────────────── │
 │ Lorebay                                                                │
+│ Harbor asks you: "Order #4821 is $640, over the $500 cap. Refund in    │
+│ full?"                                                                 │
 │ Harbor (Claude) for you · Annual plans · T-41 Refunds batch 3          │
-│ "Order #4821 is $640, over the $500 cap. Refund in full?"              │
 │ Options: Skip this order · Refund $500 · Refund in full, or an         │
 │ answer in your own words.                                              │
 │ Blocking since 10:02 Berlin time                                       │

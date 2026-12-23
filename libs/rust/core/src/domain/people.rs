@@ -293,27 +293,23 @@ pub async fn add_person_for(
     id: &str,
     input: PersonDetails,
 ) -> Result<Person, PersonError> {
-    add_person_with_subject(write, caller, id, input, None).await
+    add_person_with_offer(write, caller, id, input, None).await
 }
 
 /// Adds the joiner under the verified setup-link offer supplied by the server layer.
+/// `issued_by` is the person who gave the link, or none for the server.
 pub async fn add_person_from_setup_link(
     write: &mut Write<'_>,
     caller: &Caller,
     input: PersonDetails,
     offer: PersonAddOffer,
+    issued_by: Option<Uuid>,
 ) -> Result<Person, PersonError> {
     if !matches!(offer.via, PersonAddVia::SetupLink { .. }) {
         return Err(anyhow::anyhow!("A setup-link join requires its verified offer").into());
     }
-    add_person_with_subject(
-        write,
-        caller,
-        caller.person_id(),
-        input,
-        Some(WriteSubject::AddPerson(offer)),
-    )
-    .await
+    let id = caller.person_id();
+    add_person_with_offer(write, caller, id, input, Some((offer, issued_by))).await
 }
 
 /// Products authorize this feed operation and commit their own effects in the handed transaction.
@@ -745,6 +741,9 @@ pub async fn people_names<C: ConnectionTrait>(
         .collect())
 }
 
+/// A setup link's ID and the person who gave it, if one did.
+type LinkUsed = (Uuid, Option<Uuid>);
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct PersonAddTarget<'a> {
@@ -752,36 +751,26 @@ struct PersonAddTarget<'a> {
     kind: TenantKind,
     id: &'a str,
     #[builder(default = None)]
-    setup_link: Option<Uuid>,
+    setup_link: Option<LinkUsed>,
 }
 
-async fn add_person_with_subject(
+async fn add_person_with_offer(
     write: &mut Write<'_>,
     caller: &Caller,
     id: &str,
     input: PersonDetails,
-    subject: Option<WriteSubject<'_>>,
+    offer: Option<(PersonAddOffer, Option<Uuid>)>,
 ) -> Result<Person, PersonError> {
+    let subject = offer.map(|(offer, _)| WriteSubject::AddPerson(offer));
     write
         .begin_operation_on(caller, WriteOperation::AddPerson, CallTarget::None, subject)
         .await??;
     caller.person()?;
     write.check_tenant(&caller.tenant_id)?;
-    let setup_link = match subject {
-        Some(WriteSubject::AddPerson(offer)) => match offer.via {
-            PersonAddVia::SetupLink { id, .. } => Some(id),
-            PersonAddVia::Caller | PersonAddVia::Server => None,
-        },
-        Some(
-            WriteSubject::Account(_)
-            | WriteSubject::Person(_)
-            | WriteSubject::PersonChange { .. }
-            | WriteSubject::SpaceRoleCap { .. }
-            | WriteSubject::SpaceVisibility(_)
-            | WriteSubject::Tenant(_),
-        )
-        | None => None,
-    };
+    let setup_link = offer.and_then(|(offer, issued_by)| match offer.via {
+        PersonAddVia::SetupLink { id, .. } => Some((id, issued_by)),
+        PersonAddVia::Caller | PersonAddVia::Server => None,
+    });
     let target = PersonAddTarget::builder()
         .tenant(caller.tenant_id.as_str())
         .kind(caller.tenant_kind)
@@ -860,7 +849,7 @@ async fn add_existing_person(
     write: &mut Write<'_>,
     existing: space_person::Model,
     input: PersonDetails,
-    setup_link: Option<Uuid>,
+    setup_link: Option<LinkUsed>,
 ) -> Result<Person, PersonError> {
     let active = existing.removed_at.is_none();
     // Renames skip removed people, so a returning person may come back under a newer username.
@@ -1091,14 +1080,21 @@ fn record_person_change(write: &mut Write<'_>, model: &space_person::Model, role
     );
 }
 
-fn record_person_add(write: &mut Write<'_>, model: &space_person::Model, setup_link: Option<Uuid>) {
+fn record_person_add(
+    write: &mut Write<'_>,
+    model: &space_person::Model,
+    setup_link: Option<LinkUsed>,
+) {
+    let metadata = setup_link.into_iter().flat_map(|(id, issued_by)| {
+        let issued_by = issued_by.map(|person| ("issued_by", person));
+        [("setup_link", id)].into_iter().chain(issued_by)
+    });
     write.record_metadata(
         WriteOperation::AddPerson,
         &model.tenant_id.to_string(),
         vec![object_refs("person", model.id, None)],
-        setup_link
-            .into_iter()
-            .map(|id| ("setup_link".to_owned(), serde_json::json!(id)))
+        metadata
+            .map(|(key, id)| (key.to_owned(), serde_json::json!(id)))
             .collect(),
     );
 }

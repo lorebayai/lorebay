@@ -11,7 +11,8 @@ issue.
   ordered with blocked-by.
 - A public issue states the full behavior it asks for and links only public
   pages. A bug in public code is filed in the public repo and reproduced with
-  public code alone.
+  public code alone. A security gap follows `SECURITY.md`; an issue that
+  touches one states only the behavior wanted, never how to use the gap.
 
 ## What carries what
 
@@ -55,16 +56,20 @@ issue.
 4. Sub-issues take their parent's milestone. The milestone comes from the
    parent issue or from whoever asks for the work. Never infer it from a
    doc. Milestones and blocked-by set the order; the board has no priority.
+   Block an issue only on what it can't start without.
 5. Status is the only board field: `Todo` when filed, `In Progress` when
    started, with the issue assigned, and `Done` on close, set by the board.
    Before starting an issue, read its asks, acceptance criteria and
-   dependencies.
+   dependencies. Never start one that is assigned to someone else.
 6. A question waiting on a decision is a Task, assigned to the decider, that
    blocks the work.
 7. A maintainer triages each outside issue: confirms its type, adds areas
    and a milestone, or closes it as not planned or duplicate with a reply.
    An issue with no milestone is untriaged.
-8. Use only the labels above and any a repo's root `AGENTS.md` adds. Pull
+8. The body holds the current asks: change the body, never add a comment that
+   changes it. An issue In Progress keeps its asks; a change to them is a new
+   issue, blocked by it.
+9. Use only the labels above and any a repo's root `AGENTS.md` adds. Pull
    requests take none; Dependabot's labels mark its pull requests only.
 
 ## Commands

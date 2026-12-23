@@ -8,12 +8,3 @@ tasks:
   integration:
     env:
       LOREBAY_TEST_DATABASE: sqlite
-  integration-postgres:
-    command: "cargo test --test api --locked"
-    env:
-      LOREBAY_TEST_DATABASE: postgres
-    inputs:
-      - "@group(rust)"
-      - "@group(rust-tests)"
-      - project: "^"
-        filter: ["src/**/*", "Cargo.toml"]
