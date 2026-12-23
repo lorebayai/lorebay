@@ -217,19 +217,15 @@
 
 .value {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   column-gap: var(--space-2xs);
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
 
-p > .value {
-  display: inline;
-}
-
-p > .value > :last-child {
-  vertical-align: middle;
+/* The address wraps inside its own box, so its copy icon never drops below it. */
+.value > span:first-child {
+  min-inline-size: 0;
 }
 
 .waiting {

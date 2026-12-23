@@ -705,16 +705,16 @@ function AddressStep({
   return (
     <section className={styles.stack}>
       <p>
-        Add this address in your tool’s settings, where it adds connections:{" "}
-        <CopyValue
-          value={tool.address}
-          label="Copy address"
-          phone={phone}
-          offline={offline}
-          onCopied={onConnectStart}
-        />
-        . When your browser opens, sign in and press Connect.
+        Add this address in your tool’s settings, where it adds connections.
       </p>
+      <CopyValue
+        value={tool.address}
+        label="Copy address"
+        phone={phone}
+        offline={offline}
+        onCopied={onConnectStart}
+      />
+      <p>When your browser opens, sign in and press Connect.</p>
       {tool.skillHref && (
         <p>
           If your tool can use skills, also add{" "}
