@@ -162,6 +162,18 @@ export const getCardStates = endpoint({
   }),
 });
 
+export const getUnseenCounts = endpoint({
+  ...seenRead,
+  input: seenScope
+    .extend({ bars: z.number().int().min(1).max(8).optional() })
+    .transform((input) => ({ ...input, read: "counts" })),
+  answer: z.object({
+    bars: z.array(
+      z.object({ space: uuid, by_kind: z.record(z.string(), count) }),
+    ),
+  }),
+});
+
 export const getChangedSpaces = endpoint({
   ...seenRead,
   input: seenScope

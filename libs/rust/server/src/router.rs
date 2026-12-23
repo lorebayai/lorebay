@@ -11,8 +11,8 @@ use axum::routing::any;
 use axum::{Extension, Router};
 use lorebay_auth::{MCP_SURFACE, SecondStepRoute, WEB_API_SURFACE};
 use lorebay_core::{
-    HOME_SURFACE, PINS_SURFACE, PREVIEWS_SURFACE, SEARCH_BY_KEY_SURFACE, SEARCH_BY_NAME_SURFACE,
-    SEEN_STATE_SURFACE,
+    FIGURES_SURFACE, HOME_SURFACE, PINS_SURFACE, PREVIEWS_SURFACE, SEARCH_BY_KEY_SURFACE,
+    SEARCH_BY_NAME_SURFACE, SEEN_STATE_SURFACE,
 };
 use lorebay_http::{
     Config, ListenerKind, NOT_FOUND_GENERIC, ProblemResponse, ProblemSettings, apply_limits,
@@ -133,6 +133,8 @@ pub(crate) const CORE_NAMESPACE_AREAS: &[&str] = &[
     "bulk-runs",
     "changes",
     "feed",
+    "figures",
+    "files",
     "goals",
     "home",
     "inbox",
@@ -423,6 +425,12 @@ fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
         .merge(gate_feed(lorebay_web_api::feed_routes(), state))
         .merge(cli_step_routes(state))
         .merge(search_routes(state))
+        .merge(gate(
+            lorebay_web_api::figure_routes(),
+            state,
+            FIGURES_SURFACE,
+            Some(WEB_API_SURFACE),
+        ))
         .merge(gate(
             lorebay_auth::link_routes(),
             state,

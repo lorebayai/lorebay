@@ -27,6 +27,12 @@ pub(crate) const ACCESS_ROLE_NOT_ALLOWED: ErrorCode = ErrorCode {
     exit_code: 1,
 };
 
+pub(crate) const FIGURES_SUBJECT_NOT_OFFERED: ErrorCode = ErrorCode {
+    code: "figures.subject_not_offered",
+    status: 422,
+    title: "Not offered",
+    exit_code: 2,
+};
 pub(crate) const KNOWLEDGE_PATH_TAKEN: ErrorCode = ErrorCode {
     code: "knowledge.path_taken",
     status: 409,

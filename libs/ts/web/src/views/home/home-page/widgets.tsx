@@ -228,6 +228,9 @@ export function WidgetCard({
       )}
     </h2>
   );
+  // A space the reader left has no name here, so it gets no chip.
+  const knownScopes =
+    scopes?.filter((scope) => spaces.some(({ id }) => id === scope)) ?? [];
   const menu = onPrefs && !preview && (
     <WidgetOptions
       title={title}
@@ -241,9 +244,9 @@ export function WidgetCard({
   );
   const content = (
     <>
-      {!!scopes?.length && (
+      {knownScopes.length > 0 && (
         <div className={css.scopes}>
-          {scopes.map((scope) => (
+          {knownScopes.map((scope) => (
             <Button
               type="button"
               size="sm"
@@ -536,28 +539,28 @@ export function WaitingContents({
             <>
               {!readOnly && (
                 <div className={css.decisionAnswers}>
-                  {first.options
-                    ? onAnswer && (
-                        <HomeAnswer
-                          request={first}
-                          phone={phone}
-                          actor={actor}
-                          shortcuts={shortcuts}
-                          navigation={navigation}
-                          onAnswer={onAnswer}
-                        />
-                      )
-                    : onOpenRequest && (
-                        <Button
-                          size={phone ? "touch" : "md"}
-                          variant={quiet ? "secondary" : "primary"}
-                          onClick={() => {
-                            onOpenRequest(first);
-                          }}
-                        >
-                          Review
-                        </Button>
-                      )}
+                  {first.options && onAnswer ? (
+                    <HomeAnswer
+                      request={first}
+                      phone={phone}
+                      actor={actor}
+                      shortcuts={shortcuts}
+                      navigation={navigation}
+                      onAnswer={onAnswer}
+                    />
+                  ) : (
+                    onOpenRequest && (
+                      <Button
+                        size={phone ? "touch" : "md"}
+                        variant={quiet ? "secondary" : "primary"}
+                        onClick={() => {
+                          onOpenRequest(first);
+                        }}
+                      >
+                        {first.options ? "Answer" : "Review"}
+                      </Button>
+                    )
+                  )}
                 </div>
               )}
               {receipt && <Receipt receipt={receipt} />}

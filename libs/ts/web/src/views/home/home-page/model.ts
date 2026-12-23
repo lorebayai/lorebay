@@ -10,6 +10,7 @@ import type { ReactNode } from "react";
 import type { WidgetKind } from "./catalog";
 import type { LayoutItem } from "./edit";
 import type { HomeSpace } from "@lorebay/ui/widget-content";
+import { requestHref } from "../../spaces/requests/request";
 
 export {
   homeChangeKinds as changeKinds,
@@ -25,7 +26,8 @@ export {
   type HomeSpace,
   type OpenRecord,
 } from "@lorebay/ui/widget-content";
-export { requestHref } from "../../spaces/requests/request";
+
+export { requestHref };
 export type HomeLayout = {
   id: string;
   items: readonly LayoutItem[];
@@ -69,6 +71,8 @@ export type HomeLayoutChange =
 export type HomeEdit = {
   layout: HomeLayout;
   panel: HomePanel;
+  /** Every widget the save would write, drawn or not, for the gallery's limit. */
+  itemCount?: number;
   /** Return true to accept these exact items before the controlled layout renders. */
   onItemsChange: HomeDraftChange<LayoutItem[]>;
   /** Return true to accept this exact order before the controlled layout renders. */
@@ -104,16 +108,10 @@ export type HomeReceipt = { text: string } & (
 );
 
 export function linkedRequests(requests: readonly Request[]) {
-  return requests.flatMap((request) =>
-    request.target.href
-      ? [
-          {
-            ...request,
-            target: { ...request.target, href: request.target.href },
-          },
-        ]
-      : [],
-  ) satisfies readonly WidgetRequest[];
+  return requests.flatMap((request) => {
+    const href = requestHref(request);
+    return href ? [{ ...request, target: { ...request.target, href } }] : [];
+  }) satisfies readonly WidgetRequest[];
 }
 
 export type HomeQueue = {
