@@ -317,6 +317,7 @@ async fn delete_space_rows_job_calls_free_bytes_per_batch() {
         prepare_agent_history(f, &space, &live).await;
         seed_home(f, &space.id, &live.id).await;
         save_layout(f, &space.id).await;
+        save_layout(f, &live.id).await;
         archive_for_review(f, &space.id).await;
         delete_team(&state, &f.person).await.unwrap();
         deleted_events(f, 1).await;
@@ -636,6 +637,7 @@ async fn purge_in_two_runs(
     );
     wait_for_purges(f, true).await;
     assert_home_left_space(f, live).await;
+    assert_layout_left(f, live).await;
     let tx = f.database.begin().await.unwrap();
     schedule_tenant_purge(&tx, SystemTime::now()).await;
     tx.commit().await.unwrap();
@@ -669,6 +671,19 @@ async fn assert_home_left_space(f: &Fixture, live: &str) {
         .to_owned();
     let revision = f.database.query_one(&revision).await.unwrap().unwrap();
     assert!(revision.try_get::<i64>("", "revision").unwrap() > 1);
+}
+
+async fn assert_layout_left(f: &Fixture, live: &str) {
+    let layouts = Query::select()
+        .column(Alias::new("space_id"))
+        .from(Alias::new("space_layout"))
+        .to_owned();
+    let layouts = f.database.query_all(&layouts).await.unwrap();
+    let spaces: Vec<Uuid> = layouts
+        .iter()
+        .map(|row| row.try_get("", "space_id").unwrap())
+        .collect();
+    assert_eq!(spaces, [uid(live)]);
 }
 
 async fn defer_tenant_purge(f: &Fixture) {
