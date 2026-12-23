@@ -43,15 +43,16 @@ impl TypeHandler for OutOfDate {
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
         let entry = fields.text(ENTRY_KEY)?;
+        let space_id = fields.uuid(SPACE_ID)?;
         let space = context
-            .name(Some(fields.uuid(SPACE_ID)?))
+            .name(Some(space_id))
             .unwrap_or("a space you were in");
         let words = format!(
             "Your proposal on {entry} needs redoing: another version landed first · {space}"
         );
         let action = Action {
             sentence: format!("Open {entry} in Lorebay."),
-            link: None,
+            link: context.space_page(space_id, "/knowledge", "Open Knowledge".into()),
         };
         Some(RenderedText::sentence(words, Some(action)))
     }

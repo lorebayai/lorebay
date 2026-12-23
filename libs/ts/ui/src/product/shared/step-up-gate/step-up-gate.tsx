@@ -2,11 +2,9 @@
 
 import { Fingerprint, KeyRound } from "lucide-react";
 import { useEffect, useRef, type ReactElement } from "react";
-import {
-  SignInProviderMark,
-  type SignInProvider,
-  type SignInProviderLogo,
-} from "../../../blocks/auth/oauth-buttons";
+import type { SignInProvider } from "../../../blocks/auth/oauth-buttons";
+import { VendorMark } from "../../../brand/vendor-mark";
+import { findProvider } from "../../../brand/vendor-mark/vendors";
 import { Icon } from "../../../icon";
 import {
   PhoneSheet,
@@ -39,7 +37,7 @@ export type StepUpGateState = "ask" | "waiting" | "failed" | "confirmed";
 export type StepUpMethod =
   | { kind: "password" }
   | { kind: "oidc"; provider: SignInProvider }
-  | { kind: "platform"; name: string; logo?: SignInProviderLogo }
+  | { kind: "platform"; name: string }
   | { kind: "passkey" };
 
 export interface StepUpGateLabels {
@@ -70,14 +68,15 @@ function methodPresentation(method: StepUpMethod) {
       };
     case "oidc":
     case "platform": {
-      const { name, logo } = method.kind === "oidc" ? method.provider : method;
+      const { name } = method.kind === "oidc" ? method.provider : method;
+      const id = method.kind === "oidc" ? method.provider.id : undefined;
       return {
         verify: `Continue with ${name}`,
         verifying: `Waiting for ${name}…`,
         waiting: `Finish in the ${name} window.`,
-        mark: logo && (
+        mark: id !== undefined && findProvider(id) && (
           <span className={styles.providerChip}>
-            <SignInProviderMark logo={logo} />
+            <VendorMark vendor={id} kind="provider" />
           </span>
         ),
       };

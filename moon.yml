@@ -26,6 +26,7 @@ tasks:
       prettier --check .
       eslint --max-warnings 0 .
       lychee --offline '**/*.md'
+      node .moon/check-messages.mjs
       for package in \
         @aws-sdk/client-kms \
         @azure/keyvault-keys \

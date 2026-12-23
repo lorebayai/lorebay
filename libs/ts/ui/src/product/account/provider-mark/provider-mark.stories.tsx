@@ -72,12 +72,14 @@ function Ways({
   variant,
   presentation,
   replaceWhileVerifying = false,
+  providers = sampleProviders,
 }: {
   initial?: SignInMethodsState;
   initialRecent?: boolean;
   variant?: SignInMethodsProps["variant"];
   presentation?: SignInMethodsProps["presentation"];
   replaceWhileVerifying?: boolean;
+  providers?: SignInMethodsProps["providers"];
 }) {
   const [methods, setMethods] = useState(initial);
   const [recent, setRecent] = useState(initialRecent);
@@ -86,7 +88,7 @@ function Ways({
     <Section>
       <SignInMethods
         methods={methods}
-        providers={sampleProviders}
+        providers={providers}
         recentSignIn={recent}
         lastSignIn={recent ? "just now" : world.signIn.last}
         variant={variant}
@@ -134,6 +136,16 @@ export const FreshSignInFirst: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(canvas.getByRole("button", { name: "Link GitHub" }));
   },
+};
+export const ProviderWithoutMark: Story = {
+  render: () => (
+    <Ways
+      providers={[
+        ...sampleProviders,
+        { id: "staff", name: "Rowanfield staff" },
+      ]}
+    />
+  ),
 };
 export const WorstCase: Story = {
   render: () => (

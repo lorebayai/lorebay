@@ -179,8 +179,9 @@ pub(crate) struct OrgJoin<'a> {
     /// Authorizes the add as this actor in the join's org; the enclosing operation checks their permission.
     #[builder(default = None)]
     pub(crate) caller: Option<&'a Caller>,
+    /// A setup link's offer and the person who gave the link, if one did.
     #[builder(default = None)]
-    pub(crate) setup_offer: Option<PersonAddOffer>,
+    pub(crate) setup_offer: Option<(PersonAddOffer, Option<Uuid>)>,
     pub(crate) has_link: bool,
 }
 
@@ -278,8 +279,8 @@ pub(crate) async fn add_linked_person(
             )));
         }
         let target_id = join.person_id.to_string();
-        if let Some(offer) = join.setup_offer {
-            add_person_from_setup_link(write, caller, details, offer).await?
+        if let Some((offer, issued_by)) = join.setup_offer {
+            add_person_from_setup_link(write, caller, details, offer, issued_by).await?
         } else if caller.person_id() == target_id {
             add_person_as(write, caller, details).await?
         } else {

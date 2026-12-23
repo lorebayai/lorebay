@@ -1,4 +1,5 @@
 import { host } from "@host";
+import { getLocale } from "next-intl/server";
 
 import { releasedSurfaces, signUpOffered } from "../../capabilities";
 import { readAccountDiscovery, readDiscovery } from "../../server/discovery";
@@ -62,7 +63,7 @@ export async function SignUpPageContent({
     signUpOffered(discovery, Boolean(setup)) ? config : null,
   );
   const notice = host.slots.signUpNotice?.(
-    slotContext(await readDiscovery(), null, null),
+    slotContext(await readDiscovery(), null, null, await getLocale()),
   );
   return (
     <SignUpClient

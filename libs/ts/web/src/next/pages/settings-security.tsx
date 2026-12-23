@@ -1,5 +1,6 @@
 import { presetSignInProvider } from "@lorebay/ui/oauth-buttons";
 import { host } from "@host";
+import { getLocale } from "next-intl/server";
 
 import type { SessionDevice, WaysToSignIn } from "../../api/accounts";
 import { isReleased } from "../../capabilities";
@@ -173,7 +174,6 @@ function mapSignInMethods(
             providerNames.get(identity.provider) ??
             preset?.name ??
             identity.provider,
-          logo: preset?.logo,
         },
       },
       value: identity.address,
@@ -268,7 +268,7 @@ export default async function SettingsSecurityPage() {
             : undefined
         }
         requiredBy={state?.requiredBy[0]}
-        codeRule={host.secondStepCodeRules?.authenticator}
+        codeRule={host.secondStepCodeRules?.(await getLocale()).authenticator}
       />
     </>
   );

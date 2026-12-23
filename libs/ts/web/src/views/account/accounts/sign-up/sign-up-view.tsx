@@ -1,7 +1,6 @@
 "use client";
 
 import { Button } from "@lorebay/ui/button";
-import type { SignInProviderLogo } from "@lorebay/ui/oauth-buttons";
 import {
   useSyncExternalStore,
   useId,
@@ -44,7 +43,6 @@ export type SignUpDraft = {
 export type SignUpViewProps = {
   entry?: AccountEntry;
   providers: readonly AccountProvider[];
-  providerLogos?: Readonly<Record<string, SignInProviderLogo>>;
   methods: AccountMethods;
   signUp: "open" | "invite_only" | "allowlist" | "closed";
   setupLink?: { addressFor?: string; namesAddress?: boolean; org?: string };
@@ -96,7 +94,6 @@ function usernameFromName(name: string) {
 export function SignUpView({
   entry,
   providers,
-  providerLogos,
   methods,
   signUp,
   setupLink,
@@ -219,7 +216,6 @@ export function SignUpView({
           <AccountProviders
             choices={providers}
             form={providerForm}
-            logos={providerLogos}
             busy={busy}
             disabled={offline}
             waiting={checking}

@@ -3,6 +3,7 @@ import "server-only";
 import { host } from "@host";
 import { notFound } from "next/navigation";
 import { cache } from "react";
+import { getLocale } from "next-intl/server";
 
 import type { Surface } from "../api/discovery";
 import type { NavMode } from "../host";
@@ -59,7 +60,7 @@ export const readInboxAccess = cache(async () => {
     return { kind: "notice", address, viewer } as const;
   const namespace = await pageNamespace();
   const policy = inboxNavigation(
-    personalFrameMode(await readDiscovery(), namespace),
+    personalFrameMode(await readDiscovery(), namespace, await getLocale()),
   );
   if (policy.kind === "redirect")
     redirectWithPageQuery(host.bases.web, policy.address, address);
@@ -116,6 +117,7 @@ async function gateRoute(
       capabilities: (await readDiscovery()).capabilities,
       namespace: namespace ?? (await pageNamespace()),
       space: null,
+      locale: await getLocale(),
     });
     const destination = modeRedirect(mode, id);
     if (destination !== undefined)

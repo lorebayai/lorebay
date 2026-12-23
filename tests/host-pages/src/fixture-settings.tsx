@@ -5,6 +5,7 @@ import {
   type ExampleSection,
 } from "../../../libs/ts/web/src/sample/settings-sections";
 import { PageHeader } from "@lorebay/ui/page-header";
+import { useTranslations } from "next-intl";
 import type { ReactNode } from "react";
 
 export function FixtureSettings({
@@ -34,9 +35,10 @@ export function FixtureSettings({
 }
 
 export function FixtureDirectory() {
+  const t = useTranslations();
   return (
     <>
-      <PageHeader title="Directory" />
+      <PageHeader title={t("fixture.directory.title")} />
       <SettingsSectionExample section="directory" />
     </>
   );

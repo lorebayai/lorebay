@@ -49,20 +49,29 @@ pub(crate) fn waiting_since(started: DateTime<Utc>, due: DateTime<Utc>, zone: &T
     }
 }
 
+/// The words after a wall time at `at`: "Berlin time", "UTC" or an offset such as "-05".
+pub(crate) fn zone_name(at: DateTime<Utc>, zone: &TimeZone) -> Option<String> {
+    let timestamp = Timestamp::from_second(at.timestamp()).ok()?;
+    Some(local_zone_name(&timestamp.to_zoned_datetime(zone.clone())))
+}
+
 fn clock_time(local: &ZonedDateTime) -> String {
+    format!("{} {}", local.strftime("%H:%M"), local_zone_name(local))
+}
+
+fn local_zone_name(local: &ZonedDateTime) -> String {
     let zone = local.time_zone();
     let place = zone
         .iana_name()
         .filter(|name| !name.starts_with("Etc/"))
         .and_then(|name| name.rsplit_once('/'))
         .map(|(_, city)| city.replace('_', " "));
-    let time = local.strftime("%H:%M");
     if let Some(place) = place {
-        format!("{time} {place} time")
+        format!("{place} time")
     } else if local.offset() == Offset::UTC {
-        format!("{time} UTC")
+        "UTC".into()
     } else {
-        format!("{time} {}", local.strftime("%Z"))
+        local.strftime("%Z").to_string()
     }
 }
 

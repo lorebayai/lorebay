@@ -6,10 +6,9 @@ import { PageHeader } from "@lorebay/ui/page-header";
 import { Seal } from "@lorebay/ui/seal";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { useTranslations } from "#translator";
 import { followRouteLink } from "../route-navigation";
 import styles from "./address-state-view.module.css";
-
-const unavailableAddressTitle = "This doesn’t exist or you don’t have access";
 
 export type AddressStateViewProps =
   | {
@@ -37,6 +36,7 @@ export type AddressStateViewProps =
   | { state: "loading" };
 
 function AddressLoading() {
+  const t = useTranslations();
   return (
     <div
       className={[styles.loading, styles.pageStart].join(" ")}
@@ -46,7 +46,9 @@ function AddressLoading() {
       <PageHeader
         title={
           <>
-            <VisuallyHidden>Loading the page…</VisuallyHidden>
+            <VisuallyHidden>
+              {t("web.shell.addressState.loading")}
+            </VisuallyHidden>
             <Skeleton aria-hidden="true" className={styles.loadingTitle} />
           </>
         }
@@ -61,6 +63,7 @@ function AddressLoading() {
 }
 
 export function AddressStateView(props: AddressStateViewProps) {
+  const t = useTranslations();
   if (props.state === "loading") return <AddressLoading />;
   const unavailable = !("onRetry" in props || "retryHref" in props);
   const back = (size: "lg" | "page-action") => {
@@ -76,7 +79,7 @@ export function AddressStateView(props: AddressStateViewProps) {
           else onBack?.();
         }}
       >
-        {props.backLabel ?? "Go back"}
+        {props.backLabel ?? t("web.shell.addressState.goBack")}
       </Button>
     );
   };
@@ -94,10 +97,15 @@ export function AddressStateView(props: AddressStateViewProps) {
         render={props.retryHref ? <a href={props.retryHref} /> : undefined}
         onClick={props.onRetry}
       >
-        Try again
+        {t("web.shell.addressState.tryAgain")}
       </Button>
     );
   };
+  const unavailableTitle = t("web.shell.addressState.unavailableTitle");
+  const offlineTitle = t("web.shell.addressState.offlineTitle");
+  const errorTitle = t("web.shell.addressState.errorTitle", {
+    brand: t("brand"),
+  });
   if (props.outside === "standalone") {
     return (
       <main className={styles.standalone}>
@@ -107,7 +115,7 @@ export function AddressStateView(props: AddressStateViewProps) {
             {unavailable ? (
               <ErrorState
                 variant="generic"
-                title={unavailableAddressTitle}
+                title={unavailableTitle}
                 detail={[]}
                 home={back("page-action")}
               />
@@ -132,7 +140,7 @@ export function AddressStateView(props: AddressStateViewProps) {
         <FocusedPage
           fullScreen
           appearance={props.outside === "decision" ? "decision" : undefined}
-          title={<h1>{unavailableAddressTitle}</h1>}
+          title={<h1>{unavailableTitle}</h1>}
           brand={
             <Logo size={props.outside === "decision" ? "lg" : undefined} />
           }
@@ -147,7 +155,7 @@ export function AddressStateView(props: AddressStateViewProps) {
         <ErrorState
           variant="generic"
           headingLevel={props.headingLevel}
-          title={unavailableAddressTitle}
+          title={unavailableTitle}
           detail={[]}
           home={back("lg")}
         />
@@ -156,25 +164,21 @@ export function AddressStateView(props: AddressStateViewProps) {
   }
   const detail =
     props.detail ??
-    (props.state === "offline" ? "Reconnect to load this page." : undefined);
+    (props.state === "offline"
+      ? t("web.shell.addressState.offlineDetail")
+      : undefined);
   if (props.outside) {
     const decision = props.outside === "decision";
     return (
       <FocusedPage
         fullScreen
         appearance={decision ? "decision" : undefined}
-        title={
-          <h1>
-            {props.state === "offline"
-              ? "You’re offline"
-              : "Lorebay couldn’t load this page"}
-          </h1>
-        }
+        title={<h1>{props.state === "offline" ? offlineTitle : errorTitle}</h1>}
         brand={<Logo size={decision ? "lg" : undefined} />}
         trust={<Seal pose={props.state} size="moment" />}
         description={
           <FocusedPageLead>
-            {detail ?? "Try again in a minute."}
+            {detail ?? t("web.shell.addressState.tryLater")}
           </FocusedPageLead>
         }
         primaryAction={retry("lg")}
@@ -190,15 +194,12 @@ export function AddressStateView(props: AddressStateViewProps) {
         appearance="shell"
         size={props.phone ? "compact" : "full"}
         title={
-          props.title ??
-          (props.state === "offline"
-            ? "You’re offline"
-            : "Lorebay couldn’t load this page")
+          props.title ?? (props.state === "offline" ? offlineTitle : errorTitle)
         }
         detail={
           detail ??
           (props.state === "error"
-            ? "It’s on our side, and nothing you did is lost. Try again in a minute."
+            ? t("web.shell.addressState.errorDetail")
             : undefined)
         }
         action={retry("lg")}

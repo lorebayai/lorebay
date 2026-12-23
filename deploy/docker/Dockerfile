@@ -8,7 +8,7 @@ COPY libs/ts/ui/package.json libs/ts/ui/
 COPY libs/ts/web/package.json libs/ts/web/
 COPY tests/e2e/package.json tests/e2e/
 RUN pnpm install --frozen-lockfile --filter @lorebay/app...
-COPY tsconfig.base.json ./
+COPY tsconfig.base.json locales.json ./
 COPY apps/app apps/app
 COPY libs/ts/ui libs/ts/ui
 COPY libs/ts/web libs/ts/web

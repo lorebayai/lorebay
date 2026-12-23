@@ -39,7 +39,9 @@ import type { Task } from "../views/spaces/tasks/tasks-list/tasks-list-model";
 import type { GoalListGoal } from "../views/spaces/goals/goals-list/goals-list-model";
 import type { AnswerRecord } from "../views/spaces/tasks/task-page/use-task";
 import type { Request } from "../views/spaces/requests/request";
-import { coreRoles, type HostRole, type RoleChangeEffect } from "../host";
+import { coreRoleList } from "../core-roles";
+import type { HostRole, RoleChangeEffect } from "../host";
+import { englishTranslator } from "./translator";
 import { AddressStateView } from "../shell/not-found/address-state-view";
 import { SettingsFrame } from "../shell/settings-frame";
 import type { NavEntry } from "../slots";
@@ -1906,8 +1908,8 @@ export function OrgMembersStory({
     listsCoreRoleIds;
   const orgRoles: readonly HostRole[] =
     offersHostRole || state === "host-role-off"
-      ? [...coreRoles, readerRole]
-      : coreRoles;
+      ? [...coreRoleList(englishTranslator), readerRole]
+      : coreRoleList(englishTranslator);
   const [hostRoles, setHostRoles] = useState<
     Readonly<Record<string, string | undefined>>
   >(() =>
