@@ -169,7 +169,8 @@ impl Drop for Directory {
                 .enable_all()
                 .build()
                 .unwrap()
-                .block_on(database.remove())
+                .block_on(async { timeout(STARTUP_TIMEOUT, database.remove()).await })
+                .unwrap()
                 .unwrap();
         })
         .join();
