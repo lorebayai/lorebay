@@ -9,6 +9,7 @@ import {
   ConfirmDialog,
   type ConfirmDialogProps,
 } from "@lorebay/ui/confirm-dialog";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence";
 import {
   Disclosure,
@@ -56,6 +57,7 @@ import {
 import {
   Fragment,
   useContext,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -156,6 +158,10 @@ export type SpaceSettingsConfirmation =
       label: string;
       /** `null` leaves the confirming button alone. */
       cancelLabel?: string | null;
+      /** The dialog's one filled button is in its content, so confirming isn't. */
+      quiet?: boolean;
+      /** What a check found, said under the content. */
+      status?: string;
       onConfirm: () => void;
       pending?: boolean;
       error?: string;
@@ -779,6 +785,20 @@ export function SpaceSettingsLoading({ phone }: { phone: boolean }) {
   );
 }
 
+function CheckStatus({ message }: { message?: string }) {
+  const line = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // The button is pinned below the dialog's scrolling body, which may hide the answer.
+    line.current?.scrollIntoView({ block: "nearest" });
+  }, [message]);
+  return (
+    <OutcomeLine
+      ref={line}
+      outcome={message ? { kind: "pending", message } : undefined}
+    />
+  );
+}
+
 export function SpaceSettingsView(props: SpaceSettingsViewProps) {
   const inheritedBase = useContext(FrameWebBase);
   const base = props.webBase ?? inheritedBase;
@@ -1202,7 +1222,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
                   </Button>
                 )}
                 <Button
-                  variant="primary"
+                  variant={actionConfirmation.quiet ? "secondary" : "primary"}
                   size="page-action"
                   loading={actionConfirmation.pending}
                   loadingLabel={actionConfirmation.label}
@@ -1227,6 +1247,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
                   </Notice>
                 )}
                 {actionConfirmation.children}
+                <CheckStatus message={actionConfirmation.status} />
               </div>
             )}
           </ActionDialog>

@@ -158,6 +158,7 @@ type ConfirmationState =
       readonly prompt: string;
       /** Asked for by someone who already has a connected tool. */
       readonly shown?: boolean;
+      readonly status?: string;
       readonly error?: string;
     };
 
@@ -556,7 +557,9 @@ export function SpaceSettingsClient({
     inFlightRef.current = true;
     setPending({ kind: "connect" });
     setConfirmation((current) =>
-      current?.kind === "connect" ? { ...current, error: undefined } : current,
+      current?.kind === "connect"
+        ? { ...current, status: undefined, error: undefined }
+        : current,
     );
 
     try {
@@ -588,16 +591,16 @@ export function SpaceSettingsClient({
           },
       );
       setManualCopy(undefined);
-      const label = confirmation.label;
-      setConfirmation(undefined);
       if (next.connected_tool) {
         const connectedLabel = toolLabelFor(next.connected_tool);
+        setConfirmation(undefined);
         setReceipt(`${connectedLabel} is connected.`);
         setRefusal(undefined);
         setSaved(undefined);
       } else {
-        setRefusal(
-          `${label} hasn’t connected yet. Finish signing in from ${label}, then check again.`,
+        const status = `${confirmation.label} hasn’t connected yet.`;
+        setConfirmation((current) =>
+          current?.kind === "connect" ? { ...current, status } : current,
         );
       }
     } finally {
@@ -728,6 +731,9 @@ export function SpaceSettingsClient({
     : undefined;
 
   const connectedMessageTool = messageToolFor(joinPrompt?.connected_tool ?? "");
+  // The view opens no dialog for a held space or a reader, so neither is offered the message.
+  const mayShowMessage =
+    !space.held && Boolean(navigation.permissions?.has("write_content"));
 
   const generalRows: readonly SpaceSetting[] = [
     {
@@ -848,7 +854,7 @@ export function SpaceSettingsClient({
           <ToolName tool={joinPrompt.connected_tool}>
             {`${toolLabelFor(joinPrompt.connected_tool)} is connected`}
           </ToolName>
-          {connectedMessageTool && !space.held && (
+          {connectedMessageTool && mayShowMessage && (
             <Button
               className={css.showMessage}
               variant="ghost"
@@ -1118,8 +1124,10 @@ export function SpaceSettingsClient({
             onConnectStart={() => undefined}
           />
         ),
-      label: shown ? "Done" : "I connected the tool",
-      cancelLabel: shown ? null : "Cancel",
+      label: shown ? "Done" : "Check connection",
+      cancelLabel: null,
+      quiet: true,
+      status: confirmation.status,
       pending: pending?.kind === "connect",
       error: confirmation.error,
       onConfirm: () => {
