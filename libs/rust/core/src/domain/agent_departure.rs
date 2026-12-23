@@ -14,11 +14,12 @@ use super::agent_members::AgentMembershipError;
 use super::goals::end_departed_pursuits;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
+use super::request_arrivals::NewArrival;
 use super::request_routing::{departing_requests, lock_held_void_entries};
 use super::space_access::tenant_space;
 use super::space_hold::HoldEpisodes;
 use super::stored::{require_stored_id, stored_id, stored_time};
-use super::task_leases::{flags, record_flag_change, task_claim, task_episodes};
+use super::task_leases::{cancel_target, flags, record_flag_change, task_claim, task_episodes};
 use super::task_links::queue_upstream_canceled;
 use crate::entity::{
     member, space, space_agent_approval, space_goal, space_goal_pursuit, space_person,
@@ -1525,8 +1526,33 @@ async fn end_tasks(
     model.state = Set("planned".into());
     model.ended_at = Set(None);
     repo.end_departed_tasks(&returned, model, true).await?;
+    queue_departure_cancellations(write, tenant, rows, input)?;
     record_departure_flags(write, tenant, &rows.tasks, input.now).await?;
     Ok(canceled.into_values().flatten().collect())
+}
+
+fn queue_departure_cancellations(
+    write: &mut Write<'_>,
+    tenant: &str,
+    rows: &DepartureRows,
+    input: &AgentDepartureInput,
+) -> Result<(), AgentMembershipError> {
+    let tenant = require_stored_id(tenant)?;
+    let actor = input
+        .actor_id
+        .as_deref()
+        .map(require_stored_id)
+        .transpose()?;
+    let now = stored_time(input.now)?;
+    for task in rows.tasks.iter().filter(|task| !rows.returns(task)) {
+        let (Some(agent), session) = cancel_target(task) else {
+            continue;
+        };
+        let arrival =
+            NewArrival::cancellation((task.space_id, agent), task.id, actor, session, now);
+        write.queue_arrival(tenant, arrival);
+    }
+    Ok(())
 }
 
 async fn record_departure_flags(

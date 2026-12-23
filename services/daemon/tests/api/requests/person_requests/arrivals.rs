@@ -178,6 +178,27 @@ async fn list_arrivals_gives_one_acceptance_when_result_request_resolves() {
 }
 
 #[tokio::test]
+async fn list_arrivals_gives_cancellation_when_sponsor_becomes_viewer() {
+    let (server, owner, _) = fixture().await;
+    space_member(&server, &owner, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let agent = authorize_for(&server, &bob, "Bob helper").await;
+    join_agent_in_space(&server, &bob, &agent, "team", "Bob helper").await;
+    let task = session_task(&server, &agent, "sess-a").await;
+    space_member(&server, &owner, Method::PATCH, "viewer").await;
+    let arrived = list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    let item = &arrived["items"][0];
+    assert_eq!(item["kind"], "cancellation", "{arrived}");
+    assert_eq!(item["task_id"], task["task_id"]);
+    let words = item["words"].as_str().unwrap();
+    assert!(
+        words.contains("canceled by alice") && words.ends_with("bob became a Viewer of Team"),
+        "{words}"
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn list_arrivals_gives_each_session_only_its_held_tasks() {
     let (server, owner, agent) = fixture().await;
     let a = session_task(&server, &agent, "sess-a").await;
