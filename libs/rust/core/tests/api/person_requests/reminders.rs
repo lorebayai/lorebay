@@ -325,7 +325,7 @@ async fn skips_opened(fixture: &Fixture) -> anyhow::Result<()> {
     // It left bob, so it waits on them unopened should it come back.
     assert_eq!(stored_openings(&fixture.database).await?, 0);
     run_reminders_cursor(&state).await?;
-    let reminders = reminder_events(&fixture.database).await?;
+    let reminders = wait_for_reminder_events(&fixture.database, 1).await?;
     let new_waiter = Uuid::parse_str(&fixture.person.person_id)?;
     assert_eq!(reminders.len(), 1);
     assert_eq!(reminders[0].recipients, [new_waiter]);
