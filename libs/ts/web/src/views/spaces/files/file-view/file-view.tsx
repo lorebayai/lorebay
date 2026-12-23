@@ -1797,7 +1797,7 @@ function FileRecordView({
       {offline ? (
         <OfflineNotice onRetry={onRetry} />
       ) : (
-        !paneHeader && <FrameOfflineNotice />
+        !paneHeader && !(panel && !phone) && <FrameOfflineNotice />
       )}
       {receipt && (
         <Notice tone="success" role="status">

@@ -214,18 +214,16 @@ export function LinkNoticeView({
     <section className={styles.notice} data-settings={settings || undefined}>
       {banner}
       {!settings && (
-        <>
-          <PageHeader
-            variant="record"
-            recordKey={recordKey}
-            status={status}
-            title={title}
-            metadataLeading={kindIcon}
-            metadata={metadata}
-          />
-          <FrameOfflineNotice />
-        </>
+        <PageHeader
+          variant="record"
+          recordKey={recordKey}
+          status={status}
+          title={title}
+          metadataLeading={kindIcon}
+          metadata={metadata}
+        />
       )}
+      <FrameOfflineNotice />
       {body}
       {action}
     </section>

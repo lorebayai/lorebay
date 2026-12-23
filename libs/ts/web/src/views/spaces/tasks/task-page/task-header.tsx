@@ -4,6 +4,7 @@ import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { ArrowLeft, Info, X } from "lucide-react";
 import { useRef } from "react";
 import { routePath } from "../../../../routes";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { TaskAvailability } from "./edges";
 import { Mark, Name, Named, TaskStatus } from "./frame";
 import { VerdictName } from "./request-details";
@@ -204,6 +205,7 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
           retry={view.onRetry}
         />
       )}
+      {level === 1 && view.availability !== "offline" && <FrameOfflineNotice />}
     </header>
   );
 }

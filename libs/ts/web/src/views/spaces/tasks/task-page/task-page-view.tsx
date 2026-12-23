@@ -22,7 +22,6 @@ import { StateChip } from "@lorebay/ui/state-chip";
 import { StatusLine } from "@lorebay/ui/status-line";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { SidePanelActions } from "@lorebay/ui/side-panel";
-import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { WaitingCard } from "@lorebay/ui/waiting-card";
 import {
   useContext,
@@ -707,7 +706,6 @@ function TaskPage({
       <PhoneHeaderRow view={view} />
       <Header view={view} />
       {props.spaceBanner}
-      {view.availability !== "offline" && <FrameOfflineNotice />}
       {view.stale &&
         !view.verdictDialog &&
         !view.reviewOpen &&

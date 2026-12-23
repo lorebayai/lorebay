@@ -729,7 +729,8 @@ function Record({
                 <OfflineNotice onRetry={onRetry} />
               </div>
             ) : (
-              <FrameOfflineNotice />
+              // Beside the roster, the roster's page has the notice.
+              phone && <FrameOfflineNotice />
             )}
             <div role="status" className={styles.recordNotice}>
               {done === "removal" && (

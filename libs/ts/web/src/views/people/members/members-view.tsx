@@ -195,14 +195,13 @@ export function MembersView({
       data-pane={children ? true : undefined}
       ref={content}
     >
+      {availability !== "stale" && <FrameOfflineNotice />}
       <section className={styles.roster} aria-label="Org members" ref={roster}>
         {membersHeader}
-        {availability === "stale" ? (
+        {availability === "stale" && (
           <div className={styles.rosterNotice}>
             <OfflineNotice onRetry={onRetry} />
           </div>
-        ) : (
-          <FrameOfflineNotice />
         )}
         <div className={styles.filters} data-phone={phone || undefined}>
           <SearchField

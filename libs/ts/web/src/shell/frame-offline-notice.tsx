@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext } from "react";
+import { useContext, type ReactNode } from "react";
 import { FrameOfflineRetry } from "./offline-retry";
 import { OfflineNotice } from "./state-view";
 import css from "./state-view.module.css";
@@ -15,4 +15,13 @@ export function FrameOfflineNotice() {
       </div>
     )
   );
+}
+
+/** For a view drawn within a page that already has the frame's notice. */
+export function WithoutFrameOfflineNotice({
+  children,
+}: {
+  children: ReactNode;
+}) {
+  return <FrameOfflineRetry value={null}>{children}</FrameOfflineRetry>;
 }
