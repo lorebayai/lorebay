@@ -66,6 +66,7 @@ export function SettingsSecurityClient({
     if (submittingRef.current || secondStep.busy()) return;
     pendingRetry.current = null;
     setDialog(undefined);
+    secondStep.closed();
   };
 
   const openChange = (change: SecurityChange) => {

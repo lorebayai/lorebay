@@ -19,7 +19,7 @@ export type SecondStepChange =
 export type SecondStepSettingsResult = ActionResult<
   | { kind: "set_up"; secret: string; uri: string }
   | { kind: "done"; codes?: readonly string[] }
->;
+> & { nothingRan?: boolean };
 
 const viewer = z.string().min(1);
 const settingsInput = z.discriminatedUnion("change", [
@@ -49,6 +49,7 @@ export async function secondStepSettingsAction(
   if (!parsed.success)
     return { ok: false, code: "validation.failed", detail: "Enter a code." };
   const returnPath = routePath("settings_security");
+  let ran = false;
   const result = await answerAction(async () => {
     if ((await requireViewer(returnPath)).userId !== parsed.data.viewerId) {
       throw new WebApiError(
@@ -76,11 +77,17 @@ export async function secondStepSettingsAction(
         "Two-step sign-in isn’t available on this web host.",
       );
     }
+    ran = true;
     return runChange(parsed.data);
   }, "We couldn’t change two-step sign-in. Try again.");
 
   if (!result.ok)
-    return { ok: false, code: result.code, detail: result.detail };
+    return {
+      ok: false,
+      code: result.code,
+      detail: result.detail,
+      nothingRan: !ran,
+    };
   const answer = result.value;
   switch (answer.kind) {
     case "refused":

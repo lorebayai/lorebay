@@ -10,6 +10,7 @@ import type {
 import {
   secondStepSettingsAction,
   type SecondStepChange,
+  type SecondStepSettingsResult,
 } from "../actions/second-step-settings";
 import { networkResult } from "./network-result";
 
@@ -37,13 +38,15 @@ export function useSecondStepSettings({
   const router = useRouter();
   const pending = useRef(false);
   const startPending = useRef(false);
+  // A refresh with the connection down replaces the page, so it waits for the dialog to close.
+  const unread = useRef(false);
   const [starting, setStarting] = useState(false);
   const issue = useRef(0);
   const emailed = showSecurityEmails
     ? "A security email is on its way."
     : undefined;
 
-  function run(change: SecondStepChange) {
+  function run(change: SecondStepChange): Promise<SecondStepSettingsResult> {
     return networkResult(
       () => secondStepSettingsAction({ viewerId, ...change }),
       failed,
@@ -81,7 +84,7 @@ export function useSecondStepSettings({
       setStarting(false);
       if (!result.ok || result.value.kind !== "set_up") {
         setFeedback((!result.ok && result.detail) || failed);
-        router.refresh();
+        if (result.ok || result.code !== "unavailable") router.refresh();
         return;
       }
       const { secret, uri } = result.value;
@@ -119,13 +122,16 @@ export function useSecondStepSettings({
     void run({ change, code }).then((result) => {
       pending.current = false;
       if (!result.ok || result.value.kind !== "done") {
-        const lost = !result.ok && result.code === "unavailable";
-        if (lost)
+        const unavailable = !result.ok && result.code === "unavailable";
+        const lost = unavailable && !result.nothingRan;
+        if (lost) {
+          unread.current = true;
           setDialog((current) =>
             current?.kind === "remove" || current?.kind === "new"
               ? { ...current, unconfirmed: true }
               : current,
           );
+        }
         showCode({
           value: code,
           status: "wrong",
@@ -135,7 +141,7 @@ export function useSecondStepSettings({
               : unconfirmed
             : (!result.ok && result.detail) || failed,
         });
-        router.refresh();
+        if (!unavailable) router.refresh();
         return;
       }
       const { codes } = result.value;
@@ -158,8 +164,15 @@ export function useSecondStepSettings({
     });
   }
 
+  function closed() {
+    if (!unread.current) return;
+    unread.current = false;
+    router.refresh();
+  }
+
   return {
     open,
+    closed,
     submit,
     saved,
     starting,
