@@ -89,15 +89,14 @@ pub struct AgentCurrentTaskFacts {
 pub struct AgentSpacesSummary {
     pub visible: Vec<AgentSpaceMembership>,
     pub visible_ids: Vec<Uuid>,
+    /// Spaces the reader can't find: Private ones they aren't in, and Open ones closed to them.
     pub private_count: u64,
-    /// Open spaces the reader can't find, such as one they were removed from.
-    pub unlisted_count: u64,
     pub reads_only: bool,
 }
 
 impl AgentSpacesSummary {
     pub fn has_active(&self) -> bool {
-        !self.visible.is_empty() || self.private_count > 0 || self.unlisted_count > 0
+        !self.visible.is_empty() || self.private_count > 0
     }
 }
 
@@ -210,7 +209,6 @@ struct SpaceCatalog {
     reader_id: Uuid,
     reader_ids: HashSet<Uuid>,
     findable_ids: HashSet<Uuid>,
-    private_ids: HashSet<Uuid>,
 }
 
 /// Runs `list_agents` caller policy once, prepares candidate inputs inside that read transaction, and loads Core facts.
@@ -321,9 +319,9 @@ async fn load_space_catalog(
         .into_iter()
         .map(|row| (row.space_id, row.slug))
         .collect();
-    let private_ids = spaces
+    let open_ids = spaces
         .iter()
-        .filter(|space| space.visibility.as_deref() != Some(SpaceVisibility::Open.as_str()))
+        .filter(|space| space.visibility.as_deref() == Some(SpaceVisibility::Open.as_str()))
         .map(|space| space.id)
         .collect();
     let meta: HashMap<Uuid, (String, String)> = spaces
@@ -339,14 +337,13 @@ async fn load_space_catalog(
         .by_spaces_and_account(&ids, caller.person_id())
         .await?;
     let reader_ids: HashSet<Uuid> = reader_members.into_iter().map(|row| row.space_id).collect();
-    let findable_ids = load_findable_ids(tx, caller, (reader_id, &reader_ids), &ids).await?;
+    let findable_ids = load_findable_ids(tx, caller, (reader_id, &reader_ids), open_ids).await?;
     Ok(SpaceCatalog {
         ids,
         meta,
         reader_id,
         reader_ids,
         findable_ids,
-        private_ids,
     })
 }
 
@@ -354,23 +351,25 @@ async fn load_findable_ids(
     tx: &DatabaseTransaction,
     caller: &Caller,
     (reader_id, reader_ids): (Uuid, &HashSet<Uuid>),
-    ids: &[Uuid],
+    open_ids: HashSet<Uuid>,
 ) -> Result<HashSet<Uuid>, AgentListError> {
     let reader = PersonRepository::builder()
         .connection(tx)
         .build()
         .by_id(&caller.tenant_id, caller.person_id())
         .await?;
-    if reader.is_some_and(|person| person.reach) {
-        return Ok(ids.iter().copied().collect());
-    }
-    let mut findable: HashSet<Uuid> = SpaceRepository::builder()
-        .connection(tx)
-        .build()
-        .joinable_ids(&caller.tenant_id, reader_id)
-        .await?
-        .into_iter()
-        .collect();
+    // Reach finds every Open space, and never a Private one the reader isn't in.
+    let mut findable = if reader.is_some_and(|person| person.reach) {
+        open_ids
+    } else {
+        SpaceRepository::builder()
+            .connection(tx)
+            .build()
+            .joinable_ids(&caller.tenant_id, reader_id)
+            .await?
+            .into_iter()
+            .collect()
+    };
     findable.extend(reader_ids);
     Ok(findable)
 }
@@ -528,10 +527,8 @@ async fn apply_membership_facts(
                 name,
                 role,
             });
-        } else if catalog.private_ids.contains(&row.space_id) {
-            entry.spaces.private_count += 1;
         } else {
-            entry.spaces.unlisted_count += 1;
+            entry.spaces.private_count += 1;
         }
     }
     for entry in facts.values_mut() {
@@ -729,7 +726,7 @@ async fn load_resolved_agent_requests(
         .await?;
     let private_spaces = if after.is_none() {
         Some(
-            repo.private_resolved_agent_spaces_count(tenant_id, catalog.reader_id)
+            repo.private_resolved_agent_spaces_count(tenant_id, &catalog.findable_ids)
                 .await?,
         )
     } else {

@@ -9,9 +9,10 @@ use chrono::DateTime;
 use lorebay_core::{
     AgentDetailFacts, AgentListError, AgentListFacts, AgentListFactsRequest, AgentListItemFacts,
     AgentPromptError, AgentPromptInput, CallerError, Page, PageOptions, PromptKind, Refusal,
-    RefusalKind, ResolvedAgentRequest, ResolvedAgentRequestsFacts, SpaceRole, TenantError, VENDORS,
-    WaitingProposal, load_agent_list_facts, person_by_id, person_by_username,
-    read_agent_after_write, read_agent_prompt_transaction, read_agent_transaction,
+    RefusalKind, ResolvedAgentRequest, ResolvedAgentRequestsFacts, ServerWordPlace,
+    ServerWordsInput, SpaceRole, TenantError, VENDORS, WaitingProposal, load_agent_list_facts,
+    person_by_id, person_by_username, read_agent_after_write, read_agent_prompt_transaction,
+    read_agent_transaction,
 };
 use lorebay_database::cursor_timestamp;
 use lorebay_http::ApiTime;
@@ -803,13 +804,17 @@ fn build_list_page(
 }
 
 fn role_not_allowed(tenant_name: &str) -> AgentError {
+    rule_refusal(format!(
+        "Only Owners and Admins of {tenant_name} read every agent."
+    ))
+}
+
+fn rule_refusal(sentence: String) -> AgentError {
     CallerError::Refused(
         Refusal::builder()
             .kind(RefusalKind::Rule)
             .code("access.role_not_allowed")
-            .sentence(format!(
-                "Only Owners and Admins of {tenant_name} read every agent."
-            ))
+            .sentence(sentence)
             .build(),
     )
     .into()
@@ -1196,19 +1201,33 @@ pub(crate) async fn read_written_agent(
     Ok(record)
 }
 
-/// Returns an ID as it is, so that the write words its own refusal; looks a name up as `get_agent` does.
+/// Returns an ID as it is, so that the write words its own refusal, and looks a name up.
 pub(crate) async fn find_agent_id(
     state: &AuthState,
     caller: &VerifiedCaller,
     (agent_ref, sponsor): (&str, Option<&str>),
-    access: (bool, &str),
+    (can_manage, tenant_name): (bool, &str),
 ) -> Result<String, AgentError> {
     if stored_id(agent_ref).is_some() {
         return Ok(agent_ref.to_owned());
     }
+    // Refused before any lookup, so that the answer doesn't tell whether the agent exists.
+    if let Some(sponsor) = sponsor.filter(|_| !can_manage) {
+        let input = ServerWordsInput::builder()
+            .agent(agent_ref)
+            .sponsor(sponsor)
+            .tenant(tenant_name)
+            .action("disconnect")
+            .build();
+        let words = &state.library.settings().server_words;
+        return Err(rule_refusal(
+            words.render(ServerWordPlace::SponsorOnlyAgentControl, &input),
+        ));
+    }
     let transaction = lorebay_database::begin_read(state.database.connection()).await?;
     let sponsor = sponsor.map(str::to_owned);
-    let row = find_agent_target(&transaction, caller, (agent_ref, Ok(sponsor)), access).await?;
+    let target = (agent_ref, Ok(sponsor));
+    let row = find_agent_target(&transaction, caller, target, (can_manage, tenant_name)).await?;
     transaction.commit().await?;
     Ok(row.id.to_string())
 }

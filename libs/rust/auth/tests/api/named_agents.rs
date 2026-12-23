@@ -1570,7 +1570,7 @@ async fn ok_agent_answers_same_record_for_sponsor_and_other_decider() -> Result<
         let lead = token_caller(&auth, token(&bob)?, "org-a").await?;
         let prompt = team_requiring_lead(&auth, &lead).await?;
         let (_, agent_ids) = join_sponsor_agents(&auth, &lead, &prompt, &["Alpha"]).await?;
-        lorebay_core::change_space_member_role(
+        change_space_member_role(
             &auth.library,
             &lead,
             &prompt.space.id,

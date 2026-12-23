@@ -24,7 +24,7 @@ use api_helpers::{
     AuthorizedAgent, DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, agent_path,
     agents_path, assert_problem, authorize_for, authorize_for_client, authorize_for_client_with,
     call, call_error, call_version, create_password_session_ok, create_space, decode_claims,
-    exchange_client_with, grant_org_admin, initialize, join_agent_in_space, list_page,
+    exchange_client_with, grant_org_admin, grant_reach, initialize, join_agent_in_space, list_page,
     list_response, login, named_agent_id, namespace_path, namespace_space_path, request,
     two_people, walk,
 };
@@ -1068,6 +1068,25 @@ async fn admin_agent_control_checks_sponsor_and_space_access() {
         refused["detail"],
         "Only alice or a Server admin can disconnect Alice's worker."
     );
+    for name in ["Alice's worker", "Nobody"] {
+        let by_name = assert_problem(
+            server
+                .json(
+                    Method::POST,
+                    &namespace_path(&format!("/agents/{name}/disconnect")),
+                    json!({"confirm":true,"sponsor":"alice"}),
+                    bob["access_token"].as_str(),
+                )
+                .await,
+            StatusCode::FORBIDDEN,
+            "access.role_not_allowed",
+        )
+        .await;
+        assert_eq!(
+            by_name["detail"],
+            format!("Only alice or a Server admin can disconnect {name}.")
+        );
+    }
     for query in [vec![("all", "true")], vec![("sponsor", "alice")]] {
         let denied = assert_problem(
             list_response(&agents_path(), &server, bob, &query).await,
@@ -1210,6 +1229,7 @@ async fn list_agents_as_admin_hides_private_work() {
     let alice = &server.tokens().await;
     let bob = &login(&server, "bob").await;
     grant_org_admin(&server, alice, "alice").await;
+    grant_reach(&server, alice, "alice").await;
     authorize_for(&server, alice, "Alice's worker").await;
     let bob_agent = &authorize_for(&server, bob, "Bob's worker").await;
     assert_invalid_sponsor_queries(&server, alice).await;
@@ -1276,7 +1296,8 @@ async fn list_resolved_agent_requests_as_admin_hides_private_requests() {
     assert_resolved_requests_guards(&server, alice, bob).await;
     let alice_id = person_id_by_username(&server, alice, "alice").await;
     let alice_web = api_helpers::create_password_session_ok(&server, DEVICE_A).await;
-    let (space, join_code) = create_ok_space_prompt(&server, alice, "Resolved Joins").await;
+    let (space, join_code) =
+        create_ok_space_prompt(&server, alice, ("Resolved Joins", "open")).await;
     let space_id = space["id"].as_str().unwrap();
     let space_slug = space["slug"].as_str().unwrap();
     let client_id = server.register_client("Resolved Joins Tool").await;
@@ -1429,12 +1450,16 @@ async fn assert_resolved_requests_guards(server: &Server, alice: &Value, bob: &V
     }
 }
 
-async fn create_ok_space_prompt(server: &Server, person: &Value, name: &str) -> (Value, String) {
+async fn create_ok_space_prompt(
+    server: &Server,
+    person: &Value,
+    (name, visibility): (&str, &str),
+) -> (Value, String) {
     let created = server
         .json(
             Method::POST,
             &namespace_path("/spaces"),
-            json!({"name": name, "agent_ok": true, "agent_role": "contributor"}),
+            json!({"name": name, "agent_ok": true, "agent_role": "contributor", "visibility": visibility}),
             person["access_token"].as_str(),
         )
         .await;
@@ -1726,7 +1751,8 @@ async fn assert_resolved_private_and_pagination(
         .await;
     assert_eq!(bob_web_resp.status(), StatusCode::CREATED);
     let bob_web = bob_web_resp.json::<Value>().await.unwrap();
-    let (priv1, priv1_code) = create_ok_space_prompt(server, bob, "Bob Private Joins 1").await;
+    let (priv1, priv1_code) =
+        create_ok_space_prompt(server, bob, ("Bob Private Joins 1", "private")).await;
     let _ = open_and_decide_join(
         server,
         (&bob_web, bob),
@@ -1737,7 +1763,16 @@ async fn assert_resolved_private_and_pagination(
     let after_one = list_page(server, alice, &agents_path(), &[("all", "true")]).await;
     assert_eq!(after_one["resolved_requests"]["private_spaces"], 1);
     assert_eq!(&after_one["resolved_requests"]["items"], initial_items);
-    let (priv2, priv2_code) = create_ok_space_prompt(server, bob, "Bob Private Joins 2").await;
+    let (open, open_code) = create_ok_space_prompt(server, bob, ("Bob Open Joins", "open")).await;
+    let _ = open_and_decide_join(
+        server,
+        (&bob_web, bob),
+        (&open, &open_code),
+        (client_id, "Open Join", true),
+    )
+    .await;
+    let (priv2, priv2_code) =
+        create_ok_space_prompt(server, bob, ("Bob Private Joins 2", "private")).await;
     let _ = open_and_decide_join(
         server,
         (&bob_web, bob),
