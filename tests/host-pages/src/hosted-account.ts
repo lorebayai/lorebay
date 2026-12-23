@@ -1,7 +1,9 @@
 import "server-only";
 import {
+  cookieChange,
   getConfig,
   ossAuth,
+  recoveryCookie,
   webAddress,
   WebApiError,
   type AuthRefusal,
@@ -46,6 +48,25 @@ const refusals: Partial<Record<string, typeof dead>> = {
   },
 };
 
+/** Signs the fixture's person in and keeps a recovery's reference, as a confirmed link does. */
+async function confirmRecovery() {
+  const answer = await ossAuth.signIn({
+    method: "password",
+    login: "person@example.com",
+    password: "fixture-password",
+    next: "/forgot-password/new-password",
+  });
+  if (answer.kind !== "signed_in") return answer;
+  const reference = cookieChange(recoveryCookie, "reference-1", 600);
+  return {
+    ...answer,
+    changes: {
+      ...answer.changes,
+      cookies: [...answer.changes.cookies, reference],
+    },
+  };
+}
+
 /** An account store on a hosted platform, which holds every sign-in until the address is confirmed. */
 export const hostedAccountAuth: WebAuth = {
   ...ossAuth,
@@ -70,7 +91,15 @@ export const hostedAccountAuth: WebAuth = {
   },
   async recover(form) {
     await record("recover", { form });
+    if (form.step === "new_password") return ossAuth.recover(form);
+    if (form.step === "hosted_start")
+      return {
+        kind: "next_page",
+        page: "check_email",
+        address: webAddress(getConfig().bases, "/forgot-password").href,
+      };
     if (form.step !== "confirm_link") return { kind: "refused", ...dead };
+    if (form.code === "reset") return confirmRecovery();
     if (form.code === "throws")
       // A thrown API problem, which the page must not read as an answer.
       throw new WebApiError(500, "sign_in.failed", "problem");

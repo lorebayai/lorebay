@@ -8,7 +8,11 @@ import { z } from "zod";
 import { getProfile } from "../../api/accounts";
 import { routePath, type RouteId } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
-import type { AuthAnswer, ResendConfirmation } from "../../server/auth";
+import type {
+  AuthAnswer,
+  RecoveryAnswer,
+  ResendConfirmation,
+} from "../../server/auth";
 import { call, WebApiError } from "../../server/caller";
 import { startDevice } from "../../server/device";
 import { clearFreshChallenge } from "../../server/fresh-challenge";
@@ -54,7 +58,9 @@ export type AuthForm<Value = undefined, Draft = undefined> = (
 ) => Promise<AuthState<Value, Draft>>;
 
 export type AuthFlow =
-  { kind: "document"; href: string } | { kind: "email_sent" };
+  | { kind: "document"; href: string }
+  | { kind: "email_sent" }
+  | { kind: "password_saved" };
 
 export function formText(form: FormData, name: string) {
   const values = form.getAll(name);
@@ -290,10 +296,10 @@ export async function resendConfirmationEmail(
 ): Promise<AuthState<AuthFlow>> {
   try {
     const store = await cookies();
-    const snapshot = Object.fromEntries(
-      store.getAll().map(({ name, value }) => [name, value]),
+    const answer = await host.auth.resendConfirmation(
+      form,
+      await readCookies(),
     );
-    const answer = await host.auth.resendConfirmation(form, snapshot);
     for (const cookie of answer.changes?.cookies ?? []) store.set(cookie);
     return answer.kind === "sent"
       ? { ok: true, value: { kind: "email_sent" } }
@@ -303,8 +309,15 @@ export async function resendConfirmationEmail(
   }
 }
 
+export async function readCookies(): Promise<SessionCookies> {
+  const store = await cookies();
+  return Object.fromEntries(
+    store.getAll().map(({ name, value }) => [name, value]),
+  );
+}
+
 export async function localAuthAction(
-  run: () => Promise<AuthAnswer>,
+  run: () => Promise<RecoveryAnswer>,
   options: {
     device?: boolean;
     keepSession?: boolean;
@@ -312,12 +325,10 @@ export async function localAuthAction(
     signedInNext?: string;
   } = {},
 ): Promise<AuthState<AuthFlow> & { signUp?: string }> {
-  let answer: AuthAnswer;
+  let answer: RecoveryAnswer;
   try {
     const store = await cookies();
-    const snapshot = Object.fromEntries(
-      store.getAll().map(({ name, value }) => [name, value]),
-    );
+    const snapshot = await readCookies();
     const { result, change } = options.device
       ? await startDevice(run)
       : { result: await run(), change: null };
@@ -365,6 +376,8 @@ export async function localAuthAction(
       (await signedInAddress(options.signedInNext ?? answer.next)).href,
       RedirectType.replace,
     );
+  if (answer.kind === "password_saved")
+    return { ok: true, value: { kind: "password_saved" } };
   if (answer.page === "oidc" || answer.page === "hosted") {
     const href = documentAddress(answer.address);
     return href

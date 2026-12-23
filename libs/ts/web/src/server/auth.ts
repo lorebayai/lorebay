@@ -3,6 +3,7 @@ import "server-only";
 import { z } from "zod";
 
 import {
+  changePassword,
   createAccount,
   createSession,
   resendConfirmation,
@@ -16,9 +17,11 @@ import { startDevice } from "./device";
 import { safeNext } from "./safe-next";
 import {
   clearSessionCookies,
+  cookieChange,
   deviceCookie,
   encodeSessionCookies,
   ossSession,
+  recoveryCookie,
   type CookieChange,
   type CookieChanges,
   type SessionCookies,
@@ -87,8 +90,14 @@ export interface SetupLinkContext {
 /** Requests recovery, sets a new password, or confirms an account email link. */
 export type RecoveryForm =
   | { step: "request"; email: string; botCheck?: string }
-  | { step: "hosted_start"; botCheck?: string }
-  | { step: "new_password"; password: string }
+  | { step: "hosted_start"; email: string; botCheck?: string }
+  | {
+      step: "new_password";
+      password: string;
+      recoveryReference: string;
+      /** The form's idempotency key, the same only while its password is. */
+      key?: string;
+    }
   | { step: "setup_password"; code: string; password: string }
   | {
       step: "confirm_link";
@@ -133,6 +142,10 @@ export type AuthAnswer =
       | { page: "check_email"; signUp?: string }
     ))
   | AuthRefusal;
+
+/** A recovery's answer, which alone may end on the new password page. */
+export type RecoveryAnswer =
+  AuthAnswer | { kind: "password_saved"; changes?: CookieChanges };
 
 /** The account's second step, its remaining backup codes and unmet namespace rules. */
 export interface SecondStepState {
@@ -179,6 +192,11 @@ export interface WebAuth {
   /**
    * Handles recovery and account email links, supplied with their exact purpose.
    *
+   * Where recovery is `hosted`:
+   * - `hosted_start` mails `/auth/confirm?code=…&kind=recovery` and answers `check_email` at `/forgot-password`, in the same words, time and limits for every address.
+   * - A recovery `confirm_link` answers `signed_in` with `next` at the new password page, and keeps the reference for `readRecoveryReference`.
+   * - `new_password` answers `password_saved`; its `session.fresh_sign_in_required` and `session.provider_sign_in_required` refusals offer a new link.
+   *
    * For a hosted sign-up's `confirm_link`:
    * - A link without `email`, `name` and `password`, or breaking the adapter's own rules (`validation.failed` on `name` or `password`), is refused before it is used.
    * - The code is verified as a sign-up's, never a recovery's, and the verified address is compared with `email`, ignoring case, before anything is saved.
@@ -195,7 +213,9 @@ export interface WebAuth {
    * - Every refusal other than `sign_up.password_unsaved` says why and what the person can do.
    * - `code`, `email`, `name` and `password` stay out of logs and errors, and the code and address out of access logs on `/auth/confirm` and `/sign-in`.
    */
-  recover(form: RecoveryForm): Promise<AuthAnswer>;
+  recover(form: RecoveryForm): Promise<RecoveryAnswer>;
+  /** Gives the reference a confirmed recovery link left in this session, or null without one. */
+  readRecoveryReference(cookies: SessionCookies): Promise<string | null>;
   /**
    * Records a pass the account store holds, and says what the second step's page draws: `next` when no code is
    * needed, `setup` when the session may set up the authenticator, else `code`. It never refuses with
@@ -337,7 +357,36 @@ export const ossAuth: WebAuth = {
       };
     }
   },
-  recover: refuseUnsupported,
+  async recover(form) {
+    if (form.step !== "new_password") return unsupportedRefusal;
+    try {
+      await call(
+        changePassword,
+        { password: form.password, recovery_reference: form.recoveryReference },
+        {
+          idempotencyKey: form.key ?? newIdempotencyKey(),
+          timeoutMs: getConfig().api.passwordTimeoutMs,
+        },
+      );
+    } catch (error) {
+      if (!(error instanceof WebApiError) || error.kind !== "problem")
+        throw error;
+      const rule = error.fieldErrors?.find(({ field }) => field === "password");
+      return {
+        kind: "refused",
+        code: error.code,
+        sentence: rule?.detail ?? error.detail ?? "Your password wasn't saved.",
+        field:
+          rule || error.code === "password.unchanged" ? "password" : undefined,
+      };
+    }
+    return {
+      kind: "password_saved",
+      changes: { cookies: [cookieChange(recoveryCookie, "", 0)], headers: {} },
+    };
+  },
+  readRecoveryReference: (cookies) =>
+    Promise.resolve(cookies[recoveryCookie] || null),
   resumeSecondStep: rejectUnsupported,
   verifySecondStep: refuseUnsupported,
   readSecondStep: rejectUnsupported,

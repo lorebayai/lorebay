@@ -145,7 +145,7 @@ export async function startBackend(
             sign_up: variant === "hosted" ? "open" : null,
             flow_modes: {
               sign_up: variant === "hosted" ? state.signUpMode : "run",
-              recovery: "run",
+              recovery: variant === "hosted" ? "hosted" : "run",
               email_change: "run",
               social_sign_in: "run",
               session_token: "run",
@@ -228,6 +228,27 @@ export async function startBackend(
         const { step, answer } = answerSecondStep(state.secondStep, input, web);
         state.secondStep = step;
         json(answer);
+      });
+      return;
+    }
+    if (path === "/v1/me/password") {
+      void readBody(request).then((body) => {
+        const key = request.headers["idempotency-key"];
+        calls.push({ call: "changePassword", body, key });
+        if ((body as { password?: string }).password !== "used-already")
+          return json({
+            outcome: "done",
+            ended: { browsers: 1, cli_sign_ins: 1, tokens: 0 },
+          });
+        response.writeHead(422, {
+          "Content-Type": "application/problem+json",
+        });
+        response.end(
+          JSON.stringify({
+            code: "password.unchanged",
+            detail: "Choose a password you don't use here already.",
+          }),
+        );
       });
       return;
     }

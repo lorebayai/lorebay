@@ -130,12 +130,6 @@ export class ForgotPasswordPage {
     await expect(this.receipt()).toHaveCount(0);
   }
 
-  async expectHandOff(): Promise<void> {
-    await expect(
-      this.page.getByRole("button", { name: "Continue", exact: true }),
-    ).toBeVisible();
-  }
-
   private receipt() {
     return this.page.getByText(
       "If an account uses that address, a link is on its way.",
