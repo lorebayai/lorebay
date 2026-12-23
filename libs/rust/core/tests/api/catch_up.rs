@@ -2934,9 +2934,9 @@ async fn check_bounded_later_parts(fixture: &Fixture) {
     let batch: Vec<_> = (0..1_000)
         .map(|offset| feed_event(finished, base - TimeDelta::hours(offset)))
         .collect();
-    apply_batch(&fixture.runtime, handler, &batch)
-        .await
-        .unwrap();
+    for part in batch.chunks(100) {
+        apply_batch(&fixture.runtime, handler, part).await.unwrap();
+    }
     let first = list_feed(
         &fixture.state,
         &fixture.person,
