@@ -1,3 +1,4 @@
+import { englishTranslator } from "./translator";
 import { useSampleCopy } from "./frame-search";
 import { crewJoinCode, crewJoinPrompt } from "./crew-join-prompt";
 import { routeIsVisible } from "../shell/route-navigation";
@@ -5,7 +6,6 @@ import { sampleCounts } from "./frame";
 import { routePath } from "../routes";
 import { sampleActor } from "./story-account";
 import { withStoryPins } from "./story-pin-controls";
-import { counted } from "../views/people/members/model";
 import {
   SpaceAddress,
   SpaceSettingsView,
@@ -1012,22 +1012,20 @@ function SpaceSettingsScenario({
           consequences: (
             <ul>
               <li>
-                {counted(personal ? 0 : spaceGoals.length, "goal")} and{" "}
-                {counted(personal ? 0 : spaceTasks.length, "task")}
+                {englishTranslator("web.spaces.archive.goalsAndTasks", {
+                  goals: personal ? 0 : spaceGoals.length,
+                  tasks: personal ? 0 : spaceTasks.length,
+                })}
               </li>
               <li>
-                {counted(
-                  knowledgeEntries,
-                  "Knowledge entry",
-                  "Knowledge entries",
-                )}
+                {englishTranslator("web.spaces.archive.knowledgeEntries", {
+                  count: knowledgeEntries,
+                })}
               </li>
               <li>
-                {counted(
-                  personal ? 0 : files.length,
-                  "file and all its versions",
-                  "files and all their versions",
-                )}
+                {englishTranslator("web.spaces.archive.files", {
+                  count: personal ? 0 : files.length,
+                })}
               </li>
             </ul>
           ),

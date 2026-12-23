@@ -1,3 +1,4 @@
+import { englishTranslator } from "./translator";
 import { routePath } from "../routes";
 import type { HomeKnowledgeReview } from "../views/home/home-page/knowledge-focus";
 import type { HomeContributor } from "../views/home/home-page/model";
@@ -181,7 +182,7 @@ export const stressRequests: readonly Request[] = [
         title: stressNames[index % stressNames.length] ?? stressNames[0],
       },
       minutes: 1610 + index * 30,
-      age: ageText(1610 + index * 30),
+      age: ageText(englishTranslator, 1610 + index * 30),
       due: source.due === undefined ? undefined : source.due + index + 1,
     };
   }),
@@ -546,7 +547,7 @@ const recentResults: readonly ResultCard[] = [
     href: `${spaceHref("crew")}/files?view=all&task=T-19`,
     cover: "letter",
     state: "to-review",
-    age: ageText(delivery.minutes),
+    age: ageText(englishTranslator, delivery.minutes),
     ageMinutes: 0,
     reviewer: true,
     goal: "Crew launch",
@@ -590,7 +591,10 @@ export const homeWidgets: HomeSecondaryData = {
             spaceId: launchRun.spaceId,
             agent: launchRun.agent.name,
             headline: launchRun.headline,
-            age: ageText((asOf - launchRun.reportedAt) / 60_000),
+            age: ageText(
+              englishTranslator,
+              (asOf - launchRun.reportedAt) / 60_000,
+            ),
             sponsor: launchRun.agent.sponsor?.name,
             viewers: launchRun.viewers?.map(({ name }) => name) ?? [],
             chapters: launchRun.tally?.chapters.length,

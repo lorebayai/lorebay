@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { Calendar } from "lucide-react";
 import { Figure } from "../figure";
 import { FigureTray } from "../figure/figure-tray-story";
@@ -22,6 +23,7 @@ export function TimelineChartExample({
   continuation?: string;
   size?: "wide" | "medium" | "small" | "agenda" | "phone";
 }) {
+  const t = useTranslations();
   return (
     <div className={styles.stage} data-size={size}>
       <FigureTray title={title} icon={Calendar}>
@@ -29,7 +31,7 @@ export function TimelineChartExample({
           name="Deadlines, the next 4 weeks"
           takeaway={takeaway}
           continuation={continuation}
-          table={timelineChartTable(chart.items, {
+          table={timelineChartTable(t, chart.items, {
             today: chart.today,
             caption: chart.name,
           })}

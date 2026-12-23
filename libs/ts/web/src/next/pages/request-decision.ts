@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import type {
   DecisionDetails,
   Outcome,
@@ -13,8 +14,9 @@ import type {
   RequestWriteTarget,
 } from "./request-projection";
 
-export const requestUnavailable =
-  "Lorebay couldn’t record that decision. Try again.";
+export function requestUnavailable(t: Translate) {
+  return t("web.requests.decision.unavailable", { brand: t("brand") });
+}
 
 export const refreshErrorCodes = new Set([
   "request.version_changed",

@@ -15,7 +15,7 @@ pub use slots::UploadSlots;
 pub(crate) use start::__path_start;
 pub(crate) use upload::__path_upload;
 
-pub(crate) use records::{__path_list, __path_read, SpaceFileResponse};
+pub(crate) use records::{__path_list, __path_read, __path_storage, SpaceFileResponse};
 pub(crate) mod content;
 pub(crate) mod headers;
 mod latest;
@@ -66,6 +66,10 @@ pub fn routes<S: WebApiState>() -> Router<S> {
             .route(
                 "/namespaces/{namespace}/spaces/{space}/files",
                 get(records::list::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/files/storage",
+                get(records::storage::<S>),
             )
             .route(
                 "/namespaces/{namespace}/spaces/{space}/files/{file}",

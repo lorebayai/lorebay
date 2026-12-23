@@ -1,7 +1,8 @@
+import { withAreas } from "../messages";
 import { MembersPageView } from "./members-page";
 import type { Search } from "./query-values";
 
-export default async function MemberPage({
+async function MemberPage({
   params,
   searchParams,
 }: {
@@ -17,3 +18,5 @@ export default async function MemberPage({
     />
   );
 }
+
+export default withAreas(["agents", "people", "spaces"], MemberPage);

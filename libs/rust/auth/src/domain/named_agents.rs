@@ -9,7 +9,7 @@ use lorebay_core::{
     PersonalContextDelivery, PersonalContextError, SessionBinding, SessionDelivery, SessionSponsor,
     SessionStart, SessionStartMore, Space, SpaceError, SpaceIdentity, TenantError,
     VerifiedDeliveryCaller, Write, WriteOperation, admit_named_agent, and_list,
-    create_space_for_agent_in, deliver_join_session, is_host_declined_agent, read_space,
+    create_space_for_agent_in, deliver_join_session, is_admitted_agent, read_space,
     rename_agent_memberships, reserve_link_token, space_address, space_for_join, valid_link_token,
 };
 use lorebay_http::{
@@ -1061,7 +1061,8 @@ async fn try_create_space_for_agent(
                 write.finish_without_record();
                 return Ok(CreateSpaceAttempt::repeated(space_id, fresh_caller));
             }
-            let space = create_space_for_agent_in(write, &fresh_caller, input).await?;
+            let new_agent = carried_agent_is_new(write.transaction(), &fresh_caller).await?;
+            let space = create_space_for_agent_in(write, &fresh_caller, input, new_agent).await?;
             if let Some(run) = run {
                 run.record(
                     write.transaction(),
@@ -2027,10 +2028,18 @@ async fn agent_counts_as_new(
     let Some(row) = existing else {
         return Ok(true);
     };
-    if row.refusal_code.is_some() {
-        return Ok(true);
-    }
-    Ok(is_host_declined_agent(transaction, tenant_id, row.id).await?)
+    Ok(!is_admitted_agent(transaction, tenant_id, row.id).await?)
+}
+
+async fn carried_agent_is_new(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+) -> Result<bool, NamedAgentError> {
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let agent = require_stored_id(caller.agent()?)?;
+    let repo = AgentRepository::builder().connection(transaction).build();
+    let existing = repo.by_ids(tenant, &[agent]).await?.into_iter().next();
+    agent_counts_as_new(transaction, &caller.tenant_id, existing.as_ref()).await
 }
 
 async fn join_new_agent(

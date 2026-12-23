@@ -25,7 +25,7 @@ const commandByOperation: ReadonlyMap<
   ["return_task", ["return", "--reason <text>"]],
 ]);
 
-const coreVerbs: ReadonlyMap<string, string> = new Map([
+const coreActions: ReadonlyMap<string, DecisionAction> = new Map([
   ["result", "review"],
   ["achievement", "decide"],
   ["ownership", "decide"],
@@ -33,7 +33,7 @@ const coreVerbs: ReadonlyMap<string, string> = new Map([
 
 const namedDecisions: ReadonlyMap<
   string,
-  readonly (readonly [decision: string, verb: string])[]
+  readonly (readonly [decision: string, action: string])[]
 > = new Map([
   ["question", [["answer", "answer"]]],
   [
@@ -58,7 +58,23 @@ const readBeforeDeciding: ReadonlySet<string> = new Set([
   "achievement",
 ]);
 
-type DecisionNotice = { verb?: string; commands: readonly string[] };
+/** A core decision the notice has a sentence for. */
+export type DecisionAction =
+  | "answer"
+  | "approve"
+  | "decline"
+  | "approve_or_decline"
+  | "acknowledge"
+  | "answer_or_acknowledge"
+  | "review"
+  | "decide";
+
+/** `verb` is a plugin kind's own word, set only when no core `action` fits. */
+type DecisionNotice = {
+  action?: DecisionAction;
+  verb?: string;
+  commands: readonly string[];
+};
 
 /** Quotes one CLI argument for a POSIX-compatible shell. */
 export function quoteCliArgument(value: string): string {
@@ -102,15 +118,16 @@ export function requestCommands(
   const named = namedDecisions
     .get(request.kind)
     ?.filter(([decision]) => offered.has(decision))
-    .map(([, verb]) => verb)
-    .join(" or ");
-  const verb =
+    .map(([, action]) => action)
+    .join("_or_") as DecisionAction | "" | undefined;
+  const action =
     named ||
     (request.kind === "proposal"
       ? request.target?.kind === "goal"
         ? "decide"
         : "review"
-      : (coreVerbs.get(request.kind) ??
-        (/^[^.]+\..+$/u.test(request.kind) ? request.verb : undefined)));
-  return { verb, commands };
+      : coreActions.get(request.kind));
+  const verb =
+    !action && /^[^.]+\..+$/u.test(request.kind) ? request.verb : undefined;
+  return { action, verb, commands };
 }

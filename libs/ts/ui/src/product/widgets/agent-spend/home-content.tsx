@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { Figure } from "@lorebay/ui/figure";
 
 import {
@@ -49,6 +50,7 @@ export function HomeAgentSpend({
     spendBudgets?: AgentSpendProps["budgets"];
   };
 }) {
+  const t = useTranslations();
   const records = data.spend
     .filter(
       (row) =>
@@ -134,7 +136,7 @@ export function HomeAgentSpend({
                   report?.kind === "reported"
                     ? [
                         report.amountPeriod === "cumulative" &&
-                          cumulativeSpendLabel,
+                          cumulativeSpendLabel(t),
                         report.basis === "estimated" ? "Estimated" : "Metered",
                         `${report.age} ago`,
                       ]

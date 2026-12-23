@@ -645,6 +645,7 @@ function HomePageContent({
   actionError: string | undefined;
   setActionError: (message: string | undefined) => void;
 }) {
+  const t = useTranslations();
   const viewer = attention === "changes";
   const noSpace = mode === "no-space";
   const offline = mode === "offline";
@@ -1660,7 +1661,7 @@ function HomePageContent({
           href={left || activeEdit ? undefined : headerHref}
           onNavigate={navigation.onNavigate}
           prefs={preference}
-          {...widgetOptions(kind, optionData)}
+          {...widgetOptions(t, kind, optionData)}
           showSpaceFilter={!left && !subjectSpaceId && takesSpaces(kind)}
           savedScopes={left ? [] : savedScopes}
           onPrefs={
@@ -2499,7 +2500,7 @@ function HomePageContent({
                     onPrefs={(preference) => {
                       changePreferences(read.itemId ?? read.kind, preference);
                     }}
-                    {...widgetOptions(read.kind, optionData, true)}
+                    {...widgetOptions(t, read.kind, optionData, true)}
                   />
                 )}
               <IconButton

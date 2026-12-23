@@ -29,7 +29,7 @@ export function joinToolLabel(code: string): string {
     : code;
 }
 
-function serverAddress(mcpAddress: string, server: string): string {
+export function serverAddress(mcpAddress: string, server: string): string {
   const input = server.trim();
   if (!input) return mcpAddress;
   const original = URL.parse(mcpAddress);

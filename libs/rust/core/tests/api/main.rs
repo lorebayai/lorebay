@@ -811,7 +811,7 @@ async fn assert_namespace_task_batches(fixture: &helpers::Fixture) -> anyhow::Re
             .agent_named(person, &format!("Worker {number}"))
             .await;
         let input = NewSpace::new(format!("Batch {number}"), None)?;
-        let space = create_space_for_agent(state, &agent, input).await?;
+        let space = create_space_for_agent(state, &agent, input, false).await?;
         wait_until_after(now_millis()).await;
         let task = state
             .run_write(async |write| {
@@ -2731,6 +2731,7 @@ async fn assert_solo_no_reviewer(fixture: &helpers::Fixture, state: &LibraryStat
         state,
         &fixture.agent,
         NewSpace::new("Solo".to_owned(), Some("solo".to_owned())).unwrap(),
+        false,
     )
     .await
     .unwrap();

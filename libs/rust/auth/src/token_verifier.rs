@@ -78,6 +78,11 @@ pub(crate) const AGENT_SIGN_IN_METHOD: &str = "agent_sign_in";
 pub(crate) const CLI_SIGN_IN_METHOD: &str = "cli_sign_in";
 pub(crate) const PASSKEY_METHOD: &str = "passkey";
 
+/// An outside token may name any method, so a passkey counts only on a session Lorebay issued.
+pub(crate) fn is_own_passkey(session: &session::Model) -> bool {
+    session.method == PASSKEY_METHOD && session.outside_session.is_none()
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct ServerTokenVerifier {

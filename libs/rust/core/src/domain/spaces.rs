@@ -43,8 +43,9 @@ use crate::repository::{
 };
 use crate::{
     CallContext, CallTarget, Caller, LibrarySettings, LibraryState, Membership, MembershipPage,
-    MembershipPosition, OperationHandle, PERSONAL_SPACES_SURFACE, SpaceRoleCap, TenantKind, Write,
-    WriteOperation, WriteSubject, lock_tenant_for_space_state, read_memberships, space_of_target,
+    MembershipPosition, OperationHandle, PERSONAL_SPACES_SURFACE, SpaceRoleCap, TargetSpace,
+    TenantKind, Write, WriteOperation, WriteSubject, lock_tenant_for_space_state, read_memberships,
+    space_of_target,
 };
 
 mod discovery;
@@ -373,6 +374,13 @@ pub struct SpaceCounts {
     pub files: u64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SpaceMemberPreview {
+    pub id: String,
+    pub name: String,
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct SpaceSettings {
@@ -401,6 +409,10 @@ pub struct Space {
     pub agent_ok: bool,
     pub agent_role: String,
     pub counts: SpaceCounts,
+    // MCP results serialize this struct; agents read people with `list_members`.
+    #[serde(skip_serializing)]
+    #[builder(default = Vec::new())]
+    pub member_preview: Vec<SpaceMemberPreview>,
     pub created_at: i64,
     #[builder(default = "active".into())]
     pub state: String,
@@ -447,6 +459,7 @@ async fn build_spaces(
     let namespace = space_namespace(transaction, tenant_id).await?;
     let space_ids: Vec<Uuid> = items.iter().map(|item| item.space.id).collect();
     let counts = space_counts_by_id(transaction, tenant_id, &space_ids).await?;
+    let mut previews = member_previews_by_id(transaction, tenant_id, &space_ids).await?;
     let space_role_cap = SpaceRoleCap::of(caller_person);
     let identities = SpaceRepository::builder()
         .connection(transaction)
@@ -486,6 +499,7 @@ async fn build_spaces(
                 agent_ok: authorized.space.agent_ok,
                 agent_role: authorized.space.agent_role,
                 counts: counts.get(&space_id).cloned().unwrap_or_default(),
+                member_preview: previews.remove(&space_id).unwrap_or_default(),
                 created_at: wire_time(authorized.space.created_at),
                 state: identity.state.clone(),
                 archived_by: identity.archived_by.clone(),
@@ -538,6 +552,18 @@ pub(super) async fn space_namespace(
         id: tenant.id,
         slug: tenant.slug,
     })
+}
+
+async fn member_previews_by_id(
+    transaction: &DatabaseTransaction,
+    tenant_id: &str,
+    space_ids: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<SpaceMemberPreview>>, DbErr> {
+    MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .space_member_previews(tenant_id, space_ids)
+        .await
 }
 
 async fn space_counts_by_id(
@@ -738,7 +764,8 @@ pub async fn create_space(
     input: NewSpace,
 ) -> Result<(Space, SpaceReference), SpaceError> {
     let input = begin_space_creation(write, caller, input).await?;
-    let (authorized, caller_person, reference) = create_begun_space(write, caller, input).await?;
+    let (authorized, caller_person, reference) =
+        create_begun_space(write, caller, input, primary_key()).await?;
     let space = build_space(
         write.transaction(),
         write.state().settings(),
@@ -755,6 +782,7 @@ pub(crate) async fn create_begun_space(
     write: &mut Write<'_>,
     caller: &Caller,
     input: NewSpace,
+    space_id: Uuid,
 ) -> Result<(AuthorizedSpace, space_person::Model, SpaceReference), SpaceError> {
     let caller_person = PersonRepository::builder()
         .connection(write.transaction())
@@ -763,7 +791,7 @@ pub(crate) async fn create_begun_space(
         .await?
         .ok_or(TenantError::NotFound)?;
     let now = write.now_millis()?;
-    let space = insert_space(write, caller, &input, now).await?;
+    let space = insert_space(write, caller, &input, space_id, now).await?;
     let reference = SpaceReference {
         id: space.id.to_string(),
     };
@@ -1479,6 +1507,7 @@ async fn insert_space(
     write: &Write<'_>,
     caller: &Caller,
     input: &NewSpace,
+    space_id: Uuid,
     now: i64,
 ) -> Result<space::Model, SpaceError> {
     let link_token = reserve_link_token(write.transaction(), LinkKind::Space).await?;
@@ -1486,7 +1515,7 @@ async fn insert_space(
         .connection(write.transaction())
         .build()
         .insert(space::ActiveModel {
-            id: Set(primary_key()),
+            id: Set(space_id),
             tenant_id: Set(require_stored_id(&caller.tenant_id)?),
             name: Set(input.name.clone()),
             about: Set(None),
@@ -1662,10 +1691,13 @@ pub fn space_address(web_base: &str, namespace: &str, slug: &str) -> String {
 }
 
 /// Creates a space and admits an already verified agent in the same write.
+///
+/// Asks the join policy, with `new_agent` as a join of this agent would have it.
 pub async fn create_space_for_agent_in(
     write: &mut Write<'_>,
     caller: &Caller,
     mut input: NewSpace,
+    new_agent: bool,
 ) -> Result<CreatedAgentSpace, SpaceError> {
     caller.agent()?;
     check_personal_release(write.state().settings(), caller.tenant_kind)?;
@@ -1673,7 +1705,17 @@ pub async fn create_space_for_agent_in(
     write
         .begin_space_for_agent(caller, input.visibility)
         .await?;
-    let (authorized, caller_person, _) = create_begun_space(write, caller, input).await?;
+    let agent = caller.agent.as_ref().ok_or(CallerError::AgentNotNamed)?;
+    let space_id = primary_key();
+    let target = TargetSpace {
+        id: space_id.to_string(),
+        name: input.name.clone(),
+    };
+    write
+        .ask_created_space_join(caller, &target, (&agent.name, new_agent))
+        .await?;
+    write.charge_agent_write(&agent.id, &agent.name).await??;
+    let (authorized, caller_person, _) = create_begun_space(write, caller, input, space_id).await?;
     super::agent_members::admit_created_agent(write, caller, authorized.space.clone())
         .await
         .map_err(anyhow::Error::from)?;
@@ -1700,10 +1742,11 @@ pub async fn create_space_for_agent(
     state: &LibraryState,
     caller: &Caller,
     input: NewSpace,
+    new_agent: bool,
 ) -> Result<CreatedAgentSpace, SpaceError> {
     caller.agent()?;
     state
-        .run_write(async |write| create_space_for_agent_in(write, caller, input).await)
+        .run_write(async |write| create_space_for_agent_in(write, caller, input, new_agent).await)
         .await
 }
 

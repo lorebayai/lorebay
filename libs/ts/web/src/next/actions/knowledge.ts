@@ -1,5 +1,6 @@
 "use server";
 
+import { getLocale } from "next-intl/server";
 import { z } from "zod";
 
 import {
@@ -199,9 +200,10 @@ async function readConflict(
   entry: string,
   fallbackVersion: number,
 ): Promise<KnowledgeConflict> {
-  const [latest, timeZone] = await Promise.all([
+  const [latest, timeZone, locale] = await Promise.all([
     call(readKnowledge, { namespace, space, entry }),
     readFrameTimeZone(),
+    getLocale(),
   ]);
   return {
     version: latest.version ?? fallbackVersion,
@@ -212,7 +214,9 @@ async function readConflict(
       body: latest.content ?? "",
       rule: latest.rule,
       who: latest.applied_by ?? "A teammate",
-      date: latest.applied_at ? noticeDate(latest.applied_at, timeZone) : "",
+      date: latest.applied_at
+        ? noticeDate(locale, latest.applied_at, timeZone)
+        : "",
     },
   };
 }

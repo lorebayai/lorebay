@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Undo2 } from "lucide-react";
 import { useState } from "react";
 import {
@@ -146,6 +147,7 @@ export function ReturnedAndFailed({
   seeAll,
   ...frameProps
 }: ReturnedAndFailedProps) {
+  const t = useTranslations();
   const [localOrder, setLocalOrder] = useState(defaultOrder);
   const frameOrder = orders.find(({ value }) => value === menu?.order?.value);
   const activeOrder = frameOrder?.value ?? order ?? localOrder;
@@ -208,7 +210,7 @@ export function ReturnedAndFailed({
             ? "The same as the 30 days before."
             : `${count.format(previous)} in the 30 days before.`
         }
-        table={barListTable(rows, {
+        table={barListTable(t, rows, {
           caption: chartName,
           rowColumn: "Goal",
           valueColumn: periods[0],

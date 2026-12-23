@@ -18,7 +18,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode, header};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_core::{
     ActorChannel, AllowAll, Allowance, ApproveRequestOutcome, CallContext, CallOperation,
     CallTarget, Caller, CallerPolicy, ChangeConsumer, DecidedRequest, Event, HeldJoin,
@@ -1473,8 +1473,7 @@ async fn pending_join_requires_lead_and_host_before_admission() -> Result<()> {
         };
         let request = agent_host_request(&auth.library, &host, alpha).await?;
         let approved = decide(&auth, "alice", alpha, &prompt.space.id, "ok").await?;
-        assert_eq!(approved["state"], "pending");
-        assert_eq!(approved["waiting_on"], json!([host.person_id]));
+        assert_eq!(approved["agent"]["connection"], "waiting_for_ok");
         assert_eq!(
             read_space(&auth.library, &waiting, &prompt.space.id)
                 .await
@@ -1488,6 +1487,103 @@ async fn pending_join_requires_lead_and_host_before_admission() -> Result<()> {
             "viewer"
         );
         assert_admission_events(&auth, Uuid::parse_str(&prompt.space.id)?).await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn disconnect_agent_answers_no_spaces_when_agent_is_named() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let alpha = seed_joined_agent(&auth, &prompt, &tool, "Alpha").await?;
+        let answer = post_keyed_json(
+            &auth,
+            "/namespaces/org-a/agents/alpha/disconnect",
+            json!({"confirm":true}),
+            (token(&alice)?, &Uuid::now_v7().to_string()),
+            StatusCode::OK,
+        )
+        .await?;
+        assert_eq!(answer["agent"]["id"], alpha);
+        assert_eq!(answer["agent"]["connection"], "disconnected");
+        assert_eq!(answer["agent"]["spaces"], json!([]));
+        assert_eq!(answer["agent"]["private_spaces"], 0);
+        assert_eq!(answer["agent"]["sign_ins"], json!([]));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn decline_agent_counts_only_private_spaces_reader_cannot_find() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice", "bob"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let sponsor = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let lead = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let private =
+            NewSpace::new("Private room".into(), None)?.with_visibility(SpaceVisibility::Private);
+        let open = NewSpace::new("Open room".into(), None)?;
+        let mut alpha = String::new();
+        for space in [private, open] {
+            let space = create_space_as_owner(&auth.library, &sponsor, space).await?;
+            let prompt = get_space_join_prompt(&auth.library, &sponsor, &space.id).await?;
+            alpha = seed_joined_agent(&auth, &prompt, &tool, "Alpha").await?;
+        }
+        let team = team_requiring_lead(&auth, &lead).await?;
+        lorebay_core::add_space_member(
+            &auth.library,
+            &lead,
+            &team.space.id,
+            "alice",
+            SpaceRole::Contributor,
+        )
+        .await?;
+        join(
+            &auth,
+            token(&tool)?,
+            (&team.space.id, &team.join_code),
+            "Alpha",
+            StatusCode::ACCEPTED,
+        )
+        .await?;
+        let declined = decide(&auth, "bob", &alpha, &team.space.id, "decline").await?;
+        let listed = declined["agent"]["spaces"].as_array().context("spaces")?;
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0]["name"], "Open room");
+        assert_eq!(declined["agent"]["private_spaces"], 1);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn ok_agent_answers_same_record_for_sponsor_and_other_decider() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice", "bob"]).await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let lead = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let prompt = team_requiring_lead(&auth, &lead).await?;
+        let (_, agent_ids) = join_sponsor_agents(&auth, &lead, &prompt, &["Alpha"]).await?;
+        change_space_member_role(
+            &auth.library,
+            &lead,
+            &prompt.space.id,
+            "alice",
+            SpaceRole::Owner,
+        )
+        .await?;
+        let decided = decide(&auth, "bob", &agent_ids[0], &prompt.space.id, "ok").await?;
+        let repeated = decide(&auth, "alice", &agent_ids[0], &prompt.space.id, "ok").await?;
+        assert_eq!(decided["agent"]["spaces"][0]["id"], prompt.space.id);
+        assert_eq!(decided["agent"]["sign_ins"], json!([]));
+        assert_eq!(repeated["agent"], decided["agent"]);
+        Ok(())
     })
     .await
 }
@@ -1752,7 +1848,7 @@ async fn cli_ok_leaves_join_pending_until_browser_approval() -> Result<()> {
         let browser = create_browser_session(&auth, "alice").await?;
         let approved =
             post_keyed_json(&auth, &path, body, (token(&browser)?, &key), StatusCode::OK).await?;
-        assert_eq!(approved["state"], "active");
+        assert_eq!(approved["agent"]["spaces"][0]["id"], prompt.space.id);
         Ok(())
     })
     .await
@@ -2029,7 +2125,7 @@ async fn assert_closed_and_solo_ok(
         StatusCode::OK,
     )
     .await?;
-    assert_eq!(by_name["state"], "active");
+    assert_eq!(by_name["agent"]["spaces"][0]["id"], space_id);
     Ok(())
 }
 
@@ -3365,9 +3461,14 @@ async fn unused_connections_return_to_use_and_end_once_after_a_later_cycle() -> 
         )
         .await?;
         assert_eq!(super::tokens::run_cleanup(&auth).await?.agent_sign_ins, 0);
+        let unused_sign_in = connection_history(&auth, &person, sid).await?;
+        assert_eq!(unused_sign_in["state"], "unused");
+        let time = |member: &str| -> Result<DateTime<Utc>> {
+            Ok(unused_sign_in[member].as_str().context("time")?.parse()?)
+        };
         assert_eq!(
-            connection_history(&auth, &person, sid).await?["state"],
-            "unused"
+            time("disconnects_at")? - time("created_at")?,
+            TimeDelta::days(90)
         );
         let owner = token_caller(&auth, token(&person)?, "org-a").await?;
         let (org_s, pid) = (org.to_string(), owner.person_id.as_str());
@@ -3405,6 +3506,7 @@ async fn unused_connections_return_to_use_and_end_once_after_a_later_cycle() -> 
         assert_eq!(active["first_used_at"], expected);
         assert_eq!(active["last_used_at"], expected);
         assert_eq!(active["state"], "live");
+        assert_eq!(active.get("disconnects_at"), None);
         let space = create_space_as_owner(
             &auth.library,
             &owner,
@@ -7267,10 +7369,8 @@ async fn lead_decision_names_sponsor_as_recipient() -> Result<()> {
         let prompt = team_requiring_lead(&auth, &lead).await?;
         let (sponsor_id, agent_ids) =
             join_sponsor_agents(&auth, &lead, &prompt, &["Alpha", "Beta"]).await?;
-        assert_eq!(
-            decide(&auth, "bob", &agent_ids[0], &prompt.space.id, "ok").await?["state"],
-            "active"
-        );
+        let approved = decide(&auth, "bob", &agent_ids[0], &prompt.space.id, "ok").await?;
+        assert_eq!(approved["agent"]["spaces"][0]["id"], prompt.space.id);
         assert_eq!(
             decide(&auth, "bob", &agent_ids[1], &prompt.space.id, "decline").await?["outcome"],
             "done"
@@ -7304,7 +7404,7 @@ async fn lead_ok_names_no_recipient_while_server_ok_is_pending() -> Result<()> {
         let prompt = held_team(&harness, &mut auth, (&lead, &host)).await?;
         let (_, agent_ids) = join_sponsor_agents(&auth, &lead, &prompt, &["Alpha"]).await?;
         let approved = decide(&auth, "bob", &agent_ids[0], &prompt.space.id, "ok").await?;
-        assert_eq!(approved["state"], "pending");
+        assert_eq!(approved["agent"]["connection"], "waiting_for_ok");
         let space = Uuid::parse_str(&prompt.space.id)?;
         let events = wait_for_events(auth.database.connection(), 1, |event| {
             event.refs.space_id == Some(space) && event.kind == "agent.ok_given"

@@ -1,3 +1,4 @@
+import { getLocale } from "next-intl/server";
 import "server-only";
 
 import { host } from "@host";
@@ -145,6 +146,7 @@ async function destination(slug: string): Promise<string> {
 }
 
 export function offerDraft(
+  locale: string,
   link: SetupLink,
   timeZone: string,
   selected: readonly unknown[],
@@ -152,7 +154,7 @@ export function offerDraft(
 ): OfferDraft {
   return {
     revision: link.revision,
-    offer: { ...setupLinkOffer(link, timeZone), email },
+    offer: { ...setupLinkOffer(locale, link, timeZone), email },
     acceptance: link.acceptance,
     selected:
       link.open_spaces
@@ -176,7 +178,13 @@ async function refreshOffer(
       detail,
       draft: await continueOffer(
         { ...context, link: updated },
-        offerDraft(updated, context.timeZone, draft.selected, context.email),
+        offerDraft(
+          await getLocale(),
+          updated,
+          context.timeZone,
+          draft.selected,
+          context.email,
+        ),
       ),
     };
   } catch (error) {
@@ -213,7 +221,13 @@ async function acceptSetupLinkAction(
   const { code, link, path, timeZone } = context;
   const attempt = acceptAttempt(form, previous?.attempt);
   const draft = {
-    ...offerDraft(link, timeZone, attempt?.spaces ?? [], context.email),
+    ...offerDraft(
+      await getLocale(),
+      link,
+      timeZone,
+      attempt?.spaces ?? [],
+      context.email,
+    ),
     reloadRequired: previous?.draft?.reloadRequired,
   };
   if (!(await mayUseSetupLink(context)))

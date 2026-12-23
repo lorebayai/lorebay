@@ -60,12 +60,12 @@ impl AccountInbound {
         verified_at: DateTime<Utc>,
     ) -> Result<PreparedWrite<()>, InboundError> {
         let prepared = self
-            .apply_email_change(transaction, account_id, email, verified_at)
+            .apply_email_change(transaction, account_id, email.clone(), verified_at)
             .await?;
         AccountEmailChangeRepository::builder()
             .connection(transaction)
             .build()
-            .delete_started_before(account_id, verified_at.fixed_offset())
+            .delete_confirmed(account_id, &email, verified_at.fixed_offset())
             .await?;
         Ok(prepared)
     }

@@ -33,7 +33,8 @@ mod tasks;
 mod users;
 
 pub(super) use pages::{
-    Listing, api_path, display_field, display_value, list_page, next_page, page_outcome, read_page,
+    Listing, api_path, display_field, display_value, list_page, list_page_with_total, next_page,
+    page_outcome, read_page, shown_of_total,
 };
 
 pub(crate) async fn run(
@@ -79,9 +80,9 @@ pub(crate) async fn run(
         Command::Search { words, space } => search::run(&store, &words, space.as_deref()).await,
         Command::Space { command } => spaces::run(command, &store, mode).await,
         Command::Status => status::run(&store).await,
-        Command::Task { command } => tasks::run(command, &store).await,
+        Command::Task { command } => tasks::run(command, &store, mode).await,
         Command::Unsupported(arguments) => Err(unsupported(&arguments)),
-        Command::Person { command } => users::run(command, &store).await,
+        Command::Person { command } => users::run(command, &store, mode).await,
         Command::Logout => {
             if let Some(agent) = &store.agent {
                 return agent_shell::refuse_person_only(&store, agent, "logout").await;
@@ -89,7 +90,7 @@ pub(crate) async fn run(
             http::logout(&store).await?;
             Ok(Outcome::completion("Signed out."))
         }
-        Command::Agent { command } => agents::run(command, &store).await,
+        Command::Agent { command } => agents::run(command, &store, mode).await,
     }
 }
 

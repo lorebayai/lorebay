@@ -1,3 +1,4 @@
+import { englishTranslator } from "./translator";
 import { routePath } from "../routes";
 import { world } from "@lorebay/ui/story-data";
 import { ageText, type Request } from "../views/spaces/requests/request";
@@ -149,7 +150,7 @@ export function requestInventory(
           asker: original?.who ?? (review ? taskReviewAsker(task) : task.agent),
           askerSponsor: task.sponsor,
           assignedTo: ask.answerer,
-          age: age ?? ageText(minutes),
+          age: age ?? ageText(englishTranslator, minutes),
           minutes,
           question: ask.title,
           ...(fromPerson && { person: true }),

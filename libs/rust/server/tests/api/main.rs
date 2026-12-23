@@ -16,6 +16,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 // Startup migrates a fresh database on the Postgres server every scenario shares, slow on a loaded runner.
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 
+mod agent_creates;
 mod audit_events;
 mod auth_boundary;
 mod bases;
@@ -36,6 +37,7 @@ mod release;
 mod route_limits;
 mod second_step;
 mod server_settings;
+mod sign_in_attempts;
 mod sign_in_cleanup;
 mod web_proxy;
 mod writes;

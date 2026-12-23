@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import type { Translate } from "../../../../messages";
 import {
   mergeProps,
   renderElement,
@@ -60,7 +62,9 @@ const money = new Intl.NumberFormat("en-US", {
   currency: "USD",
 });
 const subscriptionLabel = "On a subscription";
-export const cumulativeSpendLabel = "Total to date";
+export function cumulativeSpendLabel(t: Translate) {
+  return t("ui.agents.spend.totalToDate");
+}
 
 function reportingExplanation(
   { name, vendor, harness }: SpendFigureAgent,
@@ -175,6 +179,7 @@ export function SpendFigure({
   render,
   ...props
 }: SpendFigureProps) {
+  const t = useTranslations();
   const { name, vendor, harness, letter, tone, provenance } = agent;
   const harnessName = harness ?? vendor;
   const stat = variant === "stat";
@@ -203,7 +208,7 @@ export function SpendFigure({
       <StatFigure
         name={`${name}'s spend ${cumulative ? "to date" : "today"}`}
         value={amount}
-        label={`${cumulative ? cumulativeSpendLabel : "today"} · ${report.age} ago`}
+        label={`${cumulative ? cumulativeSpendLabel(t) : "today"} · ${report.age} ago`}
       />
     ) : report.kind === "subscription" ? (
       <p className={styles.subscriptionStat}>{subscriptionLabel}</p>
@@ -275,7 +280,7 @@ export function SpendFigure({
                   <p className={styles.value}>
                     <b>{amount}</b>
                     <small>
-                      {cumulative && `${cumulativeSpendLabel} · `}
+                      {cumulative && `${cumulativeSpendLabel(t)} · `}
                       {report.age} ago
                     </small>
                   </p>

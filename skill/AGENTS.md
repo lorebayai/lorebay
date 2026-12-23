@@ -25,7 +25,11 @@ Follow these playbook fragments:
   `version`, that Codex declares no `mcpServers` and Claude's `mcpServers` uses
   only `${user_config.<key>}` placeholders declared in `userConfig`, and that
   no file under `skill/`, `.claude-plugin/` or `.agents/` (outside
-  `skill/tests/`) embeds a server URL or MCP endpoint path.
+  `skill/tests/`) embeds a server URL or MCP endpoint path. It also checks that
+  Antigravity's manifest `.antigravity-plugin/plugin.json` shares that
+  metadata, lists only `./lorebay` and has no `hooks`, `mcpServers`,
+  `userConfig` or `version`, and that every command in `hooks.json`, which
+  Antigravity reads, names an executable `./` file and ends in `antigravity`.
 - Plugin files stay out of `lorebay/`.
 - The skill's text uses no harness-specific syntax, such as a tool namespace
   or a skill mention, so one copy serves every harness. It names the tools by

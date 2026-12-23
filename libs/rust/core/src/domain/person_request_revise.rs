@@ -5,6 +5,7 @@ use typed_builder::TypedBuilder;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{clean_changes, ensure_path_available};
 use super::person_request_apply::{LockedProposalChild, lock_parent_child};
+use super::person_request_revisions::revision_of;
 use super::person_requests::{person_request_result, unknown_request};
 use super::time::now_millis;
 use super::{
@@ -15,7 +16,8 @@ use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{space_knowledge, space_knowledge_proposal, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{
-    KnowledgeProposalRepository, KnowledgeRepository, PersonRequestRepository,
+    KnowledgeProposalRepository, KnowledgeProposalRevisionRepository, KnowledgeRepository,
+    PersonRequestRepository,
 };
 use crate::{CallTarget, Caller, TargetKind, TextSanitizer, Write, WriteOperation};
 
@@ -223,6 +225,11 @@ async fn refresh_proposal(
     changes: Option<KnowledgeChanges>,
     entry: &space_knowledge::Model,
 ) -> Result<(space_knowledge_proposal::Model, bool), PersonRequestError> {
+    KnowledgeProposalRevisionRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .insert(revision_of(&proposal))
+        .await?;
     let was_outdated = proposal.action != "create"
         && (proposal.base_version != entry.latest_version
             || proposal.base_path.as_ref() != Some(&entry.path)

@@ -1,3 +1,4 @@
+import { useLocale, useTranslations } from "#translator";
 import {
   Pages,
   date,
@@ -49,6 +50,8 @@ export function HomeThisWeek({
     galleryRequests: readonly WidgetRequest[];
   };
 }) {
+  const words = healthWords(useTranslations());
+  const dayFormat = date(useLocale());
   const asOfDay = Date.parse(data.today);
   const subjectGoals = followAlong
     ? [
@@ -80,7 +83,7 @@ export function HomeThisWeek({
           title: goal.name,
           space: goal.space,
           label: "Goal",
-          detail: healthWords[goal.state] ?? goal.state,
+          detail: words[goal.state] ?? goal.state,
           href: `${spacePath(spaces, goal.space)}/goals/${goal.key}`,
           at,
           health: goal.state,
@@ -129,10 +132,10 @@ export function HomeThisWeek({
     const dueDate = new Date(deadline.at);
     const when =
       deadline.at < asOfDay
-        ? `${date.format(deadline.at)} · overdue`
+        ? `${dayFormat.format(deadline.at)} · overdue`
         : deadline.kind === "request" && deadline.at < asOfDay + day
           ? `in ${relativeAge((deadline.at - data.asOf) / minute)}`
-          : date.format(deadline.at);
+          : dayFormat.format(deadline.at);
     const body = (
       <>
         <span className={css.nextDate} aria-hidden="true">
@@ -164,7 +167,7 @@ export function HomeThisWeek({
         onClick={() => {
           onOpen(
             deadline.title,
-            `${deadline.detail} · Due ${date.format(deadline.at)}`,
+            `${deadline.detail} · Due ${dayFormat.format(deadline.at)}`,
             deadline.href,
           );
         }}
@@ -186,7 +189,7 @@ export function HomeThisWeek({
           role="img"
           aria-label="Seven day deadline strip"
           data-size={size}
-          aria-description={`Today is ${date.format(asOfDay)}. ${String(upcoming.length)} ${upcoming.length === 1 ? "deadline" : "deadlines"}. ${upcoming.map(({ at, title, label, health }) => `${title}, ${label} due ${date.format(at)}${health ? `, ${healthWords[health] ?? health}` : ""}`).join(" · ")}`}
+          aria-description={`Today is ${dayFormat.format(asOfDay)}. ${String(upcoming.length)} ${upcoming.length === 1 ? "deadline" : "deadlines"}. ${upcoming.map(({ at, title, label, health }) => `${title}, ${label} due ${dayFormat.format(at)}${health ? `, ${words[health] ?? health}` : ""}`).join(" · ")}`}
         >
           {Array.from({ length: 7 }, (_, index) => {
             const at = asOfDay + index * day;

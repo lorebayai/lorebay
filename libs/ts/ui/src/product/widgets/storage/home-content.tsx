@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale } from "#translator";
 import {
   StorageBar,
   formatStorage,
@@ -39,6 +40,7 @@ function largestParts(parts: readonly StoragePart[], limit: number) {
 }
 
 export function HomeStorage({ usage, parts, size, phone, preview }: Props) {
+  const locale = useLocale();
   if (!usage)
     return (
       <Empty
@@ -66,7 +68,7 @@ export function HomeStorage({ usage, parts, size, phone, preview }: Props) {
           rows={shown.map(({ id, label, gb }) => ({
             id,
             title: label,
-            mark: formatStorage(gb, limitGb),
+            mark: formatStorage(locale, gb, limitGb),
           }))}
         />
       )}

@@ -2,16 +2,16 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::addressing::{self, Space};
-use crate::args::{AgentCommand, Page};
+use crate::args::{AgentCommand, OutputMode, Page};
 use crate::constants::{AGENT_GROUP, NAMESPACES, OUTCOME_WAITING};
 use crate::credentials::{Session, Store};
 use crate::error::Result;
 use crate::http::Http;
 use crate::output::{self, Field, Fields, Outcome};
 
-use super::{Listing, api_path, display_field, display_value, list_page};
+use super::{Listing, api_path, display_field, display_value, list_page, list_page_with_total};
 
-pub(super) async fn run(command: AgentCommand, store: &Store) -> Result<Outcome> {
+pub(super) async fn run(command: AgentCommand, store: &Store, mode: OutputMode) -> Result<Outcome> {
     match command {
         AgentCommand::Decline { agent, space } => decline(store, &agent, space.as_deref()).await,
         AgentCommand::Disconnect {
@@ -24,9 +24,10 @@ pub(super) async fn run(command: AgentCommand, store: &Store) -> Result<Outcome>
         }
         AgentCommand::List(page) => {
             let session = addressing::resolve_sign_in(store, AGENT_GROUP)?;
-            list_page(
+            list_page_with_total(
                 &session,
                 page,
+                mode,
                 Listing::builder()
                     .path(api_path(&[
                         NAMESPACES,
@@ -110,8 +111,14 @@ async fn sign_ins(
             .path(api_path(&segments)?)
             .command(command)
             .query(query)
-            .columns(vec!["ID", "Tool", "State", "Last use"])
-            .fields(vec!["id", "tool", "state", "last_used_at"])
+            .columns(vec!["ID", "Tool", "State", "Last use", "Disconnects"])
+            .fields(vec![
+                "id",
+                "tool",
+                "state",
+                "last_used_at",
+                "disconnects_at",
+            ])
             .display_field(sign_in_field as fn(&Value, &str) -> String)
             .build(),
     )
@@ -356,6 +363,8 @@ fn connection_lines(value: &Value) -> String {
                 .iter()
                 .map(|(label, value)| format!("{label}: {value}"))
                 .collect::<Vec<_>>();
+            let disconnects_at = connection["disconnects_at"].as_str();
+            lines.extend(disconnects_at.map(|at| format!("Disconnects: {at}")));
             lines.push(format!(
                 "Posting: {} (set by {})",
                 connection["posts"],

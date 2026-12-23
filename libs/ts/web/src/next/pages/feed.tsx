@@ -14,6 +14,7 @@ import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
 import { slotContext } from "../../slots";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
 import { FeedClient } from "./feed-client";
 import { feedQuery, readFeed } from "./feed-data";
 import LinkNoticePage from "./link-notice";
@@ -58,7 +59,7 @@ async function readFeedLocation(route: Params, address: string) {
   };
 }
 
-export default async function FeedPage({
+async function FeedPage({
   params,
   searchParams,
 }: {
@@ -160,3 +161,8 @@ export default async function FeedPage({
     </>
   );
 }
+
+export default withAreas(
+  ["agents", "catchUp", "files", "requests", "spaces"],
+  FeedPage,
+);

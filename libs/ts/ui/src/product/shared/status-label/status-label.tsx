@@ -1,8 +1,10 @@
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
   type PartProps,
 } from "@ui-sdk/react/primitive";
+import type { Translate } from "../../../../messages";
 import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import {
   StateChip,
@@ -13,113 +15,146 @@ import { partClassName } from "../../../styles/part-class-name";
 import { InlineOverflow } from "../../../styles/inline-overflow";
 import styles from "./status-label.module.css";
 
-type StatusContext = { name?: string; since?: string; count?: string };
+type StatusContext = {
+  name?: string;
+  self: "yes" | "no";
+  since?: string;
+  count?: string;
+};
 type StatusDisplay = readonly [
-  label: string | ((context: StatusContext) => string),
+  label:
+    | Parameters<Translate>[0]
+    | ((t: Translate, context: StatusContext) => string),
   presentation: StateChipTone | "face" | "word" | "failure-word",
   appearance?: StateChipAppearance,
 ];
 
-function waiting({ name }: StatusContext) {
-  return name ? `Waiting on ${name}` : "Waiting";
+function waiting(t: Translate, { name, self }: StatusContext) {
+  return name
+    ? t("ui.shared.statusLabel.waitingOn", { name, self })
+    : t("ui.shared.statusLabel.waiting");
 }
 
-function blocked({ name }: StatusContext) {
-  return name ? `Blocked by ${name}` : "Blocked";
+function blocked(t: Translate, { name, self }: StatusContext) {
+  return name
+    ? t("ui.shared.statusLabel.blockedBy", { name, self })
+    : t("ui.shared.statusLabel.blocked");
 }
 
-function quiet({ since }: StatusContext) {
-  return since ? `Quiet for ${since}` : "Quiet";
+function quiet(t: Translate, { since }: StatusContext) {
+  return since
+    ? t("ui.shared.statusLabel.quietFor", { since })
+    : t("ui.shared.statusLabel.quiet");
 }
 
 const statuses = {
   goal: {
-    on: ["On track", "on"],
-    risk: ["At risk", "risk"],
-    off: ["Off track", "off"],
-    missing: ["Update missing", "neutral"],
-    blocked: ["Blocked", "risk"],
-    proposed: ["Proposed", "info"],
-    achieved: ["Achieved", "on"],
-    dropped: ["Dropped", "neutral"],
-    new: ["New", "info"],
-    repeating: ["Repeating", "neutral"],
-    "over-budget": ["Over budget", "risk"],
+    on: ["ui.shared.statusLabel.onTrack", "on"],
+    risk: ["ui.shared.statusLabel.atRisk", "risk"],
+    off: ["ui.shared.statusLabel.offTrack", "off"],
+    missing: ["ui.shared.statusLabel.updateMissing", "neutral"],
+    blocked: ["ui.shared.statusLabel.blocked", "risk"],
+    proposed: ["ui.shared.statusLabel.proposed", "info"],
+    achieved: ["ui.shared.statusLabel.achieved", "on"],
+    dropped: ["ui.shared.statusLabel.dropped", "neutral"],
+    new: ["ui.shared.statusLabel.new", "info"],
+    repeating: ["ui.shared.statusLabel.repeating", "neutral"],
+    "over-budget": ["ui.shared.statusLabel.overBudget", "risk"],
   },
   task: {
-    planned: ["Planned", "neutral"],
-    working: ["Working", "info"],
+    planned: ["ui.shared.statusLabel.planned", "neutral"],
+    working: ["ui.shared.statusLabel.working", "info"],
     waiting: [waiting, "face"],
-    done: ["Done", "on"],
-    failed: ["Failed", "off"],
-    canceled: ["Canceled", "neutral", "struck"],
+    done: ["ui.shared.statusLabel.done", "on"],
+    failed: ["ui.shared.statusLabel.failed", "off"],
+    canceled: ["ui.shared.statusLabel.canceled", "neutral", "struck"],
     quiet: [quiet, "neutral"],
     blocked: [blocked, "neutral"],
   },
   agent: {
-    "waiting-you": ["Waiting on you", "word"],
-    working: ["Working", "word"],
+    "waiting-you": ["ui.shared.statusLabel.waitingOnYou", "word"],
+    working: ["ui.shared.statusLabel.working", "word"],
     waiting: [waiting, "word"],
     blocked: [blocked, "word"],
-    failed: ["Failed", "failure-word"],
+    failed: ["ui.shared.statusLabel.failed", "failure-word"],
     quiet: [quiet, "word"],
-    idle: [({ since }) => (since ? `Idle ${since}` : "Idle"), "word"],
+    idle: [
+      (t, { since }) =>
+        since
+          ? t("ui.shared.statusLabel.idleFor", { since })
+          : t("ui.shared.statusLabel.idle"),
+      "word",
+    ],
   },
   request: {
     waiting: [waiting, "face"],
-    answered: ["Answered", "on"],
-    approved: ["Approved", "on"],
-    declined: ["Declined", "neutral"],
-    withdrawn: ["Withdrawn", "neutral"],
-    stale: ["Stale", "neutral"],
-    "taken-back": ["Taken back", "neutral"],
-    handed: [({ name }) => (name ? `Handed to ${name}` : "Handed"), "face"],
-    "not-me": ["Not me", "neutral"],
+    answered: ["ui.shared.statusLabel.answered", "on"],
+    approved: ["ui.shared.statusLabel.approved", "on"],
+    declined: ["ui.shared.statusLabel.declined", "neutral"],
+    withdrawn: ["ui.shared.statusLabel.withdrawn", "neutral"],
+    stale: ["ui.shared.statusLabel.stale", "neutral"],
+    "taken-back": ["ui.shared.statusLabel.takenBack", "neutral"],
+    handed: [
+      (t, { name, self }) =>
+        name
+          ? t("ui.shared.statusLabel.handedTo", { name, self })
+          : t("ui.shared.statusLabel.handed"),
+      "face",
+    ],
+    "not-me": ["ui.shared.statusLabel.notMe", "neutral"],
   },
   file: {
-    draft: ["Draft", "neutral", "draft"],
-    current: ["Current", "on"],
-    "cant-open": ["Can't open", "off"],
+    draft: ["ui.shared.statusLabel.draft", "neutral", "draft"],
+    current: ["ui.shared.statusLabel.current", "on"],
+    "cant-open": ["ui.shared.statusLabel.cantOpen", "off"],
   },
   review: {
-    "to-review": ["To review", "info"],
-    accepted: ["Accepted", "on"],
-    returned: ["Returned", "risk"],
-    declined: ["Declined", "neutral"],
+    "to-review": ["ui.shared.statusLabel.toReview", "info"],
+    accepted: ["ui.shared.statusLabel.accepted", "on"],
+    returned: ["ui.shared.statusLabel.returned", "risk"],
+    declined: ["ui.shared.statusLabel.declined", "neutral"],
     delivered: [
-      ({ name }) => (name ? `Delivered to ${name}` : "Delivered"),
+      (t, { name, self }) =>
+        name
+          ? t("ui.shared.statusLabel.deliveredTo", { name, self })
+          : t("ui.shared.statusLabel.delivered"),
       "word",
     ],
   },
   verified: {
-    checked: ["Checked", "on"],
-    "claimed-pass": ["Claimed pass", "neutral"],
-    failed: ["Failed", "off"],
-    "not-run": ["Not run", "neutral"],
+    checked: ["ui.shared.statusLabel.checked", "on"],
+    "claimed-pass": ["ui.shared.statusLabel.claimedPass", "neutral"],
+    failed: ["ui.shared.statusLabel.failed", "off"],
+    "not-run": ["ui.shared.statusLabel.notRun", "neutral"],
   },
   knowledge: {
-    "to-review": ["To review", "info"],
-    current: ["Current", "on"],
-    stale: ["Stale", "neutral"],
-    draft: ["Draft", "neutral", "draft"],
-    changed: ["Changed since you looked", "info"],
-    "new-waiting": ["New, waiting", "info"],
+    "to-review": ["ui.shared.statusLabel.toReview", "info"],
+    current: ["ui.shared.statusLabel.current", "on"],
+    stale: ["ui.shared.statusLabel.stale", "neutral"],
+    draft: ["ui.shared.statusLabel.draft", "neutral", "draft"],
+    changed: ["ui.shared.statusLabel.changed", "info"],
+    "new-waiting": ["ui.shared.statusLabel.newWaiting", "info"],
   },
   invitation: {
-    pending: ["Invited", "info"],
+    pending: ["ui.shared.statusLabel.invited", "info"],
   },
   flag: {
-    change: ["Change waiting", "info"],
+    change: ["ui.shared.statusLabel.changeWaiting", "info"],
     broken: [
-      ({ count }) => {
-        if (!count) return "Links broken";
-        return count === "1" ? "1 link broken" : `${count} links broken`;
-      },
+      (t, { count }) =>
+        count
+          ? t("ui.shared.statusLabel.brokenCount", {
+              count,
+              number: Number(count),
+            })
+          : t("ui.shared.statusLabel.linksBroken"),
       "risk",
     ],
     "review-passed": [
-      ({ since }) =>
-        since ? `Review date passed · ${since}` : "Review date passed",
+      (t, { since }) =>
+        since
+          ? t("ui.shared.statusLabel.reviewDatePassedOn", { since })
+          : t("ui.shared.statusLabel.reviewDatePassed"),
       "neutral",
     ],
   },
@@ -145,32 +180,35 @@ export type StatusLabelProps = Omit<PartProps<"span">, "children"> &
 
 const displays: Record<StatusObject, Record<string, StatusDisplay>> = statuses;
 
-export function resolveStatusLabel({
-  object,
-  state,
-  who,
-  viewer,
-  since,
-  count,
-}: Pick<
-  StatusLabelProps,
-  "object" | "state" | "who" | "viewer" | "since" | "count"
->) {
+export function resolveStatusLabel(
+  t: Translate,
+  {
+    object,
+    state,
+    who,
+    viewer,
+    since,
+    count,
+  }: Pick<
+    StatusLabelProps,
+    "object" | "state" | "who" | "viewer" | "since" | "count"
+  >,
+) {
   const display = displays[object][state];
   if (!display) return null;
 
   const [template, presentation, appearance] = display;
   const recipient = who?.trim();
-  const name =
-    recipient && recipient === viewer ? "you" : recipient?.split(/\s+/u)[0];
+  const self = recipient && recipient === viewer ? "yes" : "no";
   const label =
     typeof template === "function"
-      ? template({
-          name,
+      ? template(t, {
+          name: recipient?.split(/\s+/u)[0],
+          self,
           since: since?.trim(),
           count: String(count ?? "").trim(),
         })
-      : template;
+      : t(template);
 
   return { label, presentation, appearance, recipient };
 }
@@ -186,7 +224,8 @@ export function StatusLabel({
   className,
   ...props
 }: StatusLabelProps) {
-  const display = resolveStatusLabel({
+  const t = useTranslations();
+  const display = resolveStatusLabel(t, {
     object,
     state,
     who,

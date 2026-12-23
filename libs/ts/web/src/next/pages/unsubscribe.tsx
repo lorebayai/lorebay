@@ -21,6 +21,7 @@ import {
 } from "../../views/catch-up/notifications/unsubscribe/unsubscribe-view";
 import { keepEmailSettings, unsubscribeAction } from "../actions/unsubscribe";
 import { withAuthPageRetry } from "../auth/auth-page";
+import { withAreas } from "../messages";
 import { noticeWayBack } from "./notice-namespace";
 import { UnsubscribeClient } from "./unsubscribe-client";
 
@@ -53,7 +54,7 @@ function displayCategory(token: string): UnsubscribeCategory | undefined {
   if (category === "digest") return "digest";
 }
 
-export default withAuthPageRetry(async function UnsubscribePage({
+const Page = withAuthPageRetry(async function UnsubscribePage({
   searchParams,
 }: {
   searchParams: Promise<{ token?: string | string[] }>;
@@ -117,3 +118,5 @@ export default withAuthPageRetry(async function UnsubscribePage({
     />
   );
 });
+
+export default withAreas(["account", "catchUp"], Page);

@@ -13,7 +13,7 @@ use crate::{Config, IssuerConfig};
 
 use keys::{KeysError, SigningKeys};
 
-pub(crate) use claims::OutsideToken;
+pub(crate) use claims::{OutsideToken, valid_method};
 
 mod claims;
 mod keys;
