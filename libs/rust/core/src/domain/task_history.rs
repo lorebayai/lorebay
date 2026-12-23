@@ -146,7 +146,9 @@ pub(super) async fn checkpoint_preview(
                     return Ok(preview);
                 }
                 let room = CHECKPOINT_PREVIEW_MAX_CHARACTERS - used - digits;
-                let (line, cut_size) = cut_body(&mut checkpoint, room, size)?;
+                let Some((line, cut_size)) = cut_body(&mut checkpoint, room, size)? else {
+                    return Ok(preview);
+                };
                 preview.body_cut = Some(line);
                 taken = cut_size;
             }
@@ -159,13 +161,15 @@ pub(super) async fn checkpoint_preview(
 }
 
 /// Cuts the body to its longest start that fits in `room` beside the line that says so.
-/// Returns that line and the characters both take.
+/// Returns that line and the characters both take, or none when no cut can fit.
 fn cut_body(
     checkpoint: &mut Checkpoint,
     room: usize,
     size: CheckpointSize,
-) -> anyhow::Result<(String, usize)> {
-    let body = checkpoint.body.take().unwrap_or_default();
+) -> anyhow::Result<Option<(String, usize)>> {
+    let Some(body) = checkpoint.body.take() else {
+        return Ok(None);
+    };
     let total = body.chars().count();
     let mut cut_to = |kept: usize| -> anyhow::Result<(String, usize)> {
         checkpoint.body = Some(body.chars().take(kept).collect());
@@ -186,5 +190,6 @@ fn cut_body(
             fits = middle;
         }
     }
-    cut_to(fits)
+    let cut = cut_to(fits)?;
+    Ok((cut.1 <= room).then_some(cut))
 }
