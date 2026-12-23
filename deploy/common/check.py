@@ -11,17 +11,15 @@ from helpers import HERE, render, run, without_comments
 for source in HERE.parent.rglob("*.py"):
     compile(source.read_bytes(), str(source), "exec")
 rendered = render("lorebay.example.com", "/check")
-for name, endpoint in [("registration", "register"), ("device", "device")]:
-    block = re.search(
-        rf'map "\$request_method:\$uri" \$lorebay_{name} \{{(.*?)\n\}}',
-        rendered, re.S,
-    )
-    assert block is not None, f"Missing {name} map"
-    entries = dict(re.findall(
-        r'^\s*"([^"\n]+)"\s+(\$lorebay_caller);\s*$', block[1], re.M,
-    ))
-    assert entries == {f"POST:/api/oauth/{endpoint}": "$lorebay_caller"}, name
-    assert re.search(r'default\s+"";', block[1]), name
+block = re.search(
+    r'map "\$request_method:\$uri" \$lorebay_device \{(.*?)\n\}', rendered, re.S,
+)
+assert block is not None, "Missing device map"
+entries = dict(re.findall(
+    r'^\s*"([^"\n]+)"\s+(\$lorebay_caller);\s*$', block[1], re.M,
+))
+assert entries == {"POST:/api/oauth/device": "$lorebay_caller"}, "device"
+assert re.search(r'default\s+"";', block[1]), "device"
 block = re.search(r"map \$uri \$lorebay_logged_uri \{(.*?)\n\}", rendered, re.S)
 assert block is not None, "Missing logged URI map"
 rows = re.findall(r"^\s*(\S+)\s+(\S+);\s*$", block[1], re.M)
@@ -35,7 +33,7 @@ assert re.search(r"log_format lorebay_redacted [^;]*\$lorebay_logged_uri\b", ren
 for name in ("docker/lorebayd.json", "native/install.py"):
     assert "device_verification_rate_limit" not in (HERE.parent / name).read_text(), name
 if "--no-docker" in sys.argv[1:]:
-    print("Deployment Python syntax, registration/device maps and default wrong-code limit passed; Docker checks skipped")
+    print("Deployment Python syntax, device map and default wrong-code limit passed; Docker checks skipped")
     raise SystemExit(0)
 
 compose = run(
@@ -115,4 +113,4 @@ with tempfile.TemporaryDirectory(prefix="lorebay-nginx-") as temporary:
         if len(re.findall(header, locations.get(location, ""))) != 1:
             raise SystemExit(f"nginx must forward the client address in location {location}")
 run("sh", "-n", HERE.parent / "docker/start-nginx.sh")
-print("Deployment Python syntax, registration/device maps, default wrong-code limit, trusted Compose subnet and nginx forwarded-header checks passed")
+print("Deployment Python syntax, device map, default wrong-code limit, trusted Compose subnet and nginx forwarded-header checks passed")

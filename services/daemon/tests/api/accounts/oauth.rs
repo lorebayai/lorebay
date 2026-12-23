@@ -277,12 +277,8 @@ async fn register_client_fails_when_rate_limit_is_exceeded() {
         config["identity"]["registration_rate_window_seconds"] = json!(1);
     })
     .await;
-    let invalid = registration("Codex", "http://client.example/callback");
-    assert_eq!(
-        register(&server, &invalid).await.status(),
-        StatusCode::BAD_REQUEST
-    );
     let body = registration("Codex", "http://127.0.0.1:46137/callback");
+    assert_eq!(register(&server, &body).await.status(), StatusCode::CREATED);
     let response = server
         .client
         .post(format!("http://{}{}", server.address, oauth("/register")))
@@ -297,7 +293,7 @@ async fn register_client_fails_when_rate_limit_is_exceeded() {
         response,
         StatusCode::TOO_MANY_REQUESTS,
         "slow_down",
-        "Too many registration attempts; retry after the indicated wait.",
+        "Too many clients were registered from this network address. Try again in 1 minute.",
     )
     .await;
     let response = server
@@ -310,6 +306,77 @@ async fn register_client_fails_when_rate_limit_is_exceeded() {
     assert!(response.json::<Value>().await.unwrap()["client_id"].is_string());
     sleep(Duration::from_secs(1)).await;
     assert_eq!(register(&server, &body).await.status(), StatusCode::CREATED);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn register_client_succeeds_after_refused_requests() {
+    let server = Server::configured(|config| {
+        config["identity"]["registration_rate_limit"] = json!(7);
+        config["identity"]["registration_body_limit_bytes"] = json!(32_000);
+    })
+    .await;
+    let mut oversized = registration("Codex", "http://127.0.0.1:46137/callback");
+    oversized["padding"] = json!("x".repeat(32_000));
+    assert_eq!(
+        register(&server, &oversized).await.status(),
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+    let invalid = registration("Codex", "http://client.example/callback");
+    for _ in 0..7 {
+        assert_eq!(
+            register(&server, &invalid).await.status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let body = registration("Codex", "http://127.0.0.1:46137/callback");
+    assert_eq!(register(&server, &body).await.status(), StatusCode::CREATED);
+
+    for request in [&invalid, &body] {
+        let response = register(&server, request).await;
+        assert!(response.headers().contains_key("retry-after"));
+        assert_error(
+            response,
+            StatusCode::TOO_MANY_REQUESTS,
+            "slow_down",
+            "Too many invalid registrations came from this network address. Try again in 60 minutes.",
+        )
+        .await;
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn register_client_refuses_address_over_limit_before_reading_body() {
+    let server = Server::configured(|config| {
+        config["identity"]["registration_rate_limit"] = json!(1);
+        config["identity"]["registration_body_limit_bytes"] = json!(32_000);
+    })
+    .await;
+    let body = registration("Codex", "http://127.0.0.1:46137/callback");
+    assert_eq!(register(&server, &body).await.status(), StatusCode::CREATED);
+    let refused = register(&server, &body).await;
+    assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(refused.headers().contains_key("retry-after"));
+
+    // Not JSON and over the body limit, so reading it would answer 400 or 413.
+    let response = server
+        .client
+        .post(format!("http://{}{}", server.address, oauth("/register")))
+        .header("content-type", "application/json")
+        .body("x".repeat(32_001))
+        .send()
+        .await
+        .unwrap();
+
+    assert!(response.headers().contains_key("retry-after"));
+    assert_error(
+        response,
+        StatusCode::TOO_MANY_REQUESTS,
+        "slow_down",
+        "Too many clients were registered from this network address. Try again in 60 minutes.",
+    )
+    .await;
     server.stop().await;
 }
 
