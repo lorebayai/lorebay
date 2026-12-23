@@ -9,8 +9,9 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use api_helpers::{
-    Server, assert_problem, authorize_for_client, create_space, create_space_with_slug, list_page,
-    list_response, login, namespace_path, namespace_space_path, request, two_people, walk,
+    Server, assert_problem, authorize_for_client, create_space, create_space_with_slug,
+    decode_claims, list_page, list_response, login, namespace_path, namespace_space_path, request,
+    two_people, walk,
 };
 
 fn zero_counts(people: u64, agents: u64) -> Value {
@@ -1234,6 +1235,13 @@ async fn assert_live_tools(server: &Server, person: &Value, path: &str) {
         list_page(server, person, path, &[]).await["connected_tool"],
         "codex"
     );
+    // A call saves its sign-in's last use only once the saved one is older than the save interval.
+    let claude = decode_claims(connections[0]["access_token"].as_str().unwrap());
+    let claude = Uuid::parse_str(claude["sid"].as_str().unwrap()).unwrap();
+    let aged = (Utc::now() - TimeDelta::minutes(2)).fixed_offset();
+    server
+        .set_timestamp_by_id(("agent_sign_in", "last_used_at"), claude, aged)
+        .await;
     list_page(
         server,
         &connections[0],

@@ -1,3 +1,4 @@
+import type { ConnectedToolsProps } from "@lorebay/ui/connected-tools";
 import type { Request } from "../../spaces/requests/request";
 import type { HomeAgent, HomeChange, HomeGoal, HomeSpace } from "./model";
 import type { Preferences } from "./widget-options";
@@ -21,6 +22,13 @@ export function matchesGoal(goal: HomeGoal, { filters }: Preferences) {
     default:
       return true;
   }
+}
+
+export function agentInSpace(
+  agent: HomeAgent,
+  matches: (spaceId: string) => boolean,
+) {
+  return (agent.spaceIds ?? [agent.space]).some(matches);
 }
 
 export function matchesAgent(agent: HomeAgent, { filters }: Preferences) {
@@ -108,3 +116,27 @@ export function compareAgents(a: HomeAgent, b: HomeAgent, order: string) {
         : 0) || agentOrder.indexOf(a.state) - agentOrder.indexOf(b.state)
   );
 }
+
+type SignIn = ConnectedToolsProps["records"][number];
+
+export type HomeTool = SignIn & {
+  /** The other agents that sign in with the same tool connection. */
+  alsoUsedBy?: readonly SignIn["agent"][];
+};
+
+export function signInAgents({ agent, alsoUsedBy = [] }: HomeTool) {
+  return [agent, ...alsoUsedBy];
+}
+
+// Listed in the order "Needs sign-in first" sorts them.
+export const toolStateWords: Record<SignIn["status"]["state"], string> = {
+  "needs-sign-in": "Needs sign-in",
+  "waiting-ok": "Waiting for OK",
+  unused: "Unused",
+  disconnected: "Disconnected",
+  live: "Connected",
+};
+
+export const toolStates = Object.keys(
+  toolStateWords,
+) as SignIn["status"]["state"][];

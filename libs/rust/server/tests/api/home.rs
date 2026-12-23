@@ -1,7 +1,8 @@
 use anyhow::Result;
 use lorebay_testkit::{
     AuthKind, NamespaceMode, PersonHandle, RunningServer, TestConfig, TokenHandle, TwoTenants,
-    assert_isolation_problem as problem, two_tenants,
+    assert_isolation_problem as problem, call_isolation_tool, read_isolation_json as read,
+    two_tenants,
 };
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -209,6 +210,85 @@ async fn get_home_layout_returns_browser_only_when_caller_uses_cli_token() -> Re
         .await?;
 
     problem(response, StatusCode::FORBIDDEN, "caller.browser_only").await?;
+    server.finish().await
+}
+
+#[tokio::test]
+async fn get_figure_serves_done_lately_and_refuses_what_it_does_not_take() -> Result<()> {
+    let (server, tenants) = served().await?;
+    let space = space(&server, &tenants).await?;
+    let found = send(&server, Method::GET, &space, &tenants.alice, json!({})).await?;
+    let found = body(found, StatusCode::OK).await?;
+    let (id, slug) = (
+        found["id"].as_str().unwrap(),
+        found["slug"].as_str().unwrap(),
+    );
+    let org = &tenants.org_a.as_ref().unwrap().slug;
+    let figures = format!("/v1/namespaces/{org}/figures");
+    let get =
+        async |path: String| send(&server, Method::GET, &path, &tenants.alice, json!({})).await;
+
+    let served = get(format!("{figures}/done-lately?space={slug}&space_id={id}")).await?;
+    let unserved = get(format!("{figures}/agent-spend")).await?;
+    let unknown = get(format!("{figures}/done-lately?since=1")).await?;
+    let other = uuid::Uuid::now_v7();
+    let beside = get(format!(
+        "{figures}/done-lately?space={slug}&space_id={other}"
+    ))
+    .await?;
+
+    for refused in [format!("goals=all&space={slug}"), "goals=theirs".to_owned()] {
+        let answer = get(format!("{figures}/done-lately?{refused}")).await?;
+        problem(
+            answer,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await?;
+    }
+    let every = get(format!("{figures}/done-lately?goals=all")).await?;
+    body(every, StatusCode::OK).await?;
+    assert_eq!(body(served, StatusCode::OK).await?["subject"]["id"], id);
+    let unsupported = "server.feature_unsupported";
+    problem(unserved, StatusCode::NOT_IMPLEMENTED, unsupported).await?;
+    problem(unknown, StatusCode::BAD_REQUEST, "validation.malformed").await?;
+    problem(beside, StatusCode::NOT_FOUND, "not_found.generic").await?;
+    server.finish().await
+}
+
+#[tokio::test]
+async fn list_namespace_files_serves_results_to_a_person_only() -> Result<()> {
+    let (server, tenants) = served().await?;
+    let org = tenants.org_a.as_ref().unwrap();
+    let files = format!("/v1/namespaces/{}/files", org.slug);
+    let results = format!("{files}?view=results&limit=5");
+    let filtered = format!("{results}&space=ops");
+    let agent = server
+        .host
+        .mint_token(&tenants.alice, org, AuthKind::AgentSignIn)
+        .await?;
+    let prompt = format!("{}/join-prompt?tool=other", space(&server, &tenants).await?);
+    let prompt = read(&server, &prompt, &tenants.alice.browser).await?;
+    let join = json!({"name":"Scout","code":prompt["join_code"]});
+    call_isolation_tool(&server, org, &agent, "join_space", join).await?;
+
+    let served = send(&server, Method::GET, &results, &tenants.alice, json!({})).await?;
+    let missing = send(&server, Method::GET, &files, &tenants.alice, json!({})).await?;
+    let filtered = send(&server, Method::GET, &filtered, &tenants.alice, json!({})).await?;
+    let refused = server
+        .request(Method::GET, &results, Some(&agent))
+        .send()
+        .await?;
+
+    body(served, StatusCode::OK).await?;
+    problem(
+        missing,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await?;
+    problem(filtered, StatusCode::BAD_REQUEST, "validation.malformed").await?;
+    problem(refused, StatusCode::FORBIDDEN, "caller.person_only").await?;
     server.finish().await
 }
 

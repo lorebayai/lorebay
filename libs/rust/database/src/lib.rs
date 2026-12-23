@@ -7,6 +7,7 @@ pub use migrate::*;
 pub use options::*;
 pub use read::*;
 pub use retention::*;
+pub use rolled_back::*;
 
 mod bounded;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
@@ -18,3 +19,4 @@ mod options;
 mod protected_tables;
 mod read;
 mod retention;
+mod rolled_back;

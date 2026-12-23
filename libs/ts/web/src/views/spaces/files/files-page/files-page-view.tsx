@@ -643,7 +643,10 @@ function FilesPage(
                 delivered={spaceResults}
                 limit={latestLimit}
                 spaceId={spaceId}
-                arrivals={isReleased("figures", released)}
+                arrivals={
+                  isReleased("figures", released) &&
+                  Boolean(props.latest.historicalArrivals?.length)
+                }
                 size={props.phone ? "phone" : entry.size}
                 state={
                   widget?.onRetry

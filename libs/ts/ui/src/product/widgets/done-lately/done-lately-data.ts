@@ -41,8 +41,9 @@ export function doneLatelyWeek(today: string) {
 }
 
 export function doneLatelyScope(scopeIds?: readonly string[]) {
-  const ids = new Set(scopeIds);
-  return (spaceId: string) => ids.size === 0 || ids.has(spaceId);
+  // An empty list is a filter that matches no space; only an absent one matches all.
+  const ids = scopeIds && new Set(scopeIds);
+  return (spaceId: string) => !ids || ids.has(spaceId);
 }
 
 function totals(

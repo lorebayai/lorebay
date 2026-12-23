@@ -167,6 +167,8 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "GET",
         "/v1/namespaces/{namespace}/spaces/{space}/join-prompt",
     ),
+    ("GET", "/v1/namespaces/{namespace}/figures/{figure}"),
+    ("GET", "/v1/namespaces/{namespace}/files"),
     ("GET", "/v1/namespaces/{namespace}/people"),
     ("GET", "/v1/namespaces/{namespace}/requests"),
     ("GET", "/v1/namespaces/{namespace}/requests/{request}"),
@@ -509,6 +511,7 @@ impl Target {
             .replace("{space}", text(&self.space, "slug")?)
             .replace("{task}", text(&self.task, "key")?)
             .replace("{item}", "V-1")
+            .replace("{figure}", "done-lately")
             .replace("{goal}", text(&self.goal, "key")?)
             .replace("{check}", "C-1")
             .replace("{entry}", text(&self.entry, "key")?)
@@ -690,6 +693,7 @@ pub async fn namespace_routes(
         released("feed"),
         released("seen_state"),
         released("home"),
+        released("figures"),
     );
     for (method, template) in NAMESPACE_ROUTES {
         let mut path = target.path(template)?;
@@ -701,6 +705,9 @@ pub async fn namespace_routes(
         }
         if template.ends_with("/since-you-looked") {
             path.push_str("?read=changed_spaces");
+        }
+        if *template == "/v1/namespaces/{namespace}/files" {
+            path.push_str("?view=results");
         }
         let method = Method::from_bytes(method.as_bytes())?;
         for base in [&server.internal, &server.public_api] {
@@ -1028,7 +1035,7 @@ async fn namespace_response(
     target: &Target,
     route: (&Method, &str, bool),
     kind: AuthKind,
-    config: (SetupLinks, bool, bool, bool, bool),
+    config: (SetupLinks, bool, bool, bool, bool, bool),
 ) -> Result<()> {
     if let Some((status, code)) = namespace_problem(target, route, kind, config) {
         problem(response, status, code).await?;
@@ -1045,12 +1052,20 @@ fn display_state_released(template: &str, (seen, home): (bool, bool)) -> Option<
     (template.ends_with("/since-you-looked") || template.ends_with("/mark-seen")).then_some(seen)
 }
 
+/// Whether the route's surface is one this server hasn't released.
+fn switched_off(template: &str, (inbox, feed, figures): (bool, bool, bool)) -> bool {
+    !feed && template.ends_with("/feed")
+        || !figures && template.ends_with("/figures/{figure}")
+        || !inbox && template.starts_with("/v1/namespaces/{namespace}/inbox")
+}
+
 fn namespace_problem(
     target: &Target,
     (method, template, public): (&Method, &str, bool),
     kind: AuthKind,
-    (setup_links, inbox_released, feed_released, seen_released, home_released): (
+    (setup_links, inbox_released, feed_released, seen_released, home_released, figures_released): (
         SetupLinks,
+        bool,
         bool,
         bool,
         bool,
@@ -1094,10 +1109,7 @@ fn namespace_problem(
     if public && kind == AuthKind::BrowserSession {
         return Some((StatusCode::UNAUTHORIZED, "auth.unauthorized"));
     }
-    if !feed_released && template.ends_with("/feed") {
-        return Some((StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported"));
-    }
-    if !inbox_released && template.starts_with("/v1/namespaces/{namespace}/inbox") {
+    if switched_off(template, (inbox_released, feed_released, figures_released)) {
         return Some((StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported"));
     }
     if (template.ends_with("/inbox/counts") || template.ends_with("/inbox/mark-read"))

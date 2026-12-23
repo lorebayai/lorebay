@@ -263,11 +263,20 @@ const sharedRoutes = {
   home: {
     path: "/home",
     surface: "home",
-    built: false,
+    built: true,
     audience: "signed_in",
     frame: "shell",
     nav: "rail",
-    hints: ["requests", "feed", "figures", "spaces", "pins", "display"],
+    hints: [
+      "requests",
+      "feed",
+      "figures",
+      "spaces",
+      "pins",
+      "display",
+      "agents",
+      "tasks",
+    ],
   },
   inbox: {
     path: "/inbox",
