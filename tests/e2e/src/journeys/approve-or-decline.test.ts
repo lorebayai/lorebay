@@ -5,6 +5,7 @@ import {
   cliRefusal,
   createEntry,
   expectInboxUnreleased,
+  inboxAddress,
   joinSpace,
   needsWithRefusals,
   onlyProposal,
@@ -341,11 +342,16 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
         await expectLinkNotice(session.page);
       });
     } else {
-      await test.step("unreleased Request shows the link notice", async () => {
+      await test.step("without the focused view, a request's address opens the Inbox", async () => {
         await session.page.goto(
           knowledge.requestAddress(org.slug, space.slug, proposed.key).href,
         );
-        await expectLinkNotice(session.page);
+        if (test.needs("surface.inbox")) {
+          const web = org.web ?? discovery.bases.web;
+          const inbox = inboxAddress(web, org.slug);
+          inbox.searchParams.set("request", proposed.id);
+          await expect(session.page).toHaveURL(inbox.href);
+        } else await expectLinkNotice(session.page);
       });
     }
   });
