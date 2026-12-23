@@ -369,7 +369,7 @@ export function TokenReference({
     >
       <div className={styles.form}>
         <p>
-          A token acts in one org, your own or one you've joined. You can limit
+          A token acts in one org, your own or one you’ve joined. You can limit
           it to one space you’re in.
         </p>
         <FactList

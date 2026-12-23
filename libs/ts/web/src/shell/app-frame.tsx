@@ -1002,7 +1002,7 @@ export function AppFrame({
             ? `${current.label}, ${waitingLabel(count)}: switch space`
             : label
         }
-        parentLabel={namespace.name}
+        parentLabel={namespaceLabel()}
         groupLabel="Your spaces"
         allLabel={allSpacesScope.label}
         createLabel="Create a space"
@@ -1024,6 +1024,22 @@ export function AppFrame({
     );
   }
 
+  function namespaceLabel() {
+    return (
+      <span
+        className={css.namespaceName}
+        data-person={namespace.person === undefined ? undefined : true}
+        // `auto` skips the name's `bdi`, so the parts run in the message's own direction.
+        dir={namespace.person === undefined ? undefined : "auto"}
+        title={namespace.name}
+      >
+        {namespace.person === undefined
+          ? namespace.name
+          : personOrgParts(t, namespace.person)}
+      </span>
+    );
+  }
+
   function namespaceIdentity(compact: boolean) {
     const identity = (
       <>
@@ -1041,15 +1057,7 @@ export function AppFrame({
           variant="label"
         />
         {/* Keeps the visible text "R Name", which the trigger's label starts with. */}{" "}
-        <span
-          className={css.namespaceName}
-          data-person={namespace.person === undefined ? undefined : true}
-          title={namespace.name}
-        >
-          {namespace.person === undefined
-            ? namespace.name
-            : personOrgParts(t, namespace.person)}
-        </span>
+        {namespaceLabel()}
       </>
     );
     const hasMenuEnd = filled(namespaceMenuEnd);
