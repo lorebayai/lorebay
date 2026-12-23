@@ -32,6 +32,7 @@ export class WebApiError extends Error {
   readonly preview?: unknown[];
   readonly fieldErrors?: WebApiFieldError[];
   readonly retryAfter?: string;
+  readonly retryAt?: string;
   readonly members?: Record<string, unknown>;
   readonly #challenge?: string;
 
@@ -50,6 +51,7 @@ export class WebApiError extends Error {
     retryAfter?: string,
     challenge?: string,
     members?: Record<string, unknown>,
+    retryAt?: string,
   ) {
     super("Web API request failed");
     this.name = "WebApiError";
@@ -63,6 +65,7 @@ export class WebApiError extends Error {
     this.retryAfter = retryAfter;
     this.#challenge = challenge;
     this.members = members;
+    this.retryAt = retryAt;
   }
 }
 
@@ -90,6 +93,7 @@ const problemSchema = z.object({
   detail: z.string().optional(),
   suggestion: z.string().optional(),
   preview: z.array(z.unknown()).optional().catch(undefined),
+  retry_at: z.iso.datetime({ offset: true }).optional().catch(undefined),
   errors: z.array(fieldError).optional().catch(undefined),
   challenge: z
     .string()
@@ -284,6 +288,7 @@ async function send(
         response.headers.get("retry-after") ?? undefined,
         problem.data.challenge,
         members,
+        problem.data.retry_at,
       );
     }
     throw new WebApiError(

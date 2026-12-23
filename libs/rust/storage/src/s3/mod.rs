@@ -36,7 +36,7 @@ pub struct S3Config {
 /// written once.
 pub struct S3BlobStore {
     client: Client,
-    bucket: Option<String>,
+    bucket: Result<String, &'static str>,
     journal_bucket: Option<String>,
 }
 
@@ -44,20 +44,29 @@ impl S3BlobStore {
     /// Builds the client; a bucket name with a dot, or any endpoint, forces path-style
     /// addressing. Checks the journal bucket's compliance retention (at least 42 days).
     /// `ObjectLockConfigurationNotFoundError` disables the journal; other failed lock checks error.
-    /// With no bucket it logs an error and every call answers `NotConfigured`.
+    /// With no bucket or half a static key it logs an error for each unset key, and every call
+    /// answers `NotConfigured`.
     pub async fn connect(config: &S3Config) -> Result<Self, StorageError> {
-        let client = client::connect(config).await?;
-        if config.bucket.is_none() {
-            tracing::error!("`{BUCKET_KEY}` is not set; every blob store call will fail");
+        let client = client::connect(config).await;
+        let no_bucket = config.bucket.is_none().then_some(BUCKET_KEY);
+        let no_key_half = client::unset_key_half(config);
+        for key in [no_bucket, no_key_half].into_iter().flatten() {
+            tracing::error!("`{key}` is not set; every blob store call will fail");
         }
-        let journal_bucket = if config.bucket.is_some() {
+        // Half a key would leave the client on the environment's credentials, so calls are refused.
+        let bucket = match (&config.bucket, no_key_half) {
+            (None, _) => Err(BUCKET_KEY),
+            (Some(_), Some(key)) => Err(key),
+            (Some(bucket), None) => Ok(bucket.clone()),
+        };
+        let journal_bucket = if bucket.is_ok() {
             journal::check_lock(&client, config.journal_bucket.as_deref()).await?
         } else {
             None
         };
         Ok(Self {
             client,
-            bucket: config.bucket.clone(),
+            bucket,
             journal_bucket,
         })
     }
@@ -65,7 +74,7 @@ impl S3BlobStore {
     fn bucket(&self) -> Result<&str, StorageError> {
         self.bucket
             .as_deref()
-            .ok_or(StorageError::NotConfigured(BUCKET_KEY))
+            .map_err(|&key| StorageError::NotConfigured(key))
     }
 
     fn journal_bucket(&self) -> Result<&str, StorageError> {

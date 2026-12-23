@@ -821,12 +821,18 @@ async fn bad_unsubscribe_key_starts_server_and_disables_unsubscribe() {
 }
 
 #[tokio::test]
-async fn invalid_preview_grant_key_fails_startup_with_its_key() {
+async fn invalid_preview_setting_fails_startup_with_its_key() {
     let fixture = Fixture::new().await;
     let secret = "not-a-valid-grant-key-secret";
-    for key in ["grant_key", "grant_key_previous"] {
+    let address = "http://lorebay.test/with-a-path";
+    for (key, value) in [
+        ("grant_key", secret),
+        ("grant_key_previous", secret),
+        ("renderer_url", address),
+        ("render_source_url", address),
+    ] {
         let mut config: ServerConfig =
-            serde_json::from_value(json!({"previews": {key: secret}})).unwrap();
+            serde_json::from_value(json!({"previews": {key: value}})).unwrap();
         config.identity.hash_key = fixture.config.identity.hash_key.clone();
         config.database_url = fixture.config.database_url.clone();
         config.data_directory = fixture.directory.path().join("refused");
@@ -838,7 +844,7 @@ async fn invalid_preview_grant_key_fails_startup_with_its_key() {
             ),
             "{key}: {error}"
         );
-        assert!(!error.to_string().contains(secret));
+        assert!(!error.to_string().contains(value));
         assert!(!fixture.directory.path().join("refused").exists());
     }
     fixture.close().await;
