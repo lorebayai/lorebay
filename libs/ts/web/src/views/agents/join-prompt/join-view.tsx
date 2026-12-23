@@ -11,7 +11,6 @@ import {
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Icon } from "@lorebay/ui/icon";
 import { Input } from "@lorebay/ui/input";
-import { SetupIllustration } from "@lorebay/ui/setup-picture";
 import { Spinner } from "@lorebay/ui/spinner";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import {
@@ -68,7 +67,6 @@ type ChatTool = {
   adminHref: string;
   /** A server's own line under the app's steps. */
   note?: string;
-  skillHref?: string;
 };
 type Tool =
   | ChatTool
@@ -689,7 +687,7 @@ function VendorLink({ href }: { href: string }) {
   );
 }
 
-function AddressStep({
+export function AddressStep({
   tool,
   phone,
   offline,
@@ -725,55 +723,6 @@ function AddressStep({
         </p>
       )}
     </section>
-  );
-}
-
-function SkillStep({
-  tool,
-  phone,
-  onDone,
-  offline,
-  navigation,
-}: {
-  tool: Extract<Tool, { kind: "chat" }> & { skillHref: string };
-  offline: boolean;
-  phone: boolean;
-  onDone: () => void;
-  navigation: RouteNavigation;
-}) {
-  const [open, setOpen] = useState(false);
-  const size = phone ? "touch" : "lg";
-  return (
-    <>
-      <Button
-        className={styles.leftAction}
-        size={size}
-        variant="ghost"
-        aria-expanded={open}
-        onClick={() => {
-          setOpen((current) => !current);
-        }}
-      >
-        Last step: add Lorebay’s skill
-      </Button>
-      {open && (
-        <div className={styles.picture}>
-          {tool.id === "claude-app" ? (
-            <div className={styles.illustration}>
-              <SetupIllustration picture="skill" step={3} />
-            </div>
-          ) : (
-            <p>Settings › Skills › Upload skill</p>
-          )}
-          <JoinSkillLink href={tool.skillHref} navigation={navigation}>
-            Get Lorebay’s skill
-          </JoinSkillLink>
-          <Button size={size} disabled={offline} onClick={onDone}>
-            Done
-          </Button>
-        </div>
-      )}
-    </>
   );
 }
 
@@ -889,22 +838,36 @@ function MessagePanel({
   );
 }
 
-function AdminAddress({
-  props,
+/** Claude's own steps, where the person adds the connector or asks their admin to. */
+export function ClaudeConnect({
   tool,
+  prompt,
+  server,
+  connection,
+  phone,
+  offline,
+  navigation,
+  onConnectStart,
+  onAdmin,
+  onCheck,
 }: {
-  props: JoinFlowProps;
   tool: ChatTool;
+  prompt: string;
+  server: string;
+  connection: ToolConnection;
+  phone: boolean;
+  offline: boolean;
+  navigation: RouteNavigation & { released: ReadonlySet<string> };
+  onConnectStart: () => void;
+  onAdmin: () => void;
+  onCheck: () => void;
 }) {
   const base = useContext(FrameWebBase);
-  const navigation = { ...props.navigation, released: props.released };
+  const { released } = navigation;
   const options = {
     params: { tool: tool.id === "claude-app" ? "claude" : tool.id },
   };
-  const scope = {
-    namespace: navigation.namespace,
-    released: props.released,
-  };
+  const scope = { namespace: navigation.namespace, released };
   let address = allowedRouteHref(
     base,
     scope,
@@ -912,7 +875,7 @@ function AdminAddress({
     "connector",
     options,
   );
-  const input = props.server.trim();
+  const input = server.trim();
   if (!address && input) {
     const serverBase = /^https?:\/\//iu.test(input)
       ? input
@@ -925,9 +888,8 @@ function AdminAddress({
       options,
     );
   }
-  const { connection, phone, offline, onCheck } = props;
   const size = phone ? "touch" : "lg";
-  if (connection === "admin" && isReleased("admin_links", props.released))
+  if (connection === "admin" && isReleased("admin_links", released))
     return (
       <section className={styles.stack}>
         <p role="status">
@@ -950,17 +912,17 @@ function AdminAddress({
     <>
       <ClaudeSteps
         tool={tool}
-        prompt={props.target.prompt}
+        prompt={prompt}
         phone={phone}
         offline={offline}
-        released={props.released}
+        released={released}
         navigation={navigation}
         adminAddress={address}
         adminHref={
           routeIsVisible(navigation, "connector") ? address : undefined
         }
-        onConnectStart={props.onConnectStart}
-        onAdmin={props.onAdmin}
+        onConnectStart={onConnectStart}
+        onAdmin={onAdmin}
       />
       <WaitingStatus
         label={tool.label}
@@ -975,29 +937,23 @@ function AdminAddress({
 
 function ChatPanel({ tool, ...props }: JoinFlowProps & { tool: ChatTool }) {
   const { connection, phone, offline } = props;
-  const [skillDone, setSkillDone] = useState(false);
-  const navigation = { ...props.navigation, released: props.released };
   if (connection === "connected" || connection === "linked")
-    return (
-      <div className={styles.stack}>
-        <ConnectedBlock {...props} label={tool.label} />
-        {tool.skillHref && !skillDone && (
-          <SkillStep
-            tool={{ ...tool, skillHref: tool.skillHref }}
-            phone={phone}
-            offline={offline}
-            navigation={navigation}
-            onDone={() => {
-              setSkillDone(true);
-            }}
-          />
-        )}
-      </div>
-    );
+    return <ConnectedBlock {...props} label={tool.label} />;
   return (
     <div className={styles.stack}>
       <SpacePicker {...props} />
-      <AdminAddress props={props} tool={tool} />
+      <ClaudeConnect
+        tool={tool}
+        prompt={props.target.prompt}
+        server={props.server}
+        connection={connection}
+        phone={phone}
+        offline={offline}
+        navigation={{ ...props.navigation, released: props.released }}
+        onConnectStart={props.onConnectStart}
+        onAdmin={props.onAdmin}
+        onCheck={props.onCheck}
+      />
     </div>
   );
 }

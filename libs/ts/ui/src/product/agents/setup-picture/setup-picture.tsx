@@ -128,9 +128,19 @@ function CopyValue({
   label: string;
   result?: CopyResult;
 }) {
+  const text = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    // The clipboard refused, so the value is selected for copying by hand.
+    if (result === "failed" && text.current)
+      text.current.ownerDocument
+        .getSelection()
+        ?.selectAllChildren(text.current);
+  }, [result]);
   return (
     <div className={styles.copyValue}>
-      <span dir="ltr">{value}</span>
+      <span dir="ltr" ref={text}>
+        {value}
+      </span>
       <IconButton
         {...props}
         size="sm"

@@ -14,7 +14,7 @@ import {
   joinTool,
   joinToolCatalog,
   joinToolLabel,
-  serverAddress,
+  namesThisServer,
 } from "./join-tools";
 
 export type InitialJoin = {
@@ -206,9 +206,7 @@ export function useJoinControl({
   const currentSpace = memberSpaces.find(({ id }) => id === spaceId);
   const currentPrompt = spaceId ? prompts[spaceId] : undefined;
   const ownServer =
-    !currentPrompt ||
-    serverAddress(currentPrompt.mcpAddress, server) ===
-      currentPrompt.mcpAddress;
+    !currentPrompt || namesThisServer(currentPrompt.mcpAddress, server);
   // A tool live here is connected to this server only.
   const connectedHere =
     ownServer && toolId !== undefined && liveTools.includes(toolId);

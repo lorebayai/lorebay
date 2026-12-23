@@ -31,16 +31,20 @@ export function joinToolLabel(code: string): string {
 const skillAddress =
   /https:\/\/github\.com\/lorebayai\/lorebay\/tree\/\S+\/skill/u;
 
-export function serverAddress(mcpAddress: string, server: string): string {
+/** Whether what was typed under "Use another server" still names this one. */
+export function namesThisServer(mcpAddress: string, server: string): boolean {
   const input = server.trim();
-  if (!input) return mcpAddress;
-  const original = URL.parse(mcpAddress);
-  if (!original) return mcpAddress;
-  const explicitScheme = /^https?:\/\//iu.test(input);
-  const parsed = URL.parse(explicitScheme ? input : `https://${input}`);
-  if (!parsed) return mcpAddress;
-  if (!explicitScheme && parsed.host === original.host) return mcpAddress;
-  return `${parsed.origin}${original.pathname}${original.search}${original.hash}`;
+  if (!input) return true;
+  const withScheme = /^https?:\/\//iu.test(input);
+  const own = URL.parse(mcpAddress);
+  const named = URL.parse(withScheme ? input : `https://${input}`);
+  if (!own || !named) return false;
+  const path = named.pathname.replace(/\/+$/u, "");
+  const base = own.pathname.slice(0, own.pathname.lastIndexOf("/"));
+  return (
+    (withScheme ? named.origin === own.origin : named.host === own.host) &&
+    (path === "" || path === base || path === own.pathname)
+  );
 }
 
 export function joinTool(

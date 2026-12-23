@@ -54,8 +54,6 @@ chat. The name and the address are plain text with a copy icon. "My company
 manages Claude" swaps the first two steps for asking an owner of the Claude
 organization, with Copy admin link. Once the link is copied, the steps give
 way to "Waiting for your admin" with Check connection and Copy link again.
-A connected Claude ends with "Last step: add Lorebay’s skill".
-
 Every tool under More gets the address to copy, a link to Lorebay's skill
 and the prompt to paste, as two numbered steps.
 

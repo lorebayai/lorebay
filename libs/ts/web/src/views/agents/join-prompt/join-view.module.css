@@ -16,18 +16,6 @@
   font: var(--type-label-md);
 }
 
-.picture {
-  display: grid;
-  gap: var(--space-sm);
-  min-inline-size: 0;
-  overflow-wrap: anywhere;
-  align-content: start;
-  padding: var(--space-sm);
-  border: var(--space-border) solid var(--color-outline);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-sunken);
-}
-
 .stack,
 .promptStack {
   display: grid;
@@ -113,10 +101,6 @@
   grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
 }
 
-.illustration {
-  --setup-picture-window-width: 100%;
-}
-
 .toolChoice {
   inline-size: 100%;
   max-inline-size: 100%;
@@ -135,10 +119,6 @@
   inline-size: 100%;
   text-align: start;
   overflow-wrap: anywhere;
-}
-
-.picture > span {
-  font: var(--type-label-md);
 }
 
 .manual {

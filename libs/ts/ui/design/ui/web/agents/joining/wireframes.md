@@ -9,7 +9,7 @@ second holds the relay grant for a tool that posts only to the person. For
 a person who may only read in the org's spaces, the second row describes
 read-only access in the Rowanfield spaces the tool joins. What exactly ›
 gives the same permissions in detail. The name warning appears while the tool's mark is unverified.
-Adding Claude Code to Harbor, already on Claude app, and adding Tide as a
+Adding Claude Code to Harbor, already on Claude, and adding Tide as a
 second agent keep the permissions, terms and disconnect line in view.
 Both use Cancel and Add.
 
