@@ -463,6 +463,9 @@ pub struct LibrarySettings {
     pub mcp_path: String,
     pub server_name: String,
     pub server_version: String,
+    /// The git ref of the Lorebay repository that connect messages and steps install from.
+    #[builder(default = "main".into())]
+    pub source_ref: String,
     pub authorization_server: String,
 }
 

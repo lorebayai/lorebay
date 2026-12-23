@@ -39,10 +39,7 @@ Standalone account and consent pages use `strict-origin` to keep codes out of re
 
 ### Other shared routes
 
-Hosts serve unhandled `src/routes/index.ts` routes with `link-notice` (naming the object or notice signed in; sign-in signed out), and
-re-export `/web/me-tab` (`me-tab` handler), `personal-settings-loading`, and `/settings{,/profile,/security,/notifications}` (`@lorebay/web/next/*`).
-Hosts re-export `space-link` at `/s/<token>` to open a space's current address
-under the signed-in reader's access.
+Hosts serve unhandled `src/routes/index.ts` routes with `link-notice` (naming the object or notice signed in; sign-in signed out), and re-export `/web/me-tab` (`me-tab` handler), `personal-settings-loading`, and `/settings{,/profile,/security,/notifications}` (`@lorebay/web/next/*`). Hosts re-export `space-link` at `/s/<token>` to open a space's current address under the signed-in reader's access.
 
 ## Configuration
 
@@ -62,6 +59,7 @@ Hosts alias `next-intl/config` to `@lorebay/web/next/request-config` under `turb
 | `WEB__API__PASSWORD_TIMEOUT_MS` | How long saving a recovered password waits for the API. Defaults to `15000`. |
 | `WEB__PROXY__TRUSTED_HOPS` | Number of entries trusted proxies append to `X-Forwarded-For`. Set `1` behind the Public listener's web proxy, which supplies one client address, or for direct local development. Set `0` to skip address forwarding. |
 | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Key for Next.js Server Action IDs and closures, shared by every instance. |
+| `WEB__CONNECT__CHECK_INTERVAL_SECONDS`, `…_DURATION_SECONDS` | How often a page looks for the tool it's connecting, and for how long, at least the interval. Defaults `3` and `900`. |
 
 ## Invariants
 

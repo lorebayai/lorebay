@@ -613,15 +613,25 @@ pub async fn live_agent_tools(
             .as_deref()
             .filter(|code| lorebay_core::JOIN_PROMPT_TOOLS.contains(code))
             .map(str::to_owned)
-            .unwrap_or_else(|| match row.tool_name.to_ascii_lowercase().as_str() {
-                "claude code" => "claude-code".into(),
-                "claude" => "claude-app".into(),
-                "chatgpt" => "chatgpt".into(),
-                "codex" => "codex".into(),
-                "cursor" => "cursor".into(),
-                "copilot cli" => "copilot-cli".into(),
-                "gemini cli" => "gemini-cli".into(),
-                _ => "other".into(),
+            // Claude Code adds its connection's name: "Claude Code (plugin:lorebay:lorebay)".
+            .unwrap_or_else(|| {
+                match row
+                    .tool_name
+                    .split(" (")
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_ascii_lowercase()
+                    .as_str()
+                {
+                    "claude code" => "claude-code".into(),
+                    "claude" => "claude-app".into(),
+                    "codex" => "codex".into(),
+                    "cursor" => "cursor".into(),
+                    "copilot cli" => "copilot-cli".into(),
+                    "gemini cli" => "gemini-cli".into(),
+                    _ => "other".into(),
+                }
             });
         if !tools.contains(&code) {
             tools.push(code);

@@ -3,6 +3,7 @@ import { getLocale } from "next-intl/server";
 
 import { listAgents, type AgentListPage } from "../../api/agents";
 import { requestAddress } from "../../server/address";
+import { getConfig } from "../../server/config";
 import { call, WebApiError } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
 import {
@@ -235,6 +236,7 @@ async function MyAgentsPage({
         username={username}
         timeZone={timeZone}
         webBase={host.bases.web}
+        connectCheck={getConfig().connect}
         source={source}
         initialPage={initialPage}
         initialFacts={initialFacts}

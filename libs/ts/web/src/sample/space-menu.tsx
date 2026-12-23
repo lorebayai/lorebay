@@ -94,7 +94,8 @@ export function useSpaceMenu({
   const [selected, setSelected] = useState<"members" | "leave">();
   const [joining, setJoining] = useState(false);
   const [joinView, setJoinView] = useState<"prompt" | "connect">("prompt");
-  const [toolId, setToolId] = useState<string | undefined>("claude-code");
+  const [toolId, setToolId] = useState<string>();
+  const [shown, setShown] = useState(false);
   const [connected, setConnected] = useState(true);
   const [server, setServer] = useState("");
   const story = useSpaceStorySession();
@@ -184,14 +185,20 @@ export function useSpaceMenu({
             view={joinView}
             tools={tools}
             tool={tools.find(({ id }) => id === toolId)}
-            connection={connected ? "connected" : "ready"}
+            connectedTool={connected ? "Claude Code" : undefined}
+            connection={shown ? "shown" : connected ? "connected" : "ready"}
             onTargetChange={() => undefined}
             onConnect={() => {
               setJoinView("connect");
             }}
             onToolChange={(id) => {
               setToolId(id);
+              setShown(false);
               setConnected(false);
+            }}
+            onShowMessage={(id) => {
+              setToolId(id);
+              setShown(true);
             }}
             onConnectStart={() => {
               setConnected(true);

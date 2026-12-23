@@ -190,9 +190,25 @@ fn parse(value: &str, key: &str) -> Result<Url, SectionsError> {
             "base path segments must be literals without route syntax",
         ));
     }
+    check_characters(&url, key)?;
     let path = format!("{}/", url.path().trim_end_matches('/'));
     url.set_path(&path);
     Ok(url)
+}
+
+// Addresses stand in commands people paste, so a host or path holds no shell character.
+fn check_characters(url: &Url, key: &str) -> Result<(), SectionsError> {
+    let plain = |part: &str| {
+        part.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._~-/:[]".contains(c))
+    };
+    if url.host_str().is_some_and(plain) && plain(url.path()) {
+        return Ok(());
+    }
+    Err(invalid(
+        key,
+        "a host or path may hold only letters, digits and . _ ~ - / : [ ]",
+    ))
 }
 
 fn invalid(key: &str, reason: &str) -> SectionsError {

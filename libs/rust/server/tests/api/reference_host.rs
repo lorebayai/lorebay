@@ -930,13 +930,13 @@ async fn frozen_space(server: &RunningServer, owner: &PersonHandle, org: &OrgHan
     let before = read(server, &space_path, &owner.browser).await?;
     let prompt = read(
         server,
-        &format!("{space_path}/join-prompt?tool=chatgpt"),
+        &format!("{space_path}/join-prompt?tool=claude-app"),
         &owner.browser,
     )
     .await?;
     let connect = text(&prompt, "connect_step")?;
     ensure!(
-        connect.contains("chatgpt connects from its vendor's network."),
+        connect.contains("Claude connects from its vendor's network."),
         "{prompt}"
     );
     ensure!(connect.contains("public HTTPS"), "{prompt}");
