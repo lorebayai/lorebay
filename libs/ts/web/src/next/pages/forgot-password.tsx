@@ -14,11 +14,12 @@ import {
   singleQuery,
   withAuthPageRetry,
 } from "../auth/auth-page";
+import { withAreas } from "../messages";
 import { ForgotPasswordClient } from "./forgot-password-client";
 
 export { generateMetadata } from "../auth/auth-page";
 
-export default withAuthPageRetry(async function ForgotPasswordPage() {
+const Page = withAuthPageRetry(async function ForgotPasswordPage() {
   const access = await gate("forgot_password");
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   const { url } = await authRequest();
@@ -42,3 +43,5 @@ export default withAuthPageRetry(async function ForgotPasswordPage() {
     />
   );
 });
+
+export default withAreas(["account"], Page);

@@ -32,5 +32,42 @@
     "knowledge": "Knowledge",
     "files": "Files",
     "space_feed": "Feed"
+  },
+  "stateView": {
+    "offline": "You’re offline. Your last view is shown here.",
+    "noMatches": "No matches",
+    "clear": "Clear"
+  },
+  "dialogParts": {
+    "noMatches": "No matches",
+    "cancel": "Cancel"
+  },
+  "settingsSection": {
+    "failedTitle": "{section} didn't load",
+    "failedDetail": "The server couldn’t load {section} right now. Try again or reload the page.",
+    "tryAgain": "Try again"
+  },
+  "cachedAccount": {
+    "offline": "You’re offline. Changes are unavailable until you reconnect."
+  },
+  "linkNotice": {
+    "space": "A space",
+    "goal": "A goal",
+    "task": "A task",
+    "request": "A request",
+    "knowledge": "A Knowledge entry",
+    "file": "A file",
+    "suggestion": "A suggestion",
+    "readSpaces": "Read its spaces through your agent, or with the {brand} CLI:",
+    "read": "Read it through your agent, or with the {brand} CLI:",
+    "decide": "{action, select, answer {Answer it with the {brand} CLI:} approve {Approve it with the {brand} CLI:} decline {Decline it with the {brand} CLI:} approve_or_decline {Approve or decline it with the {brand} CLI:} acknowledge {Acknowledge it with the {brand} CLI:} answer_or_acknowledge {Answer or acknowledge it with the {brand} CLI:} review {Review it with the {brand} CLI:} decide {Decide it with the {brand} CLI:} other {{verb} it with the {brand} CLI:}}",
+    "join": "To join it, use the {brand} CLI:",
+    "joinPrompt": "To bring an agent in, get its join prompt with the {brand} CLI:",
+    "unavailable": "This page isn’t available here",
+    "onHost": "On {host}",
+    "inSpace": "{kind, select, space {A space in {space}} goal {A goal in {space}} task {A task in {space}} request {A request in {space}} knowledge {A Knowledge entry in {space}} file {A file in {space}} other {A suggestion in {space}}}",
+    "notInSpace": "You're not in this space yet.",
+    "unsupported": "This server's web doesn't show this page.",
+    "goBack": "Go back"
   }
 }

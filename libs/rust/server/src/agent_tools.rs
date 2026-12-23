@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use futures_util::FutureExt;
 use lorebay_auth::{AuthState, JoinSpaceInput, NamedAgentError, create_space_key, join_space_key};
-use lorebay_core::Caller;
-use lorebay_http::{IdempotencyKey, RouteCall, validation_failed};
+use lorebay_core::{Caller, CreatedAgentSpace, SessionStart};
+use lorebay_http::{IdempotencyKey, KeyedWrite, RouteCall, validation_failed};
 use lorebay_mcp::{McpTool, McpToolFailure};
 use lorebay_problem::InvalidField;
 use serde::{Deserialize, Serialize};
@@ -172,6 +172,22 @@ fn validation_failure(errors: Vec<InvalidField>) -> anyhow::Error {
     McpToolFailure::from(validation_failed(errors)).into()
 }
 
+/// Creates the space for the agent's sponsor, then reads its session start; a replayed key reads both again.
+pub(crate) async fn create_agent_space(
+    state: &AuthState,
+    caller: &Caller,
+    input: lorebay_core::NewSpace,
+    keyed: Option<KeyedWrite>,
+    session: Option<&str>,
+) -> Result<(CreatedAgentSpace, SessionStart), NamedAgentError> {
+    let (space, fresh_caller) =
+        lorebay_auth::create_space_for_agent(state, caller, input, keyed).await?;
+    let session_start =
+        lorebay_auth::read_space_session_start(state, &fresh_caller, &space.space.id, session)
+            .await?;
+    Ok((space, session_start))
+}
+
 async fn create_call(state: &AuthState, caller: Caller, value: Value) -> anyhow::Result<Value> {
     let args: CreateArguments = serde_json::from_value(value).map_err(invalid_input)?;
     let input = create_space_input(&args)
@@ -200,17 +216,11 @@ async fn create_call(state: &AuthState, caller: Caller, value: Value) -> anyhow:
                 .map_err(|error| create_failure(state, error))
         })
         .transpose()?;
-    let (space, fresh_caller) = lorebay_auth::create_space_for_agent(state, &caller, input, keyed)
-        .await
-        .map_err(|error| create_failure(state, error))?;
-    let session_start = lorebay_auth::read_space_session_start(
-        state,
-        &fresh_caller,
-        &space.space.id,
-        args.session_id.as_deref(),
-    )
-    .await
-    .map_err(|error| create_failure(state, error))?;
+    let (space, session_start) =
+        create_agent_space(state, &caller, input, keyed, args.session_id.as_deref())
+            .await
+            .map_err(|error| create_failure(state, error))?;
+    let session_start = serde_json::to_value(session_start)?;
     Ok(json!({"outcome":"done", "space":space, "session_start":session_start}))
 }
 

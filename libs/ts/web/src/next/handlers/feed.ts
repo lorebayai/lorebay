@@ -3,6 +3,7 @@ import { z } from "zod";
 import { liveSlug } from "../../live/scope";
 import {
   feedFilters,
+  readActors,
   readEarlier,
   readRetained,
   readUnseen,
@@ -18,7 +19,7 @@ const query = feedFilters
   .extend({
     namespace: liveSlug,
     activity: z.literal("1").optional(),
-    mode: z.enum(["earlier", "more", "card_states"]),
+    mode: z.enum(["actors", "earlier", "more", "card_states"]),
     cursor: z.string().min(1).optional(),
     cards: cardIds,
     seen: z.literal("1").optional(),
@@ -30,8 +31,10 @@ const query = feedFilters
       (mode === "card_states"
         ? Boolean(cards) && !cursor
         : !cards &&
-          Boolean(cursor) &&
-          (mode === "earlier" || Boolean(activity && !seen))),
+          (mode === "actors"
+            ? !cursor && !seen
+            : Boolean(cursor) &&
+              (mode === "earlier" || Boolean(activity && !seen)))),
   );
 
 export function GET(request: Request) {
@@ -51,6 +54,8 @@ export function GET(request: Request) {
       kind,
     }) => {
       const scope = { namespace, space, agent, person, kind };
+      if (mode === "actors")
+        return { actors: await readActors(namespace, space) };
       if (mode === "card_states" && cards)
         return readRetained(scope, cards, Boolean(seen));
       if (!cursor) throw new Error("Missing feed cursor");

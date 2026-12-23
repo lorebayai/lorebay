@@ -20,13 +20,14 @@ import {
   singleQuery,
   withAuthPageRetry,
 } from "../auth/auth-page";
+import { withAreas } from "../messages";
 import { CliCodeClient, CliCodeLapsed } from "./cli-code-client";
 
 export { generateMetadata } from "../auth/auth-page";
 
 const codeInput = getDeviceRequest.input.extend({ user_code: opaqueCode });
 
-export default withAuthPageRetry(async function CliCodePage() {
+const Page = withAuthPageRetry(async function CliCodePage() {
   const access = await gate("cli_code");
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   const { path, url } = await authRequest();
@@ -85,3 +86,5 @@ export default withAuthPageRetry(async function CliCodePage() {
     />
   );
 });
+
+export default withAreas(["account"], Page);

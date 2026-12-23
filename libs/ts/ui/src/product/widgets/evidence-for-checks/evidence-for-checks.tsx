@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { CircleCheck, FileText, Link } from "lucide-react";
 import { useState } from "react";
 import { Icon } from "../../../icon";
@@ -167,6 +168,7 @@ function EvidenceRow({
   row: Row;
   size: NonNullable<EvidenceForChecksProps["size"]>;
 }) {
+  const t = useTranslations();
   const words = evidenceWords(evidence, access);
   const hasDetails = size === "M" || size === "L";
   return (
@@ -175,7 +177,7 @@ function EvidenceRow({
         <CheckPip
           className={styles.pip}
           state={check.state}
-          aria-label={checkPipWords({ ...check, by: check.actor?.name })}
+          aria-label={checkPipWords(t, { ...check, by: check.actor?.name })}
         />
         <div className={styles.rowBody}>
           <p className={styles.check}>
@@ -213,7 +215,7 @@ function EvidenceRow({
                     key={item.id}
                     size="sm"
                     state={item.state}
-                    aria-label={`${item.key} ${item.text}: ${checkPipWords({ ...item, by: item.actor?.name })}`}
+                    aria-label={`${item.key} ${item.text}: ${checkPipWords(t, { ...item, by: item.actor?.name })}`}
                   />
                 ))}
               </span>

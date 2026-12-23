@@ -180,6 +180,7 @@ pub async fn get_space_join_prompt(
     caller: &Caller,
     target: &str,
 ) -> Result<SpaceJoinPrompt, AgentMembershipError> {
+    caller.person()?;
     state
         .run_read(
             caller,
@@ -217,23 +218,40 @@ pub async fn get_space_join_prompt(
         .await
 }
 
+/// Whether a tool that is already live still gets its connect step.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConnectStep {
+    Always,
+    UnlessLive,
+}
+
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+pub struct JoinPromptRequest<'a> {
+    /// The caller's most recently used live tool when absent.
+    pub tool: Option<&'a str>,
+    pub connect_step: ConnectStep,
+}
+
 /// Adds a stateless connect step, preferring the caller's most recently used live tool.
 pub async fn get_space_join_prompt_for_tool(
     state: &LibraryState,
     caller: &Caller,
     target: &str,
-    tool: Option<&str>,
+    request: JoinPromptRequest<'_>,
     live_tools: &[String],
 ) -> Result<SpaceJoinPrompt, AgentMembershipError> {
     let mut prompt = get_space_join_prompt(state, caller, target).await?;
-    let tool = tool
+    let tool = request
+        .tool
         .or_else(|| live_tools.first().map(String::as_str))
         .filter(|tool| crate::JOIN_PROMPT_TOOLS.contains(tool))
         .ok_or(AgentMembershipError::InvalidTool)?;
 
-    if live_tools.iter().any(|live| live == tool) {
+    let live = live_tools.iter().any(|live| live == tool);
+    if live {
         prompt.connected_tool = Some(tool.into());
-    } else {
+    }
+    if !live || request.connect_step == ConnectStep::Always {
         let tenant = state
             .run_server_read(async |handle| {
                 crate::tenants_by_id(handle.transaction(), from_ref(&caller.tenant_id)).await
@@ -2442,6 +2460,7 @@ async fn save_agent_membership(
 ) -> Result<member::Model, AgentMembershipError> {
     let agent = require_stored_id(&input.agent.id)?;
     let now = stored_time(input.now)?;
+    let admitted_at = existing.as_ref().and_then(|member| member.admitted_at);
     let model = member::ActiveModel {
         id: Set(existing
             .as_ref()
@@ -2463,7 +2482,7 @@ async fn save_agent_membership(
         removed_cause: Set(None),
         removed_actor_name: Set(None),
         removed_at: Set(None),
-        admitted_at: Set((state == "active").then_some(now)),
+        admitted_at: Set((state == "active").then_some(now).or(admitted_at)),
     };
     let repo = MemberRepository::builder()
         .connection(write.transaction())

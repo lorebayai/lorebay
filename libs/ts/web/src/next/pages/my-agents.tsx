@@ -17,6 +17,7 @@ import { endSessionOnRefusal, requireViewer } from "../../server/session";
 import { slotContext } from "../../slots";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
 import {
   agentsQuery,
@@ -44,7 +45,8 @@ async function readJoinControl(
     memberSpaces.find(({ role }) => role !== "viewer") ?? memberSpaces[0];
   if (!presetSpace) return undefined;
   try {
-    const answer = await readJoinPrompt(namespace, presetSpace.slug);
+    const answer = await readJoinPrompt(namespace, presetSpace.id);
+    if (answer.space.id !== presetSpace.id) return undefined;
     return {
       spaceId: presetSpace.id,
       prompt: answer.prompt,
@@ -154,7 +156,7 @@ async function readMyAgents(
   };
 }
 
-export default async function MyAgentsPage({
+async function MyAgentsPage({
   searchParams,
 }: {
   searchParams: Promise<AgentsSearch>;
@@ -241,3 +243,8 @@ export default async function MyAgentsPage({
     </>
   );
 }
+
+export default withAreas(
+  ["agents", "catchUp", "files", "goals", "requests", "spaces", "widgets"],
+  MyAgentsPage,
+);

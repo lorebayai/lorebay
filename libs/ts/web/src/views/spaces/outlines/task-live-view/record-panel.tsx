@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { RecordList, RecordRow } from "@lorebay/ui/goal-live-road";
 import { fileAtVersion, fileDetail } from "./files-panel";
@@ -15,6 +16,7 @@ export function SelectedRecordPanel({
   view: TaskPanelContext;
   record: TaskLiveRecord;
 }) {
+  const t = useTranslations();
   const { scene } = view;
   const request = scene.requests.find(({ id }) => id === record.id);
   const test = scene.tested.find(({ id }) => id === record.id);
@@ -75,7 +77,7 @@ export function SelectedRecordPanel({
             <RecordRow
               key={file.id}
               title={file.title}
-              line={test ? file.filename : fileDetail(file)}
+              line={test ? file.filename : fileDetail(t, file)}
               mark={<TaskFileCover file={file} />}
               onClick={() => {
                 view.open({ kind: "file", id: file.id, version: file.version });

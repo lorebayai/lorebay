@@ -6,6 +6,8 @@ import {
   type PartProps,
 } from "@ui-sdk/react/primitive";
 import { useLayoutEffect, useRef, type CSSProperties } from "react";
+import { useTranslations } from "#translator";
+import type { Translate } from "../../../messages";
 import { cx } from "../../styles/cx";
 import { FigureMark, FigureMarks, type FigureTableData } from "../figure";
 import styles from "./bar-series.module.css";
@@ -65,24 +67,29 @@ function formatValue(unit: BarSeriesUnit, value: number) {
   return unit === "gb" ? `${number} GB` : number;
 }
 
-function periodLabel(point: BarSeriesPoint, latestLabel: string) {
-  if (point.unallocated) {
-    return `${point.label}${latestLabel ? ` · ${latestLabel}` : ""} · incomplete`;
+function periodLabel(t: Translate, point: BarSeriesPoint, latest: string) {
+  const values = { period: point.label, latest };
+  if (latest) {
+    if (point.unallocated)
+      return t("ui.patterns.barSeries.latestIncomplete", values);
+    return point.incomplete
+      ? t("ui.patterns.barSeries.latestSoFar", values)
+      : t("ui.patterns.barSeries.latest", values);
   }
-  if (latestLabel) {
-    return `${point.label} · ${latestLabel}${point.incomplete ? ", so far" : ""}`;
-  }
-  return point.incomplete ? `${point.label} · incomplete` : point.label;
+  return point.incomplete || point.unallocated
+    ? t("ui.patterns.barSeries.incomplete", values)
+    : point.label;
 }
 
 export function barSeriesTable(
+  t: Translate,
   points: readonly BarSeriesPoint[],
   {
     caption,
     unit = "money",
-    latestLabel = "today",
-    periodColumn = "Day",
-    valueColumn = "Value",
+    latestLabel = t("ui.patterns.barSeries.today"),
+    periodColumn = t("ui.patterns.barSeries.dayColumn"),
+    valueColumn = t("ui.patterns.barSeries.valueColumn"),
   }: BarSeriesTableOptions,
 ): FigureTableData {
   return {
@@ -95,6 +102,7 @@ export function barSeriesTable(
       id: point.id,
       cells: {
         period: periodLabel(
+          t,
           point,
           index === points.length - 1 ? latestLabel : "",
         ),
@@ -191,13 +199,15 @@ export function BarSeries({
   average,
   values = "last",
   ticks = "auto",
-  latestLabel = "today",
+  latestLabel: givenLatestLabel,
   max,
   height,
   className,
   render,
   ...props
 }: BarSeriesProps) {
+  const t = useTranslations();
+  const latestLabel = givenLatestLabel ?? t("ui.patterns.barSeries.today");
   const axisRef = useRef<HTMLDivElement>(null);
   const word = size === "word";
   const hasPositiveValue = points.some(({ value }) => value > 0);
@@ -284,7 +294,7 @@ export function BarSeries({
               className={styles.column}
               key={point.id}
               value={point.id}
-              label={periodLabel(point, isLast ? latestLabel : "")}
+              label={periodLabel(t, point, isLast ? latestLabel : "")}
               detail={value}
               style={
                 {

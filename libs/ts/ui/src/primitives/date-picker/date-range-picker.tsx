@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   addDays,
   addMonths,
@@ -108,7 +109,8 @@ export function DateRangePicker({
   if (disabled && open) setOpen(false);
 
   const pending = draft.to === null;
-  const presetOptions = rangePresets(today);
+  const t = useTranslations();
+  const presetOptions = rangePresets(t, today);
   const firstMonth = narrowLayout
     ? month
     : monthOf(addMonths(`${month}-01`, -1));
@@ -240,7 +242,7 @@ export function DateRangePicker({
         aria-labelledby={labelId ? `${labelId} ${valueId}` : valueId}
       >
         <Icon icon={CalendarIcon} />
-        <span id={valueId}>{rangeLabel(applied, today)}</span>
+        <span id={valueId}>{rangeLabel(t, applied, today)}</span>
         <Icon icon={ChevronDown} className={styles.smallIcon} />
       </PopoverTrigger>
       <PopoverContent

@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { useState, type ComponentProps } from "react";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import {
@@ -664,6 +665,7 @@ function SummaryRows({ rows }: { rows: readonly SummaryRow[] }) {
 const rowLimits = { S: 3, M: 5, L: 8, phone: 1 };
 
 function WaitingAges({ data }: { data: Waiting }) {
+  const t = useTranslations();
   const ageById = new Map(data.others.map(({ id, minutes }) => [id, minutes]));
   for (const request of [data.question, data.reviewRequest]) {
     if (request) ageById.set(request.id, request.minutes);
@@ -673,7 +675,10 @@ function WaitingAges({ data }: { data: Waiting }) {
   );
   if (!data.waitCount || ages.length !== data.waitCount) return null;
   return (
-    <RequestAges ages={ages} oldest={ageText(Math.floor(Math.max(...ages)))} />
+    <RequestAges
+      ages={ages}
+      oldest={ageText(t, Math.floor(Math.max(...ages)))}
+    />
   );
 }
 

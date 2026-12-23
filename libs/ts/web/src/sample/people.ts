@@ -1,3 +1,4 @@
+import { englishTranslator } from "./translator";
 import { matchRoute, routePath } from "../routes";
 import { sampleBases } from "./ways-in";
 import type { Task } from "../views/spaces/tasks/tasks-list/tasks-list-model";
@@ -507,7 +508,12 @@ export function rosterSample(mode: string): AgentRecord[] {
               kind: "Approval",
               question: "Can the launch note go to every customer?",
               options: undefined,
-              target: spaceOnlyTarget(crew.id, larkRecord.name, "Approval"),
+              target: spaceOnlyTarget(
+                englishTranslator,
+                crew.id,
+                larkRecord.name,
+                "Approval",
+              ),
             },
           }
         : item,

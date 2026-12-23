@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { isReleased } from "../../../../capabilities";
 import { copyText } from "../../../../shell/copy-text";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
@@ -176,6 +177,7 @@ export function KnowledgeView(props: KnowledgeViewProps) {
 function KnowledgeLibrary(
   props: KnowledgeViewProps & { baseHref: string; webBase: string },
 ) {
+  const t = useTranslations();
   const {
     root,
     location,
@@ -476,7 +478,7 @@ function KnowledgeLibrary(
         ...(props.entryActions ?? []).filter(({ id }) => id !== commentAction),
         {
           id: commentAction,
-          label: commentLauncher(commentRecord),
+          label: commentLauncher(t, commentRecord),
         },
       ]
     : props.entryActions?.filter(({ id }) => id !== commentAction);

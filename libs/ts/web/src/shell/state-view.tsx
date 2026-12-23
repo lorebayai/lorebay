@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { EmptyState } from "@lorebay/ui/empty-state";
 import { Notice } from "@lorebay/ui/notice";
@@ -44,15 +45,16 @@ export function PageListState({
 
 export function OfflineNotice({
   onRetry,
-  children = "You’re offline. Your last view is shown here.",
+  children,
 }: {
   onRetry?: () => void;
   children?: ReactNode;
 }) {
+  const t = useTranslations();
   return (
     <div className={css.offline}>
       <Notice tone="warning" role="status">
-        {children}
+        {children ?? t("web.shell.stateView.offline")}
       </Notice>
       <OfflineRetry onRetry={onRetry} />
     </div>
@@ -61,14 +63,15 @@ export function OfflineNotice({
 
 export function NoListMatches({
   onClear,
-  message = "No matches",
+  message,
 }: {
   onClear?: () => void;
   message?: string;
 }) {
+  const t = useTranslations();
   return (
     <div className={css.noMatches}>
-      <span role="status">{message}</span>
+      <span role="status">{message ?? t("web.shell.stateView.noMatches")}</span>
       {onClear && (
         <Button
           variant="ghost"
@@ -76,7 +79,7 @@ export function NoListMatches({
           className={css.clear}
           onClick={onClear}
         >
-          Clear
+          {t("web.shell.stateView.clear")}
         </Button>
       )}
     </div>

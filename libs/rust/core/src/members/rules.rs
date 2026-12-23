@@ -1487,7 +1487,8 @@ fn member_agent(
     record: &member::Model,
     sponsor_role: SpaceRole,
 ) -> Result<SpaceMemberAgent, DbErr> {
-    let joined_at = record.admitted_at.map(|at| at.timestamp_millis());
+    let admitted_at = record.admitted_at.filter(|_| record.state != "pending");
+    let joined_at = admitted_at.map(|at| at.timestamp_millis());
     let former = if record.state == "removed" {
         joined_at
             .zip(record.removed_at)

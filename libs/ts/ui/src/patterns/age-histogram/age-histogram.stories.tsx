@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { Figure, type FigureState } from "@lorebay/ui/figure";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { BookOpen, Eye, type LucideIcon } from "lucide-react";
@@ -49,6 +50,7 @@ function Example({
   valueColumn?: string;
   state?: FigureState;
 }) {
+  const t = useTranslations();
   return (
     <FigureTray title={trayTitle} icon={icon}>
       <Figure
@@ -56,7 +58,7 @@ function Example({
         name={figureName}
         takeaway={takeaway}
         continuation={continuation}
-        table={ageHistogramTable(chart.counts, valueColumn)}
+        table={ageHistogramTable(t, chart.counts, valueColumn)}
         state={state}
       >
         <AgeHistogram {...chart} />
@@ -186,20 +188,31 @@ export const Phone: Story = {
   render: (chart) => <Example chart={chart} />,
 };
 
-export const Draft: Story = {
-  args: { counts: zero },
-  render: (chart) => (
+function DraftExample({ chart }: { chart: AgeHistogramProps }) {
+  const t = useTranslations();
+  return (
     <>
       <FigureTray title="To review" icon={Eye}>
-        <Figure name={name} table={ageHistogramTable(chart.counts, "Results")}>
+        <Figure
+          name={name}
+          table={ageHistogramTable(t, chart.counts, "Results")}
+        >
           <AgeHistogram {...chart} variant="bars" />
         </Figure>
       </FigureTray>
       <FigureTray title="To review" icon={Eye}>
-        <Figure name={name} table={ageHistogramTable(chart.counts, "Results")}>
+        <Figure
+          name={name}
+          table={ageHistogramTable(t, chart.counts, "Results")}
+        >
           <AgeHistogram {...chart} variant="compact" />
         </Figure>
       </FigureTray>
     </>
-  ),
+  );
+}
+
+export const Draft: Story = {
+  args: { counts: zero },
+  render: (chart) => <DraftExample chart={chart} />,
 };

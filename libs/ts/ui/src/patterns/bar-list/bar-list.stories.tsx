@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import {
   BookOpen,
@@ -140,6 +141,7 @@ function Example({
   valueColumn: string;
   defaultTableOpen?: boolean;
 }) {
+  const t = useTranslations();
   return (
     <FigureTray title={trayTitle} icon={icon}>
       <Figure
@@ -148,7 +150,7 @@ function Example({
         takeaway={takeaway}
         continuation={continuation}
         className={styles.figure}
-        table={barListTable(chart.rows, {
+        table={barListTable(t, chart.rows, {
           caption: chart.name,
           unit: chart.unit,
           legend: chart.legend,

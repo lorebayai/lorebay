@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Toggle } from "@ui-sdk/react/toggle";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import {
@@ -31,7 +32,8 @@ export function StatusLegend({
   onValueChange,
 }: StatusLegendProps) {
   const selected = items.find((item) => item.id === value);
-  const display = selected && resolveStatusLabel(selected.label);
+  const t = useTranslations();
+  const display = selected && resolveStatusLabel(t, selected.label);
 
   return (
     <>

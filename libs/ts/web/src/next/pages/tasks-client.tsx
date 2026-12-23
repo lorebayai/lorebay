@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import type { FilterField } from "@lorebay/ui/filter-bar";
 import { useParams, useRouter } from "next/navigation";
 import { startTransition, useOptimistic, useRef, useState } from "react";
@@ -185,6 +186,7 @@ export function TasksClient({
   people: readonly Option[];
   canConnect: boolean;
 }) {
+  const t = useTranslations();
   const router = useRouter();
   const refresh = useAppRefresh();
   const { key: openTask } = useParams<{ key?: string }>();
@@ -327,7 +329,7 @@ export function TasksClient({
       onFolds={noop}
       onDecision={noop}
       prompt={prompt}
-      tasks={rows.map((summary) => taskRow(summary, scene.spaceId, now))}
+      tasks={rows.map((summary) => taskRow(t, summary, scene.spaceId, now))}
       served={{
         counts,
         more: new Set(

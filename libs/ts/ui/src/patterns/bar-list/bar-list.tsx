@@ -1,6 +1,7 @@
 "use client";
 
 import type { CSSProperties, ReactNode } from "react";
+import type { Translate } from "../../../messages";
 import { cx } from "../../styles/cx";
 import {
   FigureMark,
@@ -80,13 +81,14 @@ function rowLabel(row: BarListRow) {
 }
 
 export function barListTable(
+  t: Translate,
   rows: readonly BarListRow[],
   {
     caption,
     unit = "count",
-    legend = defaultLegend,
-    rowColumn = "Name",
-    valueColumn = "Value",
+    legend = [t("ui.patterns.barList.now"), t("ui.patterns.barList.before")],
+    rowColumn = t("ui.patterns.barList.nameColumn"),
+    valueColumn = t("ui.patterns.barList.valueColumn"),
   }: {
     caption: string;
     unit?: BarListUnit;
