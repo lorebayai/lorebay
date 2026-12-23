@@ -261,7 +261,18 @@ export type InboxRequestAddress = z.output<typeof requestAddress>;
 /** The request `?request=` names by ID, which the loaded rows may not hold. */
 export async function readLinkedRequest(namespace: string, address?: string) {
   const request = z.uuidv7().safeParse(address).data;
-  if (request) return call(getInboxNamespaceRequest, { namespace, request });
+  if (!request) return;
+  return call(getInboxNamespaceRequest, { namespace, request }).catch(
+    (error: unknown) => {
+      // A stale link still opens the Inbox.
+      if (
+        error instanceof WebApiError &&
+        (error.code.startsWith("not_found.") || error.code === "access.denied")
+      )
+        return undefined;
+      throw error;
+    },
+  );
 }
 
 export async function readFocusedRequest(
