@@ -33,6 +33,7 @@ import {
   type Health,
   type DirectorySpace as Space,
 } from "./space-directory-model";
+import { personInitials } from "../../shared/person-initials";
 import css from "./space-directory-parts.module.css";
 
 const icons: Record<string, LucideIcon> = {
@@ -112,14 +113,6 @@ export function SpaceIdentity({
   );
 }
 
-function initials(name: string) {
-  return name
-    .split(/\s+/u)
-    .slice(0, 2)
-    .map((word) => Array.from(word)[0])
-    .join("");
-}
-
 export function ArchiveCredit({ space }: { space: Space }) {
   if (!space.archived) return null;
   const { by, date } = space.archived;
@@ -129,7 +122,7 @@ export function ArchiveCredit({ space }: { space: Space }) {
       <span>Archived by</span>
       <span className={css.actor}>
         <Avatar size="xs" aria-hidden="true">
-          <AvatarFallback>{initials(by)}</AvatarFallback>
+          <AvatarFallback>{personInitials(by)}</AvatarFallback>
         </Avatar>
         <span>{by}</span>
       </span>
@@ -150,33 +143,35 @@ export function PeopleFacts({
   disclose?: boolean;
 }) {
   if (space.people === undefined || space.agents === undefined) return null;
+  const names = faces ? (space.faces ?? []) : [];
+  // The stack opens a list of the people, so it takes all of their names.
+  const listed = disclose && names.length > 0 && names.length >= space.people;
   return (
     <div className={[css.people, className].filter(Boolean).join(" ")}>
-      {faces &&
-        !!space.faces?.length &&
-        (disclose ? (
-          <AvatarStack
-            people={space.faces.map((name) => ({
-              id: name,
-              name,
-              initials: initials(name),
-            }))}
-            label={`People in ${space.name}`}
-            summary={count(space.people, "person", "people")}
-          />
-        ) : (
+      {listed ? (
+        <AvatarStack
+          people={names.map((name, index) => ({
+            // Two people may share a name.
+            id: `${String(index)}-${name}`,
+            name,
+            initials: personInitials(name),
+          }))}
+          label={`People in ${space.name}`}
+          summary={count(space.people, "person", "people")}
+        />
+      ) : (
+        names.length > 0 && (
           <span className={css.faces} aria-hidden="true">
-            {space.faces.slice(0, 4).map((name) => (
-              <Avatar key={name} size="sm">
-                <AvatarFallback>{initials(name)}</AvatarFallback>
+            {names.slice(0, 4).map((name, index) => (
+              <Avatar key={`${String(index)}-${name}`} size="sm">
+                <AvatarFallback>{personInitials(name)}</AvatarFallback>
               </Avatar>
             ))}
           </span>
-        ))}
+        )
+      )}
       <span className={css.peopleCounts}>
-        {!(faces && disclose && space.faces?.length) && (
-          <span>{count(space.people, "person", "people")}</span>
-        )}
+        {!listed && <span>{count(space.people, "person", "people")}</span>}
         <span>{count(space.agents, "agent")}</span>
       </span>
     </div>
