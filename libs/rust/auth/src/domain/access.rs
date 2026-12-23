@@ -275,7 +275,7 @@ async fn accept_agent_sign_in(
         .build())
 }
 
-/// Milliseconds between saves: at most half of each inactivity limit, so no sign-in in use reaches one.
+/// Milliseconds between saves: the setting, but at most half of each inactivity limit.
 fn use_saved_every(ctx: &AgentVerifyContext<'_>) -> anyhow::Result<i64> {
     let every = ctx
         .identity

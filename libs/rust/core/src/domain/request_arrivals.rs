@@ -360,6 +360,18 @@ pub async fn open_session_cursor(
         .await
 }
 
+pub(super) async fn session_cursor_is_open(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    agent: Uuid,
+) -> Result<bool, DbErr> {
+    AgentArrivalRepository::builder()
+        .connection(transaction)
+        .build()
+        .has_ack(session_key_of(caller, agent)?)
+        .await
+}
+
 /// Records the request floor of the Part 4 snapshot without advancing the seen position, and
 /// flags the `named` return and decline arrivals so no later session start lists their tasks.
 pub async fn record_session_start_floor(

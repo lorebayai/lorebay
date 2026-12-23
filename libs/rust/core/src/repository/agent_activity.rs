@@ -1,10 +1,12 @@
 use std::collections::{BTreeSet, HashMap};
 
-use crate::entity::agent_activity::{ActiveModel, Column, Entity};
+use crate::entity::agent_activity::{ActiveModel, Column, Entity, Model};
+use lorebay_database::one_unless_held;
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{Expr, ExprTrait, LockType, OnConflict};
+use sea_orm::sea_query::{LockType, OnConflict};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter, QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, IntoActiveModel,
+    QueryFilter, QuerySelect, Set,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -16,12 +18,13 @@ pub(crate) struct AgentActivityRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> AgentActivityRepository<'_, C> {
-    pub async fn record(
+    /// Adds the agent's first row; a row another call added first stays.
+    pub async fn insert_if_absent(
         &self,
         tenant: Uuid,
         agent: Uuid,
         at: DateTimeWithTimeZone,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), DbErr> {
         Entity::insert(ActiveModel {
             tenant_id: Set(tenant),
             agent_id: Set(agent),
@@ -31,14 +34,31 @@ impl<C: ConnectionTrait> AgentActivityRepository<'_, C> {
         })
         .on_conflict(
             OnConflict::columns([Column::TenantId, Column::AgentId])
-                .update_columns([Column::LastCalledAt, Column::UpdatedAt])
-                .action_and_where(Expr::col((Entity, Column::LastCalledAt)).lt(at))
+                .do_nothing()
                 .to_owned(),
         )
         .exec_without_returning(self.connection)
         .await?;
         Ok(())
     }
+
+    /// The agent's row, locked for a write; none when there is none or another write holds it.
+    pub async fn lock_unless_held(
+        &self,
+        tenant: Uuid,
+        agent: Uuid,
+    ) -> Result<Option<Model>, DbErr> {
+        one_unless_held(self.connection, Entity::find_by_id((tenant, agent))).await
+    }
+
+    pub async fn set_last_call(&self, row: Model, at: DateTimeWithTimeZone) -> Result<(), DbErr> {
+        let mut active = row.into_active_model();
+        active.last_called_at = Set(at);
+        active.updated_at = Set(at);
+        active.update(self.connection).await?;
+        Ok(())
+    }
+
     pub async fn last_call(
         &self,
         tenant: Uuid,
