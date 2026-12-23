@@ -430,7 +430,7 @@ function Knowledge({
       <StatFigure
         name="Knowledge changes to decide"
         value={String(total)}
-        label={`to decide · oldest ${ageText(t, oldest)}`}
+        label={`to decide · oldest ${ageText(t, Math.floor(oldest))}`}
       />
       {(phone || preview || size !== "S") && (
         <Rows

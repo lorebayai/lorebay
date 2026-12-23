@@ -33,7 +33,6 @@ import type {
 } from "../../views/home/home-page/model";
 import { homeWidgets, type HomeSource, changeKinds } from "../../widgets";
 import { agentRow } from "./agents-data";
-import { filesSearchParams } from "./files-data";
 import { readFeed } from "./feed-data";
 import { requestView } from "./inbox-projection";
 import { listUpdateActivity } from "../../views/catch-up/notifications/inbox/activity";
@@ -403,19 +402,14 @@ function resultCard(
   const [file] = result.files;
   if (!file) return undefined;
   const scope = { namespace: context.namespace, space: result.space.slug };
-  const path = routePath("files", scope);
-  const files = new URL(path.slice(1), context.webBase.replace(/\/?$/u, "/"));
-  files.search = filesSearchParams({
-    all: true,
-    task: result.task.key,
-  }).toString();
+  const path = routePath("task", { ...scope, key: result.task.key });
   const minutes = agePast(result.delivered_at, context.nowMs);
   return {
     id: result.task.task_id,
     title: result.task.title,
     agent: result.agent.name,
     spaceId: result.space.id,
-    href: files.href,
+    href: new URL(path.slice(1), context.webBase.replace(/\/?$/u, "/")).href,
     cover: covers[file.kind] ?? "page",
     state: result.to_review
       ? "to-review"

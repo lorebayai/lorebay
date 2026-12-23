@@ -418,9 +418,6 @@ export function HomeClient({
     const route = matchRoute(
       "/" + address.pathname.slice(base.pathname.length),
     );
-    // A result opens its task's files.
-    if (route?.id === "files" && address.searchParams.has("task"))
-      return "task";
     return route ? openKinds[route.id] : undefined;
   }
 
