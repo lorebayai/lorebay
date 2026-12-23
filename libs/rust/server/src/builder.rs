@@ -1057,6 +1057,7 @@ impl ServerBuilder {
             .context("missing TaskTimers")?;
         settings.request_reminder = self.config.timers.request_reminder;
         settings.check_findings_shown = self.config.core.check_findings_shown;
+        settings.agent_activity_saved_every = self.config.core.agent_activity_saved_every;
         settings.server_words = self
             .parts
             .get::<lorebay_core::ServerWords>()

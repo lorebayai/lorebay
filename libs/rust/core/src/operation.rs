@@ -451,6 +451,8 @@ pub struct LibrarySettings {
     pub request_reminder: Duration,
     #[builder(default = crate::Config::default().check_findings_shown)]
     pub check_findings_shown: NonZeroU32,
+    #[builder(default = crate::Config::default().agent_activity_saved_every)]
+    pub agent_activity_saved_every: Duration,
     #[builder(default = ServerWords::default())]
     pub server_words: ServerWords,
     #[builder(default = RequestKinds::default())]
