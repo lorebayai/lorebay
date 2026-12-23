@@ -3,10 +3,13 @@ import { getTranslations } from "next-intl/server";
 import { z } from "zod";
 
 import { getNamespace } from "../../api/namespaces";
+import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
 import { call } from "../../server/caller";
-import { readReleasedSurfaces } from "../../server/discovery";
+import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
+import { modeShows } from "../../server/frame-counts";
+import { requestLocale } from "../../server/request-locale";
 import { sessionRefusalAddress } from "../../server/session";
 import { homeSourceNames, homeWidgets } from "../../widgets";
 import { homeContext, readHomeSource } from "../pages/home-data";
@@ -21,18 +24,27 @@ const query = z.strictObject({
 });
 
 export function GET(request: Request) {
-  const source = new URL(request.url).searchParams.get("source");
   return browserRead(
     request,
     query,
     async ({ namespace, source, goals }, userId) => {
       try {
-        const [found, released, timeZone, t] = await Promise.all([
-          call(getNamespace, { namespace }),
-          readReleasedSurfaces(),
-          readFrameTimeZone(),
-          getTranslations(),
-        ]);
+        const [found, discovery, released, locale, timeZone, t] =
+          await Promise.all([
+            call(getNamespace, { namespace }),
+            readDiscovery(),
+            readReleasedSurfaces(),
+            requestLocale(request.headers),
+            readFrameTimeZone(),
+            getTranslations(),
+          ]);
+        // The part's own surface has to be released too, and the person's mode has to show Home.
+        const served = Object.values(homeWidgets).some(
+          (widget) =>
+            widget.source === source && isReleased(widget.surface, released),
+        );
+        if (!served || !modeShows(discovery, found, locale, "home"))
+          return emptyResponse(404);
         const context = homeContext({
           namespace: found,
           userId,
@@ -49,8 +61,6 @@ export function GET(request: Request) {
         throw error;
       }
     },
-    // The asked source's surface; the query above refuses an unknown source first.
-    Object.values(homeWidgets).find((widget) => widget.source === source)
-      ?.surface ?? "home",
+    "home",
   );
 }
