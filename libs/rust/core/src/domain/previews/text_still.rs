@@ -5,7 +5,7 @@ use std::iter;
 
 use anyhow::{Context, Result, anyhow};
 use lorebay_renderer::{Block, BlockKind, Facts, LinesText, Mark, PreviewText, Span, encode_png};
-use resvg::tiny_skia::{Color, FillRule, Paint, Path, PathBuilder, Pixmap, Transform};
+use resvg::tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Transform};
 use skrifa::font::glyph::outline::{DrawOptions, PathSink};
 use skrifa::{DrawMemory, Font, GlyphId};
 
@@ -27,7 +27,7 @@ pub(super) fn still(source: &[u8], kind: PreviewFileKind) -> Result<Option<Rendi
     let mut page = Page::new()?;
     match preview {
         PreviewText::Lines(text) => page.lines(&text, kind),
-        PreviewText::Markdown(text) => page.document(&text.blocks),
+        PreviewText::Markdown(text) => page.children(&text.blocks, 0),
         PreviewText::Table(_) => return Err(anyhow!("a table has no text still")),
     }
     still_of(picture_of(page.canvas)?, &Facts::default(), encode_png)
@@ -68,11 +68,12 @@ enum Overflow {
     Wrap,
 }
 
+/// Each value is the place of the style's own font in `FONTS`.
 #[derive(Clone, Copy)]
 enum Style {
-    Bold,
-    Mono,
-    Regular,
+    Bold = 1,
+    Mono = 2,
+    Regular = 0,
 }
 
 /// A character on the line being filled.
@@ -101,17 +102,6 @@ struct Page {
     /// The rest of an unwrapped line is past the right margin.
     cut: bool,
     placed: usize,
-}
-
-impl Style {
-    /// The place of the style's own font in `FONTS`.
-    fn font(self) -> usize {
-        match self {
-            Self::Bold => 1,
-            Self::Mono => 2,
-            Self::Regular => 0,
-        }
-    }
 }
 
 impl Page {
@@ -157,16 +147,6 @@ impl Page {
         }
     }
 
-    fn document(&mut self, blocks: &[Block]) {
-        for block in blocks.iter().filter(|block| shows(block)) {
-            if self.full() {
-                return;
-            }
-            self.block(block, 0);
-            self.top += BLOCK_GAP;
-        }
-    }
-
     /// Draws a block `level` lists and quotes deep.
     fn block(&mut self, block: &Block, level: usize) {
         let body = (TEXT_SIZE, Style::Regular, Overflow::Wrap);
@@ -198,6 +178,9 @@ impl Page {
                 return;
             }
             self.block(block, level);
+            if level == 0 {
+                self.top += BLOCK_GAP;
+            }
         }
     }
 
@@ -215,6 +198,9 @@ impl Page {
     }
 
     fn list(&mut self, list: &Block, level: usize) {
+        if !self.line.is_empty() {
+            self.end_line();
+        }
         for (child, offset) in list.children.iter().zip(0_u64..) {
             if self.full() {
                 return;
@@ -235,7 +221,7 @@ impl Page {
         }
     }
 
-    /// The marker, then the item's text and blocks a level in; the first of them goes on the marker's line.
+    /// The marker, then the item's text and blocks a level in; all but a list start on the marker's line.
     fn item(&mut self, item: &Block, level: usize, marker: &str) {
         self.set(TEXT_SIZE, Overflow::Wrap, level);
         self.write(marker, Style::Regular);
@@ -310,8 +296,8 @@ impl Page {
                 '\n' => self.end_line(),
                 _ if self.cut => {}
                 '\t' => self.tab(),
-                // A variation selector picks a glyph's form and draws nothing of its own.
-                '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}' => {}
+                // Soft hyphens and variation selectors draw nothing of their own.
+                '\u{AD}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}' => {}
                 _ if character.is_control() => {}
                 _ => self.place(substitute(character), style),
             }
@@ -327,8 +313,8 @@ impl Page {
         if (self.breaks_after || font == CHINESE_FONT) && !self.line.is_empty() {
             self.break_at = Some(self.line.len());
         }
-        // An empty line takes its first character whatever its width, so wrapping ends.
-        while self.x + advance > RIGHT && !self.line.is_empty() {
+        // A character at the line's start stays there whatever its width, so wrapping ends.
+        while self.x + advance > RIGHT && self.x > self.start {
             match self.overflow {
                 Overflow::Cut => {
                     self.cut = true;
@@ -358,7 +344,7 @@ impl Page {
 
     /// The style's own font's glyph, else the first font's that has one, else the style's empty box.
     fn glyph(&self, character: char, style: Style) -> (usize, GlyphId) {
-        let own = style.font();
+        let own = style as usize;
         iter::once(own)
             .chain(0..self.fonts.len())
             .find_map(|font| Some((font, self.fonts[font].charmap().map_unicode(character)?)))
@@ -380,11 +366,14 @@ impl Page {
         }
     }
 
-    /// Ends the line at its last break, where it has one, and starts the next with what follows.
+    /// Ends the line at its last break, if what follows it fits the next line, else where it stands.
     fn wrap(&mut self) {
-        let rest = self
-            .line
-            .split_off(self.break_at.unwrap_or(self.line.len()));
+        let at = self.break_at.filter(|&at| {
+            self.line
+                .get(at)
+                .is_some_and(|first| self.x - first.x <= RIGHT - self.indent)
+        });
+        let rest = self.line.split_off(at.unwrap_or(self.line.len()));
         let (end, from) = (self.x, rest.first().map_or(self.x, |first| first.x));
         self.end_line();
         let shift = from - self.start;
@@ -443,26 +432,22 @@ impl PathSink for Sink {
 }
 
 fn fill(canvas: &mut Pixmap, font: &Font, placed: &Placed, baseline: f32) {
-    let Some(path) = outline(font, placed.glyph) else {
-        return;
-    };
-    let scale = placed.size / f32::from(font.units_per_em());
-    let [red, green, blue] = INK;
-    let mut ink = Paint::default();
-    ink.set_color_rgba8(red, green, blue, u8::MAX);
-    // A font's `y` points up.
-    let transform = Transform::from_row(scale, 0.0, 0.0, -scale, placed.x, baseline);
-    canvas.fill_path(&path, &ink, FillRule::Winding, transform, None);
-}
-
-/// `None` for a glyph without ink, such as a space's, or with an outline that can't be drawn.
-fn outline(font: &Font, glyph: GlyphId) -> Option<Path> {
     let mut sink = Sink::default();
-    font.outline_glyphs()
-        .get(glyph)?
-        .draw(&DrawOptions::default(), DrawMemory::Scratch, &mut sink)
-        .ok()?;
-    sink.0.finish()
+    // A glyph without ink, such as a space's, or with an outline that can't be drawn is left out.
+    if let Some(glyph) = font.outline_glyphs().get(placed.glyph)
+        && glyph
+            .draw(&DrawOptions::default(), DrawMemory::Scratch, &mut sink)
+            .is_ok()
+        && let Some(path) = sink.0.finish()
+    {
+        let scale = placed.size / f32::from(font.units_per_em());
+        let [red, green, blue] = INK;
+        let mut ink = Paint::default();
+        ink.set_color_rgba8(red, green, blue, u8::MAX);
+        // A font's `y` points up.
+        let transform = Transform::from_row(scale, 0.0, 0.0, -scale, placed.x, baseline);
+        canvas.fill_path(&path, &ink, FillRule::Winding, transform, None);
+    }
 }
 
 /// The fonts lack these marks, so similar characters they have stand for them.
@@ -496,4 +481,60 @@ fn hidden(span: &Span) -> bool {
 
 fn indent(level: usize) -> f32 {
     MARGIN_X + INDENT * level.min(MAX_INDENTS) as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use lorebay_renderer::read_pack;
+
+    use super::*;
+
+    #[test]
+    fn still_keeps_ink_left_of_right_margin() {
+        let word = "W".repeat(35);
+        let tabs = "\t".repeat(9);
+        let markdown = PreviewFileKind::Markdown;
+        let cases = [
+            ("a long word in an item", markdown, format!("- {word}")),
+            (
+                "a long word quoted in an item",
+                markdown,
+                format!("- > > > > {word}"),
+            ),
+            ("a long heading in an item", markdown, format!("- # {word}")),
+            (
+                "a wide character after tabs",
+                PreviewFileKind::PlainText,
+                format!("{tabs}\u{2E3B}"),
+            ),
+            (
+                "a wide character after tabs in code",
+                PreviewFileKind::Code,
+                format!("{tabs}\u{2E3B}\nx"),
+            ),
+            (
+                "a long line of Chinese",
+                PreviewFileKind::PlainText,
+                "\u{4E2D}".repeat(40),
+            ),
+        ];
+        let past: Vec<_> = cases
+            .into_iter()
+            .filter_map(|(case, kind, source)| {
+                let rendition = still(source.as_bytes(), kind).unwrap().unwrap();
+                let parts = read_pack(&rendition.bytes).unwrap();
+                let part = parts.iter().find(|part| part.name == "960").unwrap();
+                let picture = image::load_from_memory(part.bytes).unwrap().into_luma8();
+                let rightmost = picture
+                    .enumerate_pixels()
+                    .filter(|(.., pixel)| pixel.0[0] < 128)
+                    .map(|(x, ..)| x)
+                    .max();
+                // A case that draws nothing proves nothing.
+                let within = rightmost.is_some_and(|x| x < RIGHT as u32);
+                (!within).then_some((case, rightmost))
+            })
+            .collect();
+        assert!(past.is_empty(), "rightmost dark pixels: {past:?}");
+    }
 }
