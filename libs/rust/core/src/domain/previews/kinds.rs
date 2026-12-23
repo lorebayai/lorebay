@@ -1,4 +1,4 @@
-use lorebay_renderer::{PreviewKind, RenditionKind};
+use lorebay_renderer::{FileKind, PreviewKind, RenditionKind};
 
 use super::super::file_scan::{classify_file_kind, decimal_mb_tenths};
 
@@ -28,10 +28,12 @@ pub(super) enum Planned {
     Jobs(PreviewFileKind, Vec<RenditionKind>),
 }
 
+#[derive(Clone, Copy, Debug)]
 pub(super) enum Reason {
     Failed,
     NoPreview,
     OverLimit,
+    PasswordProtected,
 }
 
 impl PreviewFileKind {
@@ -80,7 +82,9 @@ impl PreviewFileKind {
 impl Reason {
     /// A failed job's stored reason.
     pub fn parse(value: &str) -> Option<Self> {
-        (value == Self::Failed.code()).then_some(Self::Failed)
+        [Self::Failed, Self::PasswordProtected]
+            .into_iter()
+            .find(|reason| reason.code() == value)
     }
 
     pub fn code(&self) -> &'static str {
@@ -88,12 +92,13 @@ impl Reason {
             Self::Failed => "failed",
             Self::NoPreview => "no_preview",
             Self::OverLimit => "over_limit",
+            Self::PasswordProtected => "password_protected",
         }
     }
 
     pub fn detail(&self, size: u64) -> String {
         match self {
-            Self::Failed => "preview failed".into(),
+            Self::Failed | Self::PasswordProtected => "preview failed".into(),
             Self::NoPreview => "no preview for this kind".into(),
             Self::OverLimit => {
                 let tenths = decimal_mb_tenths(size);
@@ -108,14 +113,18 @@ impl Reason {
     }
 }
 
-pub(super) fn plan(name: &str, size: u64, renderer: &[PreviewKind]) -> Planned {
+pub(super) fn plan(name: &str, size: u64, renderer: &[PreviewKind], scanned: bool) -> Planned {
     if size > PREVIEW_SIZE_LIMIT {
         return Planned::Failed(Reason::OverLimit);
     }
     let Some(kind) = file_kind(name) else {
         return Planned::Failed(Reason::NoPreview);
     };
-    let kinds = renditions(kind, renderer);
+    let mut kinds = renditions(kind, renderer);
+    // A renderer's text of an unscanned file would show its hidden passages unmarked.
+    if !scanned && renderer_kind(kind).is_some() {
+        kinds.retain(|&rendition| rendition != RenditionKind::Text);
+    }
     if kinds.is_empty() {
         Planned::Failed(Reason::NoPreview)
     } else {
@@ -152,14 +161,55 @@ pub(crate) fn rendition_name(kind: RenditionKind) -> &'static str {
     }
 }
 
+/// The lowercased text after the last dot of the file's base name, or nothing.
+pub(super) fn extension(name: &str) -> String {
+    let base = name.rsplit('/').next().unwrap_or(name);
+    base.rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
+/// The renderer kind and file kind a file of `kind` is sent as; `None` for a kind the server converts.
+pub(super) fn renderer_kind(kind: PreviewFileKind) -> Option<(PreviewKind, FileKind)> {
+    use PreviewFileKind::*;
+    Some(match kind {
+        Archive => (PreviewKind::Archive, FileKind::Archive),
+        Audio => (PreviewKind::Media, FileKind::Audio),
+        Document => (PreviewKind::Office, FileKind::Document),
+        Page => (PreviewKind::Page, FileKind::Page),
+        Pdf => (PreviewKind::Pdf, FileKind::Pdf),
+        Slides => (PreviewKind::Office, FileKind::Slides),
+        Spreadsheet => (PreviewKind::Office, FileKind::Spreadsheet),
+        Video => (PreviewKind::Media, FileKind::Video),
+        Code | Csv | Image | Json | Markdown | PlainText | Svg => return None,
+    })
+}
+
+/// The job pairs the renderer's `offered` kinds make, from [`renditions`].
+pub(super) fn renderer_pairs(offered: &[PreviewKind]) -> Vec<(&'static str, &'static str)> {
+    use PreviewFileKind::*;
+    [
+        Archive,
+        Audio,
+        Document,
+        Page,
+        Pdf,
+        Slides,
+        Spreadsheet,
+        Video,
+    ]
+    .into_iter()
+    .flat_map(|kind| {
+        renditions(kind, offered)
+            .into_iter()
+            .map(move |rendition| (kind.as_str(), rendition_name(rendition)))
+    })
+    .collect()
+}
+
 fn file_kind(name: &str) -> Option<PreviewFileKind> {
     use PreviewFileKind::*;
-    let base = name.rsplit('/').next().unwrap_or(name);
-    let extension = base
-        .rsplit_once('.')
-        .map(|(_, ext)| ext.to_ascii_lowercase())
-        .unwrap_or_default();
-    Some(match extension.as_str() {
+    Some(match extension(name).as_str() {
         "png" | "jpg" | "jpeg" | "gif" | "webp" => Image,
         "svg" => Svg,
         "md" | "markdown" => Markdown,
@@ -179,21 +229,22 @@ fn file_kind(name: &str) -> Option<PreviewFileKind> {
     })
 }
 
-fn renditions(kind: PreviewFileKind, renderer: &[PreviewKind]) -> Vec<RenditionKind> {
+pub(super) fn renditions(kind: PreviewFileKind, renderer: &[PreviewKind]) -> Vec<RenditionKind> {
     use PreviewFileKind::*;
     use RenditionKind::{Display, Listing, Pages, Sprite, Still, Text};
-    let (required, kinds): (Option<PreviewKind>, &[RenditionKind]) = match kind {
-        Image | Svg => (None, &[Still, Display]),
-        Markdown | PlainText | Code | Json => (None, &[Still, Text]),
-        Csv => (None, &[Text]),
-        Pdf => (Some(PreviewKind::Pdf), &[Still, Pages]),
-        Document | Slides => (Some(PreviewKind::Office), &[Still, Pages, Text]),
-        Spreadsheet => (Some(PreviewKind::Office), &[Text]),
-        Video => (Some(PreviewKind::Media), &[Still, Sprite]),
-        Page => (Some(PreviewKind::Page), &[Still]),
-        Archive => (Some(PreviewKind::Archive), &[Listing]),
-        Audio => (Some(PreviewKind::Media), &[]),
+    let kinds: &[RenditionKind] = match kind {
+        Image | Svg => &[Still, Display],
+        Markdown | PlainText | Code | Json => &[Still, Text],
+        Csv => &[Text],
+        Pdf => &[Still, Pages],
+        Document | Slides => &[Still, Pages, Text],
+        Spreadsheet => &[Text],
+        Video => &[Still, Sprite],
+        Page => &[Still],
+        Archive => &[Listing],
+        Audio => &[],
     };
+    let required = renderer_kind(kind).map(|(required, _)| required);
     if required.is_some_and(|required| !renderer.contains(&required)) {
         Vec::new()
     } else {

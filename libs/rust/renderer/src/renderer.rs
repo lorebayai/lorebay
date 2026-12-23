@@ -13,7 +13,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::wire::deserialize_objects;
-use crate::{Config, FileKind, HiddenRun, RenderStream, RenditionKind};
+use crate::{Config, FileKind, HiddenRun, RenderStream, RendererClient, RenditionKind};
 
 /// The renderer kinds the sidecar image offers, for [`RendererClient::new`](crate::RendererClient::new).
 pub const SIDECAR_KINDS: &[PreviewKind] = &[
@@ -129,7 +129,10 @@ impl PreviewRenderer for NoPreviews {
     }
 }
 
-// TODO(#589): build the client when previews.renderer_url is set.
-pub fn default_preview_renderer(_config: &Config) -> Arc<dyn PreviewRenderer> {
-    Arc::new(NoPreviews)
+/// The sidecar's client when `renderer_url` is set, else [`NoPreviews`]. Refuses when the client can't be built.
+pub fn default_preview_renderer(config: &Config) -> Result<Arc<dyn PreviewRenderer>, RenderError> {
+    Ok(match &config.renderer_url {
+        Some(url) => Arc::new(RendererClient::new(url.clone(), SIDECAR_KINDS.to_vec())?),
+        None => Arc::new(NoPreviews),
+    })
 }

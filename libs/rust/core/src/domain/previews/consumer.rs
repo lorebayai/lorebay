@@ -68,7 +68,9 @@ impl LogHandler for PreviewsConsumer {
                 return Ok(Applied::Done);
             };
             let size = u64::try_from(row.size.ok_or(StorageError::Corrupt)?)?;
-            if let Planned::Jobs(kind, kinds) = plan(&name, size, &self.renderer) {
+            if let Planned::Jobs(kind, kinds) =
+                plan(&name, size, &self.renderer, row.scanned == Some(true))
+            {
                 let rows = kinds
                     .into_iter()
                     .map(|rendition| {
@@ -121,6 +123,7 @@ fn pending_job(
         attempts: Set(0),
         attempt_id: Set(None),
         location: Set(None),
+        grant_hash: Set(None),
         claimed_until: Set(None),
         rendition_size: Set(None),
         parts: Set(None),

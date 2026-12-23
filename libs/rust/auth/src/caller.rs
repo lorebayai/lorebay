@@ -147,7 +147,8 @@ where
     }
 }
 
-pub(crate) fn bearer(headers: &HeaderMap) -> Option<Secret<String>> {
+/// The token of an `Authorization: Bearer` header.
+pub fn bearer(headers: &HeaderMap) -> Option<Secret<String>> {
     headers
         .get(header::AUTHORIZATION)?
         .to_str()

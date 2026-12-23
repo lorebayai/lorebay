@@ -31,9 +31,12 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     pub reason: Option<String>,
     pub attempts: i16,
+    #[sea_orm(unique)]
     pub attempt_id: Option<Uuid>,
     #[sea_orm(column_type = "Text", nullable, unique)]
     pub location: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub grant_hash: Option<String>,
     pub claimed_until: Option<DateTimeWithTimeZone>,
     pub rendition_size: Option<i64>,
     pub parts: Option<i32>,
