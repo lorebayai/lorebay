@@ -12,13 +12,15 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Default: Story = {};
+export const Default: Story = { tags: ["rtl"] };
 
 export const AnchoredCard: Story = {
+  tags: ["rtl"],
   args: { presentation: "popover", defaultOpen: true },
 };
 
 export const OpenOnPhone: Story = {
+  tags: ["rtl"],
   args: { presentation: "sheet", defaultOpen: true },
   globals: { viewport: { value: "phone", isRotated: false } },
   render: (args) => <SharePopoverExample {...args} phone />,

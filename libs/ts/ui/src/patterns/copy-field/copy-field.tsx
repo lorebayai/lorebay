@@ -77,6 +77,7 @@ export function CopyField(props: CopyFieldProps) {
       <span className={cx(styles.fact, className)} data-variant="fact">
         <span
           ref={fact}
+          dir="auto"
           className={cx(styles.factValue, props.mono && styles.mono)}
         >
           {value}
@@ -103,6 +104,7 @@ export function CopyField(props: CopyFieldProps) {
               fact.current = element;
               measureWell(element);
             }}
+            dir="auto"
             className={cx(props.mono && styles.mono)}
             {...wellOverflow}
           >
@@ -130,7 +132,12 @@ export function CopyField(props: CopyFieldProps) {
         <span id={id} className={styles.label}>
           {props.label}
         </span>
-        <pre ref={prompt} className={styles.prompt} aria-labelledby={id}>
+        <pre
+          ref={prompt}
+          dir="auto"
+          className={styles.prompt}
+          aria-labelledby={id}
+        >
           {value}
         </pre>
         <CopyButton
@@ -163,6 +170,7 @@ export function CopyField(props: CopyFieldProps) {
           <Input
             id={id}
             ref={field}
+            dir="auto"
             className={styles.input}
             value={value}
             title={shortened ? value : undefined}
@@ -171,7 +179,7 @@ export function CopyField(props: CopyFieldProps) {
             spellCheck={false}
           />
           {shortened && (
-            <span className={styles.shortened} aria-hidden="true">
+            <span className={styles.shortened} dir="auto" aria-hidden="true">
               {shortened}
             </span>
           )}

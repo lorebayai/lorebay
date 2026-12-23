@@ -41,6 +41,7 @@
 }
 
 .shortened {
+  text-align: start;
   position: absolute;
   inset: 0 calc(var(--input-padding) + var(--space-border));
   align-content: center;

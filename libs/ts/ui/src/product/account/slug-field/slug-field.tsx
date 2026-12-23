@@ -12,6 +12,7 @@ import {
 import { Icon } from "../../../icon";
 import { Button } from "../../../primitives/button";
 import { Input } from "../../../primitives/input";
+import { LtrValue } from "../../../primitives/ltr-value";
 import { Spinner } from "../../../primitives/spinner";
 import { cx } from "../../../styles/cx";
 import styles from "./slug-field.module.css";
@@ -85,14 +86,14 @@ function feedback(
   hasSuggestions: boolean,
 ) {
   const address = (
-    <span className={styles.mono}>
+    <LtrValue className={styles.mono}>
       {prefix}
       {slug}
-    </span>
+    </LtrValue>
   );
   const quoted = (
     <>
-      &quot;<span className={styles.mono}>{slug}</span>&quot;
+      &quot;<LtrValue className={styles.mono}>{slug}</LtrValue>&quot;
     </>
   );
   switch (result.status) {
@@ -286,7 +287,7 @@ export function SlugField({
     ? feedback(result, slug, prefix, addressOwner, suggestions.length > 0)
     : undefined;
   const fixedPrefix = (
-    <span className={styles.prefix} aria-hidden="true">
+    <span className={styles.prefix} dir="ltr" aria-hidden="true">
       {prefix}
     </span>
   );
@@ -297,7 +298,7 @@ export function SlugField({
       data-state={status}
     >
       {variant === "split" && fixedPrefix}
-      <label className={styles.box}>
+      <label className={styles.box} dir="ltr">
         {variant === "inline" && fixedPrefix}
         <Input
           id={inputId}
@@ -323,7 +324,7 @@ export function SlugField({
         {message?.icon && (
           <Icon icon={message.icon} className={styles.messageIcon} />
         )}
-        {message && <span>{message.text}</span>}
+        {message && <span dir="auto">{message.text}</span>}
       </p>
       {suggestions.length > 0 && (
         <div className={styles.suggestions}>
@@ -339,7 +340,9 @@ export function SlugField({
               }}
             >
               {status === "invalid" && "Use "}
-              <span className={styles.mono}>{suggestion}</span>
+              <span className={styles.mono} dir="ltr">
+                {suggestion}
+              </span>
             </Button>
           ))}
         </div>

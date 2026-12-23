@@ -356,6 +356,10 @@ export const InAFormOnAPhone: Story = {
   ...InAForm,
   globals: { viewport: { value: "phone", isRotated: false } },
 };
+export const RightToLeft: Story = {
+  ...Free,
+  globals: { direction: "rtl" },
+};
 export const InAFormRightToLeft: Story = {
   globals: { direction: "rtl" },
   render: () => usernameInput,

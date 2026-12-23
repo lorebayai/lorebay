@@ -22,6 +22,7 @@ import {
 import { Icon } from "../../../icon";
 import { Button, type ButtonProps } from "../../../primitives/button";
 import { IconButton } from "../../../primitives/icon-button";
+import { LtrValue } from "../../../primitives/ltr-value";
 import { Link } from "../../../primitives/link";
 import {
   Popover,
@@ -464,7 +465,7 @@ export function SetupPicture({
             }}
           />
           <span className={styles.count} aria-live="polite">
-            {page + 1} of 2
+            <LtrValue>{page + 1} of 2</LtrValue>
           </span>
           <IconButton
             icon={ChevronRight}
