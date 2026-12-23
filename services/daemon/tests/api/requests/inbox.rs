@@ -80,6 +80,63 @@ async fn get_inbox_counts_answers_browser_session() {
     assert_inbox_release_gate(server, access).await;
 }
 
+#[tokio::test]
+async fn list_inbox_new_work_holds_a_finished_task_until_its_results_are_marked_read() -> Result<()>
+{
+    let server = two_people().await;
+    let device = URL_SAFE_NO_PAD.encode([2_u8; 32]);
+    let body = json!({"method": "password", "login": TEST_USERNAME, "password": TEST_PASSWORD});
+    let session: Value = server
+        .create_session("127.0.0.1", Some(&device), None, body)
+        .await
+        .json()
+        .await?;
+    let access = session["access_token"].as_str().context("access token")?;
+    let alice = login(&server, TEST_USERNAME).await;
+    let space = create_space(&server, &alice, "New work").await;
+    let slug = space["slug"].as_str().context("slug")?;
+    let agent = authorize_agent_in_space(&server, &alice, slug, "new-work-agent").await;
+    let ready = finish_task_for(&server, &agent, &space, json!({})).await?;
+    let waiting =
+        finish_task_for(&server, &agent, &space, json!({"reviewer": TEST_USERNAME})).await?;
+    let list = "/v1/namespaces/team/inbox?kind=results_and_tasks";
+    for task in [&ready, &waiting] {
+        wait_for_inbox_update(&server, access, list, |item| item["record_id"] == *task).await?;
+    }
+    let new_work = "/v1/namespaces/team/inbox?new_work=true";
+
+    let listed = get_inbox(&server, access, new_work).await?;
+    let task = json!({"task": ready});
+    let elsewhere = mark_read_ok(&server, access, TEST_USERNAME, None, &task).await?;
+    let marked = mark_read_ok(&server, access, "team", None, &task).await?;
+
+    assert_eq!(listed["total"], 1, "{listed}");
+    assert_eq!(listed["items"][0]["record_id"], ready);
+    assert_eq!((elsewhere, marked), (0, 1));
+    assert_eq!(get_inbox(&server, access, new_work).await?["total"], 0);
+    let unread = get_inbox(&server, access, &format!("{list}&unread=true")).await?;
+    assert_eq!(unread["items"][0]["record_id"], waiting);
+    Ok(())
+}
+
+async fn finish_task_for(
+    server: &Server,
+    agent: &Value,
+    space: &Value,
+    review: Value,
+) -> Result<String> {
+    let start = json!({"space_id": space["id"], "title": "Ship it"});
+    let task = call(server, agent, "start_task", start).await;
+    let mut finish = json!({
+        "task_id": task["task_id"], "state": "done", "result": {"headline": "Shipped"}
+    });
+    for (name, value) in review.as_object().context("review fields")? {
+        finish[name] = value.clone();
+    }
+    call(server, agent, "finish_task", finish).await;
+    Ok(task["task_id"].as_str().context("task ID")?.to_owned())
+}
+
 async fn welcome(server: &Server, browser: &str, slug: &str, member: &str) {
     for (path, body) in [
         (

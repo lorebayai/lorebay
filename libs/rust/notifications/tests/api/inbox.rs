@@ -69,7 +69,7 @@ async fn inbox_counts_leave_out_spaces_reader_cant_open() -> Result<()> {
         project(db, &producer, &[event, hidden_update, removed, account]).await?;
         let (status, body) = harness.get("team", "password:alice").await?;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(body, json!({"unread": 3}));
+        assert_eq!(body["unread"], 3);
         let (status, body) = harness.get("team", "cli_sign_in:alice").await?;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(body["code"], "caller.browser_only");

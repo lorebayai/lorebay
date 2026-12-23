@@ -5,9 +5,9 @@ use anyhow::{Result, anyhow};
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_auth::raise_display_revision_in;
 use lorebay_core::{
-    CallTarget, Caller, CallerError, InboxRecordRef, InboxScope, LibraryState, SpaceAccessError,
-    SpaceError, Write, WriteCall, WriteOperation, Written, inbox_scope_in, read_inbox_record,
-    write_once,
+    CallTarget, Caller, CallerError, InboxRecordRef, InboxScope, InboxTask, LibraryState,
+    SpaceAccessError, SpaceError, Write, WriteCall, WriteOperation, Written, inbox_scope_in,
+    inbox_task_record, inbox_tasks, read_inbox_record, write_once,
 };
 use lorebay_database::cursor_timestamp;
 use lorebay_http::{IdempotencyError, KeyedWrite, RecordedOutcome};
@@ -24,12 +24,13 @@ use uuid::Uuid;
 use super::render::{
     InboxListItemResponse, InboxPageResponse, InboxRecordResponse, InboxSpaceResponse,
     InboxUpdateResponse, RenderCandidate, RenderedUpdate, build_list_item, build_update_detail,
-    record_key, record_response, render_context_for, render_context_in, render_text,
+    record_id, record_key, record_response, render_context_for, render_context_in, render_text,
 };
 use super::{MarkWork, ReadState, mark_in};
 use crate::directory::RecipientDirectory;
 use crate::pipeline::BusPublish;
 use crate::repository::notification::{InboxBatchQuery, NotificationRows, StoredUpdate};
+use crate::types::{TASKS_FINISHED, delivered_result};
 use crate::{
     CommentNoticeFacts, CurrentNotification, Fields, KindGroup, NotificationCandidate,
     NotificationReadKind, NotificationReader, NotificationRefs, NotificationSource,
@@ -58,6 +59,9 @@ pub(crate) struct InboxListOptions {
     #[builder(default = None)]
     pub(crate) kind: Option<KindGroup>,
     pub(crate) limit: u8,
+    /// Lists New for you in place of the updates.
+    #[builder(default)]
+    pub(crate) new_work: bool,
     pub(crate) order: InboxOrder,
     #[builder(default = None)]
     pub(crate) space: Option<Uuid>,
@@ -85,6 +89,9 @@ pub(crate) enum InboxMarkTarget {
         code: String,
         raw: String,
         read: bool,
+    },
+    Task {
+        id: String,
     },
     Through {
         code: String,
@@ -179,48 +186,24 @@ pub(crate) async fn list_inbox_page(
     let hash = filter_hash(options, scope);
     let list_b = binding(&format!("inbox:{hash}"), options.account_id);
     let pos_b = binding(&format!("inbox-pos:{hash}"), options.account_id);
-    let after_id = reader.start_id(options, &base, &list_b, &pos_b).await?;
-    let filter = reader.filter(
-        options.kind,
-        options.space,
-        options.agent,
-        options.unread.unwrap_or(false),
-    );
-    let page_window = PageWindow {
-        include_read: options.include_read,
-        limit: usize::from(options.limit),
+    let after = reader.start_id(options, &base, &list_b, &pos_b).await?;
+    let request = PageRequest {
+        after,
+        base: &base,
+        options,
         pos_binding: &pos_b,
     };
-    let page = reader
-        .scan(&ScanRequest {
-            after: after_id,
-            base: &base,
-            filter: &filter,
-            order: options.order,
-            page: Some(page_window),
-        })
-        .await?;
-    let total = if after_id.is_none() {
-        page.total
+    let (items, more, total) = if options.new_work {
+        reader.new_work_page(&request).await?
     } else {
-        reader
-            .scan(&ScanRequest {
-                after: None,
-                base: &base,
-                filter: &filter,
-                order: InboxOrder::Newest,
-                page: None,
-            })
-            .await?
-            .total
+        reader.updates_page(&request).await?
     };
-    let next_cursor = page
-        .more
-        .then_some(page.last)
+    let next_cursor = more
+        .then(|| items.last())
         .flatten()
-        .map(|(at, id)| encode_pos(&list_b, at, id));
+        .map(|&((at, id), _)| encode_pos(&list_b, at, id));
     Ok(InboxPageResponse {
-        items: page.items,
+        items: items.into_iter().map(|(_, item)| item).collect(),
         namespace: InboxSpaceResponse {
             id: scope.tenant_id.to_string(),
             name: scope.tenant_name.clone(),
@@ -248,10 +231,17 @@ pub(crate) async fn show_inbox_update(
     let records = reader
         .records(&resolved.update, &resolved.fields, resolved.comment)
         .await?;
+    let stored = resolved.update.row.record_id;
+    let tasks = reader
+        .db
+        .inbox_tasks(scope.person_id, stored.as_slice())
+        .await
+        .map_err(anyhow::Error::from)?;
     let item = RenderedUpdate {
         fields: &resolved.fields,
         kind: &resolved.kind,
         names: &resolved.names,
+        record_id: record_id(&resolved.fields, stored, &tasks),
         rendered: &resolved.rendered,
         update: &resolved.update,
     };
@@ -263,25 +253,23 @@ pub(crate) async fn show_inbox_update(
     ))
 }
 
-pub(crate) async fn inbox_unread_for_scope(
+/// The unread updates the caller may see, and the tasks New for you holds.
+pub(crate) async fn inbox_counts(
     state: &NotificationsState,
     scope: &InboxScope,
     account_id: Uuid,
     caller: &Caller,
-) -> Result<u64, InboxReadError> {
+) -> Result<(u64, u64), InboxReadError> {
     let reader = InboxReader::new(state, scope, account_id, caller)?;
     let base = render_context_for(state, scope, account_id).await?;
-    let filter = reader.filter(None, None, None, true);
-    Ok(reader
-        .scan(&ScanRequest {
-            after: None,
-            base: &base,
-            filter: &filter,
-            order: InboxOrder::Newest,
-            page: None,
-        })
-        .await?
-        .total)
+    let unread = reader.filter(None, None, None, true);
+    let new_work = reader
+        .filter(None, None, None, true)
+        .delivered(Delivered::NewWork);
+    Ok((
+        reader.count(&base, &unread).await?,
+        reader.count(&base, &new_work).await?,
+    ))
 }
 
 pub(crate) async fn mark_inbox_read(
@@ -321,29 +309,28 @@ async fn mark_inbox_in_tx(
     let reader = InboxReader::in_tx(tx, state, &scope, call.account_id, call.caller)?;
     let base = render_context_in(tx, state, &scope, call.account_id).await?;
     let now = DateTime::<Utc>::from(state.clock.now());
-    let (canonical, raw, read_state, through) = match call.target {
-        InboxMarkTarget::Single { code, raw, read } => (
-            code.as_str(),
-            raw.as_str(),
-            if *read {
+    let (ids, read_state) = match call.target {
+        InboxMarkTarget::Single { code, raw, read } => {
+            let update = reader.marked_update(&base, code, raw).await?;
+            let read_state = if *read {
                 ReadState::Read(now)
             } else {
                 ReadState::Unread
-            },
-            false,
-        ),
-        InboxMarkTarget::Through { code, raw } => {
-            (code.as_str(), raw.as_str(), ReadState::Read(now), true)
+            };
+            (vec![update.row.id], read_state)
         }
-    };
-    let anchor = reader
-        .visible_code(canonical, &base)
-        .await?
-        .ok_or_else(|| InboxMarkError::NotFound(raw.to_owned()))?;
-    let ids = if through {
-        collect_through_ids(&reader, &base, &anchor.update).await?
-    } else {
-        vec![anchor.update.row.id]
+        InboxMarkTarget::Task { id } => {
+            let ids = match inbox_task_record(tx, scope.tenant_id, id).await? {
+                Some(task) => reader.unread_results(&base, task).await?,
+                None => Vec::new(),
+            };
+            (ids, ReadState::Read(now))
+        }
+        InboxMarkTarget::Through { code, raw } => {
+            let anchor = reader.marked_update(&base, code, raw).await?;
+            let ids = collect_through_ids(&reader, &base, &anchor).await?;
+            (ids, ReadState::Read(now))
+        }
     };
     let changed = mark_in(tx, state.bus.as_ref(), call.account_id, &ids, read_state).await?;
     if !changed.is_empty() {
@@ -428,6 +415,17 @@ impl InboxDb<'_> {
         }
     }
 
+    async fn inbox_tasks(
+        &self,
+        person_id: Uuid,
+        records: &[Uuid],
+    ) -> Result<HashMap<Uuid, InboxTask>, DbErr> {
+        match self {
+            Self::Pool(conn) => inbox_tasks(*conn, person_id, records).await,
+            Self::Tx(tx) => inbox_tasks(*tx, person_id, records).await,
+        }
+    }
+
     async fn moment_facts(
         &self,
         directory: &dyn RecipientDirectory,
@@ -447,6 +445,21 @@ impl InboxDb<'_> {
 const MAX_SQL_SPACES: usize = 400;
 const SCAN_BATCH: u64 = 100;
 
+/// An update's place in the list: its time, then its ID.
+type Place = (DateTime<Utc>, Uuid);
+
+/// The page's items with their places, whether more follow, and the total.
+type PageParts = (Vec<(Place, InboxListItemResponse)>, bool, u64);
+
+/// Narrows a scan to updates for delivered results.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Delivered {
+    /// The newest of each task that is new for the reader.
+    NewWork,
+    /// Every one of the task with this stored ID.
+    OfTask(Uuid),
+}
+
 struct InboxReader<'a> {
     account_id: Uuid,
     cutoff: DateTime<Utc>,
@@ -455,6 +468,13 @@ struct InboxReader<'a> {
     scope: &'a InboxScope,
     state: &'a NotificationsState,
     visible: Vec<Uuid>,
+}
+
+struct PageRequest<'a> {
+    after: Option<Place>,
+    base: &'a RenderContext,
+    options: &'a InboxListOptions,
+    pos_binding: &'a CursorBinding,
 }
 
 #[derive(Clone, Copy)]
@@ -483,6 +503,7 @@ struct Resolved {
 
 struct ScanFilter {
     agent: Option<Uuid>,
+    delivered: Option<Delivered>,
     kind: Option<KindGroup>,
     space: Option<Uuid>,
     type_keys: Vec<String>,
@@ -491,25 +512,26 @@ struct ScanFilter {
 
 struct ScanOutcome {
     ids: Vec<Uuid>,
-    items: Vec<InboxListItemResponse>,
-    last: Option<(DateTime<Utc>, Uuid)>,
+    items: Vec<(Place, InboxListItemResponse)>,
     more: bool,
     total: u64,
 }
 
 struct ScanRequest<'a> {
-    after: Option<(DateTime<Utc>, Uuid)>,
+    after: Option<Place>,
     base: &'a RenderContext,
     filter: &'a ScanFilter,
     order: InboxOrder,
     page: Option<PageWindow<'a>>,
 }
 
+#[derive(Default)]
 struct ScanState {
     ids: Vec<Uuid>,
-    items: Vec<InboxListItemResponse>,
-    last: Option<(DateTime<Utc>, Uuid)>,
+    items: Vec<(Place, InboxListItemResponse)>,
     more: bool,
+    /// The tasks New for you has taken.
+    seen: HashSet<Uuid>,
     total: u64,
 }
 
@@ -587,6 +609,7 @@ impl<'a> InboxReader<'a> {
             .collect();
         ScanFilter {
             agent,
+            delivered: None,
             kind,
             space,
             type_keys,
@@ -630,14 +653,124 @@ impl<'a> InboxReader<'a> {
         }
     }
 
+    async fn updates_page(&self, request: &PageRequest<'_>) -> Result<PageParts, InboxReadError> {
+        let options = request.options;
+        let filter = self.filter(
+            options.kind,
+            options.space,
+            options.agent,
+            options.unread.unwrap_or(false),
+        );
+        let page = self
+            .scan(&ScanRequest {
+                after: request.after,
+                base: request.base,
+                filter: &filter,
+                order: options.order,
+                page: Some(PageWindow {
+                    include_read: options.include_read,
+                    limit: usize::from(options.limit),
+                    pos_binding: request.pos_binding,
+                }),
+            })
+            .await?;
+        let total = if request.after.is_none() {
+            page.total
+        } else {
+            self.count(request.base, &filter).await?
+        };
+        Ok((page.items, page.more, total))
+    }
+
+    async fn new_work_page(&self, request: &PageRequest<'_>) -> Result<PageParts, InboxReadError> {
+        let options = request.options;
+        let filter = self
+            .filter(options.kind, options.space, options.agent, true)
+            .delivered(Delivered::NewWork);
+        // A task's newest update gives its place, so every match is read before the page is cut.
+        let every = ScanRequest {
+            after: None,
+            base: request.base,
+            filter: &filter,
+            order: InboxOrder::Newest,
+            page: Some(PageWindow {
+                include_read: options.include_read,
+                limit: usize::MAX,
+                pos_binding: request.pos_binding,
+            }),
+        };
+        let mut items = self.scan(&every).await?.items;
+        if options.order == InboxOrder::Oldest {
+            items.reverse();
+        }
+        let total = items.len() as u64;
+        if let Some(after) = request.after {
+            items.retain(|&(place, _)| match options.order {
+                InboxOrder::Newest => place < after,
+                InboxOrder::Oldest => place > after,
+            });
+        }
+        let limit = usize::from(options.limit);
+        let more = items.len() > limit;
+        items.truncate(limit);
+        Ok((items, more, total))
+    }
+
+    async fn count(
+        &self,
+        base: &RenderContext,
+        filter: &ScanFilter,
+    ) -> Result<u64, InboxReadError> {
+        let every = ScanRequest {
+            after: None,
+            base,
+            filter,
+            order: InboxOrder::Newest,
+            page: None,
+        };
+        Ok(self.scan(&every).await?.total)
+    }
+
+    /// The caller's own update a mark names by code.
+    async fn marked_update(
+        &self,
+        base: &RenderContext,
+        code: &str,
+        raw: &str,
+    ) -> Result<StoredUpdate, InboxMarkError> {
+        Ok(self
+            .visible_code(code, base)
+            .await?
+            .ok_or_else(|| InboxMarkError::NotFound(raw.to_owned()))?
+            .update)
+    }
+
+    async fn unread_results(
+        &self,
+        base: &RenderContext,
+        task: Uuid,
+    ) -> Result<Vec<Uuid>, InboxReadError> {
+        let filter = self
+            .filter(None, None, None, true)
+            .delivered(Delivered::OfTask(task));
+        let every = ScanRequest {
+            after: None,
+            base,
+            filter: &filter,
+            order: InboxOrder::Newest,
+            page: None,
+        };
+        Ok(self.scan(&every).await?.ids)
+    }
+
     async fn scan(&self, req: &ScanRequest<'_>) -> Result<ScanOutcome, InboxReadError> {
-        let mut out = ScanState::new(req.page.map_or(0, |window| window.limit));
+        let mut out = ScanState::default();
         let (mut scan_after, vis_sql) = (
             req.after,
             (self.visible.len() <= MAX_SQL_SPACES).then_some(self.visible.as_slice()),
         );
         loop {
-            let batch = self
+            let mut batch = self
                 .db
                 .inbox_batch(&InboxBatchQuery {
                     account_id: self.account_id,
@@ -656,13 +789,15 @@ impl<'a> InboxReader<'a> {
                 .map_err(anyhow::Error::from)?;
             let done = (batch.len() as u64) < SCAN_BATCH;
             scan_after = batch.last().map(|u| (u.row.occurred_at.to_utc(), u.row.id));
+            if let Some(delivered) = req.filter.delivered {
+                batch.retain(|update| delivered.holds(update));
+            }
             let ready = self.evaluate_batch(batch, req.filter.kind).await?;
             self.collect_batch(ready, req, &mut out).await?;
             if done || (req.page.is_some() && req.after.is_some() && out.more) {
                 return Ok(ScanOutcome {
                     ids: out.ids,
                     items: out.items,
-                    last: out.last,
                     more: out.more,
                     total: out.total,
                 });
@@ -689,7 +824,11 @@ impl<'a> InboxReader<'a> {
             .db
             .moment_facts(self.state.directory.as_ref(), &self.reader, &evs)
             .await?;
+        let tasks = self.tasks_of(&ready, req).await?;
         for r in ready {
+            if !out.takes(req.filter.delivered, r.update.row.record_id, &tasks) {
+                continue;
+            }
             let Some((names, rendered)) = render_text(
                 self.state,
                 req.base,
@@ -707,6 +846,7 @@ impl<'a> InboxReader<'a> {
                 fields: &r.fields,
                 kind: &r.kind,
                 names: &names,
+                record_id: record_id(&r.fields, r.update.row.record_id, &tasks),
                 rendered: &rendered,
                 update: &r.update,
             };
@@ -716,6 +856,23 @@ impl<'a> InboxReader<'a> {
             }
         }
         Ok(())
+    }
+
+    /// The tasks a batch names, when its items show them or New for you picks by them.
+    async fn tasks_of(
+        &self,
+        ready: &[Resolved],
+        req: &ScanRequest<'_>,
+    ) -> Result<HashMap<Uuid, InboxTask>, InboxReadError> {
+        if req.page.is_none() && req.filter.delivered != Some(Delivered::NewWork) {
+            return Ok(HashMap::new());
+        }
+        let records: Vec<_> = ready
+            .iter()
+            .filter_map(|update| update.update.row.record_id)
+            .collect();
+        let tasks = self.db.inbox_tasks(self.scope.person_id, &records).await;
+        Ok(tasks.map_err(anyhow::Error::from)?)
     }
 
     async fn visible_code(
@@ -897,15 +1054,37 @@ impl<'a> InboxReader<'a> {
     }
 }
 
+impl Delivered {
+    fn holds(self, update: &StoredUpdate) -> bool {
+        let row = &update.row;
+        delivered_result(&row.type_key, &row.fields)
+            && match self {
+                Self::NewWork => row.record_id.is_some(),
+                Self::OfTask(task) => row.record_id == Some(task),
+            }
+    }
+}
+
+impl ScanFilter {
+    fn delivered(mut self, delivered: Delivered) -> Self {
+        self.type_keys.retain(|key| key == TASKS_FINISHED);
+        self.delivered = Some(delivered);
+        self
+    }
+}
+
 impl ScanState {
-    fn new(cap: usize) -> Self {
-        Self {
-            ids: Vec::new(),
-            items: Vec::with_capacity(cap),
-            last: None,
-            more: false,
-            total: 0,
-        }
+    /// Whether the scan keeps an update naming `record`; New for you keeps one a task.
+    fn takes(
+        &mut self,
+        delivered: Option<Delivered>,
+        record: Option<Uuid>,
+        tasks: &HashMap<Uuid, InboxTask>,
+    ) -> bool {
+        delivered != Some(Delivered::NewWork)
+            || record.is_some_and(|id| {
+                tasks.get(&id).is_some_and(|task| task.new_for_reader) && self.seen.insert(id)
+            })
     }
 
     fn push_rendered(
@@ -922,9 +1101,8 @@ impl ScanState {
         if self.items.len() < window.limit {
             let (at, id) = (item.update.row.occurred_at.to_utc(), item.update.row.id);
             let pos = encode_pos(window.pos_binding, at, id);
-            self.items
-                .push(build_list_item(scope, item, pos, window.include_read));
-            self.last = Some((at, id));
+            let response = build_list_item(scope, item, pos, window.include_read);
+            self.items.push(((at, id), response));
         } else {
             self.more = true;
         }
@@ -948,6 +1126,7 @@ fn filter_hash(opts: &InboxListOptions, scope: &InboxScope) -> String {
             opts.agent,
             opts.order.as_str(),
             opts.unread.unwrap_or(false),
+            opts.new_work,
         ))
         .unwrap_or_default(),
     )

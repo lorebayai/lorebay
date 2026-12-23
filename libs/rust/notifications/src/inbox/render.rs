@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use jiff::tz::TimeZone;
-use lorebay_core::{InboxRecordFact, InboxScope};
+use lorebay_core::{InboxRecordFact, InboxScope, InboxTask};
 use lorebay_http::ApiTime;
 use sea_orm::DatabaseTransaction;
 use serde::Serialize;
@@ -44,6 +44,9 @@ pub(crate) struct InboxListItemResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[builder(default = None)]
     pub(crate) read: Option<bool>,
+    #[schema(required = true)]
+    #[builder(default = None)]
+    pub(crate) record_id: Option<String>,
     #[schema(required = true)]
     #[builder(default = None)]
     pub(crate) record_key: Option<String>,
@@ -131,6 +134,9 @@ pub(crate) struct InboxUpdateResponse {
     pub(crate) org: Option<InboxNamedResponse>,
     #[schema(required = true)]
     #[builder(default = None)]
+    pub(crate) record_id: Option<String>,
+    #[schema(required = true)]
+    #[builder(default = None)]
     pub(crate) record_key: Option<String>,
     pub(crate) records: Vec<InboxRecordResponse>,
     #[schema(required = true)]
@@ -154,6 +160,7 @@ pub(crate) struct RenderedUpdate<'a> {
     pub(crate) fields: &'a Fields,
     pub(crate) kind: &'a UpdateKind,
     pub(crate) names: &'a BTreeMap<Uuid, String>,
+    pub(crate) record_id: Option<String>,
     pub(crate) rendered: &'a RenderedText,
     pub(crate) update: &'a StoredUpdate,
 }
@@ -248,6 +255,7 @@ pub(crate) fn build_list_item(
         org: actor_info.org,
         position,
         read: include_read.then_some(item.update.read),
+        record_id: item.record_id.clone(),
         record_key: record_key(item.fields),
         short_link: None,
         space: actor_info.space,
@@ -283,6 +291,7 @@ pub(crate) fn build_update_detail(
         not_me_command: None,
         occurred_at: ApiTime(row.occurred_at.to_utc()),
         org: actor_info.org,
+        record_id: item.record_id.clone(),
         record_key: record_key(item.fields),
         records,
         short_link: None,
@@ -296,6 +305,21 @@ pub(crate) fn record_key(fields: &Fields) -> Option<String> {
         .into_iter()
         .find_map(|k| fields.text(k))
         .map(ToOwned::to_owned)
+}
+
+/// The ID of the record an update names by key; a task's is its public ID.
+pub(crate) fn record_id(
+    fields: &Fields,
+    stored: Option<Uuid>,
+    tasks: &HashMap<Uuid, InboxTask>,
+) -> Option<String> {
+    record_key(fields)?;
+    let stored = stored?;
+    Some(
+        tasks
+            .get(&stored)
+            .map_or_else(|| stored.to_string(), |task| task.id.clone()),
+    )
 }
 
 pub(crate) fn record_response(fact: InboxRecordFact) -> InboxRecordResponse {

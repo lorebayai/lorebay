@@ -8,7 +8,8 @@ use axum::routing::{any, get, patch, post};
 use axum::{Json, Router};
 use lorebay_auth::{AuthProblem, AuthState, PersonAccount, VerifiedCaller, no_store_headers};
 use lorebay_core::{
-    SpaceAccessError, SpaceError, TenantError, inbox_scope, resolve_caller_namespace,
+    SpaceAccessError, SpaceError, TenantError, decode_task_id, inbox_scope,
+    resolve_caller_namespace,
 };
 use lorebay_http::{
     DEFAULT_PAGE_LIMIT, IdempotencyCaller, IdempotencyKey, KeyedWrite, MAX_PAGE_LIMIT,
@@ -25,7 +26,7 @@ use uuid::Uuid;
 
 use crate::inbox::{
     InboxListOptions, InboxMarkError, InboxMarkTarget, InboxOrder, InboxPageResponse,
-    InboxReadError, InboxUpdateResponse, MarkInboxCall, inbox_unread_for_scope, list_inbox_page,
+    InboxReadError, InboxUpdateResponse, MarkInboxCall, inbox_counts, list_inbox_page,
     mark_inbox_read as mark_inbox_updates, parse_inbox_code, show_inbox_update,
 };
 use crate::settings::{
@@ -100,6 +101,8 @@ pub(crate) enum PatchNotificationSettingsResult {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct CountsResponse {
+    /// The tasks New for you holds.
+    new_work: u64,
     unread: u64,
 }
 
@@ -111,6 +114,7 @@ pub(crate) struct CountsResponse {
 )]
 pub(crate) enum MarkInboxReadRequest {
     Single(MarkInboxUpdateRequest),
+    Task(MarkInboxTaskRequest),
     Through(MarkInboxThroughRequest),
 }
 
@@ -120,6 +124,14 @@ pub(crate) enum MarkInboxReadRequest {
 pub(crate) struct MarkInboxUpdateRequest {
     read: bool,
     update: String,
+}
+
+#[derive(Clone, Debug, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[expect(dead_code, reason = "OpenAPI request body schema")]
+pub(crate) struct MarkInboxTaskRequest {
+    /// A task's ID: marks read the updates for results delivered on it.
+    task: String,
 }
 
 #[derive(Clone, Debug, ToSchema, TypedBuilder)]
@@ -235,6 +247,8 @@ pub(crate) struct InboxListQueryParams {
     agent: Option<String>,
     /// Filter to one Inbox group: `requests`, `results_and_tasks`, `goals`, `people_and_spaces`, or `security`.
     kind: Option<String>,
+    /// `true` lists New for you: each Done task's newest unread delivered result, one a task, unless its review waits on the caller. Browser session only.
+    new_work: Option<bool>,
     /// Sort order (`newest` or `oldest`).
     order: Option<String>,
     /// Filter to one space by ID, current slug, or retained slug.
@@ -267,7 +281,10 @@ pub(crate) async fn list(
 ) -> Result<Response, AuthProblem> {
     let Query(pairs) = query.map_err(|_| malformed())?;
     caller.person()?;
-    if pairs.iter().any(|(name, _)| name == "unread") {
+    if pairs
+        .iter()
+        .any(|(name, _)| name == "new_work" || name == "unread")
+    {
         caller.web_session(&auth.bases.web)?;
     }
     let Path(namespace) = path.map_err(|_| AuthProblem::from(TenantError::NotFound))?;
@@ -296,6 +313,7 @@ pub(crate) async fn list(
         include_read,
         kind: parsed.kind,
         limit: parsed.limit,
+        new_work: parsed.new_work,
         order: parsed.order,
         space,
         unread: parsed.unread,
@@ -349,7 +367,7 @@ pub(crate) async fn show(
     params(("namespace" = String, Path)),
     extensions(("x-internal" = json!(true))),
     responses(
-        (status = 200, description = "Unread updates visible to the caller", body = CountsResponse),
+        (status = 200, description = "Unread updates visible to the caller, and the tasks New for you holds", body = CountsResponse),
         (status = 401, description = "auth.unauthorized, caller.account_deleted, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 402, description = "A caller policy limit refuses the read", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.browser_only, or a caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
@@ -379,10 +397,10 @@ pub(crate) async fn counts(
     .map_err(scope_problem)?;
     let account = Uuid::parse_str(caller.account_id())
         .map_err(|error| internal(&error, "read account ID"))?;
-    let unread = inbox_unread_for_scope(&state, &scope, account, &library_caller)
+    let (unread, new_work) = inbox_counts(&state, &scope, account, &library_caller)
         .await
         .map_err(|error| inbox_problem(error, "count unread updates"))?;
-    Ok(Json(CountsResponse { unread }))
+    Ok(Json(CountsResponse { new_work, unread }))
 }
 
 #[utoipa::path(
@@ -451,18 +469,22 @@ pub(crate) async fn mark_inbox_read(
 #[serde(untagged)]
 enum CanonicalMarkTarget<'a> {
     Single { read: bool, update: &'a str },
+    Task { task: &'a str },
     Through { through: &'a str },
 }
 
 fn parse_mark_read_body(body: &Map<String, Value>) -> Result<InboxMarkTarget, AuthProblem> {
     for field in body.keys() {
-        if !matches!(field.as_str(), "read" | "through" | "update") {
+        if !matches!(field.as_str(), "read" | "task" | "through" | "update") {
             return Err(field_problem(
                 field,
                 "unknown",
                 "Unknown Inbox mark-read field.",
             ));
         }
+    }
+    if body.contains_key("task") {
+        return parse_task_mark(body);
     }
     if body.contains_key("through") {
         if body.contains_key("update") || body.contains_key("read") {
@@ -496,6 +518,22 @@ fn parse_mark_read_body(body: &Map<String, Value>) -> Result<InboxMarkTarget, Au
     Ok(InboxMarkTarget::Single { code, raw, read })
 }
 
+fn parse_task_mark(body: &Map<String, Value>) -> Result<InboxMarkTarget, AuthProblem> {
+    if body.len() > 1 {
+        return Err(field_problem(
+            "task",
+            "invalid",
+            "Send only one of an update with read, through or task.",
+        ));
+    }
+    match body.get("task") {
+        Some(Value::String(id)) if decode_task_id(id).is_some() => {
+            Ok(InboxMarkTarget::Task { id: id.clone() })
+        }
+        _ => Err(field_problem("task", "invalid", "That isn't a task ID.")),
+    }
+}
+
 fn parse_mark_code(
     body: &Map<String, Value>,
     field: &str,
@@ -513,7 +551,7 @@ fn parse_mark_code(
         None => Err(field_problem(
             field,
             "required",
-            "Send an update ID or through.",
+            "Send an update ID, through or task.",
         )),
         Some(_) => Err(field_problem(
             field,
@@ -542,6 +580,7 @@ fn mark_keyed_write(
             read: *read,
             update: code.as_str(),
         },
+        InboxMarkTarget::Task { id } => CanonicalMarkTarget::Task { task: id },
         InboxMarkTarget::Through { code, .. } => CanonicalMarkTarget::Through {
             through: code.as_str(),
         },
@@ -564,6 +603,7 @@ struct ParsedListQuery {
     cursor: Option<String>,
     kind: Option<KindGroup>,
     limit: u8,
+    new_work: bool,
     order: InboxOrder,
     space: Option<String>,
     unread: Option<bool>,
@@ -576,6 +616,7 @@ struct RawListQuery {
     cursor: Option<String>,
     kind: Option<KindGroup>,
     limit: Option<u8>,
+    new_work: Option<bool>,
     order: Option<InboxOrder>,
     space: Option<String>,
     unread: Option<bool>,
@@ -603,6 +644,7 @@ fn parse_list_query(pairs: Vec<(String, String)>) -> Result<ParsedListQuery, Aut
         cursor: raw.cursor,
         kind: raw.kind,
         limit: raw.limit.unwrap_or(DEFAULT_PAGE_LIMIT),
+        new_work: raw.new_work.unwrap_or(false),
         order: raw.order.unwrap_or_default(),
         space: raw.space,
         unread: raw.unread,
@@ -637,6 +679,7 @@ fn apply_query_pair(
                 .ok_or(("out_of_range", "Send a limit from 1 to 100.")),
             errors,
         ),
+        "new_work" => set_once(&mut raw.new_work, "new_work", parse_flag(&value), errors),
         "order" => set_once(
             &mut raw.order,
             "order",
@@ -644,16 +687,7 @@ fn apply_query_pair(
             errors,
         ),
         "space" => set_once(&mut raw.space, "space", Ok(value), errors),
-        "unread" => set_once(
-            &mut raw.unread,
-            "unread",
-            match value.as_str() {
-                "true" => Ok(true),
-                "false" => Ok(false),
-                _ => Err(("invalid", "Send true or false.")),
-            },
-            errors,
-        ),
+        "unread" => set_once(&mut raw.unread, "unread", parse_flag(&value), errors),
         _ => {}
     }
 }
@@ -675,6 +709,14 @@ fn set_once<T>(
     match parsed {
         Ok(value) => *slot = Some(value),
         Err((code, detail)) => errors.push(invalid_field(field, code, detail)),
+    }
+}
+
+fn parse_flag(value: &str) -> Result<bool, (&'static str, &'static str)> {
+    match value {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        _ => Err(("invalid", "Send true or false.")),
     }
 }
 
