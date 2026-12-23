@@ -167,7 +167,7 @@ pub struct Caller {
     pub channel: Option<crate::ActorChannel>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder, Serialize, utoipa::ToSchema)]
 #[builder(field_defaults(setter(into)))]
 pub struct AgentIdentity {
     pub id: String,
