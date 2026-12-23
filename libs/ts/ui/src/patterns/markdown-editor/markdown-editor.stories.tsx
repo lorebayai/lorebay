@@ -85,6 +85,7 @@ export const RightToLeft = {
 
 export const RightToLeftPhone = {
   ...RightToLeft,
+  tags: ["rtl"],
   globals: { viewport: { value: "phone", isRotated: false } },
   render: () => <EntryEditorStory initial={mixedDraft} phone />,
 } satisfies Story;

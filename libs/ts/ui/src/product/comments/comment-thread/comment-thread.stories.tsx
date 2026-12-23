@@ -908,5 +908,6 @@ export const RightToLeft: Story = {
 
 export const RightToLeftPhone: Story = {
   ...RightToLeft,
+  tags: ["rtl"],
   globals: { viewport: { value: "phone", isRotated: false } },
 };

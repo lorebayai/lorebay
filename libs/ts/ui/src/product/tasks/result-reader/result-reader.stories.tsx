@@ -258,6 +258,7 @@ export const RightToLeft: Story = {
 
 export const RightToLeftPhone: Story = {
   ...RightToLeft,
+  tags: ["rtl"],
   args: { ...RightToLeft.args, phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
