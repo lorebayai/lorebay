@@ -24,8 +24,7 @@ use crate::repository::{
     WaitingRequestRepository, unique_uuids,
 };
 use crate::{
-    CallContext, CallOperation, CallTarget, Caller, LibraryState, NamespaceTaskSummary,
-    RequestAudience, ServerWordsInput, TaskState,
+    CallContext, CallOperation, CallTarget, Caller, LibraryState, RequestAudience, ServerWordsInput,
 };
 
 use super::agent_names::agent_names;
@@ -341,18 +340,18 @@ pub async fn open_session_cursor(
 }
 
 /// Records the request floor of the Part 4 snapshot without advancing the seen position, and
-/// flags the returned and declined tasks in `shown` so no later session start names them.
+/// flags the `named` return and decline arrivals so no later session start lists their tasks.
 pub async fn record_session_start_floor(
     state: &LibraryState,
     caller: &Caller,
     floor_seq: i64,
-    shown: &[NamespaceTaskSummary],
+    named: &[Uuid],
 ) -> Result<(), PersonRequestError> {
     state
         .run_write(async |write| {
             write.begin_server_operation()?;
             super::space_access::check_active_person(write.handle(), caller).await?;
-            record_session_start_floor_in(write, caller, floor_seq, shown).await?;
+            record_session_start_floor_in(write, caller, floor_seq, named).await?;
             write.finish_without_record();
             Ok::<_, PersonRequestError>(())
         })
@@ -363,7 +362,7 @@ pub(super) async fn record_session_start_floor_in(
     write: &mut crate::Write<'_>,
     caller: &Caller,
     floor_seq: i64,
-    shown: &[NamespaceTaskSummary],
+    named: &[Uuid],
 ) -> Result<(), PersonRequestError> {
     open_session_cursor(write, caller).await?;
     let key = session_key_of(caller, require_stored_id(caller.agent()?)?)?;
@@ -373,12 +372,7 @@ pub(super) async fn record_session_start_floor_in(
     let ack = required_ack(&repo, key).await?;
     repo.advance_request_floor(ack, floor_seq, stored_time(write.now_millis()?)?)
         .await?;
-    let sent_back = shown
-        .iter()
-        .filter(|item| item.summary.state == TaskState::Done)
-        .map(|item| require_stored_id(item.summary.task_id.expose()))
-        .collect::<Result<Vec<_>, _>>()?;
-    repo.mark_sent_back_named(key.tenant_id, key.agent_id, floor_seq, &sent_back)
+    repo.mark_sent_back_named(key.tenant_id, key.agent_id, named)
         .await?;
     Ok(())
 }
@@ -537,6 +531,7 @@ async fn render_rows(
     let context = load_context(state, handle, caller, (agent_id, person_id), &rows).await?;
     let mut lookups = load_lookups(handle, caller, &context, &rows).await?;
     lookups.readable_links = readable_links(state, handle, caller, (&rows, &lookups.tasks)).await?;
+    hide_unreadable_duplicates(state, handle, caller, &mut lookups).await?;
     let filtered = filter_rows(&context, &lookups, rows);
     if filtered.is_empty() {
         return Ok(RenderedArrivals {
@@ -553,6 +548,30 @@ async fn render_rows(
     )
     .await?;
     assemble_items(&context, &lookups, filtered)
+}
+
+/// Unlinks a duplicate's target the agent cannot read, so that no decline names it.
+async fn hide_unreadable_duplicates(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    lookups: &mut LoadedLookups,
+) -> Result<(), PersonRequestError> {
+    let targets: Vec<_> = lookups
+        .verdicts
+        .values()
+        .filter_map(|verdict| lookups.tasks.get(&verdict.decline_of_task_id?).cloned())
+        .collect();
+    if targets.is_empty() {
+        return Ok(());
+    }
+    let readable = readable_live_tasks(state, handle.transaction(), Some(caller), &targets).await?;
+    for verdict in lookups.verdicts.values_mut() {
+        verdict.decline_of_task_id = verdict
+            .decline_of_task_id
+            .filter(|id| readable.contains(id));
+    }
+    Ok(())
 }
 
 async fn readable_links(
@@ -850,7 +869,7 @@ async fn load_sent_back(
     let verdicts = TaskVerdictRepository::builder()
         .connection(tx)
         .build()
-        .standing_by_ids(&unique_uuids(&ids))
+        .standing_by_ids(&ids)
         .await?;
     let targets: Vec<Uuid> = verdicts
         .iter()

@@ -354,6 +354,7 @@ async fn apply_departure_with_reasons(
     end_departed_pursuits(write, tenant, &rows.pursuits, reasons).await?;
     // An archived space tells no one of new work.
     if input.cause != "space_archived" {
+        queue_departure_cancellations(write, tenant, &rows, input)?;
         queue_upstream_canceled(write, tenant, &canceled).await?;
     }
     let requests = rows.requests.iter().map(|row| row.id).collect::<Vec<_>>();
@@ -1526,7 +1527,6 @@ async fn end_tasks(
     model.state = Set("planned".into());
     model.ended_at = Set(None);
     repo.end_departed_tasks(&returned, model, true).await?;
-    queue_departure_cancellations(write, tenant, rows, input)?;
     record_departure_flags(write, tenant, &rows.tasks, input.now).await?;
     Ok(canceled.into_values().flatten().collect())
 }
@@ -1544,7 +1544,20 @@ fn queue_departure_cancellations(
         .map(require_stored_id)
         .transpose()?;
     let now = stored_time(input.now)?;
-    for task in rows.tasks.iter().filter(|task| !rows.returns(task)) {
+    // A removed agent cannot read the space, so a row for it would only surface if it rejoined.
+    let removed: BTreeSet<_> = rows
+        .members
+        .iter()
+        .filter(|_| input.membership == AgentMembershipEffect::Remove)
+        .filter_map(|member| Some((member.space_id, member.agent_id?)))
+        .collect();
+    let held = rows.tasks.iter().filter(|task| {
+        !rows.returns(task)
+            && task
+                .holder
+                .is_some_and(|agent| !removed.contains(&(task.space_id, agent)))
+    });
+    for task in held {
         let (Some(agent), session) = cancel_target(task) else {
             continue;
         };

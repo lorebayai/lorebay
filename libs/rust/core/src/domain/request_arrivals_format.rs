@@ -146,14 +146,19 @@ pub(super) fn format_cancellation(
     let words = if shared {
         format!("A task was canceled · open in Lorebay: {address}")
     } else {
-        let decider = person_name(lookups.names, row.actor_person_id.or(task.state_changed_by));
+        // A cancellation Lorebay makes on its own has no person to name.
+        let by = row
+            .actor_person_id
+            .or(task.state_changed_by)
+            .map(|id| format!(" by {}", person_name(lookups.names, Some(id))))
+            .unwrap_or_default();
         let hhmm = hhmm_utc(row.created_at.with_timezone(&Utc));
         let reason = task
             .state_reason
             .as_deref()
             .filter(|value| !value.is_empty())
             .unwrap_or("canceled");
-        format!("{key} canceled by {decider} at {hhmm}: {reason}")
+        format!("{key} canceled{by} at {hhmm}: {reason}")
     };
     Some(
         ArrivalItem::builder()

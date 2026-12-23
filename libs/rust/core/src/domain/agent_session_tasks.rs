@@ -12,7 +12,9 @@ use super::space_access::check_active_person;
 use super::stored::require_stored_id;
 use super::tasks::{namespace_task_items, namespace_task_spaces};
 use super::{NamespaceTaskSummary, TaskError, TaskReviewState, TaskState, TaskSummary};
-use crate::repository::{AgentArrivalRepository, NamespaceTaskQuery, TaskRepository, TaskSnapshot};
+use crate::repository::{
+    AgentArrivalRepository, NamespaceTaskQuery, TaskRepository, TaskResultRepository, TaskSnapshot,
+};
 use crate::{CallContext, CallTarget, Caller, LibraryState, OperationHandle};
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -27,6 +29,10 @@ pub struct AgentSessionTasks {
     pub text: String,
     pub tasks: Vec<NamespaceTaskSummary>,
     pub more: SessionStartMore,
+    /// The return and decline arrivals of the listed tasks, for a session start to record as named.
+    #[serde(skip)]
+    #[builder(default)]
+    pub sent_back_arrivals: Vec<Uuid>,
 }
 
 /// Reads the agent's held working and waiting tasks, and those returned or declined that no
@@ -107,55 +113,91 @@ async fn read_agent_session_start_tasks_unlocked(
             text: String::new(),
             tasks: Vec::new(),
             more: SessionStartMore { tasks: 0 },
+            sent_back_arrivals: Vec::new(),
         });
     }
     let records = repository
         .list_namespace(&query, &spaces, None, SESSION_START_TASKS_CANDIDATE_LIMIT)
         .await?;
-    let reviews: Vec<_> = records
+    let listed: Vec<_> = records
         .iter()
-        .map(|row| {
-            sent_back
-                .get(&row.id)
-                .copied()
-                .filter(|_| row.state == "done")
-        })
+        .map(|row| sent_back.get(&row.id).filter(|_| row.state == "done"))
         .collect();
-    let mut items = namespace_task_items(
+    let items = namespace_task_items(
         handle,
         (state, caller),
         records,
         (now, db_now, &state.settings().task_timers),
     )
     .await?;
-    for (item, review) in items.iter_mut().zip(reviews) {
-        item.summary.review = review;
-    }
-    Ok(pack_session_start_tasks(items, total))
+    Ok(pack_sent_back(items, &listed, total))
 }
 
+/// Labels the sent-back tasks, packs the list and keeps the arrivals of the tasks it lists.
+fn pack_sent_back(
+    mut items: Vec<NamespaceTaskSummary>,
+    listed: &[Option<&SentBack>],
+    total: u64,
+) -> AgentSessionTasks {
+    for (item, sent) in items.iter_mut().zip(listed) {
+        item.summary.review = sent.map(|sent| sent.review);
+    }
+    let mut part = pack_session_start_tasks(items, total);
+    part.sent_back_arrivals = listed
+        .iter()
+        .take(part.tasks.len())
+        .copied()
+        .flatten()
+        .flat_map(|sent| sent.arrivals.iter().copied())
+        .collect();
+    part
+}
+
+struct SentBack {
+    review: TaskReviewState,
+    arrivals: Vec<Uuid>,
+}
+
+/// The agent's unnamed returns and declines whose task still shows its own result that way.
 async fn read_sent_back(
     handle: OperationHandle<'_>,
     caller: &Caller,
     agent_id: Uuid,
-) -> Result<HashMap<Uuid, TaskReviewState>, TaskError> {
+) -> Result<HashMap<Uuid, SentBack>, TaskError> {
     let rows = AgentArrivalRepository::builder()
         .connection(handle.transaction())
         .build()
         .unnamed_sent_back(require_stored_id(&caller.tenant_id)?, agent_id)
         .await?;
-    // Rows come oldest first, so a changed verdict replaces the one before it.
-    Ok(rows
-        .into_iter()
-        .filter_map(|row| {
-            let review = if row.kind == "return" {
-                TaskReviewState::ChangesRequested
-            } else {
-                TaskReviewState::Declined
-            };
-            Some((row.task_id?, review))
-        })
-        .collect())
+    let task_ids: Vec<_> = rows.iter().filter_map(|row| row.task_id).collect();
+    // Read after the arrivals, so a listed row's verdict is never newer than the state shown.
+    let results = TaskResultRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .latest_for_tasks(&task_ids)
+        .await?;
+    let mut sent_back = HashMap::new();
+    for row in rows {
+        let Some(result) = row.task_id.and_then(|id| results.get(&id)) else {
+            continue;
+        };
+        let review = TaskReviewState::try_from(result.review_state.as_str())?;
+        let returned_or_declined = matches!(
+            review,
+            TaskReviewState::ChangesRequested | TaskReviewState::Declined
+        );
+        if result.agent_id == agent_id && returned_or_declined {
+            sent_back
+                .entry(result.task_id)
+                .or_insert_with(|| SentBack {
+                    review,
+                    arrivals: Vec::new(),
+                })
+                .arrivals
+                .push(row.id);
+        }
+    }
+    Ok(sent_back)
 }
 
 const SESSION_START_TASKS_TEXT_LIMIT: usize = 2000;
@@ -193,6 +235,7 @@ fn pack_session_start_tasks(items: Vec<NamespaceTaskSummary>, total: u64) -> Age
         text: lines.join("\n"),
         tasks,
         more: SessionStartMore { tasks: more },
+        sent_back_arrivals: Vec::new(),
     }
 }
 

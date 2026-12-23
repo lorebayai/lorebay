@@ -399,7 +399,13 @@ async fn active_start_without_part5(
     let waiting = read_agent_waiting(&state.library, caller, generic).await?;
     let part2 = read_agent_session_start_tasks(&state.library, caller).await?;
     let floor = waiting.arrival_floor_seq;
-    lorebay_core::record_session_start_floor(&state.library, caller, floor, &part2.tasks).await?;
+    lorebay_core::record_session_start_floor(
+        &state.library,
+        caller,
+        floor,
+        &part2.sent_back_arrivals,
+    )
+    .await?;
     let mut response = json!({
         "agent": agent,
         "sponsor": {"id": sponsor.id, "name": sponsor.name},

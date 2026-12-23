@@ -106,6 +106,9 @@ pub struct SessionStart {
     #[serde(skip)]
     #[builder(default = 0)]
     pub arrival_floor_seq: i64,
+    #[serde(skip)]
+    #[builder(default)]
+    pub sent_back_arrivals: Vec<Uuid>,
 }
 
 #[derive(Clone, Debug)]
@@ -259,7 +262,7 @@ pub async fn deliver_session(
                     state,
                     &selected_caller,
                     start.arrival_floor_seq,
-                    &start.tasks,
+                    &start.sent_back_arrivals,
                 )
                 .await?;
             }
@@ -733,7 +736,13 @@ async fn build_delivery_result(
     let start =
         assemble_session_start_in(state, read_handle, caller, (agent, sponsor, posts), part5)
             .await?;
-    record_session_start_floor_in(write, caller, start.arrival_floor_seq, &start.tasks).await?;
+    record_session_start_floor_in(
+        write,
+        caller,
+        start.arrival_floor_seq,
+        &start.sent_back_arrivals,
+    )
+    .await?;
     Ok(SessionDelivery::Start(Box::new(start)))
 }
 
@@ -857,5 +866,6 @@ async fn assemble_session_start_in(
         map: part5.map,
         text: Secret::from(text),
         arrival_floor_seq: waiting.arrival_floor_seq,
+        sent_back_arrivals: part2.sent_back_arrivals,
     })
 }
