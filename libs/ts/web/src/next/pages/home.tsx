@@ -18,6 +18,7 @@ import { pageNamespace } from "../../server/namespace";
 import { newIdempotencyKey } from "../../shell/action-result";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
 import { HomeClient } from "./home-client";
 import {
   attempt,
@@ -141,7 +142,7 @@ async function readPage(address: string) {
   };
 }
 
-export default async function HomePage() {
+async function HomePage() {
   const address = await requestAddress();
   const result = await guardedRead(address, () => readPage(address));
 
@@ -174,3 +175,17 @@ export default async function HomePage() {
     </>
   );
 }
+
+export default withAreas(
+  [
+    "account",
+    "agents",
+    "comments",
+    "files",
+    "goals",
+    "home",
+    "requests",
+    "widgets",
+  ],
+  HomePage,
+);
