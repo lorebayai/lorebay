@@ -28,7 +28,12 @@ import { Seal } from "@lorebay/ui/seal";
 import { NativeSelect } from "@lorebay/ui/select";
 import { Tile, type TileProps } from "@lorebay/ui/tile";
 import { BookOpen, Layers, Plug, ShieldCheck } from "lucide-react";
-import { useId, type SubmitEventHandler, type ReactNode } from "react";
+import {
+  useId,
+  useState,
+  type SubmitEventHandler,
+  type ReactNode,
+} from "react";
 import { consentWords } from "../../../tables/consent";
 import { OrgPick, type OrgOption } from "./org-pick";
 import styles from "./consent-view.module.css";
@@ -83,7 +88,7 @@ export type ConsentPostDestination = "private" | "shared";
 type PostChoice =
   | {
       kind: "choose";
-      value: ConsentPostDestination | null;
+      value: ConsentPostDestination;
       onChange: (value: ConsentPostDestination) => void;
     }
   | { kind: "declared"; value: ConsentPostDestination };
@@ -106,6 +111,8 @@ type ConsentPrompt = {
   offline?: boolean;
   refusal?: string;
   posting?: PostChoice;
+  /** Whether the server offers My agents, where a tool is disconnected. */
+  myAgents: boolean;
   onConfirm: (destination: ConsentPostDestination) => void;
   onCancel: () => void;
   form?: {
@@ -125,6 +132,12 @@ export type ConsentViewProps =
       tool: string;
       request: ConsentRequest;
       continueHref?: string;
+    }
+  | {
+      state: "wrong_account";
+      /** The server's sentence, which names the signed-in account. */
+      message: string;
+      action: (form: FormData) => void | Promise<void>;
     }
   | {
       state: "refused";
@@ -172,7 +185,7 @@ function ConsentParties({
   org: ConsentParty;
 }) {
   const toolParty = {
-    name: tool.name,
+    name: tool.verified ? tool.name : words.unverifiedName(tool.name),
     markLabel: tool.verified ? words.verified(tool.name) : undefined,
     mark:
       tool.verified && tool.mark ? (
@@ -205,19 +218,12 @@ function ConsentParties({
 }
 
 function ToolWarning({ tool }: { tool: ConsentTool }) {
-  if (!tool.verified)
-    return (
-      <Notice variant="tinted" tone="warning">
-        {words.unverified(tool.name)}
-      </Notice>
-    );
-  if (tool.returnsTo?.kind === "computer")
-    return (
-      <Notice variant="tinted" tone="warning">
-        {words.computerWarning(tool.name)}
-      </Notice>
-    );
-  return null;
+  if (tool.verified && tool.returnsTo?.kind !== "computer") return null;
+  return (
+    <Notice variant="tinted" tone="warning">
+      {words.startedIt(tool.name)}
+    </Notice>
+  );
 }
 
 function DocumentSource({ tool }: { tool: ConsentTool }) {
@@ -258,12 +264,10 @@ function PostingOptions({
   nativeForm?: string;
 }) {
   const label = useId();
-  const options = destinations.map((destination) => ({
-    ...destination,
-    ...(posting.kind === "choose" && destination.value === "private"
-      ? { description: words.privateWarning }
-      : {}),
-  }));
+  const onlyYou = posting.value === "private";
+  // Set once and kept, so a later pick never closes the fold under the person.
+  const [open, setOpen] = useState(!onlyYou);
+  if (!onlyYou && !open) setOpen(true);
   function pick(value: string | null) {
     if (
       posting.kind === "choose" &&
@@ -271,40 +275,68 @@ function PostingOptions({
     )
       posting.onChange(value);
   }
+  // A tool that declares private posting can't post in shared channels, so there is nothing to ask.
+  if (posting.kind === "declared" && onlyYou) return null;
+  const options =
+    nativeForm && posting.kind === "choose" ? (
+      <NativeRadioGroup
+        aria-labelledby={label}
+        name="posting"
+        form={nativeForm}
+        options={destinations}
+        defaultValue={posting.value}
+        disabled={busy}
+        onPicked={pick}
+      />
+    ) : (
+      <RadioGroup
+        aria-labelledby={label}
+        value={posting.value}
+        required={posting.kind === "choose"}
+        readOnly={busy || posting.kind === "declared"}
+        onValueChange={pick}
+      >
+        {destinations.map(({ value, label: text }) => (
+          <RadioOption key={value} value={value} label={text} />
+        ))}
+      </RadioGroup>
+    );
+  if (posting.kind === "declared")
+    return (
+      <section aria-labelledby={label}>
+        <FocusedPageLead variant="aside">
+          <span id={label}>{words.wherePosts}</span>
+        </FocusedPageLead>
+        {options}
+      </section>
+    );
+  // Without script the pick changes under the line, so both of its texts are there for CSS.
+  const eitherAnswer = onlyYou || nativeForm !== undefined;
   return (
-    <section aria-labelledby={label}>
-      <FocusedPageLead variant="aside">
-        <span id={label}>{words.wherePosts}</span>
-      </FocusedPageLead>
-      {nativeForm && posting.kind === "choose" ? (
-        <NativeRadioGroup
-          aria-labelledby={label}
-          name="posting"
-          form={nativeForm}
-          options={options}
-          defaultValue={posting.value ?? undefined}
-          disabled={busy}
-          onPicked={pick}
-        />
-      ) : (
-        <RadioGroup
-          aria-labelledby={label}
-          value={posting.value}
-          required={posting.kind === "choose"}
-          readOnly={busy || posting.kind === "declared"}
-          onValueChange={pick}
-        >
-          {options.map(({ value, label: text, description }) => (
-            <RadioOption
-              key={value}
-              value={value}
-              label={text}
-              description={description}
-            />
-          ))}
-        </RadioGroup>
-      )}
-    </section>
+    <details className={styles.posting} open={open || undefined}>
+      {/* Folded, a shared answer would leave the question with no answer in sight. */}
+      <summary
+        tabIndex={onlyYou ? undefined : -1}
+        onClick={
+          onlyYou
+            ? undefined
+            : (event) => {
+                event.preventDefault();
+              }
+        }
+      >
+        {eitherAnswer && (
+          <span className={styles.onlyYou}>
+            {words.onlyYou}{" "}
+            <span className={styles.change}>{words.changePosting}</span>
+          </span>
+        )}
+        <span id={label} className={eitherAnswer ? styles.question : undefined}>
+          {words.wherePosts}
+        </span>
+      </summary>
+      {options}
+    </details>
   );
 }
 
@@ -354,56 +386,63 @@ function Permissions({
   person,
   readOnly,
   destination,
+  native,
   defaultDetailsOpen,
+  children,
 }: {
   tool: ConsentTool;
   org: string;
   person?: string;
   readOnly?: boolean;
-  destination: ConsentPostDestination | null;
+  destination: ConsentPostDestination;
+  /** The answer can change without script. */
+  native: boolean;
   defaultDetailsOpen?: boolean;
+  /** The posting question, under the three rows. */
+  children?: ReactNode;
 }) {
-  const shared = destination === "shared";
-  const relay =
-    destination === null ? "" : shared ? words.sharedRelay : words.privateRelay;
-  const viewer = words.readsOnly(org);
-  const receives = words.receives(tool.name);
   const returns =
     tool.returnsTo?.kind === "web"
       ? tool.returnsTo.domain
       : tool.returnsTo && words.computer;
+  // A pick without script can't redraw the page, so CSS shows the checked answer's words.
+  const byAnswer = (say: (shared: boolean) => ReactNode) =>
+    native ? (
+      <>
+        <span className={styles.ifPrivate}>{say(false)}</span>
+        <span className={styles.ifShared}>{say(true)}</span>
+      </>
+    ) : (
+      say(destination === "shared")
+    );
+  const work = (shared: boolean) => {
+    const relay = shared ? words.sharedRelay : words.privateRelay;
+    if (readOnly) return `${words.readsOnly(org)} ${relay}`;
+    return shared ? `${words.canWork} ${relay}` : words.canWorkAndRelay;
+  };
+  const receives = (shared: boolean) => {
+    const text = words.receives(tool.name, !shared);
+    return tool.terms ? (
+      <TermsLink href={tool.terms.href}>
+        {text}, {words.terms(tool.terms.vendor)}
+      </TermsLink>
+    ) : (
+      <>
+        {text}. {words.unknownTerms}
+      </>
+    );
+  };
 
   return (
-    <>
+    <div className={styles.answers}>
       <FocusedPagePermissions
         rows={[
           { id: "org", icon: ShieldCheck, content: words.worksOnly(org) },
-          {
-            id: "work",
-            icon: Layers,
-            content: readOnly
-              ? [viewer, relay].filter(Boolean).join(" ")
-              : shared
-                ? relay
-                : destination === null
-                  ? words.canWork
-                  : words.canWorkAndRelay,
-          },
-          {
-            id: "terms",
-            icon: BookOpen,
-            content: tool.terms ? (
-              <TermsLink href={tool.terms.href}>
-                {receives}, {words.terms(tool.terms.vendor)}
-              </TermsLink>
-            ) : (
-              <>
-                {receives}. {words.unknownTerms}
-              </>
-            ),
-          },
+          { id: "work", icon: Layers, content: byAnswer(work) },
+          { id: "terms", icon: BookOpen, content: byAnswer(receives) },
         ]}
       />
+      {children}
       <Disclosure defaultOpen={defaultDetailsOpen}>
         <DisclosureTrigger variant="inline">{words.detail}</DisclosureTrigger>
         <DisclosurePanel>
@@ -414,27 +453,23 @@ function Permissions({
               [words.worksIn, words.only(org)],
               [
                 words.posts,
-                destination === null
-                  ? words.choosePosting
-                  : shared
-                    ? words.postsShared
-                    : words.postsPrivate,
+                byAnswer((shared) =>
+                  shared ? words.postsShared : words.postsPrivate,
+                ),
               ],
               [
                 words.can,
                 <>
                   {readOnly ? words.onlyRead(org) : words.canDoWork}
-                  {destination === null
-                    ? ""
-                    : shared
-                      ? `. ${relay}`
-                      : words.passOnAnswers}
+                  {byAnswer((shared) =>
+                    shared ? `. ${words.sharedRelay}` : words.passOnAnswers,
+                  )}
                 </>,
               ],
               [
                 words.receivesLabel,
                 <>
-                  {words.receivesDetail(destination === "private")}
+                  {byAnswer((shared) => words.receivesDetail(!shared))}
                   {tool.terms && (
                     <>
                       ,{" "}
@@ -450,7 +485,7 @@ function Permissions({
           />
         </DisclosurePanel>
       </Disclosure>
-    </>
+    </div>
   );
 }
 
@@ -460,6 +495,7 @@ function Prompt({
   namespacePick,
   request,
   posting,
+  myAgents,
   readOnly,
   defaultDetailsOpen,
   busy,
@@ -470,7 +506,14 @@ function Prompt({
   form,
 }: ConsentPrompt) {
   const connect = request.kind === "connect";
-  const destination = posting ? posting.value : "private";
+  const destination = posting?.value ?? "private";
+  const nativeForm =
+    form?.native && posting?.kind === "choose" ? form.id : undefined;
+  const disconnect = !myAgents
+    ? words.disconnectByAgent
+    : connect
+      ? words.disconnect
+      : words.disconnectOne;
   return (
     <FocusedPage
       fullScreen
@@ -486,7 +529,7 @@ function Prompt({
         <Button
           variant="primary"
           size="lg"
-          disabled={!org || (!form?.native && destination === null) || offline}
+          disabled={!org || offline}
           type={form ? "submit" : "button"}
           form={form?.id}
           name={form ? "decision" : undefined}
@@ -497,8 +540,7 @@ function Prompt({
             form
               ? undefined
               : () => {
-                  if (org && destination !== null && !offline && !busy)
-                    onConfirm(destination);
+                  if (org && !offline && !busy) onConfirm(destination);
                 }
           }
         >
@@ -529,6 +571,7 @@ function Prompt({
           {form.fields}
         </form>
       )}
+      <ToolWarning tool={tool} />
       {namespacePick &&
         (namespacePick.review && form ? (
           <NamespaceReview
@@ -545,7 +588,6 @@ function Prompt({
             disabled={busy || offline}
           />
         ))}
-      <ToolWarning tool={tool} />
       <DocumentSource tool={tool} />
       {offline && (
         <Notice variant="tinted" tone="warning" role="alert">
@@ -572,24 +614,45 @@ function Prompt({
           person={connect ? undefined : request.person}
           readOnly={readOnly}
           destination={destination}
+          native={nativeForm !== undefined}
           defaultDetailsOpen={defaultDetailsOpen}
-        />
+        >
+          {posting && (
+            <PostingOptions
+              posting={posting}
+              busy={busy}
+              nativeForm={nativeForm}
+            />
+          )}
+        </Permissions>
       )}
-      {posting && (org || !form?.native) && (
-        <PostingOptions
-          posting={posting}
-          busy={busy}
-          nativeForm={form?.native ? form.id : undefined}
-        />
-      )}
-      {destination !== null && (
-        <Notice variant="inline" tone="info" role="status">
-          {destination === "private"
-            ? words.personalDisclosure
-            : words.noPersonalContext}
-        </Notice>
-      )}
-      <FocusedPageLead variant="aside">{words.disconnect}</FocusedPageLead>
+      <FocusedPageLead variant="aside">{disconnect}</FocusedPageLead>
+    </FocusedPage>
+  );
+}
+
+function WrongAccount({
+  message,
+  action,
+}: Extract<ConsentViewProps, { state: "wrong_account" }>) {
+  const form = useId();
+  return (
+    <FocusedPage
+      fullScreen
+      titleSize="section"
+      brand={<Logo />}
+      title={
+        <h1 className={styles.breakable} tabIndex={-1}>
+          {message}
+        </h1>
+      }
+      primaryAction={
+        <Button type="submit" form={form} variant="primary" size="lg">
+          {consentWords.wrong_account.switch}
+        </Button>
+      }
+    >
+      <form id={form} action={action} />
     </FocusedPage>
   );
 }
@@ -627,6 +690,8 @@ export function ConsentView(props: ConsentViewProps) {
   switch (props.state) {
     case "prompt":
       return <Prompt {...props} />;
+    case "wrong_account":
+      return <WrongAccount {...props} />;
     case "loading":
       return (
         <FocusedPageLoading label={consentWords.loading} shape="consent" />

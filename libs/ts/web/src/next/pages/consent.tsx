@@ -2,7 +2,9 @@ import { redirect } from "next/navigation";
 import type { z } from "zod";
 
 import { createSignIn, getSignInRequest } from "../../api/accounts";
+import { isReleased } from "../../capabilities";
 import { call, WebApiError } from "../../server/caller";
+import { readReleasedSurfaces } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import { endSessionOnRefusal } from "../../server/session";
 import {
@@ -11,6 +13,7 @@ import {
   type ConsentTool,
 } from "../../views/agents/joining/consent-view";
 import { consentAction } from "../actions/consent";
+import { signOutAction } from "../actions/shell";
 import { appRefusal } from "../auth/app-refusal";
 import { documentAddress, signInAddress } from "../auth/auth-action";
 import {
@@ -113,6 +116,7 @@ async function consentPageContent({ token }: { token?: string }) {
   );
   if (!args.success) return <ConsentView state="lapsed" />;
   if (!access.viewer) redirect(signInAddress(path).href);
+  const switchAccount = signOutAction.bind(null, path);
 
   let record;
   try {
@@ -122,6 +126,14 @@ async function consentPageContent({ token }: { token?: string }) {
     if (!(error instanceof WebApiError)) throw error;
     if (error.code === "not_found.generic")
       return <ConsentView state="lapsed" />;
+    if (error.code === "sign_in.wrong_account" && error.detail)
+      return (
+        <ConsentView
+          state="wrong_account"
+          message={error.detail}
+          action={switchAccount}
+        />
+      );
     const refusal = appRefusal(error);
     if (refusal) return <ConsentView state="refused" {...refusal} />;
     throw error;
@@ -132,6 +144,8 @@ async function consentPageContent({ token }: { token?: string }) {
   if (!prompt || allowed.length === 0) return <ConsentView state="lapsed" />;
   const choosePosts =
     record.kind === "first_sign_in" && record.posts_set_by !== "tool";
+  const declaredPosts =
+    record.kind === "first_sign_in" && !choosePosts ? record.posts : undefined;
   return (
     <ConsentClient
       request={prompt}
@@ -141,6 +155,8 @@ async function consentPageContent({ token }: { token?: string }) {
         ...party(name),
       }))}
       readOnly={record.read_only}
+      myAgents={isReleased("my_agents", await readReleasedSurfaces())}
+      switchAccount={switchAccount}
       declaredPosting={
         choosePosts ? undefined : record.posts ? "shared" : "private"
       }
@@ -153,6 +169,7 @@ async function consentPageContent({ token }: { token?: string }) {
             record.kind === "second_sign_in" ? record.agent?.id : undefined,
           name: record.kind === "second_agent" ? record.name : undefined,
           choosePosts,
+          declaredPosts,
         },
         path,
       )}
