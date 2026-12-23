@@ -140,29 +140,45 @@ impl TypeHandler for NewSignIn {
     }
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
-        let tool = named(fields, context, SIGN_IN_ID, "your tool")?;
-        let tenant_id = fields.uuid(TENANT_ID)?;
-        let at = fields.text(AT)?.parse::<DateTime<Utc>>().ok()?;
-        let agent = named(fields, context, AGENT_ID, "your agent")?;
-        let namespace = context.name(Some(tenant_id)).unwrap_or("your namespace");
-        let unverified = if fields.0.get(moments::VERIFIED).and_then(Value::as_bool) == Some(true) {
-            ""
-        } else {
-            " unverified"
-        };
-        let time = zoned_time(at, &context.zone);
-        let line = format!("New sign-in for {agent}: {tool}{unverified} in {namespace} at {time}.");
-        let link = agent_link(context, tenant_id, fields.uuid(AGENT_ID), "Disconnect it");
-        Some(RenderedText {
-            subject: format!("New sign-in for {agent}"),
-            preheader: None,
-            lines: vec![line],
-            action: Some(Action {
-                sentence: "Was this you? If not, disconnect it.".into(),
-                link,
-            }),
-        })
+        new_sign_in(fields, context, false)
     }
+
+    fn email_text(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
+        new_sign_in(fields, context, true)
+    }
+}
+
+fn new_sign_in(
+    fields: &Fields,
+    context: &RenderContext,
+    under_subject: bool,
+) -> Option<RenderedText> {
+    let tool = named(fields, context, SIGN_IN_ID, "your tool")?;
+    let tenant_id = fields.uuid(TENANT_ID)?;
+    let at = fields.text(AT)?.parse::<DateTime<Utc>>().ok()?;
+    let agent = named(fields, context, AGENT_ID, "your agent")?;
+    let namespace = context.name(Some(tenant_id)).unwrap_or("your namespace");
+    let unverified = if fields.0.get(moments::VERIFIED).and_then(Value::as_bool) == Some(true) {
+        ""
+    } else {
+        " unverified"
+    };
+    let time = zoned_time(at, &context.zone);
+    let line = if under_subject {
+        format!("{tool}{unverified} in {namespace} at {time}.")
+    } else {
+        format!("New sign-in for {agent}: {tool}{unverified} in {namespace} at {time}.")
+    };
+    let link = agent_link(context, tenant_id, fields.uuid(AGENT_ID), "Disconnect it");
+    Some(RenderedText {
+        subject: format!("New sign-in for {agent}"),
+        preheader: None,
+        lines: vec![line],
+        action: Some(Action {
+            sentence: "Was this you? If not, disconnect it.".into(),
+            link,
+        }),
+    })
 }
 
 struct SignInUnused;
@@ -192,34 +208,50 @@ impl TypeHandler for SignInUnused {
     }
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
-        let tool = named(fields, context, SIGN_IN_ID, "your tool")?;
-        let tenant_id = fields.uuid(TENANT_ID)?;
-        let namespace = context.name(Some(tenant_id)).unwrap_or("your namespace");
-        let disconnects_at = fields
-            .text(moments::DISCONNECTS_AT)?
-            .parse::<DateTime<Utc>>()
-            .ok()?;
-        let date = short_date(disconnects_at, &context.zone)?;
-        let (_, agent_names) = connection_agents(fields, context)?;
-        let owner = if agent_names.is_empty() {
-            "Your sign-in".into()
-        } else {
-            format!("{}'s sign-in", join_keys(&agent_names))
-        };
-        let line = format!(
-            "{owner} from {tool} in {namespace} is unused. It disconnects {date} unless it makes a call first."
-        );
-        let link = context.namespace_link(tenant_id, AGENTS_PATH, "Open Agents");
-        Some(RenderedText {
-            subject: format!("{owner} is unused"),
-            preheader: None,
-            lines: vec![line],
-            action: Some(Action {
-                sentence: "Open Agents in Lorebay to check or disconnect it.".into(),
-                link,
-            }),
-        })
+        unused_sign_in(fields, context, false)
     }
+
+    fn email_text(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
+        unused_sign_in(fields, context, true)
+    }
+}
+
+fn unused_sign_in(
+    fields: &Fields,
+    context: &RenderContext,
+    under_subject: bool,
+) -> Option<RenderedText> {
+    let tool = named(fields, context, SIGN_IN_ID, "your tool")?;
+    let tenant_id = fields.uuid(TENANT_ID)?;
+    let namespace = context.name(Some(tenant_id)).unwrap_or("your namespace");
+    let disconnects_at = fields
+        .text(moments::DISCONNECTS_AT)?
+        .parse::<DateTime<Utc>>()
+        .ok()?;
+    let date = short_date(disconnects_at, &context.zone)?;
+    let (_, agent_names) = connection_agents(fields, context)?;
+    let owner = if agent_names.is_empty() {
+        "Your sign-in".into()
+    } else {
+        format!("{}'s sign-in", join_keys(&agent_names))
+    };
+    let line = if under_subject {
+        format!("From {tool} in {namespace}. It disconnects {date} unless it makes a call first.")
+    } else {
+        format!(
+            "{owner} from {tool} in {namespace} is unused. It disconnects {date} unless it makes a call first."
+        )
+    };
+    let link = context.namespace_link(tenant_id, AGENTS_PATH, "Open Agents");
+    Some(RenderedText {
+        subject: format!("{owner} is unused"),
+        preheader: None,
+        lines: vec![line],
+        action: Some(Action::button_or(
+            link,
+            "Open Agents in Lorebay to check or disconnect it.",
+        )),
+    })
 }
 
 struct SignInCutOff;
@@ -240,36 +272,52 @@ impl TypeHandler for SignInCutOff {
     }
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
-        let tool = named(fields, context, SIGN_IN_ID, "your tool")?;
-        let tenant_id = fields.uuid(TENANT_ID)?;
-        let namespace = context.name(Some(tenant_id)).unwrap_or("your namespace");
-        let at = fields.text(AT)?.parse::<DateTime<Utc>>().ok()?;
-        let time = zoned_time(at, &context.zone);
-        let (agents, agent_names) = connection_agents(fields, context)?;
-        let for_agents = if agent_names.is_empty() {
-            String::new()
-        } else {
-            format!(" for {}", join_keys(&agent_names))
-        };
-        let subject = format!("Lorebay disconnected {tool}{for_agents}");
-        let line = format!(
-            "{subject} in {namespace} at {time}: its credentials were used again after being replaced."
-        );
-        let only_agent = match agents.as_slice() {
-            [only] => Some(*only),
-            _ => None,
-        };
-        let link = agent_link(context, tenant_id, only_agent, "Review sign-ins");
-        Some(RenderedText {
-            subject,
-            preheader: None,
-            lines: vec![line],
-            action: Some(Action {
-                sentence: format!("If you still use {tool}, reconnect it."),
-                link,
-            }),
-        })
+        cut_off_sign_in(fields, context, false)
     }
+
+    fn email_text(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
+        cut_off_sign_in(fields, context, true)
+    }
+}
+
+fn cut_off_sign_in(
+    fields: &Fields,
+    context: &RenderContext,
+    under_subject: bool,
+) -> Option<RenderedText> {
+    let tool = named(fields, context, SIGN_IN_ID, "your tool")?;
+    let tenant_id = fields.uuid(TENANT_ID)?;
+    let namespace = context.name(Some(tenant_id)).unwrap_or("your namespace");
+    let at = fields.text(AT)?.parse::<DateTime<Utc>>().ok()?;
+    let time = zoned_time(at, &context.zone);
+    let (agents, agent_names) = connection_agents(fields, context)?;
+    let for_agents = if agent_names.is_empty() {
+        String::new()
+    } else {
+        format!(" for {}", join_keys(&agent_names))
+    };
+    let subject = format!("Lorebay disconnected {tool}{for_agents}");
+    let line = if under_subject {
+        format!("In {namespace} at {time}: its credentials were used again after being replaced.")
+    } else {
+        format!(
+            "{subject} in {namespace} at {time}: its credentials were used again after being replaced."
+        )
+    };
+    let only_agent = match agents.as_slice() {
+        [only] => Some(*only),
+        _ => None,
+    };
+    let link = agent_link(context, tenant_id, only_agent, "Review sign-ins");
+    Some(RenderedText {
+        subject,
+        preheader: None,
+        lines: vec![line],
+        action: Some(Action {
+            sentence: format!("If you still use {tool}, reconnect it."),
+            link,
+        }),
+    })
 }
 
 struct Disconnected;
@@ -306,9 +354,16 @@ impl TypeHandler for Disconnected {
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
         match fields.0.get(RECEIPT).map(Value::as_bool) {
-            Some(Some(true)) => render_receipt(fields, context),
+            Some(Some(true)) => render_receipt(fields, context, false),
             Some(Some(false)) | None => render_plain_disconnect(fields, context),
             Some(None) => None,
+        }
+    }
+
+    fn email_text(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
+        match fields.0.get(RECEIPT).and_then(Value::as_bool) {
+            Some(true) => render_receipt(fields, context, true),
+            _ => self.render(fields, context),
         }
     }
 }
@@ -338,7 +393,11 @@ fn receipt_fields(event: &Event) -> Option<Fields> {
     Some(Fields(fields))
 }
 
-fn render_receipt(fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
+fn render_receipt(
+    fields: &Fields,
+    context: &RenderContext,
+    under_subject: bool,
+) -> Option<RenderedText> {
     let agent = named(fields, context, AGENT_ID, "your agent")?;
     let tenant_id = fields.uuid(TENANT_ID)?;
     let namespace = context.name(Some(tenant_id)).unwrap_or("your namespace");
@@ -346,7 +405,11 @@ fn render_receipt(fields: &Fields, context: &RenderContext) -> Option<RenderedTe
     let withdrawn_requests = fields.0.get(moments::WITHDRAWN_REQUESTS)?.as_u64()?;
     let time = zoned_time(at, &context.zone);
     let subject = format!("You disconnected {agent} from {namespace}");
-    let mut lines = vec![format!("{subject} at {time}.")];
+    let mut lines = vec![if under_subject {
+        format!("{time}.")
+    } else {
+        format!("{subject} at {time}.")
+    }];
     match key_list(fields, moments::RELEASED_GOALS).as_slice() {
         [] => {}
         [only] => lines.push(format!("{only} loses its agent.")),
@@ -383,10 +446,7 @@ fn render_receipt(fields: &Fields, context: &RenderContext) -> Option<RenderedTe
         subject,
         preheader: None,
         lines,
-        action: Some(Action {
-            sentence: "View your agents in Lorebay.".into(),
-            link,
-        }),
+        action: Some(Action::button_or(link, "View your agents in Lorebay.")),
     })
 }
 

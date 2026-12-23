@@ -97,9 +97,8 @@ impl TypeHandler for SpaceNotice {
                 if actor_id.is_some() {
                     words.push_str(&format!(" by {}", actor.unwrap_or("someone")));
                 }
-                let keys = canceled_keys(fields);
-                if !keys.is_empty() {
-                    words.push_str(&format!(" · your agents' {} canceled", join_keys(&keys)));
+                if let Some(note) = canceled_note(&canceled_keys(fields)) {
+                    words.push_str(&note);
                 }
                 Some(RenderedText::sentence(
                     words,
@@ -114,6 +113,15 @@ impl TypeHandler for SpaceNotice {
                 Action::button(context.space_page(space_id, "", format!("Open {space}"))),
             )),
         }
+    }
+}
+
+/// One whole phrase per count, so each can move to a message catalog.
+pub(super) fn canceled_note(keys: &[&str]) -> Option<String> {
+    match keys {
+        [] => None,
+        [key] => Some(format!(" · your agent's {key} canceled")),
+        keys => Some(format!(" · your agents' {} canceled", join_keys(keys))),
     }
 }
 

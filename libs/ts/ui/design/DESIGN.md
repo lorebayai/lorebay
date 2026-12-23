@@ -3714,10 +3714,12 @@ layout, so they read as the same product.
 - The title is `headline-md` and the body `body-lg`, with sizes in px,
   because some clients ignore rem. Email loads no font, so they render in
   the Typography fallbacks.
+- No line repeats another. The title says what happened; the body adds only
+  what is new, and no sentence says what the button says.
 - An email has at most one action: a `button-primary` that is
   `control-lg` tall, built from a table cell so it renders without images or
-  stylesheet support. Its label says where it goes, and a digest writes no
-  sentence beside it. Links in the body are underlined, in `primary`.
+  stylesheet support. Its label says where it goes. Links in the body are
+  underlined, in `primary`.
 - Email has no icons. A status shows as a word on its `-subtle` fill.
 - A digest request or goal row starts with at most one chip and the
   underlined target title link, including its key. Blocking is the only

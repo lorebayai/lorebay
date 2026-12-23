@@ -41,6 +41,12 @@ pub trait TypeHandler: Send + Sync {
     /// An addressed type has no recipient Profile and omits recipient-zone time of day.
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText>;
 
+    /// What the email shows: its `subject` is the heading under the mail's subject line, and
+    /// neither its lines nor its sentence repeat that heading or the button.
+    fn email_text(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
+        self.render(fields, context)
+    }
+
     /// The event's recipients this type writes for, when it takes only some of them.
     fn recipients(&self, _event: &Event) -> Option<BTreeSet<Uuid>> {
         None
@@ -349,6 +355,15 @@ impl RenderContext {
 }
 
 impl Action {
+    /// The button alone, or the sentence where no link draws one.
+    pub(crate) fn button_or(link: Option<Link>, sentence: impl Into<String>) -> Self {
+        let sentence = match link {
+            Some(_) => String::new(),
+            None => sentence.into(),
+        };
+        Self { sentence, link }
+    }
+
     /// A button that needs no sentence beside it; none without a link.
     pub(crate) fn button(link: Option<Link>) -> Option<Self> {
         link.map(|link| Self {
@@ -359,6 +374,14 @@ impl Action {
 }
 
 impl RenderedText {
+    /// The lines, without a first one that only repeats the heading above it.
+    pub(crate) fn body_lines(&self) -> &[String] {
+        match self.lines.split_first() {
+            Some((first, rest)) if *first == self.subject => rest,
+            _ => &self.lines,
+        }
+    }
+
     pub(crate) fn sentence(words: String, action: Option<Action>) -> Self {
         Self {
             subject: words.clone(),

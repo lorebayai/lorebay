@@ -102,6 +102,16 @@ pub(crate) fn footer(
         }
         (
             NotificationClass::Activity {
+                category: Some(Category::Digest),
+            },
+            _,
+            _,
+        ) => vec![
+            "You're receiving this email because Digest email is on for your Lorebay account."
+                .into(),
+        ],
+        (
+            NotificationClass::Activity {
                 category: Some(category),
             },
             _,
@@ -115,18 +125,14 @@ pub(crate) fn footer(
 }
 
 fn request_footer(why: &RequestWhy) -> Vec<String> {
-    let chat = if why.has_chat {
-        " or in your own agent's chat"
-    } else {
-        ""
-    };
-    vec![
-        format!(
-            "Sent because this {} waits on you in {}.",
-            why.kind_word, why.namespace
-        ),
-        format!("Answer on the page{chat}."),
-    ]
+    let mut lines = vec![format!(
+        "Sent because this {} waits on you in {}.",
+        why.kind_word, why.namespace
+    )];
+    if why.has_chat {
+        lines.push("Answer on the page or in your own agent's chat.".into());
+    }
+    lines
 }
 
 /// Renders the plain-text and HTML parts with the footer links supplied for this category.

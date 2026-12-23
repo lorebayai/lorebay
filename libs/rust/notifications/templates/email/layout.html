@@ -127,7 +127,7 @@
                 >
                   {{ data.title }}
                 </h1>
-                {% for line in data.rendered.lines %}
+                {% for line in data.rendered.body_lines() %}
                 <p style="margin: 16px 0 0">{{ line }}</p>
                 {% endfor %} {% for section in data.sections %}
                 {% if let Some(heading) = section.heading %}
@@ -163,12 +163,14 @@
                 <p style="margin: 16px 0 0">
                   <strong>{{ entry.subject }}</strong>
                 </p>
-                {% for line in entry.lines %}
+                {% for line in entry.body_lines() %}
                 <p style="margin: 8px 0 0">{{ line }}</p>
                 {% endfor %} {% if let Some(action) = entry.action %} {% if
                 data.entries.len() == 1 %} {% call show_action(action) %}{%
                 endcall %} {% else %}
+                {% if !action.sentence.is_empty() %}
                 <p style="margin: 8px 0 0">{{ action.sentence }}</p>
+                {% endif %}
                 {% if let Some(link) = action.link %}
                 <p style="margin: 8px 0 0">
                   <a

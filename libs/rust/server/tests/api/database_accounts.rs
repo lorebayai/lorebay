@@ -20,6 +20,7 @@ use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend};
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
+use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use crate::auth_boundary::SESSION_DEVICE;
@@ -30,6 +31,8 @@ use crate::web_proxy::serve as serve_web;
 const EMAIL: &str = "alice@example.com";
 const PASSWORD: &str = "café station password";
 const REPLACEMENT: &str = "the replacement password";
+const NOTICE_POLL: Duration = Duration::from_millis(25);
+const NOTICE_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[tokio::test]
 async fn password_sign_in_checks_the_stored_hash() {
@@ -140,10 +143,74 @@ async fn setup_link_creates_a_database_account() {
 
     check_addressed_sign_up(&auth, &client, internal).await;
     check_ended_links(&auth, &client, internal, &other).await;
+    check_join_notices(&auth, &client, internal).await;
     check_deleted_account_link(&auth, &client, internal).await;
     check_sign_up_rollback(&auth, &client, internal).await;
     stop(fixture, serving).await;
     check_host_sign_up(&client).await;
+}
+
+/// A setup-link join is the joiner's own write, so its notice names whoever gave the link.
+async fn check_join_notices(auth: &AuthState, client: &Client, internal: SocketAddr) {
+    let link = give_link(auth, None).await;
+    let (session, issuer) = join(auth, client, internal, "yuna", &link).await;
+    let notice = join_notice(client, internal, &session).await;
+    assert!(
+        !notice.contains(" by "),
+        "no person gave the link: {notice}"
+    );
+
+    let offer = NewSetupLink::builder()
+        .tenant_id(Uuid::parse_str(auth.org_tenant.get().unwrap()).unwrap())
+        .role(OrgRole::Member)
+        .issued_by(Some(
+            Uuid::parse_str(issuer["id"].as_str().unwrap()).unwrap(),
+        ))
+        .build();
+    let link = create_setup_link(auth, offer).await.unwrap();
+    let (session, _) = join(auth, client, internal, "omar", &link).await;
+    let notice = join_notice(client, internal, &session).await;
+    let by_issuer = format!(" by {}", issuer["name"].as_str().unwrap());
+    assert!(notice.contains(&by_issuer), "{notice}");
+}
+
+/// A new account accepts the link; returns its session and its person in the org.
+async fn join(
+    auth: &AuthState,
+    client: &Client,
+    internal: SocketAddr,
+    username: &str,
+    link: &SetupLinkGiven,
+) -> (Value, Value) {
+    let account = NewAccount::builder()
+        .username(username)
+        .email(None::<String>)
+        .password(Some(Secret::from(PASSWORD.to_owned())))
+        .build();
+    auth.account_store().create(None, account).await.unwrap();
+    let signed_in = sign_in(client, internal, username, PASSWORD, 9).await;
+    let session = signed_in.json::<Value>().await.unwrap();
+    let joined = accept_link(client, internal, &session, link).await;
+    assert_eq!(joined.status(), StatusCode::CREATED);
+    let mut body = joined.json::<Value>().await.unwrap();
+    (session, body["person"].take())
+}
+
+async fn join_notice(client: &Client, internal: SocketAddr, session: &Value) -> String {
+    let token = session["access_token"].as_str().unwrap();
+    let inbox = format!("http://{internal}/v1/namespaces/team/inbox");
+    timeout(NOTICE_TIMEOUT, async {
+        loop {
+            let response = client.get(&inbox).bearer_auth(token).send().await;
+            let page = response.unwrap().text().await.unwrap();
+            if page.contains("You were added to ") {
+                return page;
+            }
+            sleep(NOTICE_POLL).await;
+        }
+    })
+    .await
+    .unwrap()
 }
 
 async fn check_addressed_sign_up(auth: &AuthState, client: &Client, internal: SocketAddr) {

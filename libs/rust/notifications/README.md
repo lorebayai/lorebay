@@ -29,11 +29,9 @@ Released Inbox types with fields write updates and account hints together.
 `RelayCopyJob`, `DigestJob` and `NotificationRetentionJob`, sharing
 `Notifier::capabilities()`, `RecipientDirectory`, `UnsubscribeKeys::from_config`,
 the clock and release gates.
-The digest skips accounts undergoing deletion and covers one namespace.
-It links spaces and their records through `RecipientDirectory::space_paths`.
-A `Notifier` sends each of an email's `inline_images` inside the message.
-Held-only relay copies are due at the end of the decision's local day.
-Each copy has 24 hours to send from its original slot.
+The digest skips accounts being deleted, covers one namespace and links through
+`RecipientDirectory::space_paths`. A `Notifier` sends `inline_images` inline.
+Held-only relay copies are due when the decision's day ends, with 24 h to send.
 
 `list_inbox` and `unread_count` serve library-level queries; `routes()` serves `GET
 /namespaces/{namespace}/inbox` (keyset paging by ID in `newest`/`oldest`, `after`

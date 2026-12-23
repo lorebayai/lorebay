@@ -433,7 +433,7 @@ async fn sixth_request_email_in_hour_becomes_batched_summary() -> Result<()> {
         hours.assert_windows(&rows);
 
         let emails = deliver_all(db, directory, clock).await?;
-        let summary = by_subject(&emails, "More from Harbor are waiting · open your Inbox")?;
+        let summary = by_subject(&emails, "More from Harbor are waiting")?;
         assert!(
             summary.text.contains(
                 "Open Waiting on you: https://lorebay.example.com/team/inbox?namespace=acme"
@@ -456,7 +456,7 @@ async fn batched_summary_keeps_sentence_when_namespace_slug_is_blank() -> Result
         queue_mail(db, core_types(), &directory, &clock, &hours.harbor[..6]).await?;
 
         let emails = deliver_all(db, directory, clock).await?;
-        let summary = by_subject(&emails, "More from Harbor are waiting · open your Inbox")?;
+        let summary = by_subject(&emails, "More from Harbor are waiting")?;
         assert!(
             summary.text.contains("Open Waiting on you to answer them.")
                 && !summary.text.contains("namespace="),
@@ -737,8 +737,8 @@ fn assert_question_email(emails: &[RenderedEmail]) -> Result<()> {
         "Harbor asks you: \"Can the refund batch go out today?\" · Refunds batch 3 · Annual plans",
     )?;
     assert!(
-        email.text.contains("Open the question in Lorebay."),
-        "the sentence names the request and leaves the verb to the link"
+        !email.text.contains("Open the question in Lorebay."),
+        "the button says it"
     );
     assert!(
         email
@@ -746,11 +746,13 @@ fn assert_question_email(emails: &[RenderedEmail]) -> Result<()> {
             .contains("Harbor, working for Ana · Annual plans · T-38 Refunds batch 3"),
         "the body names the provenance, space and target"
     );
-    assert!(
+    assert_eq!(
         email
             .text
-            .contains("\"Can the refund batch go out today?\""),
-        "the body quotes the asker's words"
+            .matches("Can the refund batch go out today?")
+            .count(),
+        1,
+        "the heading holds the question, so the body doesn't quote it again"
     );
     assert!(
         email
@@ -780,6 +782,10 @@ fn assert_question_email(emails: &[RenderedEmail]) -> Result<()> {
                 .contains("Unsubscribe from Waiting on you email:"),
         "the request's own reason replaces the category's and the Waiting on you links stay"
     );
+    assert_chat_footer(emails)
+}
+
+fn assert_chat_footer(emails: &[RenderedEmail]) -> Result<()> {
     let with_chat = by_subject(
         emails,
         "Harbor asks you: \"Should Lark hold the invoice run?\" · Refunds batch 3 · Annual plans",
@@ -799,8 +805,10 @@ fn assert_trigger_details(emails: &[RenderedEmail]) -> Result<()> {
         "Harbor asks you to approve: Ship the refund batch · Refunds batch 3 · Annual plans",
     )?;
     assert!(
-        approval.text.contains("Open the approval in Lorebay."),
-        "the sentence names the request and leaves the verb to the link"
+        approval
+            .text
+            .starts_with("Harbor asks you to approve: Ship the refund batch\n"),
+        "the heading leaves the space and task to the line below"
     );
     assert!(
         approval

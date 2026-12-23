@@ -1,23 +1,23 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 
 use chrono::{DateTime, Utc};
-use jiff::tz::TimeZone;
 use lorebay_database::Database;
 use url::Url;
 use uuid::Uuid;
 
 use crate::email::{DigestBody, DigestRow, DigestSection};
+use crate::entity::digest_setting;
 use crate::entity::notification_delivery::Model;
 use crate::repository::digest_setting::DigestSettingRows;
 use crate::repository::notification::{DigestPage, NotificationRows, StoredUpdate};
 use crate::repository::notification_delivery::DeliveryRows;
-use crate::zone::short_date;
+use crate::zone::{short_date, zone_name};
 use crate::{
     Action, CommentNoticeFacts, CurrentNotification, DeliveryWorker, DigestAsk,
-    DigestContributions, DigestUpdateLine, DigestUpdates, Fields, NotificationCandidate,
+    DigestContributions, DigestUpdateLine, DigestUpdates, Fields, Link, NotificationCandidate,
     NotificationFacts, NotificationReadKind, NotificationReader, NotificationSource, RenderContext,
-    RenderedText, format_email_quote, with_moment_facts,
+    RenderedText, SPACES_REMOVED, format_email_quote, with_moment_facts,
 };
 
 use super::{Content, Reason, Resolution, WAITING_PATH, named, reader, unrenderable};
@@ -76,7 +76,8 @@ impl DeliveryWorker {
         }
         let schedule = digest
             .cadence
-            .schedule(setting.hour, &ask.zone, setting.skip_quiet);
+            .schedule(&setting, &ask)
+            .ok_or_else(unrenderable)?;
         Ok(digest.content(context, &ask.updates, &contributions, schedule))
     }
 
@@ -171,11 +172,11 @@ impl DeliveryWorker {
             return Ok(());
         }
         let directory = &self.settings.directory;
-        let space_paths = self.space_paths(&page).await?;
         let current = directory
             .read_notifications(scope, &candidates)
             .await
             .map_err(|_| Resolution::unavailable())?;
+        let space_paths = self.space_paths(&page, &candidates, &current).await?;
         let events: Vec<_> = page
             .iter()
             .map(|update| update.row.event_id)
@@ -197,7 +198,7 @@ impl DeliveryWorker {
             };
             let context = RenderContext {
                 comment: digest_comment(facts),
-                space_paths: space_paths.clone(),
+                space_paths: row_paths(&space_paths, &update, facts),
                 names: with_moment_facts(
                     &update.row.type_key,
                     facts.names.clone(),
@@ -221,10 +222,16 @@ impl DeliveryWorker {
     async fn space_paths(
         &self,
         page: &[StoredUpdate],
+        candidates: &[NotificationCandidate],
+        current: &HashMap<Uuid, CurrentNotification>,
     ) -> Result<BTreeMap<Uuid, String>, Resolution> {
         let spaces: BTreeSet<_> = page
             .iter()
-            .filter_map(|update| update.row.space_id)
+            .zip(candidates)
+            .filter_map(|(update, candidate)| match current.get(&candidate.id)? {
+                CurrentNotification::Ready(facts) => linkable_space(update, facts),
+                _ => None,
+            })
             .collect();
         self.settings
             .directory
@@ -295,22 +302,19 @@ impl Cadence {
         }
     }
 
-    fn schedule(self, hour: i16, zone: &TimeZone, skip_quiet: bool) -> String {
-        let place = zone
-            .iana_name()
-            .and_then(|name| name.rsplit('/').next())
-            .unwrap_or("UTC")
-            .replace('_', " ");
-        match (self, skip_quiet) {
+    fn schedule(self, setting: &digest_setting::Model, ask: &DigestAsk) -> Option<String> {
+        let hour = setting.hour;
+        let zone = zone_name(ask.window.end, &ask.zone)?;
+        Some(match (self, setting.skip_quiet) {
             (Self::Daily, true) => {
-                format!("Sent daily at {hour}:00 {place} time when something is new.")
+                format!("Sent daily at {hour}:00 {zone} when something is new.")
             }
-            (Self::Daily, false) => format!("Sent daily at {hour}:00 {place} time."),
+            (Self::Daily, false) => format!("Sent daily at {hour}:00 {zone}."),
             (Self::Weekly, true) => {
-                format!("Sent each Monday at {hour}:00 {place} time when something is new.")
+                format!("Sent each Monday at {hour}:00 {zone} when something is new.")
             }
-            (Self::Weekly, false) => format!("Sent each Monday at {hour}:00 {place} time."),
-        }
+            (Self::Weekly, false) => format!("Sent each Monday at {hour}:00 {zone}."),
+        })
     }
 }
 
@@ -333,8 +337,13 @@ impl Digest<'_> {
     ) -> Content {
         let requests = &contributions.requests;
         let goals = || contributions.goals.iter().flat_map(|space| &space.goals);
-        let inbox = context.namespace_link(self.tenant, WAITING_PATH, "Open your Inbox");
-        let mut sections = digest_sections(updates, contributions, inbox.map(|link| link.url));
+        let waiting = context.namespace_link(self.tenant, WAITING_PATH, "Open your Inbox");
+        let mut sections = digest_sections(
+            contributions,
+            waiting.map(|link| link.url),
+            updates,
+            self.all_updates(context).map(|link| link.url),
+        );
         if sections.is_empty() {
             sections.push(DigestSection {
                 heading: None,
@@ -346,23 +355,22 @@ impl Digest<'_> {
             .or_else(|| updates.lines.first().map(|line| &line.text))
             .or_else(|| goals().next());
         let changed = updates.total.saturating_add(goals().count() as u64);
+        let text = RenderedText {
+            subject: self.subject(requests.len(), changed),
+            preheader: Some(format_email_quote(
+                first.map_or(self.cadence.quiet_line(), |text| &text.subject),
+                PREHEADER_CHARS,
+            )),
+            lines: Vec::new(),
+            action: Some(self.button(context, requests.len(), updates.total)),
+        };
         Content {
-            request_why: None,
-            text: RenderedText {
-                subject: self.subject(requests.len(), changed),
-                preheader: Some(format_email_quote(
-                    first.map_or(self.cadence.quiet_line(), |text| &text.subject),
-                    PREHEADER_CHARS,
-                )),
-                lines: Vec::new(),
-                action: Some(self.button(context, requests.len(), updates.total)),
-            },
-            entries: Vec::new(),
             digest: Some(DigestBody {
                 title: self.title(),
                 sections,
                 schedule,
             }),
+            ..Content::from(text)
         }
     }
 
@@ -404,13 +412,22 @@ impl Digest<'_> {
         }
     }
 
+    /// The Inbox's All view; its default view shows only what waits on the reader.
+    fn all_updates(&self, context: &RenderContext) -> Option<Link> {
+        let mut link = context.namespace_link(self.tenant, WAITING_PATH, "Open your Inbox")?;
+        link.url.query_pairs_mut().append_pair("view", "all");
+        Some(link)
+    }
+
     fn button(&self, context: &RenderContext, waiting: usize, updates: u64) -> Action {
         let link = if waiting > 0 {
             context.namespace_link(self.tenant, WAITING_PATH, "Answer what waits on you")
         } else if updates > 0 {
-            context.namespace_link(self.tenant, WAITING_PATH, "Open your Inbox")
+            self.all_updates(context)
         } else if self.personal {
-            context.home_link()
+            context
+                .namespace_link(self.tenant, "/home", "Open Home")
+                .or_else(|| context.home_link())
         } else {
             context.namespace_page(self.tenant, format!("Open {}", self.namespace))
         };
@@ -422,11 +439,12 @@ impl Digest<'_> {
 }
 
 fn digest_sections(
-    updates: &DigestUpdates,
     contributions: &DigestContributions,
-    inbox: Option<Url>,
+    waiting: Option<Url>,
+    updates: &DigestUpdates,
+    all: Option<Url>,
 ) -> Vec<DigestSection> {
-    let requests = waiting_section(&contributions.requests, inbox.clone());
+    let requests = waiting_section(&contributions.requests, waiting);
     let spaces = contributions
         .goals
         .iter()
@@ -437,7 +455,7 @@ fn digest_sections(
         });
     requests
         .into_iter()
-        .chain(updates_section(updates, inbox))
+        .chain(updates_section(updates, all))
         .chain(spaces)
         .collect()
 }
@@ -489,6 +507,25 @@ fn updates_section(updates: &DigestUpdates, inbox: Option<Url>) -> Option<Digest
         heading: Some(format!("New for you ({})", updates.total)),
         rows,
     })
+}
+
+/// The space a row may link: the read names it only for a reader who may see it now.
+fn linkable_space(update: &StoredUpdate, facts: &NotificationFacts) -> Option<Uuid> {
+    update
+        .row
+        .space_id
+        .filter(|space| update.row.type_key != SPACES_REMOVED && facts.names.contains_key(space))
+}
+
+fn row_paths(
+    paths: &BTreeMap<Uuid, String>,
+    update: &StoredUpdate,
+    facts: &NotificationFacts,
+) -> BTreeMap<Uuid, String> {
+    linkable_space(update, facts)
+        .and_then(|space| Some((space, paths.get(&space)?.clone())))
+        .into_iter()
+        .collect()
 }
 
 fn digest_comment(facts: &NotificationFacts) -> Option<Box<CommentNoticeFacts>> {

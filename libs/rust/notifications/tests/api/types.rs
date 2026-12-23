@@ -130,7 +130,7 @@ fn spaces_removed_joins_canceled_task_keys() -> Result<()> {
     for (keys, words) in [
         (
             json!(["T-38"]),
-            "You were removed from Annual plans by Sam · your agents' T-38 canceled",
+            "You were removed from Annual plans by Sam · your agent's T-38 canceled",
         ),
         (
             json!(["T-38", "T-52"]),
@@ -143,7 +143,7 @@ fn spaces_removed_joins_canceled_task_keys() -> Result<()> {
         (json!([]), "You were removed from Annual plans by Sam"),
         (
             json!(["T-38", "  ", ""]),
-            "You were removed from Annual plans by Sam · your agents' T-38 canceled",
+            "You were removed from Annual plans by Sam · your agent's T-38 canceled",
         ),
     ] {
         let mut event = member_event("member.removed", "RemoveMember", LARK, Some(SAM))?;
@@ -182,7 +182,7 @@ fn spaces_removed_without_actor_names_no_one() -> Result<()> {
         .context("no removal words")?;
     assert_eq!(
         text.lines,
-        ["You were removed from Annual plans · your agents' T-38 canceled"]
+        ["You were removed from Annual plans · your agent's T-38 canceled"]
     );
     Ok(())
 }
@@ -680,7 +680,8 @@ async fn agents_sign_in_unused_tells_sponsor_when_it_disconnects() -> Result<()>
         );
         assert_eq!(
             text.action.as_ref().map(|action| action.sentence.as_str()),
-            Some("Open Agents in Lorebay to check or disconnect it.")
+            Some(""),
+            "the button says it"
         );
         assert_eq!(
             link(&text),
@@ -872,13 +873,12 @@ async fn agents_disconnected_sends_sponsor_a_receipt_for_own_disconnect() -> Res
         };
         assert_eq!(email.subject, "You disconnected Harbor from Acme");
         for expected in [
-            "You disconnected Harbor from Acme at 10:02 Berlin time on December 4, 2026.",
+            "\n10:02 Berlin time on December 4, 2026.",
             "G-12 loses its agent.",
             "1 working task canceled: T-65",
             "1 planned task returned for another agent: T-68",
             "1 request withdrawn",
             "To bring Harbor back, reconnect Lorebay in its tool if it stopped there, then paste a join prompt into its chat.",
-            "View your agents in Lorebay.",
             "https://lorebay.example.com/team/agents?namespace=acme",
             "Lorebay always sends emails about changes to your access. You can't turn them off.",
         ] {
@@ -1031,6 +1031,14 @@ fn tokens_stopped_words_each_reason_code() -> Result<()> {
             .render(&notice.key, &fields, &context(names, HashMap::new())?)
             .context("no token words")?;
         assert_eq!(text.lines, [words]);
+        let url = text
+            .action
+            .and_then(|action| action.link)
+            .map(|link| link.url);
+        assert_eq!(
+            url.as_ref().map(Url::as_str),
+            Some("https://lorebay.example.com/team/settings/tokens")
+        );
     }
     Ok(())
 }

@@ -115,6 +115,7 @@ pub trait RecipientDirectory: Send + Sync {
     ) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>>;
 
     /// Each space's `namespace/space` web path, for links to the space and its records.
+    /// Asks only for spaces the authorized read just named to the reader.
     /// Spaces left out, and the default of no spaces, get no link.
     fn space_paths<'a>(
         &'a self,
