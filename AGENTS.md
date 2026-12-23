@@ -19,7 +19,7 @@ Repository orientation:
   the UI folders.
 - Issue, pull request and commit text is public: state the full behavior and
   link nothing a reader without access can't open.
-- `moon run root:lint` must pass. It runs `prettier --check .`,
+- `moon run root:lint` must pass in CI. It runs `prettier --check .`,
   `eslint --max-warnings 0 .` and `lychee --offline '**/*.md'` from the repo
   root, which covers the YAML, JSON and scripts outside the projects and
   the local links in Markdown files. The root `.prettierignore` skips only
@@ -67,10 +67,11 @@ Repository orientation:
 A milestone's acceptance checks stay in the repository, so later changes
 and releases can rerun them.
 
-- Each deterministic acceptance check must become an automated check before
-  the milestone closes: an integration scenario for a contract, an E2E
-  journey for a team's workflow, or a deployment check for a release's
-  installation and operation.
+- Each deterministic acceptance check that
+  [testing.md](playbook/topics/testing.md#when-a-change-needs-a-test) requires
+  a test for must become an automated check before the milestone closes: an
+  integration scenario for a contract, an E2E journey for a team's workflow, or
+  a deployment check for a release's installation and operation.
 - A check that depends on a real agent harness and model must live in the
   skill acceptance suite, with its evidence on the acceptance issue. Only
   checks explicitly excluded by that suite stay entirely by hand.

@@ -12,7 +12,7 @@ pub(crate) fn stored_name<'a>(fields: impl IntoIterator<Item = &'a str>) -> Stri
     format!("\n{}\n", fields.join("\n"))
 }
 
-fn fold(text: &str) -> String {
+pub(crate) fn fold(text: &str) -> String {
     let composed = text
         .nfkd()
         .filter(|&character| !is_optional_mark(character) && !is_invisible(character))

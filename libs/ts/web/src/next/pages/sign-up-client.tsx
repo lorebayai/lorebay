@@ -5,7 +5,6 @@ import {
   holdForChallenge,
   type AuthChallenge,
 } from "../../views/account/accounts/sign-up/account-parts";
-import { passwordRule } from "../../views/account/accounts/sign-up/account-validation";
 import {
   SignInConfirmationSentView,
   SignUpEmailSentView,
@@ -37,6 +36,7 @@ type Props = Pick<
   | "methods"
   | "signInHref"
   | "signUpNotice"
+  | "passwordRule"
 > & {
   action: (
     previous: SignUpResult | null,
@@ -55,7 +55,6 @@ export function SignUpClient({
   ...props
 }: Props) {
   const providerForm = useId();
-  const emailForm = useId();
   const resendForm = useId();
   const changeEmailForm = useId();
   const submission = useAuthSubmission(action, {
@@ -80,7 +79,7 @@ export function SignUpClient({
       delivery={delivery}
       answer={result}
       refused={refused}
-      forms={[providerForm, emailForm, resendForm]}
+      forms={[providerForm, resendForm]}
       onChallenge={setChallenge}
       onFail={setOutdated}
     />
@@ -152,6 +151,9 @@ export function SignUpClient({
             <SignUpEmailSentView
               email={email}
               resend={resend}
+              notice={
+                resend.failed ? refusalNotice(result, outdated) : undefined
+              }
               changeEmailForm={result.signUp ? changeEmailForm : undefined}
             />
           )}
@@ -171,7 +173,6 @@ export function SignUpClient({
             key={entryEmail}
             entry={{ ...props.entry, email: entryEmail }}
             initialDraft={result?.draft}
-            passwordRule={passwordRule}
             usernameChoice={
               !hosted && props.methods.password ? { suggestion } : undefined
             }
@@ -179,7 +180,6 @@ export function SignUpClient({
             notice={refusalNotice(result, outdated)}
             busy={busy}
             challenge={challenge}
-            onHostedStart={hosted ? () => {} : undefined}
             onSignIn={
               signInHref
                 ? (draft) => {
@@ -190,12 +190,7 @@ export function SignUpClient({
             onSubmit={() => {}}
             onProvider={() => {}}
             controls={controls}
-            emailControls={{
-              ...controls,
-              hidden: <HiddenFields values={{ intent: "email_link" }} />,
-            }}
             providerForm={providerForm}
-            emailForm={emailForm}
             challengeField={challengeField}
           />
         </>

@@ -504,7 +504,7 @@ function proposal(
   const request = index?.header?.proposals?.[0];
   const words = request?.words;
   const first = words && "proposals" in words ? words.proposals[0] : undefined;
-  if (!request || !first) return undefined;
+  if (!request || !first || !("target" in first)) return undefined;
   return {
     id: request.id,
     taskId: task.task_id,

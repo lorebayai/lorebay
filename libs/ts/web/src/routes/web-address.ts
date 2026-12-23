@@ -15,6 +15,14 @@ export function decodeSegment(segment: string) {
   }
 }
 
+/** A route's segments, decoded; nothing when one holds an encoded slash. */
+export function decodePath(
+  segments: readonly string[],
+): readonly string[] | undefined {
+  const path = segments.map(decodeSegment);
+  return path.some((segment) => segment.includes("/")) ? undefined : path;
+}
+
 /** Whether two pathnames name one page, however each segment is percent-encoded. */
 export function samePath(left: string, right: string): boolean {
   const segments = (path: string) =>

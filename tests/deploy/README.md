@@ -4,14 +4,14 @@ Qualify local release files as an operator, a person and an agent through
 Docker Compose, native Debian 12 and native Ubuntu 26.04. The suite drives
 executables, deployment tools, the CLI, HTTP and Chromium over HTTPS.
 
-Docker Compose runs the shared [team journeys](../e2e/README.md) (all
-except `org-rename.test.ts` and `web-adapters.test.ts`, which require
-features outside an installed server and run in nightly), one container per
-journey file to preserve nginx's per-caller limits, plus large-file
-streaming, upload folder modes, access log redaction, body cap, certificate
-replacement and restart persistence. Native Debian 12 and Ubuntu 26.04 run
-install refusals, edge policy and rate checks, certificate replacement,
-service and container restarts and uninstall checks without browser sign-in.
+Docker Compose, native Debian 12 and native Ubuntu 26.04 run the shared
+[team journeys](../e2e/README.md) (all except `org-rename.test.ts` and
+`web-adapters.test.ts`, which require features outside an installed server and
+run in nightly), one container per journey file to preserve nginx's per-caller
+limits, plus large-file streaming, upload folder modes, access log redaction,
+body cap, certificate replacement and restart persistence. Native Debian 12 and
+Ubuntu 26.04 also run install refusals (including Node.js 26 checks), edge
+policy and rate checks, service and container restarts and uninstall checks.
 
 ## Usage
 

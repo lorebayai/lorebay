@@ -19,11 +19,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@lorebay/ui/dialog";
+import { EmptyState } from "@lorebay/ui/empty-state";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Notice } from "@lorebay/ui/notice";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { Skeleton } from "@lorebay/ui/skeleton";
-import { Seal } from "@lorebay/ui/seal";
 import { X } from "lucide-react";
 import {
   useCallback,
@@ -211,21 +211,21 @@ function CommentsBody({
   if (record.status === "error") {
     return (
       <div className={css.stateStream}>
-        <div className={css.error} data-phone={phone || undefined} role="alert">
-          <Seal pose="empty" size="empty" />
-          <h3>Couldn&apos;t load comments.</h3>
-          <p>Try again in a moment.</p>
-          {record.onRetry && (
-            <Button
-              size="touch"
-              variant="primary"
-              className={css.errorRetry}
-              onClick={record.onRetry}
-            >
-              Try again
-            </Button>
-          )}
-        </div>
+        <EmptyState
+          role="alert"
+          reason="seal"
+          sealPose="error"
+          headingLevel={3}
+          title="Couldn’t load comments."
+          description="Try again in a moment."
+          action={
+            record.onRetry && (
+              <Button variant="primary" size="lg" onClick={record.onRetry}>
+                Try again
+              </Button>
+            )
+          }
+        />
       </div>
     );
   }

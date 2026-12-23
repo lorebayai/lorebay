@@ -36,6 +36,10 @@ impl MigrationTrait for Migration {
                 "space_agent_file_version_space_id_id_idx",
                 vec![Version::SpaceId, Version::Id],
             ),
+            (
+                "space_agent_file_version_completed_at_id_idx",
+                vec![Version::CompletedAt, Version::Id],
+            ),
         ] {
             manager
                 .create_index(index(name, Version::Table, columns))

@@ -13,6 +13,7 @@ def snapshot(*flags):
         "/opt/lorebay",
         "/etc/nginx/lorebay-tls",
         "/etc/systemd/system/lorebay.service",
+        "/etc/systemd/system/lorebay-web.service",
         "/etc/nginx/conf.d",
         "/srv/data",
     )
@@ -20,8 +21,13 @@ def snapshot(*flags):
         path = Path(name)
         children = sorted(path.rglob("*")) if path.is_dir() else []
         for entry in [path, *children]:
-            if exclude_db and entry.parent == Path("/srv/data") and entry.name.startswith("lorebay.sqlite3"):
-                continue
+            if exclude_db and entry.parent == Path("/srv/data"):
+                if entry.name.startswith("lorebay.sqlite3-"):
+                    continue
+                if entry.name == "lorebay.sqlite3":
+                    stat = entry.lstat()
+                    items[str(entry)] = [stat.st_mode, stat.st_uid, stat.st_gid, stat.st_ino]
+                    continue
             if not entry.exists() and not entry.is_symlink():
                 continue
             stat = entry.lstat()

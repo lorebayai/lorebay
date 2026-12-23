@@ -723,17 +723,15 @@ export function useTaskCancel(
     const { key } = attempt.current;
     const { namespace, space, task } = source;
     try {
-      const result = await networkResult(
-        () =>
-          cancelTaskAction({
-            namespace,
-            space,
-            task,
-            reason,
-            ...(confirm && { confirm }),
-            idempotencyKey: key,
-          }),
-        cancelUnavailable,
+      const result = await networkResult(() =>
+        cancelTaskAction({
+          namespace,
+          space,
+          task,
+          reason,
+          ...(confirm && { confirm }),
+          idempotencyKey: key,
+        }),
       );
       if (result.ok) {
         attempt.current = undefined;
@@ -1005,19 +1003,15 @@ export function useTaskDecision(
       return { ok: false, error: requestUnavailable };
     }
     try {
-      const result = await networkResult(
-        () =>
-          answerTaskRequestAction({
-            namespace: source.namespace,
-            space: source.space,
-            request: ask.id,
-            version,
-            ...(optionId !== undefined
-              ? { option: optionId }
-              : { text: words }),
-            idempotencyKey: newIdempotencyKey(),
-          }),
-        requestUnavailable,
+      const result = await networkResult(() =>
+        answerTaskRequestAction({
+          namespace: source.namespace,
+          space: source.space,
+          request: ask.id,
+          version,
+          ...(optionId !== undefined ? { option: optionId } : { text: words }),
+          idempotencyKey: newIdempotencyKey(),
+        }),
       );
       if (!result.ok) {
         if (result.code !== "unavailable") onDone();
@@ -1112,17 +1106,15 @@ export function useTaskDecision(
       return { ok: false, error: requestUnavailable };
     pending.current = true;
     try {
-      const result = await networkResult(
-        () =>
-          answerTaskRequestAction({
-            namespace: source.namespace,
-            space: source.space,
-            request: ask.id,
-            version,
-            undo: true,
-            idempotencyKey: newIdempotencyKey(),
-          }),
-        requestUnavailable,
+      const result = await networkResult(() =>
+        answerTaskRequestAction({
+          namespace: source.namespace,
+          space: source.space,
+          request: ask.id,
+          version,
+          undo: true,
+          idempotencyKey: newIdempotencyKey(),
+        }),
       );
       if (!result.ok) {
         if (result.code !== "unavailable") onDone();
@@ -1178,18 +1170,16 @@ export function useTaskDecision(
       return { ok: false, error: requestUnavailable };
     pending.current = true;
     try {
-      const result = await networkResult(
-        () =>
-          decideTaskApprovalAction({
-            namespace: source.namespace,
-            space: source.space,
-            request: ask.id,
-            operation: decision.operation,
-            version: decision.version,
-            reason: "reason" in decision ? decision.reason : undefined,
-            idempotencyKey: newIdempotencyKey(),
-          }),
-        requestUnavailable,
+      const result = await networkResult(() =>
+        decideTaskApprovalAction({
+          namespace: source.namespace,
+          space: source.space,
+          request: ask.id,
+          operation: decision.operation,
+          version: decision.version,
+          reason: "reason" in decision ? decision.reason : undefined,
+          idempotencyKey: newIdempotencyKey(),
+        }),
       );
       if (!result.ok) {
         if (result.code !== "unavailable") onDone();

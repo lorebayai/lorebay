@@ -126,6 +126,7 @@ export function SignInClient({
             failed: !result.ok,
             onResend: () => {},
           }}
+          notice={result.ok ? undefined : refusalNotice(result)}
         />
       ) : (
         <>
@@ -154,6 +155,7 @@ export function SignInClient({
               result?.ok === false && result.draft?.resendFrom === "sign_in"
             }
             resendForm={canResend ? resendForm : undefined}
+            resendSentence={result?.ok === false ? result.detail : undefined}
             notice={refusalNotice(result, outdated)}
             methods={methods}
             providers={providers}
