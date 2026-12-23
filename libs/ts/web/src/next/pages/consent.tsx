@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import type { z } from "zod";
+import { z } from "zod";
 
 import { createSignIn, getSignInRequest } from "../../api/accounts";
 import { call, WebApiError } from "../../server/caller";
@@ -7,6 +7,7 @@ import { gate } from "../../server/gate";
 import { endSessionOnRefusal } from "../../server/session";
 import {
   ConsentView,
+  type ConsentRefusalCause,
   type ConsentRequest,
   type ConsentTool,
 } from "../../views/agents/joining/consent-view";
@@ -30,6 +31,31 @@ function readArguments(query: URLSearchParams): Authorization | undefined {
   if (names.some((name) => query.getAll(name).length > 1)) return undefined;
   const parsed = authorization.safeParse(Object.fromEntries(query));
   return parsed.success ? parsed.data : undefined;
+}
+
+const causes = [
+  "address",
+  "client_id_mismatch",
+  "invalid_document",
+  "redirect_uri_not_listed",
+  "response",
+  "too_large",
+  "unreachable",
+] as const satisfies readonly ConsentRefusalCause[];
+const refusalMembers = z.object({
+  cause: z.enum(causes).catch("invalid_document"),
+  host: z.string().optional().catch(undefined),
+});
+
+function appRefusal(error: WebApiError) {
+  if (error.code === "sign_in.too_many_app_checks")
+    return {
+      cause: "limited" as const,
+      retryMinutes: Math.ceil(Number(error.retryAfter) / 60) || undefined,
+    };
+  return error.code === "sign_in.app_refused"
+    ? refusalMembers.parse(error.members ?? {})
+    : undefined;
 }
 
 function safeTerms(
@@ -60,6 +86,7 @@ function consentTool(
         : { kind: "web", domain: uri.host }
       : undefined,
     terms: safeTerms(data_terms, tool.vendor.name),
+    documentHost: tool.document_host,
   };
 }
 
@@ -116,8 +143,11 @@ async function consentPageContent({ token }: { token?: string }) {
     record = await call(getSignInRequest, args.data);
   } catch (error) {
     endSessionOnRefusal(error, path);
-    if (error instanceof WebApiError && error.code === "not_found.generic")
+    if (!(error instanceof WebApiError)) throw error;
+    if (error.code === "not_found.generic")
       return <ConsentView state="lapsed" />;
+    const refusal = appRefusal(error);
+    if (refusal) return <ConsentView state="refused" {...refusal} />;
     throw error;
   }
 
