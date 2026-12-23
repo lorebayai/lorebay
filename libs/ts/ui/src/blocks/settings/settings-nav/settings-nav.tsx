@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -27,6 +28,7 @@ import {
   TooltipTrigger,
   TooltipContent,
 } from "../../../primitives/tooltip";
+import type { Translate } from "../../../../messages";
 import { partClassName } from "../../../styles/part-class-name";
 import styles from "./settings-nav.module.css";
 
@@ -70,25 +72,32 @@ export type SettingsNavProps = Omit<
 type Section = SettingsNavEntry & { id: SettingsNavSection };
 
 /** A namespace's Core sections, in the order every list of them keeps. */
-export const namespaceSettingsSections = [
-  { id: "members", label: "Members", icon: Users },
-  { id: "audit-log", label: "Audit log", icon: List },
-  { id: "agents", label: "Agents", icon: Bot },
-] as const satisfies readonly Section[];
-
-const accountSections = {
-  person: [
-    { id: "profile", label: "Profile", icon: UserRound },
+export function namespaceSettingsSections(t: Translate) {
+  return [
     {
-      id: "sign-in-and-security",
-      label: "Sign-in & security",
-      icon: ShieldCheck,
+      id: "members",
+      label: t("ui.blocks.settingsNav.members"),
+      icon: Users,
     },
-    { id: "notifications", label: "Notifications", icon: Bell },
-    { id: "appearance", label: "Appearance", icon: SunMoon },
-  ],
-  namespace: namespaceSettingsSections,
-} satisfies Record<SettingsNavAccount["kind"], readonly Section[]>;
+    {
+      id: "audit-log",
+      label: t("ui.blocks.settingsNav.auditLog"),
+      icon: List,
+    },
+    { id: "agents", label: t("ui.blocks.settingsNav.agents"), icon: Bot },
+  ] as const satisfies readonly Section[];
+}
+
+const personSections: readonly Section[] = [
+  { id: "profile", label: "Profile", icon: UserRound },
+  {
+    id: "sign-in-and-security",
+    label: "Sign-in & security",
+    icon: ShieldCheck,
+  },
+  { id: "notifications", label: "Notifications", icon: Bell },
+  { id: "appearance", label: "Appearance", icon: SunMoon },
+];
 
 const developerSections: readonly Section[] = [
   { id: "tokens", label: "Tokens", icon: KeyRound },
@@ -121,10 +130,12 @@ export function SettingsNav({
   const developerId = useId();
   const labels = useRef(new Map<string, HTMLSpanElement>());
 
+  const t = useTranslations();
   const isPerson = account.kind === "person";
-  const visibleSections = accountSections[account.kind].filter(({ id }) =>
-    sections.includes(id),
-  );
+  const ownSections: readonly Section[] = isPerson
+    ? personSections
+    : namespaceSettingsSections(t);
+  const visibleSections = ownSections.filter(({ id }) => sections.includes(id));
   const visibleDeveloperSections = developerSections.filter(({ id }) =>
     sections.includes(id),
   );

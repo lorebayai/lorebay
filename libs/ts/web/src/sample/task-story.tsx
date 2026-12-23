@@ -1,5 +1,6 @@
 "use client";
 
+import { englishTranslator } from "./translator";
 import {
   intersectSampleRouteScope,
   SampleRouteScope,
@@ -1011,7 +1012,7 @@ function TaskState({
       : lead
         ? {
             title: lead.title,
-            summary: [lead.filename, fileKindName(lead.kind)]
+            summary: [lead.filename, fileKindName(englishTranslator, lead.kind)]
               .filter(Boolean)
               .join(" · "),
             href: record.submittedHref,

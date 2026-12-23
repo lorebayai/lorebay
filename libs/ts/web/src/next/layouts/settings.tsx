@@ -7,8 +7,9 @@ import {
   SettingsReadFailure,
 } from "../../shell/settings-section";
 import { guardedRead } from "../pages/read-guard";
+import { withAreas } from "../messages";
 
-export default function SettingsLayout({ children }: { children: ReactNode }) {
+function SettingsLayout({ children }: { children: ReactNode }) {
   return <ScopedSettingsLayout scope="person">{children}</ScopedSettingsLayout>;
 }
 
@@ -35,3 +36,5 @@ export async function ScopedSettingsLayout({
     children
   );
 }
+
+export default withAreas(["account", "agents", "catchUp"], SettingsLayout);

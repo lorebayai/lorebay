@@ -12,11 +12,12 @@ import { guardedRead } from "../pages/read-guard";
 import { JoinSpaceClient } from "../pages/join-space-client";
 import { directorySpace } from "../pages/namespace-projection";
 import { redirectToCurrentSpace } from "../pages/space-page";
+import { withAreas } from "../messages";
 import { DrawnNamespace } from "./current-namespace";
 import { SpaceMoved } from "./space-moved";
 import { SpacePanel } from "./space-panel";
 
-export default async function SpaceLayout({
+async function SpaceLayout({
   children,
   panel,
   params,
@@ -81,3 +82,5 @@ export default async function SpaceLayout({
     </>
   );
 }
+
+export default withAreas(["files", "spaces", "tasks"], SpaceLayout);

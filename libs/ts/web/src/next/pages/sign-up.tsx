@@ -23,6 +23,7 @@ import {
   singleQuery,
   withAuthPageRetry,
 } from "../auth/auth-page";
+import { withAreas } from "../messages";
 import { SignUpClient } from "./sign-up-client";
 
 export { generateMetadata } from "../auth/auth-page";
@@ -83,8 +84,10 @@ export async function SignUpPageContent({
   );
 }
 
-export default withAuthPageRetry(async function SignUpPage() {
+const Page = withAuthPageRetry(async function SignUpPage() {
   const access = await gate("sign_up");
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   return SignUpPageContent({});
 });
+
+export default withAreas(["account"], Page);

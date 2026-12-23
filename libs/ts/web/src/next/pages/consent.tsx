@@ -17,6 +17,7 @@ import {
   authRequest,
   withAuthPageRetry,
 } from "../auth/auth-page";
+import { withAreas } from "../messages";
 import { ConsentClient } from "./consent-client";
 
 export { generateMetadata } from "../auth/auth-page";
@@ -156,6 +157,8 @@ async function consentPageContent({ token }: { token?: string }) {
 
 export const ConsentPageContent = withAuthPageRetry(consentPageContent);
 
-export default function ConsentPage() {
+function ConsentPage() {
   return <ConsentPageContent />;
 }
+
+export default withAreas(["account", "agents"], ConsentPage);

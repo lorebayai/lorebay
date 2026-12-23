@@ -1,3 +1,4 @@
+import type { Translate } from "../../../messages";
 import type { FigureTableData } from "../figure";
 
 export interface LineChartPoint {
@@ -122,15 +123,18 @@ export function lineChartValues({
 }
 
 export function lineChartTable(
+  t: Translate,
   data: LineChartData,
   {
-    dateColumn = "Day",
-    valueColumn = "Value",
-    paceColumn = "Pace",
+    dateColumn = t("ui.patterns.lineChart.dayColumn"),
+    valueColumn = t("ui.patterns.lineChart.valueColumn"),
+    paceColumn = t("ui.patterns.lineChart.paceColumn"),
   }: LineChartTableOptions = {},
 ): FigureTableData {
-  const { measuredLabel, pointValue, formatLabel, paceAt } =
-    lineChartValues(data);
+  const { measuredLabel, pointValue, formatLabel, paceAt } = lineChartValues({
+    ...data,
+    nowLabel: data.nowLabel ?? t("ui.patterns.lineChart.today"),
+  });
   const { name, points, projection = [], pace } = data;
 
   return {
@@ -151,7 +155,10 @@ export function lineChartTable(
       })),
       ...projection.map((point) => ({
         id: point.id,
-        cells: { date: `${point.label} · projected`, value: pointValue(point) },
+        cells: {
+          date: t("ui.patterns.lineChart.projected", { period: point.label }),
+          value: pointValue(point),
+        },
       })),
     ],
   };

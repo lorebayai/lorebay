@@ -1,3 +1,5 @@
+import { useTranslations } from "#translator";
+import type { Translate } from "../../../../messages";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Tile } from "@lorebay/ui/tile";
@@ -24,13 +26,15 @@ export type HomeGoalChange = HomeChange & {
   goal: { key: string; name: string; href: string };
 };
 
-export const homeChangeKinds = [
-  "goal updates",
-  "results",
-  "answers",
-  "Knowledge changes",
-  "people and live views",
-] as const;
+export function homeChangeKinds(t: Translate) {
+  return [
+    t("ui.widgets.changeKinds.goalUpdates"),
+    t("ui.widgets.changeKinds.results"),
+    t("ui.widgets.changeKinds.answers"),
+    t("ui.widgets.changeKinds.knowledgeChanges"),
+    t("ui.widgets.changeKinds.peopleAndLiveViews"),
+  ] as const;
+}
 
 const formatter = new Intl.NumberFormat("en");
 const spaceMarks: Record<string, LucideIcon> = {
@@ -90,12 +94,12 @@ function Contributors({ people }: { people: readonly HomeContributor[] }) {
   );
 }
 
-const singularKinds = [
-  "goal update",
-  "result",
-  "answer",
-  "Knowledge change",
-  "person or live view",
+const changeCounts = [
+  "ui.widgets.changeCounts.goalUpdates",
+  "ui.widgets.changeCounts.results",
+  "ui.widgets.changeCounts.answers",
+  "ui.widgets.changeCounts.knowledgeChanges",
+  "ui.widgets.changeCounts.peopleAndLiveViews",
 ] as const;
 
 const totalFor = (parts: readonly number[]) =>
@@ -120,6 +124,7 @@ export function HomeSinceYouLooked({
   showKinds = false,
   limit = 3,
 }: HomeSinceYouLookedProps) {
+  const t = useTranslations();
   if (!changes.length)
     return <p className={css.empty}>Nothing new since you looked</p>;
   const max = Math.max(1, ...changes.map(({ parts }) => totalFor(parts)));
@@ -132,11 +137,10 @@ export function HomeSinceYouLooked({
         if (!record) return null;
         const total = totalFor(parts);
         const kindWords = parts
-          .map((part, index) =>
-            part
-              ? `${formatter.format(part)} ${String(part === 1 ? singularKinds[index] : homeChangeKinds[index])}`
-              : "",
-          )
+          .map((part, index) => {
+            const key = changeCounts[index];
+            return part && key ? t(key, { count: part }) : "";
+          })
           .filter(Boolean)
           .join(" · ");
         const count = formatter.format(total);

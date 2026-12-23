@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { DiffView } from "@lorebay/ui/diff-view";
@@ -213,6 +214,7 @@ function ScopedChangeCard({
   capture,
   commandScope,
 }: ChangeCardViewProps & { capture: DecisionCapture; commandScope: string }) {
+  const locale = useLocale();
   const [mode, setMode] = useState<"read" | "edit" | "decline">("read");
   const [due, setDue] = useState(change.due);
   const [wording, setWording] = useState(change.wording);
@@ -491,8 +493,8 @@ function ScopedChangeCard({
                 {proposer}’s rationale · <q>{rationale}</q>
               </p>
               <p>
-                Deadline · {dateLabel(change.currentDue)} →{" "}
-                {dateLabel(change.due)}
+                Deadline · {dateLabel(locale, change.currentDue)} →{" "}
+                {dateLabel(locale, change.due)}
               </p>
               <DiffView
                 title={change.checkTitle ?? change.currentWording}

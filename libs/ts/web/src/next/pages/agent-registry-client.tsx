@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { useRouter } from "next/navigation";
 import { useContext, useState, type ReactNode } from "react";
@@ -73,6 +74,7 @@ export function AgentRegistryClient({
   agentRegistryTop?: ReactNode;
   agentRegistryRowEnd?: Readonly<Record<string, ReactNode>>;
 }) {
+  const t = useTranslations();
   const frame = useContext(FrameContext);
   const router = useRouter();
   const refresh = useAppRefresh();
@@ -186,7 +188,9 @@ export function AgentRegistryClient({
         phone={phone}
         asOf={roster.nowMs}
         statusDetails={statusDetails}
-        pastRequests={roster.resolvedRequests?.items.map(pastRequest)}
+        pastRequests={roster.resolvedRequests?.items.map((item) =>
+          pastRequest(t, item),
+        )}
         pastRequestsContinuation={{
           kind: roster.resolvedRequestsContinuationKind,
           onLoadMore: () => void roster.loadMoreResolvedRequests(),

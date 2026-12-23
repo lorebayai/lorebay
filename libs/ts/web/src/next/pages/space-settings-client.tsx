@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale, useTranslations } from "#translator";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import { Banner } from "@lorebay/ui/banner";
 import { Button } from "@lorebay/ui/button";
@@ -40,7 +41,6 @@ import {
   ConnectSteps,
   TextLines,
 } from "../../views/agents/join-prompt/connect-steps";
-import { counted } from "../../views/people/members/model";
 import css from "./space-settings-client.module.css";
 import { ActionDialog } from "../../shell/dialog-parts";
 import type { RouteNavigation } from "../../shell/route-navigation";
@@ -253,6 +253,8 @@ export function SpaceSettingsClient({
   visibilityConfirmNotice,
   spaceAdvancedSettings,
 }: SpaceSettingsClientProps) {
+  const t = useTranslations();
+  const locale = useLocale();
   const router = useRouter();
   const [, startTransition] = useTransition();
   const phone = useMedia(settingsCompactViewport);
@@ -977,23 +979,17 @@ export function SpaceSettingsClient({
         consequences: (
           <ul>
             <li>
-              {counted(counts.goals, "goal")} and{" "}
-              {counted(counts.tasks, "task")}
+              {t("web.spaces.archive.goalsAndTasks", {
+                goals: counts.goals,
+                tasks: counts.tasks,
+              })}
             </li>
             <li>
-              {counted(
-                counts.knowledge_entries,
-                "Knowledge entry",
-                "Knowledge entries",
-              )}
+              {t("web.spaces.archive.knowledgeEntries", {
+                count: counts.knowledge_entries,
+              })}
             </li>
-            <li>
-              {counted(
-                counts.files,
-                "file and all its versions",
-                "files and all their versions",
-              )}
-            </li>
+            <li>{t("web.spaces.archive.files", { count: counts.files })}</li>
           </ul>
         ),
         children: error && (
@@ -1158,7 +1154,7 @@ export function SpaceSettingsClient({
                         {" "}
                         ·{" "}
                         <time dateTime={space.archivedAt}>
-                          {noticeDate(space.archivedAt, timeZone)}
+                          {noticeDate(locale, space.archivedAt, timeZone)}
                         </time>
                       </>
                     )}

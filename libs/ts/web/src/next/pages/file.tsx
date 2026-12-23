@@ -10,6 +10,7 @@ import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { readFileView } from "../handlers/file-detail";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
 import { FileClient } from "./file-client";
 import { FilePanelFailure } from "./file-panel-error";
 import { duplicateStoredFileNames, spaceFileTargetPath } from "./files-data";
@@ -118,10 +119,11 @@ export async function FileRoute({
   );
 }
 
-export default async function FilePage({
-  params,
-}: {
-  params: Promise<FileRouteParams>;
-}) {
+async function FilePage({ params }: { params: Promise<FileRouteParams> }) {
   return FileRoute({ params, layout: "page" });
 }
+
+export default withAreas(
+  ["agents", "comments", "files", "goals", "knowledge", "spaces", "tasks"],
+  FilePage,
+);

@@ -1,3 +1,4 @@
+import { getLocale } from "next-intl/server";
 import { host } from "@host";
 import { notFound } from "next/navigation";
 
@@ -19,6 +20,7 @@ import { viewStateKey } from "../../shell/route-navigation";
 import { noticeDate } from "../../tables/notice-change";
 import type { PersonalContextAccess } from "../../views/spaces/knowledge/personal-context/personal-context-model";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
 import { KnowledgeClient } from "./knowledge-client";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
@@ -148,11 +150,11 @@ async function readKnowledgePage(params: Params, search: Search) {
       initials: frame.viewer.initial,
     },
     webBase: host.bases.web,
-    today: noticeDate(new Date().toISOString(), timeZone),
+    today: noticeDate(await getLocale(), new Date().toISOString(), timeZone),
   } as const;
 }
 
-export default async function KnowledgePage({
+async function KnowledgePage({
   params,
   searchParams,
 }: {
@@ -269,3 +271,8 @@ export default async function KnowledgePage({
     </>
   );
 }
+
+export default withAreas(
+  ["agents", "comments", "knowledge", "requests", "spaces"],
+  KnowledgePage,
+);

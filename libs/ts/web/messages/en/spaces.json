@@ -1,1 +1,13 @@
-{}
+{
+  "archive": {
+    "goalsAndTasks": "{goals, plural, one {# goal} other {# goals}} and {tasks, plural, one {# task} other {# tasks}}",
+    "knowledgeEntries": "{count, plural, one {# Knowledge entry} other {# Knowledge entries}}",
+    "files": "{count, plural, one {# file and all its versions} other {# files and all their versions}}"
+  },
+  "role": {
+    "owner": "Owner",
+    "admin": "Admin",
+    "contributor": "Contributor",
+    "viewer": "Viewer"
+  }
+}
