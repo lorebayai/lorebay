@@ -3585,7 +3585,7 @@ async fn assert_disconnected_omits_strength(server: &Server, alice: &Value) {
     let disc_resp = revoke(server, "Strength check", alice["access_token"].as_str()).await;
     assert_eq!(disc_resp.status(), StatusCode::OK);
     let disc_body: Value = disc_resp.json().await.unwrap();
-    assert!(disc_body["agent"].get("waiting").is_none());
+    assert_eq!(disc_body["agent"]["waiting"], json!([]));
 
     let listed_after = list_page(server, alice, &agents_path(), &[("q", "Strength check")]).await;
     let listed_items = listed_after["items"].as_array().unwrap();
