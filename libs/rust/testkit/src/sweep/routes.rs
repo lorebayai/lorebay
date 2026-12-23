@@ -1036,6 +1036,13 @@ fn display_state_released(template: &str, (seen, home): (bool, bool)) -> Option<
     (template.ends_with("/since-you-looked") || template.ends_with("/mark-seen")).then_some(seen)
 }
 
+/// Whether the route's surface is one this server hasn't released.
+fn switched_off(template: &str, (inbox, feed, figures): (bool, bool, bool)) -> bool {
+    !feed && template.ends_with("/feed")
+        || !figures && template.ends_with("/figures/{figure}")
+        || !inbox && template.starts_with("/v1/namespaces/{namespace}/inbox")
+}
+
 fn namespace_problem(
     target: &Target,
     (method, template, public): (&Method, &str, bool),
@@ -1086,13 +1093,7 @@ fn namespace_problem(
     if public && kind == AuthKind::BrowserSession {
         return Some((StatusCode::UNAUTHORIZED, "auth.unauthorized"));
     }
-    if !figures_released && template.ends_with("/figures/{figure}") {
-        return Some((StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported"));
-    }
-    if !feed_released && template.ends_with("/feed") {
-        return Some((StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported"));
-    }
-    if !inbox_released && template.starts_with("/v1/namespaces/{namespace}/inbox") {
+    if switched_off(template, (inbox_released, feed_released, figures_released)) {
         return Some((StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported"));
     }
     if (template.ends_with("/inbox/counts") || template.ends_with("/inbox/mark-read"))
