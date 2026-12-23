@@ -24,8 +24,8 @@ use uuid::Uuid;
 
 use crate::commands::api_path;
 use crate::constants::{
-    AGENT_SHELL_ENV, AGENT_SHELLS_DIR, CALLER_PERSON_ONLY, CLI_LOGIN_REQUIRED, CODEX_SESSION_ENV,
-    HOME_FOLDER, NAMESPACES,
+    AGENT_SHELL_ENV, AGENT_SHELLS_DIR, CALLER_PERSON_ONLY, CLAUDE_SESSION_ENV, CLI_LOGIN_REQUIRED,
+    CODEX_SESSION_ENV, HOME_FOLDER, NAMESPACES,
 };
 use crate::credentials::{Bases, Credential, Session, SignIn, Store};
 use crate::error::{Failure, Result};
@@ -129,7 +129,7 @@ pub(crate) fn read_pointer() -> Result<Option<Pointer>> {
         .ok_or_else(sentence_c)?;
     if pointer.tool != Tool::ClaudeCode
         || pointer.session.is_empty()
-        || env::var("CLAUDE_CODE_SESSION_ID").ok().as_deref() != Some(pointer.session.as_str())
+        || env::var(CLAUDE_SESSION_ENV).ok().as_deref() != Some(pointer.session.as_str())
         || env::var_os(CODEX_SESSION_ENV).is_some_and(|value| !value.is_empty())
     {
         return Err(sentence_c());
@@ -262,7 +262,7 @@ fn read_codex_pointer() -> Result<Option<Pointer>> {
     let pointer: Pointer = serde_json::from_slice(&bytes).map_err(|_| sentence_c())?;
     if pointer.tool != Tool::Codex
         || pointer.session != session
-        || env::var_os("CLAUDE_CODE_SESSION_ID").is_some_and(|value| !value.is_empty())
+        || env::var_os(CLAUDE_SESSION_ENV).is_some_and(|value| !value.is_empty())
     {
         return Err(sentence_c());
     }

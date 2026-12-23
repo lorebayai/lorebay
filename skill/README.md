@@ -25,8 +25,8 @@ claude plugin install lorebay --marketplace https://github.com/lorebayai/lorebay
 For Codex, run the install and connect command (interactive Codex prompts once
 to trust the plugin's hooks), add the settings below to `~/.codex/config.toml`,
 the first two above any `[table]`, then run `codex mcp login lorebay` so the
-plugin can read the sign-in. `codex exec` needs the approval mode.
-`writable_roots` lets `lorebay` save; add `$LOREBAY_HOME/agents` too, if set:
+plugin can read the sign-in. `codex exec` needs the approval mode. `lorebay`
+saves with `writable_roots`; if you set `LOREBAY_HOME`, add its `agents` path:
 
 ```bash
 codex plugin marketplace add https://github.com/lorebayai/lorebay.git --ref v0.1.4 && codex plugin add lorebay@lorebay && codex mcp add lorebay --url <mcp>

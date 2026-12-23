@@ -4679,11 +4679,14 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             home, lorebay_home = Path(tmp) / "home", Path(tmp) / "missing" / "lorebay"
             env, _ = _setup_codex_env(home, mcp_url)
             env["LOREBAY_HOME"] = str(lorebay_home)
+            # The hook saves a stored choice before any request, so a slow one can't empty the sign-in answer.
+            (home / "codex-home" / "lorebay-choices.json").write_text(json.dumps({"version": 1, "folders": {os.path.realpath(tmp): {"server": mcp_url, "agent_id": "a-1", "space_slug": "annual-plans"}}}), encoding="utf-8")
             shells = home / ".lorebay" / "agent-shells"
             folders = (shells.parent, shells, shells.parent / "agents", lorebay_home, lorebay_home / "agents")
             for source in ("startup", "resume", "clear", "compact", "fork"):
                 session_id = str(uuid.uuid4())
                 matched = [g for g in groups if re.search(g["matcher"], source)]
+                self.assertTrue(matched, f"no SessionStart group matches {source}")
                 cmd = matched[0]["hooks"][0]["command"].replace("${CLAUDE_PLUGIN_ROOT}", str(REPO_ROOT / "skill"))
                 res = subprocess.run(cmd, shell=True, input=json.dumps({"session_id": session_id, "cwd": tmp, "source": source}), text=True, capture_output=True, env=env, timeout=5.0, check=False)
                 self.assertEqual(res.returncode, 0, res.stderr)
@@ -4696,6 +4699,24 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 ans = subprocess.run(json.loads(text)["command"], stdin=subprocess.DEVNULL, text=True, capture_output=True, env={"PATH": env["PATH"], "HOME": str(home), "CODEX_HOME": str(Path(tmp) / "other")}, timeout=5.0, check=True)
                 self.assertEqual(ans.stderr, "")
                 self.assertEqual(json.loads(ans.stdout), {"access_token": "tok-codex-secret", "agent_id": "a-1", "session": session_id, "space": "annual-plans"})
+
+    def test_session_start_writes_codex_pointer_when_another_folder_cannot_be_made(self):
+        with _fake_server_ctx(lambda _q, _a, _n: (200, _named_session_start_payload())) as server, _hook_tmpdir() as tmp:
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            for case in ("agents", "LOREBAY_HOME"):
+                with self.subTest(file_in_place_of=case):
+                    home, lorebay_home = Path(tmp) / case / "home", Path(tmp) / case / "lorebay"
+                    env, _ = _setup_codex_env(home, mcp_url)
+                    env["LOREBAY_HOME"] = str(lorebay_home)
+                    agents = home / ".lorebay" / "agents"
+                    blocked, made = (agents, lorebay_home / "agents") if case == "agents" else (lorebay_home, agents)
+                    blocked.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    blocked.touch()
+                    session_id = str(uuid.uuid4())
+                    res = _run_hook("session-start", {"session_id": session_id, "cwd": tmp, "source": "startup"}, env)
+                    self.assertEqual(res.returncode, 0, res.stderr)
+                    self.assertTrue((home / ".lorebay" / "agent-shells" / f"{session_id}.json").is_file())
+                    self.assertTrue(made.is_dir())
 
     def test_session_start_writes_agent_shell_pointer_when_server_unreachable(self):
         with socket.socket() as sock:

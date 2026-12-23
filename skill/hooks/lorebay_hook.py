@@ -1293,12 +1293,7 @@ def _write_codex_agent_shell_pointer(mcp_url: str, session_id: str) -> None:
         # Under HOME, not LOREBAY_HOME: Codex can keep the latter out of the shell.
         root = Path.home() / ".lorebay"
         shells = root / "agent-shells"
-        folders = [root, shells, root / "agents"]
-        if _nonempty_str(os.environ.get("LOREBAY_HOME")):
-            own = Path(os.environ["LOREBAY_HOME"])
-            folders += [own, own / "agents"]
-        # Codex's sandbox skips a writable root that doesn't exist.
-        for folder in folders:
+        for folder in (root, shells):
             folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         fd = os.open(shells, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
@@ -1313,6 +1308,16 @@ def _write_codex_agent_shell_pointer(mcp_url: str, session_id: str) -> None:
         _replace_json_file(shells / f"{session_id}.json", pointer)
     except (OSError, ValueError):
         return
+    folders = [root / "agents"]
+    if _nonempty_str(os.environ.get("LOREBAY_HOME")):
+        own = Path(os.environ["LOREBAY_HOME"])
+        folders += [own, own / "agents"]
+    # Codex's sandbox skips a missing writable root; these follow the pointer so their errors can't cost it.
+    for folder in folders:
+        try:
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        except OSError:
+            pass
 
 
 def handle_agent_sign_in(harness: str, server: str, session_id: str) -> int:

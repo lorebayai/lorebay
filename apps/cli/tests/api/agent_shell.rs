@@ -106,58 +106,6 @@ impl ClaudeTool {
     }
 }
 
-struct CodexTool {
-    codex_home: PathBuf,
-    home: PathBuf,
-    lorebay_home: PathBuf,
-    mcp_url: String,
-    work_dir: PathBuf,
-}
-
-impl CodexTool {
-    fn new(server: &Server, mcp_url: &str, token: &str) -> Self {
-        let codex_home = server.directory.path().join("codex-home");
-        let home = server.directory.path().join("home");
-        fs::create_dir_all(&codex_home).unwrap();
-        fs::create_dir_all(&home).unwrap();
-        fs::write(
-            codex_home.join("config.toml"),
-            format!("[mcp_servers.lorebay]\nurl = \"{mcp_url}\"\n"),
-        )
-        .unwrap();
-        fs::write(
-            codex_home.join(".credentials.json"),
-            json!({"lorebay|test": {
-                "server_name": "lorebay",
-                "server_url": mcp_url,
-                "token_response": {"access_token": token},
-            }})
-            .to_string(),
-        )
-        .unwrap();
-        Self {
-            codex_home,
-            home,
-            lorebay_home: server.home(),
-            mcp_url: mcp_url.to_owned(),
-            work_dir: fs::canonicalize(server.directory.path()).unwrap(),
-        }
-    }
-
-    async fn start_session(&self, session_id: &str) -> Vec<(String, String)> {
-        let data_dir = self.codex_home.join("plugins/data/lorebay-lorebay");
-        let vars = [
-            ("HOME", self.home.as_path()),
-            ("LOREBAY_HOME", &self.lorebay_home),
-            ("CODEX_HOME", &self.codex_home),
-            ("PLUGIN_DATA", &data_dir),
-            ("CLAUDE_PLUGIN_DATA", &data_dir),
-        ];
-        run_session_start(&vars, &self.work_dir, session_id).await;
-        codex_shell(session_id)
-    }
-}
-
 fn search_path() -> String {
     env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_owned())
 }
@@ -231,6 +179,47 @@ async fn run_session_start(vars: &[(&str, &Path)], work_dir: &Path, session_id: 
         "run.sh failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+// Runs the real hook as Codex for a new session, with `~/.lorebay` a link to another folder.
+async fn start_codex_session(
+    server: &Server,
+    token: &str,
+    choice: (&str, &str),
+) -> Vec<(String, String)> {
+    let mcp_url = mcp_team_url(server).await;
+    let root = fs::canonicalize(server.directory.path()).unwrap();
+    let (codex_home, home) = (root.join("codex-home"), root.join("home"));
+    fs::create_dir_all(&codex_home).unwrap();
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir(root.join("linked")).unwrap();
+    symlink("../linked", home.join(".lorebay")).unwrap();
+    let config = format!("[mcp_servers.lorebay]\nurl = \"{mcp_url}\"\n");
+    fs::write(codex_home.join("config.toml"), config).unwrap();
+    let credentials = json!({"lorebay|test": {
+        "server_name": "lorebay",
+        "server_url": mcp_url,
+        "token_response": {"access_token": token},
+    }});
+    fs::write(
+        codex_home.join(".credentials.json"),
+        credentials.to_string(),
+    )
+    .unwrap();
+    let choices = codex_home.join("lorebay-choices.json");
+    write_choice(&choices, &mcp_url, &root, (Some(choice.0), Some(choice.1)));
+    let data_dir = codex_home.join("plugins/data/lorebay-lorebay");
+    let lorebay_home = server.home();
+    let vars = [
+        ("HOME", home.as_path()),
+        ("LOREBAY_HOME", &lorebay_home),
+        ("CODEX_HOME", &codex_home),
+        ("PLUGIN_DATA", &data_dir),
+        ("CLAUDE_PLUGIN_DATA", &data_dir),
+    ];
+    let session = Uuid::now_v7().to_string();
+    run_session_start(&vars, &root, &session).await;
+    codex_shell(&session)
 }
 
 fn codex_shell(session_id: &str) -> Vec<(String, String)> {
@@ -482,10 +471,7 @@ fn pointer_with_script(
     vec![
         ("LOREBAY_AGENT_SHELL".to_owned(), pointer.to_string()),
         ("CLAUDE_CODE_SESSION_ID".to_owned(), session_id.to_owned()),
-        (
-            "PATH".to_owned(),
-            env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_owned()),
-        ),
+        ("PATH".to_owned(), search_path()),
     ]
 }
 
@@ -890,7 +876,6 @@ async fn agent_shell_refuses_broken_pointer() {
         "C",
         "--json",
     ];
-    let path = env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_owned());
     let base_cmd = json!(["true"]);
     let rows: Vec<Vec<(String, String)>> = vec![
         vec![("LOREBAY_AGENT_SHELL".into(), String::new()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into())],
@@ -902,7 +887,7 @@ async fn agent_shell_refuses_broken_pointer() {
         vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":format!("{}/mcp/team", server.url),"session":"s","command":base_cmd}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into()), ("CODEX_SESSION_ID".into(), "c".into())],
     ];
     for mut env in rows {
-        env.push(("PATH".into(), path.clone()));
+        env.push(("PATH".into(), search_path()));
         let err = assert_json_error(
             &run_shell(&server, &env, &cmd).await,
             3,
@@ -1115,13 +1100,7 @@ async fn agent_shell_runs_as_agent_in_codex_shell() {
     let tokens = server.agent("Quill").await;
     let agent_id = find_agent_id(&server, "Quill").await;
     let token = tokens["access_token"].as_str().unwrap();
-    let tool = CodexTool::new(&server, &mcp_team_url(&server).await, token);
-    fs::create_dir(server.directory.path().join("linked")).unwrap();
-    symlink("../linked", tool.home.join(".lorebay")).unwrap();
-    let choices = tool.codex_home.join("lorebay-choices.json");
-    let choice = (Some(agent_id.as_str()), Some(space.as_str()));
-    write_choice(&choices, &tool.mcp_url, &tool.work_dir, choice);
-    let env = tool.start_session(&Uuid::now_v7().to_string()).await;
+    let env = start_codex_session(&server, token, (&agent_id, &space)).await;
 
     let status = run_shell(&server, &env, &["status"]).await;
     assert_success(&status);
@@ -1178,7 +1157,7 @@ enum Broken {
     UppercaseId,
 }
 
-// Each row but the undecodable and FIFO ones leaves a pointer that would work without its check.
+// Without its check each row lets the command run, except the FIFO row, which would hang it.
 fn break_codex_pointer(
     server: &Server,
     row: Broken,
@@ -1226,13 +1205,8 @@ fn break_codex_pointer(
         Broken::OtherSession => write_codex_pointer(server, session, &other.1.to_string()),
         Broken::Undecodable => write_codex_pointer(server, session, "{bad"),
         Broken::UppercaseId => {
-            let upper = session.to_uppercase();
-            write_codex_pointer(
-                server,
-                &upper,
-                &other.1.to_string().replace(other.0, &upper),
-            );
-            env = codex_shell(&upper);
+            write_codex_pointer(server, other.0, &other.1.to_string());
+            env = codex_shell(other.0);
         }
     }
     env
@@ -1247,7 +1221,9 @@ async fn agent_shell_refuses_broken_codex_pointer() {
     let agent_id = find_agent_id(&server, "Quill").await;
     let answer = format!("'{agent_id}'");
     let scope = (agent_id.as_str(), space.as_str());
-    let [session, other] = [Uuid::now_v7().to_string(), Uuid::now_v7().to_string()];
+    let session = Uuid::now_v7().to_string();
+    // Uppercase, so its own row proves that only the form of an ID Codex sets is taken.
+    let other = Uuid::now_v7().to_string().to_uppercase();
     let pointer = |id: &str| {
         let shell = script_pointer(&server, id, scope, (token, &answer));
         // A first answer the server takes, so only the broken part can refuse.

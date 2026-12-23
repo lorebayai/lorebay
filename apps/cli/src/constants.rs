@@ -14,6 +14,7 @@ pub(crate) const CALLER_PERSON_ONLY: &str = "caller.person_only";
 pub(crate) const HOME_FOLDER: &str = ".lorebay";
 pub(crate) const HIDDEN_EVENTS_HEADER: &str = "Lorebay-Hidden-Events";
 pub(crate) const HIDDEN_PRIVATE_SPACES_HEADER: &str = "Lorebay-Hidden-Private-Spaces";
+pub(crate) const CLAUDE_SESSION_ENV: &str = "CLAUDE_CODE_SESSION_ID";
 pub(crate) const CLIENT_ID_FIELD: &str = "client_id";
 pub(crate) const CLI_BROWSER_STEP: &str = "cli.browser_step";
 pub(crate) const CLI_CANCELLED: &str = "cli.cancelled";
