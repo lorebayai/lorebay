@@ -182,6 +182,15 @@ function pathnameAtBase(
     : { path: pathname, prefix: "" };
 }
 
+function isMalformed(path: string): boolean {
+  try {
+    decodeURIComponent(path);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 async function authDocument(
   route: AccountDocumentRoute,
   query: URLSearchParams,
@@ -292,6 +301,13 @@ async function preflightInbox(
   }
   if (inboxNavigation(host.restrictedTo?.(context)).kind === "denied")
     return { kind: "denied" };
+}
+
+// Next answers 500 when its route matcher can't decode a parameter, so no route may see one.
+function notFoundPage(request: NextRequest, headers: Headers): NextResponse {
+  const target = request.nextUrl.clone();
+  target.pathname = "/_not-found";
+  return NextResponse.rewrite(target, { status: 404, request: { headers } });
 }
 
 /** Applies request context, the document policy and any refresh cookie changes. */
@@ -407,13 +423,16 @@ export function createProxy(
     const response =
       preflight?.kind === "redirect"
         ? NextResponse.redirect(preflight.address)
-        : NextResponse.next({
-            status:
-              preflight?.kind === "denied" || preflight?.kind === "scope-denied"
-                ? 404
-                : undefined,
-            request: { headers },
-          });
+        : isMalformed(path)
+          ? notFoundPage(request, headers)
+          : NextResponse.next({
+              status:
+                preflight?.kind === "denied" ||
+                preflight?.kind === "scope-denied"
+                  ? 404
+                  : undefined,
+              request: { headers },
+            });
     if (changes) {
       for (const [name, value] of Object.entries(changes.headers)) {
         response.headers.set(name, value);
