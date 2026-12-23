@@ -377,6 +377,28 @@ pub(super) enum SpaceKnowledgeProposal {
     TenantId,
 }
 
+#[derive(Clone, Copy, DeriveIden)]
+pub(super) enum SpaceKnowledgeProposalRevision {
+    AuthorAgentId,
+    AuthorPersonId,
+    BaseDisplayName,
+    BasePath,
+    BaseVersion,
+    ClearDisplayName,
+    NewContent,
+    NewDisplayName,
+    NewPath,
+    NewRule,
+    NewSummary,
+    ProposalId,
+    Rationale,
+    Remove,
+    Revision,
+    Table,
+    TenantId,
+    WrittenAt,
+}
+
 #[derive(DeriveIden)]
 pub(super) enum ShortLink {
     Kind,

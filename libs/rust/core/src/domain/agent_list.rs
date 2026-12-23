@@ -20,6 +20,7 @@ use super::person_request_list::{
 };
 use super::reject_nul;
 use super::space_access::SpaceRole;
+use super::spaces::SpaceVisibility;
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use crate::entity::{member, space_person_request, space_task};
 use crate::repository::{
@@ -88,6 +89,7 @@ pub struct AgentCurrentTaskFacts {
 pub struct AgentSpacesSummary {
     pub visible: Vec<AgentSpaceMembership>,
     pub visible_ids: Vec<Uuid>,
+    /// Spaces the reader can't find: Private ones they aren't in, and Open ones closed to them.
     pub private_count: u64,
     pub reads_only: bool,
 }
@@ -206,6 +208,7 @@ struct SpaceCatalog {
     meta: HashMap<Uuid, (String, String)>,
     reader_id: Uuid,
     reader_ids: HashSet<Uuid>,
+    findable_ids: HashSet<Uuid>,
 }
 
 /// Runs `list_agents` caller policy once, prepares candidate inputs inside that read transaction, and loads Core facts.
@@ -316,6 +319,11 @@ async fn load_space_catalog(
         .into_iter()
         .map(|row| (row.space_id, row.slug))
         .collect();
+    let open_ids = spaces
+        .iter()
+        .filter(|space| space.visibility.as_deref() == Some(SpaceVisibility::Open.as_str()))
+        .map(|space| space.id)
+        .collect();
     let meta: HashMap<Uuid, (String, String)> = spaces
         .into_iter()
         .map(|space| {
@@ -328,13 +336,42 @@ async fn load_space_catalog(
         .build()
         .by_spaces_and_account(&ids, caller.person_id())
         .await?;
-    let reader_ids = reader_members.into_iter().map(|row| row.space_id).collect();
+    let reader_ids: HashSet<Uuid> = reader_members.into_iter().map(|row| row.space_id).collect();
+    let findable_ids = load_findable_ids(tx, caller, (reader_id, &reader_ids), open_ids).await?;
     Ok(SpaceCatalog {
         ids,
         meta,
         reader_id,
         reader_ids,
+        findable_ids,
     })
+}
+
+async fn load_findable_ids(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    (reader_id, reader_ids): (Uuid, &HashSet<Uuid>),
+    open_ids: HashSet<Uuid>,
+) -> Result<HashSet<Uuid>, AgentListError> {
+    let reader = PersonRepository::builder()
+        .connection(tx)
+        .build()
+        .by_id(&caller.tenant_id, caller.person_id())
+        .await?;
+    // Reach finds every Open space, and never a Private one the reader isn't in.
+    let mut findable = if reader.is_some_and(|person| person.reach) {
+        open_ids
+    } else {
+        SpaceRepository::builder()
+            .connection(tx)
+            .build()
+            .joinable_ids(&caller.tenant_id, reader_id)
+            .await?
+            .into_iter()
+            .collect()
+    };
+    findable.extend(reader_ids);
+    Ok(findable)
 }
 
 async fn resolve_sponsor_filter(
@@ -450,6 +487,15 @@ async fn apply_membership_facts(
     facts: &mut HashMap<Uuid, AgentListItemFacts>,
 ) -> Result<(), AgentListError> {
     let member_repo = MemberRepository::builder().connection(tx).build();
+    // A join only a Host holds has a pending member and no pending `agent_join` request.
+    for row in member_repo
+        .pending_for_agents(&catalog.ids, agent_ids)
+        .await?
+    {
+        if let Some(agent_id) = row.agent_id {
+            facts.entry(agent_id).or_default().pending_join_approval = true;
+        }
+    }
     let agent_members = member_repo
         .active_for_agents(&catalog.ids, agent_ids)
         .await?;
@@ -472,7 +518,7 @@ async fn apply_membership_facts(
         };
         let role = effective_agent_role(&row, sponsor_role)?;
         let entry = facts.entry(agent_id).or_default();
-        if catalog.reader_ids.contains(&row.space_id) {
+        if catalog.findable_ids.contains(&row.space_id) {
             let (slug, name) = catalog.meta.get(&row.space_id).cloned().unwrap_or_default();
             entry.spaces.visible_ids.push(row.space_id);
             entry.spaces.visible.push(AgentSpaceMembership {
@@ -632,16 +678,6 @@ async fn apply_request_facts(
             facts.entry(agent_id).or_default().waiting_on_you = true;
         }
     }
-    let pending = repo
-        .pending_for_agents(&catalog.ids, agent_ids, now)
-        .await?;
-    for row in &pending {
-        if row.kind == "agent_join"
-            && let Some(agent_id) = row.requester_agent_id
-        {
-            facts.entry(agent_id).or_default().pending_join_approval = true;
-        }
-    }
     let owners: HashMap<Uuid, Uuid> = task_waiting_requests
         .iter()
         .map(|(agent, task)| (*task, *agent))
@@ -690,7 +726,7 @@ async fn load_resolved_agent_requests(
         .await?;
     let private_spaces = if after.is_none() {
         Some(
-            repo.private_resolved_agent_spaces_count(tenant_id, catalog.reader_id)
+            repo.private_resolved_agent_spaces_count(tenant_id, &catalog.findable_ids)
                 .await?,
         )
     } else {

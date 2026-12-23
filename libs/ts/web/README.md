@@ -77,6 +77,8 @@ Hosts alias `next-intl/config` to `@lorebay/web/next/request-config` under `turb
 
 Where discovery names a `bot_check`, every sign-up sends the challenge's token as `botCheck`: on `handOffSignUp`, and on `signIn` for an email link or a provider. The page checks only that a token is there. The adapter verifies it before it sends a link or starts the provider's sign-in. An email link or a provider on the sign-in page carries no token.
 
+Where sign-up is `hosted`, the form sends the email address alone, and the confirm page takes the name and password, printing `Host.passwordRule`. What an adapter must do is on the members of `WebAuth` in [src/server/auth.ts](src/server/auth.ts).
+
 When account creation returns a session, `handOffSignUp` sets its cookies and continues to the return path.
 When it sends a link, it answers `check_email` at the form's own address with an opaque `signUp` receipt.
 `run` returns Core's `sign_up`, kept out of addresses, logs and cookies. Change it passes the receipt back

@@ -241,20 +241,22 @@ const agentEffects = z.object({
 });
 export type AgentEffects = z.output<typeof agentEffects>;
 
-const agentRecord = z.object({
+export const agentWaitingRequest = z.object({
   id: z.string(),
-  name: z.string(),
-  state: z.string(),
-  disconnected: ending.nullable(),
-  sponsor: z.string(),
-  vendor: agentVendor,
-  refusal: z.string().nullable(),
-  sign_ins: z.array(agentSignIn),
+  key: z.string(),
+  kind: z.string(),
+  short_link: z.string().nullable(),
 });
+export type AgentWaitingRequest = z.output<typeof agentWaitingRequest>;
+
+export const agentDetail = listedAgent.extend({
+  waiting: z.array(agentWaitingRequest),
+});
+export type AgentDetail = z.output<typeof agentDetail>;
 
 const disconnectedAgentResponse = z.object({
   outcome: z.enum(["preview", "done"]),
-  agent: agentRecord,
+  agent: agentDetail,
   connections: z.array(z.string()),
   effects: agentEffects.nullable(),
 });
@@ -275,19 +277,6 @@ export const disconnectAgent = {
   surface: "web_api",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
-
-export const agentWaitingRequest = z.object({
-  id: z.string(),
-  key: z.string(),
-  kind: z.string(),
-  short_link: z.string().nullable(),
-});
-export type AgentWaitingRequest = z.output<typeof agentWaitingRequest>;
-
-export const agentDetail = listedAgent.extend({
-  waiting: z.array(agentWaitingRequest),
-});
-export type AgentDetail = z.output<typeof agentDetail>;
 
 export const getAgent = {
   method: "GET",

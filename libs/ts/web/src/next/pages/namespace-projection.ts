@@ -56,6 +56,9 @@ export function directorySpace(
     joinable: !member && counts !== undefined,
     people: counts?.people,
     agents: counts?.agents,
+    faces: member
+      ? space.member_preview.map((person) => person.name)
+      : undefined,
     entries: member ? space.counts.knowledge : undefined,
     goals: [],
     waiting: member ? waiting : 0,

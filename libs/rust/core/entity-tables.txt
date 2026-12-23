@@ -31,6 +31,7 @@ space_checkpoint
 space_hold
 space_knowledge
 space_knowledge_proposal
+space_knowledge_proposal_revision
 space_knowledge_version
 space_person
 space_personal_context

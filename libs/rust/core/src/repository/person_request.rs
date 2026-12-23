@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
@@ -667,25 +667,6 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             ))
     }
 
-    pub async fn pending_for_agents(
-        &self,
-        spaces: &[Uuid],
-        agents: &[Uuid],
-        _now: DateTime<Utc>,
-    ) -> Result<Vec<Model>, DbErr> {
-        if spaces.is_empty() || agents.is_empty() {
-            return Ok(Vec::new());
-        }
-        Entity::find()
-            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
-            .filter(Column::Kind.eq("agent_join"))
-            .filter(Column::RequesterAgentId.is_in(agents.iter().copied()))
-            .filter(Column::Status.eq("pending"))
-            .order_by_asc(Column::Id)
-            .all(self.connection)
-            .await
-    }
-
     pub async fn resolved_for_agents_page(
         &self,
         (tenant, reader): (Uuid, Uuid),
@@ -740,12 +721,11 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
     pub async fn private_resolved_agent_spaces_count(
         &self,
         tenant: Uuid,
-        reader: Uuid,
+        findable: &HashSet<Uuid>,
     ) -> Result<u64, DbErr> {
-        let visible = reader_active_spaces(reader);
         let count: i64 = resolved_agent_requests_query(tenant)
             .filter(Column::SpaceId.is_not_null())
-            .filter(Column::SpaceId.not_in_subquery(visible))
+            .filter(Column::SpaceId.is_not_in(findable.iter().copied()))
             .select_only()
             .expr(Func::count_distinct(Expr::col(Column::SpaceId)))
             .into_tuple()

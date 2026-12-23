@@ -86,6 +86,7 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
         assert!(uuid::Uuid::parse_str(caller_id).is_ok());
         for item in web["items"].as_array_mut().unwrap() {
             item["caller_person_id"] = json!(caller_id);
+            item.as_object_mut().unwrap().remove("member_preview");
         }
         assert_eq!(
             (&page["items"], &page["next_cursor"]),
@@ -1435,6 +1436,10 @@ async fn assert_created_session_start(server: &Server, person: &Value, created: 
     assert_eq!(owner["role"], "owner");
     let mut expected_owner = with_millis(owner.clone());
     expected_owner["role"] = json!("contributor");
+    expected_owner
+        .as_object_mut()
+        .unwrap()
+        .remove("member_preview");
     let mut created_space = created["space"].clone();
     let created_obj = created_space.as_object_mut().unwrap();
     created_obj.remove("address");

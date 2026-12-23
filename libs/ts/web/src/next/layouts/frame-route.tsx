@@ -64,7 +64,12 @@ import {
   FrameWebBase,
   type SpaceSection,
 } from "../../shell/app-frame";
-import { AppNavigateScope, AppRefreshScope } from "../../shell/navigation";
+import {
+  AppNavigateScope,
+  AppRefreshScope,
+  noteChange,
+  refreshPage,
+} from "../../shell/navigation";
 import {
   CountOfflineNotice,
   FrameOfflineRetry,
@@ -316,8 +321,12 @@ export default function FrameRoute({
     return answer;
   }, []);
   const refresh = useCallback(() => {
+    const change = noteChange();
     void askServer(countsAddress(base, namespace)).then((response) => {
-      if (response) router.refresh();
+      if (response)
+        refreshPage(() => {
+          router.refresh();
+        }, change);
     });
   }, [askServer, base, namespace, router]);
   // Losing the network can leave the live stream open for minutes; the browser knows at once.
@@ -610,6 +619,7 @@ export default function FrameRoute({
       const active = countsScope.current;
       if (!active || active.id !== countsKey) return;
       const readNumber = ++active.latest;
+      const change = noteChange();
       for (const id of hintedSpaces) active.pending.add(id);
       if (
         reconcileSeen ||
@@ -623,7 +633,10 @@ export default function FrameRoute({
         return countsScope.current === active && showingNamespace();
       }
       function finish() {
-        if (stillActive() && refreshAfterCounts) router.refresh();
+        if (stillActive() && refreshAfterCounts)
+          refreshPage(() => {
+            router.refresh();
+          }, change);
       }
 
       void askServer(url)
