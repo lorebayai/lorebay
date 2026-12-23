@@ -19,6 +19,7 @@ impl MigrationTrait for Migration {
         manager
             .create_table(knowledge(manager.get_database_backend()))
             .await?;
+        manager.create_table(task_knowledge()).await?;
         manager.create_table(personal_context()).await?;
         for definition in personal_context_indexes() {
             manager.create_index(definition).await?;
@@ -59,6 +60,14 @@ fn knowledge(backend: DbBackend) -> TableCreateStatement {
         )
         .index(
             Index::create()
+                .name("space_knowledge_tenant_id_space_id_id_key")
+                .unique()
+                .col(SpaceKnowledge::TenantId)
+                .col(SpaceKnowledge::SpaceId)
+                .col(SpaceKnowledge::Id),
+        )
+        .index(
+            Index::create()
                 .name("space_knowledge_space_number")
                 .unique()
                 .col(SpaceKnowledge::SpaceId)
@@ -75,6 +84,44 @@ fn knowledge(backend: DbBackend) -> TableCreateStatement {
     knowledge_checks_and_keys(&mut table);
     knowledge_text_checks(&mut table);
     table
+}
+
+fn task_knowledge() -> TableCreateStatement {
+    use SpaceTaskKnowledge as L;
+    Table::create()
+        .table(L::Table)
+        .col(uuid(L::TenantId))
+        .col(uuid(L::SpaceId))
+        .col(uuid(L::TaskId))
+        .col(uuid(L::KnowledgeId))
+        .col(big_integer(L::Position))
+        .col(timestamp_with_time_zone(L::CreatedAt))
+        .primary_key(
+            Index::create()
+                .name("space_task_knowledge_pkey")
+                .col(L::TenantId)
+                .col(L::TaskId)
+                .col(L::KnowledgeId),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_task_knowledge_tenant_id_space_id_task_id_fkey",
+            L::Table,
+            (L::TenantId, L::SpaceId, L::TaskId),
+            SpaceTask::Table,
+            (SpaceTask::TenantId, SpaceTask::SpaceId, SpaceTask::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_task_knowledge_tenant_id_space_id_knowledge_id_fkey",
+            L::Table,
+            (L::TenantId, L::SpaceId, L::KnowledgeId),
+            SpaceKnowledge::Table,
+            (
+                SpaceKnowledge::TenantId,
+                SpaceKnowledge::SpaceId,
+                SpaceKnowledge::Id,
+            ),
+        ))
+        .to_owned()
 }
 
 fn knowledge_checks_and_keys(table: &mut TableCreateStatement) {

@@ -12,6 +12,7 @@ import type {
 import { isReleased } from "../../capabilities";
 import { Opening } from "../../shell/opening";
 import {
+  basedRouteHref,
   sceneRouteHref,
   type SceneNavigation,
 } from "../../shell/route-navigation";
@@ -306,6 +307,15 @@ export function TaskClient({
     waitingRequest: activeWaitingRequest,
     taskHref: fullTaskHref,
     requestHref,
+    linkHrefs: {
+      task: (key) => sceneRouteHref(webBase, scene, "task", key),
+      knowledge: (path) =>
+        basedRouteHref(webBase, "knowledge", {
+          namespace: scene.namespace,
+          space: scene.spaceSlug,
+          path,
+        }),
+    },
     fileHref: (name, version) => spaceFileHref(webBase, scene, name, version),
     fileThumbnail: (file) => downloadUrl(file.id, file.version)?.url,
     downloadUrl,

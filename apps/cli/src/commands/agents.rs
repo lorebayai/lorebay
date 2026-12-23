@@ -13,7 +13,7 @@ use super::{Listing, api_path, display_field, display_value, list_page};
 
 pub(super) async fn run(command: AgentCommand, store: &Store) -> Result<Outcome> {
     match command {
-        AgentCommand::Decline { agent, space } => decline(store, &agent, &space).await,
+        AgentCommand::Decline { agent, space } => decline(store, &agent, space.as_deref()).await,
         AgentCommand::Disconnect {
             agent,
             sponsor,
@@ -53,7 +53,7 @@ pub(super) async fn run(command: AgentCommand, store: &Store) -> Result<Outcome>
             sponsor,
             space,
             yes,
-        } => remove(store, &agent, &space, sponsor, yes).await,
+        } => remove(store, &agent, space.as_deref(), sponsor, yes).await,
         AgentCommand::SignIns {
             agent,
             sponsor,
@@ -160,8 +160,8 @@ async fn ok(store: &Store, agent: &str, space: Option<&str>, no_wait: bool) -> R
     ))
 }
 
-async fn decline(store: &Store, agent: &str, space: &str) -> Result<Outcome> {
-    let space = Space::resolve(store, space, AGENT_GROUP)?;
+async fn decline(store: &Store, agent: &str, space: Option<&str>) -> Result<Outcome> {
+    let space = Space::required(store, space, AGENT_GROUP)?;
     let path = api_path(&[
         NAMESPACES,
         &space.session.sign_in.namespace,
@@ -174,7 +174,7 @@ async fn decline(store: &Store, agent: &str, space: &str) -> Result<Outcome> {
             &space.session,
             Method::POST,
             &path,
-            Some(&json!({"space": space.slug})),
+            Some(&json!({"space": space.reference()})),
         )
         .await?;
     Ok(changed_output(body))
@@ -201,11 +201,11 @@ async fn disconnect(
 async fn remove(
     store: &Store,
     agent: &str,
-    space: &str,
+    space: Option<&str>,
     sponsor: Option<String>,
     yes: bool,
 ) -> Result<Outcome> {
-    let space = Space::resolve(store, space, AGENT_GROUP)?;
+    let space = Space::required(store, space, AGENT_GROUP)?;
     control(
         &space.session,
         Method::DELETE,

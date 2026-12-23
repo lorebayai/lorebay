@@ -102,6 +102,134 @@ async fn org_free_person_reaches_me_routes_and_gets_not_found_on_foreign_namespa
     }).await
 }
 
+#[tokio::test]
+async fn create_session_suggests_username_when_name_claims_are_nested() -> Result<()> {
+    with_database(async |db| {
+        let claims = lorebay_auth::ClaimsConfig::builder()
+            .name(vec!["user_metadata".to_owned(), "name".to_owned()])
+            .build();
+        let extra = json!({"user_metadata": {"name": "Maya Chen"}});
+        let profile = first_hosted_profile(db, claims, extra).await?;
+        assert_eq!(profile["name"], "Maya Chen");
+        assert_eq!(profile["username"], "maya-chen");
+        assert_eq!(profile["username_confirmed"], false);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_session_skips_claim_when_it_holds_an_email_address() -> Result<()> {
+    assert_first_names(&[
+        (
+            json!({"preferred_username": "maya@acme.com", "name": "Maya Chen"}),
+            "Maya Chen",
+            "maya-chen",
+        ),
+        (
+            json!({"preferred_username": "mchen", "name": "maya@acme.com"}),
+            "mchen",
+            "mchen",
+        ),
+        (json!({"name": "maya@acme.com"}), "person", "person"),
+    ])
+    .await
+}
+
+#[tokio::test]
+async fn create_session_suggests_username_when_name_is_not_ascii() -> Result<()> {
+    assert_first_names(&[
+        (json!({"name": "José García"}), "José García", "jose-garcia"),
+        (json!({"name": "陈美"}), "陈美", "person"),
+    ])
+    .await
+}
+
+#[tokio::test]
+async fn create_session_cleans_display_name_when_claim_holds_hidden_characters() -> Result<()> {
+    assert_first_names(&[
+        (json!({"name": "\u{0}Zoe\n"}), "Zoe", "zoe"),
+        (json!({"name": "\u{202E}Maya\u{200F}"}), "Maya", "maya"),
+        (
+            json!({"name": "\u{200B}\u{200F}", "preferred_username": "mchen"}),
+            "mchen",
+            "mchen",
+        ),
+        (json!({"name": "می\u{200C}نا"}), "می\u{200C}نا", "person"),
+        (
+            json!({"name": "Maya 👩\u{200D}💻"}),
+            "Maya 👩\u{200D}💻",
+            "maya",
+        ),
+    ])
+    .await
+}
+
+/// Signs in one new person per row, each on a fresh database, and checks their names.
+async fn assert_first_names(rows: &[(Value, &str, &str)]) -> Result<()> {
+    for (extra, name, username) in rows {
+        with_database(async |db| {
+            let profile = first_hosted_profile(db, Default::default(), extra.clone()).await?;
+            assert_eq!(profile["name"], *name, "{extra}");
+            assert_eq!(profile["username"], *username, "{extra}");
+            Ok(())
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+/// Signs a new person in with a hosted token that also holds `extra`, and reads their profile.
+async fn first_hosted_profile(
+    db: &TestDatabase,
+    claims: lorebay_auth::ClaimsConfig,
+    extra: Value,
+) -> Result<Value> {
+    let mut harness = AuthHarness::new(db).await?;
+    let (issuer, guard) = identity_fixture::FakeIssuer::start().await?;
+    let key = identity_fixture::TestSigningKey::new("first-sign-in")?;
+    issuer.publish(&[&key]);
+    let store = Arc::new(identity_fixture::FakeHostedStore::new(issuer.url.clone()));
+    let config = lorebay_auth::Config::builder()
+        .hash_key(Secret::from("0".repeat(64)))
+        .sign_up(SignUpMode::Open)
+        .issuers(vec![issuer.config(claims)])
+        .build();
+    harness.configure(config, store.clone(), vec![]).await?;
+    store.bind(AccountInbound::new(harness.state.clone()))?;
+    let account = json!({"username":"maya","email":"m@example.com","password":"test-password"});
+    let created = store.request("create", account).await?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let mut token_claims = json!({"iss":issuer.url, "aud":"identity-conformance",
+        "sub":created["subject"], "sid":Uuid::now_v7().to_string(), "iat":now, "exp":now+3600,
+        "amr":["password"], "auth_time":now, "email":"m@example.com", "email_verified":true});
+    token_claims
+        .as_object_mut()
+        .context("claims object")?
+        .extend(extra.as_object().context("extra object")?.clone());
+    let bearer = issuer.issue(&key, &token_claims).await?;
+    let auth = &harness.state;
+    let body = json!({"method":"hosted"});
+    let session = auth_request(
+        auth,
+        Method::POST,
+        "/me/sessions",
+        body,
+        Some(bearer.expose()),
+    );
+    response_json(session.await?, StatusCode::CREATED).await?;
+    let profile = auth_request(
+        auth,
+        Method::GET,
+        "/me/profile",
+        Value::Null,
+        Some(bearer.expose()),
+    );
+    let profile = response_json(profile.await?, StatusCode::OK).await?;
+    guard.finish().await?;
+    Ok(profile)
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "one org-free account journey with and without a bootstrap org"

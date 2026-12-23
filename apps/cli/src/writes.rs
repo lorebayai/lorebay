@@ -56,7 +56,9 @@ impl WriteKey {
                 .pending
                 .retain(|pending| now().saturating_sub(pending.created_at) < RETENTION_SECONDS);
             let key = if let Some(pending) = state.pending.iter().find(|pending| {
-                pending.command == command && pending.input_digest.as_deref() == input_digest
+                pending.command == command
+                    && pending.kept_space == sign_in.kept_space
+                    && pending.input_digest.as_deref() == input_digest
             }) {
                 pending.key
             } else {
@@ -64,6 +66,7 @@ impl WriteKey {
                 state.pending.push(
                     PendingWrite::builder()
                         .command(command)
+                        .kept_space(sign_in.kept_space.clone())
                         .input_digest(input_digest.map(str::to_owned))
                         .key(key)
                         .created_at(now())
@@ -91,6 +94,7 @@ impl WriteKey {
             let command = command_arguments();
             let found = state.pending.iter().any(|pending| {
                 pending.command == command
+                    && pending.kept_space == sign_in.kept_space
                     && pending.input_digest.as_deref() == input_digest
                     && now().saturating_sub(pending.created_at) < RETENTION_SECONDS
             });

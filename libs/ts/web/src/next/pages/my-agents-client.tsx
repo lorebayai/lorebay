@@ -426,7 +426,10 @@ function MyAgentsClientInNamespace({
             : "Contributor",
   }));
 
-  const canCreateSpace = permissions.includes("write_content");
+  const canCreateSpace =
+    permissions.includes("write_content") &&
+    (namespace.kind !== "personal" ||
+      isReleased("personal_spaces", frameContext.frame.released));
   const setupSpaceName =
     memberSpaces.find(({ role }) => role !== "viewer")?.name ??
     memberSpaces[0]?.name;

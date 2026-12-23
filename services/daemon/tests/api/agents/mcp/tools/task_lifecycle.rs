@@ -559,6 +559,17 @@ async fn claim_task_refuses_viewer_and_person_cancels_planned_task() {
         json!({"space_id":server.space_id(),"title":"Planned work","parent":parent["task_id"]}),
     )
     .await;
+    let blocked = call(
+        &server,
+        &agent,
+        "create_task",
+        json!({"space_id":server.space_id(),"title":"Blocked work","parent":parent["task_id"],
+            "blocked_by":[task["task_id"]]}),
+    )
+    .await;
+    let read = json!({"task_id":blocked["task_id"]});
+    let blocked = call(&server, &agent, "get_task", read).await;
+    assert_eq!(blocked["blocked_by"][0]["task_id"], task["task_id"]);
     assert_eq!(
         refused_hold(&server, &viewer, &task, "claim_task").await["code"],
         "space.permission_required"

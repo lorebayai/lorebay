@@ -240,8 +240,22 @@ async fn start_or_plan(
         WriteOperation::StartTask
     };
     let call = arguments.write_call(caller, operation, CallTarget::Space(&space));
+    // start_task's schema takes none of these, so only create_task sends them.
+    let (brief, blocked_by, knowledge) = (
+        arguments.optional_string("brief"),
+        arguments.optional_task_ids("blocked_by")?,
+        arguments
+            .optional_string_list("knowledge")?
+            .unwrap_or_default(),
+    );
     let written = write_once(state, call, async |write| {
-        let task = NewTask::builder().title(title).goal(goal).build();
+        let task = NewTask::builder()
+            .title(title)
+            .goal(goal)
+            .brief(brief)
+            .blocked_by(blocked_by)
+            .knowledge(knowledge)
+            .build();
         let created = if let Some(parent) = parent.as_deref() {
             plan_task(write, caller, &space, parent, task).await?
         } else {

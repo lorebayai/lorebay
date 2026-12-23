@@ -167,6 +167,34 @@ pub(super) fn format_cancellation(
     )
 }
 
+pub(super) fn format_upstream_canceled(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    let task = lookups.tasks.get(&row.source_id?)?;
+    let blocker = lookups.tasks.get(&row.task_id?)?;
+    let key = format_key(KeyKind::Task, task.number);
+    let address = task_web_address(lookups, task.space_id, &key);
+    let shared = lookups.audience == RequestAudience::SharedChannel;
+    let words = if shared {
+        format!("A task needs a new plan · open in Lorebay: {address}")
+    } else {
+        let blocker = format_key(KeyKind::Task, blocker.number);
+        format!("{key} needs a new plan: {blocker}, which blocks it, was canceled.")
+    };
+    Some(
+        ArrivalItem::builder()
+            .id(row.id.to_string())
+            .kind("upstream_canceled")
+            .task_id(Some(encode_task_id(task.random_id)))
+            .key((!shared).then_some(key))
+            .address(Some(address))
+            .words(Some(words))
+            .at(ApiTime(row.created_at.with_timezone(&Utc)))
+            .build(),
+    )
+}
+
 pub(super) fn format_acceptance(
     row: &agent_arrival::Model,
     lookups: &ArrivalLookups<'_>,
