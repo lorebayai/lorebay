@@ -7,6 +7,7 @@ import { readDiscovery } from "../../server/discovery";
 import { frameAvailability, readFrameCounts } from "../../server/frame-counts";
 import { readNamespaces } from "../../server/namespace";
 import { getViewer } from "../../server/session";
+import { requestLocale } from "../../server/request-locale";
 import { emptyResponse, privateHeaders, readFailure } from "./response";
 
 const switcherSpaces = z.array(z.uuid()).min(1).max(100);
@@ -41,10 +42,11 @@ export async function GET(request: Request): Promise<Response> {
     });
     // A rename invalidates the counts address while the viewer still belongs to the org.
     if (!record) return emptyResponse(204);
-    const availability = frameAvailability(await readDiscovery(), {
-      ...record,
-      permissions: new Set(record.permissions),
-    });
+    const availability = frameAvailability(
+      await readDiscovery(),
+      { ...record, permissions: new Set(record.permissions) },
+      (await requestLocale(request.headers)) ?? "en",
+    );
     const counts = await readFrameCounts(
       record.slug,
       availability,

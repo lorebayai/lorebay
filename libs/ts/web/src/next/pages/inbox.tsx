@@ -1,5 +1,6 @@
 import { host } from "@host";
 import { notFound } from "next/navigation";
+import { getLocale } from "next-intl/server";
 
 import { routePath } from "../../routes";
 import {
@@ -143,7 +144,12 @@ export default async function InboxPage({
     return { ok: true, value: { execute } };
   };
 
-  const ctx = slotContext(await readDiscovery(), await pageNamespace(), null);
+  const ctx = slotContext(
+    await readDiscovery(),
+    await pageNamespace(),
+    null,
+    await getLocale(),
+  );
 
   return (
     <InboxClient

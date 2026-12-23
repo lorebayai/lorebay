@@ -23,6 +23,11 @@ const noSample = {
   regex: "^\\.{1,2}/(?:\\.\\./)*sample(?:/|$)",
   message: "Only stories import story fixtures.",
 };
+// `#translator` picks next-intl or use-intl by where the component renders.
+const noIntl = {
+  regex: "^next-intl(?:/|$)|^use-intl(?!/core$)(?:/|$)",
+  message: "Import from #translator.",
+};
 const noWindowMessage = [
   "CallExpression[callee.object.name=/^(window|globalThis|self)$/][callee.property.name='addEventListener'][arguments.0.value='message']",
   "CallExpression[callee.type='Identifier'][callee.name='addEventListener'][arguments.0.value='message']",
@@ -155,20 +160,20 @@ export default defineConfig([
     {
       files: ["src/views/**"],
       ignores: ["**/*.stories.tsx"],
-      patterns: [noNext, ...noServer, noSample],
+      patterns: [noNext, noIntl, ...noServer, noSample],
     },
     {
       files: ["src/views/**/*.stories.tsx"],
-      patterns: [noNext, ...noServer],
+      patterns: [noNext, noIntl, ...noServer],
     },
     {
       files: ["src/shell/**"],
       ignores: ["**/*.stories.tsx"],
-      patterns: [noNextButNavigation, ...noServer, noSample],
+      patterns: [noNextButNavigation, noIntl, ...noServer, noSample],
     },
     {
       files: ["src/shell/**/*.stories.tsx"],
-      patterns: [noNextButNavigation, ...noServer],
+      patterns: [noNextButNavigation, noIntl, ...noServer],
     },
     {
       files: [

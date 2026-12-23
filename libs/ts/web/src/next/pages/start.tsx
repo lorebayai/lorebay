@@ -1,5 +1,6 @@
 import { host } from "@host";
 import { redirect } from "next/navigation";
+import { getLocale, getTranslations } from "next-intl/server";
 
 import { isReleased, releasedSurfaces } from "../../capabilities";
 import { routePath } from "../../routes";
@@ -59,20 +60,26 @@ export default async function StartPage() {
     redirectWithPageQuery(host.bases.web, resolution.address, query);
   const namespace =
     resolution.kind === "current" ? resolution.namespace : undefined;
+  const t = await getTranslations();
   const notice = namespace
     ? namespaceNotice(namespace)
     : { address: start.href };
   const back = namespace
-    ? { href: notice.address, label: `Open ${namespace.name}` }
+    ? {
+        href: notice.address,
+        label: t("web.home.start.open", { name: namespace.name }),
+      }
     : isReleased("sign_in", released)
       ? {
           href: webAddress(host.bases, routePath("sign_in")).href,
-          label: "Sign in",
+          label: t("web.home.start.signIn"),
         }
       : undefined;
   return (
     <>
-      {host.slots.pageBanner?.(slotContext(discovery, null, null))}
+      {host.slots.pageBanner?.(
+        slotContext(discovery, null, null, await getLocale()),
+      )}
       <LinkNoticeView {...notice} frame="standalone" back={back} />
     </>
   );

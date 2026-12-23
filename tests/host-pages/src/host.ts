@@ -1,12 +1,11 @@
 import "server-only";
 import {
-  coreRoles,
   type Host,
   type HostPageRoute,
   type HostRoute,
   type NavMode,
 } from "@lorebay/web";
-import { getConfig, ossAuth, ossSession } from "@lorebay/web/server";
+import { coreRoles, getConfig, ossAuth, ossSession } from "@lorebay/web/server";
 import { secondStepAuth } from "./second-step";
 import { getConfig as getFixtureConfig } from "./server/config";
 
@@ -23,14 +22,14 @@ export const host: Host = {
   },
   get secondStepCodeRules() {
     return getFixtureConfig().WEB__FIXTURE__VARIANT === "second-step"
-      ? {
+      ? () => ({
           authenticator: "Enter the 6-digit code from your authenticator app.",
           backup: "Enter one of your saved backup codes.",
-        }
+        })
       : undefined;
   },
-  roles: [
-    ...coreRoles,
+  roles: (locale) => [
+    ...coreRoles(locale),
     {
       id: "reader",
       label: "Reader",
@@ -161,7 +160,7 @@ export const host: Host = {
             ? undefined
             : "rail",
       hints: ["audit"],
-      searchName: "Directory",
+      searchName: () => "Directory",
     };
     return [
       page,

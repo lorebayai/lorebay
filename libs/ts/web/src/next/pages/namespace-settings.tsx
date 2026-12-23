@@ -1,5 +1,6 @@
 import { host } from "@host";
 import { notFound, redirect } from "next/navigation";
+import { getLocale } from "next-intl/server";
 
 import { routePath } from "../../routes";
 import { withPageQuery } from "../../routes/web-address";
@@ -27,12 +28,18 @@ export default async function NamespaceSettingsPage() {
       pageNamespace(),
       readDiscovery(),
     ]);
-    const { released, restrictedTo } = frameAvailability(discovery, namespace);
+    const locale = await getLocale();
+    const { released, restrictedTo } = frameAvailability(
+      discovery,
+      namespace,
+      locale,
+    );
     const start = namespaceSettingsStart(
       { released, restrictedTo, pageRoutes: readPageRoutes() },
       namespace,
-      host.slots.settingsNavItems?.(slotContext(discovery, namespace, null)) ??
-        [],
+      host.slots.settingsNavItems?.(
+        slotContext(discovery, namespace, null, locale),
+      ) ?? [],
     );
     return { kind: "ready", namespace, start } as const;
   });

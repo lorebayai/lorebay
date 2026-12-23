@@ -1,0 +1,9 @@
+{
+  "emptySpace": {
+    "askOwner": "[qaa] Ask <contact>{name}</contact> to add you to a space."
+  },
+  "start": {
+    "open": "[qaa] Open {name}",
+    "signIn": "[qaa] Sign in"
+  }
+}

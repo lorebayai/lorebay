@@ -23,6 +23,7 @@ import {
 import {
   addressHeader,
   inboxDocumentHeader,
+  languageHeader,
   namespaceHeader,
   webAddress,
   type InboxDocumentRestriction,
@@ -35,7 +36,14 @@ import {
 } from "./caller";
 import { getConfig } from "./config";
 import { inboxNavigation, isInboxScopeDenial } from "./gate";
+import {
+  acceptedLanguages,
+  languageCookie,
+  matchLocale,
+  offeredLocales,
+} from "./locale";
 import { collectNamespaces, resolveNamespace } from "./namespace";
+import { requestLocale } from "./request-locale";
 import { sessionRefusalAddress, signInAddress } from "./session";
 import {
   deviceCookie,
@@ -278,6 +286,7 @@ async function preflightInbox(
       surfaces,
       capabilities: discovery.capabilities,
       space: null,
+      locale: (await requestLocale(request.headers)) ?? "en",
     };
   } catch (error) {
     if (!(error instanceof WebApiError)) throw error;
@@ -306,6 +315,18 @@ export function createProxy(
   );
 
   return async (request) => {
+    // Set before any API read and over a caller's own value, so pages and reads agree.
+    const picked = request.cookies.get(languageCookie)?.value;
+    request.headers.set(
+      languageHeader,
+      matchLocale(
+        [
+          ...(picked ? [picked] : []),
+          ...acceptedLanguages(request.headers.get("accept-language")),
+        ],
+        offeredLocales(host.locales, getConfig().localeFixture),
+      ),
+    );
     const { path, prefix } = pathnameAtBase(request, configuredPrefix);
     const query = new URLSearchParams(
       Array.from(request.nextUrl.searchParams).filter(
