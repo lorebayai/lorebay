@@ -435,20 +435,6 @@ pub async fn move_knowledge_entry(
     .map(KnowledgeWriteOutcome::Direct)
 }
 
-pub async fn resolve_knowledge_target(
-    state: &LibraryState,
-    caller: &Caller,
-    space: &str,
-    operation: impl Into<CallOperation>,
-    target: &KnowledgeTarget,
-) -> Result<bool, KnowledgeError> {
-    Ok(
-        resolve_knowledge_target_id(state, caller, space, operation, target)
-            .await?
-            .is_some(),
-    )
-}
-
 pub async fn resolve_knowledge_target_id(
     state: &LibraryState,
     caller: &Caller,

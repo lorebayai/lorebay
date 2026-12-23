@@ -12,7 +12,7 @@ use sea_orm::TransactionTrait;
 
 use super::health::{clock, tick};
 use super::*;
-use crate::helpers::{Gates, next_pid, title};
+use crate::helpers::{Gates, change_space_member_role, next_pid, title};
 use crate::task_claims::StepClock;
 
 const PERSON_PURSUES: &str = "Only agents pursue goals. Ask your agent to work on G-1.";

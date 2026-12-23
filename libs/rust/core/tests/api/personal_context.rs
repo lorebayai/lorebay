@@ -1355,7 +1355,8 @@ async fn archived_space_keeps_personal_context_private_controls_available() {
 }
 
 async fn archived_context(fixture: &Fixture) {
-    use lorebay_core::{NewSpace, archive_space, change_space_member_role, create_space_as_owner};
+    use super::helpers::change_space_member_role;
+    use lorebay_core::{NewSpace, archive_space, create_space_as_owner};
     let h = Harness::from(fixture, false);
     fixture.space().await;
 
