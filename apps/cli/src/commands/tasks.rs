@@ -38,7 +38,7 @@ pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> 
             page,
             filters,
         } => {
-            let space = Space::resolve(store, &space, TASK_GROUP)?;
+            let space = Space::required(store, space.as_deref(), TASK_GROUP)?;
             list(&space, page, filters).await
         }
         TaskCommand::Outline { space, task, page } => {
