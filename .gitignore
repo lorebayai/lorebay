@@ -54,6 +54,7 @@ apps/app/public/email/
 
 # Storybook build output
 storybook-static/
+storybook.lock
 
 # Design tokens the UI library generates from its DESIGN.md
 libs/ts/ui/src/styles/tokens.css
