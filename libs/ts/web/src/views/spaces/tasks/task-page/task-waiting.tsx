@@ -195,6 +195,7 @@ export function AcceptanceAuthorityNotice({ view }: { view: TaskView }) {
           <p>{view.acceptanceAuthority}</p>
         )}
         <Button
+          data-review-open=""
           variant="secondary"
           size={view.buttonSize}
           onClick={() => {
