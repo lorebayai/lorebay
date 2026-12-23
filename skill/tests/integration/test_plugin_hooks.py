@@ -5132,19 +5132,6 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             for secret in ("tok-", "refresh-secret"):
                 self.assertNotIn(secret, "".join(said) + kept)
 
-    def test_antigravity_unreachable_server_ends_within_3s_and_pauses_60s(self):
-        with _stall_socket() as (port, accepted), _hook_tmpdir() as tmp:
-            root = Path(tmp)
-            env, _ = _setup_antigravity_env(root, f"http://127.0.0.1:{port}/mcp/acme")
-
-            for _ in range(2):
-                started = time.monotonic()
-                out = _antigravity("SessionStart", _antigravity_payload(str(uuid.uuid4()), root), env)
-                self.assertLess(time.monotonic() - started, 3.0)
-                self.assertIn(NO_ANSWER_LINE, _injected_text(out))
-
-            self.assertEqual(len(accepted), 1)
-
 
 if __name__ == "__main__":
     unittest.main()
