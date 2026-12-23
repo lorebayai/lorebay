@@ -58,10 +58,12 @@ import {
 import {
   hasDraftChanges,
   newEntryDraft,
+  rebaseDraft,
   ruleImpact,
   sameEntryPath,
   seedDraft,
   type Draft,
+  type EntryParts,
 } from "../views/spaces/knowledge/editor/entry-draft";
 import { KnowledgeView } from "../views/spaces/knowledge/library/knowledge-view";
 import {
@@ -135,13 +137,21 @@ import { orgPath } from "./spaces";
 
 const libraryPublishers = new WeakMap<Folder, string>();
 
+const conflictStates = [
+  "changed-since-opened",
+  "changed-moved",
+  "changed-title-summary",
+  "changed-kind",
+  "changed-body-summary",
+  "changed-long",
+];
 const editorStates = new Set([
   "editor",
   "editor-dirty",
   "rule-ticked",
   "rules-limit",
   "secret-removed",
-  "changed-since-opened",
+  ...conflictStates,
   "publish",
   "propose",
   "proposal",
@@ -177,6 +187,60 @@ const removedStates = new Set([
 ]);
 const contextLine = "\n\nCheck Billing before quoting a renewal date.";
 const laterBillingNote = "\n\nFind your next charge under Billing.";
+const ownLine = "\n\nAsk the launch lead before you promise a larger team.";
+const newerSummary = "Who Crew fits, and when to move a team to Fleet.";
+
+/** The newer version each conflict state finds. */
+function newerVersion(state: string, base: Draft): EntryParts {
+  const path = base.path ?? "";
+  const latest: EntryParts = {
+    path,
+    folder: base.folder,
+    name: base.name,
+    summary: base.summary,
+    body: base.body,
+    rule: Boolean(base.rule),
+  };
+  switch (state) {
+    case "changed-moved":
+      return {
+        ...latest,
+        path: `support/${path.split("/").at(-1) ?? ""}`,
+        folder: "Support",
+        folderPath: ["support"],
+      };
+    case "changed-title-summary":
+      return {
+        ...latest,
+        name: `${base.name} and team size`,
+        summary: newerSummary,
+      };
+    case "changed-kind":
+      return { ...latest, rule: !latest.rule };
+    case "changed-body-summary":
+      return {
+        ...latest,
+        summary: newerSummary,
+        body: base.body + contextLine,
+      };
+    case "changed-long":
+      return {
+        ...latest,
+        body: [
+          "Read this before you answer a Crew customer.",
+          base.body,
+          "## Before you promise",
+          "Confirm the team size with the account owner.",
+          "Check which support hours the team has today.",
+          "## Handing over",
+          "Name the next person, and what you already told the customer.",
+          "Link the thread, so nobody asks the same question again.",
+        ].join("\n\n"),
+      };
+    default:
+      return { ...latest, body: base.body + contextLine };
+  }
+}
 const space = routePath("space", { namespace: "rowanfield", space: "crew" });
 const fileHref = space + "/files/rowanfield-logo";
 const who = world.me.name;
@@ -777,7 +841,9 @@ function KnowledgeRecordStory({
             savedDraft.rule,
           body: ["publish", "proposal", "editor-dirty"].includes(state)
             ? savedDraft.body + contextLine
-            : savedDraft.body,
+            : conflictStates.includes(state)
+              ? savedDraft.body + ownLine
+              : savedDraft.body,
         },
   );
   const [query, setQuery] = useState(
@@ -1258,7 +1324,23 @@ function KnowledgeRecordStory({
   const versions = approvedVersion(currentEntry, savedVersions);
   const current =
     versions.find(({ draft }) => Boolean(draft))?.draft ?? savedDraft;
-  const base = creating ? newEntryDraft : current;
+  const [rebased, setRebased] = useState<Draft>();
+  const opened = {
+    ...current,
+    path: [
+      ...(entryAddress(root, active.id)?.path ?? []),
+      active.slug ?? active.id,
+    ].join("/"),
+  };
+  const base = rebased ?? (creating ? newEntryDraft : opened);
+  const conflict =
+    conflictStates.includes(state) && !rebased
+      ? {
+          latest: newerVersion(state, base),
+          who: "Dana Brooks",
+          date: today,
+        }
+      : undefined;
   const chosen = versions.find(({ n }) => n === selected);
   const submitted = queue.find(
     (proposal) =>
@@ -2203,6 +2285,7 @@ function KnowledgeRecordStory({
     draft,
     contributor,
     restriction: editorImpact.restriction,
+    conflict: Boolean(conflict),
     onClose: (dirty: boolean) => {
       if (dirty) setDialog("discard");
       else {
@@ -2602,15 +2685,18 @@ function KnowledgeRecordStory({
                     impact={editorImpact}
                     today={knowledgeDate}
                     removedSecrets={state === "secret-removed" ? 1 : undefined}
-                    conflict={
-                      state === "changed-since-opened"
-                        ? {
-                            body: base.body + contextLine,
-                            who: "Dana Brooks",
-                            date: today,
-                          }
-                        : undefined
-                    }
+                    conflict={conflict}
+                    onResolveConflict={(keep) => {
+                      if (!conflict) return;
+                      const next = rebaseDraft(
+                        draft,
+                        base,
+                        conflict.latest,
+                        keep,
+                      );
+                      setRebased(next.base);
+                      setDraft(next.draft);
+                    }}
                     folderOf={publishedFolderOf}
                     entryHref={entryHref}
                     actions={<EntryEditorActions {...editorActions} />}

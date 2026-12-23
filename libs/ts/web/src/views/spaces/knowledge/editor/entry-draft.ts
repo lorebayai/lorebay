@@ -4,6 +4,8 @@ import type { Entry } from "../library/model";
 export type Draft = Pick<Entry, "name" | "summary" | "body" | "rule"> & {
   folder: string;
   folderPath?: readonly string[];
+  /** The entry's full path as opened; absent for a new entry. */
+  path?: string;
   reviewBy?: NonNullable<DatePickerProps["value"]>;
   attachment?: string;
   attachmentHref?: string;
@@ -139,4 +141,54 @@ export function hasDraftChanges(draft: Draft, original: Draft): boolean {
     draft.attachmentHref !== original.attachmentHref ||
     draft.attachmentFile !== original.attachmentFile
   );
+}
+
+/** What a newer version can change under an open draft. */
+export type EntryParts = {
+  path: string;
+  name: string;
+  summary: string;
+  body: string;
+  rule: boolean;
+  folder: string;
+  folderPath?: readonly string[];
+};
+
+export function draftChanges(draft: Draft, base: Draft) {
+  return {
+    name: draft.name.trim() !== base.name.trim(),
+    summary: draft.summary.trim() !== base.summary.trim(),
+    body: draft.body !== base.body,
+    folder:
+      draft.folderPath !== undefined && base.folderPath !== undefined
+        ? !sameFolderPaths(draft.folderPath, base.folderPath)
+        : draft.folder !== base.folder,
+    rule: Boolean(draft.rule) !== Boolean(base.rule),
+  };
+}
+
+/** Moves a draft onto the newer version, keeping the person's own changes if `keep`. */
+export function rebaseDraft(
+  draft: Draft,
+  base: Draft,
+  latest: EntryParts,
+  keep: boolean,
+): { base: Draft; draft: Draft } {
+  const next: Draft = { ...base, ...latest };
+  if (!keep) return { base: next, draft: next };
+  const mine = draftChanges(draft, base);
+  const folder = mine.folder && draftChanges(draft, next).folder ? draft : next;
+  return {
+    base: next,
+    draft: {
+      ...draft,
+      path: latest.path,
+      name: mine.name ? draft.name : latest.name,
+      summary: mine.summary ? draft.summary : latest.summary,
+      body: mine.body ? draft.body : latest.body,
+      rule: mine.rule ? draft.rule : latest.rule,
+      folder: folder.folder,
+      folderPath: folder.folderPath,
+    },
+  };
 }

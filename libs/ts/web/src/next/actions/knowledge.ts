@@ -33,6 +33,8 @@ const scopeFields = {
   space: liveSlug,
   idempotencyKey: z.uuidv7(),
 };
+// Carried by the writes that send typed text.
+const reader = z.string().min(1);
 const entryTarget = { ...scopeFields, entry: z.string().min(1) };
 const proposalTarget = {
   ...scopeFields,
@@ -43,6 +45,7 @@ const entryVersionTarget = { ...entryTarget, version: positive };
 
 const writeSchema = z.strictObject({
   ...scopeFields,
+  reader,
   path: z.string().min(1),
   name: z.string().optional(),
   summary: z.string(),
@@ -51,6 +54,7 @@ const writeSchema = z.strictObject({
 const editSchema = z
   .strictObject({
     ...entryVersionTarget,
+    reader,
     name: z.string().nullable().optional(),
     summary: z.string().optional(),
     content: z.string().optional(),
@@ -64,6 +68,7 @@ const editSchema = z
   );
 const moveSchema = z.strictObject({
   ...entryVersionTarget,
+  reader,
   to: z.string().min(1),
   contributor: z.boolean(),
   targetKey: z.string().min(1).optional(),
@@ -79,13 +84,23 @@ const approveSchema = z.strictObject(proposalTarget);
 const dismissSchema = z.strictObject({ ...scopeFields, proposal: z.uuidv7() });
 const declineSchema = z.strictObject({
   ...proposalTarget,
+  // The request page declines without one.
+  reader: reader.optional(),
   selectedId: z.string().nullable(),
   text: z.string().optional(),
 });
 
 export type KnowledgeConflict = {
   version: number;
-  conflict: { body: string; who: string; date: string };
+  conflict: {
+    path: string;
+    name: string;
+    summary: string;
+    body: string;
+    rule: boolean;
+    who: string;
+    date: string;
+  };
 };
 export type KnowledgeActionAnswer =
   | {
@@ -136,16 +151,25 @@ function summarizeWrite(written: KnowledgeWriteResult): KnowledgeActionAnswer {
   };
 }
 
-async function runWritableAction<Schema extends z.ZodType, Output>(
+async function runWritableAction<Schema extends z.ZodType<object>, Output>(
   schema: Schema,
   input: z.input<Schema>,
   fallback: string,
-  run: (data: z.output<Schema>) => Promise<Output>,
+  run: (data: Omit<z.output<Schema>, "reader">) => Promise<Output>,
 ): Promise<ActionResult<Output>> {
   const checked = schema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
   const result = await answerAction(async () => {
-    await requireViewer(await requestAddress());
+    const { reader: sentBy, ...data } = checked.data as { reader?: string };
+    const viewer = await requireViewer(await requestAddress());
+    if (sentBy !== undefined && sentBy !== viewer.userId) {
+      throw new WebApiError(
+        409,
+        "viewer.changed",
+        "problem",
+        "Your signed-in account changed. Reload the page to continue.",
+      );
+    }
     if (!isReleased("space_pages", await readReleasedSurfaces())) {
       throw new WebApiError(
         403,
@@ -154,7 +178,7 @@ async function runWritableAction<Schema extends z.ZodType, Output>(
         "Knowledge is unavailable.",
       );
     }
-    return run(checked.data);
+    return run(data as Omit<z.output<Schema>, "reader">);
   }, fallback);
   if (result.ok) return result;
   const details = (
@@ -182,7 +206,11 @@ async function readConflict(
   return {
     version: latest.version ?? fallbackVersion,
     conflict: {
+      path: latest.path,
+      name: latest.name,
+      summary: latest.summary ?? "",
       body: latest.content ?? "",
+      rule: latest.rule,
       who: latest.applied_by ?? "A teammate",
       date: latest.applied_at ? noticeDate(latest.applied_at, timeZone) : "",
     },
@@ -264,27 +292,35 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
         ...(content !== undefined ? { content } : {}),
       };
       if (contributor) {
-        return summarizeWrite(
-          await call(
-            proposeKnowledge,
-            {
-              namespace,
-              space,
-              proposals: [
-                {
-                  action: "change",
-                  ...(targetKey
-                    ? { target_key: targetKey }
-                    : { target_path: targetPath ?? entry }),
-                  version,
-                  path: to,
-                  ...edits,
-                },
-              ],
-            },
-            { idempotencyKey },
-          ),
-        );
+        try {
+          return summarizeWrite(
+            await call(
+              proposeKnowledge,
+              {
+                namespace,
+                space,
+                proposals: [
+                  {
+                    action: "change",
+                    ...(targetKey
+                      ? { target_key: targetKey }
+                      : { target_path: targetPath ?? entry }),
+                    version,
+                    path: to,
+                    ...edits,
+                  },
+                ],
+              },
+              { idempotencyKey },
+            ),
+          );
+        } catch (error) {
+          if (!isVersionConflict(error)) throw error;
+          return {
+            kind: "conflict",
+            ...(await readConflict(namespace, space, entry, version)),
+          };
+        }
       }
 
       let moved: KnowledgeWriteResult;

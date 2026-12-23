@@ -382,7 +382,7 @@ export async function resolveKnowledgeAddress({
   segments: readonly string[];
   requestedVersion: number | undefined;
   timeZone: string;
-}): Promise<ResolvedKnowledge> {
+}): Promise<ResolvedKnowledge | undefined> {
   const scope = { namespace, space };
   if (segments.some((part) => !part || part === "." || part === "..")) {
     notFound();
@@ -398,6 +398,30 @@ export async function resolveKnowledgeAddress({
     return { mode: "folder", root: tree, path: matchedFolder };
   }
 
+  try {
+    return await resolveEntryAddress(
+      scope,
+      tree,
+      segments,
+      requestedVersion,
+      timeZone,
+    );
+  } catch (error) {
+    if (error instanceof WebApiError && error.code === "not_found.generic") {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+/** Answers `undefined` when no entry is at the address. */
+async function resolveEntryAddress(
+  scope: SpaceScope,
+  tree: Folder,
+  segments: readonly string[],
+  requestedVersion: number | undefined,
+  timeZone: string,
+): Promise<ResolvedKnowledge | undefined> {
   if (segments.length >= 2 && segments.at(-1) === "history") {
     const parentSegments = segments.slice(0, -1);
     const parentFolder = folderPathAt(tree, parentSegments);
@@ -501,7 +525,7 @@ export async function resolveKnowledgeAddress({
       requestedEntry.path.toLowerCase() !== entryPath.toLowerCase() ||
       latestEntry.path.toLowerCase() !== entryPath.toLowerCase()
     ) {
-      notFound();
+      return undefined;
     }
     const viewing = requestedEntry.version ?? undefined;
     const latest = latestEntry.version ?? undefined;
@@ -525,7 +549,7 @@ export async function resolveKnowledgeAddress({
   }
 
   const current = await call(readKnowledge, { ...scope, entry: entryPath });
-  if (current.path.toLowerCase() !== entryPath.toLowerCase()) notFound();
+  if (current.path.toLowerCase() !== entryPath.toLowerCase()) return undefined;
   const { root, entry } = mergeEntry(tree, projectEntry(current, timeZone));
   return {
     mode: "entry",

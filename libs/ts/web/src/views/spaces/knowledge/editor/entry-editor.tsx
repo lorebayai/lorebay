@@ -6,7 +6,7 @@ import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { Input } from "@lorebay/ui/input";
 import { MarkdownEditor } from "@lorebay/ui/markdown-editor";
 import { DatePicker } from "@lorebay/ui/date-picker";
-import { DiffView } from "@lorebay/ui/diff-view";
+import { DiffView, diffMarkdown } from "@lorebay/ui/diff-view";
 import { Field, FieldLabel } from "@lorebay/ui/field";
 import {
   Meter,
@@ -35,6 +35,7 @@ import {
   ruleImpact,
   ruleNote,
   type Draft,
+  type EntryParts,
 } from "./entry-draft";
 import type { Entry, KnowledgeFolderOption } from "../library/model";
 import css from "./entry-editor.module.css";
@@ -43,6 +44,100 @@ const optionKey = (path: readonly string[]) => `path:${path.join("/")}`;
 
 function normalizeTitle(value: string) {
   return value.replace(/[\r\n]+/g, " ");
+}
+
+function conflictFields(initial: Draft, latest: EntryParts) {
+  const kind = (rule?: boolean) => (rule ? "Rule" : "Reference");
+  const path = initial.path ?? latest.path;
+  return [
+    ...(path.toLowerCase() === latest.path.toLowerCase()
+      ? []
+      : [{ label: "Path", before: path, after: latest.path, ltr: true }]),
+    ...[
+      { label: "Title", before: initial.name, after: latest.name },
+      { label: "Summary", before: initial.summary, after: latest.summary },
+      { label: "Kind", before: kind(initial.rule), after: kind(latest.rule) },
+    ].filter(({ before, after }) => before !== after),
+  ];
+}
+
+function ConflictSection({
+  conflict: { latest, who, date },
+  initial,
+  draft,
+  phone,
+  onResolve,
+}: {
+  conflict: { latest: EntryParts; who: string; date: string };
+  initial: Draft;
+  draft: Draft;
+  phone: boolean;
+  onResolve: (keep: boolean) => void;
+}) {
+  const size = phone ? "page-action" : "lg";
+  const fields = conflictFields(initial, latest);
+  const bodyChanged = diffMarkdown(initial.body, latest.body).some(
+    ({ kind }) => kind !== "unchanged",
+  );
+  return (
+    <section
+      className={css.conflict}
+      aria-label="Entry changed since you opened it"
+    >
+      <h2>Entry changed since you opened it</h2>
+      {fields.length > 0 || bodyChanged ? (
+        <DiffView
+          path={draft.folder}
+          title={draft.name}
+          header="legend"
+          surface="embedded"
+          className={css.conflictDiff}
+          changes={[
+            {
+              byline: (
+                <span className={css.identity}>
+                  <Face name={who} />
+                  <span>
+                    {who}
+                    <span className={css.unbroken}> · {date}</span>
+                  </span>
+                </span>
+              ),
+              fields,
+              body: bodyChanged
+                ? { before: initial.body, after: latest.body }
+                : undefined,
+            },
+          ]}
+        />
+      ) : (
+        <p>
+          A new version is in force. Its path, title, summary, kind and body
+          read as you opened them.
+        </p>
+      )}
+      <div className={css.decisionActions} data-phone={phone || undefined}>
+        <Button
+          size={size}
+          variant="primary"
+          onClick={() => {
+            onResolve(false);
+          }}
+        >
+          Use latest version
+        </Button>
+        <Button
+          size={size}
+          variant="secondary"
+          onClick={() => {
+            onResolve(true);
+          }}
+        >
+          Keep my draft
+        </Button>
+      </div>
+    </section>
+  );
 }
 
 export function EntryEditor({
@@ -55,7 +150,7 @@ export function EntryEditor({
   phone,
   canAttach,
   removedSecrets = 0,
-  conflict: changed,
+  conflict,
   onResolveConflict,
   availableFolders,
   today,
@@ -76,8 +171,8 @@ export function EntryEditor({
   phone: boolean;
   canAttach: boolean;
   removedSecrets?: number;
-  conflict?: { body: string; who: string; date: string };
-  onResolveConflict?: () => void;
+  conflict?: { latest: EntryParts; who: string; date: string };
+  onResolveConflict?: (keep: boolean) => void;
   availableFolders: readonly (string | KnowledgeFolderOption)[];
   today: string;
   entryHref: (id: string) => string | undefined;
@@ -89,15 +184,6 @@ export function EntryEditor({
   canMarkRule?: boolean;
 }) {
   const [secrets, setSecrets] = useState(removedSecrets);
-  const [acknowledged, setAcknowledged] = useState<typeof changed>();
-  if (!changed && acknowledged) setAcknowledged(undefined);
-  const conflict =
-    changed &&
-    (changed.body !== acknowledged?.body ||
-      changed.who !== acknowledged.who ||
-      changed.date !== acknowledged.date)
-      ? changed
-      : undefined;
   const [error, setError] = useState("");
   const [customFolders, setCustomFolders] = useState<string[]>([]);
   const [newFolder, setNewFolder] = useState("");
@@ -131,7 +217,6 @@ export function EntryEditor({
   const placementId = useId();
   const size = phone ? "touch" : "lg";
   const showLimit = canMarkRule && (draft.rule || initial.rule);
-  const latest = changed?.body ?? initial.body;
   const path = draft.folder + " › " + draft.name;
   const folderEntries = creating
     ? entries
@@ -514,56 +599,16 @@ export function EntryEditor({
           ))}
       </div>
       {conflict && (
-        <section
-          className={css.conflict}
-          aria-label="Entry changed since you opened it"
-        >
-          <h2>Entry changed since you opened it</h2>
-          <DiffView
-            path={draft.folder}
-            title={draft.name}
-            header="legend"
-            surface="embedded"
-            className={css.conflictDiff}
-            changes={[
-              {
-                byline: (
-                  <span className={css.identity}>
-                    <Face name={conflict.who} />
-                    <span>
-                      {conflict.who}
-                      <span className={css.unbroken}> · {conflict.date}</span>
-                    </span>
-                  </span>
-                ),
-                body: { before: initial.body, after: latest },
-              },
-            ]}
-          />
-          <div className={css.decisionActions} data-phone={phone || undefined}>
-            <Button
-              size={phone ? "page-action" : size}
-              variant="primary"
-              onClick={() => {
-                update({ ...draft, body: latest });
-                setAcknowledged({ ...conflict });
-                onResolveConflict?.();
-              }}
-            >
-              Use latest version
-            </Button>
-            <Button
-              size={phone ? "page-action" : size}
-              variant="secondary"
-              onClick={() => {
-                setAcknowledged({ ...conflict });
-                onResolveConflict?.();
-              }}
-            >
-              Keep my draft
-            </Button>
-          </div>
-        </section>
+        <ConflictSection
+          conflict={conflict}
+          initial={initial}
+          draft={draft}
+          phone={phone}
+          onResolve={(keep) => {
+            setError("");
+            onResolveConflict?.(keep);
+          }}
+        />
       )}
       <MarkdownEditor
         value={draft.body}

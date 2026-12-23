@@ -75,6 +75,67 @@ export const ChangedSinceOpenedPhone: Story = {
   ...story("changed-since-opened", true),
   name: "Changed since opened on a phone",
 };
+export const ChangedMoved: Story = {
+  ...story("changed-moved"),
+  name: "Changed since opened · moved",
+};
+export const ChangedMovedPhone: Story = {
+  ...story("changed-moved", true),
+  name: "Changed since opened · moved on a phone",
+};
+export const ChangedTitleSummary: Story = {
+  ...story("changed-title-summary"),
+  name: "Changed since opened · title and summary",
+};
+export const ChangedTitleSummaryPhone: Story = {
+  ...story("changed-title-summary", true),
+  name: "Changed since opened · title and summary on a phone",
+};
+export const ChangedKind: Story = {
+  ...story("changed-kind"),
+  name: "Changed since opened · now a Rule",
+};
+export const ChangedKindPhone: Story = {
+  ...story("changed-kind", true),
+  name: "Changed since opened · now a Rule on a phone",
+};
+export const ChangedBodySummary: Story = {
+  ...story("changed-body-summary"),
+  name: "Changed since opened · body and summary",
+};
+export const ChangedBodySummaryPhone: Story = {
+  ...story("changed-body-summary", true),
+  name: "Changed since opened · body and summary on a phone",
+};
+export const ChangedLong: Story = {
+  ...story("changed-long"),
+  name: "Changed since opened · long body",
+};
+export const ChangedLongPhone: Story = {
+  ...story("changed-long", true),
+  name: "Changed since opened · long body on a phone",
+};
+function resolveMove(choice: string, publishable: boolean): Story["play"] {
+  return async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: choice }));
+    await expect(
+      canvas.getByRole("combobox", { name: "Folder" }),
+    ).toHaveTextContent("Support");
+    const publish = canvas.getByRole("button", { name: "Publish" });
+    if (publishable) await expect(publish).toBeEnabled();
+    else await expect(publish).toBeDisabled();
+  };
+}
+export const ChangedMovedUseLatest: Story = {
+  ...story("changed-moved"),
+  name: "Changed since opened · use latest",
+  play: resolveMove("Use latest version", false),
+};
+export const ChangedMovedKeepDraft: Story = {
+  ...story("changed-moved"),
+  name: "Changed since opened · keep my draft",
+  play: resolveMove("Keep my draft", true),
+};
 export const Publish: Story = {
   ...story("publish"),
   name: "Publish confirmation",

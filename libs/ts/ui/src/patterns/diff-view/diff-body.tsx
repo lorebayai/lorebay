@@ -47,7 +47,8 @@ export function DiffMark({
   const Mark = kind === "addition" ? "ins" : "del";
   return (
     <Mark className={styles[kind]} data-variant={variant}>
-      <VisuallyHidden>
+      {/* The English label must not set the direction of a dir="auto" parent. */}
+      <VisuallyHidden dir="ltr">
         {kind === "addition" ? " added: " : " removed: "}
       </VisuallyHidden>
       {children}
