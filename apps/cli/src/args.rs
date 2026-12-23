@@ -1201,7 +1201,7 @@ pub(crate) enum SpaceCommand {
     },
     /// Set the space later commands on this device act in.
     Use {
-        #[arg(help = "Space slug or <namespace>/<space>")]
+        #[arg(help = "Space ID, slug or <namespace>/<space>")]
         space: String,
     },
 }
