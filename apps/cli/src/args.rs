@@ -1216,8 +1216,8 @@ pub(crate) enum PersonCommand {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum ProfileCommand {
-    /// Change your name, username or time zone.
-    #[command(group(ArgGroup::new("profile_changes").required(true).multiple(true).args(["name", "username", "time_zone"])))]
+    /// Change your name, username, time zone or email.
+    #[command(group(ArgGroup::new("profile_changes").required(true).multiple(true).args(["name", "username", "time_zone", "email"])))]
     Change {
         #[arg(long, help = "New name")]
         name: Option<String>,
@@ -1225,6 +1225,8 @@ pub(crate) enum ProfileCommand {
         username: Option<String>,
         #[arg(long, value_name = "ZONE", help = "New IANA time zone")]
         time_zone: Option<String>,
+        #[arg(long, value_name = "ADDRESS", help = "New email address")]
+        email: Option<String>,
     },
     /// Show your name, username, email and time zone.
     Show,

@@ -250,7 +250,6 @@ async fn help_and_usage_use_documented_exit_codes() {
         vec!["person", "change", "person-id"],
         vec!["person", "change", "person-id", "--role", "owner", "--json"],
         vec!["profile", "change"],
-        vec!["profile", "change", "--email", "user@example.com"],
         vec!["open"],
     ] {
         let output = server.run(&arguments).await;
