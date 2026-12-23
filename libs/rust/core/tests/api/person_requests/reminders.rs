@@ -22,7 +22,8 @@ use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, LeaseKey, ProcessRole, RunMode, RunnerSettings,
 };
 use lorebay_types::{Clock, Parts, unix_millis};
-use sea_orm::DatabaseTransaction;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -321,12 +322,23 @@ async fn skips_opened(fixture: &Fixture) -> anyhow::Result<()> {
     assert!(reminder_events(&fixture.database).await?.is_empty());
 
     change_space_member_role(&state, &fixture.person, SPACE, "bob", SpaceRole::Viewer).await?;
+    // It left bob, so it waits on them unopened should it come back.
+    assert_eq!(stored_openings(&fixture.database).await?, 0);
     run_reminders_cursor(&state).await?;
     let reminders = reminder_events(&fixture.database).await?;
     let new_waiter = Uuid::parse_str(&fixture.person.person_id)?;
     assert_eq!(reminders.len(), 1);
     assert_eq!(reminders[0].recipients, [new_waiter]);
     Ok(())
+}
+
+pub(super) async fn stored_openings(database: &DatabaseConnection) -> anyhow::Result<usize> {
+    let opened = Query::select()
+        .column(Alias::new("id"))
+        .from(Alias::new("space_person_request"))
+        .and_where(Expr::col(Alias::new("opened_by")).is_not_null())
+        .to_owned();
+    Ok(database.query_all(&opened).await?.len())
 }
 
 async fn skips_ineligible(fixture: &Fixture) -> anyhow::Result<()> {

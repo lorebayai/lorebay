@@ -4,13 +4,14 @@ use std::slice::from_ref;
 use chrono::{DateTime, Utc};
 use lorebay_database::cursor_timestamp;
 use lorebay_types::{KeysetPosition, SortKey};
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
     Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, LockBehavior, LockType, Order, Query,
     SelectStatement, SimpleExpr, WindowStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect, UpdateMany,
+    QueryFilter, QueryOrder, QuerySelect, Set, UpdateMany,
 };
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -342,7 +343,15 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await?;
         Ok(())
     }
-    pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
+    /// Stores `model`; a request that stops waiting on whoever opened it is unopened again.
+    pub async fn update(&self, mut model: ActiveModel) -> Result<Model, DbErr> {
+        let opener = model.opened_by.try_as_ref().copied().flatten();
+        let waiter = model.waits_on.try_as_ref();
+        if opener.is_some() && waiter.is_some_and(|waiter| *waiter != opener) {
+            model.opened_by = Set(None);
+            model.opened_at = Set(None);
+            model.opening_id = Set(None);
+        }
         model.update(self.connection).await
     }
     pub async fn locked(&self, space: &str, item: ItemRef<'_>) -> Result<Option<Model>, DbErr> {
@@ -510,6 +519,12 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .col_expr(Column::Reason, reason)
             .col_expr(Column::OpenTaskId, Expr::value(Option::<Uuid>::None))
             .col_expr(Column::WaitsOn, Expr::value(Option::<Uuid>::None))
+            .col_expr(Column::OpenedBy, Expr::value(Option::<Uuid>::None))
+            .col_expr(
+                Column::OpenedAt,
+                Expr::value(Option::<DateTimeWithTimeZone>::None),
+            )
+            .col_expr(Column::OpeningId, Expr::value(Option::<Uuid>::None))
             .col_expr(Column::DecidedBy, Expr::value(actor))
             .col_expr(Column::DecidedAt, Expr::value(stored_time(at)?))
             .filter(Column::Status.eq("pending")))
@@ -561,6 +576,22 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
                 value.finally(Expr::col(Column::WaitsOn)).into(),
             )
             .filter(Column::Id.is_in(changes.iter().map(|(id, _)| *id)))
+            .exec(self.connection)
+            .await?;
+        // As in `update`; a join can pass its lead and keep its waiter.
+        Entity::update_many()
+            .col_expr(Column::OpenedBy, Expr::value(Option::<Uuid>::None))
+            .col_expr(
+                Column::OpenedAt,
+                Expr::value(Option::<DateTimeWithTimeZone>::None),
+            )
+            .col_expr(Column::OpeningId, Expr::value(Option::<Uuid>::None))
+            .filter(Column::Id.is_in(changes.iter().map(|(id, _)| *id)))
+            .filter(
+                Column::WaitsOn
+                    .is_null()
+                    .or(Expr::col(Column::WaitsOn).ne(Expr::col(Column::OpenedBy))),
+            )
             .exec(self.connection)
             .await?;
         Ok(())

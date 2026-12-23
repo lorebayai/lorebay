@@ -834,7 +834,8 @@ fn request_opening_columns(table: &mut TableCreateStatement) {
                 .add(
                     Cond::all()
                         .add(Expr::col(SpacePersonRequest::OpenedBy).is_null())
-                        .add(Expr::col(SpacePersonRequest::OpenedAt).is_null()),
+                        .add(Expr::col(SpacePersonRequest::OpenedAt).is_null())
+                        .add(Expr::col(SpacePersonRequest::OpeningId).is_null()),
                 )
                 .add(
                     Cond::all()

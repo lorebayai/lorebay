@@ -3,12 +3,12 @@ use sea_orm::{IntoActiveModel, Set};
 use uuid::Uuid;
 
 use super::person_request_list::PersonRequestListItem;
-use super::request_decide::{event_parts, lock_pickup, open_request_spaces};
+use super::request_decide::{ReaderWrite, event_parts, lock_for_reader, open_request_spaces};
 use super::space_state::open_spaces_for;
 use super::stored::{require_stored_id, stored_id, stored_time};
 use super::{
     PersonRequest, PersonRequestError, PersonRequestStatus, SpaceAccessError, TaskAccessError,
-    TaskError, TaskRead, TaskState,
+    TaskError, TaskRead, TaskState, TenantError,
 };
 use crate::repository::{PersonRequestRepository, TaskRepository};
 use crate::{ActorChannel, Caller, LibraryState, SpaceEntry, Write, WriteOperation};
@@ -33,10 +33,8 @@ pub async fn record_request_opening_if_needed(
         })
         .await
     {
-        // A side write never fails the read it follows.
-        Err(PersonRequestError::Access(
-            SpaceAccessError::Archived { .. } | SpaceAccessError::Held { .. },
-        )) => Ok(()),
+        Err(PersonRequestError::NotFound) => Ok(()),
+        Err(PersonRequestError::Access(error)) if ends_quietly(&error) => Ok(()),
         result => result,
     }
 }
@@ -63,14 +61,13 @@ pub async fn record_task_opening_if_needed(
                 .connection(handle.transaction())
                 .build()
                 .by_random_id(task.task_id.expose())
-                .await?
-                .ok_or(TaskError::NotFound)?;
+                .await?;
             Ok::<_, TaskError>(row)
         })
         .await?;
-    if row.sponsor_opened_at.is_some() {
+    let Some(row) = row.filter(|row| row.sponsor_opened_at.is_none()) else {
         return Ok(());
-    }
+    };
     let space = stored_id(&read.space.id).ok_or(TaskError::NotFound)?;
     match state
         .run_retrying_write(async move |write| {
@@ -78,11 +75,20 @@ pub async fn record_task_opening_if_needed(
         })
         .await
     {
-        Err(TaskError::Access(TaskAccessError::Space(
-            SpaceAccessError::Archived { .. } | SpaceAccessError::Held { .. },
-        ))) => Ok(()),
+        Err(TaskError::Access(TaskAccessError::Space(error))) if ends_quietly(&error) => Ok(()),
         result => result,
     }
+}
+
+// A side write never fails the read it follows, and by then its space may be shut or gone.
+fn ends_quietly(error: &SpaceAccessError) -> bool {
+    matches!(
+        error,
+        SpaceAccessError::Archived { .. }
+            | SpaceAccessError::Held { .. }
+            | SpaceAccessError::NotFound
+            | SpaceAccessError::Tenant(TenantError::NotFound)
+    )
 }
 
 // An agent never opens; a person's web read counts only when the page says it is on screen.
@@ -117,9 +123,11 @@ async fn record_request_opening(
         .read_in_tenant(&caller.tenant_id, request)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    let (row, role) = lock_pickup(write, caller, (&discovered, request)).await?;
+    let (row, role) =
+        lock_for_reader(write, caller, (&discovered, request), ReaderWrite::Opening).await?;
     let entry = role.map_or(SpaceEntry::Other, SpaceEntry::Target);
-    open_request_spaces(write, &row, entry, Some(caller)).await?;
+    // No caller, as for a pickup: the waiter need not see a space the request is attached to.
+    open_request_spaces(write, &row, entry, None).await?;
     let person = require_stored_id(caller.person_id())?;
     if row.status != "pending" || row.waits_on != Some(person) || row.opened_by == Some(person) {
         write.finish_without_record();
@@ -152,7 +160,7 @@ async fn record_task_opening(
     (space, task): (Uuid, Uuid),
 ) -> Result<(), TaskError> {
     write.begin_side_write(caller, WriteOperation::MarkRequestOpened)?;
-    open_spaces_for(write, &[space], SpaceEntry::Other, Some(caller)).await?;
+    open_spaces_for(write, &[space], SpaceEntry::Other, None).await?;
     let tenant = require_stored_id(&caller.tenant_id)?;
     let person = require_stored_id(caller.person_id())?;
     let now = stored_time(write.now_millis()?)?;

@@ -785,12 +785,17 @@ async fn assert_only_sponsor_opens(fixture: &Fixture, task: &CreatedTask, agent:
         channel: Some(ActorChannel::Cli),
         ..fixture.person.clone()
     };
+    // The space's Owner reads the task too, and is not its sponsor.
+    let owner = Caller {
+        channel: Some(ActorChannel::Cli),
+        ..fixture.person.clone()
+    };
     let opened = Query::select()
         .column(Alias::new("sponsor_opened_at"))
         .from(Alias::new("space_task"))
         .and_where(Expr::col(Alias::new("sponsor_opened_at")).is_not_null())
         .to_owned();
-    for (caller, expected) in [(agent, 0), (&sponsor, 1)] {
+    for (caller, expected) in [(agent, 0), (&owner, 0), (&sponsor, 1)] {
         let read = read_task_by_id(&fixture.state, caller, task.task_id.expose(), None)
             .await
             .unwrap();

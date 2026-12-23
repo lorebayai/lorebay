@@ -9,8 +9,8 @@ use lorebay_core::{
     admit_named_agent, agent_join_code, approve_request_in_namespace, ask_approval, ask_request,
     create_space, create_space_as_owner, decide_agent_join_in, decline_request_in_namespace,
     delete_tenant, list_waiting_requests, read_agent_admissions, read_agent_session_start_spaces,
-    read_person_request_by_id, read_space, remove_agent, withdraw_host_request,
-    withdraw_person_request,
+    read_person_request_by_id, read_space, record_request_opening_if_needed, remove_agent,
+    withdraw_host_request, withdraw_person_request,
 };
 use lorebay_jobs::{InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings};
 use lorebay_storage::{ErasureRegistry, Root};
@@ -32,7 +32,7 @@ use super::super::helpers::{
     Fixture, Gate, Gates, Pause, SPACE, next_pid, wait_for_events, with_postgres, with_sqlite,
 };
 use super::super::task_claims::StepClock;
-use super::reminders::run_reminders_cursor;
+use super::reminders::{run_reminders_cursor, stored_openings};
 use super::writes::{member, person};
 
 const KIND_NAME: &str = "test.held_join";
@@ -226,6 +226,34 @@ async fn web_host(fixture: &Fixture, username: &str) -> anyhow::Result<Caller> {
         channel: Some(ActorChannel::Web),
         ..person(fixture, username).await?
     })
+}
+
+#[tokio::test]
+async fn record_request_opening_stores_nothing_when_attached_space_is_held() {
+    with_postgres(async |fixture| open_held_join(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| open_held_join(fixture).await.unwrap()).await;
+}
+
+// The host waiter is no member of the held space, so a hold told to them reads as not found.
+async fn open_held_join(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let mut host = web_host(fixture, "bob").await?;
+    host.channel = Some(ActorChannel::Cli);
+    let host_id = Uuid::parse_str(&host.person_id)?;
+    let (state, _, _) = held_state(fixture, host_id, false, None);
+    let agent_id = Uuid::now_v7().to_string();
+    let (_, pending) =
+        join_held_agent(&state, &fixture.person, SPACE, (&agent_id, "Held", true)).await?;
+    let space = read_space(&state, &fixture.person, SPACE).await?;
+    let scope = lorebay_core::SpaceHoldScope::Space(Uuid::parse_str(&space.id)?);
+    hold_for_review(&state, &fixture.person.tenant_id, scope).await?;
+    let request = pending.request.unwrap();
+    let (read, _) = read_person_request_by_id(&state, &host, &request).await?;
+
+    record_request_opening_if_needed(&state, &host, &read, None).await?;
+
+    assert_eq!(stored_openings(&fixture.database).await?, 0);
+    Ok(())
 }
 
 #[tokio::test]
