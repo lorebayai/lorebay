@@ -7,6 +7,7 @@ import { currentSettingsItem } from "../routes/settings";
 import type { NavEntry } from "../slots";
 import { FrameWebBase } from "./app-frame";
 import { FrameContext } from "./frame-context";
+import { FrameOfflineNotice } from "./frame-offline-notice";
 import { AddressStateView } from "./not-found/address-state-view";
 import { ErrorState } from "@lorebay/ui/error-state";
 import styles from "./settings-frame.module.css";
@@ -141,6 +142,7 @@ export function SettingsReadFailure({
   if (sectionTitle)
     return (
       <SettingsSection title={sectionTitle}>
+        <FrameOfflineNotice />
         <ErrorState
           className={styles.sectionFailure}
           variant="error"

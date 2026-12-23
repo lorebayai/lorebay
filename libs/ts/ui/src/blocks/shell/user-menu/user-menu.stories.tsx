@@ -258,6 +258,11 @@ export const SettingsIndexOnAPhone: StoryObj = {
               external: true,
             },
           ],
+          helpLine: (
+            <a href="mailto:help@lorebay.example.com">
+              Email us help@lorebay.example.com
+            </a>
+          ),
           onNavigate: (event) => {
             event.preventDefault();
           },

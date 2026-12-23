@@ -8,6 +8,7 @@ import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence
 
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { OfflineNotice } from "../../../../shell/state-view";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { Avatar, AvatarFallback, AvatarImage } from "@lorebay/ui/avatar";
 import { Button } from "@lorebay/ui/button";
 import { Link } from "@lorebay/ui/link";
@@ -370,7 +371,11 @@ function ProfileContent({
 
   return (
     <>
-      {offline && <OfflineNotice onRetry={props.onRetry} />}
+      {offline ? (
+        <OfflineNotice onRetry={props.onRetry} />
+      ) : (
+        <FrameOfflineNotice />
+      )}
       <div
         ref={profile}
         className={styles.profile}

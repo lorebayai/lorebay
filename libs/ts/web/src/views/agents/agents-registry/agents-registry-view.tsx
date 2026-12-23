@@ -8,6 +8,7 @@ import {
   RegistryListRow,
 } from "@lorebay/ui/agent-registry";
 import { BulkAction, BulkActionBar } from "@lorebay/ui/bulk-action-bar";
+import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
 import { Button } from "@lorebay/ui/button";
 import { Checkbox, CheckboxIndicator } from "@lorebay/ui/checkbox";
 import { Delayed } from "@lorebay/ui/delayed";
@@ -804,7 +805,7 @@ function RegistryScope({
   return (
     <section className={styles.stage} aria-label="Agents">
       {agentRegistryTop}
-      {stale && <OfflineNotice onRetry={onRetry} />}
+      {stale ? <OfflineNotice onRetry={onRetry} /> : <FrameOfflineNotice />}
       {noAgents ? (
         <PageListState
           title="No agents yet"
