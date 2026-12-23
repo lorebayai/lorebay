@@ -1,0 +1,183 @@
+use std::collections::BTreeMap;
+
+use axum::Json;
+use axum::extract::{Request, State};
+use axum::http::HeaderMap;
+use axum::response::{IntoResponse, Response};
+use lorebay_http::{
+    IdempotencyCaller, IdempotencyKey, RouteCall, WriteResult, feature_unsupported,
+};
+use lorebay_problem::ProblemDocument;
+use lorebay_types::Secret;
+use serde_json::{Value, json};
+use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
+
+use super::sessions::{EndedCounts, SessionsEnded};
+use crate::AuthState;
+use crate::caller::{SignedInAccount, bearer};
+use crate::domain::named_agents::build_keyed_write;
+use crate::domain::password_change::{PasswordChangeError, PasswordRecovery, recover_password};
+use crate::domain::recovery_proof::{hash_reference, recovery_flow};
+use crate::oauth::no_store_headers;
+use crate::problem::{AuthProblem, field_problem, internal_problem, read_json};
+use crate::repository::session::SessionRepository;
+
+/// The documented body; the handler reads it by member to tell the branches apart.
+#[derive(Clone, Debug, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[expect(dead_code, reason = "utoipa request body schema")]
+pub(crate) struct ChangePasswordRequest {
+    /// The new password.
+    #[schema(value_type = String)]
+    password: Secret<String>,
+    /// Reference from the sign-in that recovered the account.
+    #[schema(value_type = String, min_length = 1)]
+    recovery_reference: Secret<String>,
+}
+
+#[utoipa::path(
+    patch, path = "/v1/me/password", operation_id = "change_password",
+    params(("Idempotency-Key" = String, Header, description = "UUIDv7 for retrying the same password")),
+    request_body = ChangePasswordRequest,
+    responses(
+        (status = 200, body = WriteResult<SessionsEnded>, headers(("Cache-Control" = String, description = "no-store"))),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; session.ended; caller.account_deleted", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.browser_only; session.fresh_sign_in_required; session.provider_sign_in_required; Host caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; password.unchanged; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+    ),
+    extensions(("x-internal" = json!(true))),
+)]
+pub(crate) async fn change(
+    State(state): State<AuthState>,
+    caller: Result<SignedInAccount, AuthProblem>,
+    key: Option<IdempotencyKey>,
+    headers: HeaderMap,
+    request: Request,
+) -> Result<Response, AuthProblem> {
+    let mut body: BTreeMap<String, Secret<Value>> = read_json(request, &state).await?;
+    let code = body.remove("code");
+    let reference = body.remove("recovery_reference");
+    require_built_branch(&state, &caller, code.is_some(), reference.is_some()).await?;
+    let Some(flow) = recovery_flow(&state) else {
+        return Err(feature_unsupported("recovery").into());
+    };
+    let caller = caller?;
+    let Some(key) = key else {
+        return Err(field_problem(
+            "Idempotency-Key",
+            "required",
+            "Send an Idempotency-Key to do this.",
+        )
+        .into());
+    };
+    let password = string_field("password", body.remove("password"))?;
+    let reference = reference.map(reference_field).transpose()?;
+    if let Some(field) = body.keys().next() {
+        return Err(field_problem(field, "invalid", format!("`{field}` is not accepted.")).into());
+    }
+    let reference = reference.ok_or(PasswordChangeError::Unproven)?;
+
+    let hash_key = &state.identity.hash_key;
+    let reference_hash = hash_reference(hash_key, &reference);
+    // Keyed hashes let a changed body conflict without storing the password.
+    let digest_body = json!({
+        "password": hash_key.keyed_hash(PASSWORD_LABEL, password.expose()),
+        "recovery_reference": reference_hash,
+    });
+    let call = RouteCall::builder()
+        .method("PATCH")
+        .route("/v1/me/password")
+        .object_ids(vec![caller.account_id, caller.session_id])
+        .build();
+    let write = build_keyed_write(
+        IdempotencyCaller::Account(caller.account_id),
+        &digest_body,
+        key,
+        call,
+        state.clock.now(),
+    )
+    .map_err(|error| internal_problem(error.as_ref(), "password change claim"))?;
+    let recovery = PasswordRecovery::builder()
+        .account_id(caller.account_id)
+        .session_id(caller.session_id)
+        .credential(bearer(&headers))
+        .password(password)
+        .reference_hash(reference_hash)
+        .write(write)
+        .build();
+    let ended = recover_password(&state, flow, recovery).await?;
+    let ended = EndedCounts::builder()
+        .browsers(ended.browsers)
+        .cli_sign_ins(ended.cli_sign_ins)
+        .tokens(ended.tokens)
+        .build();
+    let body = SessionsEnded::builder().ended(ended).build();
+    Ok((no_store_headers(), Json(WriteResult::done(body))).into_response())
+}
+
+const PASSWORD_LABEL: &str = "auth.password_change";
+
+/// A code asks for a setup link's password and no proof for Settings, and neither is built.
+async fn require_built_branch(
+    state: &AuthState,
+    caller: &Result<SignedInAccount, AuthProblem>,
+    has_code: bool,
+    has_reference: bool,
+) -> Result<(), AuthProblem> {
+    match (has_code, has_reference) {
+        (true, true) => Err(field_problem(
+            "code",
+            "invalid",
+            "Send a setup code or a recovery reference, not both.",
+        )
+        .into()),
+        (true, false) => Err(feature_unsupported("sign_in").into()),
+        (false, true) => Ok(()),
+        (false, false) if is_recovery_session(state, caller).await? => Ok(()),
+        (false, false) => Err(feature_unsupported("sign_in_security").into()),
+    }
+}
+
+async fn is_recovery_session(
+    state: &AuthState,
+    caller: &Result<SignedInAccount, AuthProblem>,
+) -> Result<bool, AuthProblem> {
+    let Ok(caller) = caller else {
+        return Ok(false);
+    };
+    let session = SessionRepository::builder()
+        .connection(state.database.connection())
+        .build()
+        .by_id(caller.session_id)
+        .await
+        .map_err(|error| internal_problem(&error, "password change session"))?;
+    Ok(session.is_some_and(|session| session.recovery_expires_at.is_some()))
+}
+
+fn string_field(field: &str, value: Option<Secret<Value>>) -> Result<Secret<String>, AuthProblem> {
+    match value.as_ref().map(Secret::expose) {
+        Some(Value::String(value)) => Ok(Secret::from(value.clone())),
+        _ => Err(field_problem(field, "invalid", "Send a string.").into()),
+    }
+}
+
+fn reference_field(value: Secret<Value>) -> Result<Secret<String>, AuthProblem> {
+    string_field("recovery_reference", Some(value))
+        .ok()
+        .filter(|reference| !reference.expose().trim().is_empty())
+        .ok_or_else(|| {
+            field_problem(
+                "recovery_reference",
+                "invalid",
+                "Send the recovery reference.",
+            )
+            .into()
+        })
+}

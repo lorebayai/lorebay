@@ -350,6 +350,7 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         "/v1/me/profile" => &["web_api", "profile"],
         "/v1/me/account" => &["sign_in", "sign_up"],
         "/v1/me/bot-checks" => &["sign_in", "sign_up", "recovery"],
+        "/v1/me/password" => &["recovery"],
         "/v1/me/identities" | "/v1/me/identities/{identity}" => identity_surfaces(path, method),
         "/v1/me/sessions" if method == "get" => &["web_api", "sign_in_security"],
         "/v1/me/sessions/{session}" => &["web_api", "sign_in", "sign_in_security"],

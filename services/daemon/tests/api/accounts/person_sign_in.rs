@@ -1074,6 +1074,8 @@ async fn assert_refresh_openapi(server: &Server) {
         .unwrap();
     assert!(repeated["paths"].get("/v1/me/sessions/refresh").is_none());
     assert!(internal["paths"]["/v1/sign-in"]["delete"].is_object());
+    assert!(internal["paths"]["/v1/me/password"]["patch"].is_object());
+    assert!(repeated["paths"].get("/v1/me/password").is_none());
     let public = server.get("/api/v1/openapi.json").await;
     assert_eq!(public.status(), StatusCode::OK);
     let public: Value = public.json().await.unwrap();

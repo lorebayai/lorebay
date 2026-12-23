@@ -28,18 +28,22 @@ use super::stored::{DAY_MILLIS, stored_time, truncate_hour};
 use super::token::{TokenKind, TokenSubject};
 use super::write::{PreparedWrite, finish_write};
 use crate::AuthState;
+use crate::database_accounts::canonical_login;
 use crate::entity::{account, session};
 use crate::fresh_sign_in::{FreshProof, bind_challenge};
 use crate::hosted::DeviceHeaders;
 use crate::inbound::{AccountEvent, AccountEventKind, InboundError, append_account_event};
 use crate::rate_limit::{RateLimitError, reset_rate_limit};
 use crate::repository::account::AccountRepository;
+use crate::repository::account_password::AccountPasswordRepository;
 use crate::repository::device::{DeviceRepository, DeviceUpsert};
 use crate::repository::session::SessionRepository;
 
 const CLIENT_AGENT_MAX_BYTES: usize = 512;
 const DEVICE_ID_BYTES: usize = 32;
 const DEVICE_ID_CHARS: usize = 43;
+
+type PasswordAge = (Uuid, Option<DateTimeWithTimeZone>);
 
 /// The browser and system of a `Lorebay-Client-Agent` value, from the fixed list.
 pub fn parse_client_agent(agent: Option<&str>) -> (Option<&'static str>, Option<&'static str>) {
@@ -176,6 +180,8 @@ pub(crate) async fn create_password_session(
     state: &AuthState,
     input: PasswordSessionInput<'_>,
 ) -> Result<SessionCreated, SessionError> {
+    // Read before the check, so it is never newer than the password the check verifies.
+    let checked = password_set_at(state, &input.login).await?;
     let (address_key, account_id) =
         check_password_attempt(state, input.address, &input.login, &input.password)
             .await
@@ -186,14 +192,13 @@ pub(crate) async fn create_password_session(
         .device_id(input.device_id)
         .client_agent(input.client_agent)
         .build();
-    let outcome = write_session_and_device(
-        state,
-        &transaction,
-        account_id,
-        &device,
-        input.fresh_challenge.as_ref(),
-    )
-    .await
+    let outcome = match require_same_password(state, &transaction, account_id, checked).await {
+        Ok(()) => {
+            let challenge = input.fresh_challenge.as_ref();
+            write_session_and_device(state, &transaction, account_id, &device, challenge).await
+        }
+        Err(error) => Err(error),
+    }
     .map(|created| {
         let record = account_scoped_record(
             WriteOperation::CreateSession,
@@ -208,6 +213,52 @@ pub(crate) async fn create_password_session(
         .await
         .map_err(rate_limit_unavailable)?;
     Ok(created)
+}
+
+fn holds_passwords(state: &AuthState) -> bool {
+    let store = state.identity.account_store.clone();
+    store.database_accounts().is_some()
+}
+
+/// The account a login names now and when its password was set.
+async fn password_set_at(state: &AuthState, login: &str) -> Result<Option<PasswordAge>, DbErr> {
+    if !holds_passwords(state) {
+        return Ok(None);
+    }
+    let row = AccountRepository::builder()
+        .connection(state.database.connection())
+        .build()
+        .login_row(&canonical_login(login), &state.identity.hash_key)
+        .await?;
+    Ok(row.map(|(id, _, set_at)| (id, set_at)))
+}
+
+/// Refuses a sign-in whose password changed since its check: that change's sign-outs missed it.
+/// A login can move to another account, so the account ID must match too.
+async fn require_same_password(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+    checked: Option<PasswordAge>,
+) -> Result<(), SessionError> {
+    if !holds_passwords(state) {
+        return Ok(());
+    }
+    // The account lock orders this read after any password change.
+    AccountRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_for_no_key_update(account_id)
+        .await?;
+    let set_at = AccountPasswordRepository::builder()
+        .connection(transaction)
+        .build()
+        .set_at(account_id)
+        .await?;
+    if checked != Some((account_id, set_at)) {
+        return Err(SessionError::Failed);
+    }
+    Ok(())
 }
 
 fn map_attempt_error(state: &AuthState, error: PasswordAttemptError) -> SessionError {
@@ -303,6 +354,10 @@ async fn insert_password_session(
             qualifying_method: Set(Some("password".to_owned())),
             fresh_challenge: Set(fresh_challenge),
             refresh_token_hash: Set(Some(sha256_hex(created.refresh_token.expose()))),
+            recovery_hash: Set(None),
+            recovery_expires_at: Set(None),
+            recovery_key: Set(None),
+            recovery_digest: Set(None),
         })
         .await?;
     Ok(())

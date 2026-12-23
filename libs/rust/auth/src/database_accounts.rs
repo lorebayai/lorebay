@@ -122,7 +122,7 @@ impl DatabaseAccounts {
             .build()
             .login_row(&login, &bound.hash_key)
             .await?;
-        let stored = row.and_then(|(id, hash)| hash.map(|hash| (id, hash)));
+        let stored = row.and_then(|(id, hash, _)| hash.map(|hash| (id, hash)));
         let hash = stored
             .as_ref()
             .map_or(&bound.dummy_hash, |(_, hash)| hash)

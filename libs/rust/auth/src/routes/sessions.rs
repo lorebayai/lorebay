@@ -5,10 +5,11 @@ use axum::extract::{Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
+use chrono::{DateTime, Utc};
 use lorebay_core::CallerError;
-use lorebay_http::{ApiTime, ClientIp, check_idempotency_headers, malformed};
+use lorebay_http::{ApiTime, ClientIp, check_idempotency_headers, feature_unsupported, malformed};
 use lorebay_problem::ProblemDocument;
-use lorebay_types::Secret;
+use lorebay_types::{Secret, Surface};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use typed_builder::TypedBuilder;
@@ -16,9 +17,11 @@ use utoipa::ToSchema;
 
 use super::present_field;
 use crate::AuthState;
+use crate::account_store::FlowMode;
 use crate::bot_check::verify_bot_check;
 use crate::caller::bearer;
 use crate::domain::person_sign_in::{self, Tokens};
+use crate::domain::recovery_proof::recovery_flow;
 use crate::domain::session::{
     PasswordSessionInput, SessionCreated, create_password_session, valid_device_id,
 };
@@ -62,6 +65,10 @@ struct SessionFields {
     #[serde(default, deserialize_with = "present_field")]
     #[schema(value_type = Option<String>, nullable = false, min_length = 1)]
     password: Option<Secret<Value>>,
+    /// When a recovery link's password reset lapses, at most an hour ahead; only for `hosted`.
+    #[serde(default, deserialize_with = "present_field")]
+    #[schema(value_type = Option<String>, format = DateTime, nullable = false)]
+    recovery_expires_at: Option<Value>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -76,6 +83,15 @@ pub(crate) struct CreateSessionResponse {
     #[schema(nullable = false)]
     expires_at: Option<ApiTime>,
     outcome: WriteOutcome,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    recovery_expires_at: Option<ApiTime>,
+    /// Proves the recovery to `change_password`; only on the response that recorded the session.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, nullable = false)]
+    recovery_reference: Option<Secret<String>>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>, nullable = false)]
@@ -146,6 +162,9 @@ impl From<SessionCreated> for CreateSessionResponse {
 impl From<HostedSessionError> for AuthProblem {
     fn from(error: HostedSessionError) -> Self {
         match error {
+            error @ HostedSessionError::RecoveryExpiry => {
+                field_problem("recovery_expires_at", "invalid", error.to_string()).into()
+            }
             HostedSessionError::Inbound(error) => Self::from(error),
             HostedSessionError::Internal(error) => {
                 internal_problem(error.as_ref(), "hosted session creation").into()
@@ -233,7 +252,7 @@ pub(crate) async fn create(
                     field_problem("method", "invalid", "Unsupported sign-in method.").into(),
                 );
             }
-            if let Some(field) = request.extra.keys().next() {
+            if let Some(field) = unaccepted_password_member(&request) {
                 return Err(unaccepted_field(field));
             }
             create_password(
@@ -311,6 +330,7 @@ async fn create_hosted(
     request: &SessionFields,
     fresh_challenge: Option<Secret<&str>>,
 ) -> Result<Response, AuthProblem> {
+    let recovery_expires_at = recovery_claim(state, request)?;
     let forbidden = request
         .extra
         .keys()
@@ -322,7 +342,9 @@ async fn create_hosted(
         return Err(unaccepted_field(field));
     }
     let bearer = bearer(headers).ok_or_else(AuthProblem::unauthorized)?;
-    let hosted = start_hosted_session(state, &bearer, device, fresh_challenge).await?;
+    let recovery_expires_at = recovery_expires_at.map(parse_recovery_expiry).transpose()?;
+    let hosted =
+        start_hosted_session(state, &bearer, device, fresh_challenge, recovery_expires_at).await?;
     let status = if hosted.created {
         StatusCode::CREATED
     } else {
@@ -338,8 +360,49 @@ async fn create_hosted(
                 .signed_in_at(hosted.signed_in_at)
                 .build(),
         )
+        .recovery_expires_at(
+            hosted
+                .recovery
+                .as_ref()
+                .map(|proof| ApiTime(proof.expires_at)),
+        )
+        .recovery_reference(hosted.recovery.map(|proof| proof.reference))
         .build();
     Ok((status, no_store_headers(), Json(response)).into_response())
+}
+
+fn unaccepted_password_member(request: &SessionFields) -> Option<&str> {
+    let claim = request
+        .recovery_expires_at
+        .is_some()
+        .then_some("recovery_expires_at");
+    request.extra.keys().next().map(String::as_str).or(claim)
+}
+
+/// The claim's raw value, refused first where the store does not run recovery.
+fn recovery_claim<'a>(
+    state: &AuthState,
+    request: &'a SessionFields,
+) -> Result<Option<&'a Value>, AuthProblem> {
+    let Some(claim) = &request.recovery_expires_at else {
+        return Ok(None);
+    };
+    let released = &state.library.settings().released;
+    if !released.contains(Surface("recovery")) || recovery_flow(state) != Some(FlowMode::Hosted) {
+        return Err(feature_unsupported("recovery").into());
+    }
+    Ok(Some(claim))
+}
+
+fn parse_recovery_expiry(value: &Value) -> Result<DateTime<Utc>, AuthProblem> {
+    ApiTime::deserialize(value).map(|time| time.0).map_err(|_| {
+        field_problem(
+            "recovery_expires_at",
+            "invalid",
+            "Send a time such as 2026-01-01T00:00:00.000Z.",
+        )
+        .into()
+    })
 }
 
 fn password_field(value: Option<&Value>) -> Result<&str, AuthProblem> {

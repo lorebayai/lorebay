@@ -18,6 +18,7 @@ pub struct Model {
     pub email_verified_at: Option<DateTimeWithTimeZone>,
     pub hosted_change_claim_id: Option<Uuid>,
     pub hosted_change_claim_expires_at: Option<DateTimeWithTimeZone>,
+    pub hosted_change_claim_for_password: bool,
     pub username_confirmed_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text")]
     pub time_zone: String,

@@ -256,6 +256,10 @@ impl IdentityDriver {
         &self.harness.state
     }
 
+    pub fn state_without_recovery(&self) -> Result<AuthState> {
+        self.harness.without_recovery(self.state())
+    }
+
     pub fn host_state<T: CallerPolicy + ChangeConsumer + 'static>(
         &self,
         host: Arc<T>,

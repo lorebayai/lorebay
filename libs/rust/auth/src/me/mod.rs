@@ -1,7 +1,7 @@
 use std::convert::Infallible;
 
 use axum::extract::FromRef;
-use axum::routing::{MethodRouter, delete, get, post};
+use axum::routing::{MethodRouter, delete, get, patch, post};
 use axum::{Extension, Router};
 
 use lorebay_http::idempotency_layer;
@@ -23,8 +23,18 @@ where
 
 pub(crate) mod identities;
 pub(crate) mod namespaces;
+pub(crate) mod password;
 pub(crate) mod profile;
 pub(crate) mod sessions;
+
+/// Sets a forgotten password from a recovery session, behind `recovery`.
+pub fn password_route<S>() -> MethodRouter<S>
+where
+    AuthState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    patch(password::change).layer(idempotency_layer())
+}
 
 /// Reads ways to sign in, mounted behind `web_api` and `sign_in_security`.
 pub fn list_identities_route<S>() -> MethodRouter<S>

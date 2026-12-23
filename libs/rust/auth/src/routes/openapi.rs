@@ -41,6 +41,7 @@ use crate::me::{self, namespaces};
         username::accept,
         person_sign_in::log_out,
         me::read,
+        me::password::change,
         me::profile::change,
         me::identities::list,
         me::identities::add,
