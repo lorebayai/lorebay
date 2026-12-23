@@ -191,6 +191,7 @@ async function readPage<T>(
   return (await response.json()) as T;
 }
 
+// The card states route takes at most 100 ids.
 const CARD_BATCH = 100;
 
 function cardStateQueries(scope: Scope, ids: Iterable<string>, seen: boolean) {
