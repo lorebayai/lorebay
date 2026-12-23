@@ -124,7 +124,7 @@ pub async fn get_file_preview(
                     .for_version(found.row.id)
                     .await?;
                 let preview = file_preview(
-                    found.row.id,
+                    &found.row,
                     &found.name,
                     found.size,
                     &state.settings().preview_kinds,
@@ -348,7 +348,8 @@ fn recorded_rendition(
     jobs: &[render_job::Model],
     kind: RenditionKind,
 ) -> Result<RecordedRendition, PreviewError> {
-    let file_kind = match plan(&found.name, found.size, renderer) {
+    let scanned = found.row.scanned == Some(true);
+    let file_kind = match plan(&found.name, found.size, renderer, scanned) {
         Planned::Jobs(file_kind, kinds) if kinds.contains(&kind) => file_kind,
         _ => return Err(AgentFileError::NotFound.into()),
     };
@@ -398,7 +399,7 @@ async fn read_text(
 }
 
 // A removal since the read's snapshot takes the key or the object with it.
-fn gone_since_read(error: AgentFileError) -> AgentFileError {
+pub(super) fn gone_since_read(error: AgentFileError) -> AgentFileError {
     match error {
         AgentFileError::Storage(StorageError::ScopeErased(_) | StorageError::NotFound)
         | AgentFileError::VersionDeleted { .. } => AgentFileError::NotFound,
@@ -477,14 +478,14 @@ fn rendition_state(
 }
 
 pub(super) fn file_preview(
-    version_id: Uuid,
+    row: &version::Model,
     name: &str,
     size: u64,
     renderer: &[PreviewKind],
     jobs: &[render_job::Model],
 ) -> Result<FilePreview, anyhow::Error> {
     let mut preview = FilePreview {
-        version_id,
+        version_id: row.id,
         state: "preparing",
         reason: None,
         detail: None,
@@ -492,7 +493,7 @@ pub(super) fn file_preview(
         facts: Facts::default(),
         changed_slides: None,
     };
-    match plan(name, size, renderer) {
+    match plan(name, size, renderer, row.scanned == Some(true)) {
         Planned::Failed(reason) => {
             preview.state = "failed";
             preview.reason = Some(reason.code().into());

@@ -1,13 +1,16 @@
-//! The pack of a text rendition and the writes that record a preview attempt's outcome.
+//! The packs a rendition is stored from and the writes that record a preview attempt's outcome.
 
+use std::future::ready;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Result, anyhow};
 use bytes::BufMut;
+use futures_util::future::BoxFuture;
+use futures_util::{FutureExt, StreamExt, stream};
 use lorebay_renderer::{Facts, Pack, PreviewText, RenditionKind, write_pack};
 use lorebay_storage::{
-    Location, PurgeClass, StorageError, covering_tombstones, lock_scope_for_publish, record_bytes,
-    take_bytes,
+    ByteStream, Location, PurgeClass, StorageError, covering_tombstones, lock_scope_for_publish,
+    record_bytes, take_bytes,
 };
 use sea_orm::DatabaseTransaction;
 use serde_json::json;
@@ -33,6 +36,7 @@ pub(super) enum Failing {
     Attempt {
         id: Uuid,
         over_bound: bool,
+        reason: Reason,
     },
     /// The last attempt's claim lapsed without an answer.
     Lapsed,
@@ -45,6 +49,27 @@ pub(super) struct Rendition {
     pub bytes: Vec<u8>,
     pub parts: u32,
     pub facts: Facts,
+}
+
+/// A rendition on its way to storage: its pack's `size` bytes as they arrive, then its facts.
+#[derive(TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct RenditionStream {
+    pub bytes: ByteStream<'static>,
+    pub parts: u32,
+    pub size: u64,
+    pub facts: BoxFuture<'static, Result<Facts, AttemptFailure>>,
+}
+
+impl From<Rendition> for RenditionStream {
+    fn from(rendition: Rendition) -> Self {
+        Self {
+            parts: rendition.parts,
+            size: rendition.bytes.len() as u64,
+            bytes: stream::iter([Ok(rendition.bytes.into())]).boxed(),
+            facts: ready(Ok(rendition.facts)).boxed(),
+        }
+    }
 }
 
 /// Packs `text` as a `text` rendition keeping `facts`, refusing one that passes its bound while its JSON is written.
@@ -92,7 +117,7 @@ pub(super) async fn reserve_rendition(
         .lock(job.id)
         .await?
         .is_some_and(|row| is_current(&row, attempt));
-    let stands = current && version_stands(tx, job.version_id).await?;
+    let stands = current && version_stands(tx, job.version_id).await?.is_some();
     if stands {
         let due = SystemTime::from(database_now(tx).await?) + BYTES_DUE;
         record_bytes(tx, location, PurgeClass::Hour, due).await?;
@@ -106,7 +131,7 @@ pub(super) async fn record_rendition(
     write: &mut Write<'_>,
     job: &render_job::Model,
     (attempt, location): (Uuid, &Location),
-    (size, parts, facts): (usize, u32, &Facts),
+    (size, parts, facts): (u64, u32, &Facts),
 ) -> Result<()> {
     let Some(locked) = lock_for_change(write, job).await? else {
         write.finish_without_record();
@@ -146,13 +171,18 @@ pub(super) async fn fail_job(
     let tx = write.transaction();
     let now = database_now(tx).await?.fixed_offset();
     let row = &locked.job;
-    let (ends, over_bound) = match failing {
-        Failing::Attempt { id, over_bound } => (is_current(row, id), over_bound),
+    let (ends, over_bound, reason) = match failing {
+        Failing::Attempt {
+            id,
+            over_bound,
+            reason,
+        } => (is_current(row, id), over_bound, reason),
         Failing::Lapsed => (
             row.state == RenditionState::Pending.as_str()
                 && row.attempts >= MAX_JOB_ATTEMPTS
                 && row.claimed_until.is_some_and(|until| until < now),
             false,
+            Reason::Failed,
         ),
     };
     if !ends {
@@ -161,7 +191,7 @@ pub(super) async fn fail_job(
     }
     let jobs = RenderJobRepository::builder().connection(tx).build();
     if over_bound || row.attempts >= MAX_JOB_ATTEMPTS {
-        jobs.fail(job.id, Reason::Failed.code(), now).await?;
+        jobs.fail(job.id, reason.code(), now).await?;
         record_change(write, &locked, RenditionState::Failed);
     } else {
         jobs.release(job.id, now).await?;
@@ -170,6 +200,27 @@ pub(super) async fn fail_job(
     Ok(true)
 }
 
+/// Takes a claimed attempt back uncounted when the renderer was too busy to start it.
+pub(super) async fn hand_back(
+    write: &mut Write<'_>,
+    job: &render_job::Model,
+    attempt: Uuid,
+) -> Result<()> {
+    write.begin_server_operation()?;
+    let tx = write.transaction();
+    let jobs = RenderJobRepository::builder().connection(tx).build();
+    if let Some(row) = jobs.lock(job.id).await?
+        && is_current(&row, attempt)
+    {
+        let now = database_now(tx).await?;
+        let until = (now + BUSY_WAIT).fixed_offset();
+        jobs.hand_back(&row, (now.fixed_offset(), until)).await?;
+    }
+    write.finish_without_record();
+    Ok(())
+}
+
+const BUSY_WAIT: Duration = Duration::from_secs(1);
 const BYTES_DUE: Duration = Duration::from_secs(3600);
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -220,7 +271,11 @@ fn is_current(row: &render_job::Model, attempt: Uuid) -> bool {
     row.state == RenditionState::Pending.as_str() && row.attempt_id == Some(attempt)
 }
 
-async fn version_stands(tx: &DatabaseTransaction, id: Uuid) -> Result<bool> {
+/// The version's row while it stands: completed, not erased and under no tombstone.
+pub(super) async fn version_stands(
+    tx: &DatabaseTransaction,
+    id: Uuid,
+) -> Result<Option<version::Model>> {
     let Some(row) = AgentFileVersionRepository::builder()
         .connection(tx)
         .build()
@@ -228,11 +283,12 @@ async fn version_stands(tx: &DatabaseTransaction, id: Uuid) -> Result<bool> {
         .await?
         .filter(|row| row.completed_at.is_some() && row.erased_at.is_none())
     else {
-        return Ok(false);
+        return Ok(None);
     };
-    Ok(covering_tombstones(tx, &version_scopes(&row))
+    let stands = covering_tombstones(tx, &version_scopes(&row))
         .await?
-        .is_empty())
+        .is_empty();
+    Ok(stands.then_some(row))
 }
 
 fn record_change(write: &mut Write<'_>, locked: &Locked, state: RenditionState) {
