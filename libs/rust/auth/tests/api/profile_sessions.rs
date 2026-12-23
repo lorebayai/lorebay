@@ -5,7 +5,9 @@ use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use lorebay_auth::{AccountInbound, AuthState, ClaimsConfig, Config, SessionsEnd, SignUpMode};
+use lorebay_auth::{
+    AccountInbound, AuthState, ClaimsConfig, Config, SecondStepPass, SessionsEnd, SignUpMode,
+};
 use lorebay_http::IdempotencyKey;
 use lorebay_types::{Clock, Secret};
 use serde_json::{Value, json};
@@ -14,7 +16,7 @@ use uuid::Uuid;
 use super::helpers::{
     AuthHarness, RecordingAccountStore, TestDatabase, aligned_now, approved_device_code, auth_json,
     auth_request_with_headers, past_org_id, response_json, token, token_sid, token_sub,
-    wait_for_events, with_database,
+    verify_token, wait_for_events, with_database,
 };
 
 lorebay_testkit::identity_fixture!();
@@ -209,7 +211,7 @@ async fn recovery_ends_approved_device_requests() -> Result<()> {
     .await
 }
 
-async fn poll_device(auth: &AuthState, code: &str, status: StatusCode) -> Result<Value> {
+pub(super) async fn poll_device(auth: &AuthState, code: &str, status: StatusCode) -> Result<Value> {
     let request = json!({"grant_type":"urn:ietf:params:oauth:grant-type:device_code", "client_id":"lorebay-cli", "device_code":code});
     auth_json(auth, (Method::POST, "/oauth/token"), request, None, status).await
 }
@@ -280,7 +282,56 @@ async fn end_others_signs_out_other_browser_when_account_store_fails() -> Result
     .await
 }
 
-async fn profile_account(db: &TestDatabase) -> Result<(AuthHarness, AuthState)> {
+#[tokio::test]
+async fn change_session_ends_other_browsers_still_at_second_step() -> Result<()> {
+    with_database(async |db| {
+        let account = org_free_account(db).await?;
+        let auth = &account.harness.state;
+        let now = auth.clock.now().duration_since(UNIX_EPOCH)?.as_secs();
+        let passed = hosted_token(&account, 0).await?;
+        let unpassed = hosted_token(&account, 0).await?;
+        let passkey = account.issue(now, json!(["passkey"]), now).await?;
+        let current = hosted_token(&account, 0).await?;
+        let change = async |bearer: &Secret<String>| {
+            let session = register_browser(auth, bearer.expose()).await?;
+            let id = Uuid::parse_str(session["session"]["id"].as_str().context("session")?)?;
+            let verified = verify_token(&account.harness.parts, bearer.expose()).await?;
+            let account = Uuid::parse_str(&verified.context("verified")?.account)?;
+            Ok::<_, anyhow::Error>((account, id))
+        };
+        let inbound = AccountInbound::new(auth.clone());
+        let (account_id, passed_id) = change(&passed).await?;
+        inbound
+            .change_session(account_id, passed_id, SecondStepPass::Passed)
+            .await?;
+        let (_, unpassed_id) = change(&unpassed).await?;
+        change(&passkey).await?;
+        let (_, current_id) = change(&current).await?;
+
+        let changed = inbound
+            .change_session(account_id, current_id, SecondStepPass::Passed)
+            .await?;
+
+        assert_eq!(changed.ended.context("ended")?.sessions, [unpassed_id]);
+        for bearer in [&passed, &passkey, &current] {
+            profile(auth, bearer.expose()).await?;
+        }
+        let events = wait_for_events(auth.database.connection(), 5, |event| {
+            event.kind.starts_with("account.")
+        })
+        .await?;
+        assert!(
+            events.iter().all(|event| matches!(
+                event.kind.as_str(),
+                "account.created" | "account.signed_in"
+            ))
+        );
+        account.guard.finish().await
+    })
+    .await
+}
+
+pub(super) async fn profile_account(db: &TestDatabase) -> Result<(AuthHarness, AuthState)> {
     let harness = AuthHarness::new(db).await?;
     let org = past_org_id(1);
     harness.create_org(org, "org-a").await?;
@@ -288,7 +339,7 @@ async fn profile_account(db: &TestDatabase) -> Result<(AuthHarness, AuthState)> 
     Ok((harness, auth))
 }
 
-async fn browser_device(auth: &AuthState, device: u8) -> Result<Value> {
+pub(super) async fn browser_device(auth: &AuthState, device: u8) -> Result<Value> {
     response_json(
         auth_request_with_headers(
             auth,

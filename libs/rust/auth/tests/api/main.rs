@@ -12,6 +12,7 @@ mod notification_reads;
 mod org_creation;
 mod org_deletion;
 mod org_people;
+mod second_step;
 mod tenant_foreign_keys;
 mod tenant_rows;
 mod tokens;

@@ -59,7 +59,7 @@ pub struct QualifyingSignIn {
     pub at: DateTime<Utc>,
 }
 
-fn qualifying_sign_in(session: &session::Model) -> Option<QualifyingSignIn> {
+pub(crate) fn qualifying_sign_in(session: &session::Model) -> Option<QualifyingSignIn> {
     session
         .qualifying_signed_in_at
         .map(|at| QualifyingSignIn { at: at.to_utc() })
@@ -76,6 +76,7 @@ pub fn token_verifier(parts: &Parts) -> Result<Arc<dyn TokenVerifier>> {
 
 pub(crate) const AGENT_SIGN_IN_METHOD: &str = "agent_sign_in";
 pub(crate) const CLI_SIGN_IN_METHOD: &str = "cli_sign_in";
+pub(crate) const PASSKEY_METHOD: &str = "passkey";
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

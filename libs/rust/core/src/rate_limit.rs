@@ -91,6 +91,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::DeleteKnowledgeEntry
         | WriteOperation::DeletePersonalContext
         | WriteOperation::AddAccountEvent
+        | WriteOperation::ChangeSession
         | WriteOperation::DeleteSession
         | WriteOperation::DeleteSpace
         | WriteOperation::DeleteReplacedRefreshTokens

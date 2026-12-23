@@ -27,14 +27,20 @@ use crate::repository::account::AccountRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 use crate::repository::session::{EndOthers, SESSION_ID_BATCH_SIZE, SessionRepository};
+use crate::token_verifier::PASSKEY_METHOD;
 
 /// The sign-in event that ends an account's sessions.
 #[derive(Clone, Debug)]
 pub enum SessionsEnd {
-    IdentityUnlinked { provider: String },
+    IdentityUnlinked {
+        provider: String,
+    },
     PasskeyRemoved,
     PasswordChanged,
     PasswordRecovered,
+    /// A new authenticator was set up: ends sessions whenever they signed in, whatever the cutoff,
+    /// and records no account event.
+    SecondStepSetUp,
     SignedOutElsewhere,
 }
 
@@ -188,7 +194,10 @@ impl AccountInbound {
     ) -> Result<SessionEndDetail, SessionError> {
         let account_id = account.id;
         let now = DateTime::<Utc>::from(self.state.clock.now());
-        let before = input.cutoff.map(|cutoff| cutoff.fixed_offset());
+        let before = input
+            .cutoff
+            .filter(|_| !matches!(input.reason, SessionsEnd::SecondStepSetUp))
+            .map(|cutoff| cutoff.fixed_offset());
         let (method, end_reason) = input.reason.session_filter();
         let end = EndOthers::builder()
             .account(account_id)
@@ -229,17 +238,18 @@ impl AccountInbound {
             live_sessions,
             cli_sign_in_ids,
         };
-        let mut event = reason.into_event(account_id, now, &detail);
-        if let Some(session_id) = input.except.filter(|_| input.call.is_some()) {
-            event.metadata = sign_out_metadata(
-                transaction,
-                account_id,
-                session_id,
-                !detail.cli_sign_in_ids.is_empty(),
-            )
-            .await?;
+        if let Some(mut event) = reason.into_event(account_id, now, &detail) {
+            if let Some(session_id) = input.except.filter(|_| input.call.is_some()) {
+                event.metadata = sign_out_metadata(
+                    transaction,
+                    account_id,
+                    session_id,
+                    !detail.cli_sign_in_ids.is_empty(),
+                )
+                .await?;
+            }
+            append_account_event(&self.state.library, transaction, event).await?;
         }
-        append_account_event(&self.state.library, transaction, event).await?;
         Ok(detail)
     }
 
@@ -310,16 +320,20 @@ impl SessionsEnd {
         match self {
             Self::PasswordRecovered => Some(CliSignInEndReason::Recovered),
             Self::SignedOutElsewhere => Some(CliSignInEndReason::SignedOutElsewhere),
-            Self::IdentityUnlinked { .. } | Self::PasskeyRemoved | Self::PasswordChanged => None,
+            Self::IdentityUnlinked { .. }
+            | Self::PasskeyRemoved
+            | Self::PasswordChanged
+            | Self::SecondStepSetUp => None,
         }
     }
 
     fn session_filter(&self) -> (Option<&str>, &'static str) {
         match self {
             Self::IdentityUnlinked { provider } => (Some(provider), "identity_unlinked"),
-            Self::PasskeyRemoved => (Some("passkey"), "passkey_removed"),
+            Self::PasskeyRemoved => (Some(PASSKEY_METHOD), "passkey_removed"),
             Self::PasswordChanged => (None, "password_changed"),
             Self::PasswordRecovered => (None, "recovered"),
+            Self::SecondStepSetUp => (None, "second_step"),
             Self::SignedOutElsewhere => (None, "signed_out_elsewhere"),
         }
     }
@@ -329,7 +343,7 @@ impl SessionsEnd {
         account_id: Uuid,
         now: DateTime<Utc>,
         detail: &SessionEndDetail,
-    ) -> AccountEvent {
+    ) -> Option<AccountEvent> {
         let mut metadata = Map::new();
         let kind = match self {
             Self::IdentityUnlinked { provider } => {
@@ -345,6 +359,7 @@ impl SessionsEnd {
                 metadata.insert("via".into(), Value::String("recovery".into()));
                 AccountEventKind::PasswordChanged
             }
+            Self::SecondStepSetUp => return None,
             Self::SignedOutElsewhere => AccountEventKind::SignedOutElsewhere,
         };
         let mut ended = Vec::new();
@@ -355,13 +370,15 @@ impl SessionsEnd {
             ended.push("cli_sign_ins");
         }
         metadata.insert("ended".into(), json!(ended));
-        AccountEvent::builder()
-            .account_id(account_id)
-            .operation("DeleteSession")
-            .kind(kind)
-            .metadata(metadata)
-            .occurred_at(now)
-            .build()
+        Some(
+            AccountEvent::builder()
+                .account_id(account_id)
+                .operation("DeleteSession")
+                .kind(kind)
+                .metadata(metadata)
+                .occurred_at(now)
+                .build(),
+        )
     }
 }
 

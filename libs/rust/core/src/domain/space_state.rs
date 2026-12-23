@@ -258,6 +258,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | RevokeExports
         | DeleteReplacedRefreshTokens
         | AddAccountEvent
+        | ChangeSession
         | DeleteSession
         | DeleteTenant
         | DeleteUnusedClients
@@ -400,6 +401,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | RevokeExports
         | DeleteReplacedRefreshTokens
         | AddAccountEvent
+        | ChangeSession
         | DeleteSession
         | DeleteTenant
         | DeleteUnusedClients

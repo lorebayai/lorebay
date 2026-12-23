@@ -602,7 +602,8 @@ macro_rules! __account_hosted_scenarios {
                 driver.set_seconds(driver.now().timestamp() + 1)?;
                 driver.take_events();
                 let ended = check_recovery_credentials(driver, sessions.browser.account).await?;
-                let (kind, metadata, ends_cli) = session_end_event(&SessionsEnd::PasswordRecovered);
+                let (kind, metadata, ends_cli) =
+                    session_end_event(&SessionsEnd::PasswordRecovered).context("recovery event")?;
                 assert_eq!(
                     ended,
                     EndedCounts::builder()
@@ -1042,7 +1043,8 @@ macro_rules! __account_hosted_scenarios {
             let keep =
                 Uuid::parse_str(sessions.browser.summary["id"].as_str().context("session")?)?;
             let except = matches!(reason, SessionsEnd::PasswordChanged).then_some(keep);
-            let (kind, metadata, ends_cli) = session_end_event(&reason);
+            let event = session_end_event(&reason);
+            let ends_cli = event.as_ref().is_some_and(|(_, _, ends_cli)| *ends_cli);
             driver.take_events();
             driver.set_seconds(driver.now().timestamp() + 1)?;
             let ended = driver
@@ -1057,7 +1059,9 @@ macro_rules! __account_hosted_scenarios {
                     }
                     SessionsEnd::PasskeyRemoved => session.summary["method"] == "passkey",
                     SessionsEnd::PasswordChanged => session.summary["id"] != keep.to_string(),
-                    SessionsEnd::PasswordRecovered | SessionsEnd::SignedOutElsewhere => true,
+                    SessionsEnd::PasswordRecovered
+                    | SessionsEnd::SecondStepSetUp
+                    | SessionsEnd::SignedOutElsewhere => true,
                 };
                 if should_end {
                     expected.push(Uuid::parse_str(
@@ -1083,7 +1087,8 @@ macro_rules! __account_hosted_scenarios {
                 }
                 SessionsEnd::IdentityUnlinked { .. }
                 | SessionsEnd::PasskeyRemoved
-                | SessionsEnd::PasswordChanged => None,
+                | SessionsEnd::PasswordChanged
+                | SessionsEnd::SecondStepSetUp => None,
             };
             if let Some(expected_reason) = cli_reason {
                 driver
@@ -1094,12 +1099,14 @@ macro_rules! __account_hosted_scenarios {
             }
             assert!(driver.verify(&sessions.agent).await?.is_some());
             assert!(driver.verify(&sessions.other.bearer).await?.is_some());
-            driver.assert_account_event(kind, "DeleteSession", sessions.browser.account, metadata);
+            if let Some((kind, metadata, _)) = event {
+                driver.assert_account_event(kind, "DeleteSession", sessions.browser.account, metadata);
+            }
             Ok(())
         }
 
-        fn session_end_event(reason: &SessionsEnd) -> (&'static str, ::serde_json::Value, bool) {
-            match reason {
+        fn session_end_event(reason: &SessionsEnd) -> Option<(&'static str, ::serde_json::Value, bool)> {
+            Some(match reason {
                 SessionsEnd::IdentityUnlinked { .. } => (
                     "account.identity_unlinked",
                     json!({"provider": "social", "ended": ["browsers"]}),
@@ -1110,10 +1117,11 @@ macro_rules! __account_hosted_scenarios {
                 SessionsEnd::PasswordRecovered => {
                     ("account.password_changed", json!({"via": "recovery", "ended": ["browsers", "cli_sign_ins"]}), true)
                 }
+                SessionsEnd::SecondStepSetUp => return None,
                 SessionsEnd::SignedOutElsewhere => {
                     ("account.signed_out_elsewhere", json!({"ended": ["browsers", "cli_sign_ins"]}), true)
                 }
-            }
+            })
         }
 
         #[::tokio::test]

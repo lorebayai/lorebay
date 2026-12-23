@@ -779,6 +779,7 @@ macro_rules! __archived_write_cases {
             DeletePersonalContext => Allowed(Case("archived_DeletePersonalContext")),
             DeleteReadyExports => Unscoped("expires exports across spaces and namespaces"),
             DeleteReplacedRefreshTokens => Unscoped("operates outside a single space"),
+            ChangeSession => Unscoped("operates outside a single space"),
             DeleteSession => Unscoped("operates outside a single space"),
             DeleteTask => Refused(Library("tenants archive scenario")),
             DeleteTenant => Unscoped("operates outside a single space"),

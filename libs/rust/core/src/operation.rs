@@ -2774,6 +2774,7 @@ pub enum WriteOperation {
     ChangePersonGrants,
     ChangeProfile,
     ChangeQuietFlags,
+    ChangeSession,
     ChangeSpace,
     ChangeSpaceHold,
     ChangeSpaceRoleCap,

@@ -1,3 +1,4 @@
+use chrono::Utc;
 use lorebay_core::{OrgRole, TenantError, TenantKind, require_live_tenant, tenants_by_id};
 use lorebay_types::Secret;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
@@ -5,9 +6,11 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::domain::access::tenant_kind;
+use crate::domain::session::session_idle_cutoff;
 use crate::repository::account::{AccountEmailRow, AccountRepository};
 use crate::repository::account_identity::AccountIdentityRepository;
 use crate::repository::account_person::AccountPersonRepository;
+use crate::repository::session::SessionRepository;
 use crate::{InboundError, OutsideIdentity};
 
 /// State of a retained account-to-person link.
@@ -117,6 +120,22 @@ pub async fn account_identities_in(
             subject: row.subject,
         })
         .collect())
+}
+
+/// Whether the ID is the account's browser session, not ended and used within 400 days.
+pub async fn session_is_live_in(
+    connection: &impl ConnectionTrait,
+    account: Uuid,
+    session: Uuid,
+) -> Result<bool, InboundError> {
+    // The read takes no clock, so it measures against the system's.
+    let cutoff = session_idle_cutoff(Utc::now().timestamp_millis())?;
+    let row = SessionRepository::builder()
+        .connection(connection)
+        .build()
+        .live_session(session, cutoff)
+        .await?;
+    Ok(row.is_some_and(|row| row.account_id == account))
 }
 
 async fn live_account(

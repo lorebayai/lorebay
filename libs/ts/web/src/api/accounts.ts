@@ -171,6 +171,7 @@ const sessionDevice = z.object({
   last_signed_in_at: z.string(),
   current: z.boolean(),
   session: z.string().nullable(),
+  second_step_passed_at: z.string().nullable(),
 });
 
 export type SessionDevice = z.infer<typeof sessionDevice>;

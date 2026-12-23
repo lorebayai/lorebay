@@ -291,6 +291,7 @@ macro_rules! isolation_sweep {
             DeleteReadyExports => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             DeletePersonalContext => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/personal-context"),
             DeleteReplacedRefreshTokens => $crate::IsolationWriteDriver::Library("lorebay-server/tests/api"),
+            ChangeSession => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
             DeleteSession => $crate::IsolationWriteDriver::Http("DELETE", "/v1/me/sessions/{session}"),
             DeleteTask => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             DeleteTenant => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
