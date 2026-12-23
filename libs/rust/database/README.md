@@ -5,7 +5,9 @@ wait up to 30 seconds for a connection; opening a pool gives up after 5 seconds.
 `is_database_timeout` recognizes pool and backend write timeouts through an
 error's sources, and `rolled_back_code` returns the Postgres code of an error
 that rolled its transaction back, which can be tried again. Use
-`Database::connection` for reads and `cursor_timestamp` for keyset cursors. `Database::write` gives work inside
+`Database::connection` for reads and `cursor_timestamp` for keyset cursors.
+`one_unless_held` reads a row for a write, locked on Postgres, and finds nothing
+while another transaction holds it. `Database::write` gives work inside
 each transaction 1 second on either backend. A timeout rolls back the write.
 A commit that starts within the bound can run past it. On SQLite, the
 write-lock wait has its own 1-second timeout. `WriteError<E>` exposes its

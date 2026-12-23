@@ -2187,7 +2187,10 @@ pub async fn assert_cli_ended_http(
     assert_eq!(body["exit_code"], 3);
     let detail = body["detail"].as_str().context("missing detail")?;
     assert!(
-        detail.contains(&format!("Lorebay CLI {}", expected.clause())),
+        detail.contains(&format!(
+            "Command line on an unnamed computer {}",
+            expected.clause()
+        )),
         "{body}"
     );
     assert!(

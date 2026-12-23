@@ -46,11 +46,10 @@ Stories in Storybook
 ## Agents in other tenants
 
 My agents shows the number of agents you sponsor in each other
-namespace above the current roster. In Rowanfield, “1 more agent in your
-personal namespace ›” opens My agents in your Personal namespace. There,
-“5 more agents in Rowanfield ›” opens the Rowanfield roster. Each link
-keeps the destination in the words. A namespace with zero agents has no
-line.
+namespace above the current roster. In Rowanfield, “1 more agent in Elena
+Ortiz's org ›” opens My agents in Elena's own org. There, “5 more agents
+in Rowanfield ›” opens the Rowanfield roster. Each link keeps the
+destination in the words. A namespace with zero agents has no line.
 
 Stories in Storybook
 

@@ -725,7 +725,7 @@ async fn host_table_replacement_refuses_startup_and_preserves_rows_and_history()
     let options = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap();
     let database = options.connect_for_migrations().await.unwrap();
     let before = tenant_names(&database).await;
-    assert_eq!(before, vec!["Team", "alice"]);
+    assert_eq!(before, vec!["Our organization", "alice"]);
     let history = versions(&database, "lorebay_migration").await;
     database.close().await.unwrap();
     let mut config = fixture.config.clone();

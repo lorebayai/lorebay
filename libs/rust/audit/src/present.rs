@@ -2,7 +2,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::SecondsFormat;
 use lorebay_auth::audit_agent_names;
-use lorebay_core::{ActorKind, AuditNames, AuditNamesRequest, TARGET_PUBLIC_ID, read_audit_names};
+use lorebay_core::{
+    ActorKind, AuditContext, AuditNames, AuditNamesRequest, TARGET_PUBLIC_ID, read_audit_names,
+};
 use lorebay_http::ApiTime;
 use sea_orm::{ConnectionTrait, DbErr};
 use serde::Serialize;
@@ -101,14 +103,14 @@ pub(crate) struct AuditSpace {
 /// Batch-hydrates actors, targets, and spaces for one page or CSV chunk of entries.
 pub(crate) async fn hydrate_audit_items(
     connection: &impl ConnectionTrait,
-    tenant_id: Uuid,
-    web_base: &str,
+    context: &AuditContext,
     entries: &[AuditEntry],
 ) -> Result<Vec<AuditEventItem>, DbErr> {
     if entries.is_empty() {
         return Ok(Vec::new());
     }
     let ids = LookupIds::collect(entries);
+    let tenant_id = context.tenant_id;
     let request = AuditNamesRequest {
         tenant_id,
         event_ids: &ids.events,
@@ -123,7 +125,10 @@ pub(crate) async fn hydrate_audit_items(
         token_ids: &ids.tokens,
         extra_targets: &ids.extra_targets,
     };
-    let core_names = read_audit_names(connection, &request).await?;
+    let mut core_names = read_audit_names(connection, &request).await?;
+    if let Some(name) = core_names.tenants.get_mut(&tenant_id) {
+        name.clone_from(&context.tenant_name);
+    }
     let agent_names = if core_names.erased.contains(&tenant_id) {
         HashMap::new()
     } else {
@@ -131,7 +136,7 @@ pub(crate) async fn hydrate_audit_items(
     };
     Ok(entries
         .iter()
-        .map(|entry| present_item(entry, &core_names, &agent_names, web_base))
+        .map(|entry| present_item(entry, &core_names, &agent_names, &context.web_base))
         .collect())
 }
 

@@ -1146,7 +1146,8 @@ fn namespace_problem(
         return Some(if kind != AuthKind::BrowserSession {
             (StatusCode::FORBIDDEN, "caller.browser_only")
         } else if target.namespace.id == target.owner.personal.id {
-            (StatusCode::CONFLICT, "tenant.personal_namespace")
+            // A stranger learns nothing of a person's own org, whatever the Host offers.
+            (StatusCode::NOT_FOUND, "not_found.generic")
         } else {
             setup_links.refusal()
         });

@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { getTranslations } from "next-intl/server";
 
 import { getDeviceRequest, getProfile } from "../../api/accounts";
 import { isReleased, releasedSurfaces } from "../../capabilities";
@@ -6,6 +7,7 @@ import { readDiscovery } from "../../server/discovery";
 import { call, WebApiError } from "../../server/caller";
 import { gate } from "../../server/gate";
 import { endSessionOnRefusal } from "../../server/session";
+import { namespaceName } from "../../shell/namespace-name";
 import { decideCliCodeAction } from "../actions/cli-code";
 import { entryAddress } from "../auth/account-entry";
 import {
@@ -66,6 +68,7 @@ const Page = withAuthPageRetry(async function CliCodePage() {
   }
 
   const namespaces = "namespaces" in request ? request.namespaces : [];
+  const t = await getTranslations();
   return (
     <CliCodeClient
       code={input.data.user_code}
@@ -73,9 +76,9 @@ const Page = withAuthPageRetry(async function CliCodePage() {
       email={profile?.email ?? undefined}
       expires={request.expires_at}
       step={"step" in request ? request.step : undefined}
-      namespaces={namespaces.map(({ slug, name }) => ({
-        id: slug,
-        name,
+      namespaces={namespaces.map((org) => ({
+        id: org.slug,
+        name: namespaceName(t, org),
       }))}
       action={decideCliCodeAction.bind(
         null,

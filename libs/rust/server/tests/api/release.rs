@@ -295,6 +295,7 @@ pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference 
     agent_view agent_registry connector space_pages files_page space_settings comments pins search_by_key search_by_name personal_spaces feed activity seen_state figures home overview previews rich_previews opened_signal";
 pub(super) const DEFAULT_OFF_SURFACES: &str =
     "comments personal_spaces overview previews rich_previews";
+const REMOVED_FROM_ORG: &str = "was removed from Our organization";
 const ABSENT_SURFACES: &str = "account_deletion appearance single_key_shortcuts
     webhooks track_record lenses layout_versions quick_cards
     canvas nudges system_sources recent_files passkey host_surface another_host_surface unknown_surface
@@ -757,7 +758,7 @@ async fn unreleased_surface_verifies_a_sent_credential_first() {
         for (cred, expected_code, expected_detail) in [
             ("bad", "auth.unauthorized", "Sign in to continue."),
             (ended_token.as_str(), "cli_sign_in.ended", "was signed out"),
-            (dep.as_str(), "agent_sign_in.ended", "was removed from Team"),
+            (dep.as_str(), "agent_sign_in.ended", REMOVED_FROM_ORG),
         ] {
             let response = call(&router, method, path, Some(cred)).await;
             assert_eq!(response.status(), StatusCode::UNAUTHORIZED);

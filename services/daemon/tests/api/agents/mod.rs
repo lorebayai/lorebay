@@ -1711,7 +1711,7 @@ fn assert_resolved_join_resolution(
         if approved {
             "on the web"
         } else {
-            "CLI, Lorebay CLI"
+            "CLI, Command line on an unnamed computer"
         }
     );
     assert_eq!(

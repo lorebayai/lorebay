@@ -212,8 +212,13 @@ pub(super) async fn read_context_in(
     request: &SetupLinkAcceptance,
 ) -> Result<AcceptanceContext, SetupLinkError> {
     let tenant = super::read::live_tenant(transaction, &request.tenant_id.to_string()).await?;
+    let link = account_link(transaction, request.account_id, request.tenant_id).await?;
     if tenant_kind(transaction, &tenant.id).await? == TenantKind::Personal {
-        return Err(SetupLinkError::PersonalNamespace { name: tenant.name });
+        // A stranger must not learn a person's name from their username.
+        return Err(match link {
+            Some(_) => SetupLinkError::PersonalNamespace { name: tenant.name },
+            None => SetupLinkError::NotFound,
+        });
     }
     if !state
         .identity
@@ -224,9 +229,7 @@ pub(super) async fn read_context_in(
     {
         return Err(SetupLinkError::NotOffered { org: tenant.name });
     }
-    let person_id = account_link(transaction, request.account_id, request.tenant_id)
-        .await?
-        .map_or_else(primary_key, |link| link.person_id);
+    let person_id = link.map_or_else(primary_key, |link| link.person_id);
     Ok(AcceptanceContext {
         account_id: request.account_id,
         tenant_id: request.tenant_id,
