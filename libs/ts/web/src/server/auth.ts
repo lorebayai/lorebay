@@ -95,7 +95,7 @@ export type RecoveryForm =
       step: "new_password";
       password: string;
       recoveryReference: string;
-      /** The form's idempotency key, repeated while a save's outcome is unknown. */
+      /** The form's idempotency key, repeated only by an unchanged form after an unsure save. */
       key?: string;
     }
   | { step: "setup_password"; code: string; password: string }

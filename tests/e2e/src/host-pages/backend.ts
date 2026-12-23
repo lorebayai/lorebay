@@ -249,8 +249,13 @@ export async function startBackend(
         const repeated = calls.some(
           (call) => (call as { key?: unknown }).key === key,
         );
-        calls.push({ call: "changePassword", body, key });
         const { password } = body as { password?: string };
+        const lost = calls.some(
+          (call) =>
+            (call as { body?: { password?: string } }).body?.password ===
+            "answer-lost",
+        );
+        calls.push({ call: "changePassword", body, key });
         const refusal =
           password === "used-already"
             ? {
@@ -261,7 +266,10 @@ export async function startBackend(
             : password === "held-at-second-step"
               ? { status: 403, code: "session.second_step_required" }
               : password === "answer-lost" && !repeated
-                ? { status: 500, code: "server.internal" }
+                ? // The lost save went through, so a new key finds the proof spent.
+                  lost
+                  ? { status: 403, code: "session.fresh_sign_in_required" }
+                  : { status: 500, code: "server.internal" }
                 : undefined;
         if (!refusal)
           return json({

@@ -49,13 +49,21 @@ export function NewPasswordClient({
   const t = useTranslations();
   const hydrated = useHydrated();
   const edited = useRef(false);
+  const sent = useRef<{ passwords: string; key: string }>(undefined);
 
   async function submitRecovery(
     previous: NewPasswordResult | null,
     form: FormData,
   ): Promise<NewPasswordResult> {
-    // The same key may only repeat the same form.
-    const key = submissionKey(form, edited.current ? undefined : previous?.key);
+    // A refill can fire no input event, and a kept key may be an older password's.
+    const passwords = JSON.stringify([
+      form.get("password"),
+      form.get("confirm"),
+    ]);
+    const repeats =
+      previous?.key && !edited.current && sent.current?.passwords === passwords;
+    const key = submissionKey(form, repeats ? sent.current?.key : undefined);
+    sent.current = { passwords, key };
     edited.current = false;
     form.set("idempotencyKey", key);
     const response = await networkResult(async () => ({
@@ -71,7 +79,7 @@ export function NewPasswordClient({
         };
   }
 
-  // Without scripts, the key travels in the action's own state.
+  // Without scripts, nothing can tell a changed password, so each send takes a new key.
   const { result, formAction, pending, onSubmit } = useAuthSubmission(
     hydrated && recovery ? submitRecovery : action,
     { stripCode: true },

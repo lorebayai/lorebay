@@ -65,7 +65,8 @@ export async function newPasswordAction(
     return { ok: false, code: "session.fresh_sign_in_required" };
   }
   const { password } = input.data;
-  const key = submissionKey(form, previous?.key);
+  // Only the client knows whether the state's key went with this password.
+  const key = submissionKey(form);
   const result = await localAuthAction(
     () =>
       host.auth.recover({
@@ -77,7 +78,7 @@ export async function newPasswordAction(
     { device: true },
   );
   if (result.ok) return result;
-  // The change may still happen, so only the same key may repeat this form.
+  // The change may still happen, so the client gets the key to repeat it unchanged.
   if (
     result.code === "unavailable" ||
     result.code === "idempotency.in_progress"

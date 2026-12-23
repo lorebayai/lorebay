@@ -50,7 +50,7 @@ test("web/account/accounts: Reset a forgotten password through the account store
   );
   await page.goto(web + "/forgot-password/new-password");
 
-  // Without scripts, only the answer's own state can carry the key to the next press.
+  // Without scripts, a second press takes a new key, so it cannot report another save.
   const bare = await browser.newContext({
     javaScriptEnabled: false,
     storageState: await page.context().storageState(),
@@ -63,7 +63,7 @@ test("web/account/accounts: Reset a forgotten password through the account store
   ).toBeVisible();
   await save("answer-lost", "answer-lost", plain);
   await expect(
-    plain.getByRole("heading", { name: "Your password is saved" }),
+    plain.getByText("This link expired, or was used already"),
   ).toBeVisible();
   await bare.close();
 
@@ -83,7 +83,5 @@ test("web/account/accounts: Reset a forgotten password through the account store
       "orchard-lantern",
     ].map((password) => ({ password, recovery_reference: "reference-1" })),
   );
-  // Only the press after an unsure answer repeats a key.
-  expect(changes[3]?.key).toBe(changes[2]?.key);
-  expect(new Set(changes.map(({ key }) => key)).size).toBe(4);
+  expect(new Set(changes.map(({ key }) => key)).size).toBe(5);
 });
