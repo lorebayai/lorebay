@@ -10,6 +10,7 @@ import { world } from "@lorebay/ui/story-data";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { ProfileStory } from "../sample/me-page";
 import { OrgMembersStory } from "../sample/members-story";
+import { personalSpaceNamespace } from "../sample/personal-space";
 import { everySurface } from "../sample/frame";
 import { settingsStoryFrame } from "../sample/settings";
 import type { NavEntry } from "../slots";
@@ -182,7 +183,11 @@ const longOrgEntries = navEntries([
 ]);
 const personalNamespace = {
   kind: "personal",
-  identity: { name: world.me.personal, initial: world.me.initial },
+  identity: {
+    name: personalSpaceNamespace.name,
+    person: personalSpaceNamespace.person,
+    initial: world.me.initial,
+  },
   entries: ["Calendars", ...manyEntries.slice(0, 15)],
 } as const;
 const hostSection = {

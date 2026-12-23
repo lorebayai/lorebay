@@ -62,6 +62,6 @@ Phone Me index:
 
 ## A personal namespace's settings
 
-Maya's Personal namespace opens "maya settings" from the namespace menu. Its
+Maya's own org opens "Maya Chen's org settings" from the namespace menu. Its
 sections are the ones a server adds in the settings navigation's place, drawn as
 the `settingsNavItems` placeholder.

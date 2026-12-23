@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use super::agent_departure::cascade_reason;
 use super::key::{KeyKind, format_key};
-use super::request_arrivals::NewArrival;
+use super::request_arrivals::{NewArrival, session_cursor_is_open};
 use super::request_decide::{live_database_now, withdraw_task_requests, withdraw_tasks_requests};
 use super::space_access::SpaceAccessError;
 use super::space_hold::{EffectiveClaim, HoldEpisodes, effective_claim};
@@ -123,34 +123,48 @@ pub struct CancelTaskInput {
     pub confirm: bool,
 }
 
-/// Commits verified named-agent activity independently of the following operation.
+/// Refuses a removed agent or a deleted org, and opens a new session's arrivals cursor.
+/// Then saves the agent's last call, at most once per interval; the save never fails the call.
 pub async fn record_agent_call(state: &LibraryState, caller: &Caller) -> anyhow::Result<()> {
     let Some(agent) = caller.agent_id() else {
         return Ok(());
     };
-    state
-        .run_write(async |write| {
-            write.begin_server_operation()?;
-            write.handle().check_live_tenant(&caller.tenant_id).await?;
+    let (last_call, cursor_open) = state
+        .run_server_read(async |handle| {
+            handle.check_live_tenant(&caller.tenant_id).await?;
             let live = state
-                .read_caller(write.transaction(), caller)
+                .read_caller(handle.transaction(), caller)
                 .await?
                 .ok_or(crate::CallerError::AgentNotFound)?;
             if live.agent_id() != Some(agent) {
                 return Err(crate::CallerError::AgentNotFound.into());
             }
-            let now = stored_time(state.now_millis()?)?;
-            let tenant = require_stored_id(&caller.tenant_id)?;
-            AgentActivityRepository::builder()
-                .connection(write.transaction())
+            let last_call = AgentActivityRepository::builder()
+                .connection(handle.transaction())
                 .build()
-                .record(tenant, agent, now)
+                .last_call(require_stored_id(&caller.tenant_id)?, agent)
                 .await?;
-            super::request_arrivals::open_session_cursor(write, caller).await?;
-            write.finish_without_record();
-            Ok::<_, anyhow::Error>(())
+            let cursor_open = session_cursor_is_open(handle.transaction(), caller, agent).await?;
+            Ok::<_, anyhow::Error>((last_call, cursor_open))
         })
-        .await
+        .await?;
+    if !cursor_open {
+        // Opened before the operation, so that nothing arriving while it runs is skipped.
+        state
+            .run_write(async |write| {
+                write.begin_server_operation()?;
+                write.handle().check_live_tenant(&caller.tenant_id).await?;
+                super::request_arrivals::open_session_cursor(write, caller).await?;
+                write.finish_without_record();
+                Ok::<_, anyhow::Error>(())
+            })
+            .await?;
+    }
+    // Apart from the cursor's write, so that no trouble with the save can fail the call.
+    if let Err(cause) = save_agent_call(state, caller, agent, last_call).await {
+        tracing::warn!(%cause, "could not save an agent's last call");
+    }
+    Ok(())
 }
 
 pub async fn cancel_task(
@@ -1090,6 +1104,43 @@ async fn task_tenant(write: &Write<'_>, row: &task::Model) -> anyhow::Result<Str
         .tenant_id
         .to_string())
 }
+
+/// Saves the call's time once the saved one is an interval old, leaving a held row for a later call.
+async fn save_agent_call(
+    state: &LibraryState,
+    caller: &Caller,
+    agent: Uuid,
+    last_call: Option<DateTimeWithTimeZone>,
+) -> anyhow::Result<()> {
+    let now = state.now_millis()?;
+    let due_at = now - millis(state.settings().agent_activity_saved_every)?;
+    let due = |last: DateTimeWithTimeZone| wire_time(last) <= due_at;
+    if !last_call.is_none_or(due) {
+        return Ok(());
+    }
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let at = stored_time(now)?;
+    state
+        .run_write(async |write| {
+            write.begin_server_operation()?;
+            let activity = AgentActivityRepository::builder()
+                .connection(write.transaction())
+                .build();
+            // A missing row and a held one look the same once skipped, so the read decides.
+            if last_call.is_none() {
+                write.handle().check_live_tenant(&caller.tenant_id).await?;
+                activity.insert_if_absent(tenant, agent, at).await?;
+            } else if let Some(row) = activity.lock_unless_held(tenant, agent).await?
+                && due(row.last_called_at)
+            {
+                activity.set_last_call(row, at).await?;
+            }
+            write.finish_without_record();
+            Ok::<_, anyhow::Error>(())
+        })
+        .await
+}
+
 fn millis(duration: Duration) -> anyhow::Result<i64> {
     Ok(i64::try_from(duration.as_millis())?)
 }

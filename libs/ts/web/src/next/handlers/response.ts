@@ -24,5 +24,9 @@ export function readFailure(
       return Response.json({ field }, { status: 422, headers: privateHeaders });
   }
   if (error.kind === "unreachable") return emptyResponse(503);
+  // The browser gets a bare 502, so this is the only record of why.
+  console.warn(
+    `502: the Web API answered ${String(error.status)} ${error.code}`,
+  );
   return emptyResponse(502);
 }

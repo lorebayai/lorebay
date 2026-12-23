@@ -22,7 +22,7 @@ use crate::{
     AgentFileContent, AgentFileError, ByteRange, CallTarget, Caller, CallerError, FileStreams,
     FreshAction, FreshAsk, FreshNeed, LibraryState, OperationAccess, OperationHandle, Refusal,
     RefusalKind, SpaceAccessError, SpaceRole, TenantError, TenantKind, Write, WriteOperation,
-    WriteSubject, lock_tenant_for_write,
+    WriteSubject, lock_tenant_for_write, namespace_name,
 };
 
 pub(super) const RUNNING_LIFETIME: TimeDelta = TimeDelta::days(2);
@@ -352,7 +352,7 @@ async fn scope_access(
         .by_id(&caller.tenant_id)
         .await?
         .ok_or(TenantError::NotFound)?;
-    let mut name = tenant.name;
+    let mut name = namespace_name(caller.tenant_kind, tenant.name).name;
     let space = if let ExportScope::Space(space) = scope {
         let authorized = check_space(access, caller, space, READ_ROLES).await?;
         name = authorized.space.name;

@@ -3,8 +3,9 @@ use std::slice::from_ref;
 use lorebay_core::{
     AgentAdmission, AgentIdentity, ArrivalsList, CallTarget, Caller, CallerError,
     DeliveryAgentSource, DeliveryMode, DeliveryRequest, Page, PageOptions, Person, SessionDelivery,
-    SessionStart, Space, and_list, deliver_session, person_by_id, read_agent_session_start_spaces,
-    read_agent_session_start_tasks, read_agent_waiting, resolve_space,
+    SessionNamespace, SessionStart, Space, and_list, deliver_session, person_by_id,
+    read_agent_session_start_spaces, read_agent_session_start_tasks, read_agent_waiting,
+    resolve_space, session_namespace,
 };
 use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
@@ -159,7 +160,7 @@ pub async fn check_session_start(
     };
     connection.agent = Some(selected.clone());
     let selected_caller = VerifiedCaller::Agent(connection.clone()).library_caller();
-    let sponsor = read_sponsor(state, &selected_caller).await?;
+    let (sponsor, namespace, _) = read_sponsor_and_target(state, &selected_caller, None).await?;
     let admissions =
         lorebay_core::read_agent_admissions(&state.library, &selected_caller, &selected.id).await?;
     let spaces = read_agent_session_start_spaces(&state.library, &selected_caller, page()).await?;
@@ -180,6 +181,7 @@ pub async fn check_session_start(
         .collect();
     let mut answer = json!({
         "agent": selected,
+        "namespace": namespace,
         "sponsor": {"id": sponsor.id, "name": sponsor.name},
         "binding": {
             "connection": connection.agent_sign_in_id,
@@ -300,7 +302,7 @@ async fn named_start(
         .into_iter()
         .filter(|row| row.state == "pending")
         .collect();
-    let (sponsor, target_space) = read_sponsor_and_target(state, &caller, space).await?;
+    let (sponsor, namespace, target_space) = read_sponsor_and_target(state, &caller, space).await?;
     if let Some(target) = target_space {
         if let Some(admission) = pending.iter().find(|row| row.space_id == target.id) {
             return Ok(pending_start_response(from_ref(admission)));
@@ -321,8 +323,8 @@ async fn named_start(
     }
     let binding = json!({"connection":connection.agent_sign_in_id,"session":session.unwrap_or(&connection.agent_sign_in_id),"agent":agent.id});
     if without_active_memberships {
-        return no_space_start_response(state, &caller, (&agent, &sponsor, &binding), generic)
-            .await;
+        let parts = (&agent, &sponsor, &namespace, &binding);
+        return no_space_start_response(state, &caller, parts, generic).await;
     }
     if spaces.items.len() == 1
         && spaces.next_cursor.is_none()
@@ -335,7 +337,7 @@ async fn named_start(
     active_start_without_part5(
         state,
         &caller,
-        (&agent, &sponsor, &binding),
+        (&agent, &sponsor, &namespace, &binding),
         (&spaces, &pending, generic),
     )
     .await
@@ -344,7 +346,7 @@ async fn named_start(
 async fn no_space_start_response(
     state: &AuthState,
     caller: &Caller,
-    (agent, sponsor, binding): (&AgentIdentity, &Person, &Value),
+    (agent, sponsor, namespace, binding): (&AgentIdentity, &Person, &SessionNamespace, &Value),
     generic: bool,
 ) -> Result<Value, NamedAgentError> {
     let waiting = read_agent_waiting(&state.library, caller, generic).await?;
@@ -358,6 +360,7 @@ async fn no_space_start_response(
         .render(lorebay_core::ServerWordPlace::FirstSpaceNextStep, &words);
     Ok(json!({
         "agent": agent,
+        "namespace": namespace,
         "sponsor": {"id": sponsor.id, "name": sponsor.name},
         "binding": binding,
         "waiting_count": waiting.elsewhere,
@@ -393,7 +396,7 @@ async fn deliver_direct_start(
 async fn active_start_without_part5(
     state: &AuthState,
     caller: &Caller,
-    (agent, sponsor, binding): (&AgentIdentity, &Person, &Value),
+    (agent, sponsor, namespace, binding): (&AgentIdentity, &Person, &SessionNamespace, &Value),
     (spaces, pending, generic): (&Page<Space>, &[AgentAdmission], bool),
 ) -> Result<Value, NamedAgentError> {
     let waiting = read_agent_waiting(&state.library, caller, generic).await?;
@@ -408,6 +411,7 @@ async fn active_start_without_part5(
     .await?;
     let mut response = json!({
         "agent": agent,
+        "namespace": namespace,
         "sponsor": {"id": sponsor.id, "name": sponsor.name},
         "binding": binding,
         "spaces": spaces.items,
@@ -439,11 +443,19 @@ async fn read_sponsor_and_target(
     state: &AuthState,
     caller: &Caller,
     space: Option<&str>,
-) -> Result<(lorebay_core::Person, Option<lorebay_core::SpaceReference>), NamedAgentError> {
+) -> Result<
+    (
+        Person,
+        SessionNamespace,
+        Option<lorebay_core::SpaceReference>,
+    ),
+    NamedAgentError,
+> {
     let transaction = state.database.connection().begin().await?;
     let sponsor = person_by_id(&transaction, &caller.tenant_id, caller.person_id())
         .await?
         .ok_or(NamedAgentError::NotFound)?;
+    let namespace = session_namespace(&transaction, caller).await?;
     let target_space = match space {
         Some(target) => {
             let target = resolve_space(&transaction, caller, target).await?;
@@ -461,7 +473,7 @@ async fn read_sponsor_and_target(
         None => None,
     };
     transaction.commit().await?;
-    Ok((sponsor, target_space))
+    Ok((sponsor, namespace, target_space))
 }
 
 fn pending_start_response(pending: &[lorebay_core::AgentAdmission]) -> Value {

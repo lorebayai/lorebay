@@ -57,7 +57,7 @@ function Heading({
 function Block({
   approval,
   presentation,
-  contextLabel = "Personal namespace",
+  contextLabel,
   details,
 }: Pick<
   OwnAgentApprovalViewProps,
@@ -66,7 +66,7 @@ function Block({
   const { asker } = approval;
   return (
     <div className={css.block}>
-      <p className={css.context}>{contextLabel}</p>
+      {contextLabel && <p className={css.context}>{contextLabel}</p>}
       <Heading approval={approval} presentation={presentation} />
       <p className={css.byline}>
         <AgentMark

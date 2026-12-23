@@ -90,7 +90,7 @@ over SSH. Origin changes invalidate tokens; restore HTTPS and restart both.
 
 Paths must be absolute (`[A-Za-z0-9_./-]`). Required: `--domain` (lowercase
 DNS), `--users`, `--certificate`, `--key`, `--data`, `--admin` (Server admin);
-`--org-slug`/`--org-name` default to `team`/`Team`. Loopback ports 8080–8083
+`--org-slug`/`--org-name` default to `team`/`Our organization`. Loopback ports 8080–8083
 must be free; select `--version` explicitly. `/etc/lorebay/lorebayd.json`
 (`root:lorebay`, 0640) and `/etc/lorebay/web.env` (`root:root`, 0600) hold
 addresses and generated keys. nginx forwards IPs (trust 127.0.0.1) with default

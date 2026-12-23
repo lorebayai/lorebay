@@ -52,6 +52,8 @@ const verbs: Partial<Record<ActivityKind, string>> = {
 
 export type KindActor = {
   name: string;
+  /** The tile's letter, where the name doesn't start with it. */
+  initial?: string;
   type?: "person" | "agent" | "org";
   tint?: 1 | 2 | 3;
   logo?: string;
@@ -63,9 +65,9 @@ export type KindMarkProps = Omit<PartProps<"span">, "children"> & {
 };
 
 function ActorTile({ actor }: { actor: KindActor }) {
-  const { name, type, tint, logo } = actor;
+  const { name, initial, type, tint, logo } = actor;
   const trimmed = name.trim();
-  const letter = Array.from(trimmed)[0] ?? "";
+  const letter = initial ?? Array.from(trimmed)[0] ?? "";
   if (type === "org") {
     if (logo) {
       return (

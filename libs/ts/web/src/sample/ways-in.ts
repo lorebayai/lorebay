@@ -150,10 +150,9 @@ export function waysInNamespaces(cast: WaysInFixture): readonly OrgOption[] {
     },
     {
       id: "personal",
-      name: cast.name,
+      name: `${cast.name}'s org`,
       letter: cast.initial,
       tone: "tint-1",
-      description: "Your personal namespace",
     },
   ];
 }

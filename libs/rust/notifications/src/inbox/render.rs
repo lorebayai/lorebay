@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use jiff::tz::TimeZone;
-use lorebay_core::{InboxRecordFact, InboxRecords, InboxScope};
+use lorebay_core::{InboxRecordFact, InboxRecords, InboxScope, NamespaceIdentity};
 use lorebay_http::ApiTime;
 use sea_orm::DatabaseTransaction;
 use serde::Serialize;
@@ -70,7 +70,7 @@ pub(crate) struct InboxNamedResponse {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct InboxPageResponse {
     pub(crate) items: Vec<InboxListItemResponse>,
-    pub(crate) namespace: InboxSpaceResponse,
+    pub(crate) namespace: NamespaceIdentity,
     #[schema(required = true)]
     #[builder(default = None)]
     pub(crate) next_cursor: Option<String>,
@@ -208,7 +208,7 @@ fn build_render_context(
         )
         .slugs(BTreeMap::from([(
             scope.tenant_id,
-            scope.tenant_slug.clone(),
+            scope.namespace.slug.clone(),
         )]))
         .build()
 }

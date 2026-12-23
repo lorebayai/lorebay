@@ -7,6 +7,7 @@ import {
   CliSignInView,
   CliSignedInView,
 } from "./cli-sign-in-view";
+import { personalSpaceNamespace } from "../../../../sample/personal-space";
 import { waysInCliCode, waysInFixture } from "../../../../sample/ways-in";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { type WaysInState } from "../../../../sample/ways-in";
@@ -179,7 +180,7 @@ export const CliWithoutScript: Story = {
       namespaces={[
         { id: world.org.slug, name: world.org.name },
         { id: "pinecrest", name: waysInFixture.demo.otherOrg },
-        { id: "personal", name: world.me.personal, kind: "personal" },
+        { id: "personal", name: personalSpaceNamespace.name },
       ]}
       native
       controls={{ action: action("Submit") }}

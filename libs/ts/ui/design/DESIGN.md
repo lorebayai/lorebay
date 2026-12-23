@@ -2254,12 +2254,15 @@ here.
 - **Namespace and server entries.** The rail and the phone header show the
   namespace's inverse letter tile (dark in the light theme, pale in the dark
   theme) or its logo, with its name on one line. A longer name ends in an
-  ellipsis and shows in full on hover. A server's entries follow Core's on
-  the rail and follow Me on the phone's tab bar. With an entry, the rail
-  scrolls by itself. When the tabs don't fit, the bar stays put and its row
-  scrolls: each tab keeps a 44px target and its whole label on one line, and
-  the current tab and one focused from the keyboard sit clear of the fade.
-  Only a label wider than the row's usable width ends in an ellipsis.
+  ellipsis and shows in full on hover. On the rail, a person's own org takes
+  their short name, as in “Elena's org”: it wraps to a second line when it
+  needs one, and only a name still too wide is cut. Hover and screen readers
+  give the full name. A server's entries follow Core's on the rail and
+  follow Me on the phone's tab bar. With an entry, the rail scrolls by
+  itself. When the tabs don't fit, the bar stays put and its row scrolls:
+  each tab keeps a 44px target and its whole label on one line, and the
+  current tab and one focused from the keyboard sit clear of the fade. Only
+  a label wider than the row's usable width ends in an ellipsis.
 - **Link notice.** An address this server's web doesn't show keeps the
   record header: key, title, then the kind's icon and one phrase for the kind
   and its space. A pending request carries the chip of the person it waits on
@@ -2275,7 +2278,9 @@ here.
   under it until it's copied. Someone who isn't in the space reads "You’re
   not in this space yet." in place of both. An address with no object is
   titled "This page isn’t on the web yet", which is the whole message. A
-  notice never shows a command. Its one button is primary: "Open" and the
+  Settings page under another title, such as its name in the menu, says
+  "This page isn’t on the web yet." below it. A notice never shows a
+  command. Its one button is primary: "Open" and the
   space's name, or "Open Inbox" outside a space, and none where that would
   open the same notice. On a phone it spans the width. Outside the shell the
   notice is a FocusedPage card, and a page with neither to open goes "Go
