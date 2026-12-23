@@ -1,7 +1,8 @@
 use axum::{Json, extract::State};
 use lorebay_core::{
-    AgentFileRead, FileAt, FileDetailBody, FileTaskIdentity, FileVersion, FileVersionAuthor,
-    SpaceFileFilters, SpaceFileSummary, TaskFileGroup, list_space_files, read_space_file,
+    AgentFileRead, FileAt, FileDetailBody, FileTaskIdentity, FileVersion, FileVersionAuthor, Limit,
+    SpaceFileFilters, SpaceFileStorage, SpaceFileSummary, TaskFileGroup, get_file_storage,
+    list_space_files, read_space_file,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_problem::ProblemDocument;
@@ -385,4 +386,80 @@ pub(crate) async fn read<S: WebApiState>(
         .await?
         .try_into()?,
     ))
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+struct LimitResponse {
+    kind: String,
+    used: u64,
+    included: u64,
+    stop: u64,
+    set_by: String,
+}
+
+impl From<Limit> for LimitResponse {
+    fn from(limit: Limit) -> Self {
+        Self {
+            kind: limit.kind,
+            used: limit.used,
+            included: limit.included,
+            stop: limit.stop,
+            set_by: limit.set_by,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub(crate) struct FileStorageResponse {
+    space_id: String,
+    current: u64,
+    older: u64,
+    evidence: u64,
+    total: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    limits: Option<Vec<LimitResponse>>,
+}
+
+impl From<SpaceFileStorage> for FileStorageResponse {
+    fn from(storage: SpaceFileStorage) -> Self {
+        Self {
+            space_id: storage.space_id,
+            current: storage.current,
+            older: storage.older,
+            evidence: storage.evidence,
+            total: storage.total,
+            limits: storage
+                .limits
+                .map(|limits| limits.into_iter().map(Into::into).collect()),
+        }
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/files/storage",
+    operation_id = "get_file_storage",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+    ),
+    responses(
+        (status = 200, body = FileStorageResponse),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json"),
+    )
+)]
+pub(crate) async fn storage<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<SpacePath>,
+) -> Result<Json<FileStorageResponse>, ApiProblem> {
+    let storage = get_file_storage(state.library(), &caller, &path.space).await?;
+    Ok(Json(storage.into()))
 }

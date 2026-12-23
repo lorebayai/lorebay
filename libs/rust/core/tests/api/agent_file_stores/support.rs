@@ -57,6 +57,8 @@ pub struct StoresRecorded {
     pub fail_settle: bool,
     pub refuse_reports: bool,
     pub refuse_stores: bool,
+    /// Shows a storage limit of 100 with this much used.
+    pub storage_used: Option<u64>,
     pub receipt_table: Option<Alias>,
     pub checked: Mutex<Vec<(Uuid, u64, Caller)>>,
     pub settled: Mutex<Vec<(Uuid, Option<u64>)>>,
@@ -128,14 +130,27 @@ impl Entitlements for StoresRecorded {
                 ..AllowAll.capabilities()
             };
         }
-        AllowAll.capabilities()
+        EntitlementsCapabilities {
+            limits_shown: self.storage_used.is_some(),
+            ..AllowAll.capabilities()
+        }
     }
     fn limits<'a>(
         &'a self,
         db: &'a DatabaseExecutor<'a>,
         subject: LimitSubject<'a>,
     ) -> BoxFuture<'a, anyhow::Result<Vec<Limit>>> {
-        AllowAll.limits(db, subject)
+        let Some(used) = self.storage_used else {
+            return AllowAll.limits(db, subject);
+        };
+        let storage = Limit {
+            kind: "storage".to_owned(),
+            used,
+            included: 100,
+            stop: 110,
+            set_by: "this server".to_owned(),
+        };
+        async move { Ok(vec![storage]) }.boxed()
     }
     fn preview<'a>(
         &'a self,

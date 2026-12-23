@@ -11,7 +11,8 @@ use tokio::time::timeout;
 
 use crate::helpers::{
     AGENT_FILE_BYTES, SECOND_USERNAME, Server, assert_json_error, assert_success, assert_usage,
-    body, create, file_key, list_items, output_args, space_path, task_with_agent_files,
+    body, create, create_task, file_key, list_items, output_args, space_path,
+    task_with_agent_files,
 };
 use crate::network::Proxy;
 
@@ -26,6 +27,7 @@ async fn agent_file_download_saves_authenticated_uploaded_bytes() {
     let file = &task["files"][0];
     assert_file_scan_output(server, &space, &agent, &task).await;
     assert_link_record_output(server, &space, &agent, &task).await;
+    assert_storage_totals(server).await;
     let key = file["key"].as_str().unwrap();
     let anonymous = server
         .client
@@ -450,6 +452,33 @@ async fn assert_file_scan_output(server: &Server, space: &str, agent: &Value, ta
             !scanned
         );
     }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario validates the storage totals of its own uploads."
+)]
+async fn assert_storage_totals(server: &Server) {
+    let space = create(server, "Stored").await;
+    let agent = server.agent("Storage agent").await;
+    let task = create_task(server, &space, &agent, "Store two versions").await;
+    let id = task["task_id"].as_str().unwrap();
+    for content in ["first", "second draft"] {
+        server.json(Method::POST, &format!("{}/tasks/{id}/upload", space_path(&space)),
+            json!({"name":"notes.txt","description":"Notes","size":content.len(),"content":content,"encoding":"utf-8"}), agent["access_token"].as_str()).await;
+    }
+    let args = ["file", "storage", "--space", &space];
+    let shown = server.run(&[&args[..], &["--json"]].concat()).await;
+    assert_success(&shown);
+    let totals = body(&shown);
+    assert!(totals["space_id"].is_string());
+    assert_eq!(
+        [&totals["current"], &totals["older"], &totals["total"]],
+        [12, 5, 17]
+    );
+    let human = server.run(&args).await;
+    assert_success(&human);
+    assert!(String::from_utf8_lossy(&human.stdout).contains("Older versions"));
 }
 
 #[expect(

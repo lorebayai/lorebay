@@ -125,6 +125,7 @@ use crate::{
     exports::content,
     files::list,
     files::read,
+    files::storage,
     files::link,
     files::start,
     files::upload,

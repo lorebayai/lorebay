@@ -2,17 +2,25 @@ use std::collections::BTreeMap;
 
 use lorebay_storage::{ScopeKind, scope_has_tombstone};
 use sea_orm::sea_query::{
-    Alias, CommonTableExpression, DynIden, Expr, ExprTrait, Func, IntoIden, JoinType, Order, Query,
-    SelectStatement, WithClause,
+    Alias, CommonTableExpression, Condition, DynIden, Expr, ExprTrait, Func, IntoIden, JoinType,
+    Order, Query, SelectStatement, WithClause,
 };
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, QueryResult};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::space_access::{READ_ROLES, check_space};
 use super::stored::stored_id;
-use crate::entity::{event, space, space_agent_file_version as version, space_tenant as tenant};
+use crate::entity::{
+    event, space, space_agent_file as file, space_agent_file_version as version,
+    space_tenant as tenant,
+};
 use crate::events::prefix_edge;
-use crate::{FILE_BYTES_FREED, Position, SpaceAccessError};
+use crate::operation::OperationAccess;
+use crate::{
+    CallTarget, Caller, CallerError, FILE_BYTES_FREED, LibraryState, Limit, LimitSubject, Position,
+    Refusal, RefusalKind, SpaceAccessError, SpaceRole,
+};
 
 /// A tenant's held bytes and the committed event position included in the recount.
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
@@ -44,6 +52,127 @@ pub struct AgentStorage {
     pub agent_id: Uuid,
     pub person_id: Uuid,
     pub held_bytes: u64,
+}
+
+/// A space's held version bytes. `total` is `current`, `older` and `evidence` together.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SpaceFileStorage {
+    pub space_id: String,
+    pub current: u64,
+    pub older: u64,
+    pub evidence: u64,
+    pub total: u64,
+    /// `None` on a server that shows no limits.
+    pub limits: Option<Vec<Limit>>,
+}
+
+/// A space's Owners and Admins read it; other members only while a shown storage limit is at least 80% used.
+pub async fn get_file_storage(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+) -> Result<SpaceFileStorage, SpaceAccessError> {
+    let target = CallTarget::Space(space);
+    state
+        .run_read(caller, "get_file_storage", target, async |handle| {
+            let read = OperationAccess::Read(handle);
+            let access = check_space(read, caller, space, READ_ROLES).await?;
+            caller.person()?;
+            let tx = handle.transaction();
+            let space_id = access.space.id.to_string();
+            let limits = state
+                .shown_limits(tx, LimitSubject::Space(&space_id))
+                .await?;
+            let lead = matches!(access.role, SpaceRole::Owner | SpaceRole::Admin);
+            if !lead && !limits.iter().flatten().any(near_storage_limit) {
+                return Err(leads_only(access.space.name)?);
+            }
+            let [current, older] = read_split(tx, &access.space).await?;
+            let evidence = 0;
+            let mut total = current;
+            add_bytes(&mut total, older)?;
+            add_bytes(&mut total, evidence)?;
+            Ok(SpaceFileStorage {
+                space_id,
+                current,
+                older,
+                evidence,
+                total,
+                limits,
+            })
+        })
+        .await
+}
+
+fn near_storage_limit(limit: &Limit) -> bool {
+    limit.kind == "storage" && u128::from(limit.used) * 5 >= u128::from(limit.included) * 4
+}
+
+fn leads_only(space: String) -> Result<SpaceAccessError, SpaceAccessError> {
+    let sentence = format!("Only Owners and Admins of {space} can see its storage.");
+    let members = serde_json::Map::from_iter([("space".to_owned(), space.into())]);
+    Ok(CallerError::Refused(Refusal {
+        kind: RefusalKind::Rule,
+        code: "access.role_not_allowed",
+        sentence,
+        members: members.try_into().map_err(anyhow::Error::from)?,
+    })
+    .into())
+}
+
+/// The space's current and older held bytes.
+async fn read_split(
+    tx: &DatabaseTransaction,
+    space: &space::Model,
+) -> Result<[u64; 2], SpaceAccessError> {
+    let backend = tx.get_database_backend();
+    let mut split = [0; 2];
+    for row in tx.query_all(&split_query(space, backend)).await? {
+        let part = usize::from(row.try_get::<i32>("", IS_CURRENT)? == 0);
+        split[part] = decode_size(&row, backend)?;
+    }
+    Ok(split)
+}
+
+fn split_query(space: &space::Model, backend: DbBackend) -> SelectStatement {
+    use file::Column as F;
+    use version::Column as V;
+    let latest =
+        Expr::col((version::Entity, V::VersionNumber)).equals((file::Entity, F::LatestVersion));
+    Query::select()
+        .expr_as(Expr::case(latest, 1).finally(0), Alias::new(IS_CURRENT))
+        .expr_as(held_bytes(backend), Alias::new(TOTAL))
+        .from(file::Entity)
+        .join(
+            JoinType::InnerJoin,
+            version::Entity,
+            Expr::col((version::Entity, V::FileId)).equals((file::Entity, F::Id)),
+        )
+        .and_where(Expr::col((file::Entity, F::TenantId)).eq(space.tenant_id))
+        .and_where(Expr::col((file::Entity, F::SpaceId)).eq(space.id))
+        .cond_where(held())
+        .group_by_col(Alias::new(IS_CURRENT))
+        .to_owned()
+}
+
+/// The versions that count as held: stored, and neither erased nor refused.
+fn held() -> Condition {
+    use version::Column as V;
+    let col = |column| Expr::col((version::Entity, column));
+    Condition::all()
+        .add(col(V::CompletedAt).is_not_null())
+        .add(col(V::ErasedAt).is_null())
+        .add(col(V::RefusedAt).is_null())
+}
+
+fn held_bytes(backend: DbBackend) -> Expr {
+    let sum = Func::sum(Expr::col((version::Entity, version::Column::Size)));
+    if backend == DbBackend::Postgres {
+        Func::cast_as(sum, Alias::new("text")).into()
+    } else {
+        sum.into()
+    }
 }
 
 /// Recounts held bytes for a live space in the host's transaction.
@@ -84,6 +213,7 @@ const TOTAL: &str = "held_bytes";
 const MINIMUM: &str = "minimum_size";
 const OBJECTS: &str = "object_count";
 const SIZES: &str = "size_count";
+const IS_CURRENT: &str = "is_current";
 
 #[derive(Clone, Copy)]
 struct ScopeIds {
@@ -184,23 +314,16 @@ pub(super) fn live_space() -> Expr {
 
 fn held_versions(ids: ScopeIds, backend: DbBackend) -> SelectStatement {
     use version::Column as V;
-    // TODO(#1184): Expose the space's version storage totals.
     let col = |column| Expr::col((version::Entity, column));
     let space_id = Expr::col((space::Entity, space::Column::Id));
     let tenant_id = Expr::col((space::Entity, space::Column::TenantId));
-    let sum = Func::sum(col(V::Size));
-    let bytes = if backend == DbBackend::Postgres {
-        Func::cast_as(sum, Alias::new("text")).into()
-    } else {
-        Expr::from(sum)
-    };
     let mut query = Query::select();
     query
         .columns([
             (version::Entity, V::PersonId),
             (version::Entity, V::AgentId),
         ])
-        .expr_as(bytes, Alias::new(TOTAL))
+        .expr_as(held_bytes(backend), Alias::new(TOTAL))
         .expr_as(Func::min(col(V::Size)), Alias::new(MINIMUM))
         .expr_as(Func::count(col(V::Id)), Alias::new(OBJECTS))
         .expr_as(Func::count(col(V::Size)), Alias::new(SIZES))
@@ -220,9 +343,7 @@ fn held_versions(ids: ScopeIds, backend: DbBackend) -> SelectStatement {
                 .and(col(V::SpaceId).eq(space_id.clone())),
         )
         .and_where(live_space())
-        .and_where(col(V::CompletedAt).is_not_null())
-        .and_where(col(V::ErasedAt).is_null())
-        .and_where(col(V::RefusedAt).is_null())
+        .cond_where(held())
         .group_by_col((version::Entity, V::PersonId))
         .group_by_col((version::Entity, V::AgentId));
     if let Some(id) = ids.space {
