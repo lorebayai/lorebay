@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,10 +19,10 @@ use lorebay_core::OrgRole::{Admin, Member};
 use lorebay_core::RoleChange::{Changed, Unchanged};
 use lorebay_core::WriteOperation::{ChangePerson, ChangePersonGrants};
 use lorebay_core::{
-    ActorChannel, CallerError, Entitlements, Event, Namespace, OrgRole, Person, PersonError,
-    PersonGrantChanges, PersonIdentities, Refusal, RefusalKind, RoleChange, TenantDetails,
-    TenantError, TenantKind, Write, WriteAsk, WriteOperation, WriteSubject, change_person_grants,
-    person_by_id, read_namespace, remove_person,
+    ActorChannel, AuditNamesRequest, CallerError, Entitlements, Event, Namespace, OrgRole, Person,
+    PersonError, PersonGrantChanges, PersonIdentities, Refusal, RefusalKind, RoleChange,
+    TenantDetails, TenantError, TenantKind, Write, WriteAsk, WriteOperation, WriteSubject,
+    change_person_grants, person_by_id, read_audit_names, read_namespace, remove_person,
 };
 use lorebay_database::begin_read;
 use lorebay_problem::ExitCodes;
@@ -208,6 +209,31 @@ async fn member_read_returns_address_and_deleting_state_for_tenant_alone() -> Re
             assert_ne!(member.person_id, other.person.id);
         }
         read.commit().await?;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn read_audit_names_marks_person_former_until_added_back() -> Result<()> {
+    with_database(async |db| {
+        let f = RoleFixture::new(db, None, ROLE_PEOPLE).await?;
+        let request = AuditNamesRequest {
+            tenant_id: Uuid::parse_str(&f.org.id)?,
+            person_ids: &[f.target],
+            ..AuditNamesRequest::default()
+        };
+        let former = async || {
+            read_audit_names(f.state.database.connection(), &request)
+                .await
+                .map(|names| names.former)
+        };
+        f.request(Method::DELETE, json!({"confirm":true}), StatusCode::OK)
+            .await?;
+        assert_eq!(former().await?, HashSet::from([f.target]));
+        f.h.apply_users(request.tenant_id, &f.org.slug, ROLE_PEOPLE)
+            .await?;
+        assert!(former().await?.is_empty());
         Ok(())
     })
     .await
