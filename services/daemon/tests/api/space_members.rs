@@ -2396,7 +2396,8 @@ async fn change_member_lists_effects_and_waits_for_confirm_when_person_becomes_v
     let (server, owner) = setup().await;
     let member = busy_member(&server, &owner).await;
     let agent_id = named_agent_id(&server, &member.agent).await;
-    let alice = person_ref(&server, &owner, "alice").await;
+    let alice_id = person_id(&server, &owner, "alice").await;
+    let alice = json!({"id":alice_id, "username":"alice", "name":"alice"});
     let expected = json!([
         goal_item(&member.goals[0], &alice),
         goal_item(&member.goals[1], &alice),
@@ -2498,7 +2499,8 @@ async fn remove_member_names_owned_goals_and_who_takes_them() {
     add(&server, &owner, "bob", "contributor").await;
     let bob = login(&server, "bob").await;
     let goal = set_goal(&server, &bob, "Partner launch").await;
-    let alice = person_ref(&server, &owner, "alice").await;
+    let alice_id = person_id(&server, &owner, "alice").await;
+    let alice = json!({"id":alice_id, "username":"alice", "name":"alice"});
     let path = format!("{}/bob", members_path());
     let preview = json!({"confirm":false});
     let response = request(&server, &owner, Method::DELETE, &path, preview).await;

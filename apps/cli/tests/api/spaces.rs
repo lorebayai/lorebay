@@ -225,13 +225,7 @@ async fn owned_goal(server: &Server, space: &str, title: &str) {
     assert_success(&server.run_as(SECOND_USERNAME, &set).await);
 }
 
-/// The second person owns two goals, one of them dropped, has a request waiting on them,
-/// and their agent has work.
-#[expect(
-    clippy::unwrap_used,
-    reason = "The setup requires the keys the server issued."
-)]
-async fn busy_member(server: &Server, space: &str) -> Vec<String> {
+async fn add_goal_owner(server: &Server, space: &str) {
     let add = [
         "member",
         "add",
@@ -243,6 +237,16 @@ async fn busy_member(server: &Server, space: &str) -> Vec<String> {
     ];
     assert_success(&server.run(&add).await);
     owned_goal(server, space, "Partner launch").await;
+}
+
+/// The second person owns two goals, one of them dropped, has a request waiting on them,
+/// and their agent has work.
+#[expect(
+    clippy::unwrap_used,
+    reason = "The setup requires the keys and person the server issued."
+)]
+async fn busy_member(server: &Server, space: &str) -> Vec<String> {
+    add_goal_owner(server, space).await;
     owned_goal(server, space, "Old plan").await;
     let dropped = [
         "goal",
@@ -273,8 +277,11 @@ async fn busy_member(server: &Server, space: &str) -> Vec<String> {
     );
     call(claim, Value::Null, &agent).await;
     let withdrawn = ask_question_request(server, space, &agent).await;
-    let people = person_ids(server).await;
-    let question = json!({"to":people[SECOND_USERNAME], "question":"Ship it?"});
+    let listed = server.run(&["person", "list", "--json"]).await;
+    assert_success(&listed);
+    let people = list_items(&listed);
+    let second = people.iter().find(|row| row["username"] == SECOND_USERNAME);
+    let question = json!({"to":second.unwrap()["id"], "question":"Ship it?"});
     let waiting = call(format!("{base}/requests/ask"), question, &keeper).await;
     [
         format!("task show {}", started["key"].as_str().unwrap()),
@@ -285,25 +292,6 @@ async fn busy_member(server: &Server, space: &str) -> Vec<String> {
         format!("request show {}", waiting["key"].as_str().unwrap()),
     ]
     .into()
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "The lookup requires each listed username."
-)]
-async fn person_ids(server: &Server) -> Value {
-    let listed = server.run(&["person", "list", "--json"]).await;
-    assert_success(&listed);
-    list_items(&listed)
-        .into_iter()
-        .map(|person| {
-            (
-                person["username"].as_str().unwrap().to_owned(),
-                person["id"].clone(),
-            )
-        })
-        .collect::<serde_json::Map<_, _>>()
-        .into()
 }
 
 async fn busy_member_state(server: &Server, space: &str, reads: &[String]) -> Vec<Value> {
@@ -370,24 +358,17 @@ async fn member_change_to_viewer_lists_and_asks() {
     assert_eq!(after[2]["pursuer"], Value::Null);
     assert_eq!(after[4]["status"], "withdrawn");
     assert_eq!(after[5]["waits_on"]["name"], server.username);
-    assert_eq!(after[7]["role"], "viewer");
+    let member = after
+        .iter()
+        .find(|row| row["person"]["username"] == SECOND_USERNAME);
+    assert_eq!(member.unwrap()["role"], "viewer");
 }
 
 #[tokio::test]
 async fn member_change_to_viewer_needs_yes_without_terminal() {
     let server = team().await;
     let space = create(&server, "Team").await;
-    let add = [
-        "member",
-        "add",
-        SECOND_USERNAME,
-        "--role",
-        "contributor",
-        "--space",
-        &space,
-    ];
-    assert_success(&server.run(&add).await);
-    owned_goal(&server, &space, "Partner launch").await;
+    add_goal_owner(&server, &space).await;
     let args = [
         "member",
         "change",
@@ -408,7 +389,10 @@ async fn member_change_to_viewer_needs_yes_without_terminal() {
     let reads = ["goal show G-1".to_owned()];
     let state = busy_member_state(&server, &space, &reads).await;
     assert_eq!(state[0]["owner"]["name"], SECOND_USERNAME);
-    assert_eq!(state[2]["role"], "contributor");
+    let member = state
+        .iter()
+        .find(|row| row["person"]["username"] == SECOND_USERNAME);
+    assert_eq!(member.unwrap()["role"], "contributor");
     let yes = [args.as_slice(), &["--yes"]].concat();
     let changed = server.run(&yes).await;
     assert_success(&changed);
@@ -427,17 +411,7 @@ async fn member_change_to_viewer_needs_yes_without_terminal() {
 async fn member_remove_names_owned_goals() {
     let server = team().await;
     let space = create(&server, "Team").await;
-    let add = [
-        "member",
-        "add",
-        SECOND_USERNAME,
-        "--role",
-        "contributor",
-        "--space",
-        &space,
-    ];
-    assert_success(&server.run(&add).await);
-    owned_goal(&server, &space, "Partner launch").await;
+    add_goal_owner(&server, &space).await;
     let remove = [
         "member",
         "remove",

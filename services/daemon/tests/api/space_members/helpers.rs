@@ -156,17 +156,6 @@ pub async fn set_goal(server: &Server, tokens: &Value, title: &str) -> Value {
     response.json().await.unwrap()
 }
 
-pub async fn person_ref(server: &Server, tokens: &Value, username: &str) -> Value {
-    let people = list(server, tokens, &namespace_path("/people")).await;
-    let person = people
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["username"] == username)
-        .unwrap();
-    json!({"id":person["id"], "username":username, "name":person["name"]})
-}
-
 pub fn goal_item(goal: &Value, recipient: &Value) -> Value {
     json!({"kind":"goal", "goal_id":goal["id"], "key":goal["key"], "title":goal["title"], "recipient":recipient})
 }

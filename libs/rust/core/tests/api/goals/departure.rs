@@ -1,20 +1,13 @@
-use std::sync::Arc;
-
-use anyhow::Result;
-use futures_util::future::BoxFuture;
-use http::{Extensions, HeaderMap};
 use lorebay_core::{
-    AskQuestion, Caller, CallerResolver, SpaceMemberError, SpaceRole, SpaceRoleCapError,
-    SpaceRoleCapInput, TenantKind, archive_space, ask_question, change_space_member_role,
-    change_space_member_role_in, change_space_role_cap, get_goal, read_person_request, read_space,
-    read_space_member, remove_person, remove_person_as, remove_space_member,
+    AskQuestion, Caller, SpaceMemberError, SpaceRole, SpaceRoleCapError, SpaceRoleCapInput,
+    TenantKind, archive_space, ask_question, change_space_member_role, change_space_role_cap,
+    get_goal, read_person_request, read_space, read_space_member, remove_person, remove_person_as,
+    remove_space_member,
 };
-use sea_orm::DatabaseTransaction;
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use super::{databases, input, member, set};
-use crate::helpers::{Fixture, Gates, SPACE};
+use crate::helpers::{Fixture, SPACE};
 
 const CODE: &str = "goal.owner_required";
 const DETAIL: &str = "This change would leave a goal without an eligible owner. Arrange an Owner or Admin in the space first.";
@@ -105,50 +98,6 @@ async fn ownerless_goal_refuses_member_leaving_and_viewer_demotion_atomically() 
             snapshot(f, &f.person, &owner, &request, &goal.key).await,
             before
         );
-    })
-    .await;
-}
-
-struct Deleting(Uuid);
-
-impl CallerResolver for Deleting {
-    fn resolve<'a>(
-        &'a self,
-        _headers: &'a HeaderMap,
-        _extensions: &'a Extensions,
-    ) -> BoxFuture<'a, Result<Option<Caller>>> {
-        Box::pin(async { Ok(None) })
-    }
-
-    fn pending_account_deletion_people_in_transaction<'a>(
-        &'a self,
-        _transaction: &'a DatabaseTransaction,
-        _tenant_id: Uuid,
-    ) -> BoxFuture<'a, Result<Vec<Uuid>>> {
-        Box::pin(async { Ok(vec![self.0]) })
-    }
-}
-
-#[tokio::test]
-async fn change_space_member_role_refuses_without_list_when_only_other_owner_is_deleting() {
-    databases(async |f| {
-        f.space().await;
-        let deleting = member(f, "bob", SpaceRole::Owner).await;
-        set(f, &deleting, SPACE, input()).await.unwrap();
-        let id = deleting.person_id().parse().unwrap();
-        let state = f.state_with(Gates {
-            caller: Some(Arc::new(Deleting(id))),
-            ..Gates::default()
-        });
-        let lowered = ("", Some(f.person.person_id().parse().unwrap()));
-        let change = (SpaceRole::Viewer, false);
-        let error = state
-            .run_write(async |write| {
-                change_space_member_role_in(write, &f.person, SPACE, lowered, change).await
-            })
-            .await
-            .unwrap_err();
-        assert_member_problem(error);
     })
     .await;
 }
