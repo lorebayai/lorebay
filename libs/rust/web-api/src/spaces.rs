@@ -5,7 +5,8 @@ use axum::http::StatusCode;
 use axum::routing::get;
 use axum::routing::{delete, post};
 use lorebay_core::{
-    AgentDeparture, AgentDepartureKey, CallTarget, WriteCall, WriteOperation, Written, write_once,
+    AgentDeparture, AgentDepartureKey, CallTarget, Caller, WriteCall, WriteOperation, Written,
+    write_once,
 };
 use lorebay_core::{
     FoundSpace, ListedSpace, NewSpace, OpenSpace, Space, SpaceChanges, SpaceInputError, SpaceRole,
@@ -15,14 +16,14 @@ use lorebay_core::{
 };
 use lorebay_http::WriteResult;
 use lorebay_http::{ApiTime, Page, PageQuery};
-use lorebay_http::{IdempotencyKey, OutcomeResponse, RecordedOutcome};
+use lorebay_http::{IdempotencyKey, KeyedWrite, OutcomeResponse, RecordedOutcome};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
 use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::knowledge::present_nullable_string;
@@ -31,6 +32,7 @@ use crate::problems::{ApiProblem, text_problem};
 use crate::space_members::{SpaceMemberResponse, member_outcome, repeat_member};
 use crate::tasks::TaskSpaceResponse;
 use crate::times::api_time;
+use crate::{AgentSpaceError, WebApiState};
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
@@ -169,6 +171,17 @@ pub(crate) struct SpaceResponse {
     counts: SpaceCountsResponse,
     created_at: ApiTime,
 }
+
+// Delivery declares `session_start` for every agent answer, so the schema here stays `SpaceResponse`.
+#[derive(Serialize)]
+pub(crate) struct CreatedSpaceResponse {
+    #[serde(flatten)]
+    space: SpaceResponse,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session_start: Option<Value>,
+}
+
+type CreateAnswer = (StatusCode, Json<WriteResult<CreatedSpaceResponse>>);
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -508,7 +521,7 @@ pub(crate) async fn rotate_join_code<S: WebApiState>(
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "A refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "space.slug_taken", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
@@ -525,7 +538,7 @@ pub(crate) async fn create<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<CreateSpaceRequest>,
-) -> Result<(StatusCode, Json<WriteResult<SpaceResponse>>), ApiProblem> {
+) -> Result<CreateAnswer, ApiProblem> {
     let call = ("POST", SPACES_ROUTE, vec![]);
     let keyed = keyed_write(&caller, key, call, Some(&request))?;
     let call = WriteCall {
@@ -534,6 +547,9 @@ pub(crate) async fn create<S: WebApiState>(
         operation: WriteOperation::CreateSpace,
         target: CallTarget::None,
     };
+    if caller.is_agent() {
+        return create_as_agent(&state, &caller, request, keyed).await;
+    }
     let input = request.try_into()?;
     caller.person()?;
     let space = match write_once(state.library(), call, async |write| {
@@ -552,10 +568,39 @@ pub(crate) async fn create<S: WebApiState>(
             read_space(state.library(), &caller, &outcome.result_ids[0].to_string()).await?
         }
     };
-    Ok((
-        StatusCode::CREATED,
-        Json(WriteResult::done(SpaceResponse::try_from(space)?)),
-    ))
+    created(space, None)
+}
+
+async fn create_as_agent<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    request: CreateSpaceRequest,
+    keyed: Option<KeyedWrite>,
+) -> Result<CreateAnswer, ApiProblem> {
+    let person_fields = [
+        ("agent_ok", request.agent_ok.is_some()),
+        ("agent_role", request.agent_role.is_some()),
+    ];
+    if let Some((field, _)) = person_fields.into_iter().find(|(_, sent)| *sent) {
+        let detail = "An agent's create takes name, slug and visibility.";
+        return Err(ApiProblem::invalid(field, "invalid", detail));
+    }
+    let (space, session_start) = state
+        .create_space_as_agent(caller, request.try_into()?, keyed)
+        .await
+        .map_err(|error| match error {
+            AgentSpaceError::Space(error) => error.into(),
+            AgentSpaceError::Problem(problem) => ApiProblem::from(*problem),
+        })?;
+    created(space, Some(session_start))
+}
+
+fn created(space: Space, session_start: Option<Value>) -> Result<CreateAnswer, ApiProblem> {
+    let response = CreatedSpaceResponse {
+        space: space.try_into()?,
+        session_start,
+    };
+    Ok((StatusCode::CREATED, Json(WriteResult::done(response))))
 }
 
 #[utoipa::path(

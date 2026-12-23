@@ -151,10 +151,41 @@ async fn assert_agent_creates_private_space(server: &Server, person: &Value) {
     assert_eq!(member["visibility"], "private");
     assert_eq!(member["settings"], result["space"]["settings"]);
     assert_eq!(member["counts"], zero_counts(1, 1));
+
+    let path = namespace_path("/spaces");
+    let body = json!({"name":"Agent plans over HTTP","visibility":"private"});
+    let (created, _) = idempotency::replay(
+        server,
+        &agent.tokens,
+        (Method::POST, &path),
+        (body, None),
+        StatusCode::CREATED,
+    )
+    .await;
+    let member = read(server, person, "agent-plans-over-http").await;
+    assert_eq!(member["id"], created["id"]);
+    assert_eq!(member["role"], "owner");
+    assert_eq!(member["counts"], zero_counts(1, 1));
+    assert_eq!(created["role"], member["settings"]["agent_role"]);
+    assert_eq!(created["session_start"]["space"]["id"], created["id"]);
+    let refused = assert_problem(
+        request(
+            server,
+            &agent.tokens,
+            Method::POST,
+            &path,
+            json!({"name":"Own role","agent_role":"viewer"}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(refused["errors"][0]["field"], "agent_role");
 }
 
 #[tokio::test]
-async fn create_space_fails_when_caller_is_agent() {
+async fn change_space_fails_when_caller_is_agent() {
     let server = Server::start().await;
     let person = server.tokens().await;
     let mut space = create_space(&server, &person, "Research").await;
@@ -163,37 +194,19 @@ async fn create_space_fails_when_caller_is_agent() {
     assert_eq!(ns["slug"], "team");
     assert_eq!(ns["name"], "Team");
     space["counts"]["agents"] = json!(1);
-    let refusal = assert_problem(
-        request(
+    let mut refusals = Vec::new();
+    for key in ["research", "missing", "invalid"] {
+        let response = request(
             &server,
             &agent.tokens,
-            Method::POST,
-            &namespace_path("/spaces"),
+            Method::PATCH,
+            &namespace_space_path(key),
             json!({"name": "Forbidden"}),
         )
-        .await,
-        StatusCode::FORBIDDEN,
-        "caller.person_only",
-    )
-    .await;
-    for key in ["research", "missing", "invalid"] {
-        assert_eq!(
-            assert_problem(
-                request(
-                    &server,
-                    &agent.tokens,
-                    Method::PATCH,
-                    &namespace_space_path(key),
-                    json!({"name": "Forbidden"})
-                )
-                .await,
-                StatusCode::FORBIDDEN,
-                "caller.person_only",
-            )
-            .await,
-            refusal
-        );
+        .await;
+        refusals.push(assert_problem(response, StatusCode::FORBIDDEN, "caller.person_only").await);
     }
+    assert!(refusals.windows(2).all(|pair| pair[0] == pair[1]));
     assert_eq!(read(&server, &person, "research").await, space);
     assert_eq!(
         list_page(&server, &person, &namespace_path("/spaces"), &[]).await["items"]

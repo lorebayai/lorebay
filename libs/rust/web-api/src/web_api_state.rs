@@ -1,6 +1,11 @@
 use futures_util::future::BoxFuture;
 
-use lorebay_core::{Caller, CallerResolver, FileStreams, LibraryState, PreviewError};
+use lorebay_core::{
+    Caller, CallerResolver, FileStreams, LibraryState, NewSpace, PreviewError, Space, SpaceError,
+};
+use lorebay_http::KeyedWrite;
+use lorebay_problem::Problem;
+use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -13,6 +18,15 @@ pub struct OpenedGrant {
     pub caller: Caller,
     pub version_id: Uuid,
     pub purpose: GrantPurpose,
+}
+
+/// Why an agent's create was refused.
+#[derive(Debug)]
+pub enum AgentSpaceError {
+    /// A refusal only an agent can meet, ready to answer.
+    Problem(Box<Problem>),
+    /// Answered in the words of a person's create.
+    Space(SpaceError),
 }
 
 /// Supplies per-server dependencies shared by Core Web API and content handlers.
@@ -31,6 +45,16 @@ pub trait WebApiState: Clone + Send + Sync + 'static {
         tenant_id: &str,
         person_id: &str,
     ) -> BoxFuture<'_, anyhow::Result<Vec<String>>>;
+
+    /// Creates a space for the agent's sponsor, as the Owner, and admits the agent.
+    ///
+    /// Returns the space with its session start, and returns both again for a repeated key.
+    fn create_space_as_agent<'a>(
+        &'a self,
+        caller: &'a Caller,
+        input: NewSpace,
+        keyed: Option<KeyedWrite>,
+    ) -> BoxFuture<'a, Result<(Space, Value), AgentSpaceError>>;
 
     fn caller_time_zone(&self, person_id: &str) -> BoxFuture<'_, anyhow::Result<Option<String>>>;
 

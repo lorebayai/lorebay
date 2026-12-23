@@ -176,7 +176,8 @@ fn is_private_repeat(object: &Map<String, Value>) -> bool {
 }
 
 fn should_skip_object(object: &Map<String, Value>) -> bool {
-    if object.is_empty() || is_private_repeat(object) {
+    // A session start already in the answer is for the space it names, not the namespace's.
+    if object.is_empty() || is_private_repeat(object) || object.contains_key("session_start") {
         return true;
     }
     object.get("outcome").and_then(Value::as_str) == Some("waiting")
