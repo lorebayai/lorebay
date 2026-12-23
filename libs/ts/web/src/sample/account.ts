@@ -237,6 +237,7 @@ export const initialSecurityDialogs: Readonly<Record<string, SecurityDialog>> =
     },
     "backup-codes": {
       kind: "backup",
+      stage: "authenticator-setup",
       codes: { id: "preview-backup-initial", values: previewFirstCodes },
     },
     remove: { kind: "remove", codeRule: authenticatorCodeRule },

@@ -32,7 +32,7 @@ export type CodeFeedback = {
 export type AuthenticatorSetup = {
   key: string;
   qrPayload?: string;
-  codeRule: string;
+  codeRule?: string;
   authenticatorHref?: string;
   qrOpen?: boolean;
   verification?: CodeFeedback;
@@ -46,9 +46,9 @@ export type SecurityChange =
   | { kind: "sign-out-browser"; session: BrowserSession };
 
 export type SecurityDialog =
-  | { kind: "setup"; setup: AuthenticatorSetup }
-  | { kind: "backup"; codes: OnceBackupCodes }
-  | { kind: "remove" | "new"; codeRule: string; verification?: CodeFeedback }
+  | { kind: "setup"; setup: AuthenticatorSetup; busy?: boolean }
+  | { kind: "backup"; codes: OnceBackupCodes; stage?: "authenticator-setup" }
+  | { kind: "remove" | "new"; codeRule?: string; verification?: CodeFeedback }
   | { kind: "sign-out"; busy?: boolean; error?: string }
   | {
       kind: "sign-out-browser";

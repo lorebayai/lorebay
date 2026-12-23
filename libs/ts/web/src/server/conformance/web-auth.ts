@@ -141,12 +141,17 @@ function unsupportedSecondStepCases(
     );
   }
 
+  const reads = [
+    ["resumeSecondStep", () => adapter.resumeSecondStep()],
+    ["readSecondStep", () => adapter.readSecondStep()],
+  ] as const;
+
   return [
-    {
-      name: "readSecondStep gives the unsupported refusal",
+    ...reads.map(([name, read]) => ({
+      name: `${name} gives the unsupported refusal`,
       async run() {
         try {
-          await adapter.readSecondStep();
+          await read();
         } catch (refusal) {
           check(
             isUnsupportedRefusal(refusal),
@@ -159,7 +164,7 @@ function unsupportedSecondStepCases(
           "A store without second step cannot supply second-step state.",
         );
       },
-    },
+    })),
     ...writes.map(([name, call]) => ({
       name: `${name} refuses an unsupported second step`,
       async run() {

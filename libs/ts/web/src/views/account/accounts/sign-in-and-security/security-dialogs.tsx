@@ -667,6 +667,7 @@ export function SecurityOverlay({
       return (
         <AuthenticatorSetupView
           setup={dialog.setup}
+          busy={dialog.busy}
           phone={phone}
           onQrOpenChange={onQrOpenChange}
           onClose={onClose}
@@ -679,7 +680,7 @@ export function SecurityOverlay({
       return (
         <SecretOnceField
           variant="backup-codes"
-          stage="authenticator-setup"
+          stage={dialog.stage}
           presentation={presentation}
           secret={dialog.codes}
           onDismiss={(id) => {

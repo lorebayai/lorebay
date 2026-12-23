@@ -1,9 +1,12 @@
 "use server";
 
 import { host } from "@host";
+import { redirect, RedirectType } from "next/navigation";
 import { z } from "zod";
 
+import { WebApiError } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
+import { entryAddress } from "../auth/account-entry";
 import {
   authAccess,
   formFields,
@@ -57,6 +60,7 @@ export async function secondStepAction(
         host.auth.verifySecondStep({
           code: input.data.code,
           backup: input.data.method === "backup",
+          next,
         }),
       { device: true, keepSession: true, signedInNext: next },
     );
@@ -79,6 +83,12 @@ export async function secondStepAction(
         : { code: input.data.code },
     );
   } catch (error) {
+    // The session lost its admission to the setup, so the page asks again what to draw.
+    if (
+      error instanceof WebApiError &&
+      error.code === "session.second_step_required"
+    )
+      redirect(entryAddress("second_step", next), RedirectType.replace);
     return { ...refused(error), setup };
   }
   switch (answer.kind) {
