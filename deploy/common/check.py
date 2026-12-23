@@ -34,6 +34,23 @@ assert rows == [
 assert re.search(r"log_format lorebay_redacted [^;]*\$lorebay_logged_uri\b", rendered), "log_format"
 for name in ("docker/lorebayd.json", "native/install.py"):
     assert "device_verification_rate_limit" not in (HERE.parent / name).read_text(), name
+notices_check = (
+    "import assert from 'node:assert/strict'; "
+    "import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'; "
+    "import { join } from 'node:path'; "
+    "import { tmpdir } from 'node:os'; "
+    "import { checkPackage, loadAllowed } from './.moon/web-notices.mjs'; "
+    "const policy = loadAllowed('.'); "
+    "const d = mkdtempSync(join(tmpdir(), 'wn-')); "
+    "try { "
+    "mkdirSync(join(d, 'nonfont')); "
+    "assert.throws(() => checkPackage(new Map(), policy, { label: 'bad-gpl', lic: 'GPL-3.0', pkgDir: d }), /Disallowed license GPL-3\\.0 for bad-gpl/); "
+    "assert.throws(() => checkPackage(new Map(), policy, { label: 'no-lic', lic: '', pkgDir: d }), /No license declared for no-lic/); "
+    "assert.throws(() => checkPackage(new Map(), policy, { label: 'nonfont-ofl', lic: 'OFL-1.1', pkgDir: join(d, 'nonfont') }), /Disallowed license OFL-1\\.1 for nonfont-ofl/); "
+    "assert.throws(() => checkPackage(new Map(), policy, { label: 'sharp', lic: 'Apache-2.0', pkgDir: d }), /Unused package must not be shipped: sharp/); "
+    "} finally { rmSync(d, { recursive: true, force: true }); }"
+)
+run("node", "--input-type=module", "-e", notices_check, cwd=HERE.parents[1])
 if "--no-docker" in sys.argv[1:]:
     print("Deployment Python syntax, registration/device maps and default wrong-code limit passed; Docker checks skipped")
     raise SystemExit(0)

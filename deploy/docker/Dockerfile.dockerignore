@@ -1,4 +1,7 @@
 **
+!deny.toml
+!LICENSE
+!.moon/web-notices.mjs
 !package.json
 !pnpm-lock.yaml
 !pnpm-workspace.yaml

@@ -962,6 +962,22 @@ class Suite:
             ),
         )
         self.refusal(name, "Web release archive", archives="/srv/bad-web")
+        self.execute(
+            name,
+            "python3",
+            "-c",
+            (
+                "import hashlib, io, tarfile; from pathlib import Path; "
+                "d = Path('/srv/bad-web'); p = d / '" + WEB_ARCHIVE + "'; "
+                "t = tarfile.open(p, 'w:gz'); "
+                "i = tarfile.TarInfo('web/apps/app/server.js'); i.mode = 0o644; i.size = 0; "
+                "t.addfile(i, io.BytesIO(b'')); t.close(); "
+                "h = hashlib.sha256(p.read_bytes()).hexdigest(); s = d / 'SHA256SUMS'; "
+                "s.write_text('\\n'.join(f'{h}  " + WEB_ARCHIVE + "' "
+                "if l.endswith('  " + WEB_ARCHIVE + "') else l for l in s.read_text().splitlines()) + '\\n')"
+            ),
+        )
+        self.refusal(name, "Web release archive must contain THIRD-PARTY-NOTICES-WEB.txt", archives="/srv/bad-web")
         self.execute(name, "mv", "/usr/local/bin/node", "/usr/local/bin/node.real")
         try:
             cases = (
@@ -1061,6 +1077,10 @@ class Suite:
                 "127.0.0.1:8080", "127.0.0.1:8081", "127.0.0.1:8082", "127.0.0.1:8083",
             },
             f"Native services must bind four loopback listeners: {app}",
+        )
+        require(
+            self.execute(name, "test", "-f", "/opt/lorebay/THIRD-PARTY-NOTICES-WEB.txt", check=False).returncode == 0,
+            "Native install must install THIRD-PARTY-NOTICES-WEB.txt",
         )
         self.say("PASS native_install_serves_https_with_private_modes_and_loopback_listener " + base)
 

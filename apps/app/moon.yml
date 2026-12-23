@@ -42,13 +42,17 @@ tasks:
         filter: ["design/DESIGN.md", "scripts/tokens.ts"]
   build:
     toolchains: ["javascript", "node", "typescript"]
-    command: "next build"
+    script: "next build && node ../../.moon/web-notices.mjs"
     deps: ["~:email-assets", "~:typecheck", "@lorebay/ui:tokens"]
     env:
       NEXT_TELEMETRY_DISABLED: "1"
     inputs:
       - "@group(typescript)"
       - "public/**/*"
+      - "/.moon/web-notices.mjs"
+      - "/deny.toml"
+      - "/LICENSE"
+      - "/pnpm-lock.yaml"
       - project: "^"
         filter: ["src/**/*", "package.json"]
       - project: "@lorebay/ui"
@@ -56,6 +60,7 @@ tasks:
     outputs:
       - ".next/standalone"
       - ".next/static"
+      - ".next/THIRD-PARTY-NOTICES-WEB.txt"
   dev:
     toolchains: ["javascript", "node", "typescript"]
     command: "next dev"

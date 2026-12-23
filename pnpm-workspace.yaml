@@ -7,6 +7,10 @@ packages:
 allowBuilds:
   esbuild: true
 
+ignoredOptionalDependencies:
+  - sharp
+  - "@img/*"
+
 permissions:
   # Approving this skill makes pnpm rewrite the tracked links in .agents/skills and .claude/skills.
   "@ui-sdk/core":
