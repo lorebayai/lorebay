@@ -8,6 +8,8 @@ const nextConfig: NextConfig = {
   agentRules: false,
   allowedDevOrigins: ["lorebay.example.com"],
   devIndicators: false,
+  // The proxy drops `Next-Url` for a page's own address; with this check on, Next redirects those requests in a loop.
+  experimental: { validateRSCRequestHeaders: false },
   rewrites: () => ({
     beforeFiles: ["app", "sample-team"].map((prefix) => ({
       source: `/${prefix}/:path*`,

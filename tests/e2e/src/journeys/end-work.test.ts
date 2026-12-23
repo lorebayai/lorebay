@@ -140,23 +140,14 @@ test("core/spaces/tasks: Cancel an abandoned task from its page", async ({
       org.web ?? discovery.bases.web,
     );
     const loads = countPageLoads(asking.key);
-    try {
-      await session.page
-        .getByRole("link", { name: new RegExp(question.key, "u") })
-        .first()
-        .click();
-      await expect(drawer.drawer()).toBeVisible();
-      await expect(
-        session.page.getByRole("complementary", {
-          name: `Task ${asking.key}`,
-          includeHidden: true,
-        }),
-      ).toHaveCount(0);
-      await drawer.pressEscapeToCloseDrawer();
-      await expect(card.getByRole("textbox")).toHaveValue("After the launch");
-    } finally {
-      loads.stop();
-    }
+    await session.page
+      .getByRole("link", { name: new RegExp(question.key, "u") })
+      .first()
+      .click();
+    await expect(drawer.drawer()).toBeVisible();
+    await drawer.pressEscapeToCloseDrawer();
+    await expect(session.page).not.toHaveURL(/[?&]request=/u);
+    await expect(card.getByRole("textbox")).toHaveValue("After the launch");
     expect(
       loads.requests.filter((request) => request.resourceType() === "document"),
     ).toHaveLength(0);
