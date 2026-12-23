@@ -164,7 +164,8 @@ export interface Host {
   readonly brand: Brand;
   /** The languages the Host words its own pages in, as BCP 47 tags; must include `en`, the default. */
   readonly locales?: readonly string[];
-  /** The Host's own messages in one of `locales`, each under the Host's own top-level key. */
+  /** The Host's messages in one of `locales` or the test language `qaa`, under its own top-level key,
+   * never `web`, `ui` or `brand`. What it lacks or fails to load for a language reads in English. */
   readonly messages?: (locale: string) => object | Promise<object>;
   readonly bases: Bases;
   readonly session: WebSession;

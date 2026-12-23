@@ -49,7 +49,7 @@ export async function readFixturePage(
   const address = await requestAddress();
   const match = matchRoute(
     relativeWebPath(host.bases.web, new URL(address, host.bases.web).pathname),
-    createPageRoutes(host.routes),
+    createPageRoutes(host.routes, {}),
   );
   if (!match || isRouteId(match.id)) notFound();
   const id = match.id;

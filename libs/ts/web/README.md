@@ -85,4 +85,7 @@ What people read comes from ICU MessageFormat catalogs, `messages/<locale>/<area
 
 - A key is `<package>.<area>.<component>.<name>` in camelCase. A file reads only its own area's keys and `brand`, as full literals, with no namespace. Words from another area come through a function its owner exports, which takes the translator.
 - Components import `useTranslations` from `#translator`; async server components use `getTranslations` from `next-intl/server`.
-- Counts are ICU plurals. Markup and links inside a sentence are tags, filled with `t.rich`. A value whose direction is unknown sits in `<bdi>`. The product name is `{brand}`.
+- Counts are ICU plurals. Markup and links inside a sentence are tags, filled with `t.rich`. The product name is `{brand}`.
+- A person's word sits in `<bdi>`, so a label that holds one is typed `ReactNode`; a plain string such as `aria-label` or `title` wraps it in U+2068 and U+2069.
+- A Host gives its catalogs from `Host.messages` under its own top-level key, types them by adding its English to the global `LorebayMessages` interface, lays another language over English with `withEnglish` from `@lorebay/ui/messages`, and checks them in its lint with `checkCatalogs` from `@lorebay/web/catalog-check`.
+- A Host's tasks take its `messages/**/*` and the root `locales.json` as inputs, and it passes `frame.pageNames` to `createPageRoutes` where it lists pages.

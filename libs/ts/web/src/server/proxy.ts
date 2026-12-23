@@ -308,7 +308,7 @@ export function createProxy(
   host: Host,
 ): (request: NextRequest) => Promise<NextResponse> {
   checkHost(host);
-  const pages = createPageRoutes(host.routes);
+  const pages = createPageRoutes(host.routes, {});
   const configuredPrefix = new URL(host.bases.web).pathname.replace(
     /\/+$/u,
     "",

@@ -9,8 +9,18 @@ import { coreRoles, getConfig, ossAuth, ossSession } from "@lorebay/web/server";
 import { secondStepAuth } from "./second-step";
 import { getConfig as getFixtureConfig } from "./server/config";
 
+const messages = { directory: { title: "Directory" } };
+
+declare global {
+  interface LorebayMessages {
+    fixture: typeof messages;
+  }
+}
+
 export const host: Host = {
   brand: { name: "Lorebay" },
+  locales: ["en"],
+  messages: () => ({ fixture: messages }),
   get bases() {
     return getConfig().bases;
   },

@@ -524,11 +524,11 @@ export type PageRoutes = typeof routes &
 
 /**
  * Builds page metadata without carrying handlers or host adapters to the browser.
- * `names` words the pages search lists; without it, pages only match.
+ * `names` words the pages search lists: `frame.pageNames`, or `{}` to only match.
  */
 export function createPageRoutes(
   hostRoutes: readonly HostRoute[],
-  names: Readonly<Record<string, string>> = {},
+  names: Readonly<Record<string, string>>,
 ): PageRoutes {
   const named = (id: string, entry: Omit<PageRouteEntry, "searchName">) => ({
     ...entry,
