@@ -456,6 +456,17 @@ pub struct LibrarySettings {
     pub authorization_server: String,
 }
 
+impl LibrarySettings {
+    /// The MCP address of the namespace `slug`, with one slash between parts.
+    pub fn mcp_address(&self, slug: &str) -> String {
+        let base = self.public_url.trim_end_matches('/');
+        match self.mcp_path.trim_matches('/') {
+            "" => format!("{base}/{slug}"),
+            path => format!("{base}/{path}/{slug}"),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct LibraryState {
     settings: Arc<LibrarySettings>,
