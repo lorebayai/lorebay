@@ -36,12 +36,13 @@ const joinPromptReadError =
 function joinPromptEndpoint(
   webBase: string,
   namespaceSlug: string,
-  spaceSlug: string,
+  spaceId: string,
   tool: JoinPromptTool,
 ): string {
   const url = new URL(webBase.replace(/\/+$/u, "") + "/web/join-prompt");
   url.searchParams.set("namespace", namespaceSlug);
-  url.searchParams.set("space", spaceSlug);
+  // A slug can be renamed and then taken by another space; the ID stays this one.
+  url.searchParams.set("space", spaceId);
   url.searchParams.set("tool", tool);
   // Another server has no connection of this tool yet, so its step is needed even when live.
   url.searchParams.set("connect_step", "true");
@@ -51,12 +52,12 @@ function joinPromptEndpoint(
 async function fetchJoinPrompt(
   webBase: string,
   namespaceSlug: string,
-  spaceSlug: string,
+  spaceId: string,
   tool: JoinPromptTool,
 ): Promise<FetchResult> {
   try {
     const response = await fetch(
-      joinPromptEndpoint(webBase, namespaceSlug, spaceSlug, tool),
+      joinPromptEndpoint(webBase, namespaceSlug, spaceId, tool),
       { cache: "no-store" },
     );
     if (response.status === 401) return { ok: false, reload: true };
@@ -291,7 +292,7 @@ export function useJoinControl({
         const result = await fetchJoinPrompt(
           webBase,
           namespace.slug,
-          space.slug,
+          space.id,
           parsed.data,
         );
         if (seq !== requestSeq.current) return;
@@ -316,7 +317,7 @@ export function useJoinControl({
       const result = await fetchJoinPrompt(
         webBase,
         namespace.slug,
-        space.slug,
+        space.id,
         parsed.data,
       );
       if (seq !== requestSeq.current) return;
@@ -355,7 +356,7 @@ export function useJoinControl({
         const result = await fetchJoinPrompt(
           webBase,
           namespace.slug,
-          space.slug,
+          space.id,
           parsed.data,
         );
         if (seq !== requestSeq.current) return;
