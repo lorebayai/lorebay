@@ -46,8 +46,7 @@ export function TrayHeader({
         "data-phone-action": fullWidthPhoneAction || undefined,
         children: (
           <>
-            {icon && <Icon icon={icon} className={styles.icon} />}
-            {mark}
+            {mark ?? (icon && <Icon icon={icon} className={styles.icon} />)}
             <div className={styles.heading}>{heading}</div>
             {actions && <div className={styles.actions}>{actions}</div>}
           </>

@@ -11,7 +11,10 @@ function onHost(host: string, name: string) {
 
 /** The glyph for the address's host; words recorded with a link never pick it. */
 export function LinkGlyph({ href }: { href: string }) {
-  const host = URL.parse(href)?.hostname ?? "";
+  const url = URL.parse(href);
+  const web = url?.protocol === "http:" || url?.protocol === "https:";
+  // A trailing dot names the same host.
+  const host = web ? url.hostname.replace(/\.$/, "") : "";
   if (onHost(host, "github.com")) {
     return (
       <SignInProviderMark
