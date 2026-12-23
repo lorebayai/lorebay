@@ -80,7 +80,13 @@ export type SidePanelProps = PushProps | OverlayProps;
 const PanelActionsContext = createContext<{
   element: HTMLElement | null;
   phone: boolean;
+  close?: () => void;
 }>({ element: null, phone: false });
+
+/** Closes the push panel around the caller, for content that draws its own Back. */
+export function useSidePanelClose() {
+  return useContext(PanelActionsContext).close;
+}
 
 export type SidePanelActionsProps = {
   /** Submits or continues. Last on desktop, first in a phone's stack. */
@@ -551,7 +557,9 @@ function PushPanel({
               </Button>
               {phoneActions}
             </div>
-            <PanelActionsContext.Provider value={{ element: actions, phone }}>
+            <PanelActionsContext.Provider
+              value={{ element: actions, phone, close }}
+            >
               {/* A pinned panel's route draws its new record at once, so a fade would hide it. */}
               <PanelBody
                 open={open}

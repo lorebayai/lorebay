@@ -89,6 +89,10 @@ export type Task = {
   blocker?: string;
   sponsorQuestion?: string;
   ownAgentAcceptance?: boolean;
+  /** A finished result the reader hasn't opened, kept in view with Done. */
+  unopened?: boolean;
+  /** Finished before the days Done keeps a task. */
+  pastDone?: boolean;
 };
 
 export function resultKind(

@@ -139,6 +139,7 @@ const intentSchema = z.discriminatedUnion("kind", [
     body: z.union([
       z.strictObject({ update: z.string().min(1), read: z.boolean() }),
       z.strictObject({ through: z.string().min(1) }),
+      z.strictObject({ task: z.string().min(1) }),
     ]),
   }),
   z.strictObject({

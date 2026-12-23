@@ -4,7 +4,7 @@ import { Button } from "@lorebay/ui/button";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { EmptyState } from "@lorebay/ui/empty-state";
-import { LoadMore, type LoadMoreState } from "@lorebay/ui/load-more";
+import { LoadMore } from "@lorebay/ui/load-more";
 import { Notice } from "@lorebay/ui/notice";
 import {
   Tabs,
@@ -15,7 +15,6 @@ import {
 } from "@lorebay/ui/tabs";
 import { CheckCheck } from "lucide-react";
 import {
-  Fragment,
   useCallback,
   useContext,
   useEffectEvent,
@@ -56,6 +55,7 @@ import { FailedWrites } from "./failed-writes";
 import { InboxControls } from "./inbox-controls";
 import {
   countLabel,
+  pagingStates,
   requestWaits,
   requestSubject,
   requestWords,
@@ -64,16 +64,19 @@ import {
   type InboxDecisionResult,
   type InboxSelection,
   type InboxViewProps,
-  type OlderStatus,
 } from "./inbox-model";
 import { InboxPane } from "./inbox-pane";
 import { InboxRecord, receiptOf } from "./inbox-record";
+import { NewForYou } from "./new-for-you";
 import { LoadingActivity, LoadingPane, LoadingRows } from "./state-view";
 import { TakeBackDialog } from "./take-back-dialog";
 import { WaitingList } from "./waiting-list";
 import css from "./inbox-view.module.css";
 
 export type { InboxViewProps } from "./inbox-model";
+
+// One page of requests needs no filter or sort controls.
+const onePage = 25;
 
 function InboxTabs({
   allTab,
@@ -167,13 +170,6 @@ export function InboxView(view: InboxViewProps) {
   );
 }
 
-const pagingStates = {
-  idle: "more",
-  loading: "loading",
-  error: "failed",
-  done: "end",
-} as const satisfies Record<OlderStatus, LoadMoreState>;
-
 type AcceptedAction = {
   key: string;
   row: string;
@@ -229,6 +225,7 @@ function inboxActivities(view: InboxViewProps) {
   return [
     ...view.updates,
     ...view.resolved,
+    ...(view.newWork ?? []),
     ...(view.addressedActivity ? [view.addressedActivity] : []),
     ...(view.focusedActivity ? [view.focusedActivity] : []),
   ];
@@ -1192,34 +1189,12 @@ function InboxContent(projection: InboxViewProps) {
   const listView = paneRecordId
     ? { ...view, errors: { ...view.errors, [paneRecordId]: undefined } }
     : view;
-  const headFacts = [
-    `${countLabel(view.count)} waiting on you`,
-    ...(view.head ? [`${countLabel(view.head.blocking)} blocking`] : []),
-    ...(view.head?.oldest ? [`oldest ${view.head.oldest}`] : []),
-  ];
   const title = (
     <div className={css.titleWrap}>
       <div className={css.titleLine}>
         <h1 ref={heading} tabIndex={-1}>
           Inbox
         </h1>
-        {tab === "waiting" && view.count > 0 && !problem && (
-          <p
-            className={css.summary}
-            data-loading={loading || undefined}
-            aria-hidden={loading || undefined}
-          >
-            {headFacts.map((fact, index) => (
-              <Fragment key={fact}>
-                {index > 0 && " "}
-                <span className={css.headFact}>
-                  {fact}
-                  {index + 1 < headFacts.length && " ·"}
-                </span>
-              </Fragment>
-            ))}
-          </p>
-        )}
       </div>
     </div>
   );
@@ -1355,9 +1330,10 @@ function InboxContent(projection: InboxViewProps) {
         >
           {tab === "waiting" && (
             <WaitingPanel allTab={allTab}>
-              {!problem &&
-                (view.count > 0 || hasFilters || loading) &&
-                controls}
+              {!problem && (
+                <NewForYou view={view} readPending={busy} mark={readChange} />
+              )}
+              {!problem && (view.count > onePage || hasFilters) && controls}
               {problem ??
                 (loading ? (
                   skeleton
@@ -1371,7 +1347,8 @@ function InboxContent(projection: InboxViewProps) {
                             view.onFiltersChange({});
                           }}
                         />
-                      ) : view.count ? null : resolvedToday.length ? (
+                      ) : view.count ? null : resolvedToday.length ||
+                        view.newWork?.some(({ id }) => view.unread.has(id)) ? (
                         <EmptyState
                           placement="inline"
                           headingLevel={2}

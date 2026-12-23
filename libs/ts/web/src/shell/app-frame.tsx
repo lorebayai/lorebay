@@ -75,6 +75,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { useTranslations } from "#translator";
 import type { Surface } from "../api/discovery";
 import { isReleased } from "../capabilities";
 import { routePath, routes, type PageRoutes, type RouteId } from "../routes";
@@ -186,6 +187,8 @@ export interface AppFrameProps {
   };
   counts: {
     unread: number;
+    /** Finished tasks whose result the reader hasn't opened. */
+    newWork?: number;
     waiting: number;
     spaces: Readonly<Record<string, number>>;
   };
@@ -462,6 +465,7 @@ export function AppFrame({
   const currentSpace = useContext(FrameSpaceScope);
   const webBase = useContext(FrameWebBase);
   const frameHref = (id: RouteId) => webBase + routePath(id);
+  const t = useTranslations();
   const [portalCount, setPortalCount] = useState(0);
   const [footerHost, setFooterHost] = useState<HTMLDivElement | null>(null);
   const mountPortalFooter = useCallback(() => {
@@ -574,7 +578,10 @@ export function AppFrame({
       ? frameHref("start")
       : undefined;
   const inboxCount = counts.waiting;
+  const newResults = (counts.newWork ?? 0) > 0;
   const inboxUnread = counts.unread > 0;
+  // New results show beside the count of what waits; other updates only when nothing waits.
+  const inboxDot = newResults || (inboxCount === 0 && inboxUnread);
   const namedSearch = isReleased("search_by_name", released);
   const canSearch =
     (restrictedTo == null || filteredPageSearch) &&
@@ -801,17 +808,19 @@ export function AppFrame({
           : (areaLinks[id] ?? frameHref(areaRoutes[id])),
     current: id === area,
     count: id === "inbox" ? inboxCount : undefined,
-    changed:
-      (id === "spaces" && changed) ||
-      (id === "inbox" && inboxCount === 0 && inboxUnread),
-    phoneChanged: id === "inbox" && inboxCount === 0 && inboxUnread,
+    changed: (id === "spaces" && changed) || (id === "inbox" && inboxDot),
+    phoneChanged: id === "inbox" && inboxDot,
     description:
       id === "inbox" && inboxCount > 0
-        ? "Waiting on you"
+        ? newResults
+          ? t("web.shell.inboxMark.waitingAndNew")
+          : "Waiting on you"
         : id === "spaces" && changed
           ? "A space changed"
-          : id === "inbox" && inboxUnread
-            ? "Unread updates"
+          : id === "inbox" && inboxDot
+            ? newResults
+              ? t("web.shell.inboxMark.newResults")
+              : "Unread updates"
             : undefined,
     onClick:
       id === "search"

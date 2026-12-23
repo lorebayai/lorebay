@@ -356,7 +356,7 @@ export const scenes = {
     headline:
       "The launch summary records what moved, what is stuck and what Elena can do next.",
     tone: "sent",
-    word: "Delivered",
+    word: "Done",
     why: "To you",
     facts: [goal, { id: "agent", label: "Agent", value: "Lark", who: "Lark" }],
     comments: 0,

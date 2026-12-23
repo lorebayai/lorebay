@@ -137,16 +137,7 @@ export function WaitingList({
             return (
               <section className={css.group} key={String(blocking)}>
                 <h2 data-queue-heading>
-                  {blocking ? "Blocking" : "Other requests"}{" "}
-                  {(blocking ? view.head?.blocking : view.head?.other) !==
-                    undefined && (
-                    <span>
-                      {countLabel(
-                        (blocking ? view.head?.blocking : view.head?.other) ??
-                          0,
-                      )}
-                    </span>
-                  )}
+                  {blocking ? "Blocking" : "Other requests"}
                 </h2>
                 <div className={css.groupRows}>
                   {group.map((row) =>

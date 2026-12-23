@@ -654,7 +654,7 @@ const crewResults = [
   { title: scenes.review.title, key: "T-19", state: "To review" },
   { title: scenes.waiting.title, key: "T-22", state: "Waiting on Elena" },
   { title: scenes.failed.title, key: "T-29", state: "Failed" },
-  { title: scenes.delivered.title, key: "T-51", state: "Delivered" },
+  { title: scenes.delivered.title, key: "T-51", state: "Done" },
   { id: "T-44", title: "Merge discount rules", key: "T-44", state: "Done" },
 ];
 

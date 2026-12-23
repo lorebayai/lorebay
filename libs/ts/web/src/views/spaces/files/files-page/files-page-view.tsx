@@ -458,6 +458,7 @@ function FilesPage(
         phone={props.phone}
         asker={review.asker}
         version={review.version}
+        named
         canAccept={review.canAccept}
         canRequestChanges={review.canRequestChanges}
         currentTaskKey={review.key}

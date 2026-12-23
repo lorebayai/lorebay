@@ -288,7 +288,6 @@ export function InboxStatesStory({
         decisions={decisions}
         readTime={activityTime}
         count={count}
-        head={{ blocking, oldest: "12 d" }}
         filters={filters}
         filterChoices={[
           { id: "space", label: "Space", options: manySpaces },

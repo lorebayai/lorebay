@@ -251,7 +251,7 @@ async fn assert_org_free_me_routes(auth: &AuthState, bearer: &str) -> Result<()>
                 "client_name":"Org-free agent", "redirect_uris":[OAUTH_REDIRECT], "token_endpoint_auth_method":"none"}), None).await?, StatusCode::CREATED).await?;
     let input = json!({"client_id":reg["client_id"],"redirect_uri":OAUTH_REDIRECT,"response_type":"code",
                 "code_challenge":super::helpers::PKCE_CHALLENGE,"code_challenge_method":"S256","resource":format!("{MCP_BASE}/carol")});
-    for (namespace, expected) in [("carol", StatusCode::OK), ("org-a", StatusCode::NOT_FOUND)] {
+    for (namespace, expected) in [("carol", StatusCode::OK), ("org-a", StatusCode::FORBIDDEN)] {
         let mut query = input.clone();
         query["resource"] = json!(format!("{MCP_BASE}/{namespace}"));
         let mut url = Url::parse("http://localhost/me/sign-in-requests/authorize")?;
@@ -271,8 +271,8 @@ async fn assert_org_free_me_routes(auth: &AuthState, bearer: &str) -> Result<()>
             expected,
         )
         .await?;
-        if expected == StatusCode::NOT_FOUND {
-            assert_eq!(body["code"], "not_found.generic");
+        if expected == StatusCode::FORBIDDEN {
+            assert_eq!(body["code"], "sign_in.wrong_account");
         } else {
             assert_eq!(body["tenant"]["slug"], "carol");
         }
@@ -288,12 +288,12 @@ async fn assert_org_free_me_routes(auth: &AuthState, bearer: &str) -> Result<()>
             if namespace == "carol" {
                 StatusCode::CREATED
             } else {
-                StatusCode::NOT_FOUND
+                StatusCode::FORBIDDEN
             },
         )
         .await?;
         if namespace == "org-a" {
-            assert_eq!(decision["code"], "not_found.generic");
+            assert_eq!(decision["code"], "sign_in.wrong_account");
         }
     }
     let refusal = response_json(

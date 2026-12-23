@@ -37,6 +37,8 @@ export type InboxFilters = z.output<typeof inboxFilters>;
 
 export const inboxCursor = z.discriminatedUnion("tab", [
   z.object({ tab: z.literal("waiting"), cursor: filter }),
+  /** A later page of New for you. */
+  z.object({ tab: z.literal("new"), cursor: filter }),
   z.object({
     tab: z.literal("all"),
     requests: z
@@ -57,6 +59,9 @@ export type InboxItem = { row: InboxRequest } | { update: Update };
 export type InboxData = {
   waiting: Waiting | null;
   items: InboxItem[];
+  /** New for you, read with the Waiting on you tab. */
+  newWork?: Update[];
+  newWorkCursor?: string;
   unread: number;
   readAt: number;
   cursor?: InboxCursor;
@@ -195,6 +200,25 @@ function waitingCursor(cursor: string | null): InboxCursor | undefined {
   return cursor ? { tab: "waiting", cursor } : undefined;
 }
 
+async function readNewWork(
+  namespace: string,
+  namespaceId: string,
+  cursor?: string,
+) {
+  const page = await call(listInbox, {
+    namespace,
+    new_work: true,
+    limit: size,
+    cursor,
+  });
+  if (page.namespace.id !== namespaceId || page.items.length > size)
+    invalidProjection();
+  return {
+    newWork: page.items,
+    newWorkCursor: page.next_cursor ?? undefined,
+  };
+}
+
 export async function readInbox(
   namespace: string,
   namespaceId: string,
@@ -210,9 +234,10 @@ export async function readInbox(
     return { ...all, waiting: null, unread: count.unread };
   }
 
-  const [waiting, count] = await Promise.all([
+  const [waiting, count, finished] = await Promise.all([
     call(listWaitingFirst, waitingQuery(namespace, filter)),
     counts,
+    readNewWork(namespace, namespaceId),
   ]);
   if (
     waiting.items.length > size ||
@@ -223,6 +248,7 @@ export async function readInbox(
     invalidProjection();
   return {
     items: [],
+    ...finished,
     waiting,
     unread: count.unread,
     readAt: Date.parse(waiting.server_time),
@@ -236,6 +262,14 @@ export async function readOlderInbox(
   filter: InboxFilters,
   cursor: InboxCursor,
 ): Promise<InboxPageData> {
+  if (cursor.tab === "new")
+    return {
+      ...(await readNewWork(namespace, namespaceId, cursor.cursor)),
+      items: [],
+      waiting: null,
+      unread: 0,
+      readAt: Date.now(),
+    };
   if (cursor.tab !== filter.tab) invalidProjection();
   if (cursor.tab === "all")
     return {

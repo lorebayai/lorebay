@@ -1,1 +1,7 @@
-{}
+{
+  "newForYou": "New for you",
+  "moreFinished": "Load more finished tasks",
+  "loadingFinished": "Loading more finished tasks",
+  "finishedFailed": "Couldn’t load more finished tasks.",
+  "finishedEnd": "No more finished tasks."
+}
