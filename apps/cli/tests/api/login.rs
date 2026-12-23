@@ -1,12 +1,15 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::process::{Output, Stdio};
 
 use reqwest::Method;
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::time::timeout;
 
 use crate::helpers::{
-    CREDENTIALS_FILE, DeviceSigningIn, Server, assert_private_credentials, assert_success, body,
-    expected_device_name, list_items,
+    CREDENTIALS_FILE, DeviceSigningIn, Server, WAIT, assert_private_credentials, assert_success,
+    body, expected_device_name, list_items,
 };
 
 #[tokio::test]
@@ -32,7 +35,7 @@ async fn login_saves_cli_sign_in_when_person_approves() {
         server.decide_device(&login, "confirm").await;
         let output = login.finish().await;
         assert_success(&output);
-        assert_eq!(body(&output), json!({"detail": "Signed in."}));
+        assert_signed_in_as(&server, &output).await;
         assert_private_credentials(&server);
         let credentials = server.credentials();
         let api = format!("{}/v2", server.url.replace("127.0.0.1", api_host));
@@ -53,6 +56,77 @@ async fn login_saves_cli_sign_in_when_person_approves() {
         }
         assert_sign_in_names_host(&server, credentials["access_token"].as_str()).await;
     }
+}
+
+async fn assert_signed_in_as(server: &Server, output: &Output) {
+    let host = server.url.trim_start_matches("http://");
+    let person = body(&server.run(&["profile", "show", "--json"]).await)["name"].clone();
+    let namespace = server.run(&["namespace", "show", "team", "--json"]).await;
+    let namespace = body(&namespace)["name"].clone();
+    let device = expected_device_name();
+    let person = person.as_str().unwrap_or_default();
+    let namespace = namespace.as_str().unwrap_or_default();
+    let detail = format!("Signed in to {host} as {person} in {namespace} · CLI sign-in {device}");
+    assert_eq!(
+        body(output),
+        json!({"server": host, "person": person, "namespace": namespace, "device": device, "detail": detail})
+    );
+}
+
+#[tokio::test]
+async fn login_signs_in_to_last_server_or_asked_one_when_server_is_omitted() {
+    let server = Server::start().await;
+    for answer in ["", "  \n", "http://example.com\n"] {
+        let mut child = server
+            .cli(&["login", "--no-browser", "--json"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(answer.as_bytes()).await.unwrap();
+        drop(stdin);
+        let output = timeout(WAIT, child.wait_with_output())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{answer:?}");
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).starts_with("Server address:\n"));
+    }
+
+    let mut child = server
+        .cli(&["login", "--no-browser"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let answer = format!(" {} \n", server.url);
+    stdin.write_all(answer.as_bytes()).await.unwrap();
+    drop(stdin);
+    // `DeviceSigningIn` reads from the device code on, so take the prompt off first.
+    let stderr = child.stderr.as_mut().unwrap();
+    let mut prompt = [0; "Server address:\n".len()];
+    timeout(WAIT, stderr.read_exact(&mut prompt))
+        .await
+        .unwrap()
+        .unwrap();
+    let login = DeviceSigningIn::start(child).await;
+    server.decide_device(&login, "confirm").await;
+    let output = login.finish().await;
+    assert_success(&output);
+    let line = String::from_utf8_lossy(&output.stdout);
+    let host = server.url.trim_start_matches("http://");
+    assert!(
+        line.starts_with(&format!("Signed in to {host} as ")),
+        "{line}"
+    );
+
+    assert_success(&server.run(&["logout"]).await);
+    let login =
+        DeviceSigningIn::start(server.cli(&["login", "--no-browser"]).spawn().unwrap()).await;
+    assert_eq!(login.link.origin().ascii_serialization(), server.url);
+    server.decide_device(&login, "confirm").await;
+    assert_success(&login.finish().await);
 }
 
 async fn assert_sign_in_names_host(server: &Server, access: Option<&str>) {

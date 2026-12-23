@@ -719,6 +719,7 @@ async fn agent_shell_takes_key_in_session_space() {
     let pin = run_shell(&server, &env, &["pin", "add", "F-1", "--json"]).await;
     assert_json_error(&pin, 1, "caller.person_only");
 
+    assert_success(&server.run(&["space", "use", &s1]).await);
     let no_space = agent_shell(
         &server,
         Some(&tokens),

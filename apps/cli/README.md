@@ -26,6 +26,7 @@ cargo run -p lorebay-cli -- space create Team --visibility private
 cargo run -p lorebay-cli -- space change acme/team --visibility open --joining-role viewer
 cargo run -p lorebay-cli -- space join-prompt acme/team --tool codex --prompt-only
 cargo run -p lorebay-cli -- space join acme/team
+cargo run -p lorebay-cli -- space use acme/team
 cargo run -p lorebay-cli -- space join-as-owner acme/payroll --yes
 cargo run -p lorebay-cli -- export --space acme/team --to ./team.zip
 cargo run -p lorebay-cli -- person list
@@ -70,23 +71,22 @@ cargo run -p lorebay-cli -- open https://lorebay.example.com/acme/team/tasks/T-1
 cargo run -p lorebay-cli -- audit list --actor people --csv
 cargo run -p lorebay-cli -- logout
 ```
-Sign in per server/namespace (`--namespace`) via device code; fresh sign-in
-opens the browser. In Claude Code and Codex shells, commands act as the agent
+Sign in per server/namespace (`--namespace`) via device code; `login` alone uses the last server or asks.
+A fresh sign-in opens the browser. In Claude Code and Codex shells, commands act as the agent
 (`--rationale` on `request create`/`change`/`delete`).
 `--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available. Multiple task continuations go to stderr.
 `member list` nests agents in its Agents column and JSON. `--space` takes a slug or `<namespace>/<space>`.
 `request approve`/`decline` decide Approvals or Knowledge proposals (`approve`
 opens browser for joins; `--no-wait` exits 5). `answer` uses `--proposal-id`.
-Record targets take refs (`acme/team#T-1`) or URLs. Keys need `--space` (or
-the agent's session space) unless by request ID. `open` checks requests first.
+Record targets take refs (`acme/team#T-1`) or URLs. Without `--space`, people act in the
+`space use` space and agents name keys in their session space; request IDs need neither. `open` checks requests first.
 Agent IDs survive renames; `agent show` keeps history. `agent ok` opens browser.
 Removal asks first in a terminal; elsewhere it needs `--yes`; last link is kept;
 `disconnect`/`--sponsor` need manage.
 `space join-prompt --tool <tool>` gives connection steps. Omit the tool to select a live one or prompt in a terminal (exit 2 otherwise). `--prompt-only` prints the text to paste. Nothing is remembered.
 Org spaces default to Open. `member add` uses the joining role unless you supply `--role`.
 `space change --agent-ok` and `--agent-role` apply to future agent joins. `space rotate-join-code` leaves members connected.
-Downloads save in `--to`; `--replace` overwrites; no file upload/delete/trash.
-Knowledge targets also take paths. `--name` sets the name and `move --to` sets the path.
+Downloads save in `--to`; `--replace` overwrites; no file upload/delete/trash. Knowledge targets also take paths. `--name` sets the name and `move --to` sets the path.
 Move and restore read the current revision. Edit, remove and Rule use `--version`. `--rule false` unmarks. Contributors propose and leads write.
 Rule approvals step up. `context` takes `--revision` and accepts text through `--body-file -`.
 

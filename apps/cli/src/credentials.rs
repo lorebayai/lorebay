@@ -55,6 +55,9 @@ pub(crate) struct CliSignIn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[builder(default = None)]
     pub device: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub kept_space: Option<String>,
     #[serde(flatten)]
     #[builder(default = SavedState::default())]
     pub state: SavedState,
@@ -451,11 +454,30 @@ impl Store {
         })
     }
 
-    pub fn save(&self, sign_in: CliSignIn) -> Result<()> {
+    /// The API base of the last successful sign-in.
+    pub fn last_server(&self) -> Result<Option<String>> {
+        Ok(self.read_saved()?.and_then(|saved| saved.current_server))
+    }
+
+    pub async fn keep_space(&self, sign_in_id: Uuid, slug: &str) -> Result<()> {
+        let _lock = self.lock().await?;
+        let mut saved = self.read()?;
+        let entry = saved
+            .sign_ins
+            .iter_mut()
+            .find(|entry| entry.id == sign_in_id)
+            .ok_or_else(Failure::login_required)?;
+        entry.kept_space = Some(slug.to_owned());
+        self.persist(&saved)
+    }
+
+    pub fn save(&self, mut sign_in: CliSignIn) -> Result<()> {
         let mut saved = self.read_saved()?.unwrap_or_default();
-        saved.sign_ins.retain(|entry| {
-            entry.bases.api != sign_in.bases.api || entry.namespace != sign_in.namespace
+        let (replaced, others): (Vec<_>, Vec<_>) = saved.sign_ins.into_iter().partition(|entry| {
+            entry.bases.api == sign_in.bases.api && entry.namespace == sign_in.namespace
         });
+        sign_in.kept_space = replaced.into_iter().find_map(|entry| entry.kept_space);
+        saved.sign_ins = others;
         saved.current_server = Some(sign_in.bases.api.clone());
         saved.sign_ins.push(sign_in);
         self.persist(&saved)

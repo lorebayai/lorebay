@@ -26,9 +26,9 @@ pub(super) async fn run(
             space,
             username,
             role,
-        } => add(store, &space, &username, role.map(Role::as_str)).await,
+        } => add(store, space.as_deref(), &username, role.map(Role::as_str)).await,
         MemberCommand::List { space, page } => {
-            let space = Space::resolve(store, &space, MEMBER_GROUP)?;
+            let space = Space::required(store, space.as_deref(), MEMBER_GROUP)?;
             list_page(
                 &space.session,
                 page,
@@ -46,13 +46,22 @@ pub(super) async fn run(
             space,
             username,
             yes,
-        } => remove(store, &space, &username, yes, mode).await,
+        } => remove(store, space.as_deref(), &username, yes, mode).await,
         MemberCommand::Change {
             space,
             member,
             sponsor,
             role,
-        } => set_role(store, &space, &member, sponsor.as_deref(), role.as_str()).await,
+        } => {
+            set_role(
+                store,
+                space.as_deref(),
+                &member,
+                sponsor.as_deref(),
+                role.as_str(),
+            )
+            .await
+        }
     }
 }
 
@@ -60,8 +69,13 @@ const COLUMNS: [&str; 4] = ["Type", "Username", "Agent name", "Role"];
 const FIELDS: [&str; 4] = ["type", "username", "agent_name", "role"];
 const SPACE_MEMBERS: &str = "members";
 
-async fn add(store: &Store, space: &str, username: &str, role: Option<&str>) -> Result<Outcome> {
-    let space = Space::resolve(store, space, MEMBER_GROUP)?;
+async fn add(
+    store: &Store,
+    space: Option<&str>,
+    username: &str,
+    role: Option<&str>,
+) -> Result<Outcome> {
+    let space = Space::required(store, space, MEMBER_GROUP)?;
     let mut request = json!({"person": username});
     if let Some(role) = role {
         request["role"] = json!(role);
@@ -79,13 +93,13 @@ async fn add(store: &Store, space: &str, username: &str, role: Option<&str>) -> 
 
 async fn remove(
     store: &Store,
-    space: &str,
+    space: Option<&str>,
     username: &str,
     yes: bool,
     mode: OutputMode,
 ) -> Result<Outcome> {
     api_path(&[username])?;
-    let space = Space::resolve(store, space, MEMBER_GROUP)?;
+    let space = Space::required(store, space, MEMBER_GROUP)?;
     let http = Http::new()?;
     let path = space.path(&[SPACE_MEMBERS, username])?;
     let result = http
@@ -178,13 +192,13 @@ pub(super) fn print_preview(preview: &Value, mode: OutputMode, yes: bool) -> Res
 
 async fn set_role(
     store: &Store,
-    space: &str,
+    space: Option<&str>,
     member: &str,
     sponsor: Option<&str>,
     role: &str,
 ) -> Result<Outcome> {
     api_path(&[member])?;
-    let space = Space::resolve(store, space, MEMBER_GROUP)?;
+    let space = Space::required(store, space, MEMBER_GROUP)?;
     let request = match sponsor {
         Some(sponsor) => json!({"role": role, "sponsor": sponsor}),
         None => json!({"role": role}),

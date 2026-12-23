@@ -1,3 +1,4 @@
+use std::io;
 use std::time::Duration;
 
 use lorebay_types::Secret;
@@ -7,27 +8,37 @@ use serde_json::{Value, json};
 use tokio::signal::ctrl_c;
 use tokio::time::{Instant, sleep, timeout_at};
 use typed_builder::TypedBuilder;
-use url::Url;
+use url::{Url, form_urlencoded};
 
+use crate::commands::api_path;
 use crate::constants::{
-    CLI_CANCELLED, CLI_CONNECTION, CLI_SIGN_IN_SURFACE, CLIENT_ID_FIELD, CODE, DEFAULT_DEVICE_NAME,
-    DETAIL, DEVICE_CODE, DEVICE_NAME_FIELD, EXIT_CODE, FAILURE_EXIT, FEATURE_UNSUPPORTED,
-    GRANT_TYPE, OAUTH_SURFACE, RESOURCE,
+    CLI_CANCELLED, CLI_CONNECTION, CLI_SIGN_IN_SURFACE, CLI_USAGE, CLIENT_ID_FIELD, CODE,
+    DEFAULT_DEVICE_NAME, DETAIL, DEVICE_CODE, DEVICE_NAME_FIELD, EXIT_CODE, FAILURE_EXIT,
+    FEATURE_UNSUPPORTED, GRANT_TYPE, NAMESPACES, OAUTH_SURFACE, RESOURCE,
 };
-use crate::credentials::{Bases, Store};
+use crate::credentials::{Bases, CliSignIn, Store};
 use crate::error::{Failure, Result};
 use crate::http::{
-    CLIENT_ID, Discovery, Http, Metadata, Tokens, decode, decode_body, login_address, on_bases,
-    retry_after, sign_in_from_tokens, tokens_from_value,
+    CLIENT_ID, Discovery, Http, Metadata, Tokens, decode, decode_body, invalid_response,
+    login_address, on_bases, retry_after, sign_in_from_tokens, tokens_from_value,
 };
+use crate::links::authority;
 use crate::login::open_browser;
-use crate::output;
+use crate::output::{self, Outcome};
 
-pub(crate) async fn login(store: &Store, address: &str, no_browser: bool) -> Result<()> {
+pub(crate) async fn login(
+    store: &Store,
+    server: Option<String>,
+    no_browser: bool,
+) -> Result<Outcome> {
+    let address = match server {
+        Some(server) => server,
+        None => last_or_asked_server(store)?,
+    };
     let http = Http::new()?;
     let Discovery {
         bases, surfaces, ..
-    } = http.discover(address).await?;
+    } = http.discover(&address).await?;
     if [CLI_SIGN_IN_SURFACE, OAUTH_SURFACE]
         .iter()
         .any(|required| !surfaces.iter().any(|surface| surface == required))
@@ -60,9 +71,60 @@ pub(crate) async fn login(store: &Store, address: &str, no_browser: bool) -> Res
         _ = ctrl_c() => return Err(Failure::local(CLI_CANCELLED, "Sign-in cancelled.")),
     };
     let mut sign_in = sign_in_from_tokens(bases, surfaces, metadata.token_endpoint, tokens)?;
-    sign_in.device = Some(device_name.unwrap_or_else(|| DEFAULT_DEVICE_NAME.to_owned()));
+    sign_in.device = Some(recorded_device(device_name));
+    save_named(store, &http, sign_in).await
+}
+
+fn last_or_asked_server(store: &Store) -> Result<String> {
+    if let Some(server) = store.last_server()? {
+        return Ok(server);
+    }
+    output::hint("Server address:")?;
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    let address = answer.trim();
+    if address.is_empty() {
+        return Err(Failure::local(
+            CLI_USAGE,
+            "No server given. Run lorebay login --server <address>.",
+        ));
+    }
+    Ok(address.to_owned())
+}
+
+/// Saves only once the server has named the person and the namespace.
+async fn save_named(store: &Store, http: &Http, sign_in: CliSignIn) -> Result<Outcome> {
+    // A server can turn profiles off, so the person is named from the namespace's people.
+    let path = api_path(&[NAMESPACES, &sign_in.namespace])?;
+    let record = http.get_unsaved(&sign_in, &path).await?;
+    let query = form_urlencoded::Serializer::new(String::new())
+        .append_pair("person_id", text(&record, "person_id")?)
+        .finish();
+    let path = api_path(&[NAMESPACES, &sign_in.namespace, "people"])?;
+    let people = http
+        .get_unsaved(&sign_in, &format!("{path}?{query}"))
+        .await?;
+    let person = output::safe(text(&people["items"][0], "name")?);
+    let namespace = output::safe(text(&record, "name")?);
+    let web = Url::parse(&sign_in.bases.web).map_err(|_| invalid_response())?;
+    let host = authority(&web);
+    let device = sign_in.device.clone().unwrap_or_default();
+    let detail = format!("Signed in to {host} as {person} in {namespace} · CLI sign-in {device}");
+    let body = json!({
+        "server": host, "person": person, "namespace": namespace, "device": device,
+        (DETAIL): detail,
+    });
     let _lock = store.lock().await?;
-    store.save(sign_in)
+    store.save(sign_in)?;
+    Ok(Outcome::sentence(body, detail))
+}
+
+fn text<'a>(record: &'a Value, field: &str) -> Result<&'a str> {
+    record[field].as_str().ok_or_else(invalid_response)
+}
+
+fn recorded_device(sent: Option<String>) -> String {
+    sent.unwrap_or_else(|| DEFAULT_DEVICE_NAME.to_owned())
 }
 
 pub(crate) fn current_device_name() -> Option<String> {
@@ -224,4 +286,14 @@ fn invalid_request() -> Failure {
         CLI_CONNECTION,
         "The server returned an invalid device sign-in response.",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::recorded_device;
+
+    #[test]
+    fn recorded_device_names_cli_when_no_name_was_sent() {
+        assert_eq!(recorded_device(None), "Lorebay CLI");
+    }
 }

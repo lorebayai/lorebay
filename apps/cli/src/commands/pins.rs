@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::addressing::{Space, is_knowledge_key, missing_space};
+use crate::addressing::{Space, is_knowledge_key};
 use crate::args::{OutputMode, Page, PinCommand, PinKind};
 use crate::constants::{
     AMBIGUOUS_RECORD, CLI_USAGE, NOT_FOUND_EXIT, PIN_GROUP, PIN_TARGETS, PINS_SURFACE,
@@ -23,7 +23,7 @@ use super::{
 
 pub(super) async fn run(command: PinCommand, store: &Store, mode: OutputMode) -> Result<Outcome> {
     match command {
-        PinCommand::List { space, kind, page } => list(store, &space, kind, page).await,
+        PinCommand::List { space, kind, page } => list(store, space.as_deref(), kind, page).await,
         PinCommand::Add {
             space,
             record,
@@ -79,8 +79,13 @@ enum EditTarget<'a> {
     Path(&'a str),
 }
 
-async fn list(store: &Store, input: &str, kind: Option<PinKind>, page: Page) -> Result<Outcome> {
-    let space = Space::resolve(store, input, PIN_GROUP)?;
+async fn list(
+    store: &Store,
+    input: Option<&str>,
+    kind: Option<PinKind>,
+    page: Page,
+) -> Result<Outcome> {
+    let space = Space::required(store, input, PIN_GROUP)?;
     require_pins(&space)?;
     let mut command = format!("pin list --space {}", space.argument());
     let mut query = Vec::new();
@@ -298,11 +303,9 @@ fn reference(store: &Store, supplied: Option<&str>, input: &str) -> Result<(Spac
         return Ok((space, key(&item).unwrap_or(item)));
     }
     let canonical = key(input).unwrap_or_else(|| input.to_owned());
-    let supplied = supplied
-        .or_else(|| store.agent_space())
-        .ok_or_else(|| missing_space(store, &canonical))?;
     api_path(&input.split('/').collect::<Vec<_>>())?;
-    Ok((Space::resolve(store, supplied, PIN_GROUP)?, canonical))
+    let space = Space::of_record(store, supplied, &canonical, PIN_GROUP)?;
+    Ok((space, canonical))
 }
 
 fn edit_target(record: &Record) -> Result<EditTarget<'_>> {

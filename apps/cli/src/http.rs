@@ -187,6 +187,24 @@ impl Http {
             .await
     }
 
+    /// Reads with a sign-in not yet saved, so a refusal neither refreshes nor removes it.
+    pub async fn get_unsaved(&self, sign_in: &CliSignIn, path: &str) -> Result<Value> {
+        let request = ApiRequest::builder()
+            .method(Method::GET)
+            .path(path)
+            .body(None)
+            .write(None)
+            .build();
+        let response = self
+            .call(&CallAuth::person(sign_in), &request, &mut None)
+            .await?;
+        let secrets = [
+            sign_in.access_token.expose().as_str(),
+            sign_in.refresh_token.expose().as_str(),
+        ];
+        decode(response, &secrets).await
+    }
+
     pub async fn authorized_without_key(
         &self,
         session: &Session,

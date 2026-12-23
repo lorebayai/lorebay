@@ -1,0 +1,94 @@
+use std::fs;
+
+use serde_json::{Value, json};
+
+use crate::helpers::{
+    CREDENTIALS_FILE, Server, add_namespace, assert_json_error, assert_success, body, create,
+    create_task,
+};
+
+#[tokio::test]
+async fn space_use_sets_space_for_later_commands() {
+    let server = Server::signed_in().await;
+    let kept = create(&server, "Annual plans").await;
+    let other = create(&server, "Other").await;
+    let agent = server.agent("Harbor").await;
+    create_task(&server, &kept, &agent, "Kept title").await;
+    create_task(&server, &other, &agent, "Other title").await;
+    assert_needs_space(&server, &["task", "show", "#T-1"], "T-1 needs its space.").await;
+    assert_needs_space(&server, &["task", "list"], "This command needs a space.").await;
+
+    let used = server.run(&["space", "use", &kept, "--json"]).await;
+    assert_success(&used);
+    let detail = "Commands on this device act in Annual plans unless --space names another.";
+    assert_eq!(
+        body(&used),
+        json!({"namespace": "team", "space": kept, "name": "Annual plans", "detail": detail})
+    );
+    let used = server.run(&["space", "use", &kept]).await;
+    assert_eq!(String::from_utf8_lossy(&used.stdout), format!("{detail}\n"));
+    for key in ["T-1", "#T-1"] {
+        assert_eq!(
+            task_title(&server, &["task", "show", key]).await,
+            "Kept title"
+        );
+    }
+    let listed = server.run(&["task", "list"]).await;
+    assert_success(&listed);
+    let listed = String::from_utf8_lossy(&listed.stdout);
+    assert!(listed.contains("Kept title") && !listed.contains("Other title"));
+    let elsewhere = ["task", "show", "T-1", "--space", &other];
+    assert_eq!(task_title(&server, &elsewhere).await, "Other title");
+    let refused = server.run(&["space", "use", "nowhere", "--json"]).await;
+    assert_json_error(&refused, 4, "not_found.generic");
+    assert_eq!(
+        task_title(&server, &["task", "show", "T-1"]).await,
+        "Kept title"
+    );
+
+    server.login().await;
+    assert_eq!(
+        task_title(&server, &["task", "show", "T-1"]).await,
+        "Kept title"
+    );
+}
+
+#[tokio::test]
+async fn space_use_keeps_space_for_one_namespace() {
+    let server = Server::signed_in().await;
+    let kept = create(&server, "Annual plans").await;
+    add_namespace(&server);
+    assert_success(&server.run(&["space", "use", &format!("team/{kept}")]).await);
+
+    let listed = server.run(&["task", "list", "--namespace", "team"]).await;
+    assert_success(&listed);
+    let elsewhere = ["task", "list", "--namespace", "other"];
+    assert_needs_space(&server, &elsewhere, "This command needs a space.").await;
+    let ambiguous = server.run(&["task", "list", "--json"]).await;
+    assert_eq!(
+        assert_json_error(&ambiguous, 2, "cli.usage")["detail"],
+        "Choose --namespace from: team, other."
+    );
+
+    assert_success(&server.run(&["logout", "--namespace", "team"]).await);
+    let saved: Value =
+        serde_json::from_slice(&fs::read(server.home().join(CREDENTIALS_FILE)).unwrap()).unwrap();
+    assert!(saved["sign_ins"][0]["kept_space"].is_null());
+    server.login().await;
+    let again = ["task", "list", "--namespace", "team"];
+    assert_needs_space(&server, &again, "This command needs a space.").await;
+}
+
+async fn assert_needs_space(server: &Server, command: &[&str], need: &str) {
+    let output = server.run(&[command, &["--json"]].concat()).await;
+    assert_eq!(
+        assert_json_error(&output, 2, "cli.usage")["detail"],
+        format!("{need} Add --space <slug>, or set one with lorebay space use <slug>.")
+    );
+}
+
+async fn task_title(server: &Server, command: &[&str]) -> Value {
+    let output = server.run(&[command, &["--json"]].concat()).await;
+    assert_success(&output);
+    body(&output)["title"].clone()
+}

@@ -72,6 +72,7 @@ pub(super) async fn run(command: SpaceCommand, store: &Store, mode: OutputMode) 
         } => list(store, page, view, visibility).await,
         SpaceCommand::RotateJoinCode { space } => rotate_prompt(store, &space).await,
         SpaceCommand::Show { space } => show(store, &space).await,
+        SpaceCommand::Use { space } => super::space_use::run(store, &space).await,
     }
 }
 

@@ -35,7 +35,7 @@ async fn login_device_saves_cli_sign_in_when_person_approves() {
     server.decide_device(&login, "confirm").await;
     let output = login.finish().await;
     assert_success(&output);
-    assert_eq!(body(&output), json!({"detail": "Signed in."}));
+    assert_eq!(body(&output)["namespace"], "Team");
     assert!(marker.exists());
     let saved = server.credentials();
     assert_eq!(saved["bases"]["api"], format!("{}/api", server.url));
@@ -219,7 +219,6 @@ async fn help_and_usage_use_documented_exit_codes() {
     let server = Server::start().await;
     assert_command_help_documented(&server).await;
     for arguments in [
-        vec!["login"],
         vec!["login", "http://127.0.0.1:8080"],
         vec!["task"],
         vec!["request"],
@@ -245,7 +244,6 @@ async fn help_and_usage_use_documented_exit_codes() {
         ],
         vec!["knowledge", "show", "K-1", "--json"],
         vec!["request", "show", "R-1", "--json"],
-        vec!["task", "list"],
         vec!["task", "show"],
         vec!["task", "cancel", "team"],
         vec!["task", "delete", "team"],

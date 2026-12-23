@@ -33,6 +33,39 @@ impl Space {
         Ok(Self::builder().session(session).slug(slug).build())
     }
 
+    /// The space `space use` kept for the picked sign-in; never one for an agent.
+    pub fn kept(store: &Store, group: &str) -> Result<Option<Self>> {
+        if store.agent.is_some() {
+            return Ok(None);
+        }
+        let Some(slug) = store.load()?.and_then(|sign_in| sign_in.kept_space) else {
+            return Ok(None);
+        };
+        let session = resolve_sign_in(store, group)?;
+        Ok(Some(Self::builder().session(session).slug(slug).build()))
+    }
+
+    pub fn required(store: &Store, supplied: Option<&str>, group: &str) -> Result<Self> {
+        if let Some(supplied) = supplied {
+            return Self::resolve(store, supplied, group);
+        }
+        Self::kept(store, group)?
+            .ok_or_else(|| missing(store, "This command needs a space.".to_owned()))
+    }
+
+    /// The space of a record named by `key` alone.
+    pub fn of_record(
+        store: &Store,
+        supplied: Option<&str>,
+        key: &str,
+        group: &str,
+    ) -> Result<Self> {
+        if let Some(supplied) = supplied.or_else(|| store.agent_space()) {
+            return Self::resolve(store, supplied, group);
+        }
+        Self::kept(store, group)?.ok_or_else(|| missing(store, format!("{key} needs its space.")))
+    }
+
     pub fn knowledge(
         store: &Store,
         supplied: Option<&str>,
@@ -63,11 +96,8 @@ impl Space {
         group: &str,
     ) -> Result<(Self, String)> {
         let Some((prefix, key)) = reference.split_once('#') else {
-            let supplied = supplied
-                .or_else(|| store.agent_space())
-                .ok_or_else(|| missing_space(store, reference))?;
             api_path(&[reference])?;
-            let space = Self::resolve(store, supplied, group)?;
+            let space = Self::of_record(store, supplied, reference, group)?;
             return Ok((space, reference.to_owned()));
         };
         if key.is_empty() || key.contains('#') {
@@ -185,25 +215,21 @@ fn invalid_space() -> Failure {
     Failure::local(CLI_USAGE, "Use a space slug or namespace/space.")
 }
 
-pub(crate) fn missing_space(store: &Store, key: &str) -> Failure {
-    if store.agent.is_some() {
-        Failure::local(
-            CLI_USAGE,
-            format!("{key} needs its space. Add --space <slug>."),
-        )
-    } else {
-        Failure::local(
-            CLI_USAGE,
-            "Supply --space namespace/space or a full text reference.",
-        )
-    }
-}
-
 fn reference_conflict() -> Failure {
     Failure::local(
         CLI_USAGE,
         "The reference and --space name different spaces.",
     )
+}
+
+fn missing(store: &Store, need: String) -> Failure {
+    // An agent never takes the device's space, so it is not told to set one.
+    let advice = if store.agent.is_some() {
+        "Add --space <slug>."
+    } else {
+        "Add --space <slug>, or set one with lorebay space use <slug>."
+    };
+    Failure::local(CLI_USAGE, format!("{need} {advice}"))
 }
 
 pub(crate) fn is_knowledge_key(entry: &str) -> bool {
