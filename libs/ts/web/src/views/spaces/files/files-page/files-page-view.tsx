@@ -36,6 +36,7 @@ import {
 } from "@lorebay/ui/file-shelf";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { PageHeader } from "@lorebay/ui/page-header";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { SearchField } from "@lorebay/ui/search-field";
 import { SidePanel } from "@lorebay/ui/side-panel";
 import { Skeleton } from "@lorebay/ui/skeleton";
@@ -616,6 +617,7 @@ function FilesPage(
               }
             />
             {props.spaceBanner}
+            {!props.notice && <FrameOfflineNotice />}
           </>
         )}
         renderWidget={(entry, editing) => {

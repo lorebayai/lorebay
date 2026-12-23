@@ -11,6 +11,7 @@ import { Logo } from "@lorebay/ui/logo";
 import { ManualCopyHint } from "@lorebay/ui/manual-copy";
 import { Notice } from "@lorebay/ui/notice";
 import { PageHeader } from "@lorebay/ui/page-header";
+import { FrameOfflineNotice } from "../frame-offline-notice";
 import { Seal } from "@lorebay/ui/seal";
 import { StatusLabel } from "@lorebay/ui/status-label";
 import {
@@ -213,14 +214,17 @@ export function LinkNoticeView({
     <section className={styles.notice} data-settings={settings || undefined}>
       {banner}
       {!settings && (
-        <PageHeader
-          variant="record"
-          recordKey={recordKey}
-          status={status}
-          title={title}
-          metadataLeading={kindIcon}
-          metadata={metadata}
-        />
+        <>
+          <PageHeader
+            variant="record"
+            recordKey={recordKey}
+            status={status}
+            title={title}
+            metadataLeading={kindIcon}
+            metadata={metadata}
+          />
+          <FrameOfflineNotice />
+        </>
       )}
       {body}
       {action}

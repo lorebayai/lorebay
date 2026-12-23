@@ -1,6 +1,7 @@
 "use client";
 
 import { Card } from "@lorebay/ui/card";
+import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
 import { Delayed } from "@lorebay/ui/delayed";
 import { FilterBar } from "@lorebay/ui/filter-bar";
 import {
@@ -196,10 +197,12 @@ export function MembersView({
     >
       <section className={styles.roster} aria-label="Org members" ref={roster}>
         {membersHeader}
-        {availability === "stale" && (
+        {availability === "stale" ? (
           <div className={styles.rosterNotice}>
             <OfflineNotice onRetry={onRetry} />
           </div>
+        ) : (
+          <FrameOfflineNotice />
         )}
         <div className={styles.filters} data-phone={phone || undefined}>
           <SearchField

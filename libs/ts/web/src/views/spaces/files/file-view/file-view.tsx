@@ -68,6 +68,7 @@ import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { usePinUndoOrigin } from "../../../../shell/pin-undo";
 import { PageListState, OfflineNotice } from "../../../../shell/state-view";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import {
   ArrowDown,
   ArrowLeft,
@@ -1793,7 +1794,11 @@ function FileRecordView({
         />
       )}
       {!paneHeader && spaceBanner}
-      {offline && <OfflineNotice onRetry={onRetry} />}
+      {offline ? (
+        <OfflineNotice onRetry={onRetry} />
+      ) : (
+        !paneHeader && <FrameOfflineNotice />
+      )}
       {receipt && (
         <Notice tone="success" role="status">
           {receipt}

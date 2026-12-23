@@ -45,6 +45,7 @@ import {
   NoListMatches,
   OfflineNotice,
 } from "../../../../shell/state-view";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import {
   useContext,
   useEffect,
@@ -1331,7 +1332,11 @@ function ScopedTasksList(props: TasksListViewProps) {
         />
       )}
       {!sidePanel && state !== "error" && spaceBanner}
-      {state === "offline" && <OfflineNotice onRetry={onRetry} />}
+      {state === "offline" ? (
+        <OfflineNotice onRetry={onRetry} />
+      ) : (
+        !sidePanel && <FrameOfflineNotice />
+      )}
       {blockedReason && state !== "offline" && !readOnlyNotice && (
         <CapabilityLine cause="read-only" className={css.readOnlyLine}>
           {blockedReason}

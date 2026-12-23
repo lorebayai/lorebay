@@ -35,6 +35,7 @@ import {
   SelectValue,
 } from "@lorebay/ui/select";
 import { SettingsLayout, SettingsPhoneRow } from "@lorebay/ui/settings-layout";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { SettingsRow } from "@lorebay/ui/settings-row";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Tray, TrayHeader } from "@lorebay/ui/tray";
@@ -1021,6 +1022,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
     >
       <>
         {props.spaceBanner}
+        {!props.notice && <FrameOfflineNotice />}
         <SpaceNotice notice={props.notice} />
         {props.archive && (
           <Banner
