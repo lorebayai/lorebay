@@ -26,7 +26,7 @@ use lorebay_types::{Clock, HashKey, Released, Surface, SystemClock};
 use sea_orm::sea_query::SelectStatement;
 use sea_orm::{DatabaseTransaction, TransactionTrait};
 use serde::Serialize;
-use tokio::sync::OnceCell;
+use tokio::sync::{OnceCell, Semaphore};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -424,9 +424,14 @@ pub const INBOX_SURFACE: Surface = Surface("inbox");
 pub const SHORT_LINKS_SURFACE: Surface = Surface("short_links");
 pub const COMMENTS_SURFACE: Surface = Surface("comments");
 pub const PINS_SURFACE: Surface = Surface("pins");
+pub const SEARCH_BY_KEY_SURFACE: Surface = Surface("search_by_key");
+pub const SEARCH_BY_NAME_SURFACE: Surface = Surface("search_by_name");
 pub const PREVIEWS_SURFACE: Surface = Surface("previews");
 pub const RICH_PREVIEWS_SURFACE: Surface = Surface("rich_previews");
 pub const UPLOADS_SURFACE: Surface = Surface("uploads");
+
+// Searches that may run at once: SQLite serves every read and write on one connection.
+const SEARCH_SLOTS: usize = 2;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -465,6 +470,7 @@ pub struct LibraryState {
     clock: Arc<dyn Clock>,
     rate_limits: Arc<dyn RateLimitStore>,
     hash_key: HashKey,
+    pub(crate) search_slots: Arc<Semaphore>,
 }
 
 enum ReadFailure<E> {
@@ -532,6 +538,7 @@ impl LibraryState {
             clock,
             rate_limits,
             hash_key,
+            search_slots: Arc::new(Semaphore::new(SEARCH_SLOTS)),
             settings: Arc::new(settings),
             caller: interfaces.caller,
             caller_policy: interfaces.caller_policy,

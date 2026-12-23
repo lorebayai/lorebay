@@ -114,6 +114,12 @@ fn core_route_released(path: &str, method: &str, released: &Released) -> bool {
             .iter()
             .any(|surface| released.contains(Surface(surface)));
     }
+    // Either search surface opens the route.
+    if path == "/v1/namespaces/{namespace}/search" {
+        return released.contains(Surface("web_api"))
+            && (released.contains(Surface("search_by_key"))
+                || released.contains(Surface("search_by_name")));
+    }
     if path == "/v1/me/notification-settings" && method == "patch" {
         return released.contains(Surface("web_api"))
             && (released.contains(Surface("notifications"))
@@ -344,6 +350,7 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         "/v1/namespaces/{namespace}/spaces/{space}/pins"
         | "/v1/namespaces/{namespace}/spaces/{space}/pins/{record}"
         | "/v1/namespaces/{namespace}/spaces/{space}/pins/{record}/move" => &["web_api", "pins"],
+        "/v1/namespaces/{namespace}/search" => &["web_api", "search_by_key", "search_by_name"],
         "/v1/discovery" => &[],
         "/v1/openapi.json" => &["api_reference"],
         "/v1/me/notification-settings" => &["web_api", "notifications"],

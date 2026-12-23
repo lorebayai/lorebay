@@ -38,3 +38,4 @@ mod person_requests;
 )]
 mod pins;
 mod revisions;
+mod search;

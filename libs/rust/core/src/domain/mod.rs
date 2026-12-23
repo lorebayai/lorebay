@@ -81,6 +81,8 @@ pub use request_decide::*;
 pub use request_hold_job::*;
 pub use request_notifications::*;
 pub use request_reminders::*;
+mod search;
+pub use search::*;
 mod session_delivery;
 pub use session_delivery::*;
 mod storage_totals;

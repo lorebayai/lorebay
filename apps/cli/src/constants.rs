@@ -80,12 +80,16 @@ pub(crate) const PINS_SURFACE: &str = "pins";
 pub(crate) const PROFILE_GROUP: &str = "profile";
 pub(crate) const PROFILE_SURFACE: &str = "profile";
 pub(crate) const EXPORT_COMMAND: &str = "export";
+pub(crate) const SEARCH_GROUP: &str = "search";
+pub(crate) const SEARCH_BY_KEY_SURFACE: &str = "search_by_key";
+pub(crate) const SEARCH_BY_NAME_SURFACE: &str = "search_by_name";
 // Help hides a command path, such as `pin` or `pin list`, when its surface is not listed.
-pub(crate) const GATED_COMMANDS: [(&str, &[&str]); 4] = [
+pub(crate) const GATED_COMMANDS: [(&str, &[&str]); 5] = [
     (WEB_API_SURFACE, &WEB_API_GROUPS),
     (AUDIT_LOG_SURFACE, &[AUDIT_GROUP]),
     (PINS_SURFACE, &[PIN_GROUP]),
     (PROFILE_SURFACE, &[PROFILE_GROUP]),
+    (SEARCH_BY_NAME_SURFACE, &[SEARCH_GROUP]),
 ];
 
 pub(crate) const PARTLY_DONE_EXIT: u8 = 6;
@@ -101,7 +105,7 @@ pub(crate) const REQUEST_ALREADY_STALE: &str = "request.already_stale";
 pub(crate) const REQUEST_ALREADY_WITHDRAWN: &str = "request.already_withdrawn";
 pub(crate) const REQUEST_ID: &str = "request_id";
 
-const WEB_API_GROUPS: [&str; 16] = [
+const WEB_API_GROUPS: [&str; 17] = [
     AGENT_GROUP,
     AUDIT_GROUP,
     CONTEXT_GROUP,
@@ -118,4 +122,5 @@ const WEB_API_GROUPS: [&str; 16] = [
     EXPORT_COMMAND,
     PROFILE_GROUP,
     NAMESPACE_GROUP,
+    SEARCH_GROUP,
 ];

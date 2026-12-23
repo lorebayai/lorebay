@@ -1,13 +1,19 @@
 use std::collections::BTreeSet;
 
-use sea_orm::sea_query::{Expr, ExprTrait, OnConflict};
-use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, Set};
+use sea_orm::sea_query::{
+    CaseStatement, Expr, ExprTrait, Func, OnConflict, Query, SelectStatement, SimpleExpr,
+};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DbErr, EntityTrait, FromQueryResult, QueryFilter, QueryOrder,
+    QuerySelect, Select, Set,
+};
 use uuid::Uuid;
 
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::{display_name_or_derived, file_display_name};
 use crate::entity::space_search_name::{ActiveModel, Column, Entity};
 use crate::entity::{space, space_agent_file, space_goal, space_knowledge, space_task};
+use crate::repository::knowledge::collated;
 use crate::search_text::stored_name;
 
 #[derive(Clone, Copy)]
@@ -20,12 +26,142 @@ pub(super) enum NameKind {
 }
 
 /// One record's row in the name index.
-pub(super) struct SearchName {
+pub(crate) struct SearchName {
     tenant_id: Uuid,
     space_id: Uuid,
     kind: NameKind,
     object_id: Uuid,
     name: String,
+}
+
+/// The name a record would be stored under now.
+pub(crate) fn current_name(row: impl Into<SearchName>) -> String {
+    row.into().name
+}
+
+/// The spaces a search reads rows of.
+pub(crate) struct SearchSpaces {
+    pub tenant: Uuid,
+    /// The space whose rows come first.
+    pub current: Option<Uuid>,
+    /// Spaces whose records the caller can open.
+    pub readable: SelectStatement,
+    /// Spaces the caller sees from outside: the space itself, never its records.
+    pub directory: Option<SelectStatement>,
+}
+
+impl SearchSpaces {
+    pub fn of_records(&self, column: impl ColumnTrait) -> Expr {
+        column.in_subquery(self.readable.clone())
+    }
+
+    pub fn of_spaces(&self, column: impl ColumnTrait) -> Expr {
+        let readable = self.of_records(column);
+        match &self.directory {
+            Some(directory) => readable.or(column.in_subquery(directory.clone())),
+            None => readable,
+        }
+    }
+
+    /// The current space first, archived spaces last.
+    pub fn order(&self, column: impl ColumnTrait) -> SimpleExpr {
+        let archived = Query::select()
+            .column(space::Column::Id)
+            .from(space::Entity)
+            .and_where(space::Column::TenantId.eq(self.tenant))
+            .and_where(space::Column::State.eq("archived"))
+            .to_owned();
+        CaseStatement::new()
+            .case(column.eq(self.current.unwrap_or_default()), 0)
+            .case(column.in_subquery(archived), 2)
+            .finally(1)
+            .into()
+    }
+}
+
+#[derive(FromQueryResult)]
+pub(crate) struct SearchRow {
+    pub object_id: Uuid,
+    pub space_id: Uuid,
+    pub kind: String,
+    pub name: String,
+    pub space_order: i32,
+}
+
+/// Reads of the name index that see only the given spaces' rows.
+pub(crate) struct SearchNames<'a, C>(pub &'a C, pub &'a SearchSpaces);
+
+impl<C: ConnectionTrait> SearchNames<'_, C> {
+    /// One kind's rows that hold every word, best first. `fold` leaves no `%`, `_` or `\`
+    /// in a word, so `LIKE` needs no escaping.
+    pub async fn matching(
+        &self,
+        kind: &str,
+        words: &[&str],
+        (offset, limit): (u64, u64),
+    ) -> Result<Vec<SearchRow>, DbErr> {
+        let phrase = words.join(" ");
+        let rank: SimpleExpr = CaseStatement::new()
+            .case(Column::Name.like(format!("%\n{phrase}\n%")), 0)
+            .case(Column::Name.like(format!("%\n{phrase}%")), 1)
+            .case(Column::Name.like(format!("% {phrase}%")), 2)
+            .finally(3)
+            .into();
+        let mut query = self.rows(Column::Kind.eq(kind), kind == NameKind::Space.as_str());
+        for word in words {
+            query = query.filter(Column::Name.like(format!("%{word}%")));
+        }
+        let backend = self.0.get_database_backend();
+        query
+            .order_by_asc(self.1.order(Column::SpaceId))
+            .order_by_asc(rank)
+            .order_by_asc(Func::char_length(Expr::col(Column::Name)))
+            .order_by_asc(collated(backend, Expr::col(Column::Name)))
+            .order_by_asc(Column::ObjectId)
+            .offset(offset)
+            .limit(limit)
+            .into_model()
+            .all(self.0)
+            .await
+    }
+
+    /// Up to `limit` rows of the spaces themselves, or of their records, current space and
+    /// newest first.
+    pub async fn newest(&self, spaces: bool, limit: u64) -> Result<Vec<SearchRow>, DbErr> {
+        let space = NameKind::Space.as_str();
+        let kind = if spaces {
+            Column::Kind.eq(space)
+        } else {
+            Column::Kind.ne(space)
+        };
+        self.rows(kind, spaces)
+            .order_by_asc(self.1.order(Column::SpaceId))
+            .order_by_desc(Column::ObjectId)
+            .limit(limit)
+            .into_model()
+            .all(self.0)
+            .await
+    }
+
+    fn rows(&self, kind: Expr, spaces: bool) -> Select<Entity> {
+        let allowed = if spaces {
+            self.1.of_spaces(Column::SpaceId)
+        } else {
+            self.1.of_records(Column::SpaceId)
+        };
+        Entity::find()
+            .select_only()
+            .columns([
+                Column::ObjectId,
+                Column::SpaceId,
+                Column::Kind,
+                Column::Name,
+            ])
+            .expr_as(self.1.order(Column::SpaceId), "space_order")
+            .filter(Column::TenantId.eq(self.1.tenant))
+            .filter(kind)
+            .filter(allowed)
+    }
 }
 
 /// Keeps `space_search_name` in step with the five source tables, in their writes' transactions.

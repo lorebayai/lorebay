@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use lorebay_core::{
     ACTIVITY_SURFACE, FEED_SURFACE, PINS_SURFACE, PREVIEWS_SURFACE, RICH_PREVIEWS_SURFACE,
-    SEEN_STATE_SURFACE, UPLOADS_SURFACE,
+    SEARCH_BY_KEY_SURFACE, SEARCH_BY_NAME_SURFACE, SEEN_STATE_SURFACE, UPLOADS_SURFACE,
 };
 use lorebay_types::{Released, Surface};
 
@@ -74,6 +74,8 @@ const CORE_RELEASES: &[(Surface, bool)] = &[
     (Surface("space_settings"), true),
     (Surface("comments"), false),
     (PINS_SURFACE, true),
+    (SEARCH_BY_KEY_SURFACE, true),
+    (SEARCH_BY_NAME_SURFACE, true),
     (Surface("personal_spaces"), false),
     (FEED_SURFACE, true),
     (ACTIVITY_SURFACE, true),

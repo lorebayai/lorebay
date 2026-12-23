@@ -1460,6 +1460,8 @@ fn test_settings(gates: &mut Gates) -> LibrarySettings {
         lorebay_core::SHORT_LINKS_SURFACE,
         lorebay_core::COMMENTS_SURFACE,
         lorebay_core::PINS_SURFACE,
+        lorebay_core::SEARCH_BY_KEY_SURFACE,
+        lorebay_core::SEARCH_BY_NAME_SURFACE,
     ]);
     if gates.personal_spaces {
         surfaces.insert(lorebay_core::PERSONAL_SPACES_SURFACE);

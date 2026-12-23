@@ -445,6 +445,16 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: ProfileCommand,
     },
+    /// Find spaces, goals, tasks, Knowledge entries and files by name or key.
+    Search {
+        #[arg(required = true, help = "Words of a name, or a key such as T-41")]
+        words: Vec<String>,
+        #[arg(
+            long,
+            help = "Space whose hits come first, as a slug or namespace/space"
+        )]
+        space: Option<String>,
+    },
     /// Manage your spaces.
     Space {
         #[command(subcommand)]

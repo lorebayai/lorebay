@@ -43,6 +43,7 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     ("GET", "/v1/namespaces/{namespace}/goals"),
     ("GET", "/v1/namespaces/{namespace}/changes"),
+    ("GET", "/v1/namespaces/{namespace}/search"),
     ("GET", "/v1/namespaces/{namespace}/feed"),
     ("GET", "/v1/namespaces/{namespace}/since-you-looked"),
     ("POST", "/v1/namespaces/{namespace}/mark-seen"),
@@ -667,6 +668,9 @@ pub async fn namespace_routes(
         let mut path = target.path(template)?;
         if *method == "GET" && template.ends_with("/exports") {
             path.push_str(&format!("?space={}", text(&target.space, "slug")?));
+        }
+        if template.ends_with("/search") {
+            path.push_str("?q=Private");
         }
         if template.ends_with("/since-you-looked") {
             path.push_str("?read=changed_spaces");

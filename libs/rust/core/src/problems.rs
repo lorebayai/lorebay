@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::{
     AgentMembershipError, CallerError, CommentError, KnowledgeError, PersonalContextError,
-    PersonalContextSharePreview, PinError, Refusal, RefusalKind, SpaceAccessError,
+    PersonalContextSharePreview, PinError, Refusal, RefusalKind, SearchError, SpaceAccessError,
     SpaceRoleCapError, SpaceRoleCapPreview, TenantError,
 };
 
@@ -201,6 +201,26 @@ impl CommentError {
         };
         Some(problem)
     }
+}
+
+pub(crate) fn search_problem(error: &SearchError) -> Option<Problem> {
+    let detail = error.to_string();
+    Some(match error {
+        SearchError::Access(error) => return error.problem(),
+        SearchError::Busy => {
+            let mut problem = server_timeout();
+            problem.detail = detail;
+            problem
+        }
+        SearchError::Caller(error) => error.problem(),
+        SearchError::InvalidQuery => join_validation("q", "invalid", detail),
+        SearchError::Unsupported => lorebay_http::feature_unsupported("search"),
+        SearchError::Database(_)
+        | SearchError::Internal(_)
+        | SearchError::Request(_)
+        | SearchError::Space(_)
+        | SearchError::Tenant(_) => return None,
+    })
 }
 
 impl PinError {

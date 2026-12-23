@@ -8,7 +8,7 @@ use utoipa::openapi::{Object, OpenApi as Document, RefOr, Required, Type};
 
 use crate::{
     comments, exports, feed, files, goals, knowledge, namespaces, person_requests,
-    personal_context, pins, seen_state, space_members, spaces, tasks,
+    personal_context, pins, search, seen_state, space_members, spaces, tasks,
 };
 
 #[derive(OpenApi)]
@@ -46,6 +46,7 @@ use crate::{
     pins::add,
     pins::move_to,
     pins::remove,
+    search::search,
     namespaces::read,
     spaces::list,
     spaces::create,
