@@ -109,6 +109,8 @@ pub const OSS_TABLES: &[&str] = &[
     "space_search_name",
     "space_slug",
     "space_task",
+    "space_task_blocker",
+    "space_task_knowledge",
     "space_task_result",
     "space_task_result_decision",
     "space_task_result_deliverable",

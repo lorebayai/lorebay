@@ -467,14 +467,51 @@ function resultText(result: TaskResult | null) {
   return result.headline?.trim() || undefined;
 }
 
+/** Where a task's linked records live; a record with no address is drawn without one. */
+export interface TaskLinkHrefs {
+  task: (key: string) => string | undefined;
+  knowledge: (path: string) => string | undefined;
+}
+
+function blockedStatus({ flags }: TaskDetail) {
+  const [first, ...rest] = flags.filter(
+    ({ kind }) => kind === "blocked" || kind === "upstream_canceled",
+  );
+  if (!first) return undefined;
+  return rest.length > 0
+    ? `${first.words} and ${String(rest.length)} more`
+    : first.words;
+}
+
+function plannedContent(task: TaskDetail, hrefs: TaskLinkHrefs | undefined) {
+  const references = (links: TaskDetail["blocked_by"]) =>
+    links.map((link) => ({
+      label: link.title,
+      href: hrefs?.task(link.key) ?? "",
+      agent: link.agent_name ?? "Agent",
+      state: stylesFor[link.state].word,
+    }));
+  return {
+    brief: task.brief ?? undefined,
+    status: blockedStatus(task),
+    blockedBy: references(task.blocked_by),
+    blocks: references(task.blocks),
+    knowledge: task.knowledge.map(({ path, removed }) => ({
+      label: path,
+      href: hrefs?.knowledge(path) ?? "",
+      removed,
+    })),
+  };
+}
+
 function taskContent(
   task: TaskDetail,
   checkpoints: readonly TaskCheckpoint[],
-  result: string | undefined,
+  { result, hrefs }: { result?: string; hrefs?: TaskLinkHrefs },
 ): TaskPageViewProps["content"] {
   switch (task.state) {
     case "planned":
-      return { planned: {} };
+      return { planned: plannedContent(task, hrefs) };
     case "working":
     case "waiting":
       return {
@@ -713,6 +750,7 @@ export function projectTask(
     waitingRequest,
     taskHref,
     requestHref,
+    linkHrefs,
     downloadUrl,
     placedNotes,
     files = task.files,
@@ -731,6 +769,7 @@ export function projectTask(
     waitingRequest?: TaskRequestDetail;
     taskHref?: string;
     requestHref?: (key: string) => string | undefined;
+    linkHrefs?: TaskLinkHrefs;
     placedNotes?: ReadonlySet<number>;
     files?: readonly TaskFile[];
   } & TaskFileOptions,
@@ -931,7 +970,10 @@ export function projectTask(
         ? RETURN_TAG_LABELS[task.return_tag]
         : undefined,
     content: {
-      ...taskContent(task, checkpoints, resultText(result)),
+      ...taskContent(task, checkpoints, {
+        result: resultText(result),
+        hrefs: linkHrefs,
+      }),
       history: checkpoints.map((checkpoint) => taskChapter(checkpoint, clock)),
     },
     files: files.map((file) => taskFile(file, task, fileOptions)),

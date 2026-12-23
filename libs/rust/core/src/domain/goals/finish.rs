@@ -16,6 +16,7 @@ use crate::domain::request_decide::withdraw_tasks_requests;
 use crate::domain::stored::require_stored_id;
 use crate::domain::task_input::{TASK_REASON_MAX_CHARACTERS, validate_one_line};
 use crate::domain::task_leases::task_event;
+use crate::domain::task_links::queue_upstream_canceled;
 use crate::domain::task_state::{TaskState, change_state};
 use crate::entity::{space_goal, space_goal_pursuit, space_task};
 use crate::operation::object_refs;
@@ -223,6 +224,7 @@ async fn cancel_planned_tasks(
     )
     .await
     .map_err(anyhow::Error::from)?;
+    queue_upstream_canceled(write, &caller.tenant_id, &ids).await?;
     for task in planned {
         task_event(
             write,
