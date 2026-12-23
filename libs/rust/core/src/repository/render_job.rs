@@ -110,10 +110,17 @@ impl<C: ConnectionTrait> RenderJobRepository<'_, C> {
         query.one(self.connection).await
     }
 
+    pub async fn by_attempt(&self, attempt: Uuid) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::AttemptId.eq(attempt))
+            .one(self.connection)
+            .await
+    }
+
     pub async fn start_attempt(
         &self,
         job: &Model,
-        (attempt, location): (Uuid, &str),
+        (attempt, location, grant_hash): (Uuid, &str, String),
         (now, until): (DateTimeWithTimeZone, DateTimeWithTimeZone),
     ) -> Result<(), DbErr> {
         self.update(
@@ -122,6 +129,7 @@ impl<C: ConnectionTrait> RenderJobRepository<'_, C> {
                 attempts: Set(job.attempts + 1),
                 attempt_id: Set(Some(attempt)),
                 location: Set(Some(location.to_owned())),
+                grant_hash: Set(Some(grant_hash)),
                 claimed_until: Set(Some(until)),
                 updated_at: Set(now),
                 ..Default::default()
@@ -135,6 +143,27 @@ impl<C: ConnectionTrait> RenderJobRepository<'_, C> {
             id,
             ActiveModel {
                 claimed_until: Set(None),
+                updated_at: Set(now),
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
+    /// Takes the job's attempt back uncounted; the job can be claimed again from `until`.
+    pub async fn hand_back(
+        &self,
+        job: &Model,
+        (now, until): (DateTimeWithTimeZone, DateTimeWithTimeZone),
+    ) -> Result<(), DbErr> {
+        self.update(
+            job.id,
+            ActiveModel {
+                attempts: Set(job.attempts - 1),
+                attempt_id: Set(None),
+                location: Set(None),
+                grant_hash: Set(None),
+                claimed_until: Set(Some(until)),
                 updated_at: Set(now),
                 ..Default::default()
             },

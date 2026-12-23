@@ -116,7 +116,7 @@ impl ServerListeners {
 pub(crate) struct BoundAddresses {
     public: Option<SocketAddr>,
     internal: SocketAddr,
-    render: Option<SocketAddr>,
+    pub(crate) render: Option<SocketAddr>,
 }
 
 impl BoundAddresses {

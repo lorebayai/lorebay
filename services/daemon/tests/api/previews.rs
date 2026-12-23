@@ -637,7 +637,12 @@ pub(crate) async fn preview(
     internal_get(server, caller, &preview_path(file, version)).await
 }
 
-async fn preview_text(server: &Server, caller: &Value, file: &str, version: &str) -> Response {
+pub(crate) async fn preview_text(
+    server: &Server,
+    caller: &Value,
+    file: &str,
+    version: &str,
+) -> Response {
     let path = format!("{}/text", preview_path(file, version));
     internal_get(server, caller, &path).await
 }

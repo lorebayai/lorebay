@@ -6,7 +6,7 @@ use sea_orm_migration::schema::{
 };
 
 use super::identifiers::Space;
-use super::{composite_fk, index};
+use super::{composite_fk, index, length};
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -21,6 +21,7 @@ enum RenderJob {
     FailedAt,
     FileId,
     FileKind,
+    GrantHash,
     Id,
     Location,
     Parts,
@@ -94,6 +95,7 @@ fn render_job() -> TableCreateStatement {
         .col(small_integer(Attempts).default(0))
         .col(uuid_null(AttemptId))
         .col(text_null(Location))
+        .col(text_null(GrantHash))
         .col(timestamp_with_time_zone_null(ClaimedUntil))
         .col(big_integer_null(RenditionSize))
         .col(integer_null(Parts))
@@ -123,16 +125,21 @@ fn render_job() -> TableCreateStatement {
                 .col(TenantId)
                 .col(Id),
         )
-        .index(
-            Index::create()
-                .unique()
-                .name("render_job_location_key")
-                .col(Location),
-        )
         .to_owned();
     constraints(&mut table);
     attempt_constraints(&mut table);
+    attempt_keys(&mut table);
     table
+}
+
+fn attempt_keys(table: &mut TableCreateStatement) {
+    use RenderJob::*;
+    for (name, column) in [
+        ("render_job_location_key", Location),
+        ("render_job_attempt_id_key", AttemptId),
+    ] {
+        table.index(Index::create().unique().name(name).col(column));
+    }
 }
 
 fn constraints(table: &mut TableCreateStatement) {
@@ -188,6 +195,13 @@ fn attempt_constraints(table: &mut TableCreateStatement) {
                 .is_null()
                 .eq(Expr::col(Location).is_null()),
         ))
+        .check((
+            "render_job_attempt_id_grant_hash_check",
+            Expr::col(AttemptId)
+                .is_null()
+                .eq(Expr::col(GrantHash).is_null()),
+        ))
+        .check(("render_job_grant_hash_check", length(GrantHash).eq(64)))
         .check((
             "render_job_claimed_until_state_check",
             Expr::col(ClaimedUntil)

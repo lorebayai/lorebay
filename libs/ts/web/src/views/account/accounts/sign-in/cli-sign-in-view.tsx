@@ -15,6 +15,7 @@ import {
   AccountForm,
   AccountTextField,
   type AccountFormControls,
+  type AccountNotice,
 } from "../sign-up/account-parts";
 import styles from "./cli-sign-in-view.module.css";
 
@@ -42,7 +43,7 @@ export type CliSignInViewProps = {
   offline?: boolean;
   onNamespaceChange: (namespace: string) => void;
   onCancel: () => void;
-  refusal?: string;
+  refusal?: string | AccountNotice;
   controls?: AccountFormControls;
   /** Offers the choice as form controls until the page's script runs. */
   native?: boolean;
@@ -127,7 +128,7 @@ export function CliSignInView({
     >
       <AccountAlert
         offline={offline}
-        notice={refusal ? { message: refusal } : undefined}
+        notice={typeof refusal === "string" ? { message: refusal } : refusal}
       />
       {controls && (
         <form
@@ -205,6 +206,7 @@ export type CliCodeViewProps = {
   offline?: boolean;
   onSubmit: (code: string) => void;
   getHref?: string;
+  notice?: AccountNotice;
 };
 
 export function CliCodeView({
@@ -214,6 +216,7 @@ export function CliCodeView({
   offline,
   onSubmit,
   getHref,
+  notice,
 }: CliCodeViewProps) {
   const id = useId();
   const [code, setCode] = useState(initialCode);
@@ -237,7 +240,7 @@ export function CliCodeView({
         </Button>
       }
     >
-      <AccountAlert offline={offline} />
+      <AccountAlert offline={offline} notice={notice} />
       <AccountForm
         id={id}
         busy={busy || offline}

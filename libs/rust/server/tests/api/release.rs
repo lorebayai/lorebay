@@ -977,9 +977,37 @@ async fn assert_public_previews(base: Option<&str>, overrides: Value) {
         assert_preview_problem(&response, surface, None);
     }
     assert_preview_http_ordering(public, authority, (prefix, previews_released)).await;
+    assert_render_source(
+        [public, addresses.1, addresses.2.unwrap()],
+        previews_released,
+    )
+    .await;
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
+}
+
+async fn assert_render_source([public, internal, render]: [SocketAddr; 3], released: bool) {
+    let path = "/render-sources/not-an-attempt";
+    for (method, status, code) in [
+        ("GET", 403, "render.grant_refused"),
+        ("PATCH", 405, "validation.method_not_allowed"),
+    ] {
+        let call = (method, path, Some("bad"), "", "");
+        let response = mounted_request_at(render, &render.to_string(), call).await;
+        if released {
+            let problem = mounted_body(&response, status);
+            assert_eq!(problem["code"], code);
+            assert!(problem.get("exit_code").is_none(), "{response}");
+        } else {
+            assert_preview_problem(&response, "previews", None);
+        }
+    }
+    for address in [public, internal] {
+        let call = ("GET", path, Some("bad"), "", "");
+        let response = mounted_request_at(address, &address.to_string(), call).await;
+        mounted_body(&response, 404);
+    }
 }
 
 async fn assert_preview_http_ordering(

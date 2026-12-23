@@ -42,7 +42,7 @@ scenarios also need the test server described in [testkit](../testkit/README.md)
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `storage.blob_store` | `local` | `local` or `s3`; S3 without a bucket starts with an error logged and refuses store calls |
+| `storage.blob_store` | `local` | `local` or `s3`; S3 without a bucket, or with half a static key, starts with an error logged and refuses store calls |
 | `storage.path` | unset | Local blob directory; the server uses `blobs` in its data directory |
 | `storage.key_file` | unset | Master-key JSON file; created 0600 on first use; unset, the provider refuses calls |
 | `storage.root` | `lorebay` | Object-key root passed to `Root::new`; `ext` is reserved for the Host |
@@ -50,7 +50,7 @@ scenarios also need the test server described in [testkit](../testkit/README.md)
 | `storage.s3.journal_bucket` | unset | The erasure journal's bucket, under Object Lock in compliance mode with at least 42 days of default retention. An unset bucket, absent lock configuration (`ObjectLockConfigurationNotFoundError`), wrong mode or short retention disables the journal; every other failed check request, including `NoSuchBucket`, refuses startup. Each lock check, journal page request and entry read (response body included) fails after five seconds, naming the timed-out step; startup stays unready. The key needs `s3:GetBucketObjectLockConfiguration`, `s3:PutObject`, `s3:ListBucketVersions` and `s3:GetObjectVersion` on it |
 | `storage.s3.endpoint` | unset | An S3-compatible service's URL; set, requests use path-style addressing |
 | `storage.s3.region` | the environment's | The bucket's region |
-| `storage.s3.access_key_id` | unset | A static key's ID; set with `secret_access_key`, or neither for the environment's credential chain |
+| `storage.s3.access_key_id` | unset | A static key's ID; set with `secret_access_key`, or neither for the environment's credential chain. Half a key starts with an error logged and refuses store calls |
 | `storage.s3.secret_access_key` | unset | A static key's secret |
 
 The key file holds version `1`, a `current` master UUIDv7 and a `masters`

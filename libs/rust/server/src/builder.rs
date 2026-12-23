@@ -123,7 +123,6 @@ impl Server {
         parts.insert(default_key_provider(&config.storage));
         parts.insert(default_notifier(&config.notifier));
         parts.insert(default_org_directory(&config.org));
-        parts.insert(default_preview_renderer(&config.previews));
         parts.insert(default_rate_limit_store(&config.http));
         parts.insert(default_sign_up_policy(&config.identity));
         parts.insert(lorebay_core::ServerWords::default());
@@ -446,6 +445,9 @@ impl ServerBuilder {
         self.config.validate()?;
         listeners.validate(&self.config.roles)?;
         let addresses = listeners.addresses()?;
+        if let Some(render) = addresses.render {
+            self.config.fill_render_source(render)?;
+        }
         let bases = self.validate_static()?;
         tokio::pin!(shutdown);
         if shutdown_ready(shutdown.as_mut()).await {
@@ -534,6 +536,8 @@ impl ServerBuilder {
         self.parts.insert(unsubscribe_keys);
         self.parts
             .insert(PreviewGrantKeys::from_config(&self.config.previews)?);
+        self.parts
+            .insert(default_preview_renderer(&self.config.previews)?);
         self.parts.insert(bases);
         self.check_users_file_wiring()?;
         let root = Root::new(&self.config.storage.root).context("invalid storage.root")?;
@@ -1041,6 +1045,7 @@ impl ServerBuilder {
             .get::<Arc<dyn PreviewRenderer>>()
             .context("missing PreviewRenderer")?
             .kinds();
+        settings.render_source_url = self.config.previews.render_source_url.clone();
         settings.request_kinds = RequestKinds::from(self.request_kinds.clone());
         settings.widget_kinds = WidgetKinds::from(self.widget_kinds.clone());
         settings.task_timers = self

@@ -97,8 +97,13 @@ impl Routers {
             render: problems(
                 listener(
                     application(
-                        gate(previews::render_routes(), &state, PREVIEWS_SURFACE, None)
-                            .with_state(state.clone()),
+                        without_exit_codes(gate(
+                            previews::render_routes(),
+                            &state,
+                            PREVIEWS_SURFACE,
+                            None,
+                        ))
+                        .with_state(state.clone()),
                     ),
                     ListenerKind::Render,
                     http,
