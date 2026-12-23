@@ -33,6 +33,7 @@ import { routePath, type RouteId } from "../../routes";
 import type { ResolvedKnowledge } from "../../server/knowledge";
 import type { KnowledgeReviewData } from "../../server/knowledge-review";
 import { newIdempotencyKey, thrownWrite } from "../../shell/action-result";
+import { leaveBackStep, useBackStep } from "../../shell/back-step";
 import { ConfirmDialogPresence } from "../../shell/confirm-dialog-presence";
 import { copyText } from "../../shell/copy-text";
 import { useAppNavigate } from "../../shell/navigation";
@@ -408,6 +409,28 @@ function KnowledgeWorkspace({
     };
   }, []);
 
+  const unsaved =
+    editor !== undefined && hasDraftChanges(editor.draft, editor.base);
+  useEffect(() => {
+    if (!unsaved) return;
+    const ask = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => {
+      window.removeEventListener("beforeunload", ask);
+    };
+  }, [unsaved]);
+  useBackStep(editor !== undefined, true, () => {
+    if (unsaved) {
+      setDialog("discard");
+      return true;
+    }
+    setEditor(undefined);
+    setConflict(undefined);
+    return false;
+  });
+
   const attemptRef = useRef<
     { marker: string; keys: Map<string, string> } | undefined
   >(undefined);
@@ -766,6 +789,7 @@ function KnowledgeWorkspace({
         }}
         onConfirm={async () => {
           if (dialog === "discard") {
+            await leaveBackStep();
             const nextLocation = pendingLocation;
             setPendingLocation(undefined);
             setEditor(undefined);
@@ -1034,6 +1058,7 @@ function KnowledgeWorkspace({
 
           if (result.value.kind === "proposed") {
             if (isUnchangedDraft(latestEditorRef.current, submitted)) {
+              await leaveBackStep();
               setEditor(undefined);
               setDialog(undefined);
               setConflict(undefined);
@@ -1081,6 +1106,7 @@ function KnowledgeWorkspace({
             return undefined;
           }
 
+          await leaveBackStep();
           setEditor(undefined);
           setDialog(undefined);
           setConflict(undefined);
@@ -1174,8 +1200,6 @@ function KnowledgeWorkspace({
     ];
   }, [review, revisedProposals, settledProposals]);
 
-  const unsaved =
-    editor !== undefined && hasDraftChanges(editor.draft, editor.base);
   // Sticky: typing the text back must not drop the page.
   if (gone && unsaved && !kept) setKept(true);
   if (kept && !editor) setKept(false);

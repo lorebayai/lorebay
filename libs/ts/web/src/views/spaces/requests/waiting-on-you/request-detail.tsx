@@ -78,6 +78,8 @@ export function RequestDetail({
   initialDecisionForm,
   initialKnowledgeDecline,
   initialWriteAnswer,
+  written,
+  onWrite,
   notice,
   management,
   actionOverride,
@@ -118,6 +120,9 @@ export function RequestDetail({
   initialDecisionForm?: number;
   initialKnowledgeDecline?: boolean;
   initialWriteAnswer?: boolean;
+  /** A half-written answer to start the box with. */
+  written?: string;
+  onWrite?: (text: string) => void;
   notice?: Receipt;
   management?: ReactNode;
   actionOverride?: ReactNode;
@@ -148,6 +153,8 @@ export function RequestDetail({
     initialKnowledgeDecline ? (request.changes?.[0]?.id ?? "") : "",
   );
   if (actionOverride && declining) setDeclining("");
+  // Held here because the box leaves the page while the answer is being sent.
+  const [draft, setDraft] = useState(written ?? "");
   const changes = request.changes;
   const evidence = useRef<HTMLDivElement>(null);
   const resolved = currentReceipt ? (
@@ -260,8 +267,14 @@ export function RequestDetail({
           labels={{
             ownAnswerSubmit: offline ? "Reconnect to send" : "Send answer",
           }}
+          draft={draft}
+          onDraftChange={(text) => {
+            setDraft(text);
+            onWrite?.(text);
+          }}
+          keepOpenOnPick
           initialState={
-            initialWriteAnswer
+            draft || initialWriteAnswer
               ? { kind: "editor", option: ownAnswer }
               : undefined
           }

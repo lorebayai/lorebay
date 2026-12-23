@@ -39,6 +39,7 @@ import {
   FrameWebBase,
   type AppFrameProps,
 } from "../../../../shell/app-frame";
+import { useBackStep } from "../../../../shell/back-step";
 import {
   ConfirmDialogPresence,
   fadesConfirmation,
@@ -339,6 +340,8 @@ function InboxContent(projection: InboxViewProps) {
   const [viewed, setViewed] = useState<
     Readonly<Record<string, readonly string[]>>
   >({});
+  // Half-written answers outlive the record, which Back closes.
+  const [written, setWritten] = useState<Readonly<Record<string, string>>>({});
   const [cues, setCues] = useState<ReadonlySet<string>>(() => new Set());
   const queueList = useRef<HTMLDivElement>(null);
   const allList = useRef<HTMLDivElement>(null);
@@ -989,6 +992,12 @@ function InboxContent(projection: InboxViewProps) {
     focusRow(id);
   }
 
+  useBackStep(open, phone, () => {
+    if (currentId) closePane(currentId);
+    else setOpen(false);
+    return false;
+  });
+
   function closeEffects() {
     setClosingEffects(fadesConfirmation(effectsPresentation));
     setShowEffects(false);
@@ -1044,6 +1053,10 @@ function InboxContent(projection: InboxViewProps) {
       }}
       answerScope={phone ? detail : answerScope}
       focusPane={focusPane}
+      written={written}
+      onWrite={(id, text) => {
+        setWritten((prior) => ({ ...prior, [id]: text }));
+      }}
       viewed={viewed}
       onView={(id, changes) => {
         setViewed((prior) => {

@@ -60,6 +60,7 @@ function RequestDecision({
   navigation,
 }: InlineDecisionProps) {
   const [refusal, setRefusal] = useState(false);
+  const [draft, setDraft] = useState("");
   const pending = useRef(false);
   function decide(...details: Parameters<Decide>) {
     if (pending.current) return;
@@ -100,8 +101,13 @@ function RequestDecision({
         shortcuts={shortcuts}
         options={[...request.options, ownAnswer]}
         asker={{ name: request.who ?? request.asker, tint: askerTint }}
+        draft={draft}
+        onDraftChange={setDraft}
+        keepOpenOnPick
         initialState={
-          initialWrite ? { kind: "editor", option: ownAnswer } : undefined
+          draft || initialWrite
+            ? { kind: "editor", option: ownAnswer }
+            : undefined
         }
         labels={{ ownAnswerSubmit: "Send answer" }}
         onPick={({ option, text, keyboard }) => {
