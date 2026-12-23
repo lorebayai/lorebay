@@ -728,7 +728,9 @@ impl Records {
         }
         decision
             .and_then(|id| self.relays_by_decision.get(&id))
-            .filter(|relay| relay.tenant_id == request.tenant_id && relay.request_id == request.id)
+            .filter(|relay| {
+                relay.tenant_id == request.tenant_id && relay.request_id == Some(request.id)
+            })
             .map_or_else(
                 || decision_outcome(request),
                 |relay| relay_outcome(request, relay),

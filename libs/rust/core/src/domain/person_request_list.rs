@@ -630,9 +630,11 @@ async fn projection_relays(
         let targets: Vec<_> = relays
             .values()
             .filter(|relay| Some(relay.person_id) == stored_id(reader.person_id()))
-            .map(|relay| super::DecisionTarget::Request {
-                request_id: relay.request_id,
-                decision_id: relay.id,
+            .filter_map(|relay| {
+                Some(super::DecisionTarget::Request {
+                    request_id: relay.request_id?,
+                    decision_id: relay.id,
+                })
             })
             .collect();
         super::read_not_me_states(

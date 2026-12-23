@@ -189,7 +189,7 @@ async fn not_me_read_context(
     let ids: Vec<_> = pairs
         .iter()
         .map(|(id, _)| *id)
-        .chain(knowledge_relays.iter().map(|row| row.request_id))
+        .chain(knowledge_relays.iter().filter_map(|row| row.request_id))
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
@@ -200,7 +200,7 @@ async fn not_me_read_context(
         .for_reader(reader.id, &pairs)
         .await?
         .into_iter()
-        .map(|relay| ((relay.request_id, relay.id), relay))
+        .filter_map(|relay| Some(((relay.request_id?, relay.id), relay)))
         .collect();
     let entry_ids: Vec<_> = knowledge_pairs
         .iter()
@@ -362,7 +362,7 @@ impl NotMeReadContext {
                 let Some(relay) = self.knowledge_relays.get(&(entry_id, version)) else {
                     return Ok(NotMeRead::Hidden);
                 };
-                let Some(request) = self.requests.get(&relay.request_id) else {
+                let Some(request) = relay.request_id.and_then(|id| self.requests.get(&id)) else {
                     return Ok(NotMeRead::NotFound);
                 };
                 (relay, request)

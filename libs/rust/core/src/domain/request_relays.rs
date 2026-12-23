@@ -351,7 +351,7 @@ impl RelayContext {
                 id: Set(decision),
                 tenant_id: Set(parent.tenant_id),
                 space_id: Set(parent.space_id.ok_or(PersonRequestError::NotFound)?),
-                request_id: Set(parent.id),
+                request_id: Set(Some(parent.id)),
                 proposal_id: Set(proposal),
                 operation: Set(act
                     .operation()

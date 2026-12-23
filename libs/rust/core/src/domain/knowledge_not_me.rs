@@ -673,11 +673,12 @@ async fn lock_approval_target(
     caller: &Caller,
     relay: relay::Model,
 ) -> Result<(LockedProposalChild, relay::Model), PersonRequestError> {
+    let request_id = relay.request_id.ok_or(PersonRequestError::NotFound)?;
     let (locked, _) = lock_proposal_rows(
         write,
         caller,
         &relay.space_id.to_string(),
-        ItemRef::Id(&relay.request_id.to_string()),
+        ItemRef::Id(&request_id.to_string()),
         (
             &relay
                 .proposal_id
@@ -691,7 +692,7 @@ async fn lock_approval_target(
     let relay = RequestRelayRepository::builder()
         .connection(write.transaction())
         .build()
-        .locked(relay.request_id, relay.id)
+        .locked(request_id, relay.id)
         .await?
         .filter(|row| row.voided_at.is_none() && row.person_id == relay.person_id)
         .ok_or(PersonRequestError::NotFound)?;
