@@ -33,6 +33,7 @@ import type {
 } from "../../views/home/home-page/model";
 import { homeWidgets, type HomeSource, changeKinds } from "../../widgets";
 import { agentRow } from "./agents-data";
+import { filesSearchParams } from "./files-data";
 import { readFeed } from "./feed-data";
 import { requestView } from "./inbox-projection";
 import { listUpdateActivity } from "../../views/catch-up/notifications/inbox/activity";
@@ -56,6 +57,14 @@ export type HomeContext = {
   allGoals?: boolean;
 };
 
+// What Home's orders, filters, chart and links read, so a projection can't leave one out.
+type ProjectedAgent = HomeAgent &
+  Required<Pick<HomeAgent, "connection" | "recentActivity" | "vendor">>;
+type ProjectedResult = ResultCard &
+  Required<Pick<ResultCard, "deliveredOn" | "reviewer">>;
+type ProjectedRow = Activity &
+  Required<Pick<Activity, "href" | "space" | "unread">>;
+
 export type HomeReads = {
   queue: Request[];
   agents: HomeAgent[];
@@ -74,14 +83,12 @@ export function homeSources(released: ReadonlySet<string>): Set<HomeSource> {
   );
 }
 
-function today(context: HomeContext): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: context.timeZone,
-  }).format(context.nowMs);
+function dayIn(timeZone: string, at: number): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone }).format(at);
 }
 
 function emptyData(context: HomeContext): HomeSecondaryData {
-  const date = today(context);
+  const date = dayIn(context.timeZone, context.nowMs);
   return {
     today: date,
     asOf: context.nowMs,
@@ -240,7 +247,7 @@ function feedRow(
   card: FeedCard,
   unread: boolean,
   context: HomeContext,
-): Activity {
+): ProjectedRow {
   const line = card.lines[0];
   const actor = line?.actor;
   const scope = { namespace: context.namespace, space: card.space.slug };
@@ -302,7 +309,7 @@ function homeAgent(item: ListedAgent, context: HomeContext) {
   });
   const tint = tints[record.tone as keyof typeof tints];
   const space = record.task?.spaceId ?? item.spaces[0]?.id;
-  const agent: HomeAgent = {
+  const agent: ProjectedAgent = {
     id: item.id,
     name: item.name,
     space: space ?? "",
@@ -317,6 +324,9 @@ function homeAgent(item: ListedAgent, context: HomeContext) {
     },
     vendor: record.vendor,
     connection: item.connection,
+    recentActivity: Date.parse(
+      item.last_write_at ?? item.last_task_at ?? item.joined_at,
+    ),
   };
   return agent;
 }
@@ -389,18 +399,23 @@ const reviews: Record<string, ResultCard["state"]> = {
 function resultCard(
   result: LatestResultAnswer,
   context: HomeContext,
-): ResultCard | undefined {
+): ProjectedResult | undefined {
   const [file] = result.files;
   if (!file) return undefined;
   const scope = { namespace: context.namespace, space: result.space.slug };
-  const path = routePath("task", { ...scope, key: result.task.key });
+  const path = routePath("files", scope);
+  const files = new URL(path.slice(1), context.webBase.replace(/\/?$/u, "/"));
+  files.search = filesSearchParams({
+    all: true,
+    task: result.task.key,
+  }).toString();
   const minutes = agePast(result.delivered_at, context.nowMs);
   return {
     id: result.task.task_id,
     title: result.task.title,
     agent: result.agent.name,
     spaceId: result.space.id,
-    href: new URL(path.slice(1), context.webBase.replace(/\/?$/u, "/")).href,
+    href: files.href,
     cover: covers[file.kind] ?? "page",
     state: result.to_review
       ? "to-review"
@@ -408,6 +423,7 @@ function resultCard(
     ageMinutes: minutes,
     age: ageText(context.t, minutes),
     reviewer: result.waits_on_you,
+    deliveredOn: dayIn(context.timeZone, Date.parse(result.delivered_at)),
     file: file.title,
     version: file.version ? `v${String(file.version)}` : undefined,
   };
@@ -417,7 +433,8 @@ async function readResults(context: HomeContext) {
   const { items } = await call(listNamespaceResults, {
     namespace: context.namespace,
     view: "results",
-    limit: 20,
+    // The 30-day chart counts what this read returns.
+    limit: 100,
   });
   return items.flatMap((item) => resultCard(item, context) ?? []);
 }

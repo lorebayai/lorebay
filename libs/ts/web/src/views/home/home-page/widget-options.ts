@@ -130,6 +130,15 @@ export function widgetOptions(
     },
     tools: data.widgets.tools.filter(({ spaceIds }) => spaceIds.some(allowed)),
   };
+  // An option is offered only where the page holds what it reads.
+  const hasGoals = goals.length > 0 || widgets.allGoals.length > 0;
+  const hasOutcomes =
+    widgets.done.goals.length > 0 || widgets.accepted.length > 0;
+  const hasSpend = agents.some(({ spendToday }) => spendToday !== undefined);
+  const orders = (orderOptions[kind] ?? []).filter(
+    ({ value }) =>
+      (kind !== "done" || hasOutcomes) && (value !== "spend" || hasSpend),
+  );
   const domains: Partial<Record<WidgetKind, readonly Filter[]>> = {
     waiting: [
       {
@@ -153,10 +162,12 @@ export function widgetOptions(
       {
         key: "kind",
         label: "Kind",
-        options: key([
-          ["goal", "Goals"],
-          ["request", "Requests"],
-        ]),
+        options: hasGoals
+          ? key([
+              ["goal", "Goals"],
+              ["request", "Requests"],
+            ])
+          : [],
       },
     ],
     goals: [
@@ -183,10 +194,12 @@ export function widgetOptions(
       {
         key: "kind",
         label: "Kind",
-        options: key([
-          ["goal", "Goals"],
-          ["result", "Results"],
-        ]),
+        options: widgets.done.goals.length
+          ? key([
+              ["goal", "Goals"],
+              ["result", "Results"],
+            ])
+          : [],
       },
     ],
     agents: [
@@ -309,7 +322,7 @@ export function widgetOptions(
     ],
   };
   return {
-    orders: kind === "changes" && !fullList ? [] : (orderOptions[kind] ?? []),
+    orders: kind === "changes" && !fullList ? [] : orders,
     filters: (domains[kind] ?? []).filter(({ options }) => options.length),
   };
 }

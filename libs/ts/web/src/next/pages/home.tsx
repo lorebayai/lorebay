@@ -65,7 +65,8 @@ async function readContact(address: string, namespace: string) {
   const admins = await attempt(address, true, () =>
     call(listPeople, { namespace, role: "admin", limit: 1 }),
   );
-  return admins.ok ? admins.value?.items[0]?.name : undefined;
+  const admin = admins.ok ? admins.value?.items[0] : undefined;
+  return admin && { name: admin.name, username: admin.username };
 }
 
 async function readPage(address: string) {

@@ -98,7 +98,7 @@ export interface HomeClientProps {
   knownSpaces: readonly string[];
   canBrowseSpaces: boolean;
   /** The admin a person in no space is told to ask. */
-  owner?: string;
+  owner?: { name: string; username: string };
 }
 
 function same(a: HomeWidgetAnswer, b: HomeWidgetAnswer): boolean {
@@ -418,6 +418,9 @@ export function HomeClient({
     const route = matchRoute(
       "/" + address.pathname.slice(base.pathname.length),
     );
+    // A result opens its task's files.
+    if (route?.id === "files" && address.searchParams.has("task"))
+      return "task";
     return route ? openKinds[route.id] : undefined;
   }
 
@@ -461,7 +464,16 @@ export function HomeClient({
         },
       }}
       canBrowseSpaces={canBrowseSpaces}
-      spaceOwner={owner ? { name: owner, href: namespaceHref } : undefined}
+      spaceOwner={
+        owner && {
+          name: owner.name,
+          href:
+            basedRouteHref(webBase, "member", {
+              namespace: namespace.slug,
+              username: owner.username,
+            }) ?? namespaceHref,
+        }
+      }
       leftItems={leftItems}
       firstName={firstName}
       firstVisit={firstVisit}

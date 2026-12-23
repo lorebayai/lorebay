@@ -639,6 +639,19 @@ const toolStateOrder = [
   "live",
 ];
 
+/** A sign-in nobody has used yet has no dates to show. */
+function usedWords({
+  firstUsed,
+  lastUsed,
+}: ConnectedToolsProps["records"][number]) {
+  return [
+    firstUsed && `First used ${firstUsed}`,
+    lastUsed && `Last used ${lastUsed}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 function Connected({
   size,
   phone,
@@ -702,11 +715,7 @@ function Connected({
             note: (
               <>
                 <Agent name={record.agent.name} contributors={contributors} />
-                {size === "L" && (
-                  <span>
-                    First used {record.firstUsed} · Last used {record.lastUsed}
-                  </span>
-                )}
+                {size === "L" && <span>{usedWords(record)}</span>}
                 {size === "M" && "note" in record && <span>{record.note}</span>}
               </>
             ),
@@ -724,8 +733,7 @@ function Connected({
                     [
                       record.machine,
                       "note" in record && record.note,
-                      `First used ${String(record.firstUsed)}`,
-                      `Last used ${String(record.lastUsed)}`,
+                      usedWords(record),
                     ]
                       .filter(Boolean)
                       .join(" · "),

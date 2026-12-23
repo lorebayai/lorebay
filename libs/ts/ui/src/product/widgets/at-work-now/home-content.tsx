@@ -131,7 +131,7 @@ export function HomeAtWork<T extends WidgetRequest>({
                       {taskName && (
                         <span className={css.agentTask}>{taskName}</span>
                       )}
-                      {work && (
+                      {work && work.total > 0 && (
                         <TaskSteps current={work.step} total={work.total} />
                       )}
                       {detail && (
