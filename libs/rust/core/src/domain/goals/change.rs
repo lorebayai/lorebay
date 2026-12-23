@@ -384,14 +384,7 @@ pub(super) fn check_index(
     reference: &str,
     field: &'static str,
 ) -> Result<usize, GoalError> {
-    let identity =
-        identities
-            .iter()
-            .find(|identity| match ItemRef::parse(KeyKind::Check, reference) {
-                ItemRef::Id(id) => Some(identity.id) == stored_id(id),
-                ItemRef::Key(number) => identity.number == number,
-            });
-    identity
+    named_check(identities, reference)
         .and_then(|identity| {
             draft
                 .checks
@@ -399,6 +392,18 @@ pub(super) fn check_index(
                 .position(|check| check.check_id == identity.id)
         })
         .ok_or_else(|| invalid(field, format!("{} has no {reference}.", goal_key(row))))
+}
+
+/// The identity a check key or ID names, current or removed.
+pub(super) fn named_check<'a>(
+    identities: &'a [space_goal_check::Model],
+    reference: &str,
+) -> Option<&'a space_goal_check::Model> {
+    let reference = ItemRef::parse(KeyKind::Check, reference);
+    identities.iter().find(|identity| match reference {
+        ItemRef::Id(id) => Some(identity.id) == stored_id(id),
+        ItemRef::Key(number) => identity.number == number,
+    })
 }
 
 fn check_once(
