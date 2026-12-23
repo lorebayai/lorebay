@@ -92,6 +92,8 @@
 }
 
 .excerpt > span {
+  /* A box exactly as wide as its text clips the last glyph's edge. */
+  padding-inline: 1px;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;

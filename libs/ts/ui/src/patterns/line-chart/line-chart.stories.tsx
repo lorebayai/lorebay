@@ -252,8 +252,8 @@ export const ArabicPhone: Story = {
       label: index === 0 ? "31 أكتوبر" : `${String(index)} نوفمبر`,
     })),
     endDate: "5 ديسمبر",
-    pace: { value: 400, label: "الميزانية $400" },
-    end: { value: "$310", label: "تجاوز الوتيرة بمقدار $70" },
+    pace: { value: 400, label: "الميزانية" },
+    end: { value: "$310", label: "تجاوز الوتيرة" },
   },
   render: (chart) => <Budget chart={chart} />,
 };
