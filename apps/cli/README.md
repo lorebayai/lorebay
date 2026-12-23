@@ -64,6 +64,7 @@ cargo run -p lorebay-cli -- knowledge approve <proposal-uuid> --space acme/team 
 cargo run -p lorebay-cli -- knowledge decline <proposal-uuid> --space acme/team --reason not_needed --text 'Superseded' --hash <hash>
 cargo run -p lorebay-cli -- request approve lorebay.example.com/r/7hq2xk4p
 cargo run -p lorebay-cli -- request answer R-3 'Ship the stable release' --space acme/team
+cargo run -p lorebay-cli -- search T-41 --space acme/team
 cargo run -p lorebay-cli -- context show --space acme/team
 cargo run -p lorebay-cli -- context set --space acme/team --revision <rev> --body-file - < notes.md
 cargo run -p lorebay-cli -- open https://lorebay.example.com/acme/team/tasks/T-1

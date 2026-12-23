@@ -17,8 +17,8 @@ use read::{Found, Search};
 use crate::problems::search_problem;
 use crate::search_text::fold;
 use crate::{
-    CallTarget, Caller, CallerError, LibraryState, PersonRequestError, SEARCH_BY_KEY_SURFACE,
-    SEARCH_BY_NAME_SURFACE, SpaceAccessError, SpaceError, TenantError,
+    CallTarget, Caller, CallerError, LibraryState, SEARCH_BY_KEY_SURFACE, SEARCH_BY_NAME_SURFACE,
+    SpaceAccessError, SpaceError, TenantError,
 };
 
 const QUERY_MAX_CHARS: usize = 200;
@@ -106,22 +106,33 @@ pub enum SearchError {
     Internal(#[from] anyhow::Error),
     #[error("Search for 1 to {QUERY_MAX_CHARS} characters.")]
     InvalidQuery,
-    #[error(transparent)]
-    Request(#[from] Box<PersonRequestError>),
-    #[error(transparent)]
-    Space(Box<SpaceError>),
-    #[error(transparent)]
-    Tenant(#[from] TenantError),
     #[error("Search is unavailable.")]
     Unsupported,
+}
+
+// `SpaceAccessError` already answers a tenant that is gone and a refused caller.
+impl From<TenantError> for SearchError {
+    fn from(error: TenantError) -> Self {
+        Self::Access(SpaceAccessError::Tenant(error))
+    }
 }
 
 impl From<SpaceError> for SearchError {
     fn from(error: SpaceError) -> Self {
         match error {
             SpaceError::Access(error) => Self::Access(error),
-            error => Self::Space(Box::new(error)),
+            SpaceError::Caller(error) => Self::Caller(error),
+            SpaceError::Database(error) => Self::Database(error),
+            SpaceError::Tenant(error) => error.into(),
+            error => Self::Internal(error.into()),
         }
+    }
+}
+
+impl SearchError {
+    /// Maps public search refusals. Internal failures use the Host's error mapper.
+    pub fn problem(&self) -> Option<Problem> {
+        search_problem(self)
     }
 }
 
@@ -139,7 +150,8 @@ pub async fn search_records(
         return Err(SearchError::Unsupported);
     }
     let q = query.q.trim();
-    if q.is_empty() || q.chars().count() > QUERY_MAX_CHARS {
+    // Postgres refuses a NUL in a text value.
+    if q.is_empty() || q.chars().count() > QUERY_MAX_CHARS || q.contains('\0') {
         return Err(SearchError::InvalidQuery);
     }
     let folded = fold(q);
@@ -154,9 +166,13 @@ pub async fn search_records(
         .map_err(|_| SearchError::Busy)?
         .map_err(anyhow::Error::from)?;
     let space = query.space.as_deref();
-    let (mut found, names) = state
+    let (mut found, names, current) = state
         .run_read(caller, "search_records", CallTarget::None, async |handle| {
-            let search = Search::open(state, handle, caller, space).await?;
+            let mut search = Search::open(state, handle, caller, None).await?;
+            let current = match space {
+                Some(space) => Some(search.enter(space).await?),
+                None => None,
+            };
             let mut found = Found::default();
             if by_key {
                 search.by_key(q, &mut found).await?;
@@ -170,7 +186,7 @@ pub async fn search_records(
             } else {
                 None
             };
-            Ok::<_, SearchError>((found, names))
+            Ok::<_, SearchError>((found, names, current))
         })
         .await?;
     if let Some(names) = names {
@@ -181,17 +197,10 @@ pub async fn search_records(
             .map_err(anyhow::Error::from)?;
         state
             .run_read(caller, "search_records", CallTarget::None, async |handle| {
-                let search = Search::open(state, handle, caller, space).await?;
+                let search = Search::open(state, handle, caller, current).await?;
                 search.by_misspelled_name(&words, close, &mut found).await
             })
             .await?;
     }
     Ok(found.into_results())
-}
-
-impl SearchError {
-    /// Maps public search refusals. Internal failures use the Host's error mapper.
-    pub fn problem(&self) -> Option<Problem> {
-        search_problem(self)
-    }
 }

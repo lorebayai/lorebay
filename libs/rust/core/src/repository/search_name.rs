@@ -88,6 +88,13 @@ pub(crate) struct SearchRow {
     pub space_order: i32,
 }
 
+/// The spaces' own rows, or the rows of the records in them.
+#[derive(Clone, Copy)]
+pub(crate) enum NameRows {
+    Records,
+    Spaces,
+}
+
 /// Reads of the name index that see only the given spaces' rows.
 pub(crate) struct SearchNames<'a, C>(pub &'a C, pub &'a SearchSpaces);
 
@@ -107,7 +114,12 @@ impl<C: ConnectionTrait> SearchNames<'_, C> {
             .case(Column::Name.like(format!("% {phrase}%")), 2)
             .finally(3)
             .into();
-        let mut query = self.rows(Column::Kind.eq(kind), kind == NameKind::Space.as_str());
+        let rows = if kind == NameKind::Space.as_str() {
+            NameRows::Spaces
+        } else {
+            NameRows::Records
+        };
+        let mut query = self.rows(Column::Kind.eq(kind), rows);
         for word in words {
             query = query.filter(Column::Name.like(format!("%{word}%")));
         }
@@ -125,16 +137,14 @@ impl<C: ConnectionTrait> SearchNames<'_, C> {
             .await
     }
 
-    /// Up to `limit` rows of the spaces themselves, or of their records, current space and
-    /// newest first.
-    pub async fn newest(&self, spaces: bool, limit: u64) -> Result<Vec<SearchRow>, DbErr> {
+    /// Up to `limit` of those rows, current space and newest first.
+    pub async fn newest(&self, rows: NameRows, limit: u64) -> Result<Vec<SearchRow>, DbErr> {
         let space = NameKind::Space.as_str();
-        let kind = if spaces {
-            Column::Kind.eq(space)
-        } else {
-            Column::Kind.ne(space)
+        let kind = match rows {
+            NameRows::Spaces => Column::Kind.eq(space),
+            NameRows::Records => Column::Kind.ne(space),
         };
-        self.rows(kind, spaces)
+        self.rows(kind, rows)
             .order_by_asc(self.1.order(Column::SpaceId))
             .order_by_desc(Column::ObjectId)
             .limit(limit)
@@ -143,11 +153,10 @@ impl<C: ConnectionTrait> SearchNames<'_, C> {
             .await
     }
 
-    fn rows(&self, kind: Expr, spaces: bool) -> Select<Entity> {
-        let allowed = if spaces {
-            self.1.of_spaces(Column::SpaceId)
-        } else {
-            self.1.of_records(Column::SpaceId)
+    fn rows(&self, kind: Expr, rows: NameRows) -> Select<Entity> {
+        let allowed = match rows {
+            NameRows::Spaces => self.1.of_spaces(Column::SpaceId),
+            NameRows::Records => self.1.of_records(Column::SpaceId),
         };
         Entity::find()
             .select_only()

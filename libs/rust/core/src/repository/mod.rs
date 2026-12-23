@@ -114,7 +114,7 @@ mod pin;
 pub(crate) use pin::{PinLockRepository, PinRepository};
 mod search_name;
 use search_name::{NameKind, SearchNameRepository};
-pub(crate) use search_name::{SearchNames, SearchRow, SearchSpaces, current_name};
+pub(crate) use search_name::{NameRows, SearchNames, SearchRow, SearchSpaces, current_name};
 mod short_link;
 mod space;
 mod space_agent_delivery;

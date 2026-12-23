@@ -3,10 +3,11 @@ use std::sync::Arc;
 use lorebay_core::{
     ActorChannel, AgentIdentity, Caller, KnowledgeTarget, LinkAddress, NewAgentFileLink,
     NewKnowledgeEntry, NewSpace, PersonRequestContent, PersonRequestRejection, PersonRequestSource,
-    RemovalConfirmation, SearchKind, SearchQuery, SearchResults, SpaceVisibility, TaskChanges,
-    VersionedKnowledgeTarget, archive_space, change_task, create_knowledge_entry, create_space,
-    delete_knowledge_entry, delete_space, delete_task, link_agent_file, read_person_request,
-    reject_person_request, remove_space_member, search_records, submit_person_requests,
+    RemovalConfirmation, SearchError, SearchKind, SearchQuery, SearchResults, SpaceAccessError,
+    SpaceVisibility, TaskChanges, VersionedKnowledgeTarget, archive_space, change_task,
+    create_knowledge_entry, create_space, delete_knowledge_entry, delete_space, delete_task,
+    link_agent_file, read_person_request, reject_person_request, remove_space_member,
+    search_records, submit_person_requests,
 };
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
@@ -173,6 +174,12 @@ async fn assert_misspelled(fixture: &Fixture) {
     fixture.space().await;
     fixture.task("Vendor refunds").await;
     fixture.task("Payroll").await;
+    fixture.task("Invoice 1235").await;
+    assert!(
+        found(fixture, &fixture.person, "invoice 1234", None)
+            .await
+            .is_empty()
+    );
     for typed in ["refnuds", "vendr refunds"] {
         assert_eq!(
             found(fixture, &fixture.person, typed, None).await,
@@ -225,6 +232,25 @@ async fn assert_unjoined_spaces(fixture: &Fixture) {
         found(fixture, &outsider, "team", None).await,
         ["Space Team @team"]
     );
+    for typed in [" ", "ref\0unds"] {
+        let query = SearchQuery::builder().q(typed).build();
+        let answer = search_records(&fixture.state, &outsider, &query).await;
+        assert!(
+            matches!(answer, Err(SearchError::InvalidQuery)),
+            "{typed:?}"
+        );
+    }
+    for space in ["secret", "te\0am"] {
+        let query = SearchQuery::builder()
+            .q("team")
+            .space(Some(space.to_owned()))
+            .build();
+        let answer = search_records(&fixture.state, &outsider, &query).await;
+        assert!(
+            matches!(answer, Err(SearchError::Access(SpaceAccessError::NotFound))),
+            "{space:?}"
+        );
+    }
 }
 
 async fn assert_removed_person(fixture: &Fixture) {

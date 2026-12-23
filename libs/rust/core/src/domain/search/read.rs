@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use sea_orm::sea_query::SimpleExpr;
@@ -7,26 +7,29 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use super::typos::mistakes;
+use super::typos::Typed;
 use super::{SearchError, SearchGroup, SearchHit, SearchKind, SearchResults, SearchSpace};
 use crate::domain::key::{ItemRef, KeyKind, format_key};
 use crate::domain::live::{ReadRecord, readable_records};
 use crate::domain::person_requests::request_in_space;
-use crate::domain::spaces::{person_for, read_directory_space, space_namespace};
+use crate::domain::spaces::{person_for, space_namespace};
 use crate::domain::stored::require_stored_id;
-use crate::domain::{check_active_person, display_name_or_derived, file_display_name};
+use crate::domain::{
+    check_active_person, display_name_or_derived, file_display_name, tenant_space,
+};
 use crate::entity::{
     space, space_agent_file as agent_file, space_goal as goal, space_knowledge as knowledge,
     space_person_request as request, space_slug as slug, space_task as task,
 };
 use crate::repository::{
-    SearchNames, SearchRow, SearchSpaces, SpaceRepository, current_name, outside_space_ids,
-    readable_spaces_subquery, visible_files_query,
+    NameRows, SearchNames, SearchRow, SearchSpaces, SpaceRepository, current_name,
+    outside_space_ids, readable_spaces_subquery, visible_files_query,
 };
+use crate::search_text::fold;
 use crate::{
-    CallContext, CallOperation, CallTarget, Caller, LibraryState, LinkKind, ListedSpace,
-    OperationHandle, PersonRequestError, RequestWords, SHORT_LINKS_SURFACE, SpaceAccessError,
-    TargetKind, TenantKind, encode_task_id, short_link_address,
+    CallContext, CallOperation, CallTarget, Caller, LibraryState, LinkKind, OperationHandle,
+    PersonRequestError, RequestWords, SHORT_LINKS_SURFACE, SpaceAccessError, TargetKind,
+    TenantKind, encode_task_id, short_link_address,
 };
 
 const GROUP_HITS: usize = 5;
@@ -150,6 +153,12 @@ impl Found {
         group.more
     }
 
+    fn is_full(&self, kind: SearchKind) -> bool {
+        self.groups
+            .iter()
+            .any(|group| group.kind == kind && group.more)
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.groups.is_empty()
     }
@@ -174,13 +183,9 @@ impl<'a> Search<'a> {
         state: &'a LibraryState,
         handle: OperationHandle<'a>,
         caller: &'a Caller,
-        space: Option<&str>,
+        current: Option<Uuid>,
     ) -> Result<Self, SearchError> {
         check_active_person(handle, caller).await?;
-        let current = match space {
-            Some(space) => Some(current_space(state, handle, caller, space).await?),
-            None => None,
-        };
         let agent = if caller.is_agent() {
             Some(require_stored_id(caller.agent()?)?)
         } else {
@@ -209,18 +214,40 @@ impl<'a> Search<'a> {
         })
     }
 
+    /// Puts the named space's hits first, else `not_found.generic` for one the caller can't see.
+    pub(super) async fn enter(&mut self, space: &str) -> Result<Uuid, SearchError> {
+        // Postgres refuses a NUL in a text value.
+        if space.contains('\0') {
+            return Err(SpaceAccessError::NotFound.into());
+        }
+        let tx = self.handle.transaction();
+        let (found, _) = tenant_space(tx, self.caller, space).await?;
+        let seen = space::Entity::find_by_id(found.id)
+            .filter(self.spaces.of_spaces(space::Column::Id))
+            .one(tx)
+            .await?
+            .is_some();
+        if !seen || self.allowed_spaces(tx, vec![found.id]).await?.is_empty() {
+            return Err(SpaceAccessError::NotFound.into());
+        }
+        self.spaces.current = Some(found.id);
+        Ok(found.id)
+    }
+
     /// Adds every record with exactly the key `q` names.
     pub(super) async fn by_key(&self, q: &str, found: &mut Found) -> Result<(), SearchError> {
         let (space, key) = match q.rsplit_once('#') {
             Some((space, key)) => (Some(space).filter(|space| !space.is_empty()), key),
             None => (None, q),
         };
+        // Folding reads full-width letters and every dash as typed.
+        let key = fold(key);
         let mut letters = key.chars();
         let Some(kind) = letters.next().and_then(SearchKind::from_letter) else {
             return Ok(());
         };
         let rest = letters.as_str();
-        let digits = rest.strip_prefix('-').unwrap_or(rest).trim_start();
+        let digits = rest.strip_prefix(' ').unwrap_or(rest);
         if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
             return Ok(());
         }
@@ -231,7 +258,13 @@ impl<'a> Search<'a> {
             return Ok(());
         };
         let candidates = self.numbered(kind, number, narrowed).await?;
-        for page in candidates.chunks(PAGE_ROWS).take(PAGES) {
+        // Each request is read by itself, so read no more than the group needs.
+        let rows = if kind == SearchKind::Request {
+            GROUP_HITS + 1
+        } else {
+            PAGE_ROWS
+        };
+        for page in candidates.chunks(rows) {
             let hits = self.hits(kind, page, Matched::Key).await?;
             if found.add(kind, hits) {
                 break;
@@ -265,7 +298,6 @@ impl<'a> Search<'a> {
             .column(slug::Column::SpaceId)
             .filter(slug::Column::TenantId.eq(self.spaces.tenant))
             .filter(slug::Column::Slug.eq(space))
-            .filter(slug::Column::RetainedAt.is_null())
             // A space the caller can't open reads as one that doesn't exist.
             .filter(self.spaces.of_records(slug::Column::SpaceId))
             .into_tuple::<Uuid>()
@@ -282,34 +314,37 @@ impl<'a> Search<'a> {
         space: Option<Uuid>,
     ) -> Result<Vec<Candidate>, SearchError> {
         macro_rules! numbered {
-            ($entity:ident) => {{
-                let mut query = $entity::Entity::find()
+            ($entity:ident, $rows:expr) => {{
+                let mut query = $rows
                     .select_only()
                     .columns([$entity::Column::Id, $entity::Column::SpaceId])
+                    .filter($entity::Column::TenantId.eq(self.spaces.tenant))
                     .filter($entity::Column::Number.eq(number))
                     .filter(self.spaces.of_records($entity::Column::SpaceId));
                 if let Some(space) = space {
                     query = query.filter($entity::Column::SpaceId.eq(space));
                 }
-                self.candidates(query, self.spaces.order($entity::Column::SpaceId))
-                    .await
+                let order = self.spaces.order($entity::Column::SpaceId);
+                self.candidates(query, (order, $entity::Column::Id)).await
             }};
         }
         match kind {
-            SearchKind::Goal => numbered!(goal),
-            SearchKind::Task => numbered!(task),
-            SearchKind::Knowledge => numbered!(knowledge),
-            SearchKind::Request => numbered!(request),
+            SearchKind::Goal => numbered!(goal, goal::Entity::find()),
+            SearchKind::Task => numbered!(task, task::Entity::find()),
+            SearchKind::Knowledge => numbered!(knowledge, knowledge::Entity::find()),
+            SearchKind::Request => numbered!(request, request::Entity::find()),
             SearchKind::File => {
                 let mut query = visible_files_query()
                     .select_only()
                     .columns([agent_file::Column::Id, agent_file::Column::SpaceId])
+                    .filter(agent_file::Column::TenantId.eq(self.spaces.tenant))
                     .filter(agent_file::Column::Number.eq(number))
                     .filter(self.spaces.of_records(agent_file::Column::SpaceId));
                 if let Some(space) = space {
                     query = query.filter(agent_file::Column::SpaceId.eq(space));
                 }
-                self.candidates(query, self.spaces.order(agent_file::Column::SpaceId))
+                let order = self.spaces.order(agent_file::Column::SpaceId);
+                self.candidates(query, (order, agent_file::Column::Id))
                     .await
             }
             SearchKind::Space => Ok(Vec::new()),
@@ -319,10 +354,11 @@ impl<'a> Search<'a> {
     async fn candidates<E: EntityTrait>(
         &self,
         query: Select<E>,
-        order: SimpleExpr,
+        (order, id): (SimpleExpr, E::Column),
     ) -> Result<Vec<Candidate>, SearchError> {
         let rows = query
             .order_by_asc(order)
+            .order_by_asc(id)
             .limit((PAGE_ROWS * PAGES) as u64)
             .into_tuple::<(Uuid, Uuid)>()
             .all(self.handle.transaction())
@@ -341,6 +377,10 @@ impl<'a> Search<'a> {
     ) -> Result<(), SearchError> {
         let names = SearchNames(self.handle.transaction(), &self.spaces);
         for kind in KINDS {
+            // The key alone may have filled a group past its limit.
+            if found.is_full(kind) {
+                continue;
+            }
             for page in 0..PAGES {
                 let offset = (page * PAGE_ROWS) as u64;
                 let rows = names
@@ -365,9 +405,11 @@ impl<'a> Search<'a> {
     /// The names a misspelling is compared with: spaces first, then records.
     pub(super) async fn names_to_compare(&self) -> Result<Vec<SearchRow>, SearchError> {
         let names = SearchNames(self.handle.transaction(), &self.spaces);
-        let mut rows = names.newest(true, NAMES_COMPARED).await?;
+        let mut rows = names.newest(NameRows::Spaces, NAMES_COMPARED).await?;
         let left = NAMES_COMPARED - rows.len() as u64;
-        rows.extend(names.newest(false, left).await?);
+        if left > 0 {
+            rows.extend(names.newest(NameRows::Records, left).await?);
+        }
         Ok(rows)
     }
 
@@ -404,13 +446,18 @@ impl<'a> Search<'a> {
         records.retain(|_, record| match matched {
             Matched::Key => true,
             Matched::Words(words) => words.iter().all(|word| record.stored.contains(word)),
-            Matched::Misspelled(words) => mistakes(words, &record.stored).is_some(),
+            Matched::Misspelled(words) => Typed::new(words).mistakes(&record.stored).is_some(),
         });
+        if records.is_empty() {
+            return Ok(Vec::new());
+        }
         let allowed = self.allowed(kind, records.values()).await?;
         records.retain(|id, _| allowed.contains(id));
         let space_ids = records
             .values()
             .map(|record| record.candidate.space_id)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
             .collect::<Vec<_>>();
         let spaces = SpaceRepository::builder()
             .connection(self.handle.transaction())
@@ -597,6 +644,7 @@ impl<'a> Search<'a> {
                 .select_only()
                 .column(space::Column::Id)
                 .filter(space::Column::Id.is_in(ids))
+                .filter(space::Column::TenantId.eq(self.spaces.tenant))
                 .filter(self.spaces.of_records(space::Column::Id))
                 .into_tuple::<Uuid>()
                 .all(tx)
@@ -640,11 +688,11 @@ impl<'a> Search<'a> {
             .await;
             let request = match read {
                 Ok((request, _)) => request,
-                Err(
-                    PersonRequestError::NotFound
-                    | PersonRequestError::Access(SpaceAccessError::NotFound),
-                ) => continue,
-                Err(error) => return Err(Box::new(error).into()),
+                // A request that stopped being readable since it was matched is left out.
+                Err(PersonRequestError::NotFound) => continue,
+                Err(PersonRequestError::Access(error)) if error.problem().is_some() => continue,
+                Err(PersonRequestError::Database(error)) => return Err(error.into()),
+                Err(error) => return Err(anyhow::Error::from(error).into()),
             };
             let details = request.details;
             let name = match details.words {
@@ -676,7 +724,10 @@ impl<'a> Search<'a> {
     ) -> Result<HashSet<Uuid>, SearchError> {
         let tx = self.handle.transaction();
         let (operation, target) = match kind {
-            SearchKind::Space => return self.allowed_spaces(tx, records).await,
+            SearchKind::Space => {
+                let ids = records.map(|record| record.candidate.id).collect();
+                return self.allowed_spaces(tx, ids).await;
+            }
             SearchKind::Goal => ("get_goal", TargetKind::Goal),
             SearchKind::Task => ("get_task", TargetKind::Task),
             SearchKind::Knowledge => ("get_knowledge", TargetKind::KnowledgeEntry),
@@ -702,14 +753,11 @@ impl<'a> Search<'a> {
     }
 
     // No target kind names a space, so this asks as `get_space` does.
-    async fn allowed_spaces<'r>(
+    async fn allowed_spaces(
         &self,
         tx: &DatabaseTransaction,
-        records: impl Iterator<Item = &'r Record>,
+        ids: Vec<Uuid>,
     ) -> Result<HashSet<Uuid>, SearchError> {
-        let ids = records
-            .map(|record| record.candidate.id)
-            .collect::<Vec<_>>();
         let scopes = ids
             .iter()
             .map(|&id| Scope {
@@ -762,19 +810,4 @@ fn by_id(records: Vec<Record>) -> HashMap<Uuid, Record> {
         .into_iter()
         .map(|record| (record.candidate.id, record))
         .collect()
-}
-
-/// The ID of a space the caller can see, else `not_found.generic`.
-async fn current_space(
-    state: &LibraryState,
-    handle: OperationHandle<'_>,
-    caller: &Caller,
-    space: &str,
-) -> Result<Uuid, SearchError> {
-    let id = match read_directory_space(state, handle, caller, space, false).await? {
-        ListedSpace::Member(space) => space.id,
-        ListedSpace::Found(space) => space.id,
-        ListedSpace::Open(space) => space.identity.id,
-    };
-    Ok(require_stored_id(&id)?)
 }

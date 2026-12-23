@@ -24,7 +24,7 @@ pub fn search_routes<S: WebApiState>() -> Router<S> {
 
 #[utoipa::path(
     get, path = "/v1/namespaces/{namespace}/search",
-    operation_id = "search",
+    operation_id = "search_records",
     params(
         ("namespace" = String, Path, description = "The namespace's slug"),
         ("q" = String, Query, description = "1 to 200 characters: words of a name, or a key such as T-41"),
@@ -34,6 +34,8 @@ pub fn search_routes<S: WebApiState>() -> Router<S> {
         (status = 200, body = SearchResults),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String))),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "agent.declined; agent.disconnected; agent.join_waiting; space.sponsor_removed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
