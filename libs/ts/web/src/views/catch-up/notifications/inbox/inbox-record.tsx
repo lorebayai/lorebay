@@ -541,7 +541,9 @@ export function InboxRecord({
         navigation={navigation}
         isDecisionAllowed={editorAllowed}
         editorKeys={editorKeys}
-        actionsSuspended={suspended}
+        actionsSuspended={
+          suspended || writeRetries?.some((retry) => retry.sending)
+        }
         changesDecisions={changesDecisions || undefined}
         knowledgeReview={
           (allowed || Boolean(knowledgeDraft)) &&

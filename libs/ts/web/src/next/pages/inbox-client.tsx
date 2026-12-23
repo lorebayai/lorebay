@@ -991,15 +991,16 @@ export function InboxClient({
       same.respond = respond;
       return send(same);
     }
-    const replaced = new Set(
-      earlier.filter(
-        (accepted) => !accepted.pending && replaces(intent, accepted.intent),
-      ),
+    const rivals = earlier.filter((accepted) =>
+      replaces(intent, accepted.intent),
     );
-    if (replaced.size) {
-      replaced.forEach((failed) => acceptedWrites.current.delete(failed));
+    // A send still out may yet be recorded, so no other words follow it.
+    if (rivals.some((accepted) => accepted.pending))
+      return Promise.resolve(false);
+    if (rivals.length) {
+      rivals.forEach((failed) => acceptedWrites.current.delete(failed));
       setFailedWrites((previous) =>
-        previous.filter((item) => !replaced.has(item.accepted)),
+        previous.filter((item) => !rivals.includes(item.accepted)),
       );
     }
     const accepted = {
