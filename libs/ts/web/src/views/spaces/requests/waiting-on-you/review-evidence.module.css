@@ -29,11 +29,6 @@
   font: var(--type-body-sm);
 }
 
-/* The named logo centers itself on the line, which drops its name below the sentence. */
-.muted .tool {
-  vertical-align: top;
-}
-
 .facts {
   --description-list-width: 7.5rem;
 }

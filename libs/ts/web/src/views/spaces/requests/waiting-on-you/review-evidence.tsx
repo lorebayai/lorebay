@@ -503,11 +503,15 @@ export function ResultReview({
   );
 }
 
+// The named logo writes Lorebay's name for a tool, which can differ from the one sent.
 function AgentAuthor({ name, tool }: { name: string; tool: string }) {
   return (
     <>
       {name} (
-      <HarnessLogo harness={tool} presentation="named" className={css.tool} />)
+      <span aria-hidden="true">
+        <HarnessLogo harness={tool} presentation="nested" />{" "}
+      </span>
+      {tool})
     </>
   );
 }
