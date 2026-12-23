@@ -240,10 +240,7 @@ async fn list_latest_results_leaves_out_a_result_whose_file_or_link_is_erased() 
 }
 
 fn named<'a>(slug_or_id: Option<&'a str>, id: Option<&'a str>) -> NamedSpace<'a> {
-    let mut space = NamedSpace::default();
-    space.slug_or_id = slug_or_id;
-    space.id = id;
-    space
+    NamedSpace { slug_or_id, id }
 }
 
 async fn accept(fixture: &Fixture, task: &str) {

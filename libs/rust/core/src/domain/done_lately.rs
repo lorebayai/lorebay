@@ -52,13 +52,11 @@ pub struct DoneLatelyWeek {
 }
 
 /// The space a figure is asked for, by each name the caller sent; empty for the reader's own.
-#[derive(Clone, Copy, Debug, Default, TypedBuilder)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct NamedSpace<'a> {
     /// A space's slug or ID.
-    #[builder(default, setter(strip_option))]
     pub slug_or_id: Option<&'a str>,
     /// A space's ID, never read as a slug.
-    #[builder(default, setter(strip_option))]
     pub id: Option<&'a str>,
 }
 
