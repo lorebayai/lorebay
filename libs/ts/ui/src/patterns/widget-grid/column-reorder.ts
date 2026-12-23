@@ -207,10 +207,14 @@ export function useColumnWidgetReorder<T extends { id: string; kind: string }>({
     const target = focusNext.current;
     if (target !== null) {
       focusNext.current = null;
-      const grip = slot(target)?.querySelector<HTMLElement>(
-        "[data-column-grip]:not(:disabled)",
-      );
-      (grip ?? saveRef?.current)?.focus({ preventScroll: true });
+      // A lone widget's grip is disabled, so its next control takes the focus, else Save.
+      const item = slot(target);
+      const next =
+        item?.querySelector<HTMLElement>("[data-column-grip]:not(:disabled)") ??
+        item?.querySelector<HTMLElement>("button:not(:disabled)") ??
+        saveRef?.current ??
+        document.querySelector<HTMLElement>("[data-widget-save]");
+      next?.focus({ preventScroll: true });
     }
     const positions = release.current;
     release.current = null;
