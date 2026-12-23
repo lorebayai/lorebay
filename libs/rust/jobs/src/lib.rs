@@ -1,7 +1,6 @@
 //! The job trait, job leases and the jobs this crate runs.
 
 pub use config::*;
-pub use cursor::*;
 pub use in_process::*;
 pub use job::*;
 pub use jobs::*;
@@ -13,7 +12,10 @@ pub use retention::*;
 pub use runner::*;
 
 mod config;
-mod cursor;
+#[expect(
+    dead_code,
+    reason = "job_cursor stays unused until follow-up schema cleanup"
+)]
 #[expect(
     clippy::arbitrary_source_item_ordering,
     reason = "sea-orm-cli emits columns in database order"
