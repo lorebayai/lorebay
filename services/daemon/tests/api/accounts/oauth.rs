@@ -5,6 +5,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 use tokio::process::Command;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
@@ -389,24 +391,27 @@ async fn register_client_refuses_address_over_limit_before_reading_body() {
     assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
     assert!(refused.headers().contains_key("retry-after"));
 
-    // Not JSON and over the body limit, so reading it would answer 400 or 413.
-    let response = server
-        .client
-        .post(format!("http://{}{}", server.address, oauth("/register")))
-        .header("content-type", "application/json")
-        .body("x".repeat(32_001))
-        .send()
+    // Over the body limit and never sent: only a server that reads none of it can answer 429.
+    let head = format!(
+        "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: 32001\r\nConnection: close\r\n\r\n",
+        oauth("/register"),
+        server.address
+    );
+    let mut stream = TcpStream::connect(server.address).await.unwrap();
+    stream.write_all(head.as_bytes()).await.unwrap();
+    let mut answer = String::new();
+    timeout(TEST_TIMEOUT, stream.read_to_string(&mut answer))
         .await
+        .unwrap()
         .unwrap();
 
-    assert!(response.headers().contains_key("retry-after"));
-    assert_error(
-        response,
-        StatusCode::TOO_MANY_REQUESTS,
-        "slow_down",
-        "Too many clients were registered from this network address. Try again in 60 minutes.",
-    )
-    .await;
+    let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+    assert!(head.starts_with("HTTP/1.1 429 "), "{head}");
+    assert!(head.contains("\r\nretry-after: "), "{head}");
+    assert_eq!(
+        serde_json::from_str::<Value>(body).unwrap()["error"],
+        "slow_down"
+    );
     server.stop().await;
 }
 
