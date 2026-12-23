@@ -347,8 +347,9 @@ pub(super) async fn journal_pending(
     if !store.capabilities().erasure_journal {
         return Ok(());
     }
+    let from = after.take();
     let batch = context
-        .step(pending_batch(context.database().connection(), after.take()))
+        .step(pending_batch(context.database().connection(), from))
         .await?;
     if batch.is_empty() {
         return Ok(());
@@ -379,9 +380,12 @@ pub(super) async fn journal_pending(
     }
     // An outage costs one append a round, and no entry holds up the ones behind it.
     let full = batch.len() as u64 == JOURNAL_BATCH;
-    *after = failed
-        .or_else(|| batch.last().filter(|_| full))
-        .map(|entry| (entry.created_at, entry.id));
+    let next = failed.or_else(|| batch.last().filter(|_| full));
+    *after = if context.is_stopping() {
+        from
+    } else {
+        next.map(|entry| (entry.created_at, entry.id))
+    };
     if !written.is_empty() {
         context
             .step(
@@ -401,15 +405,14 @@ async fn pending_batch<C: ConnectionTrait>(
 ) -> Result<Vec<entries::Model>, StorageError> {
     let mut query = entries::Entity::find().filter(entries::Column::JournaledAt.is_null());
     if let Some((created_at, id)) = after {
-        query = query.filter(
-            Condition::any()
-                .add(entries::Column::CreatedAt.gt(created_at))
-                .add(
-                    Condition::all()
-                        .add(entries::Column::CreatedAt.eq(created_at))
-                        .add(entries::Column::Id.gt(id)),
-                ),
-        );
+        // The lower bound repeats what the OR says, so that the query seeks the index.
+        query = query
+            .filter(entries::Column::CreatedAt.gte(created_at))
+            .filter(
+                Condition::any()
+                    .add(entries::Column::CreatedAt.gt(created_at))
+                    .add(entries::Column::Id.gt(id)),
+            );
     }
     query
         .order_by_asc(entries::Column::CreatedAt)
