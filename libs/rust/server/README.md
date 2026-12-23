@@ -19,7 +19,8 @@ when unchanged. A `users_file` needs `users_file_accounts` without a custom `acc
 `FileStreams` seal content; `jobs` uses opened parts, `initialize` binds host adapters and `mcp_server_name` defaults to `Lorebay`.
 
 `run()` parses `serve`, `allowlist add|remove <address>`, or
-`rotate-signing-key` unless the Host sets `.command(ServerCommand)`. `try_parse_from` returns clap errors.
+`rotate-signing-key` unless the Host sets `.command(ServerCommand)`.
+`try_parse_from` returns clap errors.
 `.openapi(document)` registers full logical Host paths under its route prefixes;
 documents omit disabled operations and unused schemas. Both `/v1/openapi.json`
 URLs describe Public `/v1` alone; Internal `/openapi.json` includes Internal routes.
@@ -83,7 +84,6 @@ segments and overlapping bases (except root web) before directory or database ef
 Duplicate job or lease keys among known jobs are refused before setup; collisions
 with the purge job or orphan scan are checked after the store opens.
 `release.<surface>` takes `true` or `false`, quoted or not, from JSON, dotenv or the environment; other values refuse loading with the full key.
-
 `.release(&[Surface("host_surface")])` adds host surfaces, on by default.
 Core defaults remain fixed; config overrides apply to both tables. Routes and jobs read `lorebay_types::Released` from state or `Parts`.
 
