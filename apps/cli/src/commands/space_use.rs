@@ -13,7 +13,7 @@ use super::spaces::require_member_space;
 
 pub(super) async fn run(store: &Store, input: &str) -> Result<Outcome> {
     if let Some(agent) = &store.agent {
-        return agent_shell::refuse_person_only(store, agent, "space use").await;
+        return agent_shell::refuse_person_only(store, agent, "space use", None).await;
     }
     let space = Space::resolve(store, input, SPACE_GROUP)?;
     let body = Http::new()?

@@ -92,7 +92,7 @@ import {
   resolvePersonalLinks,
   useMeSheetHistory,
 } from "./me-sheet";
-import { isPlainLinkClick } from "./route-navigation";
+import { isPlainLinkClick, routeIsVisible } from "./route-navigation";
 import { shortcuts } from "./shortcuts";
 
 export type Area = "home" | "search" | "inbox" | "feed" | "spaces" | "agents";
@@ -346,8 +346,7 @@ function sectionsFor(
   return sections.filter(
     ({ route, surface, lead }) =>
       routes[route].nav === "spaces" &&
-      (restrictedTo == null || restrictedTo.includes(route)) &&
-      isReleased(routes[route].surface, released) &&
+      routeIsVisible({ released, restrictedTo }, route) &&
       (surface === undefined || isReleased(surface, released)) &&
       (!lead || space.lead),
   );
@@ -554,8 +553,7 @@ export function AppFrame({
     personalLinks,
   );
   const allowedRoute = (id: RouteId) =>
-    isReleased(routes[id].surface, released) &&
-    (restrictedTo == null || restrictedTo.includes(id));
+    routeIsVisible({ released, restrictedTo }, id);
   const profileHref = allowedRoute("settings_profile")
     ? (personalLinks?.profile ?? frameHref("settings_profile"))
     : undefined;
@@ -708,9 +706,7 @@ export function AppFrame({
   const visibleSections = space
     ? sectionsFor(space, released, restrictedTo)
     : [];
-  const defaultSection = isReleased("overview", released)
-    ? "overview"
-    : "goals";
+  const defaultSection = visibleSections[0]?.id;
   const selectedSection =
     section === null ||
     pageNav.some((item) => item.place === "spaces" && item.current)

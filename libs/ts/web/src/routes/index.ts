@@ -58,6 +58,8 @@ export type NavPlace =
 export type RouteEntry = {
   path: string;
   surface: Surface;
+  /** False while the shared web has no page to show here; links to it stay hidden. */
+  built: boolean;
   audience: Audience;
   frame: "shell" | "standalone";
   nav?: NavPlace;
@@ -69,6 +71,7 @@ const sharedRoutes = {
   start: {
     path: "/",
     surface: "web",
+    built: true,
     audience: "any",
     frame: "standalone",
     hints: [],
@@ -76,6 +79,7 @@ const sharedRoutes = {
   sign_in: {
     path: "/sign-in",
     surface: "sign_in",
+    built: true,
     audience: "any",
     frame: "standalone",
     hints: [],
@@ -83,6 +87,7 @@ const sharedRoutes = {
   second_step: {
     path: "/sign-in/second-step",
     surface: "second_step",
+    built: true,
     audience: "any",
     frame: "standalone",
     hints: [],
@@ -90,6 +95,7 @@ const sharedRoutes = {
   sign_in_username: {
     path: "/sign-in/username",
     surface: "sign_in",
+    built: true,
     audience: "signed_in",
     frame: "standalone",
     hints: [],
@@ -97,6 +103,7 @@ const sharedRoutes = {
   cli_code: {
     path: "/sign-in/code",
     surface: "cli_sign_in",
+    built: true,
     audience: "any",
     frame: "standalone",
     hints: [],
@@ -104,6 +111,7 @@ const sharedRoutes = {
   setup_link: {
     path: "/sign-in/setup",
     surface: "sign_in",
+    built: true,
     audience: "any",
     frame: "standalone",
     hints: [],
@@ -111,6 +119,7 @@ const sharedRoutes = {
   sign_up: {
     path: "/sign-up",
     surface: "sign_up",
+    built: true,
     audience: "signed_out",
     frame: "standalone",
     hints: [],
@@ -118,6 +127,7 @@ const sharedRoutes = {
   forgot_password: {
     path: "/forgot-password",
     surface: "recovery",
+    built: true,
     audience: "any",
     frame: "standalone",
     hints: [],
@@ -125,6 +135,7 @@ const sharedRoutes = {
   new_password: {
     path: "/forgot-password/new-password",
     surface: "recovery",
+    built: true,
     audience: "signed_in",
     frame: "standalone",
     hints: [],
@@ -132,6 +143,7 @@ const sharedRoutes = {
   auth_confirm: {
     path: "/auth/confirm",
     surface: "sign_in",
+    built: true,
     audience: "any",
     frame: "standalone",
     hints: [],
@@ -139,6 +151,7 @@ const sharedRoutes = {
   connector: {
     path: "/auth/connector/[tool]",
     surface: "connector",
+    built: true,
     audience: "any",
     frame: "standalone",
     hints: [],
@@ -146,6 +159,7 @@ const sharedRoutes = {
   consent: {
     path: "/oauth/authorize",
     surface: "oauth",
+    built: true,
     audience: "any",
     frame: "standalone",
     hints: [],
@@ -153,6 +167,7 @@ const sharedRoutes = {
   api_reference: {
     path: "/docs/api",
     surface: "api_reference",
+    built: false,
     audience: "any",
     frame: "standalone",
     hints: [],
@@ -160,6 +175,7 @@ const sharedRoutes = {
   unsubscribe: {
     path: "/notifications/unsubscribe",
     surface: "unsubscribe",
+    built: true,
     audience: "any",
     frame: "standalone",
     hints: [],
@@ -167,6 +183,7 @@ const sharedRoutes = {
   account_deleted: {
     path: "/account-deleted",
     surface: "account_deletion",
+    built: true,
     audience: "any",
     frame: "standalone",
     hints: [],
@@ -174,6 +191,7 @@ const sharedRoutes = {
   request_link: {
     path: "/r/[token]",
     surface: "short_links",
+    built: true,
     audience: "any",
     frame: "standalone",
     hints: [],
@@ -181,6 +199,7 @@ const sharedRoutes = {
   goal_link: {
     path: "/g/[token]",
     surface: "short_links",
+    built: true,
     audience: "any",
     frame: "standalone",
     hints: [],
@@ -188,6 +207,7 @@ const sharedRoutes = {
   step_up_link: {
     path: "/u/[token]",
     surface: "step_up",
+    built: false,
     audience: "any",
     frame: "standalone",
     hints: [],
@@ -195,6 +215,7 @@ const sharedRoutes = {
   consent_link: {
     path: "/c/[token]",
     surface: "oauth",
+    built: true,
     audience: "any",
     frame: "standalone",
     hints: [],
@@ -202,6 +223,7 @@ const sharedRoutes = {
   task_link: {
     path: "/t/[token]",
     surface: "short_links",
+    built: true,
     audience: "signed_in",
     frame: "shell",
     hints: [],
@@ -209,6 +231,7 @@ const sharedRoutes = {
   space_link: {
     path: "/s/[token]",
     surface: "short_links",
+    built: true,
     audience: "signed_in",
     frame: "shell",
     hints: [],
@@ -216,6 +239,7 @@ const sharedRoutes = {
   knowledge_link: {
     path: "/k/[token]",
     surface: "short_links",
+    built: true,
     audience: "signed_in",
     frame: "shell",
     hints: [],
@@ -223,6 +247,7 @@ const sharedRoutes = {
   file_link: {
     path: "/f/[token]",
     surface: "short_links",
+    built: true,
     audience: "signed_in",
     frame: "shell",
     hints: [],
@@ -230,6 +255,7 @@ const sharedRoutes = {
   suggestion_link: {
     path: "/n/[token]",
     surface: "short_links",
+    built: true,
     audience: "signed_in",
     frame: "shell",
     hints: [],
@@ -237,6 +263,7 @@ const sharedRoutes = {
   home: {
     path: "/home",
     surface: "home",
+    built: false,
     audience: "signed_in",
     frame: "shell",
     nav: "rail",
@@ -245,6 +272,7 @@ const sharedRoutes = {
   inbox: {
     path: "/inbox",
     surface: "inbox",
+    built: true,
     audience: "signed_in",
     frame: "shell",
     nav: "rail",
@@ -253,6 +281,7 @@ const sharedRoutes = {
   feed: {
     path: "/feed",
     surface: "feed",
+    built: true,
     audience: "signed_in",
     frame: "shell",
     nav: "rail",
@@ -261,6 +290,7 @@ const sharedRoutes = {
   my_agents: {
     path: "/agents",
     surface: "my_agents",
+    built: true,
     audience: "signed_in",
     frame: "shell",
     nav: "rail",
@@ -277,6 +307,7 @@ const sharedRoutes = {
   agent: {
     path: "/agents/[name]",
     surface: "agent_view",
+    built: true,
     audience: "signed_in",
     frame: "shell",
     hints: ["agents", "requests", "figures", "tasks", "spaces", "members"],
@@ -284,6 +315,7 @@ const sharedRoutes = {
   settings: {
     path: "/settings",
     surface: "profile",
+    built: true,
     audience: "signed_in",
     frame: "shell",
     hints: [],
@@ -291,6 +323,7 @@ const sharedRoutes = {
   settings_profile: {
     path: "/settings/profile",
     surface: "profile",
+    built: true,
     audience: "signed_in",
     frame: "shell",
     nav: "settings",
@@ -299,6 +332,7 @@ const sharedRoutes = {
   settings_security: {
     path: "/settings/security",
     surface: "sign_in_security",
+    built: true,
     audience: "signed_in",
     frame: "shell",
     nav: "settings",
@@ -307,6 +341,7 @@ const sharedRoutes = {
   settings_notifications: {
     path: "/settings/notifications",
     surface: "notifications",
+    built: true,
     audience: "signed_in",
     frame: "shell",
     nav: "settings",
@@ -315,6 +350,7 @@ const sharedRoutes = {
   settings_appearance: {
     path: "/settings/appearance",
     surface: "appearance",
+    built: false,
     audience: "signed_in",
     frame: "shell",
     nav: "settings",
@@ -323,6 +359,7 @@ const sharedRoutes = {
   settings_tokens: {
     path: "/settings/tokens",
     surface: "tokens",
+    built: false,
     audience: "signed_in",
     frame: "shell",
     nav: "settings",
@@ -331,6 +368,7 @@ const sharedRoutes = {
   settings_webhooks: {
     path: "/settings/webhooks",
     surface: "webhooks",
+    built: false,
     audience: "signed_in",
     frame: "shell",
     nav: "settings",
@@ -339,6 +377,7 @@ const sharedRoutes = {
   settings_export: {
     path: "/settings/export",
     surface: "profile",
+    built: false,
     audience: "signed_in",
     frame: "shell",
     hints: [],
@@ -346,6 +385,7 @@ const sharedRoutes = {
   namespace: {
     path: "/[namespace]",
     surface: "namespace_page",
+    built: true,
     audience: { permission: "read_tenant" },
     frame: "shell",
     hints: ["spaces", "knowledge", "requests", "members", "agents", "tenant"],
@@ -353,6 +393,7 @@ const sharedRoutes = {
   namespace_settings: {
     path: "/[namespace]/settings",
     surface: "namespace_settings",
+    built: true,
     audience: { permission: "read_tenant" },
     frame: "shell",
     hints: ["members", "tenant"],
@@ -360,6 +401,7 @@ const sharedRoutes = {
   members: {
     path: "/[namespace]/settings/members",
     surface: "members",
+    built: true,
     audience: { permission: "read_tenant" },
     frame: "shell",
     nav: "namespace_settings",
@@ -368,6 +410,7 @@ const sharedRoutes = {
   member: {
     path: "/[namespace]/settings/members/[username]",
     surface: "members",
+    built: true,
     audience: { permission: "read_tenant" },
     frame: "shell",
     hints: ["members", "agents", "tenant"],
@@ -375,6 +418,7 @@ const sharedRoutes = {
   audit_log: {
     path: "/[namespace]/settings/audit-log",
     surface: "audit_log",
+    built: true,
     audience: { permission: "read_audit_log" },
     frame: "shell",
     nav: "namespace_settings",
@@ -383,6 +427,7 @@ const sharedRoutes = {
   agent_registry: {
     path: "/[namespace]/settings/agents",
     surface: "agent_registry",
+    built: true,
     audience: { permission: "manage_agents" },
     frame: "shell",
     nav: "namespace_settings",
@@ -391,6 +436,7 @@ const sharedRoutes = {
   space: {
     path: "/[namespace]/[space]",
     surface: "space_pages",
+    built: true,
     audience: { permission: "read_content" },
     frame: "shell",
     nav: "spaces",
@@ -399,6 +445,7 @@ const sharedRoutes = {
   goals: {
     path: "/[namespace]/[space]/goals",
     surface: "space_pages",
+    built: false,
     audience: { permission: "read_content" },
     frame: "shell",
     nav: "spaces",
@@ -407,6 +454,7 @@ const sharedRoutes = {
   goal: {
     path: "/[namespace]/[space]/goals/[key]",
     surface: "goal_page",
+    built: false,
     audience: { permission: "read_content" },
     frame: "shell",
     hints: ["goals", "requests", "comments", "files"],
@@ -414,6 +462,7 @@ const sharedRoutes = {
   goal_history: {
     path: "/[namespace]/[space]/goals/[key]/history",
     surface: "goal_page",
+    built: false,
     audience: { permission: "read_content" },
     frame: "shell",
     hints: ["goals"],
@@ -421,6 +470,7 @@ const sharedRoutes = {
   goal_live: {
     path: "/[namespace]/[space]/goals/[key]/live",
     surface: "live_view",
+    built: false,
     audience: { permission: "read_content" },
     frame: "shell",
     hints: ["goals", "requests", "comments", "pins", "presence", "files"],
@@ -428,6 +478,7 @@ const sharedRoutes = {
   goal_check_file: {
     path: "/[namespace]/[space]/goals/[key]/checks/[check]/files/[...name]",
     surface: "space_pages",
+    built: false,
     audience: { permission: "read_content" },
     frame: "shell",
     hints: ["files", "comments"],
@@ -435,6 +486,7 @@ const sharedRoutes = {
   tasks: {
     path: "/[namespace]/[space]/tasks",
     surface: "space_pages",
+    built: true,
     audience: { permission: "read_content" },
     frame: "shell",
     nav: "spaces",
@@ -443,6 +495,7 @@ const sharedRoutes = {
   task: {
     path: "/[namespace]/[space]/tasks/[key]",
     surface: "space_pages",
+    built: true,
     audience: { permission: "read_content" },
     frame: "shell",
     hints: ["tasks", "requests", "comments", "files"],
@@ -450,6 +503,7 @@ const sharedRoutes = {
   task_live: {
     path: "/[namespace]/[space]/tasks/[key]/live",
     surface: "live_view",
+    built: true,
     audience: { permission: "read_content" },
     frame: "shell",
     hints: ["tasks", "requests", "comments", "pins", "presence", "files"],
@@ -457,6 +511,7 @@ const sharedRoutes = {
   knowledge: {
     path: "/[namespace]/[space]/knowledge/[[...path]]",
     surface: "space_pages",
+    built: true,
     audience: { permission: "read_content" },
     frame: "shell",
     nav: "spaces",
@@ -465,6 +520,7 @@ const sharedRoutes = {
   files: {
     path: "/[namespace]/[space]/files",
     surface: "files_page",
+    built: true,
     audience: { permission: "read_content" },
     frame: "shell",
     nav: "spaces",
@@ -473,6 +529,7 @@ const sharedRoutes = {
   file: {
     path: "/[namespace]/[space]/files/[...path]",
     surface: "space_pages",
+    built: true,
     audience: { permission: "read_content" },
     frame: "shell",
     hints: ["files", "comments"],
@@ -480,6 +537,7 @@ const sharedRoutes = {
   space_feed: {
     path: "/[namespace]/[space]/feed",
     surface: "activity",
+    built: true,
     audience: { permission: "read_content" },
     frame: "shell",
     nav: "spaces",
@@ -488,6 +546,7 @@ const sharedRoutes = {
   space_members: {
     path: "/[namespace]/[space]/members",
     surface: "space_pages",
+    built: true,
     audience: { permission: "read_content" },
     frame: "shell",
     nav: "spaces",
@@ -496,6 +555,7 @@ const sharedRoutes = {
   space_settings: {
     path: "/[namespace]/[space]/settings",
     surface: "space_settings",
+    built: true,
     audience: "space_lead",
     frame: "shell",
     nav: "spaces",
@@ -503,7 +563,8 @@ const sharedRoutes = {
   },
   request: {
     path: "/[namespace]/[space]/requests/[key]",
-    surface: "focused_view",
+    surface: "space_pages",
+    built: true,
     audience: { permission: "read_content" },
     frame: "shell",
     hints: ["requests"],
@@ -515,8 +576,12 @@ export type RouteId = keyof typeof sharedRoutes;
 
 export const routes: Readonly<Record<RouteId, RouteEntry>> = sharedRoutes;
 
-export type PageRouteEntry = Omit<RouteEntry, "surface" | "audience"> & {
+export type PageRouteEntry = Omit<
+  RouteEntry,
+  "surface" | "audience" | "built"
+> & {
   surface?: string;
+  built?: boolean;
   audience: Audience | { readonly permission: string };
 };
 export type PageRoutes = typeof routes &

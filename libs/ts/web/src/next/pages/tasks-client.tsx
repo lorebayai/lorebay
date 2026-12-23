@@ -311,6 +311,8 @@ export function TasksClient({
           onOpen: () => {
             const url = new URL(agents, window.location.origin);
             url.searchParams.set("namespace", scene.namespace);
+            // Not `space`, which filters the Agents list.
+            url.searchParams.set("connect", scene.spaceId);
             router.push(url.href);
           },
         }

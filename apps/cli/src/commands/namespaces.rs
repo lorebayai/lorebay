@@ -29,7 +29,7 @@ pub(super) async fn read(session: &Session) -> Result<Value> {
 async fn list(store: &Store, page: Page) -> Result<Outcome> {
     let session = resolve_sign_in(store, NAMESPACE_GROUP)?;
     if let Some(agent) = &store.agent {
-        return agent_shell::refuse_person_only(store, agent, "namespace list").await;
+        return agent_shell::refuse_person_only(store, agent, "namespace list", None).await;
     }
     let namespace = shell_word(&session.sign_in.namespace);
     list_page(

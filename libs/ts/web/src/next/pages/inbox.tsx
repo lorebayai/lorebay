@@ -33,6 +33,7 @@ import ShellNotFoundPage from "../shell-not-found";
 import { withAreas } from "../messages";
 import { InboxClient } from "./inbox-client";
 import { type InboxFilters, readInbox, readLinkedRequest } from "./inbox-data";
+import { noticeWayBack } from "./notice-namespace";
 
 type Search = Record<string, string | string[] | undefined>;
 
@@ -114,7 +115,13 @@ async function InboxPage({ searchParams }: { searchParams: Promise<Search> }) {
           };
         });
   if (result.kind === "notice")
-    return <LinkNoticeView address={result.address} frame="shell" />;
+    return (
+      <LinkNoticeView
+        address={result.address}
+        frame="shell"
+        back={noticeWayBack()}
+      />
+    );
   if (result.kind === "failed")
     return (
       <AddressStateView
