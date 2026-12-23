@@ -108,7 +108,9 @@ export const DoItByHand: Story = {
     await userEvent.click(
       await page.findByRole("button", { name: "Do it by hand" }),
     );
-    await expect(await page.findByText(/Run it in a terminal/u)).toBeVisible();
+    const steps = await page.findByText(/Run it in a terminal/u);
+    // The panel opens with a fade.
+    await waitFor(() => expect(steps).toBeVisible());
   },
 };
 
