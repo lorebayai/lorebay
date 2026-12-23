@@ -288,6 +288,7 @@ impl TypeHandler for Disconnected {
             (AGENT_ID.into(), json!(moments::agent(event)?)),
             (ACTOR_PERSON_ID.into(), json!(moments::actor_person(event))),
             (moments::REASON.into(), json!(reason)),
+            (TENANT_ID.into(), json!(event.tenant_id)),
         ]);
         if reason == Some(moments::SPACE_ARCHIVED) {
             fields.insert(SPACE_ID.into(), json!(event.refs.space_id));
@@ -395,7 +396,14 @@ fn render_plain_disconnect(fields: &Fields, context: &RenderContext) -> Option<R
         Some(person) => context.name(Some(person)).unwrap_or("someone"),
         None => "Lorebay",
     };
-    let mut words = format!("{actor} disconnected {agent}");
+    let namespace = fields
+        .uuid(TENANT_ID)
+        .and_then(|tenant| context.name(Some(tenant)))
+        .unwrap_or("your namespace");
+    let mut words = match context.name(Some(fields.uuid(AGENT_ID)?)) {
+        Some(name) => format!("{actor} disconnected your agent {name} from {namespace}"),
+        None => format!("{actor} disconnected your agent from {namespace}"),
+    };
     match fields.text(moments::REASON) {
         Some(moments::SPACE_ARCHIVED) => {
             let space = context
@@ -406,7 +414,11 @@ fn render_plain_disconnect(fields: &Fields, context: &RenderContext) -> Option<R
         Some(moments::SERVER_LIMIT) => words.push_str(" · a server limit refuses it"),
         _ => {}
     }
-    Some(RenderedText::sentence(words, None))
+    let link = fields.uuid(TENANT_ID).and_then(|tenant| {
+        let label = format!("Open {agent}");
+        agent_link(context, tenant, fields.uuid(AGENT_ID), &label)
+    });
+    Some(RenderedText::sentence(words, Action::button(link)))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -448,6 +460,7 @@ impl TypeHandler for SpaceDecision {
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
         let agent = named(fields, context, AGENT_ID, "your agent")?;
         let space = named(fields, context, SPACE_ID, "a space you were in")?;
+        let link = context.space_page(fields.uuid(SPACE_ID)?, "", format!("Open {space}"));
         let actor = context
             .name(fields.optional_uuid(ACTOR_PERSON_ID)?)
             .unwrap_or("Someone");
@@ -460,7 +473,7 @@ impl TypeHandler for SpaceDecision {
             }
             Self::OkGiven => format!("{actor} gave {agent}'s OK, so {agent} can work in {space}."),
         };
-        Some(RenderedText::sentence(words, None))
+        Some(RenderedText::sentence(words, Action::button(link)))
     }
 }
 

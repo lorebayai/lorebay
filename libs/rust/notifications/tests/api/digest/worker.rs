@@ -9,9 +9,9 @@ use futures_util::future::BoxFuture;
 use lorebay_core::Event;
 use lorebay_notifications::{
     Action, CurrentNotification, DEFAULT_DIGEST_TIMER, DIGEST_TYPE_KEY, Delivery, DeliveryIntent,
-    DeliveryState, DigestAsk, DigestContributions, DigestSections, EmailClass, Fields, Link,
-    NotificationFacts, NotificationType, RenderContext, RenderedEmail, RenderedText, TypeHandler,
-    TypeRegistry, core_types, list_inbox,
+    DeliveryState, DigestAsk, DigestContributions, DigestSections, DigestSpace, EmailClass, Fields,
+    Link, NotificationFacts, NotificationType, RenderContext, RenderedEmail, RenderedText,
+    TypeHandler, TypeRegistry, core_types, list_inbox,
 };
 use uuid::Uuid;
 
@@ -131,8 +131,16 @@ async fn digest_excludes_account_updates_from_every_namespace() -> Result<()> {
             .filter(|email| email.class == EmailClass::Activity)
             .collect();
         assert_eq!(digests.len(), 1);
+        assert_eq!(digests[0].subject, "Acme: 2 updates · Dec 4");
+        assert!(
+            digests[0]
+                .html
+                .contains("href=\"https://lorebay.example.com/team/acme/annual\""),
+            "a space update links the space"
+        );
         for part in [&digests[0].text, &digests[0].html] {
             assert!(part.contains("You were added to Acme"));
+            assert!(part.contains("new in Acme · Dec 4"));
             assert!(!part.contains("Your Lorebay password changed"));
         }
         Ok(())
@@ -162,6 +170,7 @@ async fn scoped_digest_inbox(
     directory
         .current_digest
         .insert((ACCOUNT, changed.id), current_org(tenant, "Acme"));
+    let shared = space_addition(&mut directory, &changed, tenant)?;
     let security = inbox_event(&account_event(1)?, at);
     let security_id = security.id;
     let facts = CurrentNotification::Ready(NotificationFacts::default());
@@ -172,7 +181,7 @@ async fn scoped_digest_inbox(
         .current_digest
         .insert((ACCOUNT, security_id), facts);
     seed_directory(db, Some(tenant), &directory).await?;
-    queue_mail(db, types, &directory, clock, &[changed, security]).await?;
+    queue_mail(db, types, &directory, clock, &[changed, shared, security]).await?;
     let inbox = list_inbox(
         db.database.connection(),
         &inbox_query(ACCOUNT, QUIET_TENANT, 10),
@@ -185,6 +194,19 @@ async fn scoped_digest_inbox(
         "The usual Inbox includes the unread account notice"
     );
     Ok((directory, tenant))
+}
+
+fn space_addition(directory: &mut Directory, template: &Event, tenant: Uuid) -> Result<Event> {
+    let space = Uuid::from_u128(24);
+    let mut event = inbox_event(template, template.occurred_at);
+    event.kind = "member.added".into();
+    event.operation = "AddMember".into();
+    event.refs.space_id = Some(space);
+    directory.space_paths.insert(space, "acme/annual".into());
+    directory
+        .current_digest
+        .insert((ACCOUNT, event.id), current_org(tenant, "Acme"));
+    Ok(event)
 }
 
 async fn namespace_digest(db: &TestDatabase, tenant: Uuid) -> Result<DeliveryIntent> {
@@ -368,11 +390,11 @@ fn assert_messages(mail: &[RenderedEmail]) -> Result<()> {
             .find("A request waits")
             .context("requests lead the digest")?;
         let updates = text
-            .find("Also for you")
+            .find("New for you (7)")
             .context("Inbox follows requests")?;
         let goals = text
-            .find("A goal changed")
-            .context("goals finish the digest")?;
+            .find("Annual plans\nA goal changed")
+            .context("goals finish the digest under their space's name")?;
         assert!(requests < updates && updates < goals);
         for part in [&email.text, &email.html] {
             assert!(part.contains("Waiting on you (7)"));
@@ -381,8 +403,16 @@ fn assert_messages(mail: &[RenderedEmail]) -> Result<()> {
         }
         assert!(text.contains("+2 more in your Inbox"));
         assert!(!text.contains("Next slot org"));
-        assert!(email.subject.contains("Acme"));
-        assert!(text.contains("Open Waiting on you to answer them."));
+        assert!(
+            email
+                .subject
+                .starts_with("Acme: 7 waiting on you, 10 updates · Dec ")
+        );
+        for part in [&email.text, &email.html] {
+            assert!(part.contains("Sent daily at 8:00 "));
+            assert!(part.contains(" time when something is new."));
+            assert!(!part.contains("to answer them"), "the button says it all");
+        }
         assert!(
             text.contains(
                 "Answer what waits on you: https://lorebay.example.com/team/inbox?namespace=acme"
@@ -514,13 +544,17 @@ impl DigestSections for Sections {
                     &request_target(id),
                 )?);
             }
-            Ok(DigestContributions {
-                requests,
+            let goals = DigestSpace {
+                name: "Annual plans".into(),
                 goals: vec![
                     section("A goal changed", GOAL_TARGET)?,
                     section("A goal from another origin", OTHER_ORIGIN)?,
                     section("A goal outside the web prefix", OTHER_PREFIX)?,
                 ],
+            };
+            Ok(DigestContributions {
+                requests,
+                goals: vec![goals],
             })
         })
     }
@@ -555,7 +589,12 @@ async fn digest_quotes_current_comment_words_up_to_three_hundred_characters() ->
         };
         assert!(email.text.contains(&"é".repeat(300)));
         assert!(!email.text.contains(&"é".repeat(301)));
-        assert!(email.text.contains("K-2") && email.text.contains("Erased"));
+        assert!(email.text.contains("K-2"));
+        assert!(
+            email
+                .text
+                .contains("A comment that mentioned you on K-3 was erased")
+        );
         assert!(
             !email.text.contains("K-4"),
             "A deleted comment has no digest item"

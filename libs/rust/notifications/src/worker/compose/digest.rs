@@ -1,11 +1,13 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use chrono::{DateTime, Utc};
+use jiff::tz::TimeZone;
 use lorebay_database::Database;
+use url::Url;
 use uuid::Uuid;
 
-use crate::email::DigestRow;
+use crate::email::{DigestBody, DigestRow, DigestSection};
 use crate::entity::notification_delivery::Model;
 use crate::repository::digest_setting::DigestSettingRows;
 use crate::repository::notification::{DigestPage, NotificationRows, StoredUpdate};
@@ -13,14 +15,12 @@ use crate::repository::notification_delivery::DeliveryRows;
 use crate::zone::short_date;
 use crate::{
     Action, CommentNoticeFacts, CurrentNotification, DeliveryWorker, DigestAsk,
-    DigestContributions, DigestUpdateLine, DigestUpdates, Fields, Link, NotificationCandidate,
+    DigestContributions, DigestUpdateLine, DigestUpdates, Fields, NotificationCandidate,
     NotificationFacts, NotificationReadKind, NotificationReader, NotificationSource, RenderContext,
     RenderedText, format_email_quote, with_moment_facts,
 };
 
-use super::{
-    Content, Reason, Resolution, WAITING_ACTION, WAITING_PATH, named, reader, unrenderable,
-};
+use super::{Content, Reason, Resolution, WAITING_PATH, named, reader, unrenderable};
 
 impl DeliveryWorker {
     pub(super) async fn compose_digest(
@@ -52,25 +52,42 @@ impl DeliveryWorker {
             .sections(&ask)
             .await
             .map_err(|_| Resolution::unavailable())?;
-        let quiet = contributions.requests.is_empty()
-            && ask.updates.total == 0
-            && contributions.goals.is_empty();
-        let cadence = Cadence::from_source(&row.source_key)?;
-        let rows = if quiet {
-            let skip = DigestSettingRows::new(database.connection())
-                .skip_quiet(scope.account_id)
-                .await
-                .map_err(|_| Resolution::unavailable())?
-                .ok_or_else(Resolution::unavailable)?;
-            if skip {
-                return Err(Resolution::Skipped(Reason::QuietDay));
-            }
-            vec![DigestRow::plain(cadence.quiet_line())]
-        } else {
-            digest_rows(&ask.updates, &contributions)
+        let digest = Digest {
+            tenant,
+            namespace,
+            personal: self.is_personal(scope.account_id, tenant).await?,
+            cadence: Cadence::from_source(&row.source_key)?,
+            date: short_date(ask.window.end, &ask.zone).ok_or_else(unrenderable)?,
         };
-        let action = digest_action(context, tenant, !contributions.requests.is_empty());
-        digest_content(action, &ask, namespace, cadence, rows)
+        let setting = DigestSettingRows::new(database.connection())
+            .find(scope.account_id)
+            .await
+            .map_err(|_| Resolution::unavailable())?
+            .ok_or_else(Resolution::unavailable)?;
+        let waiting = contributions.requests.len();
+        let quiet = waiting == 0
+            && ask.updates.total == 0
+            && contributions
+                .goals
+                .iter()
+                .all(|space| space.goals.is_empty());
+        if quiet && setting.skip_quiet {
+            return Err(Resolution::Skipped(Reason::QuietDay));
+        }
+        let schedule = digest
+            .cadence
+            .schedule(setting.hour, &ask.zone, setting.skip_quiet);
+        Ok(digest.content(context, &ask.updates, &contributions, schedule))
+    }
+
+    async fn is_personal(&self, account: Uuid, tenant: Uuid) -> Result<bool, Resolution> {
+        let personal = self
+            .settings
+            .directory
+            .personal_namespaces(&[account])
+            .await
+            .map_err(|_| Resolution::unavailable())?;
+        Ok(personal.get(&account).is_some_and(|&(id, _)| id == tenant))
     }
 
     async fn digest_window(
@@ -154,6 +171,7 @@ impl DeliveryWorker {
             return Ok(());
         }
         let directory = &self.settings.directory;
+        let space_paths = self.space_paths(&page).await?;
         let current = directory
             .read_notifications(scope, &candidates)
             .await
@@ -179,6 +197,7 @@ impl DeliveryWorker {
             };
             let context = RenderContext {
                 comment: digest_comment(facts),
+                space_paths: space_paths.clone(),
                 names: with_moment_facts(
                     &update.row.type_key,
                     facts.names.clone(),
@@ -197,6 +216,21 @@ impl DeliveryWorker {
             }
         }
         Ok(())
+    }
+
+    async fn space_paths(
+        &self,
+        page: &[StoredUpdate],
+    ) -> Result<BTreeMap<Uuid, String>, Resolution> {
+        let spaces: BTreeSet<_> = page
+            .iter()
+            .filter_map(|update| update.row.space_id)
+            .collect();
+        self.settings
+            .directory
+            .space_paths(&spaces.into_iter().collect::<Vec<_>>())
+            .await
+            .map_err(|_| Resolution::unavailable())
     }
 
     fn digest_candidate(
@@ -236,6 +270,7 @@ impl DeliveryWorker {
 
 const INBOX_LINES: usize = 5;
 const PAGE_SIZE: u64 = 100;
+const PREHEADER_CHARS: usize = 80;
 const REQUEST_LINES: usize = 5;
 
 #[derive(Clone, Copy)]
@@ -260,45 +295,200 @@ impl Cadence {
         }
     }
 
-    fn title(self, tenant: &str, date: &str) -> String {
-        match self {
-            Self::Daily => format!("Your {tenant} digest for {date}"),
-            Self::Weekly => format!("Your weekly {tenant} digest for {date}"),
+    fn schedule(self, hour: i16, zone: &TimeZone, skip_quiet: bool) -> String {
+        let place = zone
+            .iana_name()
+            .and_then(|name| name.rsplit('/').next())
+            .unwrap_or("UTC")
+            .replace('_', " ");
+        match (self, skip_quiet) {
+            (Self::Daily, true) => {
+                format!("Sent daily at {hour}:00 {place} time when something is new.")
+            }
+            (Self::Daily, false) => format!("Sent daily at {hour}:00 {place} time."),
+            (Self::Weekly, true) => {
+                format!("Sent each Monday at {hour}:00 {place} time when something is new.")
+            }
+            (Self::Weekly, false) => format!("Sent each Monday at {hour}:00 {place} time."),
         }
     }
 }
 
-fn digest_rows(updates: &DigestUpdates, contributions: &DigestContributions) -> Vec<DigestRow> {
-    let mut rows = Vec::new();
-    let requests = &contributions.requests;
-    if !requests.is_empty() {
-        rows.push(DigestRow::plain(format!(
-            "Waiting on you ({})",
-            requests.len()
-        )));
-        rows.extend(requests.iter().take(REQUEST_LINES).map(contribution_row));
-        let remaining = requests.len().saturating_sub(REQUEST_LINES);
-        if remaining > 0 {
-            rows.push(DigestRow::plain(format!(
-                "+{remaining} more waiting on you"
-            )));
+/// What a digest's words depend on besides its contents.
+struct Digest<'a> {
+    tenant: Uuid,
+    namespace: &'a str,
+    personal: bool,
+    cadence: Cadence,
+    date: String,
+}
+
+impl Digest<'_> {
+    fn content(
+        &self,
+        context: &RenderContext,
+        updates: &DigestUpdates,
+        contributions: &DigestContributions,
+        schedule: String,
+    ) -> Content {
+        let requests = &contributions.requests;
+        let goals = || contributions.goals.iter().flat_map(|space| &space.goals);
+        let inbox = context.namespace_link(self.tenant, WAITING_PATH, "Open your Inbox");
+        let mut sections = digest_sections(updates, contributions, inbox.map(|link| link.url));
+        if sections.is_empty() {
+            sections.push(DigestSection {
+                heading: None,
+                rows: vec![DigestRow::plain(self.cadence.quiet_line())],
+            });
+        }
+        let first = requests
+            .first()
+            .or_else(|| updates.lines.first().map(|line| &line.text))
+            .or_else(|| goals().next());
+        let changed = updates.total.saturating_add(goals().count() as u64);
+        Content {
+            request_why: None,
+            text: RenderedText {
+                subject: self.subject(requests.len(), changed),
+                preheader: Some(format_email_quote(
+                    first.map_or(self.cadence.quiet_line(), |text| &text.subject),
+                    PREHEADER_CHARS,
+                )),
+                lines: Vec::new(),
+                action: Some(self.button(context, requests.len(), updates.total)),
+            },
+            entries: Vec::new(),
+            digest: Some(DigestBody {
+                title: self.title(),
+                sections,
+                schedule,
+            }),
         }
     }
-    if updates.total > 0 {
-        rows.push(DigestRow::plain("Also for you"));
-        rows.extend(updates.lines.iter().map(|line| {
+
+    fn title(&self) -> String {
+        let Self {
+            namespace, date, ..
+        } = self;
+        if self.personal {
+            format!("What's new for you · {date}")
+        } else {
+            format!("What's new in {namespace} · {date}")
+        }
+    }
+
+    /// One whole sentence per case, so each can move to a message catalog.
+    fn subject(&self, waiting: usize, updates: u64) -> String {
+        let Self {
+            namespace: org,
+            date,
+            ..
+        } = self;
+        match (self.personal, waiting, updates) {
+            (false, 0, 0) => format!("{org}: nothing new · {date}"),
+            (false, 0, 1) => format!("{org}: 1 update · {date}"),
+            (false, 0, _) => format!("{org}: {updates} updates · {date}"),
+            (false, _, 0) => format!("{org}: {waiting} waiting on you · {date}"),
+            (false, _, 1) => format!("{org}: {waiting} waiting on you, 1 update · {date}"),
+            (false, ..) => {
+                format!("{org}: {waiting} waiting on you, {updates} updates · {date}")
+            }
+            (true, 0, 0) => format!("For you: nothing new · {date}"),
+            (true, 0, 1) => format!("For you: 1 update · {date}"),
+            (true, 0, _) => format!("For you: {updates} updates · {date}"),
+            (true, _, 0) => format!("For you: {waiting} waiting on you · {date}"),
+            (true, _, 1) => format!("For you: {waiting} waiting on you, 1 update · {date}"),
+            (true, ..) => {
+                format!("For you: {waiting} waiting on you, {updates} updates · {date}")
+            }
+        }
+    }
+
+    fn button(&self, context: &RenderContext, waiting: usize, updates: u64) -> Action {
+        let link = if waiting > 0 {
+            context.namespace_link(self.tenant, WAITING_PATH, "Answer what waits on you")
+        } else if updates > 0 {
+            context.namespace_link(self.tenant, WAITING_PATH, "Open your Inbox")
+        } else if self.personal {
+            context.home_link()
+        } else {
+            context.namespace_page(self.tenant, format!("Open {}", self.namespace))
+        };
+        Action {
+            sentence: String::new(),
+            link,
+        }
+    }
+}
+
+fn digest_sections(
+    updates: &DigestUpdates,
+    contributions: &DigestContributions,
+    inbox: Option<Url>,
+) -> Vec<DigestSection> {
+    let requests = waiting_section(&contributions.requests, inbox.clone());
+    let spaces = contributions
+        .goals
+        .iter()
+        .filter(|space| !space.goals.is_empty())
+        .map(|space| DigestSection {
+            heading: Some(space.name.clone()),
+            rows: space.goals.iter().map(contribution_row).collect(),
+        });
+    requests
+        .into_iter()
+        .chain(updates_section(updates, inbox))
+        .chain(spaces)
+        .collect()
+}
+
+fn waiting_section(requests: &[RenderedText], inbox: Option<Url>) -> Option<DigestSection> {
+    if requests.is_empty() {
+        return None;
+    }
+    let mut rows: Vec<_> = requests
+        .iter()
+        .take(REQUEST_LINES)
+        .map(contribution_row)
+        .collect();
+    let remaining = requests.len().saturating_sub(REQUEST_LINES);
+    if remaining > 0 {
+        rows.push(DigestRow {
+            url: inbox,
+            ..DigestRow::plain(format!("+{remaining} more waiting on you"))
+        });
+    }
+    Some(DigestSection {
+        heading: Some(format!("Waiting on you ({})", requests.len())),
+        rows,
+    })
+}
+
+fn updates_section(updates: &DigestUpdates, inbox: Option<Url>) -> Option<DigestSection> {
+    if updates.total == 0 {
+        return None;
+    }
+    let mut rows: Vec<_> = updates
+        .lines
+        .iter()
+        .map(|line| {
             digest_row(
                 &line.text,
                 line.text.lines.iter().skip(1).cloned().collect(),
             )
-        }));
-        let remaining = updates.total.saturating_sub(updates.lines.len() as u64);
-        if remaining > 0 {
-            rows.push(DigestRow::plain(format!("+{remaining} more in your Inbox")));
-        }
+        })
+        .collect();
+    let remaining = updates.total.saturating_sub(updates.lines.len() as u64);
+    if remaining > 0 {
+        rows.push(DigestRow {
+            url: inbox,
+            ..DigestRow::plain(format!("+{remaining} more in your Inbox"))
+        });
     }
-    rows.extend(contributions.goals.iter().map(contribution_row));
-    rows
+    Some(DigestSection {
+        heading: Some(format!("New for you ({})", updates.total)),
+        rows,
+    })
 }
 
 fn digest_comment(facts: &NotificationFacts) -> Option<Box<CommentNoticeFacts>> {
@@ -321,42 +511,5 @@ fn digest_row(text: &RenderedText, details: Vec<String>) -> DigestRow {
         title: text.subject.clone(),
         details,
         url,
-    }
-}
-
-fn digest_content(
-    action: Action,
-    ask: &DigestAsk,
-    tenant: &str,
-    cadence: Cadence,
-    digest_rows: Vec<DigestRow>,
-) -> Result<Content, Resolution> {
-    let date = short_date(ask.window.end, &ask.zone).ok_or_else(unrenderable)?;
-    Ok(Content {
-        request_why: None,
-        text: RenderedText {
-            subject: cadence.title(tenant, &date),
-            preheader: None,
-            lines: Vec::new(),
-            action: Some(action),
-        },
-        entries: Vec::new(),
-        digest_rows,
-    })
-}
-
-fn digest_action(context: &RenderContext, tenant_id: Uuid, has_requests: bool) -> Action {
-    if has_requests {
-        return Action {
-            sentence: WAITING_ACTION.into(),
-            link: context.namespace_link(tenant_id, WAITING_PATH, "Answer what waits on you"),
-        };
-    }
-    Action {
-        sentence: "Open Home to catch up.".into(),
-        link: context.web_base.clone().map(|url| Link {
-            label: "Open Home".into(),
-            url,
-        }),
     }
 }

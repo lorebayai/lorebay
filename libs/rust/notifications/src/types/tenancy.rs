@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
-    EmailPace, EmailRule, Fields, NotificationClass, NotificationType, RenderContext, RenderedText,
-    RowPlace, TypeHandler, UpdateKind,
+    Action, EmailPace, EmailRule, Fields, NotificationClass, NotificationType, RenderContext,
+    RenderedText, RowPlace, TypeHandler, UpdateKind,
 };
 
 /// Core's tenancy moments; a removal and an org's deletion reach the person's Personal namespace, which outlives them.
@@ -71,6 +71,15 @@ enum TenancyNotice {
 
 impl TypeHandler for TenancyNotice {
     fn fields(&self, event: &Event) -> Option<Fields> {
+        // Nobody is told they joined what they created, or what no person added them to.
+        if *self == Self::Added
+            && event
+                .actor
+                .as_ref()
+                .is_none_or(|actor| event.recipients == [actor.person_id])
+        {
+            return None;
+        }
         let mut fields = BTreeMap::from([
             (TENANT_ID.into(), json!(event.tenant_id?)),
             (
@@ -119,14 +128,21 @@ impl TypeHandler for TenancyNotice {
         if *self == Self::Removed {
             let keys = super::spaces::canceled_keys(fields);
             if !keys.is_empty() {
-                line.push_str(&format!(" · {} canceled", super::spaces::join_keys(&keys)));
+                line.push_str(&format!(
+                    " · your agents' {} canceled",
+                    super::spaces::join_keys(&keys)
+                ));
             }
         }
+        let link = match self {
+            Self::Added => context.namespace_page(tenant_id, format!("Open {org}")),
+            Self::Deleted | Self::Removed => context.home_link(),
+        };
         Some(RenderedText {
             subject: words,
             preheader: None,
             lines: vec![line],
-            action: None,
+            action: Action::button(link),
         })
     }
 }

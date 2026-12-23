@@ -8,14 +8,15 @@ use lorebay_core::{Actor, ActorChannel, ActorKind, Event, LogHandler};
 use lorebay_database::Database;
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
-    CurrentNotification, DEFAULT_DIGEST_TIMER, DIGEST_TYPE_KEY, DeliveryState, EmailClass,
-    EmailPace, EmailRule, Fields, NotificationClass, NotificationFacts, NotificationReader,
+    Action, CurrentNotification, DEFAULT_DIGEST_TIMER, DIGEST_TYPE_KEY, DeliveryState, EmailClass,
+    EmailPace, EmailRule, Fields, Link, NotificationClass, NotificationFacts, NotificationReader,
     RecipientDirectory, RenderedEmail, RenderedText, RowPlace, TypeRegistry, UpdateKind,
     core_types, list_inbox, with_moment_facts,
 };
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DbErr, DeriveIden, ExecResult, SqlErr, StatementBuilder};
 use serde_json::{Value, json};
+use url::Url;
 use uuid::Uuid;
 
 use crate::delivery::{TEST_ADDRESS, delivery_when, email_consumer};
@@ -77,6 +78,36 @@ fn core_catalog_registers_tenancy_moments() -> Result<()> {
             "Access losses need a home that survives the reader's access to the org"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn added_notice_is_raised_only_when_someone_else_adds_person() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let (tenant, sam) = (Uuid::now_v7(), Uuid::now_v7());
+    let mut event = tenancy_moment("person.added", "AddPerson", tenant, Some(sam), json!({}))?;
+    let notice = registry
+        .types_for(&event.kind, 1)
+        .context("No type claims person.added [1]")?;
+    let fields = notice.handler.fields(&event).context("Sam added someone")?;
+    let mut context = render_context()?;
+    context.names = BTreeMap::from([(tenant, "Acme".into()), (sam, "Sam".into())]);
+    context.slugs = BTreeMap::from([(tenant, "acme".into())]);
+    let text = registry
+        .render(&notice.key, &fields, &context)
+        .context("the addition renders")?;
+    assert_eq!(text.subject, "You were added to Acme by Sam");
+    assert_eq!(
+        text.action
+            .and_then(|action| action.link)
+            .map(|link| link.url.to_string()),
+        Some("https://lorebay.example.com/acme".into())
+    );
+
+    event.recipients = vec![sam];
+    assert_eq!(notice.handler.fields(&event), None, "Sam added Sam");
+    event.actor = None;
+    assert_eq!(notice.handler.fields(&event), None, "nobody added them");
     Ok(())
 }
 
@@ -186,7 +217,15 @@ async fn org_deletion_renders_from_kept_facts() -> Result<()> {
                 part.contains(DELETION),
                 "a digest page renders the unread deletion from the moment's kept names"
             );
+            assert!(
+                part.contains("new for you · Dec 4")
+                    && part.contains("https://lorebay.example.com/team/home"),
+                "a Personal digest is for the reader, and a deleted org links their Home"
+            );
         }
+        assert_eq!(digest.subject, "For you: 1 update · Dec 4");
+        assert!(digest.html.contains("src=\"cid:lorebay-logo.png\""));
+        assert_eq!(digest.inline_images.len(), 1);
         Ok(())
     })
     .await
@@ -309,11 +348,14 @@ fn tenancy_moment(
 }
 
 fn text(words: &str) -> RenderedText {
+    let home = Url::parse("https://lorebay.example.com/home")
+        .ok()
+        .map(|url| Link::builder().label("Open Home").url(url).build());
     RenderedText {
         subject: words.into(),
         preheader: None,
         lines: vec![words.into()],
-        action: None,
+        action: Some(Action::builder().sentence("").link(home).build()),
     }
 }
 

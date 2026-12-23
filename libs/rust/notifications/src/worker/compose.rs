@@ -11,7 +11,7 @@ use crate::delivery::{
     RECORD_RECIPIENT, RELAY_COPY_TYPE_KEY, RELAY_PURPOSE, REMINDER_PURPOSE, REQUEST_PURPOSE,
 };
 use crate::email::{
-    DigestRow, EmailContext, EmailFooter, RequestWhy, action_url, render_email,
+    DigestBody, EmailContext, EmailFooter, LOGO, RequestWhy, action_url, render_email,
     valid_email_url_base,
 };
 use crate::entity::notification_delivery::Model;
@@ -113,8 +113,9 @@ impl DeliveryWorker {
             .filter(|from| !from.is_empty())
             .ok_or_else(|| unconfigured("notifier"))?;
         let (mut context, unsubscribe) = self.category_links(row, policy.category())?;
+        context.home.clone_from(&self.settings.web_base);
         context.relay_entries = &content.entries;
-        context.digest_rows = &content.digest_rows;
+        context.digest = content.digest.as_ref();
         context.request.clone_from(&content.request_why);
         let (text, html) =
             render_email(&content.text, policy.footer(), &context).map_err(|_| unrenderable())?;
@@ -126,6 +127,7 @@ impl DeliveryWorker {
             text,
             html,
             unsubscribe,
+            inline_images: vec![LOGO],
         })
     }
 
@@ -171,6 +173,7 @@ impl DeliveryWorker {
             offers_email: true,
             names: facts.names,
             slugs,
+            space_paths: BTreeMap::new(),
             request: facts.request,
             comment: facts.comment,
         }
@@ -309,7 +312,7 @@ struct Content {
     request_why: Option<RequestWhy>,
     text: RenderedText,
     entries: Vec<RenderedText>,
-    digest_rows: Vec<DigestRow>,
+    digest: Option<DigestBody>,
 }
 
 impl Content {
@@ -318,7 +321,11 @@ impl Content {
         for entry in &mut self.entries {
             retain_local_action(entry, base);
         }
-        for row in &mut self.digest_rows {
+        let sections = self
+            .digest
+            .iter_mut()
+            .flat_map(|digest| &mut digest.sections);
+        for row in sections.flat_map(|section| &mut section.rows) {
             if row
                 .url
                 .as_ref()
@@ -336,7 +343,7 @@ impl From<RenderedText> for Content {
             request_why: None,
             text,
             entries: Vec::new(),
-            digest_rows: Vec::new(),
+            digest: None,
         }
     }
 }
@@ -431,7 +438,7 @@ impl<'a> RelayContent<'a> {
                 action: None,
             },
             entries: self.entries,
-            digest_rows: Vec::new(),
+            digest: None,
         })
     }
 }

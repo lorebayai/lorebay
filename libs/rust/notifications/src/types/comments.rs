@@ -73,7 +73,7 @@ impl TypeHandler for Mentioned {
             .unwrap_or("A former member");
         let space = context.name(fields.uuid("space_id"))?;
         let sentence = if facts.erased {
-            format!("Comment on {key} · {space}")
+            format!("A comment that mentioned you on {record} was erased · {space}")
         } else {
             format!("{actor} mentioned you in a comment on {record} · {space}")
         };
@@ -85,9 +85,6 @@ impl TypeHandler for Mentioned {
             }),
         });
         let mut text = RenderedText::sentence(sentence, action);
-        if facts.erased {
-            text.lines.push("Erased".into());
-        }
         text.lines.extend(facts.removal_tombstone.clone());
         text.lines
             .extend(facts.quote.as_ref().map(|quote| format!("“{quote}”")));

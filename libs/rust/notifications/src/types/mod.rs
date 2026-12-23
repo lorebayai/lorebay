@@ -222,6 +222,9 @@ pub struct RenderContext {
     /// Each namespace's current slug by tenant ID, for web addresses.
     #[builder(default = BTreeMap::new())]
     pub slugs: BTreeMap<Uuid, String>,
+    /// Each space's `namespace/space` web path by space ID; only a digest reads them.
+    #[builder(default = BTreeMap::new())]
+    pub space_paths: BTreeMap<Uuid, String>,
     /// What a request or reminder email states, read at send.
     #[builder(default = None)]
     pub request: Option<Box<RequestFacts>>,
@@ -244,6 +247,7 @@ pub struct RenderedText {
 }
 
 /// A notice's one action, with its sentence and optional link.
+/// An empty sentence means the link's label says it all.
 #[derive(Clone, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Action {
@@ -317,6 +321,39 @@ impl RenderContext {
         Some(Link {
             label: label.into(),
             url,
+        })
+    }
+
+    pub(crate) fn home_link(&self) -> Option<Link> {
+        self.page_link("/home", "Open Home".into())
+    }
+
+    pub(crate) fn namespace_page(&self, tenant: Uuid, label: String) -> Option<Link> {
+        let slug = self
+            .slugs
+            .get(&tenant)
+            .filter(|slug| !slug.trim().is_empty())?;
+        self.page_link(slug, label)
+    }
+
+    /// A web link to a page under the space, such as `/tasks/T-4`, or to the space itself.
+    pub(crate) fn space_page(&self, space: Uuid, page: &str, label: String) -> Option<Link> {
+        let path = self.space_paths.get(&space)?;
+        self.page_link(&format!("{path}{page}"), label)
+    }
+
+    fn page_link(&self, path: &str, label: String) -> Option<Link> {
+        let url = action_url(self.web_base.as_ref()?, path)?;
+        Some(Link { label, url })
+    }
+}
+
+impl Action {
+    /// A button that needs no sentence beside it; none without a link.
+    pub(crate) fn button(link: Option<Link>) -> Option<Self> {
+        link.map(|link| Self {
+            sentence: String::new(),
+            link: Some(link),
         })
     }
 }

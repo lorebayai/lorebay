@@ -77,7 +77,11 @@ impl TypeHandler for Stopped {
         };
         let action = Action {
             sentence: "Open Lorebay.".into(),
-            link: None,
+            link: context.namespace_link(
+                fields.uuid(TENANT_ID)?,
+                "/settings/tokens",
+                "Open Tokens",
+            ),
         };
         Some(RenderedText::sentence(words, Some(action)))
     }
