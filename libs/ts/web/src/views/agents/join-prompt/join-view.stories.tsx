@@ -247,6 +247,21 @@ export const PromptCopyRefused: Story = {
   },
 };
 
+export const WholeMessageShown: Story = {
+  ...ConnectATool,
+  name: "Whole message shown",
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const toggle = await page.findByRole("button", {
+      name: "Show the whole message",
+    });
+    await expect(page.queryByText(/Do only these steps/u)).toBeNull();
+    await userEvent.click(toggle);
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByText(/Do only these steps/u)).toBeVisible();
+  },
+};
+
 export const MessageCopyRefused: Story = {
   ...ConnectATool,
   name: "Message copy refused",

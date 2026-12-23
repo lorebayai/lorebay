@@ -7,7 +7,13 @@ import {
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
 import { Spinner } from "@lorebay/ui/spinner";
-import { useId, useRef, useState, type ReactNode } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { ConnectSteps } from "./connect-steps";
 import styles from "./join-view.module.css";
 
@@ -16,10 +22,10 @@ export type MessageToolId = "claude-code" | "codex";
 export const messageWords = {
   "claude-code": {
     sentence:
-      "Copy this message into Claude Code. It connects Claude Code to Lorebay and joins ",
+      "Copy this message into Claude Code. It installs Lorebay’s plugin and joins ",
     steps: [
       "Paste it into Claude Code.",
-      "When it asks about installing Lorebay's plugin, answer \"Yes, install it\". The plugin tells Claude Code what's new in Lorebay and keeps your tasks up to date.",
+      "When it asks, answer “Yes, install it”.",
       "Open the link it gives you, sign in and press Connect.",
     ],
     connected:
@@ -29,11 +35,11 @@ export const messageWords = {
   },
   codex: {
     sentence:
-      "Copy this message into Codex. It connects Codex to Lorebay and joins ",
+      "Copy this message into Codex. It installs Lorebay’s plugin and joins ",
     steps: [
-      "Paste it into Codex. When it asks to run the install, choose Yes.",
+      "Paste it into Codex. When it asks, choose Yes.",
       "Sign in when your browser opens, and press Connect.",
-      "Start a new chat in Codex and paste the message again.",
+      "Start a new chat, paste the message again and choose Allow when it asks.",
     ],
     connected:
       "Codex is connected. Start a new chat in Codex and paste the message again.",
@@ -71,7 +77,14 @@ export function ConnectMessage({
   const words = messageWords[tool];
   const label = useId();
   const box = useRef<HTMLQuoteElement>(null);
+  const quote = useId();
   const [refused, setRefused] = useState(false);
+  const [whole, setWhole] = useState(false);
+  // The copy button selects what the box holds when it fails, which may be the start alone.
+  useLayoutEffect(() => {
+    if (refused && box.current)
+      box.current.ownerDocument.getSelection()?.selectAllChildren(box.current);
+  }, [refused]);
   return (
     <section className={styles.stack}>
       <p id={label}>
@@ -80,15 +93,16 @@ export function ConnectMessage({
       </p>
       {message ? (
         <>
-          <blockquote
-            aria-labelledby={label}
-            className={styles.message}
-            dir="ltr"
-            ref={box}
-            tabIndex={0}
-          >
-            {message}
-          </blockquote>
+          <div className={styles.message}>
+            <blockquote aria-labelledby={label} dir="ltr" id={quote} ref={box}>
+              {whole ? message : message.split("\n\n")[0]}
+            </blockquote>
+            <Disclosure open={whole} onOpenChange={setWhole}>
+              <DisclosureTrigger aria-controls={quote} variant="inline">
+                Show the whole message
+              </DisclosureTrigger>
+            </Disclosure>
+          </div>
           <CopyButton
             className={styles.wide}
             text={message}
@@ -100,6 +114,7 @@ export function ConnectMessage({
             disabled={offline}
             onResult={(result) => {
               setRefused(result === "failed");
+              if (result === "failed") setWhole(true);
               if (result === "copied") onCopied?.();
             }}
           />

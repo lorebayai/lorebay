@@ -85,7 +85,7 @@ fn claude_code_steps(install: &str, namespace_slug: &str, address: &str, code: &
         r#"First run "claude mcp get plugin:lorebay:lorebay".
 - It finds nothing: start at step 1.
 - It shows {address}: go to step 4, or to step 3 if you don't have Lorebay's join_space tool.
-- It shows another address: Claude Code is connected to another organization. Tell me which one, by the last part of that address, and ask me if {namespace_slug} should replace it. Only if I say yes, run step 1's command. Then stop, and ask me to close my open Claude Code chats, start a new one and paste this message again.
+- It shows another address: Claude Code is connected to another organization. Tell me which one, by the last part of that address, and ask me if {namespace_slug} should replace it. Only if I say yes, run step 1's command. Skip step 2: only ask me to close my open Claude Code chats, start a new one and paste this message again.
 
 1. Install Lorebay's plugin. I want it with its hooks: they run on each prompt and tool call, tell you what's new in Lorebay and keep your tasks there up to date.
 {install}
@@ -101,7 +101,7 @@ fn codex_steps(install: &str, namespace_slug: &str, address: &str, code: &str) -
         r#"First run "codex mcp get lorebay".
 - It finds nothing: start at step 1.
 - It shows {address}: go to step 3, or to step 1 if you don't have Lorebay's join_space tool.
-- It shows another address: Codex is connected to another organization. Tell me which one, by the last part of that address, and ask me if {namespace_slug} should replace it. Only if I say yes, do steps 1 and 2, and ask me to close my older Codex chats too.
+- It shows another address: Codex is connected to another organization. Tell me which one, by the last part of that address, and ask me if {namespace_slug} should replace it. Only if I say yes, do step 1. Skip step 2: only ask me to close my open Codex chats, start a new one and paste this message again.
 
 1. Install Lorebay's plugin, which tells you how to work there, and add its connection. The command needs network access and changes your Codex settings, so ask me to approve it. It opens my browser, where I sign in and press Connect; wait for it to finish.
 {install}

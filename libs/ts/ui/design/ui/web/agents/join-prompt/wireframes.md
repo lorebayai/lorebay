@@ -34,6 +34,10 @@ stand in one row, Claude, Claude Code and Codex first, and More holds the
 rest. Nothing is picked on a first visit. A tool that is already connected
 goes straight to the prompt to paste.
 
+Claude Code and Codex get one sentence, the message's first paragraph in a
+box with "Show the whole message ›", Copy the message, which always copies
+all of it, and three short steps.
+
 Copying the message turns on the waiting line, "Waiting for Claude Code…".
 When the tool connects, the line reads "Claude Code is connected. Go back
 and tell it you're signed in." For Codex it reads "Codex is connected. Start
@@ -76,6 +80,7 @@ Stories in Storybook
 - Pick a tool on a phone
 - Connect Codex
 - Connect Codex on a phone
+- Whole message shown
 - Do it by hand
 - Connect Claude
 - Connect Claude on a phone
