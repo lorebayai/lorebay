@@ -1783,11 +1783,11 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask, DeleteTenant,
         DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, EditComment,
         EndAbandonedStores, FinishTask, HideHomeSuggestion, JoinSpace, JoinSpaceAsOwner, LinkFile,
-        MarkInboxRead, MarkSeen, MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest,
-        OkAgent, PassPersonRequest, ProposePersonalContext, PursueGoal, RecordRequestPickup,
-        RecordSpaceContextDelivery, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest,
-        ReleaseGoal, RemoveAgent, RemoveComment, RemoveMember, RemovePerson, RemovePin,
-        RestoreHomeLayout, RestoreSpace, ReturnTask, ReviewTask, RevisePersonRequest,
+        MarkInboxRead, MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn, MovePin, NotMeKnowledge,
+        NotMeRequest, OkAgent, PassPersonRequest, ProposePersonalContext, PursueGoal,
+        RecordRequestPickup, RecordSpaceContextDelivery, RefuseAgentFile, RegisterAgentFile,
+        RejectPersonRequest, ReleaseGoal, RemoveAgent, RemoveComment, RemoveMember, RemovePerson,
+        RemovePin, RestoreHomeLayout, RestoreSpace, ReturnTask, ReviewTask, RevisePersonRequest,
         RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal,
         SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest,
         WithdrawRequest,
@@ -1909,6 +1909,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | MarkUnusedAgentSignIn
         | PassPersonRequest
         | RecordRequestPickup
+        | MarkRequestOpened
         | RecordSpaceContextDelivery
         | RefuseAgentFile
         | RemoveAgent

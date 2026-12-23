@@ -55,6 +55,7 @@ const auditWordPairs = [
   ["request.resolved", "Decided a request"],
   ["request.withdrawn", "Withdrew a request"],
   ["request.passed_on", "Passed a request on"],
+  ["request.opened", "Opened a request"],
   ["request.reminder_due", "Reminded someone of a request"],
   ["request.stale", "Marked a request out of date"],
   ["tenant.created", "Created the org"],

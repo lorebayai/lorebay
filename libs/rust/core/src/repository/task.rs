@@ -783,6 +783,25 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .collect())
     }
 
+    /// Stores only the first opening of a failed task by its sponsor.
+    pub async fn mark_sponsor_opened(
+        &self,
+        (tenant, task): (Uuid, Uuid),
+        person: Uuid,
+        at: DateTimeWithTimeZone,
+    ) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::SponsorOpenedAt, Expr::value(at))
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::Id.eq(task))
+            .filter(Column::PersonId.eq(person))
+            .filter(Column::State.eq("failed"))
+            .filter(Column::SponsorOpenedAt.is_null())
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn lock_by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
         self.lock_by_id_with(id, LockType::Update).await
     }

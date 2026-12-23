@@ -1425,6 +1425,7 @@ impl<'a> TaskCreation<'a> {
             failure_needs: Set(None),
             failure_next: Set(None),
             side_effects: Set(None),
+            sponsor_opened_at: Set(None),
             cancel_code: Set(None),
             cancel_words: Set(None),
             cancel_of: Set(None),

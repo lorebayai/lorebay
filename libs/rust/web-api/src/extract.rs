@@ -8,11 +8,12 @@ use axum::http::request::Parts;
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    Caller, WriteOperation, check_comment_namespace, check_pin_call,
+    Caller, OPENED_SIGNAL_SURFACE, WriteOperation, check_comment_namespace, check_pin_call,
     resolve_caller_namespace as read_namespace,
 };
 use lorebay_http::{DEFAULT_BODY_LIMIT, malformed, payload_too_large, unsupported_media_type};
 use serde::de::DeserializeOwned;
+use uuid::Uuid;
 
 use crate::problems::ApiProblem;
 use crate::{ApiCaller, WebApiState};
@@ -170,5 +171,23 @@ impl<S: Send + Sync, T: DeserializeOwned, const LIMIT: usize> FromRequest<S> for
             }
             Err(_) => Err(malformed().into()),
         }
+    }
+}
+
+/// An `opening` query argument: a UUIDv7, refused where the opened signal isn't released.
+pub(crate) fn opening_id<S: WebApiState>(
+    state: &S,
+    opening: Option<&str>,
+) -> Result<Option<Uuid>, ApiProblem> {
+    let Some(opening) = opening else {
+        return Ok(None);
+    };
+    let released = &state.library().settings().released;
+    if !released.contains(OPENED_SIGNAL_SURFACE) {
+        return Err(lorebay_http::feature_unsupported("opened_signal").into());
+    }
+    match Uuid::parse_str(opening) {
+        Ok(id) if id.get_version_num() == 7 => Ok(Some(id)),
+        _ => Err(malformed().into()),
     }
 }

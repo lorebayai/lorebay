@@ -14,21 +14,23 @@ use lorebay_core::{
     REQUEST_REMINDERS_LEASE, RequestAnswer, RequestApproval, RequestForm, RequestKinds, SpaceRole,
     TenantDetails, TenantKind, add_person, add_request_reminders, add_space_member, answer_request,
     approve_request, approve_request_in_namespace, ask_approval, ask_question, ask_request,
-    create_space_as_owner, create_tenant, delete_tenant, moment_facts, read_events, remove_person,
-    submit_person_request, withdraw_person_request,
+    create_space_as_owner, create_tenant, delete_tenant, moment_facts, read_events,
+    read_person_request, record_request_opening_if_needed, remove_person, submit_person_request,
+    withdraw_person_request,
 };
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, LeaseKey, ProcessRole, RunMode, RunnerSettings,
 };
 use lorebay_types::{Clock, Parts, unix_millis};
-use sea_orm::DatabaseTransaction;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::events::{WAIT, eventually};
 use super::super::helpers::{
-    Fixture, Gates, OTHER_TENANT_ID, Pause, Records, SPACE, wait_for_events, with_postgres,
-    with_sqlite,
+    Fixture, Gates, OTHER_TENANT_ID, Pause, Records, SPACE, change_space_member_role,
+    wait_for_events, with_postgres, with_sqlite,
 };
 use super::super::task_claims::StepClock;
 use super::writes::{member, person};
@@ -102,6 +104,12 @@ async fn add_request_reminders_uses_typical_wait_fallback_and_90_day_median() {
 #[tokio::test]
 async fn add_request_reminders_emits_once_under_concurrent_runs() {
     with_postgres(async |fixture| concurrent_runs(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn add_request_reminders_skips_request_its_person_opened() {
+    with_postgres(async |fixture| skips_opened(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| skips_opened(fixture).await.unwrap()).await;
 }
 
 #[expect(
@@ -289,6 +297,48 @@ async fn records_once(fixture: &Fixture) -> anyhow::Result<()> {
     run_reminders_cursor(&state).await?;
     assert_eq!(reminder_events(&fixture.database).await?.len(), 4);
     Ok(())
+}
+
+async fn skips_opened(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let mut bob = person(fixture, "bob").await?;
+    bob.channel = Some(ActorChannel::Cli);
+    member(fixture, "bob", SpaceRole::Admin).await?;
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let state = clock_state(fixture, &clock, None);
+    let asked = ask_q(
+        &state,
+        &fixture.agent,
+        SPACE,
+        json!({"to": bob.person_id, "question": "Which port?"}),
+    )
+    .await?;
+    let id = &asked.request.details.id;
+    let read = read_person_request(&state, &bob, SPACE, id).await?;
+    record_request_opening_if_needed(&state, &bob, &read, None).await?;
+
+    clock.advance(5 * 3600);
+    run_reminders_cursor(&state).await?;
+    assert!(reminder_events(&fixture.database).await?.is_empty());
+
+    change_space_member_role(&state, &fixture.person, SPACE, "bob", SpaceRole::Viewer).await?;
+    // It left bob, so it waits on them unopened should it come back.
+    assert_eq!(stored_openings(&fixture.database).await?, 0);
+    run_reminders_cursor(&state).await?;
+    let reminders = wait_for_reminder_events(&fixture.database, 1).await?;
+    let new_waiter = Uuid::parse_str(&fixture.person.person_id)?;
+    assert_eq!(reminders.len(), 1);
+    assert_eq!(reminders[0].recipients, [new_waiter]);
+    Ok(())
+}
+
+pub(super) async fn stored_openings(database: &DatabaseConnection) -> anyhow::Result<usize> {
+    let opened = Query::select()
+        .column(Alias::new("id"))
+        .from(Alias::new("space_person_request"))
+        .and_where(Expr::col(Alias::new("opened_by")).is_not_null())
+        .to_owned();
+    Ok(database.query_all(&opened).await?.len())
 }
 
 async fn skips_ineligible(fixture: &Fixture) -> anyhow::Result<()> {

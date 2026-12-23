@@ -2160,6 +2160,17 @@ impl<'a> Write<'a> {
         Ok(())
     }
 
+    /// Begins a read's side write, naming its reader, with no policy or entitlement check.
+    pub(crate) fn begin_side_write(
+        &mut self,
+        caller: &Caller,
+        operation: WriteOperation,
+    ) -> InterfaceResult<()> {
+        self.begin(Some(caller))?;
+        self.current_operation = Some(operation);
+        Ok(())
+    }
+
     fn begin(&mut self, caller: Option<&Caller>) -> InterfaceResult<()> {
         self.caller_policy_asked = None;
         self.person_removal_allowed = None;
@@ -2938,6 +2949,7 @@ pub enum WriteOperation {
     JoinSpaceAsOwner,
     LinkFile,
     MarkInboxRead,
+    MarkRequestOpened,
     MarkSeen,
     MarkUnusedAgentSignIn,
     MovePin,

@@ -816,6 +816,7 @@ macro_rules! __archived_write_cases {
             PassPersonRequest => Refused(Library("tenants archive scenario")),
             ProposePersonalContext => Refused(Case("archived_propose_personal_context")),
             RecordRequestPickup => Refused(Library("tenants archive scenario")),
+            MarkRequestOpened => Refused(Library("tenants archive scenario")),
             RecordSpaceContextDelivery => Refused(Case("archived_RecordSpaceContextDelivery")); held,
             RefuseAgentFile => Refused(Library("agent_file_stores archive scenario")),
             RegisterAgentFile => Refused(Case("archived_upload_file")),
