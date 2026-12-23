@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useReducer } from "react";
 
 const mark = "__lorebayBackStep";
 // The address whose entry the mounted step pushed; any other mark is left from a reload or an earlier visit.
@@ -81,9 +81,14 @@ export function useBackStep(
       steppedAt = undefined;
     };
   }, []);
+  const [, renderAgain] = useReducer((count: number) => count + 1, 0);
   // Runs on every render: a router refresh rewrites the entry's state without the mark.
   useEffect(() => {
-    if (leaving) return;
+    if (leaving) {
+      // Going back lands later, so a step opened meanwhile is taken on the render after it.
+      if (active) void leaving.then(renderAgain);
+      return;
+    }
     if (!active) {
       void leaveBackStep();
       return;

@@ -517,12 +517,8 @@ function KnowledgeWorkspace({
     return key;
   }
 
-  // Going back cancels a navigation, so a clean editor's history step leaves first.
+  // Going back cancels a navigation, so the editor's history step leaves first, even once closed.
   function leaveEditorFor(go: () => void) {
-    if (!editor) {
-      go();
-      return;
-    }
     void leaveBackStep().then(() => {
       setEditor(undefined);
       setConflict(undefined);
