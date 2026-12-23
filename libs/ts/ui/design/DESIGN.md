@@ -898,6 +898,8 @@ here.
   content width and stacked below it. Keep each diagram at least 190px
   tall and let it grow for a wrapped value. Use 104px for the navigation
   column, at most 216px for the dialog and 18px for numbered step marks.
+  A connector's steps on the join prompt and administrator pages are
+  numbered text with no diagrams.
 - **Disclosure.** Put Advanced last in its surface as a quiet, full-width
   line with an `outline-subtle` divider above it. Use a compact ghost
   trigger for detail belonging to one row. Put the chevron after the label
@@ -1873,6 +1875,9 @@ here.
   while preserving the full value for copying and selection. Stack the field
   and action on a phone. A fact or table cell uses plain text with an icon
   action revealed on hover and keyboard focus and always visible on touch.
+  A name, address or link a person types or pastes into another app is
+  plain text with a copy icon that always shows, at the touch size on a
+  phone.
   Show CopyButton feedback in place for two seconds after a successful copy.
   In personal setup, the action label stands on its own. When copying
   fails, select the value for manual copying.
