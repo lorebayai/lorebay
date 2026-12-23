@@ -148,6 +148,53 @@ async fn change_home_layout_saves_widgets_and_pin_order_when_person_left_filtere
 }
 
 #[tokio::test]
+async fn change_home_layout_returns_layout_changed_when_saved_widget_loses_its_space() -> Result<()>
+{
+    let (server, tenants) = served().await?;
+    let (kept, slug) = shared_spaces(&server, &tenants).await?;
+    let path = layout(&tenants);
+    let created = send(&server, Method::POST, &path, &tenants.bob, json!({})).await?;
+    body(created, StatusCode::CREATED).await?;
+    let kept_slug = kept.rsplit_once('/').unwrap().1;
+    let mut added = Value::Null;
+    for spaces in [json!([slug]), json!([slug, kept_slug])] {
+        let add = json!({"add":{"kind":"feed","size":"s","filters":{"spaces":spaces}}});
+        let response = send(&server, Method::PATCH, &path, &tenants.bob, add).await?;
+        added = body(response, StatusCode::OK).await?;
+    }
+    let layout = &added["layout"];
+    let count = layout["widgets"].as_array().unwrap().len();
+    let both = &layout["widgets"][count - 1];
+    let left = format!("{}/{slug}", kept.rsplit_once('/').unwrap().0);
+    let confirm = json!({"confirm":true});
+    let archive = format!("{left}/archive");
+    let archived = send(&server, Method::POST, &archive, &tenants.alice, confirm).await?;
+    anyhow::ensure!(archived.status().is_success(), "{}", archived.text().await?);
+    let confirm = json!({"confirm":true,"name":"Leaving"});
+    let deleted = send(&server, Method::DELETE, &left, &tenants.alice, confirm).await?;
+    anyhow::ensure!(deleted.status().is_success(), "{}", deleted.text().await?);
+
+    let read = send(&server, Method::GET, &path, &tenants.bob, json!({})).await?;
+    let read = body(read, StatusCode::OK).await?;
+    let widgets = read["layout"]["widgets"].as_array().unwrap();
+    assert_eq!(widgets.len(), count - 1);
+    assert_eq!(
+        widgets[count - 2]["filters"]["spaces"],
+        json!([both["filters"]["spaces"][1]])
+    );
+    let stale: Vec<Value> = layout["widgets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|widget| json!({"id":widget["id"],"size":widget["size"],"filters":widget["filters"]}))
+        .collect();
+    let save = json!({"revision":layout["revision"],"widgets":stale,"pins":[]});
+    let response = send(&server, Method::PATCH, &path, &tenants.bob, save).await?;
+    problem(response, StatusCode::CONFLICT, "home.layout_changed").await?;
+    server.finish().await
+}
+
+#[tokio::test]
 async fn get_home_layout_returns_browser_only_when_caller_uses_cli_token() -> Result<()> {
     let (server, tenants) = served().await?;
     let org = tenants.org_a.as_ref().unwrap();

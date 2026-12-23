@@ -1,4 +1,4 @@
-use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones, guard_tombstones};
+use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use sea_orm::{DatabaseTransaction, DbErr};
 use uuid::Uuid;
 
@@ -38,9 +38,6 @@ where
         kind: ScopeKind::Account,
         id: account,
     };
-    guard_tombstones(tx, [scope])
-        .await
-        .map_err(anyhow::Error::from)?;
     let erased = covering_tombstones(tx, &[scope])
         .await
         .map_err(anyhow::Error::from)?

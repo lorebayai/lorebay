@@ -1,6 +1,11 @@
-use lorebay_storage::{ScopeKind, non_removal_tombstones};
+use std::collections::HashSet;
+
+use lorebay_storage::{
+    ErasureCause, Scope, ScopeKind, covering_tombstones, non_removal_tombstones,
+};
 use sea_orm::sea_query::{Expr, SimpleExpr};
 use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder};
+use uuid::Uuid;
 
 use super::templates::TEMPLATES;
 use super::{
@@ -43,20 +48,73 @@ fn home_row(caller: &Caller) -> Result<sea_orm::Select<home::Entity>, HomeError>
         .filter(home::Column::PersonId.eq(require_stored_id(caller.person_id())?)))
 }
 
+/// A Home's widgets with deleted spaces already taken out, ahead of their purge.
+pub(super) struct WidgetRows {
+    pub(super) shown: Vec<widget::Model>,
+    /// Widgets that have only a deleted space, and go with its purge.
+    pub(super) purging: HashSet<Uuid>,
+    pub(super) deleted: HashSet<String>,
+}
+
 pub(super) async fn widget_rows(
     tx: &DatabaseTransaction,
     home: &home::Model,
-) -> Result<Vec<widget::Model>, HomeError> {
-    Ok(widget::Entity::find()
+) -> Result<WidgetRows, HomeError> {
+    let rows = widget::Entity::find()
         .filter(widget::Column::TenantId.eq(home.tenant_id))
         .filter(widget::Column::HomeId.eq(home.id))
-        .filter(kept(
-            ScopeKind::Space,
-            (widget::Entity, widget::Column::FromSpace),
-        ))
         .order_by_asc(widget::Column::Place)
         .all(tx)
-        .await?)
+        .await?;
+    let deleted = deleted_spaces(tx, &rows).await?;
+    let (mut shown, mut purging) = (Vec::new(), HashSet::new());
+    for mut row in rows {
+        let gone = row
+            .from_space
+            .is_some_and(|space| deleted.contains(&space.to_string()));
+        let mut filters = filters_of(&row)?;
+        let emptied = filters.get_mut("spaces").is_some_and(|spaces| {
+            let before = spaces.len();
+            spaces.retain(|space| !deleted.contains(space));
+            before > 0 && spaces.is_empty()
+        });
+        if gone || emptied {
+            purging.insert(row.id);
+            continue;
+        }
+        row.filters = serde_json::to_value(filters).map_err(anyhow::Error::from)?;
+        shown.push(row);
+    }
+    Ok(WidgetRows {
+        shown,
+        purging,
+        deleted,
+    })
+}
+
+async fn deleted_spaces(
+    tx: &DatabaseTransaction,
+    rows: &[widget::Model],
+) -> Result<HashSet<String>, HomeError> {
+    let mut scopes = Vec::new();
+    for row in rows {
+        let filtered = filters_of(row)?.remove("spaces").unwrap_or_default();
+        let ids = filtered.iter().filter_map(|id| Uuid::parse_str(id).ok());
+        scopes.extend(ids.chain(row.from_space).map(|id| Scope {
+            kind: ScopeKind::Space,
+            id,
+        }));
+    }
+    if scopes.is_empty() {
+        return Ok(HashSet::new());
+    }
+    Ok(covering_tombstones(tx, &scopes)
+        .await
+        .map_err(anyhow::Error::from)?
+        .into_iter()
+        .filter(|row| row.cause != ErasureCause::Removal)
+        .map(|row| row.scope.id.to_string())
+        .collect())
 }
 
 pub(super) async fn pin_rows(
@@ -102,6 +160,7 @@ pub(super) async fn home_answer(
 async fn layout(tx: &DatabaseTransaction, row: &home::Model) -> Result<HomeLayout, HomeError> {
     let widgets = widget_rows(tx, row)
         .await?
+        .shown
         .into_iter()
         .map(|widget| {
             Ok(HomeWidget {

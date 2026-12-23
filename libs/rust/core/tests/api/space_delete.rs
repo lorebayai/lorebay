@@ -410,6 +410,52 @@ async fn seed_home(f: &Fixture, space: &str, live: &str) {
         ("home_widget", row)
     });
     insert_rows(f, rows.into_iter().chain(filtered)).await;
+    insert_batch_overflow(f, (tenant, person), space).await;
+}
+
+// One more of each row naming the space than a purge batch takes.
+async fn insert_batch_overflow(f: &Fixture, (tenant, person): (Uuid, Uuid), space: Uuid) {
+    let now = Utc::now().fixed_offset();
+    let home = Query::select()
+        .column(Alias::new("id"))
+        .from(Alias::new("home_state"))
+        .and_where(Expr::col(Alias::new("person_id")).eq(person))
+        .to_owned();
+    let home: Uuid = f
+        .database
+        .query_one(&home)
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "id")
+        .unwrap();
+    let rows = (0..=1_000).flat_map(|at| {
+        let filtered = filtered_widget((tenant, home), at, json!([space.to_string()]), now);
+        let mut added = filtered_widget((tenant, home), at, json!([]), now);
+        added.retain(|(column, _)| *column != "filters");
+        added.push(("id", Uuid::now_v7().into()));
+        added.remove(0);
+        added.push(("filters", json!({}).into()));
+        added.push(("from_space", space.into()));
+        let object = Uuid::now_v7();
+        let pin = vec![
+            ("id", Uuid::now_v7().into()),
+            ("tenant_id", tenant.into()),
+            ("home_id", home.into()),
+            ("place", at.into()),
+            ("object_kind", "entry".into()),
+            ("object_id", object.into()),
+            ("space_id", space.into()),
+            ("outer_id", object.into()),
+            ("created_at", now.into()),
+        ];
+        [
+            ("home_widget", filtered),
+            ("home_widget", added),
+            ("home_pin", pin),
+        ]
+    });
+    insert_rows(f, rows).await;
 }
 
 async fn insert_rows(

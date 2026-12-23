@@ -4,7 +4,7 @@ use sea_orm::sea_query::Expr;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, Set, prelude::DateTimeWithTimeZone};
 use uuid::Uuid;
 
-use super::read::{filters_of, pin_rows, widget_rows};
+use super::read::{WidgetRows, filters_of, pin_rows, widget_rows};
 use super::target::Targets;
 use super::write::{MAX_WIDGETS, NewWidget, SavedWidget};
 use super::{HomeError, HomeFilters, invalid, kinds};
@@ -31,7 +31,11 @@ pub(super) async fn save(
         return Err(invalid("widgets", "Send each widget once."));
     }
     let write = targets.write();
-    let mut current = widget_rows(write.transaction(), row).await?;
+    let WidgetRows {
+        shown: mut current,
+        purging,
+        deleted,
+    } = widget_rows(write.transaction(), row).await?;
     let mut added = Vec::new();
     for (place, item) in (0..).zip(draft) {
         let Some(id) = item.id else {
@@ -46,6 +50,13 @@ pub(super) async fn save(
             added.push(new_widget(targets, row, new, (place, now)).await?);
             continue;
         };
+        let names_deleted = item
+            .filters
+            .get("spaces")
+            .is_some_and(|spaces| spaces.iter().any(|space| deleted.contains(space)));
+        if purging.contains(&id) || names_deleted {
+            return Err(HomeError::LayoutChanged);
+        }
         let index = current
             .iter()
             .position(|widget| widget.id == id)
@@ -165,6 +176,9 @@ async fn reorder_pins(
     order: &[Uuid],
 ) -> Result<(), HomeError> {
     let rows = pin_rows(write.transaction(), row).await?;
+    if names_purging_pin(write, row, order, &rows).await? {
+        return Err(HomeError::LayoutChanged);
+    }
     let distinct: HashSet<_> = order.iter().collect();
     if rows.len() != order.len()
         || distinct.len() != order.len()
@@ -185,4 +199,28 @@ async fn reorder_pins(
             .await?;
     }
     Ok(())
+}
+
+/// Whether the order holds a pin of this Home that only its purge has left to remove.
+async fn names_purging_pin(
+    write: &Write<'_>,
+    row: &home::Model,
+    order: &[Uuid],
+    shown: &[pin::Model],
+) -> Result<bool, HomeError> {
+    let hidden: Vec<_> = order
+        .iter()
+        .filter(|id| !shown.iter().any(|pin| pin.id == **id))
+        .copied()
+        .collect();
+    if hidden.is_empty() {
+        return Ok(false);
+    }
+    let found = pin::Entity::find()
+        .filter(pin::Column::TenantId.eq(row.tenant_id))
+        .filter(pin::Column::HomeId.eq(row.id))
+        .filter(pin::Column::Id.is_in(hidden))
+        .one(write.transaction())
+        .await?;
+    Ok(found.is_some())
 }

@@ -1,5 +1,9 @@
 use std::collections::HashSet;
 
+use lorebay_storage::{
+    ErasureCause, Scope as ErasureScope, ScopeKind, covering_tombstones, guard_tombstones,
+};
+
 use sea_orm::sea_query::{LockType, OnConflict};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, IntoActiveModel,
@@ -150,7 +154,7 @@ pub async fn create_home_layout(
     }
     insert_widgets(tx, widgets).await?;
     let row = actor.home(tx).await?;
-    Ok((true, actor.saved(write, row.as_ref()).await?))
+    Ok((true, actor.saved(write, row.as_ref(), Vec::new()).await?))
 }
 
 /// Applies Edit layout's save, or one widget added or removed, to the person's Home.
@@ -163,6 +167,7 @@ pub async fn change_home_layout(
     let operation = WriteOperation::ChangeHomeLayout;
     let actor = Actor::begin(write, caller, namespace, operation).await?;
     let row = actor.existing(write.transaction()).await?;
+    let mut scopes = Vec::new();
     match change {
         LayoutChange::Save {
             revision,
@@ -174,19 +179,21 @@ pub async fn change_home_layout(
             }
             let mut targets = Targets::new(write, caller);
             save(&mut targets, &row, (widgets, pins), actor.now).await?;
+            scopes = targets.into_scopes();
         }
         LayoutChange::Add { add } => {
-            let widgets = widget_rows(write.transaction(), &row).await?;
+            let widgets = widget_rows(write.transaction(), &row).await?.shown;
             if widgets.len() >= MAX_WIDGETS {
                 return Err(HomeError::TooManyWidgets);
             }
             let place = widgets.last().map_or(0, |widget| widget.place + 1);
             let mut targets = Targets::new(write, caller);
             let added = new_widget(&mut targets, &row, add, (place, actor.now)).await?;
+            scopes = targets.into_scopes();
             insert_widgets(write.transaction(), vec![added]).await?;
         }
         LayoutChange::Remove { remove } => {
-            let widgets = widget_rows(write.transaction(), &row).await?;
+            let widgets = widget_rows(write.transaction(), &row).await?.shown;
             if !widgets.iter().any(|widget| widget.id == remove) {
                 return Err(HomeError::NotFound);
             }
@@ -196,7 +203,7 @@ pub async fn change_home_layout(
         }
     }
     let row = bump(write, row, None).await?;
-    actor.saved(write, Some(&row)).await
+    actor.saved(write, Some(&row), scopes).await
 }
 
 /// Replaces the widgets with another template's, keeping the pins.
@@ -247,7 +254,7 @@ pub async fn hide_home_suggestion(
             row.setup_line_hidden = Set(true);
             row.updated_at = Set(actor.now);
             row.update(write.transaction()).await?;
-            actor.publish(write).await?;
+            actor.publish(write, Vec::new()).await?;
         }
         None => write.finish_without_record(),
     }
@@ -265,6 +272,7 @@ pub async fn change_home_pins(
     let actor = Actor::begin(write, caller, namespace, operation).await?;
     let row = actor.existing(write.transaction()).await?;
     let pins = pin_rows(write.transaction(), &row).await?;
+    let mut scopes = Vec::new();
     match change {
         PinChange::Add { add } => {
             let kind = match add.kind.as_str() {
@@ -286,7 +294,9 @@ pub async fn change_home_pins(
             if pins.len() >= MAX_PINS {
                 return Err(HomeError::TooManyPins);
             }
-            let space = Targets::new(write, caller).pinned(kind, add.id).await?;
+            let mut targets = Targets::new(write, caller);
+            let space = targets.pinned(kind, add.id).await?;
+            scopes = targets.into_scopes();
             pin::ActiveModel {
                 id: Set(primary_key()),
                 tenant_id: Set(actor.tenant),
@@ -311,7 +321,7 @@ pub async fn change_home_pins(
         }
     }
     let row = bump(write, row, None).await?;
-    actor.saved(write, Some(&row)).await
+    actor.saved(write, Some(&row), scopes).await
 }
 
 /// Logs the kind of an item opened from Home, which retention keeps 14 days.
@@ -338,7 +348,7 @@ pub async fn add_home_open(
     }
     .insert(write.transaction())
     .await?;
-    actor.publish(write).await
+    actor.publish(write, Vec::new()).await
 }
 
 struct Actor {
@@ -405,15 +415,55 @@ impl Actor {
         &self,
         write: &mut Write<'_>,
         row: Option<&home::Model>,
+        scopes: Vec<ErasureScope>,
     ) -> Result<Home, HomeError> {
         let answer = home_answer(write.transaction(), row).await?;
-        self.publish(write).await?;
+        self.publish(write, scopes).await?;
         Ok(answer)
     }
 
+    /// Holds off erasures of everything the write touched until it commits, in the one call
+    /// that keeps their locks in order.
+    async fn guard(
+        &self,
+        tx: &DatabaseTransaction,
+        mut scopes: Vec<ErasureScope>,
+    ) -> Result<(), HomeError> {
+        let account = ErasureScope {
+            kind: ScopeKind::Account,
+            id: self.account,
+        };
+        scopes.push(account);
+        scopes.push(ErasureScope {
+            kind: ScopeKind::Tenant,
+            id: self.tenant,
+        });
+        guard_tombstones(tx, scopes.iter().copied())
+            .await
+            .map_err(anyhow::Error::from)?;
+        let erased: Vec<_> = covering_tombstones(tx, &scopes)
+            .await
+            .map_err(anyhow::Error::from)?
+            .into_iter()
+            .filter(|row| row.cause != ErasureCause::Removal)
+            .collect();
+        if erased.iter().any(|row| row.scope == account) {
+            return Err(CallerError::AccountDeleted.into());
+        }
+        if !erased.is_empty() {
+            return Err(HomeError::NotFound);
+        }
+        Ok(())
+    }
+
     /// Raises the display revision and hints the person's other devices.
-    async fn publish(&self, write: &mut Write<'_>) -> Result<(), HomeError> {
+    async fn publish(
+        &self,
+        write: &mut Write<'_>,
+        scopes: Vec<ErasureScope>,
+    ) -> Result<(), HomeError> {
         let (state, tx) = (write.state(), write.transaction());
+        self.guard(tx, scopes).await?;
         let revision = state
             .display_accounts()
             .raise_display_revision_in_transaction(tx, self.account)
@@ -549,5 +599,5 @@ async fn apply(
     let widgets = template_widgets(actor, row.id, chosen);
     insert_widgets(write.transaction(), widgets).await?;
     let row = bump(write, row, Some(chosen.key)).await?;
-    actor.saved(write, Some(&row)).await
+    actor.saved(write, Some(&row), Vec::new()).await
 }

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones, guard_tombstones};
+use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
@@ -12,10 +12,12 @@ use crate::repository::{KnowledgeRepository, SpaceRepository};
 use crate::{CallTarget, Caller, OperationAccess, SpaceAccessError, Write};
 
 /// Checks what one write names: the person can read it and no erasure covers it.
+/// The write guards the scopes this collects, all in one call, before it commits.
 pub(super) struct Targets<'a> {
     write: &'a Write<'a>,
     caller: &'a Caller,
     spaces: HashMap<String, Uuid>,
+    scopes: Vec<Scope>,
 }
 
 impl<'a> Targets<'a> {
@@ -24,11 +26,16 @@ impl<'a> Targets<'a> {
             write,
             caller,
             spaces: HashMap::new(),
+            scopes: Vec::new(),
         }
     }
 
     pub(super) fn write(&self) -> &'a Write<'a> {
         self.write
+    }
+
+    pub(super) fn into_scopes(self) -> Vec<Scope> {
+        self.scopes
     }
 
     /// The ID of the space `reference` names, checked once per write.
@@ -46,7 +53,7 @@ impl<'a> Targets<'a> {
     }
 
     /// The space of a goal or published entry; an unreadable one answers as an unknown one does.
-    pub(super) async fn pinned(&self, kind: HomePinKind, id: Uuid) -> Result<Uuid, HomeError> {
+    pub(super) async fn pinned(&mut self, kind: HomePinKind, id: Uuid) -> Result<Uuid, HomeError> {
         let tx = self.write.transaction();
         let tenant = require_stored_id(&self.caller.tenant_id)?;
         let (space, operation) = match kind {
@@ -84,14 +91,9 @@ impl<'a> Targets<'a> {
         Ok(space)
     }
 
-    // The guard holds off an erasure until this write commits.
-    async fn kept(&self, kind: ScopeKind, id: Uuid) -> Result<(), HomeError> {
-        let tx = self.write.transaction();
+    async fn kept(&mut self, kind: ScopeKind, id: Uuid) -> Result<(), HomeError> {
         let scope = Scope { kind, id };
-        guard_tombstones(tx, [scope])
-            .await
-            .map_err(anyhow::Error::from)?;
-        let erased = covering_tombstones(tx, &[scope])
+        let erased = covering_tombstones(self.write.transaction(), &[scope])
             .await
             .map_err(anyhow::Error::from)?
             .iter()
@@ -99,6 +101,7 @@ impl<'a> Targets<'a> {
         if erased {
             return Err(HomeError::NotFound);
         }
+        self.scopes.push(scope);
         Ok(())
     }
 
