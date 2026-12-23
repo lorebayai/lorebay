@@ -29,6 +29,7 @@ const IGNORED: &[&str] = &[
     "file.uploaded",
     "file.version_deleted",
     "file_version.preview_changed",
+    "finding.added",
     "goal.dropped",
     "goal.health_changed",
     "goal.reopened",

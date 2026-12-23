@@ -1,0 +1,180 @@
+use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::sea_query::{
+    Alias, Expr, ExprTrait, Func, JoinType, Order, Query, SelectStatement, WindowStatement,
+};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, FromQueryResult,
+    QueryFilter, QueryOrder,
+};
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use crate::entity::space_goal_finding::{ActiveModel, Column, Entity, Model};
+use crate::entity::{space_goal_check as check, space_goal_term_check as term_check};
+
+/// How many entries a check shows; a run of failures counts as one.
+const ENTRIES_SHOWN: i64 = 20;
+
+/// A check whose current wording a finding has passed, claimed or failed.
+#[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct CheckStanding {
+    pub goal_id: Uuid,
+    pub number: i64,
+    pub state: String,
+    /// When the finding that set the state was recorded.
+    pub at: DateTimeWithTimeZone,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct GoalFindingRepository<'a, C> {
+    pub connection: &'a C,
+}
+
+impl<C: ConnectionTrait> GoalFindingRepository<'_, C> {
+    pub async fn insert(&self, row: ActiveModel) -> Result<Model, DbErr> {
+        row.insert(self.connection).await
+    }
+
+    pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .all(self.connection)
+            .await
+    }
+
+    /// The standing of each check of the given goal terms, in check order.
+    pub async fn states_at(&self, pairs: &[(Uuid, i64)]) -> Result<Vec<CheckStanding>, DbErr> {
+        if pairs.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.connection
+            .query_all(&states(pairs))
+            .await?
+            .iter()
+            .map(|row| CheckStanding::from_query_result(row, ""))
+            .collect()
+    }
+
+    /// The last finding of each check on each wording it has had.
+    pub async fn latest_by_wording(&self, goal: Uuid) -> Result<Vec<Model>, DbErr> {
+        let later = Alias::new("later");
+        let other = |column| Expr::col((later.clone(), column));
+        let newer = Query::select()
+            .expr(Expr::val(1))
+            .from_as(Entity, later.clone())
+            .and_where(other(Column::CheckId).equals((Entity, Column::CheckId)))
+            .and_where(other(Column::WordingVersion).equals((Entity, Column::WordingVersion)))
+            .and_where(other(Column::Number).gt(Expr::col((Entity, Column::Number))))
+            .to_owned();
+        Entity::find()
+            .filter(Column::GoalId.eq(goal))
+            .filter(Expr::exists(newer).not())
+            .all(self.connection)
+            .await
+    }
+
+    /// Each check's newest entries on wordings up to `version`, newest first.
+    pub async fn recent(&self, goal: Uuid, version: i64) -> Result<Vec<Model>, DbErr> {
+        let newest = Query::select()
+            .column(Column::Id)
+            .from_subquery(ranked(goal, version), Alias::new("ranked"))
+            .and_where(Expr::col(Alias::new("place")).lte(ENTRIES_SHOWN))
+            .to_owned();
+        Entity::find()
+            .filter(Column::Id.in_subquery(newest))
+            .order_by_desc(Column::Number)
+            .all(self.connection)
+            .await
+    }
+}
+
+fn states(pairs: &[(Uuid, i64)]) -> SelectStatement {
+    let setter = Alias::new("setter");
+    let later = Alias::new("later");
+    let finding = |column| Expr::col((Entity, column));
+    let other = |column| Expr::col((later.clone(), column));
+    let newer = Query::select()
+        .expr(Expr::val(1))
+        .from_as(Entity, later.clone())
+        .and_where(other(Column::CheckId).equals((Entity, Column::CheckId)))
+        .and_where(other(Column::WordingVersion).equals((Entity, Column::WordingVersion)))
+        .and_where(other(Column::Number).gt(finding(Column::Number)))
+        .to_owned();
+    let terms = pairs
+        .iter()
+        .fold(Condition::any(), |any, &(goal, version)| {
+            any.add(
+                Expr::col((term_check::Entity, term_check::Column::GoalId))
+                    .eq(goal)
+                    .and(Expr::col((term_check::Entity, term_check::Column::Version)).eq(version)),
+            )
+        });
+    Query::select()
+        .expr_as(finding(Column::GoalId), Alias::new("goal_id"))
+        .expr_as(
+            Expr::col((check::Entity, check::Column::Number)),
+            Alias::new("number"),
+        )
+        .expr_as(finding(Column::State), Alias::new("state"))
+        .expr_as(
+            Expr::col((setter.clone(), Column::CreatedAt)),
+            Alias::new("at"),
+        )
+        .from(term_check::Entity)
+        .inner_join(
+            check::Entity,
+            Expr::col((check::Entity, check::Column::Id))
+                .equals((term_check::Entity, term_check::Column::CheckId)),
+        )
+        .inner_join(
+            Entity,
+            finding(Column::CheckId)
+                .equals((term_check::Entity, term_check::Column::CheckId))
+                .and(
+                    finding(Column::WordingVersion)
+                        .equals((term_check::Entity, term_check::Column::WordingVersion)),
+                ),
+        )
+        .join_as(
+            JoinType::InnerJoin,
+            Entity,
+            setter.clone(),
+            Expr::col((setter, Column::Id)).equals((Entity, Column::StateFindingId)),
+        )
+        .cond_where(terms)
+        .and_where(Expr::exists(newer).not())
+        .order_by((check::Entity, check::Column::Number), Order::Asc)
+        .to_owned()
+}
+
+/// Numbers each check's entries from the newest, leaving out the rows a later failure folds in.
+fn ranked(goal: Uuid, version: i64) -> SelectStatement {
+    let next = Alias::new("next");
+    let other = |column| Expr::col((next.clone(), column));
+    let continued = Query::select()
+        .expr(Expr::val(1))
+        .from_as(Entity, next.clone())
+        .and_where(other(Column::CheckId).equals((Entity, Column::CheckId)))
+        .and_where(other(Column::Number).eq(Expr::col((Entity, Column::Number)).add(1)))
+        .and_where(other(Column::Failures).gt(1))
+        .to_owned();
+    Query::select()
+        .column(Column::Id)
+        .expr_window_as(
+            Func::cust(Alias::new("row_number")),
+            WindowStatement::partition_by(Column::CheckId)
+                .order_by(Column::Number, Order::Desc)
+                .take(),
+            Alias::new("place"),
+        )
+        .from(Entity)
+        .and_where(Column::GoalId.eq(goal))
+        .and_where(Column::WordingVersion.lte(version))
+        .and_where(Expr::exists(continued).not())
+        .to_owned()
+}

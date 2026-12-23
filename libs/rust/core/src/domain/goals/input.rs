@@ -11,8 +11,8 @@ use crate::domain::task_result_sections::validate_nonempty_no_nul;
 use crate::repository::{MemberRepository, PersonRepository};
 use crate::{Caller, TITLE_MAX_CHARACTERS, TextSanitizer, active_person_by_username, read_role};
 
-const TEXT_LIMIT: usize = 2_000;
-const UNIT_LIMIT: usize = 32;
+pub(super) const TEXT_LIMIT: usize = 2_000;
+pub(super) const UNIT_LIMIT: usize = 32;
 
 pub(super) fn invalid(field: impl Into<String>, detail: impl Into<String>) -> GoalError {
     GoalError::Validation {
