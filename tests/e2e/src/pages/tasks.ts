@@ -23,6 +23,49 @@ export class TaskPage {
     await this.page.goto(address.href);
   }
 
+  async openLive(namespace: string, space: string, key: string): Promise<void> {
+    const address = at(
+      this.web,
+      `${encodeURIComponent(namespace)}/${encodeURIComponent(space)}/tasks/${encodeURIComponent(key)}/live`,
+    );
+    await this.page.goto(address.href);
+  }
+
+  /** Expects the person among the faces of those looking, within ten seconds. */
+  async expectLooking(name: string): Promise<void> {
+    const faces = this.page.getByRole("button", { name: /looking$/u });
+    await expect(async () => {
+      await faces.click();
+      await expect(
+        this.page
+          .getByRole("list", { name: "People" })
+          .getByRole("listitem")
+          .filter({ hasText: name }),
+      ).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 10_000 });
+    await this.page.keyboard.press("Escape");
+  }
+
+  async expectLiveCheckpoint(headline: string): Promise<void> {
+    await expect(
+      this.page.getByText(headline, { exact: true }).first(),
+    ).toBeVisible();
+  }
+
+  /** Expects every headline in the finished run's outline, and nothing still live. */
+  async expectWholeOutline(headlines: readonly string[]): Promise<void> {
+    await this.page.getByRole("radio", { name: "Outline" }).click();
+    const outline = this.page.getByRole("region", { name: "Task outline" });
+    const more = outline.getByRole("button", { name: /more chapters$/iu });
+    for (const headline of headlines) {
+      const chapter = outline.getByText(headline, { exact: true }).first();
+      await expect(chapter.or(more).first()).toBeVisible();
+      if (!(await chapter.isVisible())) await more.click();
+      await expect(chapter).toBeVisible();
+    }
+    await expect(this.page.getByText("Now", { exact: true })).toHaveCount(0);
+  }
+
   async openAt(path: string, expected = path): Promise<void> {
     await this.page.goto(at(this.web, path).href);
     await this.expectAt(expected);

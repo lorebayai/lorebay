@@ -44,7 +44,10 @@ import { Paper, type Doc } from "@lorebay/ui/result-reader";
 import { Mark, Name, Named, StepsLine, Who } from "./frame";
 import { TaskRecordFacts } from "./task-record";
 import { isReleased } from "../../../../capabilities";
-import { followRouteLink } from "../../../../shell/route-navigation";
+import {
+  followRouteLink,
+  sceneRouteHref,
+} from "../../../../shell/route-navigation";
 import { fileKindName, sizeText } from "./files-model";
 import { HostText } from "./host-text";
 import { AskSponsor } from "./task-waiting";
@@ -546,8 +549,12 @@ function Drafts({
 
 export function outlineChapter(view: TaskView) {
   const chapters = view.content.history;
-  if (!chapters?.length || isReleased("live_view", view.navigation.released))
-    return undefined;
+  // Panels keep their outline button: only the full page links to the live view.
+  const linked =
+    view.layout === "page" &&
+    !view.embedded &&
+    isReleased("live_view", view.navigation.released);
+  if (!chapters?.length || linked) return undefined;
   return Math.max(...chapters.map(({ number }) => number));
 }
 
@@ -573,6 +580,11 @@ export function NowView({
   const hasOutline = historyChapter !== undefined || !!content.chapters?.length;
   const displayOutline = view.phone || compact || historyChapter !== undefined;
   const outlineOpen = historyChapter === undefined && live;
+  // The full page follows a run on its own page; panels keep the embedded outline.
+  const liveHref =
+    !compact && view.layout === "page" && !view.embedded
+      ? sceneRouteHref(view.webBase ?? "", view, "task_live", view.taskKey)
+      : undefined;
   const toggleOutline = () => {
     if (historyChapter === undefined) setLive(!live);
     else view.openHistory(historyChapter);
@@ -595,6 +607,7 @@ export function NowView({
     sentence ||
     hasFigure ||
     hasOutline ||
+    liveHref ||
     canCopy ||
     askQuiet ||
     canSuggest ||
@@ -680,9 +693,21 @@ export function NowView({
             </div>
           )}
           <div className={css.workControls}>
-            {(hasOutline || canCopy || askQuiet) && (
+            {(liveHref || hasOutline || canCopy || askQuiet) && (
               <div className={css.way}>
-                {hasOutline &&
+                {liveHref ? (
+                  <Button
+                    render={<a href={liveHref} />}
+                    size={view.buttonSize}
+                    leadingIcon={Waypoints}
+                    onClick={(event) => {
+                      followRouteLink(event, liveHref, view.navigate);
+                    }}
+                  >
+                    Open live view
+                  </Button>
+                ) : (
+                  hasOutline &&
                   (view.phone ? (
                     <button
                       type="button"
@@ -710,7 +735,8 @@ export function NowView({
                           ? "Open outline"
                           : "Open live view"}
                     </Button>
-                  ))}
+                  ))
+                )}
                 {askQuiet && (
                   <AskSponsor
                     view={view}

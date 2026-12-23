@@ -54,6 +54,10 @@ import {
 import { count } from "./records";
 import type { PlanRevision } from "./records";
 import local from "./live-header.module.css";
+import {
+  AvatarStack,
+  type AvatarStackPerson,
+} from "../../../primitives/avatar";
 interface LiveHeaderRecord {
   goal: string;
   goalHref: string;
@@ -587,7 +591,7 @@ export interface TaskLiveHeaderProps {
     attempt: number;
     terminal?: "done" | "failed" | "canceled";
     detail: ReactNode;
-    presence?: readonly RoadActor[];
+    presence?: readonly AvatarStackPerson[];
     liveHref: string;
   };
   phone: boolean;
@@ -674,23 +678,11 @@ function TaskHeading({
             </summary>
             <div className={local.pursuitBody}>{task.detail}</div>
           </details>
-          {!phone && Boolean(task.presence?.length) && (
-            <div
-              className={local.taskPresence}
-              role="group"
-              aria-label="People looking"
-            >
-              {task.presence?.map((actor) => (
-                <span
-                  key={actor.name}
-                  role="img"
-                  title={actor.name}
-                  aria-label={actor.name}
-                >
-                  <RecordMark actor={actor} size="xs" />
-                </span>
-              ))}
-            </div>
+          {Boolean(task.presence?.length) && (
+            <AvatarStack
+              people={task.presence ?? []}
+              label={`${count(task.presence?.length ?? 0, "person", "people")} looking`}
+            />
           )}
         </div>
       )}

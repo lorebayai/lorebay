@@ -12,6 +12,7 @@ import { useState } from "react";
 import { ChapterBody } from "./chapter-body";
 import {
   checkpointTally,
+  isStopped,
   type TaskLiveChapter,
   type TaskLiveScene,
 } from "./model";
@@ -30,6 +31,7 @@ export function TaskOutline({
   onChapter,
   order,
   onOrderChange,
+  more,
 }: {
   scene: TaskLiveScene;
   chapters: readonly Chapter[];
@@ -40,10 +42,12 @@ export function TaskOutline({
   active?: string;
   atEarlier: boolean;
   onChapter: (id?: string) => void;
-} & Pick<TaskOutlineProps["task"], "order" | "onOrderChange">) {
+} & Pick<TaskOutlineProps["task"], "order" | "onOrderChange" | "more">) {
   const [expanded, setExpanded] = useState(true);
   const latest = scene.chapters.at(-1);
-  const latestOpen = expanded || latest?.id === active;
+  // A phone reads one chapter at a time.
+  const latestOpen =
+    phone && active ? latest?.id === active : expanded || latest?.id === active;
   const anchor = latest?.records[0];
   const chapterBody = (chapter: TaskLiveChapter) => (
     <ChapterBody
@@ -68,6 +72,7 @@ export function TaskOutline({
         onChapter,
         order,
         onOrderChange,
+        more,
         current: latest && (
           <>
             <TaskNow
@@ -76,14 +81,16 @@ export function TaskOutline({
               actor={actor}
               open={open}
               onDetail={() => {
-                if (active === latest.id) onChapter(undefined);
+                // On a phone, opening the latest closes the earlier one.
+                if (active === latest.id || (phone && !latestOpen))
+                  onChapter(undefined);
                 setExpanded(!latestOpen);
               }}
               incoming={false}
               outline
             />
             {latestOpen && chapterBody(latest)}
-            {scene.canSuggest && !scene.terminal && anchor && (
+            {scene.canSuggest && !isStopped(scene) && anchor && (
               <Button
                 className={css.outlineSuggest}
                 size="page-action"
