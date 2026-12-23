@@ -1615,9 +1615,6 @@ export function ownAgentApprove(
 export function ownAgentApproval(
   scenario: OwnAgentCase,
   state: OwnAgentState = "waiting",
-  namespace: string = scenario === "create"
-    ? world.me.personal
-    : world.org.slug,
   channel = "in Lorebay",
 ): OwnAgentApproval {
   const creates = scenario === "create";
