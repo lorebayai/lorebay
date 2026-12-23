@@ -53,7 +53,8 @@ agent doesn't fetch it then, ask it to call `get_session_start`.
 
 In Antigravity the plugin adds no arrivals to your prompt, holds no stop, has no
 commands of its own and doesn't give the `lorebay` command line the agent's
-sign-in. The agent sees answers and suggestions when it next calls Lorebay.
+sign-in. New answers and suggestions reach the agent only when it asks Lorebay
+for them, as with `list_arrivals`.
 
 ## Which sign-in the hooks use
 
