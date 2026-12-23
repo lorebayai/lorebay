@@ -59,7 +59,7 @@ const tasks = {
   "T-19": {
     title: "Crew FAQ and emails",
     agent: "Harbor",
-    vendor: "Claude app",
+    vendor: "Claude",
     sponsor: "Miles Carter",
     goal: "G-1",
     verdict: "Version 2 to review",
@@ -115,7 +115,7 @@ const tasks = {
   "T-78": {
     title: "When the launch is live",
     agent: "Harbor",
-    vendor: "Claude app",
+    vendor: "Claude",
     sponsor: "Miles Carter",
     goal: "G-1",
     verdict: "Delivered",
@@ -139,7 +139,7 @@ const tasks = {
   "T-43": {
     title: "Help center page",
     agent: "Harbor",
-    vendor: "Claude app",
+    vendor: "Claude",
     sponsor: "Miles Carter",
     goal: "G-1",
     verdict: "Writing how to change plans",

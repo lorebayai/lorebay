@@ -2,6 +2,7 @@
 
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { OfflineNotice } from "../../../../shell/state-view";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import type { Capabilities } from "../../../../api/discovery";
 import { emailOffered, isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
@@ -641,8 +642,10 @@ export function NotificationSettingsView(props: NotificationSettingsViewProps) {
       if (!emailOffered(props.capabilities) || props.preferences) {
         content = (
           <>
-            {props.state === "offline-cached" && (
+            {props.state === "offline-cached" ? (
               <OfflineNotice onRetry={props.onRetry} />
+            ) : (
+              <FrameOfflineNotice />
             )}
             <Preferences
               key={props.accountId}

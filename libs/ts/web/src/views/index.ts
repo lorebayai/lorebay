@@ -149,7 +149,6 @@ export type {
 export {
   JoinCard,
   JoinFlow,
-  JoinToolConnection,
   type JoinCardProps,
   type JoinFlowProps,
   type JoinTarget,

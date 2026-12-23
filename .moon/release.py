@@ -67,6 +67,9 @@ def build(project):
     environment = dict(os.environ)
     environment[f"CARGO_TARGET_{target.upper().replace('-', '_')}_LINKER"] = "musl-gcc"
     environment[f"CC_{target.replace('-', '_')}"] = "musl-gcc"
+    if os.environ.get("GITHUB_REF_TYPE") == "tag":
+        # A released server installs the plugin of its own tag; other builds name a ref or use `main`.
+        environment["LOREBAY_SOURCE_REF"] = os.environ["GITHUB_REF_NAME"]
     run("cargo", "build", "--release", "--locked", "--manifest-path", str(ROOT / project / "Cargo.toml"), "--bin", EXECUTABLES[project], "--target", target, env=environment)
 
 

@@ -32,6 +32,7 @@ import { Menu, MenuTrigger, MenuContent, MenuItem } from "@lorebay/ui/menu";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { LoadMore } from "@lorebay/ui/load-more";
 import { PageHeader } from "@lorebay/ui/page-header";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { SidePanel } from "@lorebay/ui/side-panel";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Dot } from "@lorebay/ui/space-list";
@@ -563,6 +564,7 @@ export function FeedView(props: FeedViewProps) {
         }
       />
       {props.spaceBanner}
+      {!props.notice && <FrameOfflineNotice />}
       <SpaceNotice notice={props.notice} />
       <div className={css.tools}>
         {props.phone ? (

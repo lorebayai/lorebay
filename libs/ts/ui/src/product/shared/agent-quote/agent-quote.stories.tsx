@@ -65,7 +65,7 @@ export const Relayed: Story = {
   name: "A chat reply, relayed",
   args: {
     agent: { name: "Lark" },
-    label: "Your reply in ChatGPT",
+    label: "Your reply in Claude",
     text: "Yes, go ahead and move it to Dec 4.",
   },
 };

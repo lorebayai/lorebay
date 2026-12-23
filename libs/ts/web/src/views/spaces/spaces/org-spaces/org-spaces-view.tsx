@@ -47,6 +47,7 @@ import { isReleased } from "../../../../capabilities";
 import { routePath } from "../../../../routes";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { motionReduced } from "../../../../shell/list-motion";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import {
   allowedRouteHref,
   followRouteLink,
@@ -706,10 +707,12 @@ export function OrgSpacesView({
         )}
         {!phone && !empty && createAction}
       </header>
-      {offline && (
+      {offline ? (
         <div id={offlineId}>
           <OfflineNotice onRetry={onRetry} />
         </div>
+      ) : (
+        <FrameOfflineNotice />
       )}
       {receipt && (
         <Notice

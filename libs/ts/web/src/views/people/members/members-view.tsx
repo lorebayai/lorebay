@@ -1,6 +1,7 @@
 "use client";
 
 import { Card } from "@lorebay/ui/card";
+import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
 import { Delayed } from "@lorebay/ui/delayed";
 import { FilterBar } from "@lorebay/ui/filter-bar";
 import {
@@ -194,6 +195,7 @@ export function MembersView({
       data-pane={children ? true : undefined}
       ref={content}
     >
+      {availability !== "stale" && <FrameOfflineNotice />}
       <section className={styles.roster} aria-label="Org members" ref={roster}>
         {membersHeader}
         {availability === "stale" && (

@@ -13,6 +13,7 @@ import {
 import type { GoalDecisionResult } from "../../goals/confirm-achieved/confirm-achieved-view";
 import { knowledgeAddress } from "../health/health-model";
 import { Button } from "@lorebay/ui/button";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { QueueRow } from "@lorebay/ui/queue-row";
@@ -426,6 +427,7 @@ function KnowledgeReview({
         <AgeLine hours={waits} phone={phone} />
       </header>
       {spaceBanner}
+      <FrameOfflineNotice />
       <OutcomeLine outcome={outcome} />
       {current && signal?.(current)}
       <div

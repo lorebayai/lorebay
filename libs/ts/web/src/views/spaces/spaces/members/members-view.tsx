@@ -39,6 +39,7 @@ import {
   NoListMatches,
   OfflineNotice,
 } from "../../../../shell/state-view";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { Ellipsis, Plus } from "lucide-react";
 import {
   useContext,
@@ -1063,7 +1064,7 @@ function Roster({
           label="Join prompt to copy by hand"
         />
       )}
-      {offline && <OfflineNotice onRetry={onRetry} />}
+      {offline ? <OfflineNotice onRetry={onRetry} /> : <FrameOfflineNotice />}
       {receipt && (
         <Notice role="status" tone="success" className={css.notice}>
           {receipt}

@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@lorebay/ui/button";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { EmptyState } from "@lorebay/ui/empty-state";
@@ -1300,18 +1301,17 @@ function InboxContent(projection: InboxViewProps) {
           >
             Offline · Your picks stay held until you’re back online.
           </OfflineNotice>
+        ) : view.readError && listVisible ? (
+          <OfflineNotice
+            onRetry={() => {
+              heading.current?.focus();
+              view.onRetry("list");
+            }}
+          >
+            {view.readError} Your last view is shown here.
+          </OfflineNotice>
         ) : (
-          view.readError &&
-          listVisible && (
-            <OfflineNotice
-              onRetry={() => {
-                heading.current?.focus();
-                view.onRetry("list");
-              }}
-            >
-              {view.readError} Your last view is shown here.
-            </OfflineNotice>
-          )
+          <FrameOfflineNotice />
         )}
         <FailedWrites
           retries={view.writeRetries?.filter(({ id }) => id !== paneRecordId)}

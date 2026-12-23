@@ -41,6 +41,7 @@ const Page = withAuthPageRetry(async function ConnectorPage({
       title={copy.title}
       name={copy.name}
       address={address}
+      settings={copy.settings}
       diagrams={copy.diagrams}
     />
   );
