@@ -5,8 +5,7 @@ use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use lorebay_core::{
     CallTarget, Caller, LayoutSave, SpaceLayout, Write, WriteCall, WriteOperation, Written,
-    change_space_layout, change_space_template, get_space_layout, require_space_layouts,
-    restore_space_layout, write_once,
+    change_space_layout, change_space_template, get_space_layout, restore_space_layout, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteOutcome, WriteResult, idempotency_layer};
 use lorebay_problem::ProblemDocument;
@@ -15,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
 
-use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
+use crate::extract::{ApiJson, ApiPath, ApiQuery, LayoutCaller};
 use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::problems::ApiProblem;
 use crate::{ApiCaller, WebApiState};
@@ -103,18 +102,12 @@ pub(crate) async fn read<S: WebApiState>(
 )]
 pub(crate) async fn change<S: WebApiState>(
     State(state): State<S>,
-    NamespaceCaller(caller): NamespaceCaller,
+    LayoutCaller(caller): LayoutCaller,
     ApiPath(path): ApiPath<SpacePath>,
     key: Option<IdempotencyKey>,
     request: Request,
 ) -> Result<Response, ApiProblem> {
-    let save: LayoutSave = body(
-        &state,
-        &caller,
-        request,
-        "Send the revision and the widgets.",
-    )
-    .await?;
+    let save: LayoutSave = body(&state, request, "Send the revision and the widgets.").await?;
     let call = (WriteOperation::ChangeSpaceLayout, "PATCH", LAYOUT);
     mutate(
         &state,
@@ -146,18 +139,13 @@ pub(crate) async fn change<S: WebApiState>(
 )]
 pub(crate) async fn template<S: WebApiState>(
     State(state): State<S>,
-    NamespaceCaller(caller): NamespaceCaller,
+    LayoutCaller(caller): LayoutCaller,
     ApiPath(path): ApiPath<SpacePath>,
     key: Option<IdempotencyKey>,
     request: Request,
 ) -> Result<Response, ApiProblem> {
-    let body: SpaceTemplateBody = body(
-        &state,
-        &caller,
-        request,
-        "Send a template and the revision.",
-    )
-    .await?;
+    let body: SpaceTemplateBody =
+        body(&state, request, "Send a template and the revision.").await?;
     let call = (WriteOperation::ChangeSpaceTemplate, "PATCH", TEMPLATE);
     mutate(
         &state,
@@ -192,13 +180,12 @@ pub(crate) async fn template<S: WebApiState>(
 )]
 pub(crate) async fn restore<S: WebApiState>(
     State(state): State<S>,
-    NamespaceCaller(caller): NamespaceCaller,
+    LayoutCaller(caller): LayoutCaller,
     ApiPath(path): ApiPath<SpacePath>,
     key: Option<IdempotencyKey>,
     request: Request,
 ) -> Result<Response, ApiProblem> {
-    let body: RestoreLayoutBody =
-        body(&state, &caller, request, "Send the page and the revision.").await?;
+    let body: RestoreLayoutBody = body(&state, request, "Send the page and the revision.").await?;
     let call = (WriteOperation::RestoreSpaceLayout, "POST", RESTORE);
     mutate(
         &state,
@@ -213,14 +200,12 @@ pub(crate) async fn restore<S: WebApiState>(
     .await
 }
 
-/// Refuses the surface and the caller before reading the body.
+/// A field of the wrong shape answers `validation.failed`, not the 400 of a malformed body.
 async fn body<S: WebApiState, T: DeserializeOwned>(
     state: &S,
-    caller: &Caller,
     request: Request,
     message: &'static str,
 ) -> Result<T, ApiProblem> {
-    require_space_layouts(state.library(), caller)?;
     let ApiJson(value) = ApiJson::<Value>::from_request(request, state).await?;
     serde_json::from_value(value).map_err(|_| ApiProblem::invalid("body", "invalid", message))
 }
