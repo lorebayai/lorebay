@@ -93,6 +93,7 @@ import {
   resolvePersonalLinks,
   useMeSheetHistory,
 } from "./me-sheet";
+import { personOrgParts } from "./namespace-name";
 import { isPlainLinkClick, routeIsVisible } from "./route-navigation";
 import { shortcuts } from "./shortcuts";
 
@@ -180,6 +181,8 @@ export interface AppFrameProps {
   rail?: readonly Area[];
   namespace: {
     name: string;
+    /** The person whose own org this is; a short label cuts this name alone. */
+    person?: string;
     initial: string;
     href: string;
     settingsHref?: string;
@@ -368,6 +371,11 @@ const spaceTones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
 
 function waitingLabel(count: number) {
   return `${String(count)} waiting on you`;
+}
+
+// The rail has room for a first name only.
+function shortName(name: string) {
+  return name.split(" ")[0] ?? name;
 }
 
 function isPlainClick(event: MouseEvent) {
@@ -1002,7 +1010,7 @@ export function AppFrame({
             ? `${current.label}, ${waitingLabel(count)}: switch space`
             : label
         }
-        parentLabel={namespace.name}
+        parentLabel={namespaceLabel()}
         groupLabel="Your spaces"
         allLabel={allSpacesScope.label}
         createLabel="Create a space"
@@ -1024,6 +1032,32 @@ export function AppFrame({
     );
   }
 
+  function namespaceLabel(rail = false) {
+    const { name, person } = namespace;
+    if (person === undefined) {
+      return (
+        <span className={css.namespaceName} title={name}>
+          {name}
+        </span>
+      );
+    }
+    return (
+      <>
+        <span
+          className={css.namespaceName}
+          data-person={rail ? "rail" : "line"}
+          // `auto` skips the name's `bdi`, so the parts run in the message's own direction.
+          dir="auto"
+          title={name}
+          aria-hidden={rail || undefined}
+        >
+          {personOrgParts(t, rail ? shortName(person) : person)}
+        </span>
+        {rail && <VisuallyHidden>{name}</VisuallyHidden>}
+      </>
+    );
+  }
+
   function namespaceIdentity(compact: boolean) {
     const identity = (
       <>
@@ -1040,10 +1074,8 @@ export function AppFrame({
           tone="inverse"
           variant="label"
         />
-        {/* Keeps the visible text "R Name", which the trigger's label starts with. */}{" "}
-        <span className={css.namespaceName} title={namespace.name}>
-          {namespace.name}
-        </span>
+        {/* Keeps the letter and the name two words, as the trigger's label has them. */}{" "}
+        {namespaceLabel(!compact)}
       </>
     );
     const hasMenuEnd = filled(namespaceMenuEnd);
@@ -1126,7 +1158,7 @@ export function AppFrame({
         label={`${viewer.initial} ${viewer.name}: your account`}
         placement="rail"
         presentation={compact ? "auto" : undefined}
-        railLabel={compact ? undefined : viewer.name.split(" ")[0]}
+        railLabel={compact ? undefined : shortName(viewer.name)}
         appearance={customized ? undefined : theme}
         actions={{
           profile: { href: profileHref },

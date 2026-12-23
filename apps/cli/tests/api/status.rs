@@ -734,7 +734,7 @@ async fn signed_in_record(server: &Server) -> Value {
         "server": {"host": host(server), "edition": "self-hosted", "extensions": []},
         "sign_in": {"kind": "cli_sign_in",
             "person": {"id": namespace["person_id"], "name": server.username},
-            "namespace": {"id": namespace["id"], "slug": "team", "name": "Team"},
+            "namespace": {"id": namespace["id"], "slug": "team", "name": "Team", "kind": "org"},
             "device": expected_device_name()},
     })
 }

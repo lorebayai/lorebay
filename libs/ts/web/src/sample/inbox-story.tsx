@@ -1476,7 +1476,6 @@ export function useOwnAgentDecisionStory(
       kind === "create" && initial === "decided" && !personal.personalSettings
         ? "waiting"
         : initial,
-      namespace,
       channel,
     ),
   );
@@ -1533,7 +1532,6 @@ export function useOwnAgentDecisionStory(
     const next = ownAgentApproval(
       kind,
       verb === "Declined" ? "declined" : "decided",
-      namespace,
       decidedIn,
     );
     latest.current = next;

@@ -21,6 +21,7 @@ use super::space_hold::HoldEpisodes;
 use super::stored::{require_stored_id, stored_id, stored_time};
 use super::task_leases::{cancel_target, flags, record_flag_change, task_claim, task_episodes};
 use super::task_links::queue_upstream_canceled;
+use super::tenants::namespace_name;
 use crate::entity::{
     member, space, space_agent_approval, space_goal, space_goal_pursuit, space_person,
     space_person_request, space_request_hold, space_task,
@@ -2245,7 +2246,7 @@ async fn sponsored_removal_words(
         &ServerWordsInput::builder()
             .agent(member.agent_name.clone().unwrap_or_default())
             .sponsor(sponsor)
-            .tenant(tenant.name)
+            .tenant(namespace_name(caller.tenant_kind, tenant.name).name)
             .space(Some(space))
             .action("remove")
             .build(),

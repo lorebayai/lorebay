@@ -230,7 +230,7 @@ export const PersonalNamespace: Story = {
   name: "Personal namespace",
   args: {
     state: "personal_namespace",
-    sentence: `No one else can join ${demo.name}'s personal namespace.`,
+    sentence: `${demo.name}'s org is only for ${demo.name}, so no one else can join it.`,
   },
 };
 export const PersonalNamespacePhone: Story = {

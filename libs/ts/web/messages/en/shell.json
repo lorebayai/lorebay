@@ -74,5 +74,8 @@
     "open": "Open <v>{name}</v>",
     "openInbox": "Open Inbox",
     "goBack": "Go back"
+  },
+  "namespaceName": {
+    "personal": "<person>{name}</person>'s org"
   }
 }

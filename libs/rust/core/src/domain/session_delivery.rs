@@ -1,3 +1,4 @@
+use std::slice;
 use std::sync::{Arc, Mutex};
 
 use lorebay_types::Secret;
@@ -24,7 +25,7 @@ use super::space_state::{SpaceEntry, open_space};
 use super::spaces::{Space, SpaceError, SpaceIdentity, read_agent_session_start_spaces_in};
 use super::stored::{stored_id, stored_time};
 use super::task_access::TaskAccessError;
-use super::tenants::TenantError;
+use super::tenants::{NamespaceIdentity, TenantError, tenants_by_id};
 use super::{
     CallerError, KnowledgeError, NamespaceTaskSummary, PersonRequestError, TaskError,
     validate_agent_session_key,
@@ -83,10 +84,21 @@ pub struct SessionSponsor {
     pub name: String,
 }
 
+/// The namespace a session works in.
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SessionNamespace {
+    #[serde(flatten)]
+    pub identity: NamespaceIdentity,
+    /// The name its person's web shows for it, in their language.
+    pub shown_name: String,
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct SessionStart {
     pub agent: AgentIdentity,
+    pub namespace: SessionNamespace,
     pub sponsor: SessionSponsor,
     pub binding: SessionBinding,
     pub spaces: Vec<Space>,
@@ -207,6 +219,23 @@ impl DeliveryError {
         };
         matches!(caller, CallerError::Refused(_))
     }
+}
+
+pub async fn session_namespace(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+) -> Result<SessionNamespace, TenantError> {
+    let tenant = tenants_by_id(transaction, slice::from_ref(&caller.tenant_id))
+        .await?
+        .remove(&caller.tenant_id)
+        .ok_or(TenantError::NotFound)?;
+    let identity = NamespaceIdentity::new(caller.tenant_kind, tenant);
+    // The web has English alone, so it shows what every answer gives as `name`.
+    let shown_name = identity.name.clone();
+    Ok(SessionNamespace {
+        identity,
+        shown_name,
+    })
 }
 
 /// Delivers session start after a committed join, omitting it if a caller check refuses.
@@ -849,6 +878,7 @@ async fn assemble_session_start_in(
     };
     Ok(SessionStart {
         agent: agent.clone(),
+        namespace: session_namespace(handle.transaction(), caller).await?,
         sponsor: SessionSponsor {
             id: sponsor.id.to_string(),
             name: sponsor.name.clone(),

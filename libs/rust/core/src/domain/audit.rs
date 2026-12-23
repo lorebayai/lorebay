@@ -22,7 +22,7 @@ use crate::entity::{
 use crate::events::{FactsReader, moment_facts, target_scope_kind};
 use crate::{
     CallContext, CallTarget, Caller, CallerError, LibraryState, Tenant, TenantError, TenantKind,
-    person_by_id, person_by_username, resolve_tenant_slug,
+    namespace_name, person_by_id, person_by_username, resolve_tenant_slug,
 };
 
 /// Caller authorization and tenant identity for reading or exporting the audit log.
@@ -276,7 +276,7 @@ async fn build_audit_context(
     person_filter: Option<&str>,
 ) -> Result<AuditContext, SpaceAccessError> {
     let tenant_id = require_stored_id(&tenant.id)?;
-    let tenant_name = tenant.name;
+    let tenant_name = namespace_name(caller.tenant_kind, tenant.name).name;
     let caller_person_id = require_stored_id(caller.person_id())?;
     let caller_name = people_names(
         transaction,
