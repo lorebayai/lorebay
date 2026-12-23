@@ -9,7 +9,7 @@ use std::net::IpAddr;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::Arc;
 use std::thread::available_parallelism;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 use anyhow::{Context, anyhow};
@@ -17,7 +17,7 @@ use lorebay_config::SectionsError;
 use lorebay_core::{
     CliSignInEndReason, OrgRole, Person, TenantError, TenantKind, format_cli_sign_in_ended,
 };
-use lorebay_database::Database;
+use lorebay_database::{Database, DatabaseTimeout, WriteError, rolled_back_code};
 use lorebay_http::{RateLimitStore, address_key};
 use lorebay_storage::KeyProvider;
 use lorebay_types::{Clock, HashKey, LimiterKey, Parts, Secret, sha256_hex, unix_millis};
@@ -27,21 +27,20 @@ use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, Set, Tra
 use thiserror::Error;
 use tokio::spawn;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
+use tracing::warn;
 use typed_builder::TypedBuilder;
 use url::Url;
 
 use super::access::{
     AccessError, PersonCaller, PersonSignIn, account_has_active_person, linked_caller_person,
-    linked_person, lock_account_link, tenant_kind,
+    linked_person, lock_account_link, save_use, tenant_kind,
 };
 use super::account_deletion::refuse_deleted_account;
 use super::authorization::CLI_CLIENT_ID;
 use super::client_document::ClientDocumentReads;
 use super::mcp_resource;
 use super::session::{SESSION_IDLE_MILLIS, session_idle_cutoff};
-use super::stored::{
-    DAY_MILLIS, require_stored_id, stored_id, stored_time, truncate_hour, wire_time,
-};
+use super::stored::{require_stored_id, stored_id, stored_time, truncate_hour, wire_time};
 use super::tenant_deletion::{
     end_agent_sign_ins, end_browser_session, end_locked_browser_session, end_person_sign_ins,
 };
@@ -65,9 +64,12 @@ use crate::repository::person_sign_in::{PersonSignInRepository, decode_end_reaso
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 use crate::repository::session::SessionRepository;
 use crate::state::rate_window;
-use crate::{AccountStore, AuthState, Config, OrgTenant, OutsideTokens, SetupLinkUsedCallback};
+use crate::{
+    AccountStore, AuthState, CLI_INACTIVITY_SECONDS, Config, OrgTenant, OutsideTokens,
+    SetupLinkUsedCallback,
+};
 
-pub(super) const CLI_INACTIVITY_MILLIS: i64 = 90 * DAY_MILLIS;
+pub(super) const CLI_INACTIVITY_MILLIS: i64 = CLI_INACTIVITY_SECONDS as i64 * 1000;
 const REFRESH_REUSED_REASON: &str = "refresh_reused";
 const SIGNED_OUT_REASON: &str = "signed_out";
 
@@ -135,6 +137,8 @@ pub struct Identity {
     pub(crate) sign_up_window: FixedRateLimit,
     pub(crate) device_window: FixedRateLimit,
     pub(crate) device_verification_window: FixedRateLimit,
+    /// The least time between two saves of an agent sign-in's last use.
+    pub(crate) agent_use_saved_every: Duration,
     #[builder(default = Arc::new(Notify::new()))]
     pub(crate) account_changes: Arc<Notify>,
     #[builder(default = password_check_slots())]
@@ -212,6 +216,7 @@ impl Identity {
             .sign_up_window(sign_up)
             .device_window(device)
             .device_verification_window(device_verification)
+            .agent_use_saved_every(config.agent_use_saved_every)
             .setup_link_used(parts.get::<Arc<dyn SetupLinkUsedCallback>>())
             .build())
     }
@@ -1125,14 +1130,13 @@ pub(crate) async fn verify(
     )
     .await?;
     let current_hour = truncate_hour(now);
-    if truncate_hour(wire_time(sign_in.last_used_at)) != current_hour {
-        let write = database.begin_write().await?;
-        PersonSignInRepository::builder()
-            .connection(&write)
-            .build()
-            .touch_last_used(sign_in.id, stored_time(current_hour)?)
-            .await?;
-        database.commit_write(write).await?;
+    if truncate_hour(wire_time(sign_in.last_used_at)) < current_hour {
+        save_use(database, async |write| {
+            let sign_ins = PersonSignInRepository::builder().connection(write).build();
+            let hour = stored_time(current_hour)?;
+            Ok(sign_ins.touch_last_used(sign_in.id, hour).await?)
+        })
+        .await;
     }
     Ok(PersonCaller::builder()
         .expires_at(
@@ -1220,7 +1224,31 @@ async fn end_idle_cli_sign_in(
     issuer: &str,
     clock: &dyn Clock,
 ) -> Result<Model, LoginError> {
-    let write = database.begin_write().await?;
+    // One more try: a rolled-back check saved nothing, and the next one rereads the row.
+    for attempt in 1..=2 {
+        // A wait for a connection fails here and is never tried again.
+        let write = database.begin_write().await?;
+        let opened = Instant::now();
+        match end_idle_in(database, write, sign_in, issuer, clock).await {
+            Err(error) if let Some(code) = rolled_back_code(&error) => {
+                let open_ms = opened.elapsed().as_millis();
+                warn!(code, open_ms, attempt, "sign-in check rolled back");
+            }
+            answer => return answer,
+        }
+    }
+    Err(LoginError::Internal(
+        WriteError::<DbErr>::Timeout(DatabaseTimeout).into(),
+    ))
+}
+
+async fn end_idle_in(
+    database: &Database,
+    write: DatabaseTransaction,
+    sign_in: &Model,
+    issuer: &str,
+    clock: &dyn Clock,
+) -> Result<Model, LoginError> {
     if let Err(error) =
         lock_account_link(&write, sign_in.account_id, &sign_in.tenant_id.to_string()).await
     {

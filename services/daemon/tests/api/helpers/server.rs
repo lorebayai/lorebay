@@ -43,8 +43,8 @@ pub use start::{TestIssuer, link_org, start};
 pub struct Settings {
     #[builder(default = 900)]
     pub access_seconds: u64,
-    #[builder(default = 2_592_000)]
-    pub refresh_seconds: u64,
+    #[builder(default = None, setter(strip_option))]
+    pub refresh_seconds: Option<u64>,
 }
 
 pub struct Server {
@@ -177,7 +177,9 @@ impl Server {
     pub async fn start_with_settings(settings: Settings) -> Self {
         Self::configured(|config| {
             config["identity"]["access_token_lifetime_seconds"] = json!(settings.access_seconds);
-            config["identity"]["refresh_token_lifetime_seconds"] = json!(settings.refresh_seconds);
+            if let Some(seconds) = settings.refresh_seconds {
+                config["identity"]["refresh_token_lifetime_seconds"] = json!(seconds);
+            }
         })
         .await
     }
