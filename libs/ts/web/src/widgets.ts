@@ -27,9 +27,17 @@ export const widgets = {
   },
 } as const satisfies Record<WidgetId, FilesWidgetDefinition>;
 
+export const homeSourceNames = [
+  "waiting",
+  "seen",
+  "feed",
+  "agents",
+  "results",
+  "done",
+] as const;
+
 /** A read that fills Home widgets; each is made at most once per page. */
-export type HomeSource =
-  "waiting" | "seen" | "feed" | "agents" | "results" | "done";
+export type HomeSource = (typeof homeSourceNames)[number];
 
 export interface HomeWidgetDefinition {
   readonly view: WidgetKind;
