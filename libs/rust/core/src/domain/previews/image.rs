@@ -13,10 +13,10 @@ use image::codecs::webp::WebPDecoder;
 use image::imageops::crop_imm;
 use image::metadata::LoopCount;
 use image::{
-    AnimationDecoder, Delay, DynamicImage, Frames, ImageDecoder, ImageFormat, ImageReader, Limits,
-    RgbaImage, guess_format,
+    AnimationDecoder, Delay, DynamicImage, Frames, ImageDecoder, ImageError, ImageFormat,
+    ImageReader, Limits, RgbaImage, guess_format,
 };
-use lorebay_renderer::{Facts, Pack, RenditionKind, add_still, encode, write_pack};
+use lorebay_renderer::{Encoded, Facts, Pack, RenditionKind, add_still, encode, write_pack};
 use png::{BitDepth, ColorType, Encoder, EncodingError};
 
 use super::image_process::MEMORY_LIMIT;
@@ -28,7 +28,7 @@ pub(super) const DISPLAY_LONG_SIDE: u32 = 4_096;
 pub(super) fn still(source: &[u8]) -> Result<Option<Rendition>> {
     let picture = first_picture(source)?;
     let facts = size_facts(picture.width(), picture.height());
-    still_of(picture, &facts)
+    still_of(picture, &facts, encode)
 }
 
 /// `None` when no size of the display fits its bound.
@@ -53,9 +53,13 @@ pub(super) fn display(source: &[u8]) -> Result<Option<Rendition>> {
     Ok(None)
 }
 
-pub(super) fn still_of(picture: DynamicImage, facts: &Facts) -> Result<Option<Rendition>> {
+pub(super) fn still_of(
+    picture: DynamicImage,
+    facts: &Facts,
+    encoder: fn(&DynamicImage) -> Result<Encoded, ImageError>,
+) -> Result<Option<Rendition>> {
     let mut pack = Pack::default();
-    add_still(&mut pack, picture, encode)?;
+    add_still(&mut pack, picture, encoder)?;
     fitted(pack, (RenditionKind::Still, STILL_PARTS), facts)
 }
 

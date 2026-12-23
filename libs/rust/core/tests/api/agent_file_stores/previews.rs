@@ -30,7 +30,9 @@ pub(super) async fn record_text(store: &StoreFixture, file: &AgentFileStore) -> 
     let state = released(&store.fixture);
     make_render_jobs(store, file).await;
     let runner = dispatch(store, &state).await;
-    let recorded = |event: &Event| is_change(event) && names_file(event, file);
+    let recorded = |event: &Event| {
+        is_change(event) && names_file(event, file) && event.metadata["rendition"] == "text"
+    };
     wait_for_events(&store.fixture.database, 1, recorded)
         .await
         .unwrap();
@@ -113,14 +115,14 @@ async fn get_file_preview_refuses_an_erased_version() {
 }
 
 #[tokio::test]
-async fn dispatch_records_plain_text_with_its_event() {
+async fn dispatch_records_text_with_its_event() {
     with_blob_stores(async |store| {
         let fixture = &store.fixture;
         fixture.space().await;
         let state = released(fixture);
         let task = new_task(&state, &fixture.agent, "Preview text").await;
         let runner = dispatch(store, &state).await;
-        let file = uploaded_named(store, &task, "notes.txt", b"ok").await;
+        let file = uploaded_named(store, &task, "data.csv", b"ok").await;
         make_render_jobs(store, &file).await;
         let changes = wait_for_changes(fixture, 1).await;
         runner.stop().await;
@@ -169,7 +171,7 @@ async fn dispatch_retries_a_lapsed_attempt_and_fails_the_third() {
         let state = released(fixture);
         let task = new_task(&state, &fixture.agent, "Retry previews").await;
         let mut files = Vec::new();
-        for (name, attempts) in [("lapsed.txt", 1), ("spent.txt", 3)] {
+        for (name, attempts) in [("lapsed.csv", 1), ("spent.csv", 3)] {
             let file = uploaded_named(store, &task, name, b"ok").await;
             make_render_jobs(store, &file).await;
             lapse_text_claim(fixture, &file, attempts).await;

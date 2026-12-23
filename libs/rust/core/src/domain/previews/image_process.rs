@@ -1,5 +1,5 @@
-//! Converts images and SVGs in a short-lived child process of the running executable, so a crafted file fails its own
-//! preview and nothing else.
+//! Converts images and SVGs, and draws the stills of text files, in a short-lived child process of the running
+//! executable, so a crafted file fails its own preview and nothing else.
 
 use std::env::{self, ArgsOs};
 use std::io::{self, Read, Write};
@@ -21,7 +21,7 @@ use super::super::agent_file_stores::version_bytes;
 use super::dispatch::AttemptFailure;
 use super::kinds::{PREVIEW_SIZE_LIMIT, PreviewFileKind, rendition_name};
 use super::renditions::Rendition;
-use super::{image, svg};
+use super::{image, svg, text_still};
 use crate::FileStreams;
 use crate::entity::space_agent_file_version as version;
 
@@ -30,13 +30,13 @@ pub(super) const MEMORY_LIMIT: u64 = 512_000_000;
 
 /// Runs the image converter when this process was started as Core's converter child, and answers `None` otherwise.
 /// A Host calls it first in `main`, before it parses arguments, loads configuration or starts Tokio, and returns the
-/// result when there is one. Without the call its image and SVG previews fail.
+/// result when there is one. Without the call its image and SVG previews, and the stills of its text files, fail.
 pub fn run_image_child() -> Option<Result<()>> {
     let mut arguments = env::args_os().skip(1);
     (arguments.next()? == CHILD_ARGUMENT).then(|| run_child(arguments))
 }
 
-/// The `still` or `display` of an image or SVG version, converted in a child that ends with this future.
+/// A `still` or `display` of a version, converted in a child that ends with this future.
 pub(super) async fn convert(
     streams: &FileStreams,
     row: &version::Model,
@@ -102,6 +102,13 @@ fn run_child(mut arguments: Skip<ArgsOs>) -> Result<()> {
         (PreviewFileKind::Image, Some("still")) => image::still(&source),
         (PreviewFileKind::Svg, Some("display")) => svg::display(&source),
         (PreviewFileKind::Svg, Some("still")) => svg::still(&source),
+        (
+            PreviewFileKind::Code
+            | PreviewFileKind::Json
+            | PreviewFileKind::Markdown
+            | PreviewFileKind::PlainText,
+            Some("still"),
+        ) => text_still::still(&source, kind),
         _ => Err(anyhow!("no image converter for this job")),
     }?;
     answer(converted)

@@ -58,7 +58,8 @@ pub fn encode(image: &DynamicImage) -> Result<Encoded, ImageError> {
     Ok(Encoded::builder().media_type(JPEG).bytes(bytes).build())
 }
 
-pub(crate) fn encode_png(image: &DynamicImage) -> Result<Encoded, ImageError> {
+/// A PNG.
+pub fn encode_png(image: &DynamicImage) -> Result<Encoded, ImageError> {
     let rgba = image.to_rgba8();
     let mut bytes = Vec::new();
     PngEncoder::new(&mut bytes).write_image(
