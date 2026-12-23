@@ -1,5 +1,16 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import { Icon } from "@lorebay/ui/icon";
+import {
+  Menu,
+  MenuContent,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuTrigger,
+} from "@lorebay/ui/menu";
+import { ChevronDown } from "lucide-react";
+
 import {
   NamedOrderMotion,
   motionReduced,
@@ -111,6 +122,8 @@ interface TasksListCommonProps extends SceneNavigation {
     filtered: boolean;
     loading?: TaskGroup;
     failed?: TaskGroup;
+    /** Where the unopened results past the first page are. */
+    moreUnopened?: string;
     onMore: (group: TaskGroup) => void;
   };
   /** Filter fields the page builds; without it the view derives them from tasks. */
@@ -303,6 +316,57 @@ const taskSorts = [
   { value: "newest", label: "Newest first" },
   { value: "oldest", label: "Oldest first" },
 ];
+// The most rows a group shows at once; past it the list needs search and counts.
+const pageRows = 20;
+
+function PresetMenu({
+  phone,
+  value,
+  onValue,
+}: {
+  phone: boolean;
+  value: string | undefined;
+  onValue: (group: TaskGroup | undefined) => void;
+}) {
+  const t = useTranslations();
+  const presets = [
+    { value: "active", label: t("web.tasks.active") },
+    { value: "done", label: groupNames.done },
+    { value: "canceled", label: groupNames.canceled },
+  ];
+  return (
+    <Menu presentation={phone ? "sheet" : "popover"}>
+      <MenuTrigger
+        render={<Button variant="secondary" size={phone ? "touch" : "md"} />}
+      >
+        {
+          (presets.find((preset) => preset.value === value) ?? presets[0])
+            ?.label
+        }
+        <Icon icon={ChevronDown} />
+      </MenuTrigger>
+      <MenuContent aria-label="Tasks shown">
+        <MenuRadioGroup
+          value={value ?? ""}
+          onValueChange={(next) => {
+            onValue(next === "done" || next === "canceled" ? next : undefined);
+          }}
+        >
+          {presets.map((preset) => (
+            <MenuRadioItem
+              key={preset.value}
+              value={preset.value}
+              closeOnSelect
+            >
+              {preset.label}
+            </MenuRadioItem>
+          ))}
+        </MenuRadioGroup>
+      </MenuContent>
+    </Menu>
+  );
+}
+
 function filterValue(task: Task, key: FilterKey) {
   switch (key) {
     case "agent":
@@ -645,6 +709,22 @@ function ScopedTasksList(props: TasksListViewProps) {
     intent: orderIntent,
     select: selectOrder,
   } = useNamedOrderMotion(address.sort);
+  const t = useTranslations();
+  const long = order.some(
+    (key) =>
+      Math.max(
+        served?.counts[key] ?? 0,
+        tasks.filter((task) => task.group === key && !task.pastDone).length,
+      ) > pageRows,
+  );
+  const narrowed =
+    !!address.query ||
+    Object.values(address.filters).some((values) => values.length > 0);
+  // The controls stay once drawn, so clearing a search can't remove the field in use.
+  const [wasLong, setWasLong] = useState(long);
+  if (long && !wasLong) setWasLong(true);
+  const [wasNarrowed, setWasNarrowed] = useState(narrowed);
+  if (narrowed && !wasNarrowed) setWasNarrowed(true);
 
   // The Board sizes itself in a child layout effect before the page restores its position.
   useLayoutEffect(() => {
@@ -715,6 +795,37 @@ function ScopedTasksList(props: TasksListViewProps) {
     const number = Math.max(served?.counts[key] ?? 0, loaded);
     return number ? [{ key, number }] : [];
   });
+  const waiting = tasks.filter(({ group }) => group === "waiting");
+  const allOnReader =
+    waiting.length > 0 &&
+    waiting.length >= (served?.counts.waiting ?? 0) &&
+    waiting.every((task) => isWaitingOnReader(task, reader, readerId));
+  const heading = (key: TaskGroup) =>
+    key === "waiting" && allOnReader
+      ? t("web.tasks.waitingOnYou")
+      : groupNames[key];
+  const presetHeld =
+    group === groupNames.done
+      ? "done"
+      : group === groupNames.canceled
+        ? "canceled"
+        : undefined;
+  const paged = long || wasLong;
+  const toolbar =
+    sidePanel || board || paged || narrowed || wasNarrowed || !!group;
+  const strip = sidePanel ? phone : board || paged || !!group;
+  const stripCounts = board
+    ? groupCounts
+    : groupCounts.filter(({ key }) => key !== "done" && key !== "canceled");
+  function setPreset(preset: TaskGroup | undefined) {
+    onAddress({
+      ...address,
+      filters: {
+        ...address.filters,
+        group: preset ? [groupNames[preset]] : [],
+      },
+    });
+  }
   function setGroup(group: TaskGroup) {
     const label = groupNames[group];
     onAddress({
@@ -816,7 +927,8 @@ function ScopedTasksList(props: TasksListViewProps) {
       </Button>
     </div>
   );
-  const controls = !mapped && (tasks.length > 0 || served?.filtered) && (
+  const hasRows = tasks.length > 0 || !!served?.filtered;
+  const controls = !mapped && hasRows && toolbar && (
     <>
       <div
         data-section-search=""
@@ -890,9 +1002,16 @@ function ScopedTasksList(props: TasksListViewProps) {
         ></ListToolbar>
         {!phone && changesAction}
       </div>
-      {(phone || board) && groupCounts.length > 0 && (
+      {strip && groupCounts.length > 0 && (
         <div className={css.counts} role="group" aria-label="Task groups">
-          {groupCounts.map(({ key, number }) => (
+          {!board && !sidePanel && (
+            <PresetMenu
+              phone={phone}
+              value={group ? presetHeld : "active"}
+              onValue={setPreset}
+            />
+          )}
+          {stripCounts.map(({ key, number }) => (
             <Link
               key={key}
               variant="inline"
@@ -903,7 +1022,7 @@ function ScopedTasksList(props: TasksListViewProps) {
                 setGroup(key);
               }}
             >
-              <strong>{number}</strong> {groupNames[key]}
+              <strong>{number}</strong> {heading(key).toLocaleLowerCase()}
             </Link>
           ))}
         </div>
@@ -1091,6 +1210,46 @@ function ScopedTasksList(props: TasksListViewProps) {
           </RowGroup>
         </TaskFold>
       );
+    const unopened = items.filter((task) => task.unopened);
+    if (key === "done" && unopened.length > 0) {
+      const rest = items.filter((task) => !task.unopened);
+      const past = unopened.some((task) => task.pastDone);
+      const restCount = Math.max(
+        (total ?? 0) - unopened.filter((task) => !task.pastDone).length,
+        rest.length,
+      );
+      return (
+        <Group
+          key={key}
+          title={groupNames.done}
+          count={past ? undefined : count}
+        >
+          <RowGroup>
+            {unopened.map(row)}
+            {restCount > 0 && (
+              <TaskFold
+                key={defaultOpen ? "open" : "shut"}
+                label={
+                  past ? t("web.tasks.moreDone") : `${String(restCount)} done`
+                }
+                defaultOpen={defaultOpen}
+              >
+                <PagedRows
+                  {...paging}
+                  rows={rest}
+                  total={total === undefined ? undefined : restCount}
+                />
+              </TaskFold>
+            )}
+          </RowGroup>
+          {served?.moreUnopened && (
+            <Link variant="inline" href={served.moreUnopened}>
+              {t("web.tasks.moreInInbox")}
+            </Link>
+          )}
+        </Group>
+      );
+    }
     if (first && (key === "planned" || key === "done")) {
       const burst =
         !served && key === "planned" ? items.find((task) => task.burst) : null;
@@ -1103,7 +1262,7 @@ function ScopedTasksList(props: TasksListViewProps) {
         );
         const toStart = batch.filter((task) => task.group === "planned").length;
         return (
-          <Group key={key} title={groupNames[key]} count={count}>
+          <Group key={key} title={heading(key)} count={count}>
             <RowGroup>
               <TaskFold
                 label={`${burst.agent} planned ${String(batch.length)} for ${burst.goalLabel ?? "this space"}, ${String(batch.length - toStart)} started, ${String(toStart)} to start`}
@@ -1142,7 +1301,7 @@ function ScopedTasksList(props: TasksListViewProps) {
       return (
         <Group
           key={key}
-          title={groupNames[key]}
+          title={heading(key)}
           count={Math.max(total ?? 0, review.length)}
           headingDetail={oldestWait(review, { more: hasMore, readerId })}
         >
@@ -1171,7 +1330,7 @@ function ScopedTasksList(props: TasksListViewProps) {
       );
     }
     return (
-      <Group key={key} title={groupNames[key]} count={count}>
+      <Group key={key} title={heading(key)} count={count}>
         <PagedRows {...paging} />
       </Group>
     );

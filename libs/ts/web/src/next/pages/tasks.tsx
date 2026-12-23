@@ -1,7 +1,9 @@
 import { host } from "@host";
 
+import { listInbox } from "../../api/notifications";
 import { listSpaceMembers } from "../../api/objects";
-import { listTasks } from "../../api/tasks";
+import { listTasks, readTask, type TaskSummary } from "../../api/tasks";
+import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
 import { gate } from "../../server/gate";
@@ -17,9 +19,53 @@ import {
   SpacePageFailure,
 } from "./space-page";
 import { TasksClient } from "./tasks-client";
-import { apiInput, tasksQuery, type TasksSearch } from "./tasks-data";
+import {
+  apiInput,
+  tasksQuery,
+  type TasksAnswer,
+  type TasksQuery,
+  type TasksSearch,
+} from "./tasks-data";
 
 type Params = { namespace: string; space: string };
+
+// The list leaves out a task Done past seven days, so an unopened one is read by itself.
+async function readUnopened(
+  scope: Params,
+  spaceId: string,
+  { items }: TasksAnswer,
+  query: TasksQuery,
+  address: string,
+) {
+  const skip = (error: unknown) => {
+    endSessionOnRefusal(error, address);
+    return undefined;
+  };
+  const finished = await call(listInbox, {
+    namespace: scope.namespace,
+    space: spaceId,
+    new_work: true,
+    limit: 20,
+  }).catch(skip);
+  const listed = new Map(items.map((task) => [task.task_id, task]));
+  // Only the server can apply a filter to a task the list didn't give.
+  const filtered = Object.values({ ...query, group: undefined }).some(Boolean);
+  const tasks = await Promise.all(
+    (finished?.items ?? []).map(async ({ record_id }) => {
+      if (!record_id) return undefined;
+      const task: TaskSummary | undefined =
+        listed.get(record_id) ??
+        (filtered
+          ? undefined
+          : await call(readTask, { ...scope, task: record_id }).catch(skip));
+      return task?.group === "done" || task?.group === null ? task : undefined;
+    }),
+  );
+  return {
+    unopened: tasks.filter((task) => task !== undefined),
+    moreUnopened: !!finished?.next_cursor,
+  };
+}
 
 async function readTasks(scope: Params, search: TasksSearch, address: string) {
   const query = tasksQuery(search);
@@ -33,9 +79,13 @@ async function readTasks(scope: Params, search: TasksSearch, address: string) {
       },
     ),
   ]);
+  const finished = isReleased("inbox", page.navigation.released)
+    ? await readUnopened(scope, page.space.id, answer, query, address)
+    : { unopened: [], moreUnopened: false };
   return {
     kind: "open",
     ...page,
+    ...finished,
     query,
     answer,
     members,
@@ -62,6 +112,7 @@ async function TasksPage({
   if (result.value.kind === "notice") return <LinkNoticePage />;
   const { namespace, space, query, answer, members, navigation, readAt } =
     result.value;
+  const { unopened, moreUnopened } = result.value;
   redirectToCurrentSpace(address, "tasks", await params, space);
   return (
     <>
@@ -79,6 +130,8 @@ async function TasksPage({
         query={query}
         first={answer}
         readAt={readAt}
+        unopened={unopened}
+        moreUnopened={moreUnopened}
         people={
           members?.items.map(({ person: { username, name } }) => ({
             value: username,

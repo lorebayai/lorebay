@@ -309,6 +309,18 @@ function TasksListScenario({
           addressedSpace,
         ),
     );
+    if (state === "unopened")
+      return initial.map((task) =>
+        task.key === "T-51"
+          ? {
+              ...task,
+              unopened: true,
+              pastDone: true,
+              age: "9 d",
+              minutes: 12_960,
+            }
+          : task,
+      );
     return state === "accept"
       ? initial.map((task) =>
           task.key === "T-19"
