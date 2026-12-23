@@ -162,6 +162,7 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "GET",
         "/v1/namespaces/{namespace}/spaces/{space}/join-prompt",
     ),
+    ("GET", "/v1/namespaces/{namespace}/figures/{figure}"),
     ("GET", "/v1/namespaces/{namespace}/files"),
     ("GET", "/v1/namespaces/{namespace}/people"),
     ("GET", "/v1/namespaces/{namespace}/requests"),
@@ -497,6 +498,7 @@ impl Target {
             .replace("{space}", text(&self.space, "slug")?)
             .replace("{task}", text(&self.task, "key")?)
             .replace("{item}", "V-1")
+            .replace("{figure}", "done-lately")
             .replace("{goal}", text(&self.goal, "key")?)
             .replace("{entry}", text(&self.entry, "key")?)
             .replace("{key}", text(&self.entry, "key")?)

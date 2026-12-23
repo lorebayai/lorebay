@@ -49,7 +49,7 @@ pub async fn list_latest_results(
     let after = after(&binding, options.cursor.as_deref())?;
     state
         .run_read(caller, "list_files", CallTarget::None, async |handle| {
-            let spaces = open_spaces(state, handle, caller).await?;
+            let spaces = open_spaces(state, handle, caller, "list_files").await?;
             let mut rows = result_rows(
                 handle.transaction(),
                 spaces.keys().copied(),
@@ -83,10 +83,11 @@ fn after(
 }
 
 /// The person's joined spaces that are live, unarchived and open to them by the host's policy.
-async fn open_spaces(
+pub(super) async fn open_spaces(
     state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
+    operation: &'static str,
 ) -> Result<HashMap<Uuid, SpaceIdentity>, AgentFileError> {
     let tx = handle.transaction();
     let joined: Vec<Uuid> = member::Entity::find()
@@ -113,7 +114,7 @@ async fn open_spaces(
         .map(|space| {
             CallContext::builder()
                 .caller(caller)
-                .operation(CallOperation::Read("list_files"))
+                .operation(CallOperation::Read(operation))
                 .target(CallTarget::Space(space))
                 .build()
         })
