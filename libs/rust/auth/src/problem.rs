@@ -22,6 +22,7 @@ use serde::de::DeserializeOwned;
 use typed_builder::TypedBuilder;
 use url::Position;
 
+use crate::account_store::AccountChangeError;
 use crate::domain::access::AccessError;
 use crate::domain::authorization::AuthorizationError;
 use crate::domain::caller::{BrowserCallerError, PersonCallerError};
@@ -199,23 +200,39 @@ impl From<EmailChangeError> for AuthProblem {
         match error {
             EmailChangeError::AccountDeleted => account_deleted().into(),
             EmailChangeError::Caller(error) => error.into(),
-            EmailChangeError::EmailUnavailable => Problem::builder()
-                .code(PROFILE_EMAIL_UNAVAILABLE)
-                .detail(error.to_string())
-                .build()
-                .into(),
             EmailChangeError::Idempotency(error) => idempotency_problem(error),
             EmailChangeError::NotFound => not_found_problem().into(),
-            EmailChangeError::ProviderSignInRequired => Problem::builder()
-                .code(SESSION_PROVIDER_SIGN_IN_REQUIRED)
-                .detail(error.to_string())
-                .build()
-                .into(),
+            EmailChangeError::Store(error) => account_change_problem(error),
             EmailChangeError::Unavailable(error) => {
                 internal_problem(error.as_ref(), "email change").into()
             }
-            EmailChangeError::Unsupported => feature_unsupported("email_change").into(),
         }
+    }
+}
+
+fn account_change_problem(error: AccountChangeError) -> AuthProblem {
+    match error {
+        AccountChangeError::AccountDeleted => account_deleted().into(),
+        AccountChangeError::EmailUnavailable => Problem::builder()
+            .code(PROFILE_EMAIL_UNAVAILABLE)
+            .detail(error.to_string())
+            .build()
+            .into(),
+        AccountChangeError::KeyExpired => idempotency_problem(IdempotencyError::KeyExpired),
+        AccountChangeError::KeyReused => idempotency_problem(IdempotencyError::KeyReused),
+        AccountChangeError::NotFound => not_found_problem().into(),
+        AccountChangeError::PasswordRule { .. }
+        | AccountChangeError::PasswordUnchanged
+        | AccountChangeError::PlatformFailure => {
+            internal_problem(&AccountChangeError::PlatformFailure, "email change").into()
+        }
+        AccountChangeError::ProviderSignInRequired => Problem::builder()
+            .code(SESSION_PROVIDER_SIGN_IN_REQUIRED)
+            .detail(error.to_string())
+            .build()
+            .into(),
+        AccountChangeError::Unsettled => idempotency_problem(IdempotencyError::InProgress),
+        AccountChangeError::Unsupported => feature_unsupported("email_change").into(),
     }
 }
 

@@ -3,8 +3,7 @@ use std::time::{Duration, SystemTime};
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{AccountCall, CallerError, WriteOperation};
 use lorebay_http::{
-    Claim, IdempotencyError, IdempotencyKey, KeyedWrite, RecordedOutcome, claim_write,
-    find_outcome,
+    Claim, IdempotencyError, IdempotencyKey, KeyedWrite, RecordedOutcome, claim_write, find_outcome,
 };
 use lorebay_types::{Secret, unix_millis};
 use sea_orm::ActiveValue::{Set, Unchanged};
@@ -18,12 +17,12 @@ use super::account::account_scoped_record;
 use super::primary_key;
 use super::profile::{ProfileError, lock_profile_account};
 use super::stored::{DAY_MILLIS, stored_time};
-use super::write::{PreparedWrite, finish_write};
+use super::write::{PreparedWrite, finish_write, rollback};
+use crate::AuthState;
 use crate::account_store::{AccountChangeError, EmailChange, EmailChangeReason};
 use crate::entity::{account, account_email_change};
 use crate::repository::account::AccountRepository;
 use crate::repository::account_email_change::AccountEmailChangeRepository;
-use crate::AuthState;
 
 const CLAIM_TTL_MILLIS: i64 = 30_000;
 const PENDING_TTL_MILLIS: i64 = 24 * DAY_MILLIS;
@@ -47,18 +46,14 @@ pub(crate) enum EmailChangeError {
     AccountDeleted,
     #[error(transparent)]
     Caller(#[from] CallerError),
-    #[error("That address can't be used. Try another one.")]
-    EmailUnavailable,
     #[error(transparent)]
     Idempotency(#[from] IdempotencyError),
     #[error("account not found")]
     NotFound,
-    #[error("Sign in with your identity provider before changing this.")]
-    ProviderSignInRequired,
+    #[error(transparent)]
+    Store(AccountChangeError),
     #[error(transparent)]
     Unavailable(#[from] anyhow::Error),
-    #[error("This account store does not offer this change.")]
-    Unsupported,
 }
 
 impl From<DbErr> for EmailChangeError {
@@ -75,26 +70,6 @@ impl From<ProfileError> for EmailChangeError {
             ProfileError::Idempotency(error) => Self::Idempotency(error),
             ProfileError::NotFound => Self::NotFound,
             other => Self::Unavailable(other.into()),
-        }
-    }
-}
-
-impl From<AccountChangeError> for EmailChangeError {
-    fn from(error: AccountChangeError) -> Self {
-        match error {
-            AccountChangeError::AccountDeleted => Self::AccountDeleted,
-            AccountChangeError::EmailUnavailable => Self::EmailUnavailable,
-            AccountChangeError::KeyExpired => Self::Idempotency(IdempotencyError::KeyExpired),
-            AccountChangeError::KeyReused => Self::Idempotency(IdempotencyError::KeyReused),
-            AccountChangeError::NotFound => Self::NotFound,
-            AccountChangeError::PasswordRule { .. }
-            | AccountChangeError::PasswordUnchanged
-            | AccountChangeError::PlatformFailure => {
-                Self::Unavailable(AccountChangeError::PlatformFailure.into())
-            }
-            AccountChangeError::ProviderSignInRequired => Self::ProviderSignInRequired,
-            AccountChangeError::Unsettled => Self::Idempotency(IdempotencyError::InProgress),
-            AccountChangeError::Unsupported => Self::Unsupported,
         }
     }
 }
@@ -117,11 +92,6 @@ enum FinishSuccessDecision {
     Replayed(Option<Uuid>),
 }
 
-enum FinishFailureDecision {
-    ClaimLost,
-    Cleared,
-}
-
 pub(crate) async fn request_email_change(
     state: &AuthState,
     input: EmailChangeInput,
@@ -133,7 +103,20 @@ pub(crate) async fn request_email_change(
     let task_state = state.clone();
     // Spawn so a dropped HTTP request does not cancel an in-flight store call or its claim cleanup.
     let task = tokio::spawn(async move {
-        let outcome = call_store(&task_state, &input).await;
+        let account = input.account_id.to_string();
+        let session = input.session_id.map(|id| id.to_string());
+        let call = task_state.identity.account_store.change_email(
+            input.credential.as_ref(),
+            &account,
+            &input.address,
+            session.as_deref(),
+            input.key,
+            EmailChangeReason::Profile,
+        );
+        let outcome = match timeout(STORE_TIMEOUT, call).await {
+            Ok(result) => result,
+            Err(_) => Err(AccountChangeError::Unsettled),
+        };
         match outcome {
             Ok(email_change) => finish_success(&task_state, &input, claim, email_change).await,
             Err(error) => finish_failure(&task_state, &input, claim, error).await,
@@ -190,7 +173,9 @@ async fn acquire_in_tx(
     if let Some(keyed) = &input.keyed
         && let Some(outcome) = find_outcome(transaction, keyed).await?
     {
-        return Ok(AcquireDecision::Replayed(pending_id_from_outcome(&outcome)?));
+        return Ok(AcquireDecision::Replayed(pending_id_from_outcome(
+            &outcome,
+        )?));
     }
     let now_millis = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     let now = stored_time(now_millis)?;
@@ -206,32 +191,17 @@ async fn acquire_in_tx(
         .await??;
     let claim_id = primary_key();
     let claim_expires_at = stored_time(now_millis + CLAIM_TTL_MILLIS)?;
-    set_claim(transaction, input.account_id, Some((claim_id, claim_expires_at))).await?;
+    set_claim(
+        transaction,
+        input.account_id,
+        Some((claim_id, claim_expires_at)),
+    )
+    .await?;
     Ok(AcquireDecision::Claimed(ActiveClaim {
         claim_id,
         started_at: now,
         started_at_millis: now_millis,
     }))
-}
-
-async fn call_store(
-    state: &AuthState,
-    input: &EmailChangeInput,
-) -> Result<EmailChange, AccountChangeError> {
-    let account = input.account_id.to_string();
-    let session = input.session_id.map(|id| id.to_string());
-    let call = state.identity.account_store.change_email(
-        input.credential.as_ref(),
-        &account,
-        &input.address,
-        session.as_deref(),
-        input.key,
-        EmailChangeReason::Profile,
-    );
-    match timeout(STORE_TIMEOUT, call).await {
-        Ok(result) => result,
-        Err(_) => Err(AccountChangeError::Unsettled),
-    }
 }
 
 async fn finish_success(
@@ -334,9 +304,17 @@ async fn finish_failure(
     store_error: AccountChangeError,
 ) -> Result<Option<Uuid>, EmailChangeError> {
     let transaction = state.database.begin_write().await?;
-    let decision = finish_failure_in_tx(state, &transaction, input.account_id, claim).await;
-    match decision {
-        Ok(FinishFailureDecision::Cleared) => {
+    let cleared = async {
+        let account = lock_profile_account(state, &transaction, input.account_id, None).await?;
+        if !has_live_claim(&account, claim.claim_id, state.clock.now())? {
+            return Ok::<_, EmailChangeError>(false);
+        }
+        set_claim(&transaction, input.account_id, None).await?;
+        Ok(true)
+    }
+    .await;
+    match cleared {
+        Ok(true) => {
             finish_write::<_, EmailChangeError>(
                 &state.library,
                 transaction,
@@ -344,9 +322,9 @@ async fn finish_failure(
                 "email change clear claim",
             )
             .await?;
-            Err(EmailChangeError::from(store_error))
+            Err(EmailChangeError::Store(store_error))
         }
-        Ok(FinishFailureDecision::ClaimLost) => {
+        Ok(false) => {
             rollback(transaction, "email change failure claim lost").await;
             replay_or_in_progress(state, input.keyed.as_ref()).await
         }
@@ -358,23 +336,9 @@ async fn finish_failure(
                 "email change clear claim",
             )
             .await?;
-            Err(EmailChangeError::from(store_error))
+            Err(EmailChangeError::Store(store_error))
         }
     }
-}
-
-async fn finish_failure_in_tx(
-    state: &AuthState,
-    transaction: &DatabaseTransaction,
-    account_id: Uuid,
-    claim: ActiveClaim,
-) -> Result<FinishFailureDecision, EmailChangeError> {
-    let account = lock_profile_account(state, transaction, account_id, None).await?;
-    if !has_live_claim(&account, claim.claim_id, state.clock.now())? {
-        return Ok(FinishFailureDecision::ClaimLost);
-    }
-    set_claim(transaction, account_id, None).await?;
-    Ok(FinishFailureDecision::Cleared)
 }
 
 async fn store_pending_change(
@@ -449,17 +413,9 @@ async fn replay_or_in_progress(
 
 fn pending_id_from_outcome(outcome: &RecordedOutcome) -> Result<Option<Uuid>, EmailChangeError> {
     if outcome.status != 200 {
-        return Err(anyhow::anyhow!(
-            "unexpected email change outcome status {}",
-            outcome.status
-        )
-        .into());
+        return Err(
+            anyhow::anyhow!("unexpected email change outcome status {}", outcome.status).into(),
+        );
     }
     Ok(outcome.result_ids.first().copied())
-}
-
-async fn rollback(transaction: DatabaseTransaction, operation: &str) {
-    if let Err(error) = transaction.rollback().await {
-        tracing::warn!(%error, operation, "could not roll back email change transaction");
-    }
 }
