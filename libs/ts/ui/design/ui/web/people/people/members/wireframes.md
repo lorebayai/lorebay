@@ -15,7 +15,9 @@ The settings navigation holds Members, the audit log, Agents and each
 section a server adds, as the reader's access permits. A server's own
 fills sit at the head of Members (`membersHeader`), at each row's end
 (`memberRowEnd`) and below the list (`membersFooter`). Where a server
-fills none of them, nothing shows there.
+fills none of them, nothing shows there. While a footer's own filter
+shows only its rows, the list is hidden and the rows stand alone under
+the heading.
 
 Stories in Storybook
 

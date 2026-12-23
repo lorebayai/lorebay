@@ -24,7 +24,8 @@ import {
   Sparkles,
   Target,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useContext, useState, type ReactNode } from "react";
+import { SettingsHeading } from "../frame-context";
 import styles from "./link-notice-view.module.css";
 
 const kinds = {
@@ -104,6 +105,7 @@ export function LinkNoticeView({
   settings = false,
 }: LinkNoticeViewProps) {
   const t = useTranslations();
+  const settingsHeading = useContext(SettingsHeading);
   const record = object?.kind === "namespace" ? undefined : object;
   const kind = record && kinds[record.kind];
   const keyed = record?.title !== undefined && record.kind !== "space";
@@ -144,17 +146,22 @@ export function LinkNoticeView({
               space: record.space,
             })
           : t(kind.label));
-  // With no object, the title says all there is to say.
+  // With no object the title says it all; Settings draws its own, so say it below any other one.
   const body = membershipRequired ? (
     <Notice>{t("web.shell.linkNotice.notInSpace")}</Notice>
+  ) : object ? (
+    <>
+      <CapabilityLine cause="unsupported">
+        {t("web.shell.linkNotice.unsupported")}
+      </CapabilityLine>
+      <AgentSentence key={address} address={address} />
+    </>
   ) : (
-    object && (
-      <>
-        <CapabilityLine cause="unsupported">
-          {t("web.shell.linkNotice.unsupported")}
-        </CapabilityLine>
-        <AgentSentence key={address} address={address} />
-      </>
+    settings &&
+    settingsHeading !== title && (
+      <CapabilityLine cause="unsupported">
+        {t("web.shell.linkNotice.pageUnsupported")}
+      </CapabilityLine>
     )
   );
   const action = back && (

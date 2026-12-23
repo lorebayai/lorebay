@@ -17,7 +17,7 @@ Stories in Storybook
 
 A lead opens a person’s record to choose among the roles they may set. The
 picker gives each role's one-line description. Choosing Viewer opens the
-confirmation.
+confirmation. An agent's record has the same menu, with Contributor and Viewer.
 
 Stories in Storybook
 
