@@ -63,7 +63,7 @@ Every pull request must pass these jobs, then pass them again in the merge queue
   `bash ci/check-ring-ban.sh` (no `ring` in the workspace), then
   `bash ci/check-converter-c-ban.sh` (no C/C++ builds in preview converters).
 - `ci` runs `python3 -B ci/check-ci.py` to require every job to pass, reject
-  cancelled runs, and check `needs`, matrices and `.moon/ci-jobs.toml`.
+  cancelled runs, and check `needs`, job timeouts, matrices and `.moon/ci-jobs.toml`.
 
 Run a job's checks locally with the command its step runs, such as `moon run root:integration-batch -- libs`
 or `cargo test --workspace --exclude lorebay-cli --lib --bins --locked --features lorebay-server/entity-generation`.

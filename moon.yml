@@ -214,11 +214,15 @@ tasks:
     command: "python3 -B .moon/integration-batch.py integration"
     options:
       cache: false
+      # Buffered output hides which test hangs until the job ends.
+      outputStyle: "stream"
   integration-postgres-batch:
     toolchains: ["system"]
     command: "python3 -B .moon/integration-batch.py integration-postgres"
     options:
       cache: false
+      # Buffered output hides which test hangs until the job ends.
+      outputStyle: "stream"
   journeys:
     toolchains: ["javascript", "node", "typescript"]
     command: "pnpm --dir tests/e2e exec playwright test"

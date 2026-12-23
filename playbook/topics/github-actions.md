@@ -75,3 +75,5 @@ Imported by `.github/AGENTS.md`.
 - A job with nothing to do ends before it installs a toolchain or restores a
   cache.
 - Only `ci` gathers results; no job exists to plan for another.
+- Every job sets `timeout-minutes` to about twice its usual time, rounded to 5
+  and at least 10, so a stuck run stops soon.
