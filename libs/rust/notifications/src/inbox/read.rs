@@ -842,6 +842,7 @@ impl<'a> InboxReader<'a> {
             ) else {
                 continue;
             };
+            out.seen.extend(r.update.row.record_id);
             let item = RenderedUpdate {
                 fields: &r.fields,
                 kind: &r.kind,
@@ -1076,14 +1077,14 @@ impl ScanFilter {
 impl ScanState {
     /// Whether the scan keeps an update naming `record`; New for you keeps one a task.
     fn takes(
-        &mut self,
+        &self,
         delivered: Option<Delivered>,
         record: Option<Uuid>,
         tasks: &HashMap<Uuid, InboxTask>,
     ) -> bool {
         delivered != Some(Delivered::NewWork)
             || record.is_some_and(|id| {
-                tasks.get(&id).is_some_and(|task| task.new_for_reader) && self.seen.insert(id)
+                tasks.get(&id).is_some_and(|task| task.new_for_reader) && !self.seen.contains(&id)
             })
     }
 

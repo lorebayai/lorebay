@@ -635,6 +635,13 @@ fn parse_list_query(pairs: Vec<(String, String)>) -> Result<ParsedListQuery, Aut
             "Send either cursor or after, not both.",
         ));
     }
+    if raw.new_work == Some(true) && raw.unread == Some(false) {
+        errors.push(invalid_field(
+            "unread",
+            "invalid",
+            "New for you lists unread updates only.",
+        ));
+    }
     if !errors.is_empty() {
         return Err(validation_failed(errors).into());
     }
