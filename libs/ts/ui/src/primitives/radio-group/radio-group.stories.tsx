@@ -236,7 +236,7 @@ function WithoutScriptRows() {
         options={[
           { value: "rowanfield", label: "Rowanfield" },
           { value: "pinecrest", label: "Pinecrest" },
-          { value: "elena", label: "elena, your Personal namespace" },
+          { value: "elena", label: "Elena Ortiz's org" },
         ]}
       />
     </form>

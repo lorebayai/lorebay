@@ -193,7 +193,14 @@ async fn verify_wake_name_only(harness: &AuthHarness, alice: &Subject) -> Result
     .await?;
     wait_for_people_and_commits(harness, alice, ("alice-2", "Alice Three"), 5, WAKE_WAIT).await?;
     let commits = harness.take_records();
-    let expected = expected_propagation_commits(alice, vec![profile_record(alice.account)]);
+    assert_eq!(
+        harness.personal_tenant("alice-2").await?.name,
+        "Alice Three"
+    );
+    let expected = expected_propagation_commits(
+        alice,
+        vec![tenant_record(alice.personal), profile_record(alice.account)],
+    );
     assert_commits(&commits, &expected);
     Ok(())
 }
@@ -214,7 +221,10 @@ async fn verify_nothing_left(
     wait_for_people_and_commits(harness, bob, ("bob", "Bob Two"), 5, LONG_WAIT).await?;
     let commits = harness.take_records();
     runner.stop().await;
-    let expected = expected_propagation_commits(bob, vec![profile_record(bob.account)]);
+    let expected = expected_propagation_commits(
+        bob,
+        vec![tenant_record(bob.personal), profile_record(bob.account)],
+    );
     assert_commits(&commits, &expected);
     Ok(())
 }

@@ -13,7 +13,6 @@ use super::feed_query::{
     live_cards, readable_changes,
 };
 use super::mapping::scopes;
-use crate::LibraryState;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::live_database_now;
 use crate::domain::person_request_input::DeclineReason;
@@ -32,6 +31,7 @@ use crate::entity::{
     space_task as task, space_task_result as result, space_task_verdict as verdict,
 };
 use crate::repository::{RequestRelayRepository, TaskVerdictRepository};
+use crate::{LibraryState, NamespaceIdentity};
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use sea_orm::sea_query::{Expr, ExprTrait};
 
@@ -188,6 +188,18 @@ impl Words {
         read: impl FnOnce() -> T,
     ) -> Option<T> {
         self.cause(scopes).is_none().then(read)
+    }
+
+    pub fn namespace(
+        &self,
+        mut namespace: NamespaceIdentity,
+        scopes: impl IntoIterator<Item = Scope>,
+    ) -> NamespaceIdentity {
+        if self.cause(scopes).is_some() {
+            namespace.name = "Removed".into();
+            namespace.person_name = None;
+        }
+        namespace
     }
 
     pub fn identity(

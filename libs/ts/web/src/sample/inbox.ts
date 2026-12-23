@@ -1615,9 +1615,6 @@ export function ownAgentApprove(
 export function ownAgentApproval(
   scenario: OwnAgentCase,
   state: OwnAgentState = "waiting",
-  namespace: string = scenario === "create"
-    ? world.me.personal
-    : world.org.slug,
   channel = "in Lorebay",
 ): OwnAgentApproval {
   const creates = scenario === "create";
@@ -1655,7 +1652,7 @@ export function ownAgentApproval(
         ? "Share the Crew FAQ"
         : `Share ${String(count)} launch items`,
     facts: creates
-      ? [{ label: "Namespace", value: namespace }]
+      ? [{ label: "Namespace", value: `${ownAgentViewer.name}'s org` }]
       : items.length > 1
         ? [{ label: "Items", value: items.join(", ") }]
         : [],
@@ -1688,7 +1685,7 @@ export function ownAgentRequest(
     target: {
       spaceId: personal ? "" : "crew",
       section: "tasks",
-      title: personal ? namespace : "Crew launch",
+      title: personal ? `${ownAgentViewer.name}'s org` : "Crew launch",
       href: personal
         ? routePath("namespace", { namespace })
         : routePath("tasks", { namespace, space: "crew" }),

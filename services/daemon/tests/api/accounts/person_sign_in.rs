@@ -429,7 +429,7 @@ async fn log_out_ends_person_sign_in() {
         ended["detail"]
             .as_str()
             .unwrap()
-            .contains("Lorebay CLI was signed out.")
+            .contains("Command line on an unnamed computer was signed out.")
     );
     assert_oauth_error(
         server
@@ -1718,7 +1718,7 @@ async fn assert_browser_namespaces(server: &Server, access: &str, team_id: &str)
     let items = body["items"].as_array().unwrap();
     assert_eq!(items.len(), 2, "{body}");
     assert_eq!(items[0]["slug"], TEST_USERNAME);
-    assert_eq!(items[0]["name"], TEST_USERNAME);
+    assert_eq!(items[0]["name"], format!("{TEST_USERNAME}'s org"));
     assert_eq!(items[0]["kind"], "personal");
     assert_eq!(items[0]["role"], Value::Null);
     assert_eq!(items[0]["waiting"], 0);

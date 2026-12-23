@@ -8,7 +8,8 @@ import { initialMemberState, type MemberState } from "./space-access";
 import type { SpaceData } from "./space-settings-story";
 
 export const personalSpaceNamespace = {
-  name: world.me.personal,
+  name: `${world.me.name}'s org`,
+  person: world.me.name,
   initial: world.me.initial,
   href: routePath("namespace", { namespace: world.me.personal }),
 };
