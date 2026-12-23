@@ -3664,14 +3664,14 @@ async fn verify_token_keeps_unused_notice_when_its_use_predates_last_one() -> Re
         let (client, code) = register_and_authorize(&auth, token(&person)?, "Slow clock").await?;
         let exchanged = exchange_code_response(&auth, &client, &code).await?;
         let tool = response_json(exchanged, StatusCode::OK).await?;
-        verify_token(&parts, token(&tool)?).await?;
+        assert!(verify_token(&parts, token(&tool)?).await?.is_some());
         harness.clock.set(t0 + Duration::from_secs(45 * 86_400));
         super::tokens::run_cleanup(&auth).await?;
-        harness.take_records();
+        assert_unused_record(&harness, 1);
 
         // A server whose clock is behind saves a use older than the saved one.
         harness.clock.set(t0 - Duration::from_secs(1));
-        verify_token(&parts, token(&tool)?).await?;
+        assert!(verify_token(&parts, token(&tool)?).await?.is_some());
 
         harness.clock.set(t0 + Duration::from_secs(45 * 86_400 + 1));
         super::tokens::run_cleanup(&auth).await?;
