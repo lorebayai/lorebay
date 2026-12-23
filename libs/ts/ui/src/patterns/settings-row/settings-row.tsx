@@ -87,7 +87,11 @@ export function SettingsRow({
             </div>
           )}
           <InlineOverflow as="div" className={styles.value}>
-            {value}
+            {typeof value === "string" || typeof value === "number" ? (
+              <bdi>{value}</bdi>
+            ) : (
+              value
+            )}
             {hint != null && (empty || variant !== "columns") && (
               <div className={styles.hint}>{hint}</div>
             )}

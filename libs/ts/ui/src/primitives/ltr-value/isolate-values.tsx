@@ -4,7 +4,7 @@ import styles from "./ltr-value.module.css";
 
 // Request numbers, object keys, money and percentages.
 const value =
-  /(#\d+|\b[A-Z]{1,3}-\d+\b|[-+−]?[$€£¥]\d(?:[\d,.]*\d)?(?:[kKMB]\b)?|[-+−]?\d(?:[\d,.]*\d)?%)/u;
+  /(?<![\w/?=&.#-])(#\d+|[A-Z]{1,3}-\d+|[-+−]?[$€£¥]\d(?:[\d,.]*\d)?(?:[kKMB]\b)?|[-+−]?\d(?:[\d,.]*\d)?%)(?![\w-]|[.,]\d)/u;
 
 /** Keeps each ID and amount in free text whole and left-to-right. */
 export function isolateValues(text: string): ReactNode {

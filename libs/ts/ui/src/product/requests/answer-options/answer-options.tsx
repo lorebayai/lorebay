@@ -539,7 +539,7 @@ export function AnswerOptions({
         tabIndex={-1}
       >
         <StatusLabel {...(state.pick.option.outcome?.status ?? answered)} />
-        <span className={styles.meta}>
+        <span className={styles.meta} dir="auto">
           {isolateValues(labels.recorded(copy, state.time))}
         </span>
       </div>
