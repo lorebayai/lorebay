@@ -811,6 +811,8 @@ pub(crate) enum MemberCommand {
         sponsor: Option<String>,
         #[arg(long, value_enum, help = "New space role for the member")]
         role: Role,
+        #[arg(long, help = "Confirm making a person a Viewer without prompting")]
+        yes: bool,
     },
     /// List one page of people and their agents.
     List {

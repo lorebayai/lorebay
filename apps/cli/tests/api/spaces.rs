@@ -6,12 +6,14 @@ use std::iter::once;
 use std::process::Output;
 use tokio::time::timeout;
 
+use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    SECOND_USERNAME, Server, assert_json_error, assert_ok_destination_outside_bases,
-    assert_removal, assert_removed, assert_space_member, assert_success, assert_task_error,
-    assert_usage, body, create, list_items, output_args, team,
+    SECOND_USERNAME, Server, ask_question_request, assert_json_error,
+    assert_ok_destination_outside_bases, assert_removal, assert_removed, assert_space_member,
+    assert_success, assert_task_error, assert_usage, body, create, list_items, output_args,
+    space_path, team, terminal_answer,
 };
 
 #[tokio::test]
@@ -162,7 +164,7 @@ async fn member_change_changes_role_in_member_list() {
                 ))
                 .await,
         );
-        for role in ["contributor", "admin", "owner", "viewer"] {
+        for role in ["contributor", "admin", "owner"] {
             let changed = server
                 .run(&output_args(
                     mode,
@@ -205,6 +207,227 @@ async fn member_change_changes_role_in_member_list() {
         assert_removal(&removed, mode);
         assert_removed(&server, &space).await;
     }
+}
+
+async fn owned_goal(server: &Server, space: &str, title: &str) {
+    let set = [
+        "goal",
+        "set",
+        "--space",
+        space,
+        "--outcome",
+        title,
+        "--due",
+        "2099-12-05",
+        "--check",
+        "Ready",
+    ];
+    assert_success(&server.run_as(SECOND_USERNAME, &set).await);
+}
+
+async fn add_goal_owner(server: &Server, space: &str) {
+    let add = [
+        "member",
+        "add",
+        SECOND_USERNAME,
+        "--role",
+        "contributor",
+        "--space",
+        space,
+    ];
+    assert_success(&server.run(&add).await);
+    owned_goal(server, space, "Partner launch").await;
+}
+
+/// The second person owns two goals, one of them dropped, has a request waiting on them,
+/// and their agent has work.
+#[expect(
+    clippy::unwrap_used,
+    reason = "The setup requires the keys and person the server issued."
+)]
+async fn busy_member(server: &Server, space: &str) -> Vec<String> {
+    add_goal_owner(server, space).await;
+    owned_goal(server, space, "Old plan").await;
+    let dropped = [
+        "goal",
+        "drop",
+        "G-2",
+        "--space",
+        space,
+        "--reason",
+        "Not this year",
+        "--yes",
+    ];
+    assert_success(&server.run_as(SECOND_USERNAME, &dropped).await);
+    let agent = server.agent_as("Scribe", SECOND_USERNAME).await;
+    let keeper = server.agent("Keeper").await;
+    let base = space_path(space);
+    let call = async |path: String, body: Value, caller: &Value| {
+        let token = caller["access_token"].as_str();
+        server.json(Method::POST, &path, body, token).await
+    };
+    call(format!("{base}/goals/G-1/pursue"), Value::Null, &agent).await;
+    let started = create_task(server, space, &agent, "Draft the notes").await;
+    let parent = create_task(server, space, &keeper, "Launch").await;
+    let planned = json!({"title":"Check the links", "parent":parent["task_id"]});
+    let claimed = call(format!("{base}/tasks"), planned, &keeper).await;
+    let claim = format!(
+        "{base}/tasks/{}/claim",
+        claimed["task_id"].as_str().unwrap()
+    );
+    call(claim, Value::Null, &agent).await;
+    let withdrawn = ask_question_request(server, space, &agent).await;
+    let listed = server.run(&["person", "list", "--json"]).await;
+    assert_success(&listed);
+    let people = list_items(&listed);
+    let second = people.iter().find(|row| row["username"] == SECOND_USERNAME);
+    let question = json!({"to":second.unwrap()["id"], "question":"Ship it?"});
+    let waiting = call(format!("{base}/requests/ask"), question, &keeper).await;
+    [
+        format!("task show {}", started["key"].as_str().unwrap()),
+        format!("task show {}", claimed["key"].as_str().unwrap()),
+        "goal show G-1".to_owned(),
+        "goal show G-2".to_owned(),
+        format!("request show {}", withdrawn["key"].as_str().unwrap()),
+        format!("request show {}", waiting["key"].as_str().unwrap()),
+    ]
+    .into()
+}
+
+async fn busy_member_state(server: &Server, space: &str, reads: &[String]) -> Vec<Value> {
+    let mut state = Vec::new();
+    for read in reads {
+        let mut arguments: Vec<_> = read.split(' ').collect();
+        arguments.extend(["--space", space, "--json"]);
+        let shown = server.run(&arguments).await;
+        assert_success(&shown);
+        state.push(body(&shown));
+    }
+    let roster = server
+        .run(&["member", "list", "--space", space, "--json"])
+        .await;
+    assert_success(&roster);
+    state.extend(list_items(&roster));
+    state
+}
+
+fn assert_viewer_list(stderr: &str, username: &str) {
+    for line in [
+        format!("Goal G-1 Partner launch passes to {username} (@{username})."),
+        format!("Goal G-2 Old plan passes to {username} (@{username})."),
+        "Agent Scribe: 1 goals released, 1 tasks canceled, 1 planned tasks returned, 1 requests withdrawn."
+            .to_owned(),
+        format!("1 open request(s) pass to {username} (@{username})."),
+    ] {
+        assert!(stderr.contains(&line), "{line}: {stderr}");
+    }
+    assert!(!stderr.contains("leaves"), "{stderr}");
+}
+
+#[tokio::test]
+async fn member_change_to_viewer_lists_and_asks() {
+    let server = team().await;
+    let space = create(&server, "Team").await;
+    let reads = busy_member(&server, &space).await;
+    let args = [
+        "member",
+        "change",
+        SECOND_USERNAME,
+        "--space",
+        &space,
+        "--role",
+        "viewer",
+    ];
+    let before = busy_member_state(&server, &space, &reads).await;
+    let refused = terminal_answer(&server, &args, b"n\n").await;
+    assert_eq!(busy_member_state(&server, &space, &reads).await, before);
+    assert_eq!(refused.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert_viewer_list(&stderr, &server.username);
+    let question = format!("Make {SECOND_USERNAME} a Viewer of {space}? [y/N]");
+    assert!(stderr.contains(&question), "{stderr}");
+    let changed = terminal_answer(&server, &args, b"y\n").await;
+    assert_success(&changed);
+    assert_viewer_list(&String::from_utf8_lossy(&changed.stderr), &server.username);
+    let after = busy_member_state(&server, &space, &reads).await;
+    assert_eq!(after[0]["state"], "canceled");
+    assert_eq!(after[1]["state"], "planned");
+    for goal in &after[2..4] {
+        assert_eq!(goal["owner"]["name"], server.username);
+    }
+    assert_eq!(after[2]["pursuer"], Value::Null);
+    assert_eq!(after[4]["status"], "withdrawn");
+    assert_eq!(after[5]["waits_on"]["name"], server.username);
+    let member = after
+        .iter()
+        .find(|row| row["person"]["username"] == SECOND_USERNAME);
+    assert_eq!(member.unwrap()["role"], "viewer");
+}
+
+#[tokio::test]
+async fn member_change_to_viewer_needs_yes_without_terminal() {
+    let server = team().await;
+    let space = create(&server, "Team").await;
+    add_goal_owner(&server, &space).await;
+    let args = [
+        "member",
+        "change",
+        SECOND_USERNAME,
+        "--space",
+        &space,
+        "--role",
+        "viewer",
+    ];
+    let refused = server.run(&args).await;
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(refused.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains("This needs confirming. Run it again with --yes."),
+        "{stderr}"
+    );
+    let reads = ["goal show G-1".to_owned()];
+    let state = busy_member_state(&server, &space, &reads).await;
+    assert_eq!(state[0]["owner"]["name"], SECOND_USERNAME);
+    let member = state
+        .iter()
+        .find(|row| row["person"]["username"] == SECOND_USERNAME);
+    assert_eq!(member.unwrap()["role"], "contributor");
+    let yes = [args.as_slice(), &["--yes"]].concat();
+    let changed = server.run(&yes).await;
+    assert_success(&changed);
+    assert!(String::from_utf8_lossy(&changed.stdout).ends_with("\tviewer\n"));
+    let stderr = String::from_utf8_lossy(&changed.stderr);
+    let line = format!(
+        "Goal G-1 Partner launch passes to {name} (@{name}).",
+        name = server.username
+    );
+    assert!(stderr.contains(&line), "{stderr}");
+    assert!(!stderr.contains("[y/N]"), "{stderr}");
+    assert_space_member(&server.run(&args).await, "human", "viewer");
+}
+
+#[tokio::test]
+async fn member_remove_names_owned_goals() {
+    let server = team().await;
+    let space = create(&server, "Team").await;
+    add_goal_owner(&server, &space).await;
+    let remove = [
+        "member",
+        "remove",
+        SECOND_USERNAME,
+        "--space",
+        &space,
+        "--yes",
+    ];
+    let removed = server.run(&remove).await;
+    assert_success(&removed);
+    let stderr = String::from_utf8_lossy(&removed.stderr);
+    let line = format!(
+        "Goal G-1 Partner launch passes to {name} (@{name}).",
+        name = server.username
+    );
+    assert!(stderr.contains(&line), "{stderr}");
 }
 
 #[tokio::test]
@@ -971,7 +1194,6 @@ async fn assert_member_add_roles_reach_server(server: &Server, space: &str) {
     reason = "One member lifecycle checks preview, refusal and confirmation through the CLI."
 )]
 async fn member_remove_previews_and_confirms() {
-    use crate::helpers::terminal_answer;
     use std::process::Stdio;
     use tokio::io::AsyncWriteExt;
     let server = team().await;
@@ -1163,8 +1385,6 @@ fn assert_human_removal_preview(stderr: &str, with_agent: bool) {
 
 #[tokio::test]
 async fn space_delete_returns_deleted_when_typed_name_matches() {
-    use crate::helpers::terminal_answer;
-
     let server = team().await;
     let space = create(&server, "Deletion preview").await;
     let refused = server.run(&["space", "delete", &space, "--json"]).await;

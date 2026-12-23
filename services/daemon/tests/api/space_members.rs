@@ -407,7 +407,7 @@ async fn replay_space_management_refuses_an_admin_after_demotion() {
         (
             Method::PATCH,
             format!("{}/carol", members_path()),
-            json!({"role":"viewer"}),
+            json!({"role":"viewer","confirm":true}),
         ),
     ];
     let mut keys = Vec::new();
@@ -2326,5 +2326,198 @@ async fn remove_space_member_admits_join_when_successor_already_approved() {
             .flat_map(|group| group["agents"].as_array().into_iter().flatten())
             .any(|agent| agent["agent"]["id"] == agent_id)
     );
+    server.stop().await;
+}
+
+/// Bob owns two goals, one of them dropped, has a request waiting on him, and his agent has work.
+struct BusyMember {
+    agent: Value,
+    goals: [Value; 2],
+    started: Value,
+    claimed: Value,
+    withdrawn: Value,
+    waiting: Value,
+}
+
+async fn busy_member(server: &Server, owner: &Value) -> BusyMember {
+    add(server, owner, "bob", "contributor").await;
+    let bob = login(server, "bob").await;
+    let goals = [
+        set_goal(server, &bob, "Partner launch").await,
+        set_goal(server, &bob, "Old plan").await,
+    ];
+    let drop = format!("{}/drop", goal_path("G-2"));
+    let body = json!({"reason":"Not this year","confirm":true});
+    let dropped = request(server, &bob, Method::POST, &drop, body).await;
+    assert_eq!(dropped.status(), StatusCode::OK);
+    let agent = authorize_for(server, &bob, "Scribe").await;
+    let pursue = json!({"goal_id":goals[0]["id"], "idempotency_key":uuid::Uuid::now_v7()});
+    api_helpers::call(server, &agent, "pursue_goal", pursue).await;
+    let started = tasks::create(server, &agent, "team", "Draft the notes").await;
+    let keeper = authorize_for(server, owner, "Keeper").await;
+    let parent = tasks::create(server, &keeper, "team", "Launch").await;
+    let claimed = tasks::plan(server, &keeper, &parent, "Check the links").await;
+    let claim = json!({"task_id":claimed["task_id"]});
+    api_helpers::call(server, &agent, "claim_task", claim).await;
+    let withdrawn = requests::submit_from_task(server, &agent, &started).await;
+    let ask = format!("{}/ask", requests::requests_path());
+    let question = json!({"to":person_id(server, owner, "bob").await, "question":"Ship it?"});
+    let waiting = request(server, &keeper, Method::POST, &ask, question).await;
+    assert_eq!(waiting.status(), StatusCode::CREATED);
+    BusyMember {
+        agent,
+        goals,
+        started,
+        claimed,
+        withdrawn,
+        waiting: waiting.json().await.unwrap(),
+    }
+}
+
+async fn busy_member_state(server: &Server, owner: &Value, member: &BusyMember) -> Vec<Value> {
+    let mut state = vec![list(server, owner, &members_path()).await];
+    for key in ["G-1", "G-2"] {
+        state.push(list_page(server, owner, &goal_path(key), &[]).await);
+    }
+    for task in [&member.started, &member.claimed] {
+        let key = task["key"].as_str().unwrap();
+        state.push(tasks::read(server, owner, key).await);
+        state.push(tasks::outline(server, owner, key).await);
+    }
+    for asked in [&member.withdrawn, &member.waiting] {
+        let key = asked["key"].as_str().unwrap();
+        state.push(requests::read(server, owner, key).await);
+    }
+    state
+}
+
+#[tokio::test]
+async fn change_member_lists_effects_and_waits_for_confirm_when_person_becomes_viewer() {
+    let (server, owner) = setup().await;
+    let member = busy_member(&server, &owner).await;
+    let agent_id = named_agent_id(&server, &member.agent).await;
+    let alice_id = person_id(&server, &owner, "alice").await;
+    let alice = json!({"id":alice_id, "username":"alice", "name":"alice"});
+    let expected = json!([
+        goal_item(&member.goals[0], &alice),
+        goal_item(&member.goals[1], &alice),
+        {"kind":"agent", "agent_id":agent_id, "agent_name":"Scribe", "tasks_canceled":1,
+            "planned_tasks_returned":1, "requests_withdrawn":1, "goals_released":1},
+        {"kind":"requests", "count":1, "recipient":alice},
+    ]);
+    let path = format!("{}/bob", members_path());
+    let before = busy_member_state(&server, &owner, &member).await;
+    for input in [
+        json!({"role":"viewer"}),
+        json!({"role":"viewer","confirm":false}),
+    ] {
+        let response = request(&server, &owner, Method::PATCH, &path, input).await;
+        let status = StatusCode::UNPROCESSABLE_ENTITY;
+        let problem = assert_problem(response, status, "validation.failed").await;
+        assert_eq!(problem["exit_code"], 2);
+        assert_eq!(problem["errors"][0]["field"], "confirm");
+        assert_eq!(problem["preview"], expected);
+        assert_eq!(busy_member_state(&server, &owner, &member).await, before);
+    }
+    let confirmed = json!({"role":"viewer","confirm":true});
+    let response = request(&server, &owner, Method::PATCH, &path, confirmed).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let after = busy_member_state(&server, &owner, &member).await;
+    assert_listed_effects(&after, &alice);
+    assert_target_role(&server, &owner, "bob", "viewer").await;
+    server.stop().await;
+}
+
+/// Reads `busy_member_state` in its order: roster, goals, tasks with outlines, requests.
+fn assert_listed_effects(state: &[Value], alice: &Value) {
+    let [
+        _,
+        pursued,
+        dropped,
+        started,
+        _,
+        claimed,
+        _,
+        withdrawn,
+        waiting,
+    ] = state
+    else {
+        panic!("unexpected state: {state:?}");
+    };
+    for goal in [pursued, dropped] {
+        assert_eq!(goal["owner"]["id"], alice["id"]);
+    }
+    assert_eq!(pursued["pursuer"], Value::Null);
+    assert_eq!(dropped["state"], "dropped");
+    assert_eq!(started["state"], "canceled");
+    assert_eq!(claimed["state"], "planned");
+    assert_eq!(withdrawn["status"], "withdrawn");
+    assert_eq!(waiting["status"], "pending");
+    assert_eq!(waiting["waits_on"]["name"], "alice");
+}
+
+#[tokio::test]
+async fn change_member_asks_only_when_person_becomes_viewer() {
+    let (server, owner) = setup().await;
+    add(&server, &owner, "bob", "contributor").await;
+    authorize_for(&server, &owner, "Keeper").await;
+    let bob = login(&server, "bob").await;
+    let space = namespace_space_path("team");
+    let approval = json!({"agent_ok":true});
+    let response = request(&server, &owner, Method::PATCH, &space, approval).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    pending_member_join(&server, &bob, "Waiting agent").await;
+    let path = format!("{}/bob", members_path());
+    let viewer = json!({"role":"viewer"});
+    let response = request(&server, &owner, Method::PATCH, &path, viewer.clone()).await;
+    let status = StatusCode::UNPROCESSABLE_ENTITY;
+    let problem = assert_problem(response, status, "validation.failed").await;
+    assert_eq!(problem["preview"], json!([]));
+    assert_target_role(&server, &owner, "bob", "contributor").await;
+    let keeper = format!("{}/Keeper", members_path());
+    for (path, input) in [
+        (&path, json!({"role":"viewer","confirm":true})),
+        (&path, viewer.clone()),
+        (&path, json!({"role":"contributor"})),
+        (&path, json!({"role":"admin"})),
+        (&keeper, json!({"role":"viewer","sponsor":"alice"})),
+    ] {
+        let response = request(&server, &owner, Method::PATCH, path, input).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.json::<Value>().await.unwrap()["outcome"], "done");
+    }
+    let last = format!("{}/alice", members_path());
+    let response = request(&server, &owner, Method::PATCH, &last, viewer).await;
+    let problem = assert_problem(response, StatusCode::CONFLICT, "space.last_owner").await;
+    assert_eq!(problem.get("preview"), None);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn remove_member_names_owned_goals_and_who_takes_them() {
+    let (server, owner) = setup().await;
+    add(&server, &owner, "bob", "contributor").await;
+    let bob = login(&server, "bob").await;
+    let goal = set_goal(&server, &bob, "Partner launch").await;
+    let alice_id = person_id(&server, &owner, "alice").await;
+    let alice = json!({"id":alice_id, "username":"alice", "name":"alice"});
+    let path = format!("{}/bob", members_path());
+    let preview = json!({"confirm":false});
+    let response = request(&server, &owner, Method::DELETE, &path, preview).await;
+    let status = StatusCode::UNPROCESSABLE_ENTITY;
+    let problem = assert_problem(response, status, "validation.failed").await;
+    assert_eq!(
+        problem["preview"],
+        json!([
+            "bob loses access to Team now.",
+            "bob's work stays marked as theirs.",
+            goal_item(&goal, &alice),
+        ])
+    );
+    let confirmed = json!({"confirm":true});
+    let response = request(&server, &owner, Method::DELETE, &path, confirmed).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let read = list_page(&server, &owner, &goal_path("G-1"), &[]).await;
+    assert_eq!(read["owner"]["id"], alice["id"]);
     server.stop().await;
 }
