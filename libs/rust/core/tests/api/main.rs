@@ -116,6 +116,10 @@ mod space_delete;
     reason = "assertion failures fail the hold scenarios"
 )]
 mod space_hold;
+#[expect(
+    clippy::unwrap_used,
+    reason = "assertion failures fail the layout scenarios"
+)]
 mod space_layout;
 mod task_claims;
 #[expect(
