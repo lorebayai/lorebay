@@ -9,7 +9,7 @@ use lorebay_core::{
     PersonalContextDelivery, PersonalContextError, SessionBinding, SessionDelivery, SessionSponsor,
     SessionStart, SessionStartMore, Space, SpaceError, SpaceIdentity, TenantError,
     VerifiedDeliveryCaller, Write, WriteOperation, admit_named_agent, and_list,
-    create_space_for_agent_in, deliver_join_session, is_host_declined_agent, read_space,
+    create_space_for_agent_in, deliver_join_session, is_admitted_agent, read_space,
     rename_agent_memberships, reserve_link_token, space_address, space_for_join, valid_link_token,
 };
 use lorebay_http::{
@@ -2026,10 +2026,7 @@ async fn agent_counts_as_new(
     let Some(row) = existing else {
         return Ok(true);
     };
-    if row.refusal_code.is_some() {
-        return Ok(true);
-    }
-    Ok(is_host_declined_agent(transaction, tenant_id, row.id).await?)
+    Ok(!is_admitted_agent(transaction, tenant_id, row.id).await?)
 }
 
 async fn carried_agent_is_new(

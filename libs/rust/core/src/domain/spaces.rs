@@ -43,8 +43,9 @@ use crate::repository::{
 };
 use crate::{
     CallContext, CallTarget, Caller, LibrarySettings, LibraryState, Membership, MembershipPage,
-    MembershipPosition, OperationHandle, PERSONAL_SPACES_SURFACE, SpaceRoleCap, TenantKind, Write,
-    WriteOperation, WriteSubject, lock_tenant_for_space_state, read_memberships, space_of_target,
+    MembershipPosition, OperationHandle, PERSONAL_SPACES_SURFACE, SpaceRoleCap, TargetSpace,
+    TenantKind, Write, WriteOperation, WriteSubject, lock_tenant_for_space_state, read_memberships,
+    space_of_target,
 };
 
 mod discovery;
@@ -738,7 +739,8 @@ pub async fn create_space(
     input: NewSpace,
 ) -> Result<(Space, SpaceReference), SpaceError> {
     let input = begin_space_creation(write, caller, input).await?;
-    let (authorized, caller_person, reference) = create_begun_space(write, caller, input).await?;
+    let (authorized, caller_person, reference) =
+        create_begun_space(write, caller, input, primary_key()).await?;
     let space = build_space(
         write.transaction(),
         write.state().settings(),
@@ -755,6 +757,7 @@ pub(crate) async fn create_begun_space(
     write: &mut Write<'_>,
     caller: &Caller,
     input: NewSpace,
+    space_id: Uuid,
 ) -> Result<(AuthorizedSpace, space_person::Model, SpaceReference), SpaceError> {
     let caller_person = PersonRepository::builder()
         .connection(write.transaction())
@@ -763,7 +766,7 @@ pub(crate) async fn create_begun_space(
         .await?
         .ok_or(TenantError::NotFound)?;
     let now = write.now_millis()?;
-    let space = insert_space(write, caller, &input, now).await?;
+    let space = insert_space(write, caller, &input, space_id, now).await?;
     let reference = SpaceReference {
         id: space.id.to_string(),
     };
@@ -1479,6 +1482,7 @@ async fn insert_space(
     write: &Write<'_>,
     caller: &Caller,
     input: &NewSpace,
+    space_id: Uuid,
     now: i64,
 ) -> Result<space::Model, SpaceError> {
     let link_token = reserve_link_token(write.transaction(), LinkKind::Space).await?;
@@ -1486,7 +1490,7 @@ async fn insert_space(
         .connection(write.transaction())
         .build()
         .insert(space::ActiveModel {
-            id: Set(primary_key()),
+            id: Set(space_id),
             tenant_id: Set(require_stored_id(&caller.tenant_id)?),
             name: Set(input.name.clone()),
             about: Set(None),
@@ -1676,12 +1680,17 @@ pub async fn create_space_for_agent_in(
     write
         .begin_space_for_agent(caller, input.visibility)
         .await?;
-    let (authorized, caller_person, _) = create_begun_space(write, caller, input).await?;
     let agent = caller.agent.as_ref().ok_or(CallerError::AgentNotNamed)?;
-    let space_id = authorized.space.id.to_string();
+    let space_id = primary_key();
+    let target = TargetSpace {
+        id: space_id.to_string(),
+        name: input.name.clone(),
+    };
     write
-        .ask_created_space_join(caller, &space_id, (&agent.name, new_agent))
+        .ask_created_space_join(caller, &target, (&agent.name, new_agent))
         .await?;
+    write.charge_agent_write(&agent.id, &agent.name).await??;
+    let (authorized, caller_person, _) = create_begun_space(write, caller, input, space_id).await?;
     super::agent_members::admit_created_agent(write, caller, authorized.space.clone())
         .await
         .map_err(anyhow::Error::from)?;
