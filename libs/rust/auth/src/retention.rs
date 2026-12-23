@@ -5,6 +5,7 @@ use lorebay_database::{RetentionChild, RetentionRule};
 use crate::Config;
 
 const DAY: Duration = Duration::from_secs(86_400);
+const HOUR: Duration = Duration::from_secs(3_600);
 const AGENT_SIGN_IN_CHILDREN: &[RetentionChild] = &[
     RetentionChild {
         table: "consent_hand_off",
@@ -93,6 +94,11 @@ pub fn retention_rules(_config: &Config, sign_in_retention: Duration) -> Vec<Ret
             .table("token_signing_key")
             .age_column("expires_at")
             .window(Duration::ZERO)
+            .build(),
+        RetentionRule::builder()
+            .table("sign_in_attempt_receipt")
+            .age_column("received_at")
+            .window(HOUR)
             .build(),
     ]
 }

@@ -11,7 +11,8 @@ stores keyed address hashes. `state(&Parts)` needs `TokenVerifier` and
 `openapi()` documents contract routes. `routes()` serves `GET /namespaces` for
 people (CLI on Public, browser on Internal; Personal first, then orgs by join
 time and ID, with Core waiting counts) and `POST /namespaces/{namespace}/people`
-(`setup_link`+`revision`; verified email or code). `session_routes()` serves Internal username acceptance and refresh.
+(`setup_link`+`revision`; verified email or code). `session_routes()` serves
+Internal refresh, username acceptance and sign-in attempts, which require a key.
 `setup_link_routes(state)` serves Internal reads and confirm requests under `sign_in`. Original codes read signed out.
 Confirm codes work once for that account within 24h while the setup link lives. `create_session_route()` serves Internal `POST /me/sessions` for `password`/`hosted`.
 `create_account_route()` serves Internal `POST /me/account`, which creates a database account and session from a live setup link. `BotCheckConfig` selects Turnstile or hCaptcha. `bot_check_route()` verifies tokens for hosted flows.
@@ -63,14 +64,14 @@ for `posts` unless the tool declares `true`, or is `verified` and declares
 `false`. Agent sign-ins keep their bindings on refresh. Browser session creation
 takes `FOR NO KEY UPDATE` on the account, writes the session and device as
 account-scoped `CreateSession`, keeping existing sessions live, and resets the
-address rate limit on password sign-in commit. Refresh tokens rotate: a 10 s
-retry on the token's own route returns the successor; later reuse on any refresh
-route ends the sign-in (400 d browser, 90 d CLI unused). CLI sign-ins record
-`last_used_at` hourly and retain `ended_at` and `end_reason` (erasures delete
-them); device decisions write via `CreateCliSignIn`.
-
+address rate limit on password or hosted sign-in commit. Refresh tokens rotate:
+a 10 s retry on the token's own route returns the successor; later reuse on any
+refresh route ends the sign-in (400 d browser, 90 d CLI unused). CLI sign-ins
+record `last_used_at` hourly and retain `ended_at` and `end_reason` (erasures
+delete them); device decisions write via `CreateCliSignIn`.
 OAuth exchange creates an unnamed connection with live per-account/tenant and hourly cross-tenant caps (`agent_sign_in_limit`: 25, `agent_sign_in_rate_limit`: 20).
-Verified-caller writes claim and replay `Idempotency-Key`. Sign-in and refresh check only its format.
+Verified-caller writes claim and replay `Idempotency-Key`. Sign-in and refresh
+check only its format; a sign-in failure report counts once per key in an hour.
 `claim_fresh_write` takes IDs from the authenticated caller and claims the account's key first. Return a committed receipt after route authorization, without one-time secrets.
 A first execution locks the live sign-in through the write. A stale refusal rolls back. At zero, a browser signs in with its challenge to take that action under the same key within 10 minutes. A CLI sign-in confirms the command in the browser at any window. A `FreshClaim::Run` that calls a provider records a pending operation in its transaction and settles it once on retry.
 Joins name agents per tenant/sponsor; more agents or connections need sponsor consent. Link and session bindings are independent
@@ -79,14 +80,13 @@ defaults unused, disconnect and retention to 45/90/30 days. Activity resets
 inactivity; endings keep first reason/actor/time. Orgs retain departed sponsors'
 history; tenant deletion purges it. Past `retention`, reads and fresh
 disconnects answer 404, unexpired tokens 401, and lists omit rows.
-
-`retention_rules(&Config, sign_in_retention)` deletes ended `agent_sign_in`
-rows with dependents, sessions unused 430d or ended 30d with history, devices
-400d, and setup links and their confirms 30d past expiry. Replaced setup codes answer `setup_link.ended`.
+`retention_rules(&Config, sign_in_retention)` deletes ended `agent_sign_in` rows
+with dependents, sessions unused 430d or ended 30d with history, devices 400d,
+attempt keys after 1h, and setup links and their confirms 30d past expiry.
+Replaced setup codes answer `setup_link.ended`.
 `remove_expired_credentials` / `SignInCleanupJob` end idle/expired CLI sign-ins
 and delete expired codes, handoffs, device requests, history and unused clients
 via `finish_write` using `Clock` and `LibraryState`, skipping deleted tenants.
-
 `change_profile` writes name, username and time zone; `account_changes` syncs active people's names and usernames. `delete_account` erases account state and ends sign-ins. `preview_delete_tenant` gives counts and host rules. `delete_org_tenant_in_write` deletes an org inside a host write and returns its erasure record for journaling after commit. Register `account_purge_functions()` and `tenant_purge_functions()` before erasure journal replay.
 `previous_account_addresses_in` batch-reads redacted verified predecessors; `notification_accounts_in`, `notification_tenant_links_in`, `deleting_accounts_in`, `account_time_zones_in`, `personal_namespaces_in` and `account_email_states_in` batch-read notification recipients, zones, namespaces and redacted email verification states (`account_ids_page_in` and `lock_live_accounts_key_share_in` support keyset backfill); `account_identities_in` reads linked issuer and subject pairs in the supplied snapshot; `agent_names_in` and `sign_in_names_in` batch-read agent, agent sign-in tool and person sign-in device names.
 Notification retention removes fully applied previous addresses; deletion erases them. First assignments set `had_previous_address: false`. Credential checks precede tenant refusals, mapped to 404 `not_found.generic`.

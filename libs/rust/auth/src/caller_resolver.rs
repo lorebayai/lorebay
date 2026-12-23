@@ -32,6 +32,7 @@ use crate::domain::person_sign_in::LoginError;
 use crate::domain::personal_context::personal_context_access_in_transaction;
 use crate::domain::stored::stored_id;
 use crate::domain::{authorization_server_metadata, mcp_resource};
+use crate::entity::session;
 use crate::fresh_sign_in::{FreshCaller, FreshParts, FreshSignIn, Freshness, freshness};
 use crate::notification_reads::{
     LiveAccountStatus, lock_notification_account_in, person_identities_in,
@@ -41,6 +42,7 @@ use crate::repository::account_person::{AccountPersonRepository, tenant_roles_se
 use crate::repository::session::SessionRepository;
 use crate::token_verifier::{
     AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, PASSKEY_METHOD, TokenVerifier, Verified,
+    is_own_passkey,
 };
 use crate::{
     AccountFeature, AccountStore, AgentSignInTimers, AuthState, Config, Identity, OrgTenant,
@@ -267,12 +269,20 @@ async fn require_second_step(
 ) -> Result<()> {
     if matches!(
         token.method.as_str(),
-        AGENT_SIGN_IN_METHOD | CLI_SIGN_IN_METHOD | PASSKEY_METHOD
+        AGENT_SIGN_IN_METHOD | CLI_SIGN_IN_METHOD
     ) || !access
         .account_store
         .capabilities()
         .features
         .contains(&AccountFeature::SecondStep)
+    {
+        return Ok(());
+    }
+    // A hosted session always takes the second step, so only the session row can excuse a passkey.
+    if token.method == PASSKEY_METHOD
+        && recorded_session(access.connection, &token.session)
+            .await?
+            .is_some_and(|row| is_own_passkey(&row))
     {
         return Ok(());
     }
@@ -288,15 +298,22 @@ async fn require_second_step(
 }
 
 async fn pass_is_recorded(connection: &DatabaseConnection, session: &str) -> Result<bool> {
+    let row = recorded_session(connection, session).await?;
+    Ok(row.is_some_and(|row| row.second_step_passed_at.is_some()))
+}
+
+async fn recorded_session(
+    connection: &DatabaseConnection,
+    session: &str,
+) -> Result<Option<session::Model>> {
     let Ok(id) = Uuid::parse_str(session) else {
-        return Ok(false);
+        return Ok(None);
     };
-    let row = SessionRepository::builder()
+    Ok(SessionRepository::builder()
         .connection(connection)
         .build()
         .by_id(id)
-        .await?;
-    Ok(row.is_some_and(|row| row.second_step_passed_at.is_some()))
+        .await?)
 }
 
 async fn verify_for_audience(

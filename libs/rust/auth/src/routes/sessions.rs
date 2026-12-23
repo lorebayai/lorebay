@@ -1,31 +1,33 @@
 use lorebay_http::WriteOutcome;
 use std::collections::BTreeMap;
+use std::net::IpAddr;
 
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use lorebay_core::CallerError;
-use lorebay_http::{ApiTime, ClientIp, check_idempotency_headers, malformed};
+use lorebay_http::{ApiTime, ClientIp, check_idempotency_headers, feature_unsupported, malformed};
 use lorebay_problem::ProblemDocument;
-use lorebay_types::Secret;
+use lorebay_types::{Secret, Surface};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
 use super::present_field;
-use crate::AuthState;
 use crate::bot_check::verify_bot_check;
 use crate::caller::bearer;
 use crate::domain::person_sign_in::{self, Tokens};
 use crate::domain::session::{
-    PasswordSessionInput, SessionCreated, create_password_session, valid_device_id,
+    PasswordSessionInput, SessionCreated, create_password_session, reset_address_limit,
+    valid_device_id,
 };
 use crate::fresh_sign_in::MAX_CHALLENGE_BYTES;
 use crate::hosted::{DeviceHeaders, HostedSessionError, start_hosted_session};
 use crate::oauth::no_store_headers;
 use crate::problem::{AuthProblem, field_problem, internal_problem, read_json, require_non_empty};
+use crate::{AuthState, SignInKind};
 
 const CLIENT_AGENT_HEADER: &str = "Lorebay-Client-Agent";
 const DEVICE_HEADER: &str = "Lorebay-Device";
@@ -62,6 +64,10 @@ struct SessionFields {
     #[serde(default, deserialize_with = "present_field")]
     #[schema(value_type = Option<String>, nullable = false, min_length = 1)]
     password: Option<Secret<Value>>,
+    /// For method `hosted`, the `sign_in_methods.oidc` provider ID from discovery that the person used.
+    #[serde(default, deserialize_with = "present_field")]
+    #[schema(value_type = Option<String>, nullable = false, min_length = 1)]
+    provider: Option<Value>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -167,7 +173,7 @@ impl From<HostedSessionError> for AuthProblem {
     ),
     request_body(
         content = CreateSessionRequest,
-        description = "For method password, use anonymous authentication and supply login and password. For method hosted, supply the bearer token from the outside identity provider in Authorization and omit login and password. Send only the fields for the selected method.",
+        description = "For method password, use anonymous authentication and supply login and password. For method hosted, supply the bearer token from the outside identity provider in Authorization, omit login and password, and optionally name the provider, which becomes the session's method. Send only the fields for the selected method.",
     ),
     responses(
         (status = 200, description = "Existing hosted session. The response omits access_token, refresh_token, and expires_at.", body = CreateSessionResponse),
@@ -182,7 +188,7 @@ impl From<HostedSessionError> for AuthProblem {
             headers(("Retry-After" = u64, description = "Seconds before retrying"))
         ),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported, including a hosted provider while social_sign_in is off", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json"),
     ),
     extensions(("x-internal" = json!(true))),
@@ -193,7 +199,7 @@ pub(crate) async fn create(
     headers: HeaderMap,
     request: Request,
 ) -> Result<Response, AuthProblem> {
-    let (request, device) = if state.bot_check.capabilities().provider.is_some() {
+    let request = if state.bot_check.capabilities().provider.is_some() {
         let CreateSessionRequest {
             mut fields,
             bot_check,
@@ -211,21 +217,17 @@ pub(crate) async fn create(
         } else if let Some(token) = bot_check {
             fields.extra.insert("bot_check".to_owned(), token);
         }
-        check_idempotency_headers(&headers)?;
-        (fields, device_headers(&headers)?)
+        fields
     } else {
-        check_idempotency_headers(&headers)?;
-        let device = device_headers(&headers)?;
-        (read_json(request, &state).await?, device)
+        read_json(request, &state).await?
     };
-    let fresh_challenge = request
-        .fresh_challenge
-        .as_ref()
-        .map(parse_fresh_challenge)
-        .transpose()?;
+    require_provider_surface(&state, &request)?;
+    check_idempotency_headers(&headers)?;
+    let device = device_headers(&headers)?;
     match request.method.as_str() {
-        HOSTED_METHOD => create_hosted(&state, &headers, &device, &request, fresh_challenge).await,
+        HOSTED_METHOD => create_hosted(&state, &headers, &device, &request, address).await,
         method => {
+            let fresh_challenge = parse_fresh_challenge(&request)?;
             let login = password_field(request.login.as_ref())?;
             let password = password_field(request.password.as_ref().map(Secret::expose))?;
             if method != PASSWORD_METHOD {
@@ -233,7 +235,8 @@ pub(crate) async fn create(
                     field_problem("method", "invalid", "Unsupported sign-in method.").into(),
                 );
             }
-            if let Some(field) = request.extra.keys().next() {
+            let provider = request.provider.is_some().then_some("provider");
+            if let Some(field) = request.extra.keys().next().map(String::as_str).or(provider) {
                 return Err(unaccepted_field(field));
             }
             create_password(
@@ -309,8 +312,9 @@ async fn create_hosted(
     headers: &HeaderMap,
     device: &DeviceHeaders<'_>,
     request: &SessionFields,
-    fresh_challenge: Option<Secret<&str>>,
+    address: IpAddr,
 ) -> Result<Response, AuthProblem> {
+    let fresh_challenge = parse_fresh_challenge(request)?;
     let forbidden = request
         .extra
         .keys()
@@ -321,8 +325,12 @@ async fn create_hosted(
     if let Some(field) = forbidden {
         return Err(unaccepted_field(field));
     }
+    let provider = listed_provider(state, request.provider.as_ref())?;
     let bearer = bearer(headers).ok_or_else(AuthProblem::unauthorized)?;
-    let hosted = start_hosted_session(state, &bearer, device, fresh_challenge).await?;
+    let hosted = start_hosted_session(state, &bearer, device, fresh_challenge, provider).await?;
+    if hosted.created {
+        reset_address_limit(state, address).await?;
+    }
     let status = if hosted.created {
         StatusCode::CREATED
     } else {
@@ -350,12 +358,15 @@ fn password_field(value: Option<&Value>) -> Result<&str, AuthProblem> {
     }
 }
 
-fn parse_fresh_challenge(value: &Secret<Value>) -> Result<Secret<&str>, AuthProblem> {
+fn parse_fresh_challenge(request: &SessionFields) -> Result<Option<Secret<&str>>, AuthProblem> {
+    let Some(value) = &request.fresh_challenge else {
+        return Ok(None);
+    };
     value
         .expose()
         .as_str()
         .filter(|value| (1..=MAX_CHALLENGE_BYTES).contains(&value.len()))
-        .map(Secret::from)
+        .map(|value| Some(Secret::from(value)))
         .ok_or_else(|| {
             field_problem(
                 "fresh_challenge",
@@ -364,6 +375,35 @@ fn parse_fresh_challenge(value: &Secret<Value>) -> Result<Secret<&str>, AuthProb
             )
             .into()
         })
+}
+
+fn require_provider_surface(state: &AuthState, request: &SessionFields) -> Result<(), AuthProblem> {
+    let gated = request.method == HOSTED_METHOD && request.provider.is_some();
+    let released = &state.library.settings().released;
+    if gated && !released.contains(Surface("social_sign_in")) {
+        return Err(feature_unsupported("social_sign_in").into());
+    }
+    Ok(())
+}
+
+fn listed_provider<'a>(
+    state: &AuthState,
+    provider: Option<&'a Value>,
+) -> Result<Option<&'a str>, AuthProblem> {
+    let Some(value) = provider else {
+        return Ok(None);
+    };
+    let listed = |id: &&str| {
+        state
+            .sign_in_methods
+            .iter()
+            .map(|method| method.capabilities())
+            .filter(|offered| offered.kind == SignInKind::Oidc)
+            .any(|offered| offered.providers.iter().any(|provider| provider.id == *id))
+    };
+    value.as_str().filter(listed).map(Some).ok_or_else(|| {
+        field_problem("provider", "invalid", "Send a listed sign-in provider.").into()
+    })
 }
 
 fn unaccepted_field(field: &str) -> AuthProblem {

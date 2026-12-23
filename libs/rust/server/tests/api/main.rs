@@ -35,6 +35,7 @@ mod release;
 mod route_limits;
 mod second_step;
 mod server_settings;
+mod sign_in_attempts;
 mod sign_in_cleanup;
 mod web_proxy;
 mod writes;

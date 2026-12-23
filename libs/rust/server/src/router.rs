@@ -114,6 +114,7 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
     "/v1/me/notification-settings",
     "/v1/me/identities",
     "/v1/me/sessions",
+    "/v1/me/sign-in-attempts",
     "/v1/me/cli-steps",
     "/v1/me/device-requests",
     "/v1/me/username",

@@ -77,6 +77,7 @@ pub const OSS_TABLES: &[&str] = &[
     "setup_link",
     "setup_link_confirm",
     "short_link",
+    "sign_in_attempt_receipt",
     "sign_up_allowlist",
     "space",
     "space_agent_approval",
