@@ -250,6 +250,7 @@ fn verification_refusal(error: anyhow::Error) -> Response {
             | CallerError::CliConfirmationReplaced { .. }
             | CallerError::CliSignInEnded { .. }
             | CallerError::FreshSignInRequired { .. }
+            | CallerError::SecondStepRequired
             | CallerError::SessionEnded
             | CallerError::AgentSignInEnded { .. }
             | CallerError::AgentSponsorDeparted(_)),

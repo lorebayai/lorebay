@@ -137,7 +137,7 @@ use chrono::SecondsFormat;
 use lorebay_http::ApiTime;
 use lorebay_types::{
     CALLER_ACCOUNT_DELETED_CODE, CLI_SIGN_IN_ENDED_CODE, SESSION_ENDED_CODE,
-    SESSION_FRESH_SIGN_IN_REQUIRED_CODE, Secret,
+    SESSION_FRESH_SIGN_IN_REQUIRED_CODE, SESSION_SECOND_STEP_REQUIRED_CODE, Secret,
 };
 use std::time::Duration;
 use thiserror::Error;
@@ -206,6 +206,8 @@ pub enum CallerError {
     /// The caller policy's or Entitlements' refusal.
     #[error("{}", .0.sentence)]
     Refused(Refusal),
+    #[error("Finish the second step to sign in.")]
+    SecondStepRequired,
     #[error("This browser's sign-in ended. Sign in again.")]
     SessionEnded,
 }
@@ -244,6 +246,7 @@ impl CallerError {
             Self::InvalidSession | Self::InvalidCallerHeader { .. } => "validation.failed",
             Self::OtherNamespace { .. } => "not_found.generic",
             Self::Refused(refusal) => refusal.code,
+            Self::SecondStepRequired => SESSION_SECOND_STEP_REQUIRED_CODE,
             Self::SessionEnded => SESSION_ENDED_CODE,
         }
     }

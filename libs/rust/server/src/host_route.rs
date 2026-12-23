@@ -84,6 +84,9 @@ pub struct HostRoute {
     /// Overrides the shared setup page for links this route owns.
     #[builder(default = None)]
     pub confirm_link_page: Option<Arc<dyn ConfirmLinkPage>>,
+    /// Lets a session held at the second step reach these routes.
+    #[builder(default = false)]
+    pub second_step: bool,
 }
 
 impl Debug for HostRoute {
@@ -99,6 +102,7 @@ impl Debug for HostRoute {
             .field("provides", &self.provides)
             .field("signature", &self.signature)
             .field("confirm_link_page", &self.confirm_link_page.is_some())
+            .field("second_step", &self.second_step)
             .finish()
     }
 }

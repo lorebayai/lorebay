@@ -2,14 +2,14 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use axum::Router;
 use axum::extract::Request;
 use axum::http::header::{CACHE_CONTROL, ETAG};
 use axum::http::{HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::{Next, from_fn, from_fn_with_state, map_response};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
-use lorebay_auth::{MCP_SURFACE, WEB_API_SURFACE};
+use axum::{Extension, Router};
+use lorebay_auth::{MCP_SURFACE, SecondStepRoute, WEB_API_SURFACE};
 use lorebay_core::{PINS_SURFACE, PREVIEWS_SURFACE, SEEN_STATE_SURFACE};
 use lorebay_http::{
     Config, ListenerKind, NOT_FOUND_GENERIC, ProblemResponse, ProblemSettings, apply_limits,
@@ -323,6 +323,12 @@ fn branches(
         let routes = match route.signature {
             Some(signature) => apply_signature(routes, signature, route.limits),
             None => routes,
+        };
+        // Outside the release gates, whose closed refusals verify the bearer too.
+        let routes = if route.second_step {
+            routes.layer(Extension(SecondStepRoute))
+        } else {
+            routes
         };
         if route.path.starts_with("/v1/") {
             api = api.nest(route.path, routes);

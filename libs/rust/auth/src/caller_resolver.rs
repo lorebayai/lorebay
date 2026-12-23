@@ -21,7 +21,6 @@ use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::AuthState;
 use crate::caller::{agent_headers, bearer};
 use crate::domain::access::{
     AccessError, PersonSignIn, read_caller_in_transaction, refresh_caller_in_transaction,
@@ -40,13 +39,22 @@ use crate::notification_reads::{
 };
 use crate::repository::account_person::{AccountPersonRepository, tenant_roles_select};
 use crate::repository::session::SessionRepository;
-use crate::token_verifier::{AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, TokenVerifier, Verified};
-use crate::{AgentSignInTimers, Config, Identity, OrgTenant, VerifiedCaller};
+use crate::token_verifier::{
+    AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, PASSKEY_METHOD, TokenVerifier, Verified,
+};
+use crate::{
+    AccountFeature, AccountStore, AgentSignInTimers, AuthState, Config, Identity, OrgTenant,
+    SecondStep, VerifiedCaller,
+};
 
 /// Agents' tokens whose audiences include the MCP base may call this surface.
 pub const MCP_SURFACE: Surface = Surface("mcp");
 /// Tokens whose audiences include the API base may call this surface; browser sessions require the Internal listener.
 pub const WEB_API_SURFACE: Surface = Surface("web_api");
+
+/// Marks, as a request extension, a route that a session held at the second step may reach.
+#[derive(Clone, Copy, Debug)]
+pub struct SecondStepRoute;
 
 #[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -96,6 +104,7 @@ impl Debug for VerifierParts {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct CallerAccess<'a> {
     pub token_verifier: &'a dyn TokenVerifier,
+    pub account_store: &'a dyn AccountStore,
     pub bases: &'a Bases,
     pub org_tenant: &'a OrgTenant,
     pub connection: &'a DatabaseConnection,
@@ -117,7 +126,7 @@ impl Debug for CallerAccess<'_> {
 }
 
 /// Accepts tokens whose audiences include the Web API or MCP base, with browser sessions on Internal and only agent sign-ins on MCP.
-/// Requires `Arc<dyn TokenVerifier>`, `Bases`, `DatabaseConnection`, `Arc<dyn Clock>`, `AgentSignInTimers` and `OrgTenant` (or `Arc<Identity>`) in `Parts`.
+/// Requires `Arc<dyn TokenVerifier>`, `Bases`, `DatabaseConnection`, `Arc<dyn Clock>`, `AgentSignInTimers` and `Arc<Identity>` in `Parts`.
 /// Fresh sign-in checks also use `Config` and the hash key from `Arc<Identity>`.
 pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn CallerResolver>> {
     ensure!(
@@ -125,15 +134,10 @@ pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn Caller
         "unsupported caller surface: {}",
         surface.0
     );
-    let identity = parts.get::<Arc<Identity>>();
+    let identity = parts.get::<Arc<Identity>>().context("missing Identity")?;
     let org_tenant = parts
         .get::<OrgTenant>()
-        .or_else(|| {
-            identity
-                .as_ref()
-                .map(|identity| identity.org_tenant.clone())
-        })
-        .context("missing OrgTenant")?;
+        .unwrap_or_else(|| identity.org_tenant.clone());
     Ok(Arc::new(
         SignInResolver::builder()
             .token_verifier(
@@ -141,6 +145,7 @@ pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn Caller
                     .get::<Arc<dyn TokenVerifier>>()
                     .context("missing TokenVerifier")?,
             )
+            .account_store(identity.account_store.clone())
             .bases(parts.get::<Bases>().context("missing Bases")?)
             .org_tenant(org_tenant)
             .connection(
@@ -158,7 +163,7 @@ pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn Caller
             .fresh_config(
                 parts
                     .get::<Config>()
-                    .zip(identity.map(|identity| identity.hash_key())),
+                    .map(|config| (config, identity.hash_key())),
             )
             .surface(surface)
             .build(),
@@ -219,6 +224,7 @@ pub(crate) async fn verify_cli_step_bearer(
 fn web_api_access(state: &AuthState) -> CallerAccess<'_> {
     CallerAccess::builder()
         .token_verifier(state.token_verifier.as_ref())
+        .account_store(state.account_store())
         .bases(&state.bases)
         .org_tenant(&state.org_tenant)
         .connection(state.database.connection())
@@ -228,7 +234,7 @@ fn web_api_access(state: &AuthState) -> CallerAccess<'_> {
         .build()
 }
 
-/// Verifies the bearer for the surface: its audiences, and the Internal listener for a browser session.
+/// Verifies the bearer for the surface: its audiences, and for a browser session the Internal listener and the second step.
 pub(crate) async fn verify_bearer(
     access: &CallerAccess<'_>,
     headers: &HeaderMap,
@@ -237,6 +243,12 @@ pub(crate) async fn verify_bearer(
 ) -> Result<Option<Verified>> {
     let verified = verify_for_audience(access, headers, extensions, surface).await?;
     if extensions.get::<ListenerKind>() == Some(&ListenerKind::Internal) {
+        if let Some(token) = &verified
+            && surface == WEB_API_SURFACE
+            && extensions.get::<SecondStepRoute>().is_none()
+        {
+            require_second_step(access, headers, token).await?;
+        }
         return Ok(verified);
     }
     Ok(verified.filter(|token| {
@@ -245,6 +257,46 @@ pub(crate) async fn verify_bearer(
             AGENT_SIGN_IN_METHOD | CLI_SIGN_IN_METHOD
         )
     }))
+}
+
+// Every answer but `off`, or `passed` with the pass recorded on the session, holds it.
+async fn require_second_step(
+    access: &CallerAccess<'_>,
+    headers: &HeaderMap,
+    token: &Verified,
+) -> Result<()> {
+    if matches!(
+        token.method.as_str(),
+        AGENT_SIGN_IN_METHOD | CLI_SIGN_IN_METHOD | PASSKEY_METHOD
+    ) || !access
+        .account_store
+        .capabilities()
+        .features
+        .contains(&AccountFeature::SecondStep)
+    {
+        return Ok(());
+    }
+    let answer = access
+        .account_store
+        .second_step(bearer(headers).as_ref(), &token.account, &token.session)
+        .await?;
+    match answer {
+        SecondStep::Off => Ok(()),
+        SecondStep::Passed if pass_is_recorded(access.connection, &token.session).await? => Ok(()),
+        SecondStep::Passed | SecondStep::Required => Err(CallerError::SecondStepRequired.into()),
+    }
+}
+
+async fn pass_is_recorded(connection: &DatabaseConnection, session: &str) -> Result<bool> {
+    let Ok(id) = Uuid::parse_str(session) else {
+        return Ok(false);
+    };
+    let row = SessionRepository::builder()
+        .connection(connection)
+        .build()
+        .by_id(id)
+        .await?;
+    Ok(row.is_some_and(|row| row.second_step_passed_at.is_some()))
 }
 
 async fn verify_for_audience(
@@ -333,6 +385,7 @@ fn surface_base(surface: Surface, bases: &Bases) -> Option<String> {
 #[builder(field_defaults(setter(into)))]
 struct SignInResolver {
     token_verifier: Arc<dyn TokenVerifier>,
+    account_store: Arc<dyn AccountStore>,
     bases: Bases,
     org_tenant: OrgTenant,
     connection: DatabaseConnection,
@@ -622,6 +675,7 @@ impl CallerResolver for SignInResolver {
         Box::pin(async move {
             let access = CallerAccess::builder()
                 .token_verifier(self.token_verifier.as_ref())
+                .account_store(self.account_store.as_ref())
                 .bases(&self.bases)
                 .org_tenant(&self.org_tenant)
                 .connection(&self.connection)

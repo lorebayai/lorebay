@@ -124,6 +124,7 @@ where
         let state = AuthState::from_ref(state);
         let access = CallerAccess::builder()
             .token_verifier(state.token_verifier.as_ref())
+            .account_store(state.account_store())
             .bases(&state.bases)
             .org_tenant(&state.org_tenant)
             .connection(state.database.connection())

@@ -1,10 +1,12 @@
-use axum::Router;
+use std::convert::Infallible;
+
 use axum::extract::FromRef;
 use axum::routing::{MethodRouter, delete, get, post};
+use axum::{Extension, Router};
 
 use lorebay_http::idempotency_layer;
 
-use crate::AuthState;
+use crate::{AuthState, SecondStepRoute};
 
 pub(crate) use profile::{__path_read, AccountRecord};
 
@@ -66,7 +68,9 @@ where
     AuthState: FromRef<S>,
     S: Clone + Send + Sync + 'static,
 {
-    delete(sessions::delete_current).layer(idempotency_layer())
+    delete(sessions::delete_current)
+        .layer::<_, Infallible>(idempotency_layer())
+        .layer(Extension(SecondStepRoute))
 }
 
 /// Ends browser sessions, with the Host applying the target-dependent release gate.
