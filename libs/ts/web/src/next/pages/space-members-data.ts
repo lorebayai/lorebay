@@ -1,4 +1,5 @@
 import type { Person } from "../../api/people";
+import type { SpaceAdders } from "../../api/space-settings";
 import type {
   SpaceMemberAgent,
   SpaceMemberGroup,
@@ -177,11 +178,13 @@ export function queryPatchFromAddress(
 
 export function addRolesFor(
   readerRole: SpaceMemberRole | null | undefined,
-  options: { personal: boolean },
+  options: { personal: boolean; adders?: SpaceAdders },
 ): readonly SpaceRole[] | undefined {
   if (options.personal) return undefined;
   if (readerRole === "owner") return roles;
   if (readerRole === "admin") return ["Admin", "Contributor", "Viewer"];
+  if (readerRole === "contributor" && options.adders === "contributors")
+    return ["Contributor", "Viewer"];
   return undefined;
 }
 
@@ -470,6 +473,8 @@ export function memberActionRefusal(
     action: "remove" | "changeRole" | "add";
     targetName?: string;
     spaceName: string;
+    /** The roster lists the person as having left. */
+    former?: boolean;
   },
 ): string {
   if (code === "access.role_not_allowed") {
@@ -479,7 +484,9 @@ export function memberActionRefusal(
     if (context.action === "changeRole") {
       return `Your role doesn’t allow changing ${context.targetName ?? "this person"}’s role in ${context.spaceName}. Ask a space Owner to do it.`;
     }
-    return `Your role doesn’t allow adding people to ${context.spaceName}. Ask a space Owner to do it.`;
+    if (context.former)
+      return `Only an Owner or Admin can add ${context.targetName ?? "this person"} back to ${context.spaceName}.`;
+    return `Your role doesn’t allow adding ${context.targetName ?? "people"} to ${context.spaceName}. Ask a space Owner or Admin to do it.`;
   }
   if (code === "space.last_owner") {
     return `Make someone else Owner in ${context.spaceName} first.`;

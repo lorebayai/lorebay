@@ -318,6 +318,9 @@ export function SpaceMembersClient({
               action: "add",
               targetName: person.name,
               spaceName: space.name,
+              former: rows.some(
+                (entry) => entry.username === person.email && entry.left,
+              ),
             },
           ),
         );

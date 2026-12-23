@@ -221,7 +221,7 @@ function seed(
     color: "Teal",
     visibility: state === "private" ? "Private" : "Open",
     personRole: "Contributor",
-    invites: "Owners and admins",
+    invites: "Owners and Admins",
     agentRole: "Contributor",
     approval: state === "new-agent" ? "Waits for a lead’s OK" : "Joins at once",
     tool: state === "agents" ? "" : "Claude Code",
@@ -669,7 +669,7 @@ function SpaceSettingsScenario({
           "Space roles set what people can do here.",
         ),
         choice("invites", "Who adds people", [
-          "Owners and admins",
+          "Owners and Admins",
           "Contributors too",
         ]),
       ],
