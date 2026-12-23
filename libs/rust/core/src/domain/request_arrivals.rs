@@ -713,15 +713,13 @@ async fn load_duplicate_entries(
     caller: &Caller,
     proposals: &HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
 ) -> Result<HashMap<Uuid, String>, PersonRequestError> {
-    let duplicate_ids: Vec<_> = proposals
+    let raw: Vec<_> = proposals
         .values()
         .flatten()
-        .filter_map(|proposal| proposal.decline_duplicate_of)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
+        .filter_map(|p| p.decline_duplicate_of)
         .collect();
     Ok(
-        super::person_request_list::duplicate_entries(state, tx, Some(caller), &duplicate_ids)
+        super::person_request_list::duplicate_entries(state, tx, Some(caller), &unique_uuids(&raw))
             .await?
             .into_iter()
             .map(|entry| (entry.id, entry.path))

@@ -402,7 +402,10 @@ pub(super) async fn queue_upstream_canceled(
         .collect();
     let blocked: Vec<_> = links
         .iter()
-        .filter_map(|link| Some((tasks.get(&link.task_id)?, link.blocked_by_id)))
+        .filter_map(|link| {
+            let task = tasks.get(&link.task_id)?;
+            (task.parent_id != Some(link.blocked_by_id)).then_some((task, link.blocked_by_id))
+        })
         .collect();
     queue_new_plan_notices(write, tenant, &blocked).await
 }

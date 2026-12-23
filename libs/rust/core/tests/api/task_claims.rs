@@ -3,19 +3,24 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use lorebay_core::{
-    Caller, CancelTaskInput, CreatedTask, NewCheckpoint, NewSpace, PersonDetails, SpaceRole,
-    TaskAccessError, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskError,
-    TaskFailure, TaskFailureInput, TaskFailureSource, TaskFinishInput, TaskFlag, TaskFlagKind,
-    TaskReason, TaskResultDraft, TaskResultInput, TaskState, TenantKind, add_checkpoint,
-    add_person, add_space_member, cancel_task, change_task, claim_task, create_space_as_owner,
-    delete_task, finish_task, plan_task, read_task_results, renew_task_claim,
+    Caller, CancelTaskInput, CreatedTask, NewCheckpoint, NewSpace, PersonDetails,
+    PersonRequestStatus, SpaceRole, TaskAccessError, TaskCancelCode, TaskCancelReason, TaskChanges,
+    TaskEnding, TaskError, TaskFailure, TaskFailureInput, TaskFailureSource, TaskFinishInput,
+    TaskFlag, TaskFlagKind, TaskReason, TaskResultDraft, TaskResultInput, TaskState, TenantKind,
+    add_checkpoint, add_person, add_space_member, ask_question, cancel_task, change_task,
+    claim_task, create_space_as_owner, decode_task_id, delete_task, finish_task, plan_task,
+    read_person_request, read_task_results, remove_agent, renew_task_claim,
 };
+use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, LockType, Query};
+use sea_orm::{ConnectionTrait, TransactionTrait};
 use tokio::sync::mpsc;
+use uuid::Uuid;
 
 use super::add_space_admin;
 use super::declined_duplicates::refused_state;
 use super::helpers::{
-    Fixture, Gates, Pause, SPACE, change_space_member_role, next_pid, target, with_postgres,
+    Fixture, Gates, Pause, SPACE, change_space_member_role, new_task, next_pid, target,
+    wait_for_database_lock_waiters, with_postgres,
 };
 
 #[tokio::test]
@@ -712,40 +717,62 @@ async fn lease_lifecycle(
         .await
         .unwrap();
     assert_planned_finish_recipients(fixture, (&planned, &planned_failed, other)).await;
-    let canceled_parent = state
-        .run_write(async |w| {
-            lorebay_core::create_task(
-                w,
-                &fixture.agent,
-                SPACE,
-                lorebay_core::TaskTitle::try_from("Canceled parent".to_owned()).unwrap(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    let orphaned = state
-        .run_write(async |w| {
-            plan_task(
-                w,
-                &fixture.agent,
-                SPACE,
-                canceled_parent.task_id.expose(),
-                lorebay_core::TaskTitle::try_from("Lapsed child".to_owned()).unwrap(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
+}
+
+#[tokio::test]
+async fn lapsed_child_under_canceled_parent_cascades_to_planned_descendants() {
+    with_postgres(assert_lapsed_cascade).await;
+    super::helpers::with_sqlite(async |fixture, _| assert_lapsed_cascade(fixture).await).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "a failed write fails the lapsed-cascade scenario"
+)]
+async fn plan_for(
+    state: &lorebay_core::LibraryState,
+    caller: &Caller,
+    parent: &CreatedTask,
+    name: &str,
+) -> CreatedTask {
+    let title = lorebay_core::TaskTitle::try_from(name.to_owned()).unwrap();
     state
-        .run_write(async |w| claim_task(w, other, target(&orphaned)).await)
+        .run_write(async |w| plan_task(w, caller, SPACE, parent.task_id.expose(), title).await)
+        .await
+        .unwrap()
+}
+
+#[expect(clippy::unwrap_used, reason = "a failed write fails the claim helper")]
+async fn claim_for(state: &lorebay_core::LibraryState, caller: &Caller, task: &CreatedTask) {
+    state
+        .run_write(async |w| claim_task(w, caller, target(task)).await)
         .await
         .unwrap();
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "a failed write fails the lapsed-cascade scenario"
+)]
+async fn assert_lapsed_cascade(fixture: &Fixture) {
+    fixture.space().await;
+    let other = fixture.agent_named(&fixture.person, "Other worker").await;
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let timers = lorebay_core::TaskTimers::builder()
+        .claim_lease(Duration::from_secs(10))
+        .lapse(Duration::from_secs(86_400))
+        .build();
+    let state = fixture.state_with(Gates {
+        clock: Some(clock.clone()),
+        task_timers: Some(timers),
+        ..Default::default()
+    });
+    let parent = new_task(&state, &fixture.agent, "Canceled parent").await;
+    let orphaned = plan_for(&state, &fixture.agent, &parent, "Lapsed child").await;
+    claim_for(&state, &other, &orphaned).await;
+    let grandchild = plan_for(&state, &other, &orphaned, "Planned grandchild").await;
     clock.advance(20);
-    state
-        .run_write(async |w| claim_task(w, &fixture.agent, target(&canceled_parent)).await)
-        .await
-        .unwrap();
+    claim_for(&state, &fixture.agent, &parent).await;
     clock.advance(25);
     let cancel = CancelTaskInput::builder()
         .reason(TaskCancelReason::Agent {
@@ -755,9 +782,13 @@ async fn lease_lifecycle(
         })
         .build();
     state
-        .run_write(async |w| cancel_task(w, &fixture.agent, target(&canceled_parent), cancel).await)
+        .run_write(async |w| cancel_task(w, &fixture.agent, target(&parent), cancel).await)
         .await
         .unwrap();
+    assert_eq!(
+        read_at(&state, &fixture.person, &grandchild).await.state,
+        TaskState::Planned
+    );
     clock.advance(86_402);
     let mut after = None;
     while let Some(next) = state
@@ -767,12 +798,138 @@ async fn lease_lifecycle(
     {
         after = Some(next);
     }
-    let ended_child = read_at(state, &fixture.person, &orphaned).await;
+    let ended_child = read_at(&state, &fixture.person, &orphaned).await;
     assert_eq!(ended_child.state, TaskState::Canceled);
     assert_eq!(
         ended_child.state_reason.as_deref(),
-        Some(format!("not needed: {} was canceled", canceled_parent.key).as_str())
+        Some(format!("not needed: {} was canceled", parent.key).as_str())
     );
+    let ended_grandchild = read_at(&state, &fixture.person, &grandchild).await;
+    assert_eq!(ended_grandchild.state, TaskState::Canceled);
+    assert_eq!(
+        ended_grandchild.state_reason.as_deref(),
+        Some(format!("not needed: {} was canceled", orphaned.key).as_str())
+    );
+}
+
+#[tokio::test]
+async fn cancel_task_locks_descendants_in_ascending_id_order_before_requests() {
+    with_postgres(assert_cancel_lock_order).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "lock-order assertions panic on unexpected query failure"
+)]
+async fn assert_cancel_lock_order(f: &Fixture) {
+    f.space().await;
+    let agent_b = f.agent_named(&f.person, "Worker B").await;
+    let agent_c = f.agent_named(&f.person, "Worker C").await;
+    let p = f.task("Root").await;
+    let c1 = plan_for(&f.state, &f.agent, &p, "C1").await;
+    claim_for(&f.state, &agent_b, &c1).await;
+    let g1 = plan_for(&f.state, &agent_b, &c1, "G1").await;
+    claim_for(&f.state, &agent_c, &g1).await;
+    remove_agent(&f.state, &f.person, SPACE, agent_b.agent().unwrap(), true)
+        .await
+        .unwrap();
+    let c2 = plan_for(&f.state, &f.agent, &p, "C2").await;
+    let req = f
+        .state
+        .run_write(async |w| {
+            let body = serde_json::json!({
+                "to": f.person.person_id, "task_id": p.task_id, "question": "Stop?", "wait": false
+            });
+            ask_question(w, &f.agent, SPACE, serde_json::from_value(body).unwrap()).await
+        })
+        .await
+        .unwrap();
+    let task_uuid = async |task: &CreatedTask| -> Uuid {
+        let rid = decode_task_id(task.task_id.expose()).unwrap();
+        let row = f
+            .database
+            .query_one(
+                Query::select()
+                    .column(Alias::new("id"))
+                    .from(Alias::new("space_task"))
+                    .and_where(Expr::col(Alias::new("random_id")).eq(rid)),
+            )
+            .await;
+        row.unwrap().unwrap().try_get_by_index(0).unwrap()
+    };
+    let (g1_id, c2_id) = (task_uuid(&g1).await, task_uuid(&c2).await);
+    assert!(g1_id < c2_id);
+    let ids = (g1_id, c2_id, req.request.details.id.as_str());
+    verify_cancel_lock_order(f, &p, (&c1, &c2, &g1), ids).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "lock-order assertions panic on unexpected DB or task failure"
+)]
+async fn verify_cancel_lock_order(
+    f: &Fixture,
+    p: &CreatedTask,
+    (c1, c2, g1): (&CreatedTask, &CreatedTask, &CreatedTask),
+    (g1_id, c2_id, req_id): (Uuid, Uuid, &str),
+) {
+    let held = f.database.begin().await.unwrap();
+    let lock_row = |table: &'static str, id: Uuid| {
+        Query::select()
+            .column(Asterisk)
+            .from(Alias::new(table))
+            .and_where(Expr::col(Alias::new("id")).eq(id))
+            .lock(LockType::Update)
+            .to_owned()
+    };
+    assert!(
+        held.query_one(&lock_row("space_task", g1_id))
+            .await
+            .unwrap()
+            .is_some()
+    );
+    let (canceler, mut pid) = f.state_reporting_pid();
+    let (caller, target_p) = (f.agent.clone(), p.clone());
+    let cancel = CancelTaskInput::builder()
+        .reason(TaskCancelReason::Agent {
+            code: TaskCancelCode::NotNeeded,
+            words: TaskReason::try_from("Stop".to_owned()).unwrap(),
+            of: None,
+        })
+        .build();
+    let canceling = tokio::spawn(async move {
+        canceler
+            .run_write(async |w| cancel_task(w, &caller, target(&target_p), cancel).await)
+            .await
+    });
+    f.wait_for_lock(next_pid(&mut pid).await).await;
+    wait_for_database_lock_waiters(&f.database, 1, |q| {
+        q.iter().any(|s| s.contains("\"space_task\""))
+    })
+    .await
+    .unwrap();
+    assert!(
+        held.query_one(&lock_row("space_task", c2_id))
+            .await
+            .unwrap()
+            .is_some()
+    );
+    let req_uuid = Uuid::parse_str(req_id).unwrap();
+    assert!(
+        held.query_one(&lock_row("space_person_request", req_uuid))
+            .await
+            .unwrap()
+            .is_some()
+    );
+    held.rollback().await.unwrap();
+    canceling.await.unwrap().unwrap();
+    assert_eq!(f.read(c1).await.task.state, TaskState::Canceled);
+    assert_eq!(f.read(c2).await.task.state, TaskState::Canceled);
+    assert_eq!(f.read(g1).await.task.state, TaskState::Working);
+    let r = read_person_request(&f.state, &f.person, SPACE, req_id)
+        .await
+        .unwrap();
+    assert_eq!(r.details.status, PersonRequestStatus::Withdrawn);
 }
 
 #[expect(

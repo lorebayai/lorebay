@@ -394,6 +394,11 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
     }
 
     pub async fn lock_ids(&self, ids: &[Uuid]) -> Result<(), DbErr> {
+        self.lock_ids_with(ids, LockType::NoKeyUpdate).await?;
+        Ok(())
+    }
+
+    pub async fn lock_no_key_update(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         self.lock_ids_with(ids, LockType::NoKeyUpdate).await
     }
 
@@ -411,19 +416,20 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         query.all(self.connection).await
     }
 
-    async fn lock_ids_with(&self, ids: &[Uuid], lock: LockType) -> Result<(), DbErr> {
-        if ids.is_empty() {
-            return Ok(());
+    async fn lock_ids_with(&self, ids: &[Uuid], lock: LockType) -> Result<Vec<Model>, DbErr> {
+        let unique = super::unique_uuids(ids);
+        let mut rows = Vec::new();
+        for chunk in unique.chunks(super::RESULT_BATCH) {
+            let mut query = self
+                .query()
+                .filter(Column::Id.is_in(chunk.iter().copied()))
+                .order_by_asc(Column::Id);
+            if self.connection.get_database_backend() == DbBackend::Postgres {
+                query = query.lock(lock);
+            }
+            rows.extend(query.all(self.connection).await?);
         }
-        let mut query = self
-            .query()
-            .filter(Column::Id.is_in(ids.iter().copied()))
-            .order_by_asc(Column::Id);
-        if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock(lock);
-        }
-        query.all(self.connection).await?;
-        Ok(())
+        Ok(rows)
     }
 
     pub async fn by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
@@ -490,18 +496,22 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .await
     }
 
-    pub async fn lock_open_children(&self, parents: &[Uuid]) -> Result<Vec<Model>, DbErr> {
-        if parents.is_empty() {
-            return Ok(Vec::new());
+    pub async fn open_child_ids(&self, parents: &[Uuid]) -> Result<Vec<Uuid>, DbErr> {
+        let unique = super::unique_uuids(parents);
+        let mut rows = Vec::new();
+        for chunk in unique.chunks(super::RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .select_only()
+                    .column(Column::Id)
+                    .filter(Column::ParentId.is_in(chunk.iter().copied()))
+                    .filter(Column::State.is_in(["planned", "working", "waiting"]))
+                    .into_tuple::<Uuid>()
+                    .all(self.connection)
+                    .await?,
+            );
         }
-        let mut query = Entity::find()
-            .filter(Column::ParentId.is_in(parents.iter().copied()))
-            .filter(Column::State.is_in(["planned", "working", "waiting"]))
-            .order_by_asc(Column::Id);
-        if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock(LockType::NoKeyUpdate);
-        }
-        query.all(self.connection).await
+        Ok(rows)
     }
 
     async fn open_under_goal_with(

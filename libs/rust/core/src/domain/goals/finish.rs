@@ -12,14 +12,16 @@ use super::words::{goal_dropped_reason, queue_goal_task_notices};
 use super::{GoalDrop, GoalError, GoalWrite};
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::people::people_names;
+use crate::domain::request_decide::withdraw_tasks_requests;
 use crate::domain::stored::require_stored_id;
 use crate::domain::task_input::{TASK_REASON_MAX_CHARACTERS, validate_one_line};
-use crate::domain::task_leases::cancel_planned_tasks;
+use crate::domain::task_leases::task_event;
+use crate::domain::task_links::queue_upstream_canceled;
 use crate::domain::task_state::{TaskState, change_state};
 use crate::entity::{space_goal, space_goal_pursuit, space_task};
 use crate::operation::object_refs;
 use crate::repository::{GoalRepository, TaskRepository};
-use crate::{Caller, TextSanitizer, Write, WriteOperation};
+use crate::{Caller, TASK_CANCELED, TextSanitizer, Write, WriteOperation};
 
 /// Drops an active goal only after confirming its preview and one-line reason.
 pub async fn drop_goal(
@@ -179,16 +181,60 @@ async fn cancel_and_notify_open_tasks(
             )
             .map_err(|error| anyhow::anyhow!("{error}"))?;
         }
-        cancel_planned_tasks(
-            write,
-            &caller.tenant_id,
-            Some(caller.person_id()),
-            &planned,
-            now_ms,
-        )
-        .await?;
+        cancel_planned_tasks(write, caller, &planned, now_ms).await?;
     }
     queue_goal_task_notices(write, caller, goal, &held, None)
+}
+
+async fn cancel_planned_tasks(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    planned: &[space_task::Model],
+    now_ms: i64,
+) -> Result<(), GoalError> {
+    let Some(sample) = planned.first() else {
+        return Ok(());
+    };
+    let ids: Vec<_> = planned.iter().map(|task| task.id).collect();
+    let update = space_task::ActiveModel {
+        state: Set(sample.state.clone()),
+        state_reason: Set(sample.state_reason.clone()),
+        state_changed_by: Set(sample.state_changed_by),
+        state_changed_agent_id: Set(sample.state_changed_agent_id),
+        state_changed_at: Set(sample.state_changed_at),
+        ended_at: Set(sample.ended_at),
+        claim_lapses_at: Set(sample.claim_lapses_at),
+        claim_lease_started_at: Set(sample.claim_lease_started_at),
+        claim_lapsed_at: Set(sample.claim_lapsed_at),
+        quiet: Set(sample.quiet),
+        holder: Set(sample.holder),
+        holding_sign_in_id: Set(sample.holding_sign_in_id),
+        holding_session_key: Set(sample.holding_session_key.clone()),
+        ..Default::default()
+    };
+    TaskRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .cancel_tasks(&ids, update)
+        .await?;
+    withdraw_tasks_requests(
+        write,
+        (&caller.tenant_id, Some(caller.person_id())),
+        planned,
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
+    queue_upstream_canceled(write, &caller.tenant_id, &ids).await?;
+    for task in planned {
+        task_event(
+            write,
+            &caller.tenant_id,
+            task,
+            (TASK_CANCELED, "planned"),
+            now_ms,
+        )?;
+    }
+    Ok(())
 }
 
 /// Reopens a finished goal at a new terms version with health derived from now.

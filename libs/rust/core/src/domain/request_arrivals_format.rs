@@ -536,10 +536,7 @@ fn knowledge_decline_reason(
     let path = proposal
         .decline_duplicate_of
         .and_then(|id| duplicates.get(&id).map(String::as_str));
-    let text = proposal
-        .reject_reason
-        .as_deref()
-        .filter(|value| !value.is_empty());
+    let text = proposal.reject_reason.as_deref().filter(|v| !v.is_empty());
     super::person_request_list::format_decline_reason(code, path, text)
 }
 
