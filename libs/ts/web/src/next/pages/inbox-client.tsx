@@ -327,6 +327,19 @@ function writeWords(intent: InboxIntent) {
 type GoalIntent = Extract<InboxIntent, { kind: "goal-preview" }>;
 type GoalConsent = { intent: GoalIntent; preview: GoalConfirmation };
 
+// The same choice on the same record, worded or picked anew.
+function replaces(next: InboxIntent, earlier: InboxIntent) {
+  return (
+    next.kind === "decision" &&
+    earlier.kind === "decision" &&
+    !next.undo &&
+    !earlier.undo &&
+    next.operation === earlier.operation &&
+    next.targetId === earlier.targetId &&
+    samePayload(next.bound, earlier.bound)
+  );
+}
+
 type Preview = {
   source: InboxFocus;
   target: NotMe;
@@ -966,13 +979,29 @@ export function InboxClient({
     row: string,
     respond: Accepted["respond"],
   ) {
-    if (
-      [...acceptedWrites.current].some(
-        (accepted) =>
-          accepted.row === row && sameSubmission(accepted.intent, intent),
-      )
-    )
-      return Promise.resolve(false);
+    const earlier = [...acceptedWrites.current].filter(
+      (accepted) => accepted.row === row,
+    );
+    const same = earlier.find((accepted) =>
+      sameSubmission(accepted.intent, intent),
+    );
+    if (same) {
+      if (same.pending || intent.kind !== "decision")
+        return Promise.resolve(false);
+      same.respond = respond;
+      return send(same);
+    }
+    const replaced = new Set(
+      earlier.filter(
+        (accepted) => !accepted.pending && replaces(intent, accepted.intent),
+      ),
+    );
+    if (replaced.size) {
+      replaced.forEach((failed) => acceptedWrites.current.delete(failed));
+      setFailedWrites((previous) =>
+        previous.filter((item) => !replaced.has(item.accepted)),
+      );
+    }
     const accepted = {
       intent,
       key: newIdempotencyKey(),

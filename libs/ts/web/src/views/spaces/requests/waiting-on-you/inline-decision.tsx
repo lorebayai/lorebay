@@ -61,10 +61,12 @@ function RequestDecision({
 }: InlineDecisionProps) {
   const [refusal, setRefusal] = useState(false);
   const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
   const pending = useRef(false);
   function decide(...details: Parameters<Decide>) {
     if (pending.current) return;
     pending.current = true;
+    setSending(true);
     setRefusal(false);
     async function send() {
       try {
@@ -73,6 +75,7 @@ function RequestDecision({
         setRefusal(true);
       } finally {
         pending.current = false;
+        setSending(false);
       }
     }
     void send();
@@ -100,6 +103,7 @@ function RequestDecision({
         layout={answerLayout}
         shortcuts={shortcuts}
         options={[...request.options, ownAnswer]}
+        disabled={sending}
         asker={{ name: request.who ?? request.asker, tint: askerTint }}
         draft={draft}
         onDraftChange={setDraft}

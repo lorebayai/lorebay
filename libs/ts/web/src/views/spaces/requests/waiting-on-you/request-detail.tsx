@@ -155,6 +155,8 @@ export function RequestDetail({
   if (actionOverride && declining) setDeclining("");
   // Held here because the box leaves the page while the answer is being sent.
   const [draft, setDraft] = useState(written ?? "");
+  // A recorded answer ends the draft; a held pick can still be undone.
+  if (draft && outcome && !held) setDraft("");
   const changes = request.changes;
   const evidence = useRef<HTMLDivElement>(null);
   const resolved = currentReceipt ? (
@@ -251,7 +253,7 @@ export function RequestDetail({
     (!stepUp && request.kind === "Question" ? (
       isDecisionAllowed("Answered") && (
         <AnswerOptions
-          key={editorKeys?.Answered}
+          key={editorKeys?.Answered ?? request.id}
           options={[
             ...(request.options ?? []),
             { id: "own", label: "Write my own answer" },

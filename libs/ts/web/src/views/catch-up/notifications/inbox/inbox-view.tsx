@@ -403,6 +403,16 @@ function InboxContent(projection: InboxViewProps) {
     localRead,
   );
   const { outcomes, heldPicks, unread, recentOutcomes } = facts;
+  // A recorded answer ends its draft, so a reversed one opens empty.
+  const spent = Object.keys(written).filter(
+    (id) => written[id] && outcomes[id] && !heldPicks[id],
+  );
+  if (spent.length)
+    setWritten((prior) =>
+      Object.fromEntries(
+        Object.entries(prior).filter(([id]) => !spent.includes(id)),
+      ),
+    );
   const orgActor: KindActor | undefined =
     projection.org ??
     (projection.frame && {
