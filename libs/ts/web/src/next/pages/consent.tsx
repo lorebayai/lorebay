@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { z } from "zod";
+import type { z } from "zod";
 
 import { createSignIn, getSignInRequest } from "../../api/accounts";
 import { call, WebApiError } from "../../server/caller";
@@ -7,11 +7,11 @@ import { gate } from "../../server/gate";
 import { endSessionOnRefusal } from "../../server/session";
 import {
   ConsentView,
-  type ConsentRefusalCause,
   type ConsentRequest,
   type ConsentTool,
 } from "../../views/agents/joining/consent-view";
 import { consentAction } from "../actions/consent";
+import { appRefusal } from "../auth/app-refusal";
 import { documentAddress, signInAddress } from "../auth/auth-action";
 import {
   AuthLinkNotice,
@@ -31,31 +31,6 @@ function readArguments(query: URLSearchParams): Authorization | undefined {
   if (names.some((name) => query.getAll(name).length > 1)) return undefined;
   const parsed = authorization.safeParse(Object.fromEntries(query));
   return parsed.success ? parsed.data : undefined;
-}
-
-const causes = [
-  "address",
-  "client_id_mismatch",
-  "invalid_document",
-  "redirect_uri_not_listed",
-  "response",
-  "too_large",
-  "unreachable",
-] as const satisfies readonly ConsentRefusalCause[];
-const refusalMembers = z.object({
-  cause: z.enum(causes).catch("invalid_document"),
-  host: z.string().optional().catch(undefined),
-});
-
-function appRefusal(error: WebApiError) {
-  if (error.code === "sign_in.too_many_app_checks")
-    return {
-      cause: "limited" as const,
-      retryMinutes: Math.ceil(Number(error.retryAfter) / 60) || undefined,
-    };
-  return error.code === "sign_in.app_refused"
-    ? refusalMembers.parse(error.members ?? {})
-    : undefined;
 }
 
 function safeTerms(

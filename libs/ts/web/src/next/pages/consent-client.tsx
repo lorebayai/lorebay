@@ -74,6 +74,8 @@ export function ConsentClient({
     );
   if (result?.ok === false && result.code === "not_found.generic")
     return <ConsentView state="lapsed" />;
+  if (result?.ok === false && result.refusal)
+    return <ConsentView state="refused" {...result.refusal} />;
 
   const choices = {
     options: namespaces.map((option) => ({
