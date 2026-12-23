@@ -13,6 +13,13 @@ const STANDARD = {
 };
 
 const JS_RE = /\.(?:m?js|cjs)$/;
+// next-intl depends on these for its build plugin; nothing the web release runs loads them.
+const BUILD_ONLY = [
+  "@swc/core",
+  "@parcel/watcher",
+  "@eloqnt/extractor",
+  "@eloqnt/swc-plugin-extractor",
+];
 const readJson = (p) => JSON.parse(readFileSync(p, "utf8"));
 const readText = (p) => readFileSync(p, "utf8").trim();
 const need = (v, msg) => {
@@ -126,6 +133,7 @@ export function generateWebNotices({
     );
   const walkDeps = (deps) => {
     for (const [n, info] of Object.entries(deps || {})) {
+      if (BUILD_ONLY.includes(n)) continue;
       if (!n.startsWith("@lorebay/")) shipped.add(n);
       if (!standalonePkgs.has(n)) walkDeps(info.dependencies);
     }
@@ -134,6 +142,10 @@ export function generateWebNotices({
     ?.dependencies;
   need(Object.keys(rootDeps || {}), "Missing dependencies from pnpm list");
   walkDeps(rootDeps);
+  const leaked = [...standalonePkgs].find((n) =>
+    BUILD_ONLY.some((name) => n === name || n.startsWith(`${name}-`)),
+  );
+  need(!leaked, `Build-only package in the standalone output: ${leaked}`);
   const entries = new Map();
   const seen = new Set();
   for (const [lic, items] of Object.entries(
