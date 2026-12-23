@@ -60,7 +60,7 @@ pub(crate) struct InboxListOptions {
     pub(crate) kind: Option<KindGroup>,
     pub(crate) limit: u8,
     /// Lists New for you in place of the updates.
-    #[builder(default)]
+    #[builder(default = false)]
     pub(crate) new_work: bool,
     pub(crate) order: InboxOrder,
     #[builder(default = None)]
