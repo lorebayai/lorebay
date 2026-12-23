@@ -80,6 +80,8 @@ export async function consentAction(
     };
   if (!selected.success) return { ok: false, code: "validation.failed" };
   const { decision, posting } = selected.data;
+  // A refusal without script redraws the page, which must not fall back from "shared" to the preselected answer.
+  const draft = { posting: options.choosePosts ? posting : undefined };
   const namespace =
     selected.data.namespace ||
     reviewed ||
@@ -91,6 +93,7 @@ export async function consentAction(
       ok: false,
       code: "validation.failed",
       detail: "Choose a namespace.",
+      draft,
     };
   const input = createSignIn.input.safeParse({
     decision,
@@ -103,7 +106,7 @@ export async function consentAction(
         ? posting === "shared"
         : undefined,
   });
-  if (!input.success) return { ok: false, code: "validation.failed" };
+  if (!input.success) return { ok: false, code: "validation.failed", draft };
 
   try {
     const result = await call(createSignIn, input.data, {
@@ -114,13 +117,13 @@ export async function consentAction(
       const href = documentAddress(result.redirect, true);
       return href
         ? { ok: true, value: { kind, href } }
-        : { ok: false, code: "unavailable" };
+        : { ok: false, code: "unavailable", draft };
     }
     if (typeof options.request !== "string")
-      return { ok: false, code: "unavailable", namespace };
+      return { ok: false, code: "unavailable", namespace, draft };
     return { ok: true, value: { kind } };
   } catch (error) {
     endSessionOnRefusal(error, address);
-    return { ...refused(error), namespace };
+    return { ...refused(error), namespace, draft };
   }
 }
