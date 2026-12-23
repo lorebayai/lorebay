@@ -1418,9 +1418,10 @@ export function InboxClient({
       },
       read === undefined ? "mark-all" : subject.id,
       () => {
-        if (read !== undefined)
-          setReadOverrides((before) => ({ ...before, [subject.id]: read }));
-        else void refresh(latest.current.filters);
+        if (read === undefined) return void refresh(latest.current.filters);
+        setReadOverrides((before) => ({ ...before, [subject.id]: read }));
+        // The shell's Inbox dot counts finished tasks, which only the server knows.
+        if (read && task) refreshPage();
       },
     ).then((ok) => {
       if (!ok) throw new Error("Inbox write refused");

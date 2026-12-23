@@ -1347,7 +1347,8 @@ function InboxContent(projection: InboxViewProps) {
                             view.onFiltersChange({});
                           }}
                         />
-                      ) : view.count ? null : resolvedToday.length ? (
+                      ) : view.count ? null : resolvedToday.length ||
+                        view.newWork?.some(({ id }) => view.unread.has(id)) ? (
                         <EmptyState
                           placement="inline"
                           headingLevel={2}
