@@ -9,6 +9,7 @@ import pwd
 import re
 import secrets
 import shutil
+import signal
 import socket
 import stat
 import subprocess
@@ -394,6 +395,14 @@ def install(args):
         user_created = False
         created_data = []
         original_data = args.data.stat() if args.data.exists() else None
+
+        def stop(signum, _frame):
+            raise SystemExit(128 + signum)
+
+        previous = {
+            sig: signal.signal(sig, stop)
+            for sig in (signal.SIGHUP, signal.SIGTERM)
+        }
         try:
             CONFIG.mkdir(mode=0o700)
             INSTALL_DIRECTORY.mkdir(mode=0o755)
@@ -534,6 +543,8 @@ def install(args):
             )
         finally:
             if not activated:
+                for sig in previous:
+                    signal.signal(sig, signal.SIG_IGN)
                 for unit in ("lorebay.service", "lorebay-web.service"):
                     run("systemctl", "disable", "--now", unit, check=False)
                 for path in (SITE, REJECT, UNIT, WEB_UNIT):
@@ -563,6 +574,9 @@ def install(args):
                     == 0
                 ):
                     run("systemctl", "reload", "nginx")
+            else:
+                for sig, handler in previous.items():
+                    signal.signal(sig, handler)
 
 
 def uninstall():

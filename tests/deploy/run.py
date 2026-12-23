@@ -5,6 +5,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import signal
 import socket
@@ -854,6 +855,8 @@ class Suite:
         self.say("BEGIN " + self.stage)
         network, name = self.native_start(base)
         self.native_refusals(name)
+        if base == "debian:12":
+            self.native_interrupted_install(name)
         self.native_install(name, base)
         self.execute(
             name,
@@ -998,6 +1001,24 @@ class Suite:
                 "rm -rf /root/private-node /tmp/node-test && mv -f /usr/local/bin/node.real /usr/local/bin/node",
                 check=False,
             )
+
+    def native_interrupted_install(self, name):
+        before = self.native_snapshot(name)
+        script = (
+            f"{shlex.join(self.install_command())} & pid=$!; "
+            'until [ -e /etc/lorebay/lorebayd.json ] || ! kill -0 "$pid" 2>/dev/null; do sleep 0.05; done; '
+            'kill -0 "$pid" 2>/dev/null || { wait "$pid"; exit 1; }; '
+            'kill -HUP "$pid"; wait "$pid"'
+        )
+        result = self.execute(name, "sh", "-c", script, check=False)
+        require(
+            result.returncode == 129,
+            f"Interrupted install exited {result.returncode}: {result.stdout}{result.stderr}",
+        )
+        after = self.native_snapshot(name)
+        changed = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+        require(not changed, "Interrupted install changed host state: " + ", ".join(changed))
+        self.say("PASS native_install_rolls_back_on_sighup")
 
     def native_install(self, name, base):
         installed = self.execute(name, *self.install_command())
