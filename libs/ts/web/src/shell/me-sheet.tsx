@@ -9,6 +9,7 @@ import type { RouteId } from "../routes";
 import type { NavEntry } from "../slots";
 import type { SettingsNavExternal } from "@lorebay/ui/settings-nav";
 import type { FramePersonalLinks } from "./app-frame";
+import { EmailUs } from "./email-us";
 import {
   allowedRouteHref,
   basedRouteHref,
@@ -313,6 +314,7 @@ export function MeSheet({
   personalSettingsNavItems,
   current,
   summaries,
+  helpEmail,
   onNavigate,
   onHelp,
   onSignOut,
@@ -335,6 +337,7 @@ export function MeSheet({
   personalSettingsNavItems?: readonly NavEntry[];
   current?: string;
   summaries?: Partial<Record<"agents" | "notifications" | "sessions", string>>;
+  helpEmail?: string;
   onNavigate: (event: MouseEvent, href: string) => void;
   onHelp: () => void;
   onSignOut: () => void;
@@ -422,6 +425,9 @@ export function MeSheet({
       external: true,
     });
 
+  // A phone's Help lists no keys, so it can be left with nothing to show.
+  const helpHasContent =
+    helpEmail !== undefined || isReleased("single_key_shortcuts", released);
   const sessionsSummary = personalLinks.sessions
     ? (activeLive?.summaries?.sessions ?? summaries?.sessions)
     : undefined;
@@ -457,6 +463,7 @@ export function MeSheet({
           appearanceHref: personalLinks.appearance,
           entries: entries.length > 0 ? entries : undefined,
           developer: developer.length > 0 ? developer : undefined,
+          helpLine: helpEmail ? <EmailUs address={helpEmail} /> : undefined,
           onNavigate,
         }}
         summaries={{
@@ -468,7 +475,7 @@ export function MeSheet({
           agents: { href: personalLinks.agents },
           notifications: { href: personalLinks.notifications },
           sessions: { href: personalLinks.sessions },
-          help: { onSelect: onHelp },
+          help: helpHasContent ? { onSelect: onHelp } : undefined,
           signOut: { onSelect: onSignOut },
         }}
       />

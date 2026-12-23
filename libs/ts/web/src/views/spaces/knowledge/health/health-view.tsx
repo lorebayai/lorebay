@@ -10,6 +10,7 @@ import {
 } from "../../../../shell/route-navigation";
 import type { GoalDecisionResult } from "../../goals/confirm-achieved/confirm-achieved-view";
 import { Button } from "@lorebay/ui/button";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { Checkbox, CheckboxIndicator } from "@lorebay/ui/checkbox";
 import { Icon } from "@lorebay/ui/icon";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
@@ -374,6 +375,7 @@ function HealthContents({
         <AgeLine hours={waits} phone={phone} />
       </header>
       {spaceBanner}
+      <FrameOfflineNotice />
       {(hasFlags || driftTotals.length > 0) && (
         <dl className={css.totals}>
           {[...totals, ...driftTotals].map(({ id, label, count }) => (

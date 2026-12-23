@@ -8,6 +8,7 @@ import {
 } from "../../../shell/route-navigation";
 import { AddressStateView } from "../../../shell/not-found/address-state-view";
 import { CachedAccountNotice } from "../../../shell/cached-account";
+import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
 import { type SettingsFrameData } from "../../../shell/settings-frame";
 import { Card } from "@lorebay/ui/card";
 import { Skeleton } from "@lorebay/ui/skeleton";
@@ -124,7 +125,11 @@ export function AccountPage({
     return <AccountSkeleton screen={screen} compact={compact} />;
   return (
     <div className={styles.content}>
-      {offline && <CachedAccountNotice onRetry={onRetry} />}
+      {offline ? (
+        <CachedAccountNotice onRetry={onRetry} />
+      ) : (
+        <FrameOfflineNotice />
+      )}
       {children(compact, offline, guardChange)}
     </div>
   );

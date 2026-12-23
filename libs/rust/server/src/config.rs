@@ -3,6 +3,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
 use axum::http::Uri;
+use lorebay_auth::normalized_address;
 use lorebay_config::{SectionSources, SectionsError, comma_list, load_sections};
 use lorebay_core::{TENANT_NAME_MAX_CHARS, TENANT_SLUG_MAX_BYTES, TenantInputError, TenantSlug};
 use lorebay_database::{Backend, DatabaseOptions};
@@ -43,6 +44,8 @@ pub struct ServerConfig {
     pub bases: BasesConfig,
     /// Optional HTTP(S) origin for Public web fallback; no forwarding when absent.
     pub web_process_url: Option<String>,
+    /// Address "Email us" writes to; discovery gives it to anyone who reaches the server.
+    pub help_email: Option<String>,
     /// None uses an empty user list; a path loads a nonempty YAML or JSON users file.
     pub users_file: Option<PathBuf>,
     /// Users-file people each start joins or promotes as org admins.
@@ -179,6 +182,7 @@ impl ServerConfig {
         self.validate_registration()?;
         self.validate_previews()?;
         self.web_process_origin()?;
+        self.validate_help_email()?;
         EnvFilter::try_new(&self.telemetry.log_filter)
             .map_err(|_| invalid("telemetry.log_filter", "invalid tracing filter"))?;
         Ok(())
@@ -189,6 +193,15 @@ impl ServerConfig {
             .as_ref()
             .map(|value| Self::origin(value, "web_process_url"))
             .transpose()
+    }
+
+    fn validate_help_email(&self) -> Result<(), SectionsError> {
+        if self.help_email.as_deref().is_some_and(|address| {
+            address.trim() != address || normalized_address(address).is_none()
+        }) {
+            return Err(invalid("help_email", "must be an email address"));
+        }
+        Ok(())
     }
 
     fn validate_durations(&self) -> Result<(), SectionsError> {

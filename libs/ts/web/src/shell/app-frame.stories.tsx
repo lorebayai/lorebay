@@ -25,6 +25,7 @@ import {
   manySpacesFrame,
   noSpacesFrame,
   phoneFrame,
+  sampleHelpEmail,
   sharedFrame,
 } from "../sample/frame";
 import { SampleAppFrame } from "../sample/frame-search";
@@ -411,13 +412,24 @@ const home = {
 
 export const MeOnAPhone: Story = {
   name: "Me on a phone",
-  args: { ...home, phone: true },
+  args: { ...home, phone: true, helpEmail: sampleHelpEmail },
   globals: phone,
   play: async ({ canvas, canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(canvas.getByRole("button", { name: /^Me$/ }));
     await expect(await page.findByRole("dialog")).toBeVisible();
   },
+};
+
+export const HelpAndShortcuts: Story = {
+  name: "Help and shortcuts",
+  args: { ...home, initialPanel: "shortcuts", helpEmail: sampleHelpEmail },
+};
+
+export const HelpAndShortcutsOnAPhone: Story = {
+  name: "Help and shortcuts on a phone",
+  args: { ...HelpAndShortcuts.args, phone: true },
+  globals: phone,
 };
 
 export const SearchRecentVisits: Story = {

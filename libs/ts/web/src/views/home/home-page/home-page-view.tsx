@@ -43,6 +43,7 @@ import { HomeGoals as GoalList } from "@lorebay/ui/goals";
 import { Link } from "@lorebay/ui/link";
 import { Notice } from "@lorebay/ui/notice";
 import { PageHeader } from "@lorebay/ui/page-header";
+import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
 import { Pagination } from "@lorebay/ui/pagination";
 import { HomeSinceYouLooked } from "@lorebay/ui/since-you-looked";
 import { Skeleton } from "@lorebay/ui/skeleton";
@@ -2139,7 +2140,11 @@ function HomePageContent({
             )}
 
             {!activeEdit && saveNotice}
-            {offline && <OfflineNotice onRetry={onRefresh} />}
+            {offline ? (
+              <OfflineNotice onRetry={onRefresh} />
+            ) : (
+              state !== "stale" && <FrameOfflineNotice />
+            )}
             {state === "stale" && (
               <OfflineNotice onRetry={onRefresh}>
                 Home shows your last view.
