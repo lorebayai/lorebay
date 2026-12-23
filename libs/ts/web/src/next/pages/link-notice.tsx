@@ -50,6 +50,10 @@ import {
   type LinkNoticeViewProps,
   type NoticeWayBack,
 } from "../../shell/link-notice/link-notice-view";
+import {
+  unavailableTitle,
+  wayOnLabel,
+} from "../../shell/link-notice/link-notice-words";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import {
   newerChange,
@@ -368,6 +372,7 @@ async function shortNotice(
     return spaceNotice(scope.namespace, space);
   }
   const space = await readSpace(scope.namespace, scope.space);
+  const t = await getTranslations();
   const within = {
     namespace: scope.namespace,
     space: { slug: scope.space, name: space.name },
@@ -494,13 +499,10 @@ async function wayOn(
       host.bases,
       routePath("space", { namespace, space: space.slug }),
     );
-    label = t.rich("web.shell.linkNotice.open", {
-      name: space.name,
-      v: (value) => <bdi>{value}</bdi>,
-    });
+    label = wayOnLabel(t, space.name);
   } else if (routeIsVisible({ released }, "inbox")) {
     target = inboxAddress(namespace);
-    label = t("web.shell.linkNotice.openInbox");
+    label = wayOnLabel(t);
   } else {
     return undefined;
   }
@@ -657,7 +659,7 @@ export default async function LinkNoticePage() {
   // An address that names no thing is told apart by the title alone.
   const heading =
     settingsRouteScope(entry) && !notice.object
-      ? (await getTranslations())("web.shell.linkNotice.unavailable")
+      ? unavailableTitle(await getTranslations())
       : title;
   return wrap(
     heading,
