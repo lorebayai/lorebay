@@ -48,6 +48,7 @@ import { settingsCompactViewport } from "../../shell/settings-frame";
 import {
   SpaceAddress,
   SpaceSettingsView,
+  ToolName,
   type SpaceAdvancedSettings,
   type SpaceSetting,
   type SpaceSettingsConfirmation,
@@ -371,15 +372,13 @@ export function SpaceSettingsClient({
     setReceipt(undefined);
 
     try {
-      const result = await networkResult(
-        () =>
-          changeSpaceAction({
-            namespace: namespace.slug,
-            space: space.slug,
-            ...patch,
-            idempotencyKey: key,
-          }),
-        unavailableMessage,
+      const result = await networkResult(() =>
+        changeSpaceAction({
+          namespace: namespace.slug,
+          space: space.slug,
+          ...patch,
+          idempotencyKey: key,
+        }),
       );
       if (!result.ok) {
         clearKeyAfterResult(slot, false, result.code);
@@ -568,14 +567,12 @@ export function SpaceSettingsClient({
     );
 
     try {
-      const result = await networkResult(
-        () =>
-          rotateJoinCodeAction({
-            namespace: namespace.slug,
-            space: space.slug,
-            idempotencyKey: key,
-          }),
-        unavailableMessage,
+      const result = await networkResult(() =>
+        rotateJoinCodeAction({
+          namespace: namespace.slug,
+          space: space.slug,
+          idempotencyKey: key,
+        }),
       );
       if (!result.ok) {
         clearKeyAfterResult(slot, false, result.code);
@@ -630,13 +627,11 @@ export function SpaceSettingsClient({
     };
     let deleted = false;
     try {
-      const result = await networkResult(
-        () =>
-          deleteSpaceAction({
-            ...payload,
-            idempotencyKey: keyForWrite(slot, payload),
-          }),
-        unavailableMessage,
+      const result = await networkResult(() =>
+        deleteSpaceAction({
+          ...payload,
+          idempotencyKey: keyForWrite(slot, payload),
+        }),
       );
       clearKeyAfterResult(slot, result.ok, result.ok ? undefined : result.code);
       if (!result.ok) {
@@ -792,9 +787,13 @@ export function SpaceSettingsClient({
     {
       id: "tool",
       label: "Connected tool",
-      value: connectedToolLabel
-        ? `${connectedToolLabel} is connected`
-        : "Choose the tool you use with your agent.",
+      value: joinPrompt?.connected_tool ? (
+        <ToolName tool={joinPrompt.connected_tool}>
+          {`${toolLabelFor(joinPrompt.connected_tool)} is connected`}
+        </ToolName>
+      ) : (
+        "Choose the tool you use with your agent."
+      ),
       saved: saved === "tool",
       edit: {
         label: "Edit connected tool",
@@ -802,7 +801,10 @@ export function SpaceSettingsClient({
           kind: "select",
           label: "Tool",
           initial: connectedToolLabel ?? "",
-          choices: toolChoices.map(({ label }) => ({ value: label })),
+          choices: toolChoices.map(({ code, label }) => ({
+            value: label,
+            tool: code,
+          })),
           hint: "Finish connecting in the tool. Your join prompt stays the same.",
         },
         verb: "Connect tool",

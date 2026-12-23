@@ -22,6 +22,12 @@ code and brand files, grants no right to use them as marks.
   server shows its own brand through `brand` in its host object.
 - Changing the logo, the mark or the seal, or using them in other artwork.
 
+## Other companies' names and logos
+
+This library also draws other companies' names and logos. They belong to their
+owners, are used only to identify their products, and imply no endorsement.
+This repository does not license them.
+
 ## Asking
 
 Open an issue in the Lorebay repository.

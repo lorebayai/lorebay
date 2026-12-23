@@ -3,18 +3,17 @@
 import { host } from "@host";
 import { z } from "zod";
 
-import {
-  createAccount,
-  resendConfirmation,
-  startOidc,
-} from "../../api/accounts";
+import { createAccount, startOidc } from "../../api/accounts";
 import {
   isReleased,
   releasedSurfaces,
   signUpOffered,
 } from "../../capabilities";
-import type { SetupLinkContext } from "../../server/auth";
-import { call, newIdempotencyKey } from "../../server/caller";
+import {
+  unsupportedRefusal,
+  type SetupLinkContext,
+  type SignUpForm,
+} from "../../server/auth";
 import { readAccountDiscovery } from "../../server/discovery";
 import { getViewer } from "../../server/session";
 import {
@@ -29,12 +28,13 @@ import {
   localAuthAction,
   opaqueCode,
   readAuthPreamble,
-  refused,
+  resendConfirmationEmail,
   returnPath,
   validationFailure,
   type AuthFlow,
   type AuthState,
 } from "../auth/auth-action";
+import { emailSignUpOffered } from "../auth/account-entry";
 
 type Draft = {
   name?: string;
@@ -49,6 +49,18 @@ export type SignUpResult = AuthState<AuthFlow | undefined, Draft> & {
   emailLink?: boolean;
 };
 
+const timeZone = z
+  .string()
+  .trim()
+  .refine((value) => {
+    try {
+      new Intl.DateTimeFormat("en", { timeZone: value });
+      return Boolean(value);
+    } catch {
+      return false;
+    }
+  }, "Enter a time zone like Europe/Berlin or UTC.");
+
 const identity = signUpInput.extend({
   password: z.string().superRefine((value, context) => {
     const length = Array.from(value.normalize("NFKC")).length;
@@ -61,18 +73,90 @@ const identity = signUpInput.extend({
       });
   }),
   username: z.string().trim().min(1, "Enter a username."),
-  timeZone: z
-    .string()
-    .trim()
-    .refine((value) => {
-      try {
-        new Intl.DateTimeFormat("en", { timeZone: value });
-        return Boolean(value);
-      } catch {
-        return false;
-      }
-    }, "Enter a time zone like Europe/Berlin or UTC."),
+  timeZone,
 });
+
+/** The account store's password rule is its own: no normalizing, trimming or maximum. */
+function hostedIdentity(rule: typeof host.passwordRule) {
+  const password = z.string().min(1, "Enter your password.");
+  return signUpInput.extend({
+    name: signUpInput.shape.name.refine(
+      (value) => Array.from(value).length <= 100,
+      "A name has 1 to 100 characters.",
+    ),
+    password: rule
+      ? password.refine(
+          (value) => Array.from(value).length >= rule.minLength,
+          rule.sentence,
+        )
+      : password,
+    timeZone,
+  });
+}
+
+type Details = Record<
+  "name" | "email" | "username" | "timeZone" | "password",
+  string
+>;
+
+/** Checks what the person typed and builds the adapter's form for the flow's mode. */
+function readSignUpForm(
+  hosted: boolean,
+  details: Details,
+  {
+    setup,
+    ...context
+  }: {
+    next: string;
+    botCheck?: string;
+    replaces?: string;
+    setup?: SetupLinkContext;
+  },
+): { success: true; form: SignUpForm } | { success: false; error: z.ZodError } {
+  const optional = {
+    ...(context.botCheck && { botCheck: context.botCheck }),
+    ...(context.replaces && { replaces: context.replaces }),
+  };
+  if (hosted) {
+    const input = hostedIdentity(host.passwordRule).safeParse(details);
+    if (!input.success) return input;
+    return {
+      success: true,
+      form: {
+        mode: "hosted",
+        ...input.data,
+        next: context.next,
+        ...optional,
+      },
+    };
+  }
+  const input = identity.safeParse(details);
+  if (!input.success) return input;
+  const checked = createAccount.input.safeParse({
+    name: input.data.name,
+    email: input.data.email,
+    password: input.data.password,
+    username: input.data.username,
+    time_zone: input.data.timeZone,
+    bot_check: context.botCheck,
+    code: setup?.code,
+    replaces: context.replaces,
+  });
+  if (!checked.success) return checked;
+  const { name, email, password, username, time_zone } = checked.data;
+  return {
+    success: true,
+    form: {
+      name,
+      email,
+      password,
+      username,
+      timeZone: time_zone,
+      next: context.next,
+      ...optional,
+    },
+  };
+}
 
 export async function signUpAction(
   next: string | undefined,
@@ -142,31 +226,34 @@ export async function signUpAction(
   }
 
   if (intent === "resend") {
-    const input = resendConfirmation.input.safeParse({ email: draft.email });
-    if (!input.success)
-      return { ok: false, code: "validation.failed", ...retry };
-    try {
-      await call(resendConfirmation, input.data, {
-        idempotencyKey: newIdempotencyKey(),
-      });
-      return {
-        ok: true,
-        value: { kind: "email_sent" },
-        draft: previous?.draft ?? draft,
-        receipt: true,
-        signUp,
-        resend: "sent",
-      };
-    } catch (error) {
-      return {
-        ...refused(error),
-        draft: previous?.draft ?? draft,
-        receipt: true,
-        signUp,
-        resend: "failed",
-      };
-    }
+    const input = emailInput.safeParse(draft.email);
+    if (!signUp) return { ok: false, code: "validation.failed", ...retry };
+    const result = input.success
+      ? await resendConfirmationEmail({
+          from: "sign_up",
+          email: input.data,
+          signUp,
+        })
+      : ({ ok: false, code: "validation.failed" } as const);
+    return {
+      ...result,
+      draft: previous?.draft ?? draft,
+      receipt: true,
+      signUp,
+      resend: result.ok ? "sent" : "failed",
+    };
   }
+
+  if (
+    (intent === undefined || intent === "email_link") &&
+    !emailSignUpOffered(discovery)
+  )
+    return {
+      ok: false,
+      code: "unavailable",
+      detail: unsupportedRefusal.sentence,
+      ...retry,
+    };
 
   const check = z
     .object({ botCheck: opaqueCode.optional() })
@@ -247,61 +334,36 @@ export async function signUpAction(
 
   if (intent !== undefined || (previous?.receipt && signUp))
     return { ok: false, code: "unavailable", ...retry };
-  if (capabilities.flow_modes.sign_up === "hosted") {
-    if (signUp) return { ok: false, code: "unavailable", ...retry };
-    return localAuthAction(
-      () =>
-        host.auth.handOffSignUp(
-          { mode: "hosted", next: nextPath, ...(botCheck && { botCheck }) },
-          setup,
-        ),
-      { device: true, receipt },
-    );
-  }
-
-  const formInput = identity.safeParse({
-    name: draft.name ?? "",
-    email: draft.email ?? "",
-    username: draft.username ?? "",
-    timeZone: draft.timeZone ?? "",
-    password: formText(form, "password") ?? "",
-  });
-  if (!formInput.success)
-    return { ...validationFailure(formInput.error), ...retry };
-  const checked = createAccount.input.safeParse({
-    name: formInput.data.name,
-    email: formInput.data.email,
-    password: formInput.data.password,
-    username: formInput.data.username,
-    time_zone: formInput.data.timeZone,
-    bot_check: botCheck,
-    code: setup?.code,
-    replaces: signUp,
-  });
-  if (!checked.success)
-    return { ...validationFailure(checked.error), ...retry };
-  const input = checked.data;
+  const hosted = capabilities.flow_modes.sign_up === "hosted";
+  const read = readSignUpForm(
+    hosted,
+    {
+      name: draft.name ?? "",
+      email: draft.email ?? "",
+      username: draft.username ?? "",
+      timeZone: draft.timeZone ?? "",
+      password: formText(form, "password") ?? "",
+    },
+    { next: nextPath, botCheck, replaces: signUp, setup },
+  );
+  if (!read.success) return { ...validationFailure(read.error), ...retry };
   const result = await localAuthAction(
-    () =>
-      host.auth.handOffSignUp(
-        {
-          name: input.name,
-          email: input.email,
-          password: input.password,
-          username: input.username,
-          timeZone: input.time_zone,
-          next: nextPath,
-          ...(botCheck && { botCheck }),
-          ...(input.replaces && { replaces: input.replaces }),
-        },
-        setup,
-      ),
+    () => host.auth.handOffSignUp(read.form, setup),
     { device: true, receipt: { ...receipt, requireSignUp: true } },
   );
+  const refusedFields = Object.keys(result.fields ?? {});
+  const drawn = ["name", "email", "password", "timeZone"];
+  if (!hosted) drawn.push("username");
+  // The store no longer knows this pending sign-up, so the next one starts afresh.
+  const forgotten = refusedFields.includes("replaces");
   return {
     ...result,
+    // A field the form doesn't draw leaves its sentence to the notice.
+    fields: refusedFields.some((field) => drawn.includes(field))
+      ? result.fields
+      : undefined,
     draft,
     receipt: result.ok && result.value.kind === "email_sent",
-    signUp: result.ok ? result.signUp : signUp,
+    signUp: result.ok ? result.signUp : forgotten ? undefined : signUp,
   };
 }

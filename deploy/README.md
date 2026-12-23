@@ -5,7 +5,7 @@ installation method has its own guide; shared tools live in `common/`.
 
 ## Usage
 
-Follow the [native installation guide](native/README.md) for a systemd service
+Follow the [native installation guide](native/README.md) for systemd services
 behind nginx on a supported Linux host, or the [Docker Compose guide](docker/README.md)
 for the container deployment.
 

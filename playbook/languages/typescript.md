@@ -29,9 +29,11 @@
 - Each project's `eslint.config.js` must include `typescriptConfig` from the
   root `eslint.base.js`; Prettier uses the root `.prettierrc.json`. A project's
   own configs add only what that project needs.
-- Authors must run affected projects' `moon run <project>:format`,
-  `moon run <project>:lint` and `moon run <project>:typecheck` from the repo
-  root, following [contribution.md](../core/contribution.md#ci).
+- Authors must run Prettier and ESLint on the changed files, Stylelint where
+  the package has it, and `moon run <project>:typecheck`, following
+  [contribution.md](../core/contribution.md#ci).
+- What a page saves in the browser must be kept by ID, as
+  [rust.md](rust.md#ids-and-names) sets.
 - moon infers a project's direct `workspace:*` packages from its
   `package.json`. A project's `moon.yml` must list in `dependsOn`, by package
   name, each one it reaches only through another or names in a project
@@ -50,7 +52,7 @@
   project shares stay in `.moon/tasks/`.
 - Formatting fixes should use `pnpm --filter <package> exec prettier --write .`;
   automatic lint fixes should use `pnpm --filter <package> exec eslint --fix .`.
-  Authors must review automatic fixes and rerun the moon checks.
+  Authors must review automatic fixes and rerun the checks.
 - Code must pass lint with no warnings. A justified exception must use
   `// eslint-disable-next-line <rule> -- <reason>` on the narrowest line,
   never a file-wide or block-wide disable.
@@ -74,6 +76,8 @@
   web host, which the shared web's config reads, and otherwise the one its
   folder name gives. They must not start with `NEXT_PUBLIC_`, which
   Next.js inlines into browser bundles.
+- A limit, timeout or lifetime a change adds must be a setting with a default
+  in `config.ts`, with [the same exceptions](rust.md#numbers-are-settings).
 - A configuration error must name each invalid variable and must not print
   its value.
 - Secrets and access tokens must not reach a Client Component, a prop or a

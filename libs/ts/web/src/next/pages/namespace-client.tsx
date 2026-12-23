@@ -36,6 +36,7 @@ import { words } from "./query-values";
 import type { FocusedRequestModel } from "./request-projection";
 import { useAddressQuery } from "./use-address-query";
 import { usePhone } from "./use-phone";
+import { useAppRefresh } from "../../shell/navigation";
 
 const keywordLimit = 200;
 const keywordCharacter = /\P{White_Space}/u;
@@ -76,6 +77,7 @@ export function NamespaceClient({
   spacesTabEmpty?: ReactNode;
 }) {
   const router = useRouter();
+  const refresh = useAppRefresh();
   const phone = usePhone();
   const [dialog, setDialog] = useState<DirectoryDialogState | undefined>();
   const [creation, setCreation] = useState<CreationState>({ pending: false });
@@ -148,21 +150,19 @@ export function NamespaceClient({
     }
     const { key } = attempt.current;
     try {
-      const result = await networkResult(
-        () =>
-          createSpaceAction({
-            namespace,
-            name: draft.name,
-            slug: draft.slug,
-            // The server refuses any visibility in a Personal namespace.
-            visibility: personal
-              ? undefined
-              : draft.visibility === "Private"
-                ? "private"
-                : "open",
-            idempotencyKey: key,
-          }),
-        unavailable,
+      const result = await networkResult(() =>
+        createSpaceAction({
+          namespace,
+          name: draft.name,
+          slug: draft.slug,
+          // The server refuses any visibility in a Personal namespace.
+          visibility: personal
+            ? undefined
+            : draft.visibility === "Private"
+              ? "private"
+              : "open",
+          idempotencyKey: key,
+        }),
       );
       if (result.ok) {
         attempt.current = undefined;
@@ -230,9 +230,8 @@ export function NamespaceClient({
     setJoins((current) => ({ ...current, [id]: { kind: "pending" } }));
     setReceipt(undefined);
     try {
-      const result = await networkResult(
-        () => joinSpaceAction({ namespace, space: id, idempotencyKey: key }),
-        unavailable,
+      const result = await networkResult(() =>
+        joinSpaceAction({ namespace, space: id, idempotencyKey: key }),
       );
       if (result.ok) {
         joinKeys.current.delete(id);
@@ -371,9 +370,7 @@ export function NamespaceClient({
             change({ morePage: next + 1 });
           }}
           onDialog={changeDialog}
-          onRetry={() => {
-            router.refresh();
-          }}
+          onRetry={refresh}
           onJoin={(space) => {
             void handleJoin(space);
           }}

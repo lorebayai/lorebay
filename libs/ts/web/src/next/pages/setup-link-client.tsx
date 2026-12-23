@@ -2,7 +2,6 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { retryMessage } from "../../views/account/accounts/sign-up/account-validation";
 import { setupLinkRefusal } from "../../views/account/accounts/setup-link/setup-link-state";
 import {
   SetupLinkView,
@@ -30,10 +29,10 @@ async function submitJoin(
       ? undefined
       : acceptAttempt(form, previous?.attempt);
   if (attempt) form.set("idempotencyKey", attempt.key);
-  const response = await networkResult(
-    async () => ({ ok: true as const, value: await action(previous, form) }),
-    retryMessage,
-  );
+  const response = await networkResult(async () => ({
+    ok: true as const,
+    value: await action(previous, form),
+  }));
   return response.ok
     ? response.value
     : { ...response, draft: previous?.draft, attempt };
@@ -51,10 +50,10 @@ async function submitConfirmation(
 ): Promise<ConfirmSetupLinkResult> {
   const key = submissionKey(form, previous?.key);
   if (form.get("switchAccount") !== "yes") form.set("idempotencyKey", key);
-  const response = await networkResult(
-    async () => ({ ok: true as const, value: await action(previous, form) }),
-    retryMessage,
-  );
+  const response = await networkResult(async () => ({
+    ok: true as const,
+    value: await action(previous, form),
+  }));
   return response.ok
     ? response.value
     : {

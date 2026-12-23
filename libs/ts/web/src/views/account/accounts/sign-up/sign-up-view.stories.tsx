@@ -3,11 +3,7 @@ import { routePath } from "../../../../routes";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { action } from "storybook/actions";
-import {
-  accountProviderLogos,
-  accountProviders,
-  sixProviders,
-} from "../../../../sample/account";
+import { accountProviders, sixProviders } from "../../../../sample/account";
 import { passwordRule } from "./account-validation";
 import {
   signUpChallengeDraft,
@@ -204,7 +200,6 @@ function SignUpStateStory(props: Partial<SignUpViewProps>) {
       signUp="open"
       passwordRule={passwordRule}
       providers={Object.values(accountProviders)}
-      providerLogos={accountProviderLogos}
       methods={{ password: true, emailLink: false, passkey: false }}
       onSignIn={action("Sign in")}
       onSubmit={action("Create account")}
@@ -254,6 +249,36 @@ export const SixProviders: Story = {
 export const SixProvidersPhone: Story = {
   ...SixProviders,
   name: "Six providers on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ProvidersOnly: Story = {
+  name: "Providers without email sign-up",
+  render: () => (
+    <SignUpStateStory
+      methods={{ password: false, emailLink: false, passkey: false }}
+    />
+  ),
+};
+export const ProvidersOnlyPhone: Story = {
+  ...ProvidersOnly,
+  name: "Providers without email sign-up on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ProvidersOnlyCheck: Story = {
+  name: "Providers without email sign-up and a failed security check",
+  render: () => (
+    <SignUpStateStory
+      methods={{ password: false, emailLink: false, passkey: false }}
+      challenge={{ state: "failed", onRetry: action("Retry security check") }}
+      challengeField={<SlotPlaceholder name="botCheck" layout="block" />}
+    />
+  ),
+};
+export const ProvidersOnlyCheckPhone: Story = {
+  ...ProvidersOnlyCheck,
+  name: "Providers without email sign-up and a failed security check on a phone",
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -307,7 +332,6 @@ function SignUpChallengeStory({ state }: { state: AuthChallenge["state"] }) {
       signUp="open"
       passwordRule={passwordRule}
       providers={Object.values(accountProviders)}
-      providerLogos={accountProviderLogos}
       methods={{ password: true, emailLink: true, passkey: false }}
       initialDraft={signUpChallengeDraft()}
       challenge={{

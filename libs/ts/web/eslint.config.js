@@ -32,6 +32,15 @@ const noWindowMessage = [
   selector,
   message: "The web takes no message events.",
 }));
+const noHandPlacedEmptySeal = [
+  "JSXOpeningElement[name.name='Seal']:not(:has(> JSXAttribute[name.name='size']))",
+  "JSXOpeningElement[name.name='Seal'] > JSXAttribute[name.name='size'][value.value='empty']",
+  "JSXOpeningElement[name.name='Seal'] > JSXAttribute[name.name='size'] > JSXExpressionContainer > Literal[value='empty']",
+].map((selector) => ({
+  selector,
+  message:
+    'Use EmptyState with reason="seal" for an empty list or list error; a full page takes size="moment".',
+}));
 const discoveryImportMessage =
   "Views gate on capabilities and released surfaces; import only type Surface or type Capabilities from api or api/discovery.";
 const editionDecisionMessage =
@@ -200,7 +209,11 @@ export default defineConfig([
           message: "Read configuration through src/server/config.ts.",
         },
       ],
-      "no-restricted-syntax": ["error", ...noWindowMessage],
+      "no-restricted-syntax": [
+        "error",
+        ...noWindowMessage,
+        ...noHandPlacedEmptySeal,
+      ],
     },
   },
   {
