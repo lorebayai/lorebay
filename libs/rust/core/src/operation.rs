@@ -1438,12 +1438,12 @@ pub(crate) fn route_arrival(task: Option<&space_task::Model>, item: &NewArrival)
     if item.kind == "request" {
         return ArrivalRoute::Person;
     }
+    if let Some((sign_in, session)) = &item.captured_target {
+        return ArrivalRoute::Session(*sign_in, session.clone());
+    }
     // The planner plans the blocked task without holding it, so its next response must carry the notice.
     if item.kind == "upstream_canceled" {
         return ArrivalRoute::Agent;
-    }
-    if let Some((sign_in, session)) = &item.captured_target {
-        return ArrivalRoute::Session(*sign_in, session.clone());
     }
     let Some(task) = task else {
         return ArrivalRoute::Agent;
@@ -1502,7 +1502,7 @@ async fn flush_pending_arrivals(write: &mut Write<'_>) -> InterfaceResult<()> {
     for mut row in moved {
         let target = row
             .agent_id
-            .zip(row.task_id)
+            .zip(moved_arrival_task(&row))
             .and_then(|(agent, task)| {
                 write
                     .pending_arrival_moves
@@ -1520,6 +1520,14 @@ async fn flush_pending_arrivals(write: &mut Write<'_>) -> InterfaceResult<()> {
         flush_tenant_arrivals(&repo, tenant, moved, new, &tasks).await?;
     }
     Ok(())
+}
+
+fn moved_arrival_task(row: &agent_arrival::Model) -> Option<Uuid> {
+    if row.kind == "upstream_canceled" {
+        row.source_id
+    } else {
+        row.task_id
+    }
 }
 
 async fn flush_tenant_arrivals(
