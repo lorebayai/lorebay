@@ -9,6 +9,7 @@ import { counted } from "../views/people/members/model";
 import {
   SpaceAddress,
   SpaceSettingsView,
+  ToolName,
   type SpaceSetting,
   type SpaceSettingsConfirmation,
   type SpaceAdvancedSettings,
@@ -720,9 +721,13 @@ function SpaceSettingsScenario({
         {
           id: "tool",
           label: "Connected tool",
-          value: space.tool
-            ? `${space.tool} is connected`
-            : "Choose the tool you use with your agent.",
+          value: space.tool ? (
+            <ToolName
+              tool={space.tool}
+            >{`${space.tool} is connected`}</ToolName>
+          ) : (
+            "Choose the tool you use with your agent."
+          ),
           saved: saved === "tool",
           edit: writable
             ? {
@@ -731,7 +736,7 @@ function SpaceSettingsScenario({
                   kind: "select",
                   label: "Tool",
                   initial: space.tool,
-                  choices: choices(tools),
+                  choices: tools.map((tool) => ({ value: tool, tool })),
                   hint: "Finish connecting in the tool. Your join prompt stays the same.",
                 },
                 verb: "Connect tool",

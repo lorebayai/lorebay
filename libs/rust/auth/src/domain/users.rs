@@ -341,7 +341,8 @@ fn validate_entry_username(
     org_slug: &str,
     seen: &BTreeMap<String, Secret<String>>,
 ) -> StdResult<(), String> {
-    let slug = TenantSlug::try_from(username.to_owned()).map_err(|error| error.to_string())?;
+    // An ID-shaped name may already have an account; provisioning a new one still refuses it.
+    let slug = TenantSlug::stored(username.to_owned()).map_err(|error| error.to_string())?;
     TenantDetails::new(username.to_owned(), slug).map_err(|error| error.to_string())?;
     if username == org_slug {
         return Err("This name is the org's slug.".to_owned());

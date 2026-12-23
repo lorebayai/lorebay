@@ -166,6 +166,33 @@ export const listSpaceFiles = endpoint({
   caller: "web_session",
 });
 
+export const getFileStorage = endpoint({
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/files/storage",
+  input: scope,
+  answer: z.object({
+    space_id: z.string(),
+    current: z.number().int().nonnegative(),
+    older: z.number().int().nonnegative(),
+    evidence: z.number().int().nonnegative(),
+    total: z.number().int().nonnegative(),
+    limits: z
+      .array(
+        z.object({
+          kind: z.string(),
+          used: z.number().int().nonnegative(),
+          included: z.number().int().nonnegative(),
+          stop: z.number().int().nonnegative(),
+          set_by: z.string(),
+        }),
+      )
+      .readonly()
+      .optional(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+});
+
 export const getSpaceFile = endpoint({
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}",

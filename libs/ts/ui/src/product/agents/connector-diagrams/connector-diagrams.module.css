@@ -94,6 +94,17 @@
   color: var(--color-on-surface-muted);
 }
 
+.app {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+.app > svg {
+  inline-size: 1.2em;
+  block-size: 1.2em;
+}
+
 .dots {
   position: absolute;
   inset-block-start: 50%;

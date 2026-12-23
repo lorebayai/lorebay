@@ -197,7 +197,10 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
     );
     assert_eq!(
         mail.iter()
-            .filter(|mail| mail.text.contains("Your sign-in from Workbench"))
+            .filter(|mail| {
+                mail.text.contains("Your sign-in is unused\n")
+                    && mail.text.contains("\nFrom Workbench in ")
+            })
             .count(),
         1
     );
@@ -955,7 +958,7 @@ async fn admission_sources(
             browser,
         )
         .await?;
-        assert_eq!(admitted["state"], "active");
+        assert_eq!(admitted["agent"]["spaces"][0]["id"], created.space.id);
     }
     let (_, declined) = join_for_events(harness, &created.space.id, "Declined worker").await?;
     let declined = declined.agent.context("declined worker")?.id;

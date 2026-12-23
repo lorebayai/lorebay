@@ -82,6 +82,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   overflow-wrap: normal;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .remove {

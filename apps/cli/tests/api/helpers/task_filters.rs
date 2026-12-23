@@ -49,9 +49,11 @@ pub async fn assert_filtered_pages(server: &Server, space: &str, filters: &[&str
     let first = server.run(&output_args(mode, &arguments)).await;
     assert_success(&first);
     let keys: Vec<_> = (11..=30).rev().map(task_key).collect();
-    assert_eq!(page_keys(&first, mode), keys);
+    let first_footer = (mode != "json").then_some("\nworking: 20 of 26 shown.\n");
+    assert_eq!(page_keys(&first, mode, first_footer), keys);
     let hint = if mode == "json" {
         assert!(first.stderr.is_empty());
+        assert!(!String::from_utf8_lossy(&first.stdout).contains("shown."));
         next_command(&first).unwrap()
     } else {
         String::from_utf8(first.stderr.clone())
@@ -71,7 +73,11 @@ pub async fn assert_filtered_pages(server: &Server, space: &str, filters: &[&str
     assert_success(&last);
     assert!(last.stderr.is_empty());
     assert!(next_command(&last).is_none());
-    assert_eq!(page_keys(&last, mode), [10, 9, 8, 3, 2, 1].map(task_key));
+    assert!(!String::from_utf8_lossy(&last.stdout).contains("shown."));
+    assert_eq!(
+        page_keys(&last, mode, None),
+        [10, 9, 8, 3, 2, 1].map(task_key)
+    );
 }
 
 pub async fn assert_filter_errors(server: &mut Server, space: &str) {
@@ -182,16 +188,16 @@ async fn create_filter_fixtures(
     }
 }
 
-fn page_keys(output: &Output, mode: &str) -> Vec<String> {
+fn page_keys(output: &Output, mode: &str, expected_footer: Option<&str>) -> Vec<String> {
     if mode == "json" {
         return list_items(output)
             .iter()
             .map(|task| task["key"].as_str().unwrap().to_owned())
             .collect();
     }
-    String::from_utf8(output.stdout.clone())
-        .unwrap()
-        .lines()
+    let text = String::from_utf8(output.stdout.clone()).unwrap();
+    let body = expected_footer.map_or(text.as_str(), |footer| text.strip_suffix(footer).unwrap());
+    body.lines()
         .skip(1)
         .map(|line| line.split('\t').nth(1).unwrap().to_owned())
         .collect()

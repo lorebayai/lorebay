@@ -1502,6 +1502,8 @@ async fn create_knowledge_entry_fails_when_name_breaks_naming_rules() {
         "a/ b",
         "a/b ",
         "",
+        "0190a7c4-7e1a-7c3a-9b1e-3f2a5d6c8e90",
+        "0190A7C47E1A7C3A9B1E3F2A5D6C8E90/Guide",
     ] {
         assert_problem(
             request(

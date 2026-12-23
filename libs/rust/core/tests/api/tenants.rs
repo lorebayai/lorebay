@@ -350,6 +350,16 @@ fn reserved_list_pinned() {
         );
     }
     assert!(TenantSlug::try_from("a".repeat(63)).is_ok());
+    let id = "0190a7c4-7e1a-7c3a-9b1e-3f2a5d6c8e90";
+    for slug in [id.to_owned(), id.replace('-', "")] {
+        assert!(
+            matches!(
+                TenantSlug::try_from(slug.clone()),
+                Err(TenantInputError::IdShapedSlug)
+            ),
+            "{slug}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -980,7 +990,7 @@ async fn setup_link_people(
     for _ in 0..2 {
         state
             .run_write(async |write| {
-                add_person_from_setup_link(write, &caller, details.clone(), offer).await
+                add_person_from_setup_link(write, &caller, details.clone(), offer, None).await
             })
             .await?;
         {
@@ -2140,7 +2150,7 @@ async fn tenant_lock_races(fixture: &Fixture, other: &Fixture) -> anyhow::Result
     ] {
         let tx = fixture.database.begin().await?;
         let mut created_key = None;
-        let slug = Uuid::now_v7().simple().to_string();
+        let slug = format!("s-{}", Uuid::now_v7().simple());
         let result = state
             .run_write_in_transaction(&tx, async |write| {
                 if deletion_first {
@@ -2441,7 +2451,7 @@ async fn active_child_write(
     use lorebay_core::{SpaceRole, TaskChanges, TaskTarget, change_task};
     match writer {
         CoreWriter::Counter => {
-            let slug = Uuid::now_v7().simple().to_string();
+            let slug = format!("s-{}", Uuid::now_v7().simple());
             state
                 .run_write(async |write| new_space(write, caller, &slug).await)
                 .await?;
@@ -2581,7 +2591,7 @@ async fn bounded_space_creation_completes_under_key_share(
         person_id: bob.to_owned(),
         ..fixture.person.clone()
     };
-    let slug = Uuid::now_v7().simple().to_string();
+    let slug = format!("s-{}", Uuid::now_v7().simple());
     let created = timeout(
         Duration::from_secs(5),
         bounded.run_write(async |write| new_space(write, &creator, &slug).await),

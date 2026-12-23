@@ -63,7 +63,11 @@ export function Dot({
     <span className={css.mark} data-tone={tone}>
       <i aria-hidden="true" />
       <span>{word}</span>
-      {age && <span className={css.markAge}>{age}</span>}
+      {age && (
+        <span className={css.markAge}>
+          <bdi>{age}</bdi>
+        </span>
+      )}
     </span>
   );
 }
@@ -216,7 +220,11 @@ function RowRecord({
       )}
       <span className={css.rowText}>
         <span className={css.rowTitle}>{title}</span>
-        {hasReason && <span className={css.reason}>{reason}</span>}
+        {hasReason && (
+          <span className={css.reason} dir="auto">
+            {reason}
+          </span>
+        )}
       </span>
       {!role && marker}
       {figure && <span className={css.rowFigure}>{figure}</span>}

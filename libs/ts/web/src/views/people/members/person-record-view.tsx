@@ -730,7 +730,9 @@ function Record({
             )}
             <div role="status" className={styles.recordNotice}>
               {done === "removal" && (
-                <Notice tone="success">{person.name} was removed.</Notice>
+                <Notice tone="success">
+                  <bdi>{person.name}</bdi> was removed.
+                </Notice>
               )}
             </div>
             <FactList

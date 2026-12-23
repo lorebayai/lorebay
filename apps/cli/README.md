@@ -42,6 +42,7 @@ cargo run -p lorebay-cli -- task history T-1 --space acme/team
 cargo run -p lorebay-cli -- comment add T-1 --body 'Looks good' --space acme/team
 cargo run -p lorebay-cli -- task cancel '<task-id>' --reason 'No longer needed' --yes --space acme/team
 cargo run -p lorebay-cli -- file list --space acme/team
+cargo run -p lorebay-cli -- file storage --space acme/team
 cargo run -p lorebay-cli -- file download F-1 --space acme/team --to ./downloads
 cargo run -p lorebay-cli -- pin list --space acme/team --kind file
 cargo run -p lorebay-cli -- pin add 'acme/team#F-1' --version 1
@@ -75,9 +76,8 @@ cargo run -p lorebay-cli -- audit list --actor people --csv
 cargo run -p lorebay-cli -- logout
 ```
 Sign in per server/namespace (`--namespace`) via device code; `login` alone uses the last server or asks. A fresh sign-in opens the browser; signing in again on a device ends the sign-in it replaces. In Claude Code and Codex shells, commands act as the agent (`--rationale` on `request create`/`change`/`delete`).
-`--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available. Multiple task continuations go to stderr.
-`member list` nests agents in its Agents column and JSON. `--space` takes a slug or `<namespace>/<space>`.
-`request approve`/`decline` decide Approvals or Knowledge proposals (`approve` opens browser for joins; `--no-wait` exits 5). `answer` uses `--proposal-id`.
+`--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available.
+`member list` nests agents in its Agents column and JSON. `--space` takes a slug or `<namespace>/<space>`. `request approve`/`decline` decide Approvals or Knowledge proposals (`approve` opens browser for joins; `--no-wait` exits 5). `answer` uses `--proposal-id`.
 Record targets take refs (`acme/team#T-1`) or URLs. Without `--space`, people act in the
 `space use` space and agents name keys in their session space; `request list` and `agent ok` cover the
 namespace, and request IDs need no space. `open` checks requests first.

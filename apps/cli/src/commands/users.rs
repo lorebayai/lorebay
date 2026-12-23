@@ -10,7 +10,7 @@ use crate::error::Result;
 use crate::http::Http;
 use crate::output::{Field, Fields, Outcome, shell_word};
 
-use super::{Listing, api_path, display_field, list_page, person_remove};
+use super::{Listing, api_path, display_field, list_page_with_total, person_remove};
 
 pub(super) async fn run(
     command: PersonCommand,
@@ -28,9 +28,10 @@ pub(super) async fn run(
         PersonCommand::List(page) => {
             let session = addressing::resolve_sign_in(store, PERSON_GROUP)?;
             let namespace = &session.sign_in.namespace;
-            list_page(
+            list_page_with_total(
                 &session,
                 page,
+                mode,
                 Listing::builder()
                     .path(api_path(&[NAMESPACES, namespace, USERS])?)
                     .command(format!("person list --namespace {}", shell_word(namespace)))

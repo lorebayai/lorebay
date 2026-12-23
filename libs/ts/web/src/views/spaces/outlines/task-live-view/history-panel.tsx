@@ -14,7 +14,7 @@ export function HistoryPanel({ view }: { view: TaskPanelContext }) {
   const recent = scene.chapters.slice().reverse();
   return (
     <PanelFrame view={view} title="History" context={scene.title}>
-      {scene.terminal && scene.reason && <p>{scene.reason}</p>}
+      {scene.terminal && scene.reason && <p dir="auto">{scene.reason}</p>}
       {recent.length ? (
         <div className={css.history} role="feed" aria-label="Task chapters">
           {recent.map((chapter, index) => {

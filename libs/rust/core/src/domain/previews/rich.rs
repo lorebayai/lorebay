@@ -4,7 +4,8 @@ use anyhow::anyhow;
 use bytes::BytesMut;
 use futures_util::{FutureExt, StreamExt, TryStreamExt, stream};
 use lorebay_renderer::{
-    PackPrefix, PreviewRenderer, RenderError, RenderRequest, RenditionKind, read_pack_index,
+    PackPrefix, PreviewRenderer, RENDER_UNAVAILABLE_CODE, RenderError, RenderRequest,
+    RenditionKind, read_pack_index,
 };
 use lorebay_storage::StorageError;
 use lorebay_types::Secret;
@@ -72,6 +73,9 @@ pub(super) async fn convert(
 fn refusal(error: RenderError) -> AttemptFailure {
     match error {
         RenderError::Busy => AttemptFailure::Busy,
+        RenderError::Refused { code } if code == RENDER_UNAVAILABLE_CODE => {
+            AttemptFailure::Unreached(anyhow!("the renderer is unavailable"))
+        }
         RenderError::Refused { .. } => failed("the renderer refused the request"),
         RenderError::Transport(error) if error.is_connect() => {
             AttemptFailure::Unreached(error.into())

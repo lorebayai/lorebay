@@ -467,6 +467,34 @@ async fn making_agent_may_relay_return_with_self_attribution() {
 }
 
 #[tokio::test]
+async fn list_arrivals_omits_return_after_not_me() {
+    let (server, alice, harbor, moss) = relay_setup().await;
+    let session = json!({"session_id":"sess-a"});
+    call(&server, &harbor, "list_arrivals", session.clone()).await;
+    let done = finish_for_verdict(&server, &harbor, "Disowned return", true, None).await;
+    let key = done["key"].as_str().unwrap();
+    let req_id = done["review_request"]["id"].as_str().unwrap();
+    post_verdict_ok(
+        &server,
+        &moss,
+        key,
+        "return",
+        json!({"version":1,"reason":"Need citations","quote":RETURN_WORDS}),
+    )
+    .await;
+    let returns = |arrived: Value| {
+        let items = arrived["items"].as_array().unwrap();
+        items.iter().filter(|item| item["kind"] == "return").count()
+    };
+    let before = call(&server, &harbor, "list_arrivals", session.clone()).await;
+    assert_eq!(returns(before), 1);
+    void_over_api(&server, &alice, req_id).await;
+    let after = call(&server, &harbor, "list_arrivals", session).await;
+    assert_eq!(returns(after), 0);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn not_me_by_person_over_web_api_previews_then_voids_and_reopens() {
     let (server, alice, harbor, moss) = relay_setup().await;
     let done = finish_for_verdict(&server, &harbor, "Not me target", true, None).await;

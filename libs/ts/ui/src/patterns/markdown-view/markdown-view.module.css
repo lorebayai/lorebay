@@ -75,6 +75,12 @@
   }
 }
 
+.body li {
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
+}
+
 .body strong {
   font-weight: 600;
 }

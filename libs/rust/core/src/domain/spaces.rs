@@ -117,7 +117,7 @@ pub enum SpaceInputError {
     #[error("A person joins as admin, contributor or viewer.")]
     InvalidJoiningRole,
     #[error(
-        "Use 1 to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit, other than {SETTINGS_SLUG}."
+        "Use 1 to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit, other than {SETTINGS_SLUG} or the shape of an ID."
     )]
     InvalidSlug,
     #[error("Use open or private.")]
@@ -373,6 +373,13 @@ pub struct SpaceCounts {
     pub files: u64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SpaceMemberPreview {
+    pub id: String,
+    pub name: String,
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct SpaceSettings {
@@ -401,6 +408,10 @@ pub struct Space {
     pub agent_ok: bool,
     pub agent_role: String,
     pub counts: SpaceCounts,
+    // MCP results serialize this struct; agents read people with `list_members`.
+    #[serde(skip_serializing)]
+    #[builder(default = Vec::new())]
+    pub member_preview: Vec<SpaceMemberPreview>,
     pub created_at: i64,
     #[builder(default = "active".into())]
     pub state: String,
@@ -447,6 +458,7 @@ async fn build_spaces(
     let namespace = space_namespace(transaction, tenant_id).await?;
     let space_ids: Vec<Uuid> = items.iter().map(|item| item.space.id).collect();
     let counts = space_counts_by_id(transaction, tenant_id, &space_ids).await?;
+    let mut previews = member_previews_by_id(transaction, tenant_id, &space_ids).await?;
     let space_role_cap = SpaceRoleCap::of(caller_person);
     let identities = SpaceRepository::builder()
         .connection(transaction)
@@ -486,6 +498,7 @@ async fn build_spaces(
                 agent_ok: authorized.space.agent_ok,
                 agent_role: authorized.space.agent_role,
                 counts: counts.get(&space_id).cloned().unwrap_or_default(),
+                member_preview: previews.remove(&space_id).unwrap_or_default(),
                 created_at: wire_time(authorized.space.created_at),
                 state: identity.state.clone(),
                 archived_by: identity.archived_by.clone(),
@@ -538,6 +551,18 @@ pub(super) async fn space_namespace(
         id: tenant.id,
         slug: tenant.slug,
     })
+}
+
+async fn member_previews_by_id(
+    transaction: &DatabaseTransaction,
+    tenant_id: &str,
+    space_ids: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<SpaceMemberPreview>>, DbErr> {
+    MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .space_member_previews(tenant_id, space_ids)
+        .await
 }
 
 async fn space_counts_by_id(

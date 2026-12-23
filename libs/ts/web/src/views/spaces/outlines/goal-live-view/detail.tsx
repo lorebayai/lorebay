@@ -216,7 +216,7 @@ export const DetailSheet = memo(function DetailSheet({
           }}
         />
       ) : (
-        <p>{summary}</p>
+        <p dir="auto">{summary}</p>
       ),
     });
 

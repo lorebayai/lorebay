@@ -7,6 +7,7 @@ import type { Bases } from "../host";
 export const addressHeader = "x-lorebay-address";
 export const namespaceHeader = "x-lorebay-namespace";
 export const inboxDocumentHeader = "x-lorebay-inbox-document";
+export const languageHeader = "x-lorebay-language";
 
 export type InboxDocumentRestriction =
   "denied" | "scope-denied" | "unavailable";

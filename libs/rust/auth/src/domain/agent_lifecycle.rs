@@ -10,8 +10,9 @@ use super::access::{AccessError, active_linked_person, lock_account_link};
 use super::account::scoped_record;
 use super::agent_ending::{AgentEnding, end_connections};
 use super::agent_notices::{append_connection_notice, append_unused_notice};
+use super::agents::last_use;
 use super::credential_cleanup::CredentialCleanupError;
-use super::stored::{stored_time, wire_time};
+use super::stored::stored_time;
 use crate::AgentSignInTimers;
 use crate::entity::agent_sign_in;
 use crate::repository::agent_sign_in::AgentSignInRepository;
@@ -115,7 +116,7 @@ async fn clean_locked(
     if row.ended_at.is_some() {
         return Ok(None);
     }
-    let last = wire_time(row.last_used_at.unwrap_or(row.created_at));
+    let last = last_use(row);
     if now >= timers.deadline(last)? {
         let ending = AgentEnding::new(now, "unused", None);
         if end_connections(transaction, &[row.id], ending.clone()).await? > 0 {

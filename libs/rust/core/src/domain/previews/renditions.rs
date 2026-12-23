@@ -200,11 +200,12 @@ pub(super) async fn fail_job(
     Ok(true)
 }
 
-/// Takes a claimed attempt back uncounted when the renderer was too busy to start it.
+/// Takes a claimed attempt back uncounted when the renderer didn't start it; it is due again after `wait`.
 pub(super) async fn hand_back(
     write: &mut Write<'_>,
     job: &render_job::Model,
     attempt: Uuid,
+    wait: Duration,
 ) -> Result<()> {
     write.begin_server_operation()?;
     let tx = write.transaction();
@@ -213,14 +214,13 @@ pub(super) async fn hand_back(
         && is_current(&row, attempt)
     {
         let now = database_now(tx).await?;
-        let until = (now + BUSY_WAIT).fixed_offset();
+        let until = (now + wait).fixed_offset();
         jobs.hand_back(&row, (now.fixed_offset(), until)).await?;
     }
     write.finish_without_record();
     Ok(())
 }
 
-const BUSY_WAIT: Duration = Duration::from_secs(1);
 const BYTES_DUE: Duration = Duration::from_secs(3600);
 
 #[derive(Clone, Debug, TypedBuilder)]

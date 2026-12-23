@@ -38,6 +38,7 @@ pub(super) async fn run(command: AgentFileCommand, store: &Store) -> Result<Outc
             let (space, file) = locate(store, space.as_deref(), &file).await?;
             read(&space, &file).await
         }
+        AgentFileCommand::Storage { space } => storage(store, space.as_deref()).await,
     }
 }
 
@@ -120,6 +121,46 @@ fn listed_field(item: &Value, field: &str) -> String {
         return display_value(&item["task"]["key"]);
     }
     display_field(item, field)
+}
+
+async fn storage(store: &Store, input: Option<&str>) -> Result<Outcome> {
+    let space = Space::required(store, input, FILE_GROUP)?;
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::GET,
+            &space.path(&[FILES, "storage"])?,
+            None,
+        )
+        .await?;
+    Ok(storage_output(body))
+}
+
+fn storage_output(body: Value) -> Outcome {
+    let mut values: Vec<_> = STORAGE_FIELDS
+        .into_iter()
+        .map(|(label, field)| Field::SingleLine(label, display_field(&body, field)))
+        .collect();
+    if let Some(limits) = body["limits"]
+        .as_array()
+        .filter(|limits| !limits.is_empty())
+    {
+        let limits = limits
+            .iter()
+            .map(|limit| {
+                output::safe(&format!(
+                    "{} · {} of {} · set by {}",
+                    display_field(limit, "kind"),
+                    display_field(limit, "used"),
+                    display_field(limit, "included"),
+                    display_field(limit, "set_by")
+                ))
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        values.push(Field::Multiline("Limits", limits));
+    }
+    Outcome::new(body, Fields::builder().values(values).build())
 }
 
 pub(super) async fn read(space: &Space, file: &str) -> Result<Outcome> {
@@ -234,6 +275,14 @@ pub(super) fn file_error(error: io::Error) -> Failure {
 
 const FILES: &str = "files";
 
+const STORAGE_FIELDS: [(&str, &str); 5] = [
+    ("Space ID", "space_id"),
+    ("Current versions", "current"),
+    ("Older versions", "older"),
+    ("Evidence copies", "evidence"),
+    ("Total", "total"),
+];
+
 const FILE_FIELDS: [(&str, &str); 10] = [
     ("Key", "key"),
     ("Name", "name"),
@@ -292,7 +341,12 @@ fn file_output(body: Value) -> Outcome {
                     .as_str()
                     .or_else(|| version["state"].as_str())
                     .unwrap_or_default();
-                format!("v{} · {status}", version["number"])
+                let scan = if version["scanned"] == Value::Bool(false) {
+                    " · Not scanned for secrets"
+                } else {
+                    ""
+                };
+                format!("v{} · {status}{scan}", version["number"])
             })
             .collect::<Vec<_>>()
             .join("\n");

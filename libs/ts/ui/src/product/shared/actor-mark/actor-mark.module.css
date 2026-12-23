@@ -53,6 +53,9 @@
   text-overflow: ellipsis;
   vertical-align: calc(-1 * var(--actor-mention-size));
   white-space: nowrap;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .mention[data-variant="agent"] {

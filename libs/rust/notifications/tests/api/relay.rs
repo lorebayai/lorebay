@@ -471,16 +471,25 @@ async fn relay_copy_gathers_decisions_into_one_email() -> Result<()> {
             .iter()
             .find(|email| email.subject.contains("1 decision"))
             .context("missing single-decision copy")?;
-        assert!(grouped.subject.contains("Juno") && grouped.subject.contains("Orion"));
-        assert!(grouped.subject.contains("Annual plans"));
-        assert_relay_message(
-            grouped,
-            &["Approved annual plans", "Answered budget review"],
-        );
-        assert_relay_message(single, &["Approved travel plans"]);
+        assert_relay_copies(grouped, single);
         Ok(())
     })
     .await
+}
+
+fn assert_relay_copies(grouped: &RenderedEmail, single: &RenderedEmail) {
+    assert!(grouped.subject.contains("Juno") && grouped.subject.contains("Orion"));
+    assert!(grouped.subject.contains("Annual plans"));
+    assert_relay_message(
+        grouped,
+        &["Approved annual plans", "Answered budget review"],
+    );
+    assert_relay_message(single, &["Approved travel plans"]);
+    assert!(grouped.text.contains("Juno · Annual plans"));
+    assert!(
+        !single.text.contains("Orion · Annual plans"),
+        "the subject already names a lone agent and space"
+    );
 }
 
 fn assert_relay_message(email: &RenderedEmail, decisions: &[&str]) {

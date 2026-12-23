@@ -180,7 +180,9 @@ function WorkRow({
         {record.file}
       </Tag>
     ) : record.headline ? (
-      <span className={styles.quote}>“{record.headline}”</span>
+      <span className={styles.quote} dir="auto">
+        “{record.headline}”
+      </span>
     ) : null;
   const contents = (
     <>
@@ -371,7 +373,7 @@ export function AtWorkNow({
       <div className={styles.main}>
         {agentCount > 0 && (
           <div className={styles.summary}>
-            <p className={styles.lead}>
+            <p className={styles.lead} dir="auto">
               {count.format(agentCount)} {agentCount === 1 ? "agent" : "agents"}{" "}
               at work
               {spaceName ? (

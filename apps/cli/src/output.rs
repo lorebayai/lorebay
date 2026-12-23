@@ -221,6 +221,9 @@ pub(crate) fn success(mode: OutputMode, outcome: Outcome) -> Result<u8> {
             if let Some(next) = outcome.next {
                 hint(&format!("Next page: {next}"))?;
             }
+            for (group, next) in outcome.grouped_next {
+                hint(&format!("Next page ({group}): {next}"))?;
+            }
         }
         OutputMode::Json => {
             if matches!(outcome.shape, JsonShape::List) {
@@ -235,17 +238,14 @@ pub(crate) fn success(mode: OutputMode, outcome: Outcome) -> Result<u8> {
             } else {
                 writeln!(stdout, "{}", outcome.body)?;
             }
-            if let Some(next) = outcome.next {
+            for next in outcome
+                .next
+                .into_iter()
+                .chain(outcome.grouped_next.into_iter().map(|(_, next)| next))
+            {
                 writeln!(stdout, "{}", json!({"next": format!("{next} --json")}))?;
             }
         }
-    }
-    let mode_arg = match mode {
-        OutputMode::Human => "",
-        OutputMode::Json => " --json",
-    };
-    for (group, next) in outcome.grouped_next {
-        hint(&format!("Next page ({group}): {next}{mode_arg}"))?;
     }
     Ok(0)
 }

@@ -210,7 +210,11 @@ function standingPeriodTable(
         lines: [states[rolledOver.state].status],
         content: (
           <div className={local.frozen}>
-            {rolledOver.headline && <div>“{rolledOver.headline}”</div>}
+            {rolledOver.headline && (
+              <div>
+                “<bdi>{rolledOver.headline}</bdi>”
+              </div>
+            )}
             {rolledOver.spend !== undefined && (
               <div>${String(rolledOver.spend)} so far</div>
             )}
