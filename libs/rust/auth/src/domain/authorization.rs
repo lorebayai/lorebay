@@ -27,7 +27,7 @@ use super::client_document::{
     AppRefusal, document_host, refresh_document_client, require_current_document, unlisted_redirect,
 };
 use super::oauth_client::{RegisteredClientMetadata, names_document};
-use super::resource::{ResourceError, resolve_resource};
+use super::resource::{ResourceError, resource_slug};
 use super::{primary_key, random_id};
 use crate::AuthState;
 use crate::domain::stored::{require_stored_id, stored_time};
@@ -102,7 +102,7 @@ impl From<ResourceError> for AuthorizationError {
         match error {
             ResourceError::Database(error) => Self::Database(error),
             ResourceError::Internal(error) => Self::Internal(error),
-            ResourceError::InvalidTarget | ResourceError::UnknownTenant => Self::InvalidTarget,
+            ResourceError::InvalidTarget => Self::InvalidTarget,
         }
     }
 }
@@ -516,22 +516,19 @@ async fn resolve_authorized_tenant(
     resource: Option<&str>,
 ) -> Result<(String, Person), AuthorizationError> {
     let resource = resource.ok_or(AuthorizationError::InvalidTarget)?;
-    // An unknown organization and another's are refused alike, so the answer tells nothing about either.
-    let tenant_id = match resolve_resource(transaction, &state.bases, resource).await {
-        Ok(tenant_id) => tenant_id,
-        Err(ResourceError::UnknownTenant) => {
-            return Err(wrong_account(transaction, account_id).await?);
-        }
-        Err(error) => return Err(error.into()),
+    let slug = resource_slug(&state.bases, resource)?;
+    // Reading only the account's own namespaces costs the same for an unknown slug and another's.
+    let Some(namespace) = active_account_namespaces(transaction, account_id)
+        .await?
+        .into_iter()
+        .find(|namespace| namespace.tenant.slug == slug)
+    else {
+        return Err(wrong_account(transaction, account_id).await?);
     };
-    let person = match linked_person(transaction, account_id, &tenant_id).await {
-        Ok(Some(person)) => person,
-        Ok(None) | Err(TenantError::NotFound) => {
-            return Err(wrong_account(transaction, account_id).await?);
-        }
-        Err(error) => return Err(error.into()),
-    };
-    Ok((tenant_id, person))
+    let person = linked_person(transaction, account_id, &namespace.tenant.id)
+        .await?
+        .ok_or(AuthorizationError::InvalidTarget)?;
+    Ok((namespace.tenant.id, person))
 }
 
 async fn wrong_account(

@@ -13,9 +13,6 @@ pub(crate) enum ResourceError {
     Internal(#[from] anyhow::Error),
     #[error("Invalid target resource")]
     InvalidTarget,
-    /// A well-formed MCP address whose slug names no organization or person.
-    #[error("Invalid target resource")]
-    UnknownTenant,
 }
 
 impl From<TenantError> for ResourceError {
@@ -23,17 +20,17 @@ impl From<TenantError> for ResourceError {
         match error {
             TenantError::Database(error) => Self::Database(error),
             TenantError::Internal(error) => Self::Internal(error),
-            TenantError::NotFound => Self::UnknownTenant,
+            TenantError::NotFound => Self::InvalidTarget,
             error => Self::Internal(error.into()),
         }
     }
 }
 
-pub(crate) async fn resolve_resource(
-    transaction: &DatabaseTransaction,
+/// The namespace slug an MCP address names, whether or not one holds it.
+pub(crate) fn resource_slug<'a>(
     bases: &Bases,
-    resource: &str,
-) -> Result<String, ResourceError> {
+    resource: &'a str,
+) -> Result<&'a str, ResourceError> {
     let Some(slug) = resource
         .strip_prefix(&mcp_resource(bases))
         .and_then(|rest| rest.strip_prefix('/'))
@@ -43,6 +40,15 @@ pub(crate) async fn resolve_resource(
     if slug.is_empty() || slug.contains(['/', '?', '#']) {
         return Err(ResourceError::InvalidTarget);
     }
+    Ok(slug)
+}
+
+pub(crate) async fn resolve_resource(
+    transaction: &DatabaseTransaction,
+    bases: &Bases,
+    resource: &str,
+) -> Result<String, ResourceError> {
+    let slug = resource_slug(bases, resource)?;
     let tenant = resolve_tenant_slug(transaction, slug).await?;
     Ok(tenant.id)
 }

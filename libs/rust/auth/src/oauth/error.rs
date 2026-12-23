@@ -123,7 +123,7 @@ impl From<ResourceError> for OAuthError {
             ResourceError::Internal(error) => {
                 Self::internal(error.as_ref(), "OAuth resource check failed")
             }
-            ResourceError::InvalidTarget | ResourceError::UnknownTenant => Self::InvalidTarget,
+            ResourceError::InvalidTarget => Self::InvalidTarget,
         }
     }
 }
