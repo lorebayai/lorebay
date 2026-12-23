@@ -3,7 +3,7 @@
     "askOwner": "[qaa] Ask <contact>{name}</contact> to add you to a space."
   },
   "start": {
-    "open": "[qaa] Open {name}",
+    "open": "[qaa] Open <v>{name}</v>",
     "signIn": "[qaa] Sign in"
   }
 }

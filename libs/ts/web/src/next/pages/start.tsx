@@ -67,7 +67,10 @@ export default async function StartPage() {
   const back = namespace
     ? {
         href: notice.address,
-        label: t("web.home.start.open", { name: namespace.name }),
+        label: t.rich("web.home.start.open", {
+          name: namespace.name,
+          v: (value) => <bdi>{value}</bdi>,
+        }),
       }
     : isReleased("sign_in", released)
       ? {

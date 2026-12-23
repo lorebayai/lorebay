@@ -19,13 +19,18 @@ export function readCatalog(
     else messages.set(key, value);
   };
   const folder = path.join(root, locale);
-  for (const file of existsSync(folder) ? readdirSync(folder) : [])
-    if (file.endsWith(".json"))
-      add(
-        file.slice(0, -".json".length),
-        JSON.parse(readFileSync(path.join(folder, file), "utf8")),
-      );
+  for (const file of areaFiles(folder))
+    add(
+      file.slice(0, -".json".length),
+      JSON.parse(readFileSync(path.join(folder, file), "utf8")),
+    );
   return messages;
+}
+
+function areaFiles(folder: string): string[] {
+  return existsSync(folder)
+    ? readdirSync(folder).filter((file) => file.endsWith(".json"))
+    : [];
 }
 
 /** The ICU arguments and tags a message takes, such as `{count}` and `<v>`. */
@@ -70,10 +75,18 @@ export function checkCatalogs(
       };
       if (imports !== undefined && !imports.includes(`from "./${locale}"`))
         report("index.ts doesn't import it");
+      const localeIndex = path.join(root, locale, "index.ts");
+      if (existsSync(localeIndex)) {
+        const areas = readFileSync(localeIndex, "utf8");
+        for (const file of areaFiles(path.join(root, locale)))
+          if (!areas.includes(`from "./${file}"`))
+            report(`its index.ts doesn't import ${file}`);
+      }
       const messages = readCatalog(root, locale);
       for (const key of english.keys())
         if (!messages.has(key)) report(`${key} is missing`);
       for (const [key, message] of messages) {
+        if (message === "") report(`${key} is empty`);
         if (!english.has(key)) {
           report(`${key} has no English message`);
           continue;
