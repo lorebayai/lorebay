@@ -1,8 +1,8 @@
 use lorebay_core::{
-    CancelTaskInput, CreatedTask, LibraryState, TaskCancelCode, TaskCancelReason, TaskError,
-    TaskGroupQuery, TaskOutlineInput, TaskState, cancel_task, claim_task, list_namespace_tasks,
-    list_task_groups, plan_task, read_space, read_task, read_task_by_id, read_task_outline,
-    resolve_task_viewer,
+    CancelTaskInput, CreatedTask, LibraryState, NewTask, TaskCancelCode, TaskCancelReason,
+    TaskError, TaskFlagKind, TaskGroupQuery, TaskOutlineInput, TaskState, cancel_task, claim_task,
+    list_namespace_tasks, list_task_groups, plan_task, read_space, read_task, read_task_by_id,
+    read_task_outline, resolve_task_viewer,
 };
 use lorebay_storage::{Scope, ScopeKind};
 
@@ -57,12 +57,39 @@ async fn assert_reader_policy(fixture: &Fixture) {
         .unwrap();
     assert!(claimed.task.parent.is_none());
 
+    assert_blocker_reads(fixture, (&t1, &t2)).await;
+
     let space = read_space(&fixture.state, &fixture.person, SPACE)
         .await
         .unwrap()
         .id;
     let refused_space = refused_state(fixture, space);
     assert_link_reads(&refused_space, fixture, &t1, (&t2, &t3), false).await;
+}
+
+async fn assert_blocker_reads(fixture: &Fixture, (parent, blocker): (&CreatedTask, &CreatedTask)) {
+    let child = NewTask::builder()
+        .title(title("Blocked child"))
+        .blocked_by(vec![blocker.key.clone()])
+        .build();
+    let blocked = fixture
+        .state
+        .run_write(async |w| {
+            plan_task(w, &fixture.agent, SPACE, parent.task_id.expose(), child).await
+        })
+        .await
+        .unwrap();
+    let refused = refused_state(fixture, blocker.task_id.expose().clone());
+    for (state, links) in [(&fixture.state, 1), (&refused, 0)] {
+        let task = read_task(state, &fixture.person, SPACE, &blocked.key, None)
+            .await
+            .unwrap()
+            .task;
+        assert_eq!(task.blocked_by.len(), links);
+        let flags = task.flags.iter();
+        let blocked_flags = flags.filter(|flag| flag.kind == TaskFlagKind::Blocked);
+        assert_eq!(blocked_flags.count(), links);
+    }
 }
 
 async fn assert_erased_links(fixture: &Fixture) {

@@ -517,6 +517,13 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::LinkFile
         | WriteOperation::MarkInboxRead
         | WriteOperation::MarkSeen
+        | WriteOperation::AddHomeOpen
+        | WriteOperation::ChangeHomeLayout
+        | WriteOperation::ChangeHomePins
+        | WriteOperation::ChangeHomeTemplate
+        | WriteOperation::CreateHomeLayout
+        | WriteOperation::HideHomeSuggestion
+        | WriteOperation::RestoreHomeLayout
         | WriteOperation::PassPersonRequest
         | WriteOperation::ProposePersonalContext
         | WriteOperation::RefuseAgentFile

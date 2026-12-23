@@ -612,6 +612,10 @@ const servedPassagesTask = {
   created_at: "2026-11-25T09:10:00Z",
   started_at: "2026-11-25T09:12:00Z",
   ended_at: "2026-11-25T10:00:00Z",
+  brief: null,
+  blocked_by: [],
+  blocks: [],
+  knowledge: [],
   files: [],
 } satisfies TaskDetail;
 const servedPassagesReading = projectReading({

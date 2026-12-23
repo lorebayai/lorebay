@@ -6,7 +6,8 @@ use crate::addressing;
 use crate::agent_shell;
 use crate::args::ProfileCommand;
 use crate::constants::{
-    CLI_CREDENTIALS, CLI_TIMEOUT, CODE, CONNECTION_EXIT, PROFILE_GROUP, PROFILE_SURFACE,
+    CALLER_BROWSER_ONLY, CLI_CREDENTIALS, CLI_TIMEOUT, CODE, CONNECTION_EXIT, PROFILE_GROUP,
+    PROFILE_SURFACE,
 };
 use crate::credentials::{Credential, FollowPhase, Session, SignIn, Store};
 use crate::error::{Failure, Result};
@@ -21,13 +22,15 @@ pub(super) async fn run(command: ProfileCommand, store: &Store) -> Result<Outcom
             name,
             username,
             time_zone,
-        } => change(store, name, username, time_zone).await,
+            email,
+        } => change(store, name, username, time_zone, email).await,
         ProfileCommand::Show => show(store).await,
     }
 }
 
 const PROFILE_PATH: &str = "/v1/me/profile";
 const RENAME_UNCERTAIN: &str = "Your username may have changed. Run the same command again.";
+const EMAIL_INPUT: &str = "email";
 
 async fn show(store: &Store) -> Result<Outcome> {
     let session = addressing::resolve_sign_in_for_surface(store, PROFILE_GROUP, PROFILE_SURFACE)?;
@@ -45,6 +48,7 @@ async fn change(
     name: Option<String>,
     username: Option<String>,
     time_zone: Option<String>,
+    email: Option<String>,
 ) -> Result<Outcome> {
     let mut session =
         addressing::resolve_sign_in_for_surface(store, PROFILE_GROUP, PROFILE_SURFACE)?;
@@ -52,15 +56,45 @@ async fn change(
         return agent_shell::refuse_person_only(store, agent, PROFILE_GROUP).await;
     }
     let http = Http::new()?;
-    let renaming = username.is_some();
+    let others = name.is_some() || username.is_some() || time_zone.is_some();
     let request = change_request(name, username, time_zone);
+    let Some(email) = email else {
+        let profile = change_fields(&http, &mut session, &request).await?;
+        return Ok(profile_outcome(profile));
+    };
+    if others {
+        change_fields(&http, &mut session, &request).await?;
+    }
+    // Its own digest keeps a rerun's first call from taking a pending email call's key.
+    let result = http
+        .authorized_input(
+            &session,
+            (Method::PATCH, PROFILE_PATH),
+            Some(&json!({"email": email})),
+            Some(EMAIL_INPUT),
+        )
+        .await;
+    result.map(profile_outcome).map_err(|mut error| {
+        if others {
+            error = error.context("Your other changes are saved.");
+        }
+        if error.body()[CODE] == CALLER_BROWSER_ONLY {
+            let web = session.sign_in.bases.web.trim_end_matches('/');
+            error = error.context(&format!("Open: {web}/settings/profile"));
+        }
+        error
+    })
+}
+
+async fn change_fields(http: &Http, session: &mut Session, request: &Value) -> Result<Value> {
+    let renaming = request.get("username").is_some();
     let account_id = if renaming {
-        Some(prepare_rename(&http, &mut session).await?)
+        Some(prepare_rename(http, session).await?)
     } else {
         None
     };
     let result = http
-        .authorized(&session, Method::PATCH, PROFILE_PATH, Some(&request))
+        .authorized(session, Method::PATCH, PROFILE_PATH, Some(request))
         .await;
     let profile = match result {
         Ok(profile) => profile,
@@ -70,9 +104,9 @@ async fn change(
         Err(error) => return Err(error),
     };
     if let Some(account_id) = account_id {
-        finish_rename(&session, account_id, &profile).await?;
+        finish_rename(session, account_id, &profile).await?;
     }
-    Ok(profile_outcome(profile))
+    Ok(profile)
 }
 
 async fn prepare_rename(http: &Http, session: &mut Session) -> Result<Uuid> {
@@ -81,31 +115,32 @@ async fn prepare_rename(http: &Http, session: &mut Session) -> Result<Uuid> {
         .await?;
     let account_id = parse_account_id(&current)?;
     let current_username = parse_username(&current)?;
-    let Credential::Person(sign_in) = &session.sign_in.credential else {
-        return Err(Failure::login_required());
-    };
-    if let Some(kept) = session
-        .store
-        .follow_username(sign_in, account_id, current_username, FollowPhase::Prepare)
-        .await
-        .map_err(|error| error.context("Nothing was sent to the server."))?
-    {
-        session.sign_in = SignIn::from(kept);
-    }
+    follow(session, account_id, current_username, FollowPhase::Prepare).await?;
     Ok(account_id)
 }
 
-async fn finish_rename(session: &Session, account_id: Uuid, profile: &Value) -> Result<()> {
+async fn finish_rename(session: &mut Session, account_id: Uuid, profile: &Value) -> Result<()> {
     let returned_username =
         parse_username(profile).map_err(|error| error.context(RENAME_UNCERTAIN))?;
+    follow(session, account_id, returned_username, FollowPhase::Finish).await
+}
+
+async fn follow(session: &mut Session, id: Uuid, name: &str, phase: FollowPhase) -> Result<()> {
     let Credential::Person(sign_in) = &session.sign_in.credential else {
         return Err(Failure::login_required());
     };
-    session
+    let context = match phase {
+        FollowPhase::Finish => RENAME_UNCERTAIN,
+        FollowPhase::Prepare => "Nothing was sent to the server.",
+    };
+    if let Some(kept) = session
         .store
-        .follow_username(sign_in, account_id, returned_username, FollowPhase::Finish)
+        .follow_username(sign_in, id, name, phase)
         .await
-        .map_err(|error| error.context(RENAME_UNCERTAIN))?;
+        .map_err(|error| error.context(context))?
+    {
+        session.sign_in = SignIn::from(kept);
+    }
     Ok(())
 }
 
@@ -150,7 +185,7 @@ fn uncertain_rename(error: &Failure) -> bool {
 }
 
 fn profile_outcome(profile: Value) -> Outcome {
-    let values = [
+    let mut values = [
         ("Name", "name"),
         ("Username", "username"),
         ("Email", "email"),
@@ -160,5 +195,9 @@ fn profile_outcome(profile: Value) -> Outcome {
     .filter(|(_, field)| !profile[*field].is_null())
     .map(|(label, field)| Field::SingleLine(label, display_field(&profile, field)))
     .collect::<Vec<_>>();
+    if let Some(addresses) = profile["email_change"]["links_sent"].as_array() {
+        let addresses: Vec<_> = addresses.iter().filter_map(Value::as_str).collect();
+        values.push(Field::SingleLine("Links sent to", addresses.join(", ")));
+    }
     Outcome::new(profile, Fields::builder().values(values).build())
 }

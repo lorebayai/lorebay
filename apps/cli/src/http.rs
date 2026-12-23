@@ -187,6 +187,20 @@ impl Http {
             .await
     }
 
+    /// Reads with a sign-in not yet saved, so a refusal neither refreshes nor removes it.
+    pub async fn get_unsaved(&self, sign_in: &CliSignIn, path: &str) -> Result<Value> {
+        let request = ApiRequest::builder()
+            .method(Method::GET)
+            .path(path)
+            .body(None)
+            .write(None)
+            .build();
+        let response = self
+            .call(&CallAuth::person(sign_in), &request, &mut None)
+            .await?;
+        decode(response, &[]).await
+    }
+
     pub async fn authorized_without_key(
         &self,
         session: &Session,
@@ -666,6 +680,14 @@ pub(crate) fn tokens_from_value(value: Value) -> Result<Tokens> {
         return Err(invalid_response());
     }
     Ok(tokens)
+}
+
+/// The text a server record must hold in `field`.
+pub(crate) fn required_text<'a>(record: &'a Value, field: &str) -> Result<&'a str> {
+    record[field]
+        .as_str()
+        .filter(|text| !text.is_empty())
+        .ok_or_else(invalid_response)
 }
 
 pub(crate) async fn decode(response: Response, secrets: &[&str]) -> Result<Value> {

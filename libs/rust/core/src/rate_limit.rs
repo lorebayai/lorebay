@@ -110,6 +110,13 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::RevokeExports
         | WriteOperation::MarkInboxRead
         | WriteOperation::MarkSeen
+        | WriteOperation::AddHomeOpen
+        | WriteOperation::ChangeHomeLayout
+        | WriteOperation::ChangeHomePins
+        | WriteOperation::ChangeHomeTemplate
+        | WriteOperation::CreateHomeLayout
+        | WriteOperation::HideHomeSuggestion
+        | WriteOperation::RestoreHomeLayout
         | WriteOperation::MarkUnusedAgentSignIn
         | WriteOperation::OkAgent
         | WriteOperation::PassPersonRequest

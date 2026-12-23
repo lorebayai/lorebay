@@ -2521,6 +2521,7 @@ fn account_erasure_registry() -> Result<ErasureRegistry> {
             purge_functions(),
             lorebay_auth::account_purge_functions(),
             lorebay_core::catch_up_purge_functions(),
+            lorebay_core::home_purge_functions(),
         ]
         .into_iter()
         .flatten()
