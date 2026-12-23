@@ -1165,6 +1165,40 @@ async fn remove_original_alice(
 }
 
 #[tokio::test]
+async fn sync_people_leaves_an_unlinked_namesake_and_restores_the_linked_person() {
+    let fixture = Fixture::new().await;
+    with_auth(&fixture, async |auth, _| {
+        let tenant = auth.org_tenant.get().context("missing org")?.to_owned();
+        let original = people_in_tenant(auth.database.connection(), &tenant)
+            .await?
+            .remove(0);
+        apply_users(&auth, &fixture, WITHOUT_ALICE, &tenant).await?;
+
+        // An earlier ID, so a match by username alone would pick the namesake.
+        let id = "019b0200-0000-7000-8000-000000000001";
+        assert!(id < original.id.as_str());
+        auth.library
+            .run_write(async |write| add_org_alice(write, &tenant, id, "Other Alice").await)
+            .await?;
+        apply_users(&auth, &fixture, WITHOUT_ALICE, &tenant).await?;
+        let namesake = lorebay_core::person_by_id(auth.database.connection(), &tenant, id)
+            .await?
+            .context("missing namesake")?;
+        assert!(namesake.removed_at.is_none());
+
+        auth.library
+            .run_write(async |write| lorebay_core::remove_person(write, &tenant, id).await)
+            .await?;
+        apply_users(&auth, &fixture, SNAPSHOT, &tenant).await?;
+        active_synced_person_created_at(&auth, &original).await?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn sync_people_keeps_active_identity_after_direct_person_writer_commits() {
     let fixture = Fixture::new().await;
     with_auth(&fixture, async |auth, _| {
