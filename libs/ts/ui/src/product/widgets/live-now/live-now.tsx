@@ -240,7 +240,7 @@ function Update({ item, now }: { item: LiveNowItem; now: number | null }) {
     />
   ) : (
     <span className={styles.quote} dir="auto">
-      “{item.headline}”
+      “<bdi>{item.headline}</bdi>”
     </span>
   );
 }
@@ -268,7 +268,9 @@ function FoldedTasks({
               viewer={waitingOn.id === viewer.id ? viewer.name : undefined}
             />
           ) : (
-            <>“{headline}”</>
+            <>
+              “<bdi>{headline}</bdi>”
+            </>
           )}
           <Dot />
           <Age timestamp={reportedAt} now={now} />
@@ -369,7 +371,9 @@ function DetailedRun({
       {request && (
         <div className={styles.request}>
           <RequestStatus viewer={viewer} />
-          <span>“{request.question}”</span>
+          <span>
+            “<bdi>{request.question}</bdi>”
+          </span>
           {request.canOpen !== false && onOpen && (
             <Button
               size="sm"

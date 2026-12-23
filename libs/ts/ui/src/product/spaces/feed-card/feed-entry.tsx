@@ -14,7 +14,6 @@ import { InlineOverflow } from "../../../styles/inline-overflow";
 import { Tile, type TileProps } from "../../../primitives/tile";
 import type { FeedCardChange } from "./feed-card";
 import css from "./feed-entry.module.css";
-import { LtrValue } from "../../../primitives/ltr-value";
 
 export type FeedEntryContent = {
   quote?: string;
@@ -137,7 +136,7 @@ export function FeedEntry({
                   <bdi>{space}</bdi> ·{" "}
                 </>
               )}
-              <LtrValue>{time}</LtrValue>
+              <bdi>{time}</bdi>
             </small>
           </Button>
         </h3>

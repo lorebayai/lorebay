@@ -125,7 +125,7 @@ export function HomeAtWork<T extends WidgetRequest>({
                     <span className={css.agentWork}>
                       {update && (
                         <span className={css.agentQuote} dir="auto">
-                          “{update}”
+                          “<bdi>{update}</bdi>”
                         </span>
                       )}
                       {taskName && (

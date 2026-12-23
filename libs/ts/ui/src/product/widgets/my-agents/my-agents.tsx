@@ -251,7 +251,7 @@ function RequestDetail({
               )}
             </p>
             <p className={styles.quote} dir="auto">
-              “{request.question}”
+              “<bdi>{request.question}</bdi>”
             </p>
           </div>
           {request.figure && (

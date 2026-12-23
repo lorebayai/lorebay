@@ -16,7 +16,6 @@ import {
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { partClassName } from "../../../styles/part-class-name";
 import styles from "./check-pips.module.css";
-import { LtrValue } from "../../../primitives/ltr-value";
 
 const stateLabels = {
   passed: "Passed",
@@ -163,7 +162,7 @@ export function CheckPips({
           })}
         </div>
         <span className={styles.fraction}>
-          <LtrValue>{tally}</LtrValue>
+          <bdi>{tally}</bdi>
         </span>
       </div>
       <p className={styles.words} dir="auto">

@@ -295,9 +295,14 @@ export function GoalBudgets({
       className={styles.figure}
       name={name}
       takeaway={
-        furthestOverPace
-          ? `${furthestOverPace.name} is over pace by ${budgetMoney.format(furthestOverPace.used - furthestOverPace.pace)}.`
-          : "Every budget is within today's pace."
+        furthestOverPace ? (
+          <>
+            <bdi>{furthestOverPace.name}</bdi> is over pace by{" "}
+            {budgetMoney.format(furthestOverPace.used - furthestOverPace.pace)}.
+          </>
+        ) : (
+          "Every budget is within today's pace."
+        )
       }
       table={table}
     >

@@ -9,7 +9,6 @@ import { cx } from "../../../styles/cx";
 import { HarnessLogo } from "../../agents/harness-logo";
 import { personInitials } from "../../shared/person-initials";
 import css from "./space-list.module.css";
-import { LtrValue } from "../../../primitives/ltr-value";
 
 export type Tone = "attention" | "risk" | "off" | "good" | "quiet";
 
@@ -66,7 +65,7 @@ export function Dot({
       <span>{word}</span>
       {age && (
         <span className={css.markAge}>
-          <LtrValue>{age}</LtrValue>
+          <bdi>{age}</bdi>
         </span>
       )}
     </span>

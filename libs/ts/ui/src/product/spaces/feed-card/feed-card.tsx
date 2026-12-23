@@ -22,7 +22,7 @@ import { InlineOverflow } from "../../../styles/inline-overflow";
 import { useOverflowProps } from "../../../styles/overflow";
 import { partClassName } from "../../../styles/part-class-name";
 import styles from "./feed-card.module.css";
-import { LtrValue } from "../../../primitives/ltr-value";
+import { DotValues } from "../../../primitives/ltr-value";
 
 type DivProps = Omit<PartProps<"div">, "children">;
 
@@ -98,7 +98,7 @@ function CompactCard({
 }: CompactFeedCardProps) {
   const meta = (
     <div className={styles.meta}>
-      {kind} · {space}
+      <DotValues values={[kind, space]} />
     </div>
   );
   const showActor = size !== "sm";
@@ -116,13 +116,10 @@ function CompactCard({
             <div className={styles.compactText}>
               {showActor && (
                 <div className={styles.meta}>
-                  {byline && <>{byline} · </>}
-                  {kind} · {space}
+                  <DotValues values={[byline, kind, space]} />
                 </div>
               )}
-              <div className={styles.headline}>
-                <bdi>{headline}</bdi>
-              </div>
+              <div className={styles.headline}>{headline}</div>
               {!showActor && meta}
             </div>
             {size === "lg" && figure && (
@@ -132,7 +129,7 @@ function CompactCard({
               <span className={styles.compactStatus}>{status}</span>
             )}
             <span className={styles.compactTime}>
-              <LtrValue>{time}</LtrValue>
+              <bdi>{time}</bdi>
             </span>
             {!seen && <UnseenDot compact />}
           </div>
@@ -185,7 +182,7 @@ function CardHeader({
             <strong dir="auto">{title}</strong>
             {!seen && <UnseenDot />}
             <span>
-              <bdi>{context}</bdi> · <LtrValue>{time}</LtrValue>
+              <bdi>{context}</bdi> · <bdi>{time}</bdi>
             </span>
           </h3>
         </div>

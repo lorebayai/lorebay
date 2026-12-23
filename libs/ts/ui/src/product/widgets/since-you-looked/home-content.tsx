@@ -19,7 +19,6 @@ import {
   type OpenRecord,
 } from "../widget-content";
 import css from "../widget-content/records.module.css";
-import { LtrValue } from "../../../primitives/ltr-value";
 
 export type HomeGoalChange = HomeChange & {
   goal: { key: string; name: string; href: string };
@@ -160,7 +159,7 @@ export function HomeSinceYouLooked({
                 style={{ inlineSize: `${String((total / max) * 100)}%` }}
               >
                 <strong className={css.changeCount}>
-                  <LtrValue>{changesLabel}</LtrValue>
+                  <bdi>{changesLabel}</bdi>
                 </strong>
               </span>
             </span>

@@ -187,7 +187,7 @@ function Attribution({
         </Avatar>
         <strong>{source.name}</strong>
         <span>
-          · <LtrValue>{source.age}</LtrValue>
+          · <bdi>{source.age}</bdi>
         </span>
       </div>
     );
@@ -203,7 +203,7 @@ function Attribution({
           · <span className={styles.mono}>{source.task.key}</span>{" "}
           {source.task.title}
         </span>{" "}
-        · <LtrValue>{source.age}</LtrValue>
+        · <bdi>{source.age}</bdi>
       </span>
     </div>
   );

@@ -87,7 +87,7 @@ function TreeNode({
             )}
             {node.quote && (
               <small className={styles.quote} dir="auto">
-                “{node.quote}”
+                “<bdi>{node.quote}</bdi>”
               </small>
             )}
             {node.links?.map((link) => (

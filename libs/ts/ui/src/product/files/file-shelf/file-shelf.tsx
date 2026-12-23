@@ -166,7 +166,7 @@ export function FileShelf({
             <>
               {cover}
               <InlineOverflow as="span" className={css.title}>
-                <strong dir="auto">{title}</strong>
+                <strong>{title}</strong>
               </InlineOverflow>
               {(author || state || reviewAge) && (
                 <span className={css.byline}>
@@ -174,7 +174,7 @@ export function FileShelf({
                   {state && <FileStatus>{state}</FileStatus>}
                   {reviewAge && (
                     <small className={css.age}>
-                      <LtrValue>{reviewAge}</LtrValue>
+                      <bdi>{reviewAge}</bdi>
                     </small>
                   )}
                 </span>

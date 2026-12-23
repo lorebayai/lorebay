@@ -18,6 +18,7 @@ import {
 import { showScrollEdges } from "../../../styles/scroll-edges";
 import { blockChanged, type Block, type Doc, type Text } from "./document";
 import css from "./result-paper.module.css";
+import { isolateValues } from "../../../primitives/ltr-value";
 
 /** The type a document is set in, for passages shown outside their file. */
 export const ink = css.ink;
@@ -159,7 +160,7 @@ export function BlockView({
     case "title":
       return (
         <h2 className={css.title} dir="auto">
-          {block.text}
+          {isolateValues(block.text)}
         </h2>
       );
     case "lead":
@@ -176,7 +177,7 @@ export function BlockView({
     case "heading":
       return (
         <h3 className={css.heading} dir="auto">
-          {block.text}
+          {isolateValues(block.text)}
         </h3>
       );
     case "table":
@@ -198,7 +199,7 @@ export function BlockView({
                     <td key={index} />
                   ) : (
                     <th key={index} scope="col">
-                      <bdi>{cell}</bdi>
+                      <bdi>{isolateValues(cell)}</bdi>
                     </th>
                   ),
                 )}
@@ -241,9 +242,9 @@ export function BlockView({
     case "answer":
       return (
         <section className={css.answer} data-marked={marked || undefined}>
-          <AnswerHeading>
+          <AnswerHeading dir="auto">
             <span className={css.number}>{block.n}</span>
-            <bdi>{block.ask}</bdi>
+            <span>{isolateValues(block.ask)}</span>
           </AnswerHeading>
           <p dir="auto">
             <Words
@@ -259,7 +260,7 @@ export function BlockView({
       return (
         <p className={css.field}>
           <span>
-            <bdi>{block.label}</bdi>
+            <bdi>{isolateValues(block.label)}</bdi>
           </span>
           <span>
             <bdi>

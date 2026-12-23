@@ -38,7 +38,6 @@ import { FileShelf } from "../../files/file-shelf";
 import { AgentMark, type AgentMarkProps } from "../../shared/agent-mark";
 import { StatusLabel, type StatusState } from "../../shared/status-label";
 import styles from "./latest-results.module.css";
-import { LtrValue } from "../../../primitives/ltr-value";
 
 const title = "Latest results";
 const arrivalsTitle = "Results that arrived, last 30 days";
@@ -221,7 +220,7 @@ function ResultCard({ result }: { result: LatestResult }) {
         />
         <span className={styles.resultAge}>
           {" "}
-          · <LtrValue>{age}</LtrValue>
+          · <bdi>{age}</bdi>
         </span>
       </span>
       <span className={styles.tags}>

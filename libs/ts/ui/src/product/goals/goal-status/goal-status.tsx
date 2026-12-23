@@ -14,7 +14,6 @@ import { StatusLabel, type StatusState } from "../../shared/status-label";
 import { resolveStatusLabel } from "../../shared/status-label/status-label";
 import { CheckPipsTrack, type CheckPipState } from "../check-pips";
 import styles from "./goal-status.module.css";
-import { LtrValue } from "../../../primitives/ltr-value";
 
 export type GoalStatusChecks = {
   passed: number;
@@ -429,9 +428,9 @@ function PlainDetail({ goal }: { goal: GoalStatusData }) {
   const { checks } = goal;
   const count = (
     <span className={styles.wordCount}>
-      <LtrValue>
+      <bdi>
         {checks.passed} of {checks.total}
-      </LtrValue>
+      </bdi>
     </span>
   );
   if (checks.kind === "recurring") return <>held {count} weeks</>;

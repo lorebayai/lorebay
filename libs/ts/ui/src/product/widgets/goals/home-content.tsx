@@ -17,7 +17,6 @@ import {
   type OpenRecord,
   type WidgetRequest,
 } from "@lorebay/ui/widget-content";
-import { LtrValue } from "../../../primitives/ltr-value";
 const pipWords = {
   passed: "passed",
   says: "claimed pass",
@@ -202,9 +201,9 @@ export function HomeGoals({
                     title={checksLabel}
                   >
                     <span>
-                      <LtrValue>
+                      <bdi>
                         {passed} of {states.length}
-                      </LtrValue>
+                      </bdi>
                     </span>
                     <CheckPipsTrack
                       variant="pips"

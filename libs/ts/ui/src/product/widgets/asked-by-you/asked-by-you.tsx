@@ -25,7 +25,6 @@ import { HarnessLogo } from "../../agents/harness-logo";
 import type { ActorIdentity } from "../../shared/actor-mark";
 import { StatusLabel } from "../../shared/status-label";
 import styles from "./asked-by-you.module.css";
-import { LtrValue } from "../../../primitives/ltr-value";
 
 const title = "Asked by you";
 const verbs = {
@@ -244,7 +243,7 @@ function RequestRow({ record }: { record: AskedByYouRecord }) {
         title={recipient.name}
       />
       <span className={styles.age}>
-        <LtrValue>{age}</LtrValue>
+        <bdi>{age}</bdi>
       </span>
     </li>
   );
