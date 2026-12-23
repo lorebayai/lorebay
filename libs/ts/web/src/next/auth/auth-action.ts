@@ -44,6 +44,7 @@ export type AuthState<
   draft?: Draft;
   fields?: Readonly<Record<string, string>>;
   suggestion?: string;
+  retryAt?: string;
 };
 
 export type AuthForm<Value = undefined, Draft = undefined> = (
@@ -82,6 +83,7 @@ export function refused(error: unknown): AuthState<never, never> {
       code: error.code,
       detail: error.detail,
       suggestion: error.suggestion,
+      retryAt: error.retryAt,
     };
   return { ok: false, code: "unavailable" };
 }

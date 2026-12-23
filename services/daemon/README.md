@@ -59,7 +59,7 @@ changes no process environment. Relative paths use the working directory. The de
 | `users_file`, `server_admins` | Unset, `[]` | When `users_file` is unset, the database keeps the accounts. With a nonempty YAML or JSON users file, `server_admins` must list at least one Server admin as `{"name", "username"}` with each username in the file, or start refuses. Each start joins or promotes them as org admins; no start demotes anyone; JSON config only |
 | `web_process_url` | None | HTTP(S) upstream origin (default ports normalize) for streamed Public web fallback; unset serves no page; native health and API/MCP win; Internal/Render never forward |
 | `bases.web` | `http://127.0.0.1:8080` | Public web base; omission logs one notice |
-| `bases.api` | Web origin + `/api` | Web API `/v1`, OAuth protocol and issuer base; stock Docker/native nginx covers default bases only: custom API prefixes require updating the content upload location and the login, registration, device and verification per-caller maps in [nginx.conf.in](../../deploy/common/nginx.conf.in), then validating with `nginx -t` and reloading nginx |
+| `bases.api` | Web origin + `/api` | Web API `/v1`, OAuth protocol and issuer base; stock Docker/native nginx covers default bases only: custom API prefixes require updating the content upload location and the registration and device per-caller maps in [nginx.conf.in](../../deploy/common/nginx.conf.in), then validating with `nginx -t` and reloading nginx |
 | `bases.mcp` | Web origin + `/mcp` | Base of each namespace's MCP address, `<base>/<namespace>`, and allowed Origin |
 | `bases.previews` | None | Base for public `/previews/…` paths, without `exit_code`: `{token}/still/{width}` and `{token}/display` serve a grant's images (501 with `previews` off), other paths answer 501; omission uses the web base. The shipped [nginx.conf.in](../../deploy/common/nginx.conf.in) hides tokens only under `/previews/`, so a base with its own path needs that map and location changed |
 | `org.name` | `Team` | 1..100 characters, with at least one non-whitespace character |
@@ -73,7 +73,7 @@ changes no process environment. Relative paths use the working directory. The de
 | `bot_check.provider`, `bot_check.site_key`, `bot_check.secret_key`, `bot_check.verify_url` | `none`, unset keys and URL | [Bot check configuration](../../libs/rust/server/README.md#configuration) |
 | `identity.access_token_lifetime_seconds`, `identity.refresh_token_lifetime_seconds` | `900`, `2592000` | 1..315360000 seconds each |
 | `identity.registration_rate_limit`, `identity.registration_rate_window_seconds` | `10`, `3600` | Positive attempts and window seconds |
-| `identity.registration_client_name_max_bytes`, `identity.registration_redirect_uri_max_bytes`, `identity.registration_body_limit_bytes` | `256`, `2048`, `65536` | Positive byte limits |
+| `identity.registration_client_name_max_bytes`, `identity.registration_redirect_uri_max_bytes`, `identity.registration_body_limit_bytes` | `256`, `2048`, `65536` | Positive byte limits; a registration body over 64,000 bytes is always refused |
 | `identity.registration_redirect_uri_limit` | `4` | Positive URI count |
 | `identity.device_request_lifetime_seconds`, `identity.device_poll_interval_seconds` | `600`, `5` | Seconds; the interval is shorter than the lifetime |
 | `identity.device_rate_limit`, `identity.device_rate_window_seconds`, `identity.device_verification_rate_limit`, `identity.device_verification_rate_window_seconds` | `10`, `60`, `10`, `60` | Positive attempts and window seconds |

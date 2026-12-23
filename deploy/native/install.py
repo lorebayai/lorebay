@@ -365,7 +365,6 @@ def install(args):
                     "hash_key": secrets.token_hex(32),
                     "registration_rate_limit": 1000,
                     "device_rate_limit": 1000,
-                    "device_verification_rate_limit": 1000,
                 },
             }
             org = {

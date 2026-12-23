@@ -17,12 +17,12 @@ const ACCESS_KEY_ID_KEY: &str = "storage.s3.access_key_id";
 const CREDENTIALS_SOURCE: &str = "storage.s3";
 const SECRET_ACCESS_KEY_KEY: &str = "storage.s3.secret_access_key";
 
-pub(super) async fn connect(config: &S3Config) -> Result<Client, StorageError> {
+pub(super) async fn connect(config: &S3Config) -> Client {
     let mut loader = aws_config::defaults(BehaviorVersion::latest());
     if let Some(region) = &config.region {
         loader = loader.region(Region::new(region.clone()));
     }
-    if let Some(credentials) = static_credentials(config)? {
+    if let Some(credentials) = static_credentials(config) {
         loader = loader.credentials_provider(credentials);
     }
     if let Some(endpoint) = &config.endpoint {
@@ -35,7 +35,16 @@ pub(super) async fn connect(config: &S3Config) -> Result<Client, StorageError> {
             .flatten()
             .any(|bucket| bucket.contains('.'));
     let s3 = Builder::from(&shared).force_path_style(path_style).build();
-    Ok(Client::from_conf(s3))
+    Client::from_conf(s3)
+}
+
+/// The half of a static key left unset while the other half is set.
+pub(super) fn unset_key_half(config: &S3Config) -> Option<&'static str> {
+    match (&config.access_key_id, &config.secret_access_key) {
+        (Some(_), None) => Some(SECRET_ACCESS_KEY_KEY),
+        (None, Some(_)) => Some(ACCESS_KEY_ID_KEY),
+        _ => None,
+    }
 }
 
 pub(super) async fn create(
@@ -136,17 +145,14 @@ where
     StorageError::Other(anyhow::Error::new(error))
 }
 
-fn static_credentials(config: &S3Config) -> Result<Option<Credentials>, StorageError> {
-    match (&config.access_key_id, &config.secret_access_key) {
-        (None, None) => Ok(None),
-        (Some(_), None) => Err(StorageError::NotConfigured(SECRET_ACCESS_KEY_KEY)),
-        (None, Some(_)) => Err(StorageError::NotConfigured(ACCESS_KEY_ID_KEY)),
-        (Some(id), Some(secret)) => Ok(Some(Credentials::new(
-            id.expose(),
-            secret.expose(),
-            None,
-            None,
-            CREDENTIALS_SOURCE,
-        ))),
-    }
+fn static_credentials(config: &S3Config) -> Option<Credentials> {
+    let id = config.access_key_id.as_ref()?;
+    let secret = config.secret_access_key.as_ref()?;
+    Some(Credentials::new(
+        id.expose(),
+        secret.expose(),
+        None,
+        None,
+        CREDENTIALS_SOURCE,
+    ))
 }
