@@ -308,6 +308,18 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
         query.one(self.connection).await
     }
 
+    /// Locks the entries' keys in ID order, and returns how many exist.
+    pub async fn lock_key_share_ids(&self, tenant_id: Uuid, ids: &[Uuid]) -> Result<usize, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::KeyShare);
+        }
+        Ok(query.all(self.connection).await?.len())
+    }
+
     pub async fn path_conflicts(&self, space: &str, path: &str) -> Result<Vec<Model>, DbErr> {
         let mut parents = Vec::new();
         for (index, _) in path.match_indices('/') {

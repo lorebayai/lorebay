@@ -303,6 +303,7 @@ pub struct Task {
     /// The tasks this one is blocked by that its reader can read; loaded for single-task reads and exports.
     #[builder(default = Vec::new())]
     pub blocked_by: Vec<TaskLink>,
+    /// The tasks this one blocks, under the same rules; at most 100, lowest ID first.
     #[builder(default = Vec::new())]
     pub blocks: Vec<TaskLink>,
     #[builder(default = Vec::new())]
@@ -1192,7 +1193,7 @@ async fn delete_task_records(
     TaskRepository::builder()
         .connection(transaction)
         .build()
-        .delete(task_id)
+        .delete(tenant_id, task_id)
         .await?;
     Ok(result_requests)
 }
@@ -1556,6 +1557,9 @@ async fn create_new_task(
         TaskCreation::Planned(_, goal) => goal,
         TaskCreation::Started(_) => started_goal.as_ref(),
     };
+    let reader = (write.state(), caller);
+    let links = (&content.blockers[..], &content.knowledge[..]);
+    let (blockers, entries) = checked_links(reader, write.transaction(), space_id, links).await?;
     let number = SpaceRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1563,9 +1567,6 @@ async fn create_new_task(
         .await?;
     let mut sanitizer = TextSanitizer::new();
     let (title, brief) = clean_text((content.title, content.brief), number, &mut sanitizer)?;
-    let reader = (write.state(), caller);
-    let links = (&content.blockers[..], &content.knowledge[..]);
-    let (blockers, entries) = checked_links(reader, write.transaction(), space_id, links).await?;
     let now = write.now_millis()?;
     let mut model = creation.model(
         caller,
@@ -1897,7 +1898,7 @@ pub(super) async fn full_task(
     task.result = result;
     task.flags.extend(silent_flag);
     let timing = (db_now, timers.claim_lease);
-    add_task_links((state, Some(caller)), tx, (task_id, &mut task), timing).await?;
+    add_task_links((state, caller), tx, (task_id, &mut task), timing).await?;
     populate_full_task_review(
         ((state, caller), task_id),
         handle,

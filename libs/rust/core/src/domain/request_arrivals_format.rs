@@ -171,8 +171,8 @@ pub(super) fn format_upstream_canceled(
     row: &agent_arrival::Model,
     lookups: &ArrivalLookups<'_>,
 ) -> Option<ArrivalItem> {
-    let task = lookups.tasks.get(&row.task_id?)?;
-    let blocker = lookups.tasks.get(&row.source_id?)?;
+    let task = lookups.tasks.get(&row.source_id?)?;
+    let blocker = lookups.tasks.get(&row.task_id?)?;
     let key = format_key(KeyKind::Task, task.number);
     let address = task_web_address(lookups, task.space_id, &key);
     let shared = lookups.audience == RequestAudience::SharedChannel;

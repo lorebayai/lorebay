@@ -177,8 +177,9 @@ impl NewArrival {
             person_id: None,
             kind: "upstream_canceled",
             request_id: None,
-            task_id: Some(task_id),
-            source_id: Some(blocker_id),
+            // The write holds the blocker's row; the foreign key on the blocked one would deadlock.
+            task_id: Some(blocker_id),
+            source_id: Some(task_id),
             actor_person_id: None,
             captured_target: None,
             version: None,
@@ -1120,7 +1121,7 @@ fn row_reaches_caller(
 fn upstream_canceled_reaches_caller(lookups: &LoadedLookups, row: &agent_arrival::Model) -> bool {
     let readable = |id: Option<Uuid>| id.is_some_and(|id| lookups.readable_links.contains(&id));
     let open = row
-        .task_id
+        .source_id
         .and_then(|id| lookups.tasks.get(&id))
         .is_some_and(|task| matches!(task.state.as_str(), "planned" | "working" | "waiting"));
     readable(row.task_id) && readable(row.source_id) && open

@@ -820,7 +820,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         Ok(row)
     }
 
-    pub async fn delete(&self, id: Uuid) -> Result<(), DbErr> {
+    pub async fn delete(&self, tenant_id: Uuid, id: Uuid) -> Result<(), DbErr> {
         for column in [Column::ParentId, Column::CancelOf] {
             Entity::update_many()
                 .col_expr(column, Expr::value(Option::<Uuid>::None))
@@ -830,11 +830,13 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         }
         TaskBlockerRepository::builder()
             .connection(self.connection)
+            .tenant_id(tenant_id)
             .build()
             .delete_for_task(id)
             .await?;
         TaskKnowledgeRepository::builder()
             .connection(self.connection)
+            .tenant_id(tenant_id)
             .build()
             .delete_for_task(id)
             .await?;

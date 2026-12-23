@@ -9,6 +9,7 @@ use crate::entity::space_task_blocker::{ActiveModel, Column, Entity, Model};
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskBlockerRepository<'a, C> {
     pub connection: &'a C,
+    pub tenant_id: Uuid,
 }
 
 impl<C: ConnectionTrait> TaskBlockerRepository<'_, C> {
@@ -29,6 +30,7 @@ impl<C: ConnectionTrait> TaskBlockerRepository<'_, C> {
     pub async fn delete_for_task(&self, task: Uuid) -> Result<(), DbErr> {
         for column in [Column::TaskId, Column::BlockedById] {
             Entity::delete_many()
+                .filter(Column::TenantId.eq(self.tenant_id))
                 .filter(column.eq(task))
                 .exec(self.connection)
                 .await?;
@@ -41,6 +43,7 @@ impl<C: ConnectionTrait> TaskBlockerRepository<'_, C> {
         for chunk in ids.chunks(RESULT_BATCH) {
             rows.extend(
                 Entity::find()
+                    .filter(Column::TenantId.eq(self.tenant_id))
                     .filter(column.is_in(chunk.iter().copied()))
                     .all(self.connection)
                     .await?,

@@ -79,12 +79,14 @@ impl TaskLinks {
 type Reader<'a> = (&'a LibraryState, Option<&'a Caller>);
 
 pub(super) async fn add_task_links(
-    reader: Reader<'_>,
+    (state, caller): (&LibraryState, &Caller),
     tx: &DatabaseTransaction,
     (id, task): (Uuid, &mut Task),
     timing: (DateTime<Utc>, Duration),
 ) -> Result<(), TaskError> {
-    if let Some(links) = load_task_links(reader, tx, &[id], timing)
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let reader = (state, Some(caller));
+    if let Some(links) = load_task_links(reader, tx, (tenant, &[id]), timing)
         .await?
         .remove(&id)
     {
@@ -96,10 +98,13 @@ pub(super) async fn add_task_links(
 pub(super) async fn load_task_links(
     (state, caller): Reader<'_>,
     tx: &DatabaseTransaction,
-    ids: &[Uuid],
+    (tenant, ids): (Uuid, &[Uuid]),
     (db_now, lease): (DateTime<Utc>, Duration),
 ) -> Result<HashMap<Uuid, TaskLinks>, TaskError> {
-    let repository = TaskBlockerRepository::builder().connection(tx).build();
+    let repository = TaskBlockerRepository::builder()
+        .connection(tx)
+        .tenant_id(tenant)
+        .build();
     let blockers = repository.blocking(ids).await?;
     let blocked = repository.blocked_by(ids).await?;
     let linked: Vec<_> = blockers
@@ -116,12 +121,22 @@ pub(super) async fn load_task_links(
     }) {
         links.entry(owner).or_default().blocked_by.push(link);
     }
-    for (link, owner) in ordered(&references, &blocked, |row| {
-        (row.task_id, row.blocked_by_id)
-    }) {
-        links.entry(owner).or_default().blocks.push(link);
+    let mut blocked = blocked;
+    blocked.retain(|row| references.contains_key(&row.task_id));
+    blocked.sort_by_key(|row| row.task_id);
+    let mut kept: HashMap<Uuid, usize> = HashMap::new();
+    blocked.retain(|row| {
+        let count = kept.entry(row.blocked_by_id).or_default();
+        *count += 1;
+        *count <= TASK_LINKS_MAX
+    });
+    for row in &blocked {
+        if let Some((_, link)) = references.get(&row.task_id) {
+            let entry = links.entry(row.blocked_by_id).or_default();
+            entry.blocks.push(link.clone());
+        }
     }
-    for (task, link) in knowledge_links((state, caller), tx, ids).await? {
+    for (task, link) in knowledge_links((state, caller), tx, (tenant, ids)).await? {
         links.entry(task).or_default().knowledge.push(link);
     }
     Ok(links)
@@ -138,8 +153,12 @@ pub(super) async fn blocked_flags(
         .filter(|row| matches!(row.state.as_str(), "planned" | "working" | "waiting"))
         .map(|row| row.id)
         .collect();
+    let Some(tenant) = tasks.first().map(|row| row.tenant_id) else {
+        return Ok(HashMap::new());
+    };
     let links = TaskBlockerRepository::builder()
         .connection(tx)
+        .tenant_id(tenant)
         .build()
         .blocking(&open)
         .await?;
@@ -269,7 +288,6 @@ pub(super) async fn resolve_blockers(
         .collect())
 }
 
-/// Reads the locked blockers, refusing one that is missing, elsewhere or unreadable alike.
 /// The blockers' rows and the entries' IDs, or the refusal naming the argument.
 pub(super) async fn checked_links(
     reader: (&LibraryState, &Caller),
@@ -279,6 +297,17 @@ pub(super) async fn checked_links(
 ) -> Result<(Vec<task::Model>, Vec<Uuid>), TaskError> {
     let blockers = checked_blockers(reader, tx, space_id, blockers).await?;
     let entries = checked_knowledge(reader, tx, space_id, paths).await?;
+    if !entries.is_empty() {
+        // Entry before space is the lock order, and a proposal holds the entry to take a number.
+        let locked = KnowledgeRepository::builder()
+            .connection(tx)
+            .build()
+            .lock_key_share_ids(require_stored_id(&reader.1.tenant_id)?, &entries)
+            .await?;
+        if locked != entries.len() {
+            return Err(knowledge_refusal());
+        }
+    }
     Ok((blockers, entries))
 }
 
@@ -290,6 +319,7 @@ pub(super) async fn insert_links(
     let tx = write.transaction();
     TaskBlockerRepository::builder()
         .connection(tx)
+        .tenant_id(task.tenant_id)
         .build()
         .insert_many(
             blockers
@@ -306,6 +336,7 @@ pub(super) async fn insert_links(
         .await?;
     TaskKnowledgeRepository::builder()
         .connection(tx)
+        .tenant_id(task.tenant_id)
         .build()
         .insert_many(
             (0_i64..)
@@ -340,6 +371,7 @@ pub(super) async fn queue_upstream_canceled(
     let tx = write.transaction();
     let links = TaskBlockerRepository::builder()
         .connection(tx)
+        .tenant_id(require_stored_id(tenant)?)
         .build()
         .blocked_by(canceled)
         .await?;
@@ -444,10 +476,11 @@ async fn linked_tasks(
 async fn knowledge_links(
     (state, caller): Reader<'_>,
     tx: &DatabaseTransaction,
-    ids: &[Uuid],
+    (tenant, ids): (Uuid, &[Uuid]),
 ) -> Result<Vec<(Uuid, TaskKnowledgeLink)>, TaskError> {
     let rows = TaskKnowledgeRepository::builder()
         .connection(tx)
+        .tenant_id(tenant)
         .build()
         .for_tasks(ids)
         .await?;
@@ -483,6 +516,7 @@ async fn knowledge_links(
         .collect())
 }
 
+/// Reads the locked blockers, refusing one that is missing, elsewhere or unreadable alike.
 async fn checked_blockers(
     (state, caller): (&LibraryState, &Caller),
     tx: &DatabaseTransaction,
@@ -515,17 +549,21 @@ async fn checked_blockers(
 }
 
 /// The entries at `paths`, in the order given, each once.
+fn knowledge_refusal() -> TaskError {
+    TaskError::Validation {
+        field: "knowledge",
+        code: "invalid",
+        detail: "Name a Knowledge entry in this space.".into(),
+    }
+}
+
 async fn checked_knowledge(
     (state, caller): (&LibraryState, &Caller),
     tx: &DatabaseTransaction,
     space: Uuid,
     paths: &[String],
 ) -> Result<Vec<Uuid>, TaskError> {
-    let refusal = || TaskError::Validation {
-        field: "knowledge",
-        code: "invalid",
-        detail: "Name a Knowledge entry in this space.".into(),
-    };
+    let refusal = knowledge_refusal;
     let keys = paths
         .iter()
         .map(|path| {

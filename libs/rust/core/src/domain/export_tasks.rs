@@ -116,7 +116,8 @@ async fn project_tasks(
     let mut checkpoints = load_checkpoints(tx, &rows, &agents).await?;
     let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
     let lease = state.settings().task_timers.claim_lease;
-    let mut links = load_task_links((state, None), tx, &ids, (db_now, lease)).await?;
+    let tenant = rows.first().map(|row| row.tenant_id).unwrap_or_default();
+    let mut links = load_task_links((state, None), tx, (tenant, &ids), (db_now, lease)).await?;
     let entries = rows
         .into_iter()
         .map(|row| {

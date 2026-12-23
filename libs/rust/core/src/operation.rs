@@ -1425,8 +1425,7 @@ async fn flush_pending_arrivals(write: &mut Write<'_>) -> InterfaceResult<()> {
     let task_ids: BTreeSet<_> = write
         .pending_arrivals
         .iter()
-        // A canceler holds the blocker, so it must not wait on the task that blocker blocks.
-        .filter_map(|(_, item)| item.task_id.filter(|_| item.kind != "upstream_canceled"))
+        .filter_map(|(_, item)| item.task_id)
         .chain(write.pending_arrival_moves.keys().map(|(_, _, task)| *task))
         .collect();
     let tasks = TaskRepository::builder()
