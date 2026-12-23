@@ -93,8 +93,7 @@ a provider. The page checks only that a token is there. The adapter verifies
 it before it sends a link or starts the provider's sign-in. An email link or a
 provider on the sign-in page carries no token.
 
-When account creation returns a session, `handOffSignUp` sets its browser cookies
-and continues to the return path. When it sends a confirmation link, the adapter
-returns Core's opaque `sign_up` unchanged as `signUp` on its `check_email` answer.
-Change it reopens the form, and the next sign-up passes the receipt as `replaces`.
-The adapter forwards it unchanged and keeps it out of addresses, logs, and cookies.
+When account creation returns a session, `handOffSignUp` sets its cookies and continues to the return path.
+When it sends a link, it answers `check_email` at the form's own address with an opaque `signUp` receipt.
+`run` returns Core's `sign_up`, kept out of addresses, logs and cookies. Change it passes the receipt back
+as `replaces`; both account pages' Send it again calls `resendConfirmation`.

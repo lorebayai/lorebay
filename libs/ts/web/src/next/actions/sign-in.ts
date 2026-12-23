@@ -6,7 +6,6 @@ import { z } from "zod";
 
 import { resendConfirmation, startOidc } from "../../api/accounts";
 import { isReleased, releasedSurfaces } from "../../capabilities";
-import { call, newIdempotencyKey } from "../../server/caller";
 import { readAccountDiscovery } from "../../server/discovery";
 import { takeFreshChallenge } from "../../server/fresh-challenge";
 import {
@@ -20,7 +19,7 @@ import {
   localAuthAction,
   opaqueCode,
   readAuthPreamble,
-  refused,
+  resendConfirmationEmail,
   returnPath,
   validationFailure,
   type AuthFlow,
@@ -97,14 +96,11 @@ export async function signInAction(
     });
     if (!email.success) return { ok: false, code: "validation.failed", draft };
     draft.login = email.data.email;
-    try {
-      await call(resendConfirmation, email.data, {
-        idempotencyKey: newIdempotencyKey(),
-      });
-      return { ok: true, value: { kind: "email_sent" }, draft };
-    } catch (error) {
-      return { ...refused(error), draft };
-    }
+    const result = await resendConfirmationEmail({
+      from: "sign_in",
+      email: email.data.email,
+    });
+    return { ...result, draft };
   }
 
   if (

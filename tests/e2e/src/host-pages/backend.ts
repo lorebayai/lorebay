@@ -17,7 +17,8 @@ export type Variant =
   | "static"
   | "space_mode"
   | "settings"
-  | "second-step";
+  | "second-step"
+  | "hosted";
 const initial = (extraProblem?: string) => ({
   page: true,
   extra: false,
@@ -73,6 +74,7 @@ export async function startBackend(
   const state = initial(extraProblem);
   const counts = { payload: 0, extra: 0, namespace: 0 };
   const streams = new Set<ServerResponse>();
+  const calls: unknown[] = [];
   const namespace = {
     id: "tenant",
     slug: "sample-team",
@@ -102,6 +104,7 @@ export async function startBackend(
             "web_api",
             "sign_in",
             "search_by_name",
+            ...(variant === "hosted" ? ["sign_up"] : []),
             ...(variant === "second-step"
               ? ["sign_in_security", "second_step"]
               : []),
@@ -131,9 +134,9 @@ export async function startBackend(
             ...(state.live ? ["live"] : []),
           ],
           capabilities: {
-            sign_up: null,
+            sign_up: variant === "hosted" ? "open" : null,
             flow_modes: {
-              sign_up: "run",
+              sign_up: variant === "hosted" ? "hosted" : "run",
               recovery: "run",
               email_change: "run",
               social_sign_in: "run",
@@ -212,6 +215,13 @@ export async function startBackend(
       });
       return;
     }
+    if (path === "/v1/fixture/account") {
+      void readBody(request).then((call) => {
+        calls.push(call);
+        json({});
+      });
+      return;
+    }
     if (path === "/v1/namespaces") {
       counts.namespace++;
       return json({ items: [{ ...namespace, waiting: 0 }], next_cursor: null });
@@ -287,6 +297,7 @@ export async function startBackend(
     origin,
     counts,
     streams,
+    calls,
     setWeb(value: string) {
       web = value;
     },
@@ -298,6 +309,7 @@ export async function startBackend(
       counts.payload = 0;
       counts.extra = 0;
       counts.namespace = 0;
+      calls.length = 0;
     },
     audit() {
       for (const stream of streams)

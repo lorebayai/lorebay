@@ -5,6 +5,7 @@ import { readAccountDiscovery, readDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import type { SetupLinkContext } from "../../server/auth";
 import { slotContext } from "../../slots";
+import { passwordRule } from "../../views/account/accounts/sign-up/account-validation";
 import { signUpAction } from "../actions/sign-up";
 import {
   challengeDelivery,
@@ -56,10 +57,11 @@ export async function SignUpPageContent({
       signUp={signUp}
       setupLink={entry}
       hosted={hosted}
+      passwordRule={hosted ? host.passwordRule?.sentence : passwordRule}
       providers={setup ? [] : providers}
       methods={{
         ...methods,
-        password: !hosted,
+        password: true,
         emailLink: !setup && methods.emailLink,
       }}
       delivery={botCheck ? await challengeDelivery() : undefined}

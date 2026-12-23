@@ -20,8 +20,8 @@ export class SignUpPage {
     await this.page.goto(at(this.web, "sign-up").href);
   }
 
-  /** Expects the page to take a new account: through its own form when `form`, else through the platform's hand-off. */
-  async expectOffered(form: boolean): Promise<void> {
+  /** Expects the page to take a new account through its form. */
+  async expectOffered(): Promise<void> {
     await expect(
       this.page.getByRole("heading", {
         name: "Create your Lorebay account",
@@ -29,10 +29,8 @@ export class SignUpPage {
       }),
     ).toBeVisible();
     await expect(this.createAccount()).toBeVisible();
-    if (form) {
-      await expect(
-        this.page.getByLabel("Email", { exact: true }),
-      ).toBeVisible();
+    for (const label of ["Name", "Email", "Password"]) {
+      await expect(this.page.getByLabel(label, { exact: true })).toBeVisible();
     }
   }
 
