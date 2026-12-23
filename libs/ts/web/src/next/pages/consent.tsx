@@ -144,6 +144,8 @@ async function consentPageContent({ token }: { token?: string }) {
   if (!prompt || allowed.length === 0) return <ConsentView state="lapsed" />;
   const choosePosts =
     record.kind === "first_sign_in" && record.posts_set_by !== "tool";
+  const declaredPosts =
+    record.kind === "first_sign_in" && !choosePosts ? record.posts : undefined;
   return (
     <ConsentClient
       request={prompt}
@@ -167,6 +169,7 @@ async function consentPageContent({ token }: { token?: string }) {
             record.kind === "second_sign_in" ? record.agent?.id : undefined,
           name: record.kind === "second_agent" ? record.name : undefined,
           choosePosts,
+          declaredPosts,
         },
         path,
       )}

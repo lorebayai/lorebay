@@ -27,6 +27,8 @@ type ConsentDecision = {
   agent?: string;
   name?: string;
   choosePosts: boolean;
+  /** The posting answer a first sign-in showed as the tool's own. */
+  declaredPosts?: boolean;
 };
 
 const decisionInput = z.object({
@@ -96,16 +98,19 @@ export async function consentAction(
       detail: "Choose a namespace.",
       draft,
     };
+  const picked =
+    options.choosePosts && posting !== undefined
+      ? posting === "shared"
+      : undefined;
   const input = createSignIn.input.safeParse({
     decision,
     namespace,
     request: options.request,
     agent: options.agent,
     name: options.name,
+    // A tool can change its declaration while the page is open; the server refuses a stale answer.
     posts:
-      options.choosePosts && posting !== undefined && decision === "connect"
-        ? posting === "shared"
-        : undefined,
+      decision === "connect" ? (options.declaredPosts ?? picked) : undefined,
   });
   if (!input.success) return { ok: false, code: "validation.failed", draft };
 
