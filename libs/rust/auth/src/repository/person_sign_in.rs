@@ -1,4 +1,5 @@
 use lorebay_core::CliSignInEndReason;
+use lorebay_database::one_unless_held;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, LockType};
 use sea_orm::{
@@ -8,7 +9,7 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::{expired_owner_page, no_refresh_history, one_unless_held};
+use super::{expired_owner_page, no_refresh_history};
 use crate::domain::stored::stored_time;
 use crate::entity::person_sign_in::{ActiveModel, Column, Entity, Model};
 use crate::entity::refresh_token_history;
