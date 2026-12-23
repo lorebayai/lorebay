@@ -416,16 +416,16 @@ export async function expectInboxOpens(
   }
 }
 
-/** Opens a namespace's Inbox address under `web`, expects it to stay there, and expects it to open in the shell of `namespaceName`. */
+/** Opens a namespace's Inbox address under `web`, expects to end at `current`'s, in the shell of `namespaceName`. */
 export async function openInbox(
   page: Page,
   web: string,
   namespace: string,
   namespaceName: string,
+  current = namespace,
 ): Promise<void> {
-  const address = inboxAddress(web, namespace);
-  await page.goto(address.href);
-  await page.waitForURL((url) => sameAddress(url, address));
+  await page.goto(inboxAddress(web, namespace).href);
+  await page.waitForURL((url) => sameAddress(url, inboxAddress(web, current)));
   await expectInboxOpens(page, web, namespaceName);
 }
 

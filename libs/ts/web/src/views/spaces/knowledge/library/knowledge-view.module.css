@@ -7,18 +7,11 @@
   max-inline-size: 1640px;
   min-inline-size: 0;
   box-sizing: border-box;
-  margin-inline: auto;
   padding-block: var(--space-lg) var(--space-3xl);
 }
 
 .page[data-space-page] {
   max-inline-size: 1280px;
-}
-
-@media (width >= 1280px) {
-  .page[data-space-page]:not([data-phone]) {
-    padding-inline: var(--space-lg);
-  }
 }
 
 .header {
