@@ -12,6 +12,7 @@ import {
   isResultPage,
   showsReviewBar,
   showsReviewDock,
+  showsTested,
 } from "./review-bar";
 import { TaskLink } from "./frame";
 import { ChecksSummary } from "./tested-popover";
@@ -157,7 +158,8 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
       {!phone &&
         isResultPage(view) &&
         !view.historyRequest &&
-        !showsReviewBar(view) && (
+        !showsReviewBar(view) &&
+        showsTested(view) && (
           <div className={css.checksLine}>
             <ChecksSummary view={view} />
           </div>

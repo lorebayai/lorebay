@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import type { InboxDecision } from "../../../../api/requests";
 import type { DecisionReview } from "../../../../api/decision-review";
 import { viewStateKey } from "../../../../shell/route-navigation";
@@ -262,12 +263,18 @@ export interface Scene {
   comments: number;
 }
 
+/** The accept button's words; with one version there is none to tell apart. */
+export function acceptWords(t: Translate, version: number, named: boolean) {
+  if (version <= 1) return t("web.tasks.looksGood");
+  return named ? `Accept version ${String(version)}` : "Accept result";
+}
+
 export function isUnrequestedDelivery(
   scene: Pick<Scene, "kind" | "word" | "status" | "noReviewerReason">,
 ) {
   return (
     scene.kind === "delivered" &&
-    scene.word === "Delivered" &&
+    scene.word === "Done" &&
     (!scene.status || scene.status === "delivered") &&
     !scene.noReviewerReason
   );

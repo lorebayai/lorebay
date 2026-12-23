@@ -39,6 +39,7 @@ import {
   Who,
 } from "./frame";
 import type { Tested, TestedOutcome } from "./model";
+import { showsTested } from "./review-bar";
 import { Row, StaticRow, WhenAppeared } from "./tabs";
 import { checkedWords, type TaskView } from "./use-task";
 import tested from "./tested-popover.module.css";
@@ -683,6 +684,7 @@ export function ChecksSummary({
     setOpen(false);
     view.openResultFile(file);
   };
+  if (!showsTested(view)) return null;
   const summary = (
     <span className={tested.body}>
       {view.tested.length > 0 ? (

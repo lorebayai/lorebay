@@ -460,7 +460,7 @@ export function projectCompletedReview(
     status: {
       kind: "delivered",
       tone: "ok",
-      word: "Delivered",
+      word: "Done",
       why:
         reviewWords && !reviewWords.startsWith("Delivered ")
           ? reviewWords

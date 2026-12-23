@@ -199,6 +199,11 @@
   border-color: var(--color-dot-success);
 }
 
+.delivered {
+  display: grid;
+  gap: var(--space-xs);
+}
+
 .acts {
   display: grid;
   gap: var(--space-xs);

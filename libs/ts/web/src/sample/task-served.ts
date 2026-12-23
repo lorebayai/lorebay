@@ -151,7 +151,7 @@ const panelNoReviewerScene: Scene = {
   id: "T-72",
   key: "T-72",
   title: "Release checklist for support",
-  word: "Delivered",
+  word: "Done",
   tone: "ok",
   why: "Finished on Nov 25",
   noReviewerReason: "No reviewer has been requested yet for this result.",

@@ -247,7 +247,7 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
   await test.step("the person reads the task's history on its page", async () => {
     await taskPage.open(org.slug, space.slug, key);
     await taskPage.expectTitle("Migrate the docs");
-    await taskPage.expectState("Delivered");
+    await taskPage.expectState("Done");
     await taskPage.expectCheckpointCount(21);
     await taskPage.openHistory();
     await taskPage.expectCurrentChapter("Moved checkpoint 20");

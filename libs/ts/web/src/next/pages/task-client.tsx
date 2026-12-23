@@ -3,7 +3,7 @@
 import { useTranslations } from "#translator";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import type {
   TaskDetail,
@@ -11,6 +11,7 @@ import type {
   VerdictTaskResult,
 } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
+import { markTaskOpenedAction } from "../actions/task";
 import { Opening } from "../../shell/opening";
 import {
   basedRouteHref,
@@ -142,6 +143,17 @@ export function TaskClient({
     () => applyVerdictOverride(baseTask, verdictOverride),
     [baseTask, verdictOverride],
   );
+  const finished = task.state === "done";
+  // Opening a finished task reads its results, which New for you and the Tasks list go by.
+  useEffect(() => {
+    if (!finished) return;
+    void markTaskOpenedAction({
+      namespace: scene.namespace,
+      task: task.task_id,
+    }).then((marked) => {
+      if (marked.ok && marked.value > 0) refresh();
+    });
+  }, [finished, refresh, scene.namespace, task.task_id]);
   const source = {
     webBase,
     namespace: scene.namespace,

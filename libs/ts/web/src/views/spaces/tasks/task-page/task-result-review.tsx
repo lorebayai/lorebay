@@ -1,5 +1,6 @@
 import { Notice } from "@lorebay/ui/notice";
 import { ResultReview } from "../../requests/waiting-on-you/review-evidence";
+import { useTranslations } from "#translator";
 import { useId, useState, type ComponentProps, type ReactNode } from "react";
 import {
   ResultVerdictActions,
@@ -16,8 +17,10 @@ import { Paper } from "@lorebay/ui/result-reader";
 import { Modal } from "@lorebay/ui/space-list";
 import { ArrowUpRight, ChevronRight, EyeOff } from "lucide-react";
 import type { FileRecord } from "./files-model";
+import { acceptWords } from "./model";
 import { Pips, TaskLink } from "./frame";
 import { PinnedReview } from "./pinned-review";
+import { showsTested } from "./review-bar";
 import { TestedRows } from "./tested-popover";
 import { checkedWords, type TaskView } from "./use-task";
 import decisionCss from "./decision.module.css";
@@ -63,19 +66,20 @@ type TaskReviewActionProps = Omit<
   ComponentProps<typeof ResultVerdictActions>,
   "acceptLabel"
 > & {
-  version?: number;
+  version: number;
+  named: boolean;
 };
 
 export function TaskReviewActions({
   version,
+  named,
   ...actions
 }: TaskReviewActionProps) {
+  const t = useTranslations();
   return (
     <ResultVerdictActions
       {...actions}
-      acceptLabel={
-        version !== undefined ? `Accept version ${String(version)}` : undefined
-      }
+      acceptLabel={acceptWords(t, version, named)}
     />
   );
 }
@@ -262,6 +266,7 @@ function ReviewChecks(props: ReviewTested) {
   if ("summary" in props)
     return <ResultCard name="Tested" presentation="pips" {...props.summary} />;
   const { view, onLeave } = props;
+  if (!showsTested(view)) return null;
   return (
     <>
       {view.tested.length ? (
