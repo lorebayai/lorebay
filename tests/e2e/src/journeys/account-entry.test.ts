@@ -10,6 +10,7 @@ import {
 import {
   EmailLinkPage,
   ForgotPasswordPage,
+  SetupLinkPage,
   SignUpPage,
 } from "../pages/account-entry";
 import { SignInPage } from "../pages/sign-in";
@@ -119,4 +120,15 @@ test("web/account/accounts: Act on an emailed link only after Confirm", async ({
     }
     await expectSignInRequired(page, web);
   });
+});
+
+test("web/account/accounts: An unknown setup link code is refused on its page", async ({
+  discovery,
+  page,
+}) => {
+  if (!(await needsWithRefusals({ discovery, page }, "surface.sign_in")))
+    return;
+  const setupLink = new SetupLinkPage(page, discovery.bases.web);
+  await setupLink.open(randomUUID());
+  await setupLink.expectRefused();
 });

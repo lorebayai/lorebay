@@ -2,10 +2,10 @@ import { getProfile, getSetupLink, type SetupLink } from "../../api/accounts";
 import { isReleased, releasedSurfaces } from "../../capabilities";
 import { call, WebApiError } from "../../server/caller";
 import {
-  endedSetupLink,
   projectSetupLink,
   readAccountDocument,
   readSetupCode,
+  refusedSetupLink,
 } from "../../server/account-document";
 import { readAccountDiscovery, readDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
@@ -21,12 +21,13 @@ import {
   type ConfirmSetupLinkResult,
   type SetupLinkViewer,
 } from "../actions/setup-link";
+import { entryAddress } from "../auth/account-entry";
 import {
   AuthLinkNotice,
   authRequest,
   withAuthPageRetry,
 } from "../auth/auth-page";
-import { NewPasswordClient, SetupLinkEnded } from "./new-password-client";
+import { NewPasswordClient, SetupLinkRefused } from "./new-password-client";
 import { SetupLinkClient } from "./setup-link-client";
 import { SignUpPageContent } from "./sign-up";
 
@@ -37,7 +38,8 @@ export default withAuthPageRetry(async function SetupLinkPage() {
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   const { path, url } = await authRequest();
   const code = readSetupCode(url.searchParams);
-  if (!code) return <SetupLinkEnded />;
+  const signInHref = access.viewer ? undefined : entryAddress("sign_in");
+  if (!code) return <SetupLinkRefused state="ended" signInHref={signInHref} />;
   if (access.viewer)
     return signedInSetupLink(code, { path, viewerId: access.viewer.userId });
   const document = await readAccountDocument();
@@ -47,24 +49,32 @@ export default withAuthPageRetry(async function SetupLinkPage() {
       .then(projectSetupLink)
       .catch((error: unknown) => {
         endSessionOnRefusal(error, path);
-        const ended = endedSetupLink(error);
-        if (ended) return ended;
+        const refused = refusedSetupLink(error);
+        if (refused) return refused;
         throw error;
       }));
-  if (link.kind === "ended") return <SetupLinkEnded sentence={link.sentence} />;
 
-  if (link.kind === "account") return passwordPage(code);
-  return SignUpPageContent({
-    setup: { code },
-    entry: { org: link.org, namesAddress: link.namesAddress },
-  });
+  if (link.kind === "account") return passwordPage(code, signInHref);
+  if (link.kind === "namespace")
+    return SignUpPageContent({
+      setup: { code },
+      entry: { org: link.org, namesAddress: link.namesAddress },
+    });
+  return (
+    <SetupLinkRefused
+      state={link.kind}
+      sentence={link.sentence}
+      signInHref={signInHref}
+    />
+  );
 });
 
-async function passwordPage(code: string) {
+async function passwordPage(code: string, signInHref?: string) {
   const { capabilities } = await readAccountDiscovery();
   return (
     <NewPasswordClient
       action={setupPasswordAction.bind(null, code)}
+      signInHref={signInHref}
       passwordRule={
         capabilities.flow_modes.recovery === "hosted" ? undefined : passwordRule
       }

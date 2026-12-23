@@ -75,6 +75,35 @@ export class SignUpPage {
   }
 }
 
+/** The page an emailed setup link opens. */
+export class SetupLinkPage {
+  constructor(
+    private readonly page: Page,
+    private readonly web: string,
+  ) {}
+
+  async open(code: string): Promise<void> {
+    const query = new URLSearchParams({ code }).toString();
+    const response = await this.page.goto(
+      at(this.web, `sign-in/setup?${query}`).href,
+    );
+    expect(response?.status()).toBe(200);
+  }
+
+  /** Expects a refusal with the way on to sign-in. */
+  async expectRefused(): Promise<void> {
+    // Discovery doesn't say whether a server gives setup links, so either refusal is right.
+    await expect(
+      this.page.getByRole("heading", {
+        name: /^(This setup link has ended|Setup links are unavailable)$/u,
+      }),
+    ).toBeVisible();
+    await expect(
+      this.page.getByRole("link", { name: "Sign in", exact: true }),
+    ).toBeVisible();
+  }
+}
+
 /** Forgot password, which takes an address and answers the same whether or not an account uses it. */
 export class ForgotPasswordPage {
   constructor(

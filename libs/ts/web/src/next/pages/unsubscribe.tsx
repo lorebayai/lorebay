@@ -7,7 +7,11 @@ import { WebApiError } from "../../server/caller";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import { visibleModeEntries } from "../../server/frame-counts";
 import { readNamespaceResolution } from "../../server/namespace";
-import { AccountStoreUnreachable, getViewer } from "../../server/session";
+import {
+  AccountStoreUnreachable,
+  getViewer,
+  requireViewer,
+} from "../../server/session";
 import { unsubscribeToken } from "../../server/unsubscribe";
 import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
 import {
@@ -55,7 +59,10 @@ export default withAuthPageRetry(async function UnsubscribePage({
 }) {
   const released = await readReleasedSurfaces();
   if (!isReleased("unsubscribe", released)) {
-    const address = new URL(await requestAddress(), host.bases.web);
+    const requested = await requestAddress();
+    // A released link works signed out; an unreleased one is an ordinary address.
+    await requireViewer(requested);
+    const address = new URL(requested, host.bases.web);
     address.searchParams.delete("token");
     return (
       <LinkNoticeView

@@ -192,6 +192,26 @@ export const requestShortLink = {
   back: { href: sampleBases.web + routePath("start") },
 } satisfies LinkNoticeSample;
 
+export const reversingShortLink = {
+  ...requestShortLink,
+  ...requestNotice(
+    {
+      ...refundChange,
+      proposals: [
+        {
+          decisions: [
+            { operation: "approve_knowledge" },
+            { operation: "dismiss_knowledge" },
+          ],
+        },
+      ],
+    },
+    refundChangeLink,
+    undefined,
+    readerId,
+  ),
+} satisfies LinkNoticeSample;
+
 export const knowledgeBatch = proposalNotice(
   {
     id: "019ba8d1-c480-7a3e-8d1f-2b7c9e04a6d1",

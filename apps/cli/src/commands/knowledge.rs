@@ -32,8 +32,9 @@ pub(super) async fn run(command: Command, store: &Store) -> Result<Outcome> {
             hash,
         } => decline_proposal(store, (space, proposal), hash, (reason, duplicate_of, text)).await,
         Command::Dismiss { space, proposal } => {
-            let (space, key) = Space::item(store, space.as_deref(), &proposal, KNOWLEDGE_GROUP)?;
-            decide_proposal(&space, &key, "dismiss", json!({})).await
+            let (space, id) =
+                knowledge_proposals::named(store, space.as_deref(), &proposal).await?;
+            decide_proposal(&space, &id, "dismiss", json!({})).await
         }
         Command::Proposals(options) => knowledge_proposals::list(store, options).await,
         command => run_entry_command(command, store).await,

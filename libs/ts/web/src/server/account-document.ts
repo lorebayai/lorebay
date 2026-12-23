@@ -8,6 +8,8 @@ import { getSetupLink } from "../api/accounts";
 import { capabilitiesSchema, type Discovery } from "../api/discovery";
 import { isReleased, releasedSurfaces } from "../capabilities";
 import { routes } from "../routes";
+import { setupLinkRefusal } from "../views/account/accounts/setup-link/setup-link-state";
+import type { SetupLinkRefusal } from "../views/account/accounts/setup-link/setup-link-view";
 import { WebApiError } from "./caller";
 
 const route = z.enum(["sign_in", "sign_up", "setup_link", "forgot_password"]);
@@ -32,7 +34,7 @@ export type AccountDiscovery = z.output<typeof authDiscovery>;
 type SetupLink =
   | { kind: "account" }
   | { kind: "namespace"; org: string; namesAddress: boolean }
-  | { kind: "ended"; sentence?: string };
+  | { kind: SetupLinkRefusal["state"]; sentence?: string };
 
 type AccountDocument = {
   route: AccountDocumentRoute;
@@ -99,11 +101,10 @@ export function projectSetupLink(
   };
 }
 
-export function endedSetupLink(error: unknown): SetupLink | undefined {
+export function refusedSetupLink(error: unknown): SetupLink | undefined {
   if (!(error instanceof WebApiError)) return;
-  if (error.code === "setup_link.ended")
-    return { kind: "ended", sentence: error.detail };
-  if (error.code === "not_found.generic") return { kind: "ended" };
+  const refusal = setupLinkRefusal(error.code, error.detail);
+  return refusal && { kind: refusal.state, sentence: refusal.sentence };
 }
 
 export function routeReleased(
@@ -155,7 +156,7 @@ export function writeAccountDocument(
     headers.set(context.setupOrg, encodeURIComponent(setup.org));
     headers.set(context.setupAddress, flag(setup.namesAddress));
   }
-  if (setup?.kind === "ended" && setup.sentence !== undefined)
+  if (setup && "sentence" in setup && setup.sentence !== undefined)
     headers.set(context.setupSentence, encodeURIComponent(setup.sentence));
 }
 
@@ -200,7 +201,13 @@ export const readAccountDocument = cache(
     });
     const challenge = readFlag.parse(incoming.get(context.challenge));
     const setupKind = z
-      .enum(["account", "namespace", "ended"])
+      .enum([
+        "account",
+        "namespace",
+        "ended",
+        "not_offered",
+        "personal_namespace",
+      ])
       .nullable()
       .parse(incoming.get(context.setup));
     let setup: SetupLink | undefined;
@@ -212,8 +219,8 @@ export const readAccountDocument = cache(
         ),
         namesAddress: readFlag.parse(incoming.get(context.setupAddress)),
       };
-    if (setupKind === "account") setup = { kind: setupKind };
-    if (setupKind === "ended") {
+    else if (setupKind === "account") setup = { kind: setupKind };
+    else if (setupKind !== null) {
       const sentence = incoming.get(context.setupSentence);
       setup = {
         kind: setupKind,
