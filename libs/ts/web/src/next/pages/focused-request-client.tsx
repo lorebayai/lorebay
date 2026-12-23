@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { newIdempotencyKey } from "../../shell/action-result";
@@ -137,6 +138,7 @@ export function FocusedRequestClient({
   back?: { href: string; label: string };
   onClose?: () => void;
 }) {
+  const t = useTranslations();
   const router = useRouter();
   const refresh = useAppRefresh();
   const pathname = usePathname();
@@ -221,13 +223,13 @@ export function FocusedRequestClient({
           setFailedWrite({
             intent,
             idempotencyKey,
-            detail: result.detail ?? requestUnavailable,
+            detail: result.detail ?? requestUnavailable(t),
           });
           return;
         }
         setFailedWrite(undefined);
         setErrorCode(result.code);
-        setError(result.detail ?? requestUnavailable);
+        setError(result.detail ?? requestUnavailable(t));
         if (
           refreshErrorCodes.has(result.code) ||
           intent.kind === "approve_knowledge" ||
@@ -286,7 +288,7 @@ export function FocusedRequestClient({
             setError(
               "detail" in value && typeof value.detail === "string"
                 ? value.detail
-                : requestUnavailable,
+                : requestUnavailable(t),
             );
             router.refresh();
             return;

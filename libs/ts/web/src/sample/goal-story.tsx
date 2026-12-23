@@ -256,7 +256,7 @@ function recordedTerms(
             },
           ]
         : []),
-      ...(due ? [{ label: "Due", value: dateLabel(due) }] : []),
+      ...(due ? [{ label: "Due", value: dateLabel("en", due) }] : []),
       ...(cadence ? [{ label: "Check-in", value: cadence }] : []),
       ...(outcome ? [{ label: "Outcome", value: outcome }] : []),
       ...(constraints ? [{ label: "Constraints", value: constraints }] : []),
@@ -283,7 +283,13 @@ function recordedTerms(
       ),
     },
     ...(due
-      ? [{ label: "Due", value: dateLabel(due.date), inferred: due.inferred }]
+      ? [
+          {
+            label: "Due",
+            value: dateLabel("en", due.date),
+            inferred: due.inferred,
+          },
+        ]
       : []),
     ...(cadence ? [{ label: "Check-in", value: recordedWords(cadence) }] : []),
     { label: "Outcome", value: recordedWords(outcome) },
@@ -581,7 +587,7 @@ function GoalRecordStory({
     updatedFailure && !record && !visible.closed
       ? {
           word: "Off track",
-          reason: `A check failed ${dateLabel(new Date(goalNow).toISOString())}`,
+          reason: `A check failed ${dateLabel("en", new Date(goalNow).toISOString())}`,
           tone: "off" as const,
         }
       : record
@@ -1348,7 +1354,7 @@ function GoalRecordStory({
           setTab("checks");
           return;
         }
-        const observedOn = dateLabel(new Date(goalNow).toISOString());
+        const observedOn = dateLabel("en", new Date(goalNow).toISOString());
         setFindings((old) => ({
           ...old,
           ...Object.fromEntries(
@@ -1641,11 +1647,14 @@ function GoalRecordStory({
                             : "On its due date",
                       }
                     : currentState === "dropped"
-                      ? { label: "Due", value: dateLabel(visible.due.date) }
+                      ? {
+                          label: "Due",
+                          value: dateLabel("en", visible.due.date),
+                        }
                       : !visible.hasAgent && (!record || record.due)
                         ? {
                             label: "Due",
-                            value: dateLabel(visible.due.date),
+                            value: dateLabel("en", visible.due.date),
                             detail: `${String(elapsedDays(goalNow, visible.due.date))} days left`,
                             figure: <FactMeter share={0} />,
                           }

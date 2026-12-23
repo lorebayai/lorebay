@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
 import type { DecisionReview } from "../../api/decision-review";
@@ -85,30 +86,63 @@ function requestKind(kind: string): Request["kind"] {
   }
 }
 
-function decisionChannelText(channel: string | null | undefined): string {
+function decisionChannelText(
+  t: Translate,
+  channel: string | null | undefined,
+): string {
   const trimmed = channel?.trim() ?? "";
   const lower = trimmed.toLowerCase();
   if (!trimmed || lower === "cli" || lower === "cli, lorebay cli") {
-    return "via CLI";
+    return t("web.requests.channel.cli");
   }
   if (lower === "web" || lower === "on the web") {
-    return "on the web";
+    return t("web.requests.channel.web");
   }
   if (lower.startsWith("cli, ")) {
     const device = trimmed.slice(5).trim();
-    return device ? `via CLI (${device})` : "via CLI";
+    return device
+      ? t("web.requests.channel.cliDevice", { device })
+      : t("web.requests.channel.cli");
   }
   return trimmed;
 }
 
-function clockAt(iso: string, timeZone: string, now: number): string {
+const pastVerbs = {
+  Answered: "web.requests.pastVerb.answered",
+  Approved: "web.requests.pastVerb.approved",
+  Declined: "web.requests.pastVerb.declined",
+  Accepted: "web.requests.pastVerb.accepted",
+  "Changes requested": "web.requests.pastVerb.requestedChanges",
+  Dismissed: "web.requests.pastVerb.dismissed",
+  Confirmed: "web.requests.pastVerb.confirmed",
+  "Not yet": "web.requests.pastVerb.notYet",
+  Provided: "web.requests.pastVerb.provided",
+  Acknowledged: "web.requests.pastVerb.acknowledged",
+  "Handed off": "web.requests.pastVerb.handedOff",
+  Reassigned: "web.requests.pastVerb.reassigned",
+  Resolved: "web.requests.pastVerb.resolved",
+} as const;
+
+/** What a decision did, as it reads inside a sentence. */
+function pastVerb(t: Translate, operation: string) {
+  return t(pastVerbs[operationVerb(operation) ?? "Resolved"]);
+}
+
+type Times = { locale: string; timeZone: string; now: number };
+
+function clockAt(iso: string, { locale, timeZone, now }: Times): string {
   const parsed = Date.parse(iso);
   if (!Number.isFinite(parsed)) return "";
-  return activityTime(now, Math.max(0, (now - parsed) / minute), timeZone)
-    .clock;
+  return activityTime(
+    locale,
+    now,
+    Math.max(0, (now - parsed) / minute),
+    timeZone,
+  ).clock;
 }
 
 function buildTarget(
+  t: Translate,
   req: PersonRequestDetail,
   ctx: {
     webBase: string;
@@ -175,6 +209,7 @@ function buildTarget(
     };
   }
   return spaceOnlyTarget(
+    t,
     spaceId,
     req.requester_agent_name ?? req.requested_by,
     requestKind(req.kind),
@@ -182,40 +217,46 @@ function buildTarget(
 }
 
 function buildStaleDecisionText(
+  t: Translate,
   req: PersonRequestDetail,
   actor: { isReader: boolean; name: string },
-  channelText: string,
+  channel: string,
   when: string,
 ): string | undefined {
   const res = req.resolution;
   if (!res) return undefined;
-  const label = req.key ?? "This request";
-  const at = when ? ` at ${when}` : "";
+  const label = req.key ?? t("web.requests.stale.thisRequest");
+  const timed = when ? "yes" : "no";
   if (req.kind === "question") {
+    const values = { label, channel, timed, when, outcome: res.outcome };
     return actor.isReader
-      ? `Nothing new was recorded. You already answered ${label} ${channelText}${at}: “${res.outcome}”.`
-      : `Nothing new was recorded. ${label} was already answered by ${actor.name} ${channelText}${at}: “${res.outcome}”.`;
+      ? t("web.requests.stale.answeredByYou", values)
+      : t("web.requests.stale.answeredBy", { ...values, name: actor.name });
   }
-  const verb =
-    res.decision === "decline_request"
-      ? "declined"
-      : (operationVerb(res.decision) ?? "resolved").toLowerCase();
-  const verbText = verb === "changes requested" ? "requested changes" : verb;
   const hasReason =
     Boolean(res.outcome) &&
     res.outcome !== "Declined" &&
     res.outcome !== "Approved" &&
     res.outcome !== "Accepted" &&
     res.outcome !== "Returned";
-  const suffix = hasReason ? `: “${res.outcome}”` : "";
+  const values = {
+    verb: pastVerb(t, res.decision),
+    label,
+    channel,
+    timed,
+    when,
+    reasoned: hasReason ? "yes" : "no",
+    reason: res.outcome,
+  };
   return actor.isReader
-    ? `Nothing new was recorded. You already ${verbText} ${label} ${channelText}${at}${suffix}.`
-    : `Nothing new was recorded. ${label} was already ${verbText} by ${actor.name} ${channelText}${at}${suffix}.`;
+    ? t("web.requests.stale.decidedByYou", values)
+    : t("web.requests.stale.decidedBy", { ...values, name: actor.name });
 }
 
 function buildResolvedState(
+  t: Translate,
   req: PersonRequestDetail,
-  ctx: { timeZone: string; now: number; reader?: string },
+  ctx: Times & { reader?: string },
 ): { outcome?: Outcome; receipt?: Receipt; staleDecisionText?: string } {
   const res = req.resolution;
   if (!res) return {};
@@ -233,40 +274,40 @@ function buildResolvedState(
     message: res.by ? undefined : res.outcome,
   };
 
-  const actorName = isReader
-    ? "You"
-    : (res.by?.name ?? req.decided_by ?? "Someone");
-  const when = clockAt(res.resolved_at, ctx.timeZone, ctx.now);
-  const channelText = decisionChannelText(res.channel);
+  const name = isReader
+    ? t("web.requests.resolved.you")
+    : (res.by?.name ?? req.decided_by ?? t("web.requests.resolved.someone"));
+  const when = clockAt(res.resolved_at, ctx);
+  const channelText = decisionChannelText(t, res.channel);
   const pickedUp = req.receipts?.picked_up_at
-    ? clockAt(req.receipts.picked_up_at, ctx.timeZone, ctx.now)
+    ? clockAt(req.receipts.picked_up_at, ctx)
     : undefined;
 
+  const values = { name, outcome: res.outcome };
   let words: string;
   if (req.kind === "question") {
-    words = `${actorName} answered “${res.outcome}”`;
+    words = t("web.requests.resolved.answered", values);
   } else if (res.decision === "decline_request") {
     words =
       res.outcome && res.outcome !== "Declined"
-        ? `${actorName} declined: “${res.outcome}”`
-        : `${actorName} declined`;
+        ? t("web.requests.resolved.declinedWith", values)
+        : t("web.requests.resolved.declined", values);
   } else {
-    const verb = operationVerb(res.decision);
-    const verbText =
-      verb === "Changes requested"
-        ? "requested changes"
-        : (verb ?? "Resolved").toLowerCase();
+    const verb = pastVerb(t, res.decision);
     words =
-      res.outcome && res.outcome !== verb && res.outcome !== "Returned"
-        ? `${actorName} ${verbText}: “${res.outcome}”`
-        : `${actorName} ${verbText}`;
+      res.outcome &&
+      res.outcome !== operationVerb(res.decision) &&
+      res.outcome !== "Returned"
+        ? t("web.requests.resolved.decidedWith", { ...values, verb })
+        : t("web.requests.resolved.decided", { name, verb });
   }
 
   return {
     outcome,
     staleDecisionText: buildStaleDecisionText(
+      t,
       req,
-      { isReader, name: actorName },
+      { isReader, name },
       channelText,
       when,
     ),
@@ -297,9 +338,11 @@ export function isSupportedFocusedRequest(
 }
 
 export function projectFocusedRequest(
+  t: Translate,
   req: PersonRequestDetail,
   ctx: {
     webBase: string;
+    locale: string;
     now: number;
     timeZone: string;
     namespace: string;
@@ -312,7 +355,7 @@ export function projectFocusedRequest(
   const minutes = Number.isFinite(createdMs)
     ? Math.max(0, Math.round((ctx.now - createdMs) / minute))
     : 0;
-  const age = ageText(minutes);
+  const age = ageText(t, minutes);
 
   const requesterName = req.requester_agent_name ?? req.requested_by;
   const actor: KindActor = req.requester_agent_id
@@ -345,13 +388,13 @@ export function projectFocusedRequest(
       }
     : undefined;
 
-  const target = buildTarget(req, ctx);
+  const target = buildTarget(t, req, ctx);
   const knowledgeProposal = isKnowledgeProposal(req);
   const kind = knowledgeProposal ? "Review" : requestKind(req.kind);
   const words = req.words;
 
   const questionText = knowledgeProposal
-    ? knowledgeProposalName(req)
+    ? knowledgeProposalName(t, req)
     : words && "question" in words
       ? words.question
       : words && "action" in words
@@ -362,7 +405,7 @@ export function projectFocusedRequest(
             ? words.needs
             : words && "headline" in words
               ? words.headline
-              : (req.target?.title ?? "Request");
+              : (req.target?.title ?? t("web.requests.name.request"));
 
   const options =
     words && "options" in words
@@ -458,38 +501,36 @@ export function projectFocusedRequest(
     req.status === "approved" ||
     req.status === "rejected"
   ) {
-    ({ outcome, receipt, staleDecisionText } = buildResolvedState(req, ctx));
+    ({ outcome, receipt, staleDecisionText } = buildResolvedState(t, req, ctx));
     if (req.hold?.kind === "pick" && req.hold.state === "beaten") {
       const beatenByReader = Boolean(
         ctx.reader && req.hold.beaten_by.by.id === ctx.reader,
       );
       notice = {
         words: beatenByReader
-          ? "Already answered by you"
-          : `Already answered by ${req.hold.beaten_by.by.name}`,
-        detail: decisionChannelText(req.hold.beaten_by.channel),
-        when: clockAt(req.hold.beaten_by.at, ctx.timeZone, ctx.now),
+          ? t("web.requests.notice.answeredByYou")
+          : t("web.requests.notice.answeredBy", {
+              name: req.hold.beaten_by.by.name,
+            }),
+        detail: decisionChannelText(t, req.hold.beaten_by.channel),
+        when: clockAt(req.hold.beaten_by.at, ctx),
       };
     }
   } else if (req.status === "withdrawn") {
     notice = {
-      words: "Request withdrawn",
-      detail: req.reason ?? req.cause ?? "The asker withdrew this request.",
-      when: req.decided_at
-        ? clockAt(req.decided_at, ctx.timeZone, ctx.now)
-        : "",
+      words: t("web.requests.notice.withdrawn"),
+      detail: req.reason ?? req.cause ?? t("web.requests.notice.askerWithdrew"),
+      when: req.decided_at ? clockAt(req.decided_at, ctx) : "",
     };
   } else if (req.status === "stale") {
     notice = {
-      words: "Request no longer applies",
+      words: t("web.requests.notice.noLongerApplies"),
       detail:
         req.reason ??
         (req.task
-          ? `${req.task.key} changed before this was answered.`
-          : "The target changed before this was answered."),
-      when: req.decided_at
-        ? clockAt(req.decided_at, ctx.timeZone, ctx.now)
-        : "",
+          ? t("web.requests.notice.changed", { key: req.task.key })
+          : t("web.requests.notice.targetChanged")),
+      when: req.decided_at ? clockAt(req.decided_at, ctx) : "",
     };
   }
 
@@ -525,7 +566,9 @@ export function projectFocusedRequest(
     (!knowledgeProposal || Object.keys(knowledge).length === 0) &&
     req.waits_on &&
     (!ctx.reader || req.waits_on.id !== ctx.reader)
-      ? `Only ${req.waits_on.name} can ${req.kind === "question" ? "answer" : "decide"}.`
+      ? req.kind === "question"
+        ? t("web.requests.onlyCanAnswer.answer", { name: req.waits_on.name })
+        : t("web.requests.onlyCanAnswer.decide", { name: req.waits_on.name })
       : undefined;
 
   return {

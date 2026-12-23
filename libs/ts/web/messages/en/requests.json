@@ -1,1 +1,79 @@
-{}
+{
+  "age": {
+    "days": "{count} d",
+    "hours": "{count} h",
+    "minutes": "{count} min"
+  },
+  "decline": {
+    "duplicateOf": "Duplicate of…",
+    "notNeeded": "Not needed",
+    "wrongApproach": "Wrong approach"
+  },
+  "changeTag": {
+    "incomplete": "Incomplete",
+    "needsEvidence": "Needs evidence",
+    "hasErrors": "Has errors"
+  },
+  "name": {
+    "knowledgeTarget": "The change to {path}",
+    "knowledgeChanges": "{count, plural, other {# Knowledge changes}}",
+    "knowledgeChangesFrom": "{changes} from {key}",
+    "proposes": "{name} proposes {changes}",
+    "asked": "{name}'s {kind}",
+    "joinSpace": "{name}'s request to work in {space}",
+    "join": "{name}'s request to join",
+    "request": "Request"
+  },
+  "channel": {
+    "cli": "via CLI",
+    "cliDevice": "via CLI ({device})",
+    "web": "on the web"
+  },
+  "pastVerb": {
+    "answered": "answered",
+    "approved": "approved",
+    "declined": "declined",
+    "accepted": "accepted",
+    "requestedChanges": "requested changes",
+    "dismissed": "dismissed",
+    "confirmed": "confirmed",
+    "notYet": "not yet",
+    "provided": "provided",
+    "acknowledged": "acknowledged",
+    "handedOff": "handed off",
+    "reassigned": "reassigned",
+    "resolved": "resolved"
+  },
+  "stale": {
+    "thisRequest": "This request",
+    "answeredByYou": "Nothing new was recorded. You already answered {label} {channel}{timed, select, yes { at {when}} other {}}: “{outcome}”.",
+    "answeredBy": "Nothing new was recorded. {label} was already answered by {name} {channel}{timed, select, yes { at {when}} other {}}: “{outcome}”.",
+    "decidedByYou": "Nothing new was recorded. You already {verb} {label} {channel}{timed, select, yes { at {when}} other {}}{reasoned, select, yes {: “{reason}”} other {}}.",
+    "decidedBy": "Nothing new was recorded. {label} was already {verb} by {name} {channel}{timed, select, yes { at {when}} other {}}{reasoned, select, yes {: “{reason}”} other {}}."
+  },
+  "resolved": {
+    "you": "You",
+    "someone": "Someone",
+    "answered": "{name} answered “{outcome}”",
+    "declinedWith": "{name} declined: “{outcome}”",
+    "declined": "{name} declined",
+    "decidedWith": "{name} {verb}: “{outcome}”",
+    "decided": "{name} {verb}"
+  },
+  "notice": {
+    "answeredByYou": "Already answered by you",
+    "answeredBy": "Already answered by {name}",
+    "withdrawn": "Request withdrawn",
+    "askerWithdrew": "The asker withdrew this request.",
+    "noLongerApplies": "Request no longer applies",
+    "changed": "{key} changed before this was answered.",
+    "targetChanged": "The target changed before this was answered."
+  },
+  "onlyCanAnswer": {
+    "answer": "Only {name} can answer.",
+    "decide": "Only {name} can decide."
+  },
+  "decision": {
+    "unavailable": "{brand} couldn’t record that decision. Try again."
+  }
+}

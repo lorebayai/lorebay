@@ -1,6 +1,6 @@
 import { host } from "@host";
 import { notFound } from "next/navigation";
-import { getLocale } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 import { Suspense } from "react";
 
 import { getNamespacePersonRequest } from "../../api/requests";
@@ -171,8 +171,10 @@ async function readNamespacePage(requestQuery: string | undefined) {
       }
       notFound();
     }
-    focusedRequest = projectFocusedRequest(focusedRaw, {
+    const [t, locale] = await Promise.all([getTranslations(), getLocale()]);
+    focusedRequest = projectFocusedRequest(t, focusedRaw, {
       webBase: host.bases.web,
+      locale,
       now: Date.now(),
       timeZone,
       namespace: namespace.slug,

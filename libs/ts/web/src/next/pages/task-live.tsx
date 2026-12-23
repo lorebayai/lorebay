@@ -1,3 +1,4 @@
+import { getLocale } from "next-intl/server";
 import { host } from "@host";
 import { notFound, redirect } from "next/navigation";
 
@@ -78,7 +79,7 @@ async function readTaskLivePage(
     detail,
     index,
     chapter,
-    clock: { now: Date.now(), timeZone },
+    clock: { locale: await getLocale(), now: Date.now(), timeZone },
   } as const;
 }
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   useContext,
@@ -60,7 +61,7 @@ function useMinuteClock(clock: TaskClock, running: boolean): TaskClock {
     };
   }, [running]);
   return useMemo(
-    () => ({ timeZone: clock.timeZone, now: Math.max(now, clock.now) }),
+    () => ({ ...clock, now: Math.max(now, clock.now) }),
     [clock, now],
   );
 }
@@ -88,6 +89,7 @@ export function TaskLiveClient({
   chapter: firstChapter,
   clock: pageClock,
 }: TaskLiveClientProps) {
+  const t = useTranslations();
   const router = useRouter();
   const context = useContext(CurrentLiveView);
   const device = useDevice();
@@ -299,7 +301,7 @@ export function TaskLiveClient({
       },
       people: people ?? [],
       reader,
-      clock,
+      clock: { ...clock, t },
       liveHref: links.live,
       taskHref: links.task,
       chapterHref: (chapter) => `${links.live}?at=${String(chapter)}`,
@@ -335,6 +337,7 @@ export function TaskLiveClient({
     reader,
     clock,
     links,
+    t,
   ]);
   const offline = snapshot?.status === "offline";
   const shown = offline
@@ -383,7 +386,7 @@ export function TaskLiveClient({
     reader,
     space,
     writable: canAct,
-    clock,
+    clock: { ...clock, t },
     checkpoints: [],
     result: task.result,
     files: [],

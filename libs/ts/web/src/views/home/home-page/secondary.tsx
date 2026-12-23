@@ -372,6 +372,7 @@ function Knowledge({
   order,
   filters,
 }: BodyProps) {
+  const t = useTranslations();
   const waitingRequests = preview ? undefined : waiting;
   const currentRequests = new Map(
     (waitingRequests ?? data.galleryRequests).map((request) => [
@@ -430,7 +431,7 @@ function Knowledge({
       <StatFigure
         name="Knowledge changes to decide"
         value={String(total)}
-        label={`to decide · oldest ${ageText(oldest)}`}
+        label={`to decide · oldest ${ageText(t, oldest)}`}
       />
       {(phone || preview || size !== "S") && (
         <Rows

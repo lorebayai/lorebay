@@ -1,3 +1,4 @@
+import { useLocale } from "#translator";
 import { Icon } from "@lorebay/ui/icon";
 import {
   ProvenanceLine,
@@ -36,9 +37,10 @@ function UpdateRow({
   reportedHealth,
   next,
 }: Update & { next?: string }) {
+  const locale = useLocale();
   return (
     <li>
-      <time dateTime={date}>{dateLabel(date)}</time>
+      <time dateTime={date}>{dateLabel(locale, date)}</time>
       <div>
         <h2>{title}</h2>
         <p>{text}</p>
@@ -47,7 +49,7 @@ function UpdateRow({
           <span>
             {health.label}
             {reportedHealth && ` · ${reportedHealth}`}
-            {next && ` · Next update ${dateLabel(next)}`}
+            {next && ` · Next update ${dateLabel(locale, next)}`}
           </span>
         </p>
       </div>

@@ -1,1 +1,8 @@
-{}
+{
+  "kindPhrase": {
+    "question": "asks you",
+    "approval": "asks you to approve",
+    "review": "has a change for you",
+    "goalDecision": "asks you to decide"
+  }
+}

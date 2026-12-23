@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale, useTranslations } from "#translator";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
@@ -332,6 +333,8 @@ export function InboxClient({
     prepare: PrepareInboxSubmission;
   };
 }) {
+  const t = useTranslations();
+  const locale = useLocale();
   const { focusInbox, olderInbox, refreshInbox, prepare } = actions;
   const refreshPage = useAppRefresh();
   const navigate = useAppNavigate();
@@ -1383,6 +1386,7 @@ export function InboxClient({
   const time = current.readAt;
   const viewRow = (raw: InboxRequest) =>
     requestView(
+      t,
       focusedRequest?.row.id === raw.id ? focusedRequest.row : raw,
       scope,
       time,
@@ -1521,7 +1525,7 @@ export function InboxClient({
               at: focusedRow.acknowledged.by,
               label: "Seen",
               actor: undefined,
-              text: `by ${activityTime(time, (time - Date.parse(focusedRow.acknowledged.by)) / 60_000, displayTimeZone).day}`,
+              text: `by ${activityTime(locale, time, (time - Date.parse(focusedRow.acknowledged.by)) / 60_000, displayTimeZone).day}`,
               channel: focusedRow.acknowledged.relayed ? "Relayed" : undefined,
               target: focusedRow.acknowledged.not_me,
             },
@@ -1629,6 +1633,7 @@ export function InboxClient({
     ].flatMap((raw) => {
       const row = actualRow(raw);
       const trail = questionReceiptTrail(
+        locale,
         row,
         time,
         scope,
@@ -1645,6 +1650,7 @@ export function InboxClient({
     other: serverHead.total - serverHead.blocking,
     oldest: serverHead.oldest_asked_at
       ? ageText(
+          t,
           Math.floor((time - Date.parse(serverHead.oldest_asked_at)) / 60_000),
         )
       : undefined,
@@ -1845,7 +1851,9 @@ export function InboxClient({
       actors={orgActors}
       org={orgActor}
       provenance={empty}
-      readTime={(minutes) => activityTime(time, minutes, displayTimeZone)}
+      readTime={(minutes) =>
+        activityTime(locale, time, minutes, displayTimeZone)
+      }
       count={serverHead?.total ?? frame.counts.waiting}
       head={head}
       markThrough={currentWindow ? newest?.id : undefined}

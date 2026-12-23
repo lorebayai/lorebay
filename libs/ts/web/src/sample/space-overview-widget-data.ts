@@ -1,3 +1,4 @@
+import { englishTranslator } from "./translator";
 import { matchRoute, routePath } from "../routes";
 import type { FileRecords } from "../views/spaces/files/file-view/file-record";
 import { physicalFilePin } from "./story-pin-records";
@@ -517,7 +518,7 @@ export function overviewResults(
       },
       review,
       waitsOnId: waiting?.assigned,
-      age: ageText(days * 1440),
+      age: ageText(englishTranslator, days * 1440),
       ageMinutes: days * 1440,
       deliveredOn,
     });

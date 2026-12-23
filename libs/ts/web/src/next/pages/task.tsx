@@ -1,3 +1,4 @@
+import { getLocale, getTranslations } from "next-intl/server";
 import { host } from "@host";
 import { notFound } from "next/navigation";
 
@@ -128,10 +129,12 @@ async function readTaskPage(
     notFound();
   }
   const now = Date.now();
+  const [t, locale] = await Promise.all([getTranslations(), getLocale()]);
   const focusedRequest =
     focusedRaw && (isSupportedFocusedRequest(focusedRaw) || knowledgeProposal)
-      ? projectFocusedRequest(focusedRaw, {
+      ? projectFocusedRequest(t, focusedRaw, {
           webBase: host.bases.web,
+          locale,
           now,
           timeZone,
           namespace: page.namespace.slug,
@@ -147,7 +150,7 @@ async function readTaskPage(
     waitingRequest,
     waitingRequests,
     focusedRequest,
-    clock: { now, timeZone },
+    clock: { locale, now, timeZone },
   } as const;
 }
 

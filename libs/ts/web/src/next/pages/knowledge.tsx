@@ -1,3 +1,4 @@
+import { getLocale } from "next-intl/server";
 import { host } from "@host";
 import { notFound } from "next/navigation";
 
@@ -149,7 +150,7 @@ async function readKnowledgePage(params: Params, search: Search) {
       initials: frame.viewer.initial,
     },
     webBase: host.bases.web,
-    today: noticeDate(new Date().toISOString(), timeZone),
+    today: noticeDate(await getLocale(), new Date().toISOString(), timeZone),
   } as const;
 }
 

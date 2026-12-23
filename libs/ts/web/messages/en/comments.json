@@ -1,1 +1,6 @@
-{}
+{
+  "launcher": {
+    "bare": "Comments",
+    "counted": "Comments{joiner}{count}"
+  }
+}

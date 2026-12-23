@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import type { FileKind } from "@lorebay/ui/file-thumbnail";
 import type { Doc } from "@lorebay/ui/result-reader";
 import {
@@ -140,19 +141,20 @@ export function atVersion(file: FileRecord, version: number): FileRecord {
   };
 }
 
-export function versionText(file: FileRecord) {
-  if (file.draft) return "Draft";
-  if (file.kind === "link") return file.live ? "Live link" : undefined;
+export function versionText(t: Translate, file: FileRecord) {
+  if (file.draft) return t("web.tasks.fileVersion.draft");
+  if (file.kind === "link")
+    return file.live ? t("web.tasks.fileVersion.liveLink") : undefined;
   return file.version === undefined
     ? undefined
-    : `Version ${String(file.version)}`;
+    : t("web.tasks.fileVersion.numbered", { version: String(file.version) });
 }
 
 const kilobyte = 1024;
 const megabyte = kilobyte * 1024;
 const gigabyte = megabyte * 1024;
 
-export function sizeText(bytes: number) {
+export function sizeText(locale: string, bytes: number) {
   if (bytes < kilobyte) return `${String(bytes)} B`;
   // The last half unit before the next one rounds up to 1024.
   const [value, unit] =
@@ -161,7 +163,8 @@ export function sizeText(bytes: number) {
       : bytes < gigabyte - megabyte / 2
         ? [bytes / megabyte, "MB"]
         : [bytes / gigabyte, "GB"];
-  return `${String(Number(value.toFixed(value >= 10 ? 0 : 1)))} ${unit}`;
+  const amount = Number(value.toFixed(value >= 10 ? 0 : 1));
+  return `${amount.toLocaleString([locale, "en"], { useGrouping: false })} ${unit}`;
 }
 
 const extensionKinds: Readonly<Record<string, FileKind>> = {
@@ -204,16 +207,18 @@ export function fileNameKind(name: string): FileKind {
     : "document";
 }
 
-export function fileKindName(kind: FileKind) {
-  return {
-    document: "Document",
-    email: "Email",
-    sheet: "Spreadsheet",
-    link: "Link",
-    deck: "Slide deck",
-    image: "Image",
-    video: "Video",
-    pdf: "PDF",
-    archive: "Archive",
-  }[kind];
+const kindNames = {
+  document: "web.tasks.fileKind.document",
+  email: "web.tasks.fileKind.email",
+  sheet: "web.tasks.fileKind.sheet",
+  link: "web.tasks.fileKind.link",
+  deck: "web.tasks.fileKind.deck",
+  image: "web.tasks.fileKind.image",
+  video: "web.tasks.fileKind.video",
+  pdf: "web.tasks.fileKind.pdf",
+  archive: "web.tasks.fileKind.archive",
+} as const satisfies Record<FileKind, string>;
+
+export function fileKindName(t: Translate, kind: FileKind) {
+  return t(kindNames[kind]);
 }

@@ -146,7 +146,9 @@ async function SpaceMembersPage({
     clock,
   } = result.value;
 
+  const locale = await getLocale();
   const rows = rosterRows(current, former, {
+    locale,
     reader: namespace.person_id,
     role: space.role,
     timeZone,
@@ -156,7 +158,7 @@ async function SpaceMembersPage({
     discovery,
     namespace,
     { id: space.id, slug: space.slug },
-    await getLocale(),
+    locale,
   );
 
   return (

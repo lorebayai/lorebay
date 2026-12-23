@@ -1,8 +1,21 @@
+import type { Translate } from "@lorebay/ui/messages";
 import type { Tone } from "@lorebay/ui/space-list";
 import type { Request } from "../../requests/request";
 
 export const roles = ["Owner", "Admin", "Contributor", "Viewer"] as const;
 export type SpaceRole = (typeof roles)[number];
+const roleNames: Readonly<Record<string, Parameters<Translate>[0]>> = {
+  owner: "web.spaces.role.owner",
+  admin: "web.spaces.role.admin",
+  contributor: "web.spaces.role.contributor",
+  viewer: "web.spaces.role.viewer",
+};
+
+/** A space role as a person reads it, by its wire value; an unknown one reads as itself. */
+export function spaceRoleName(t: Translate, role: string) {
+  const name = Object.hasOwn(roleNames, role) ? roleNames[role] : undefined;
+  return name ? t(name) : role;
+}
 export const roleDescriptions: Readonly<Record<SpaceRole, string>> = {
   Owner: "Runs the space: settings, people, archive",
   Admin: "Manages people, settings and any content",

@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import {
   Disclosure,
@@ -60,6 +61,7 @@ function GoalSpend({
   onStop,
   agent,
 }: GoalSpendProps) {
+  const locale = useLocale();
   const format = (amount: number) => money(amount, currency);
   const elapsed = Math.max(1, elapsedDays(started, asOf));
   const daysToLimit =
@@ -78,7 +80,7 @@ function GoalSpend({
       <p>
         {used === undefined
           ? `${format(budget)} budget · nothing reported`
-          : `${format(used)} of ${format(budget)} · ${dateLabel(asOf)}`}
+          : `${format(used)} of ${format(budget)} · ${dateLabel(locale, asOf)}`}
       </p>
       {!!samples.length && (
         <LineChart
@@ -94,7 +96,7 @@ function GoalSpend({
               ? (Math.max(1, samples.length - 1) * term) / elapsed
               : undefined
           }
-          endDate={due && dateLabel(due)}
+          endDate={due && dateLabel(locale, due)}
           references={[
             { id: "budget", label: "Budget", value: budget, tone: "faint" },
           ]}
@@ -105,7 +107,7 @@ function GoalSpend({
       ) : (
         projected && (
           <p>
-            At this pace the budget runs out {dateLabel(projected)}
+            At this pace the budget runs out {dateLabel(locale, projected)}
             {daysBefore !== undefined &&
               daysBefore > 0 &&
               `, ${String(daysBefore)} d before the deadline`}{" "}
@@ -214,6 +216,7 @@ export function DetailsTab({
   periods,
   onStop,
 }: DetailsTabProps) {
+  const locale = useLocale();
   const rows: DetailsTabProps["terms"] =
     addGate?.approvers.length &&
     !terms.some(({ label }) => label === "Ask before")
@@ -261,7 +264,7 @@ export function DetailsTab({
               .map(({ name, date, outcome }) => (
                 <li key={name} className={css.historyRow}>
                   <span>
-                    {name} <small>{dateLabel(date)}</small>
+                    {name} <small>{dateLabel(locale, date)}</small>
                   </span>
                   <span
                     className={css.updateHealth}

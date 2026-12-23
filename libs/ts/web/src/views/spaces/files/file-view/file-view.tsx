@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
@@ -709,6 +710,7 @@ function FileRecordView({
   retiredDialog: boolean;
   operations: ReturnType<typeof useFileOperations>;
 }) {
+  const t = useTranslations();
   const dialog = offeredDialog?.action;
   const released = navigation.released;
   const scope = { namespace, spaceId, spaceSlug, navigation, webBase };
@@ -1609,7 +1611,7 @@ function FileRecordView({
   if (commentRecord)
     fileActions.push({
       label: commentCount(commentRecord)
-        ? commentLauncher(commentRecord)
+        ? commentLauncher(t, commentRecord)
         : "Comments",
       run: () => {
         offer({ kind: "comments" });

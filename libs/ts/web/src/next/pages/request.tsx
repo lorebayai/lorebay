@@ -1,3 +1,4 @@
+import { getLocale, getTranslations } from "next-intl/server";
 import { host } from "@host";
 import { notFound } from "next/navigation";
 
@@ -117,8 +118,9 @@ async function RequestPage({ params }: { params: Promise<Params> }) {
     noteMovedSpace(canonical, space, page.space);
     redirectWithPageQuery(host.bases.web, canonical.href, address);
   }
-  const model = projectFocusedRequest(req, {
+  const model = projectFocusedRequest(await getTranslations(), req, {
     webBase: host.bases.web,
+    locale: await getLocale(),
     now,
     timeZone,
     namespace: page.namespace.slug,

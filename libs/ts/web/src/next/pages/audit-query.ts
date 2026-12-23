@@ -1,5 +1,5 @@
 import {
-  rangePresets,
+  rangeStart,
   type DateRangePreset,
   type DateRangeValue,
 } from "@lorebay/ui/date-picker";
@@ -47,13 +47,6 @@ function isoDay(value: Search[string]): string | undefined {
   )
     return undefined;
   return value;
-}
-
-function presetStart(
-  preset: DateRangePreset,
-  today: string,
-): string | null | undefined {
-  return rangePresets(today).find(([key]) => key === preset)?.[2];
 }
 
 export function auditQuery(search: Search): AuditQuery {
@@ -117,7 +110,7 @@ export function auditInput(
       fromDay = undefined;
       toDay = undefined;
     } else {
-      fromDay = presetStart(query.range, today) ?? undefined;
+      fromDay = rangeStart(query.range, today) ?? undefined;
       toDay = today;
     }
   } else if (fromDay && fromDay > (toDay ?? today)) {
@@ -136,10 +129,8 @@ export function auditInput(
 export function auditFilters(query: AuditQuery, today: string): AuditFilters {
   let range: DateRangeValue | undefined;
   if (query.range && query.range !== "all-time") {
-    const start = presetStart(query.range, today);
-    if (start !== undefined) {
-      range = { from: start, to: today, preset: query.range };
-    }
+    const from = rangeStart(query.range, today);
+    range = { from, to: today, preset: query.range };
   } else if (query.from !== undefined || query.to !== undefined) {
     const to = query.to ?? today;
     if (!query.from || query.from <= to) {

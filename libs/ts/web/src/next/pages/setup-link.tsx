@@ -1,3 +1,4 @@
+import { getLocale } from "next-intl/server";
 import { getProfile, getSetupLink, type SetupLink } from "../../api/accounts";
 import { isReleased, releasedSurfaces } from "../../capabilities";
 import { call, WebApiError } from "../../server/caller";
@@ -106,6 +107,7 @@ async function signedInSetupLink(code: string, viewer: SetupLinkViewer) {
   const timeZone = postedOffer?.timeZone ?? profile?.time_zone ?? "UTC";
   const email = postedOffer?.email ?? profile?.email ?? undefined;
   const id = link?.id;
+  const locale = await getLocale();
 
   async function confirmAction(
     previous: ConfirmSetupLinkResult | null,
@@ -117,7 +119,7 @@ async function signedInSetupLink(code: string, viewer: SetupLinkViewer) {
 
   return (
     <SetupLinkClient
-      initial={link && offerDraft(link, timeZone, [], email)}
+      initial={link && offerDraft(locale, link, timeZone, [], email)}
       initialRefusal={refusal}
       canSend={discovery.capabilities.notifier_channels.includes("email")}
       acceptAction={setupLinkAccept(
