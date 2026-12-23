@@ -104,6 +104,7 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
     "/v1/me/bot-checks",
     "/v1/me/notification-settings",
     "/v1/me/identities",
+    "/v1/me/password",
     "/v1/me/sessions",
     "/v1/me/sign-in-attempts",
     "/v1/me/cli-steps",
@@ -649,6 +650,16 @@ fn internal_auth_routes(state: &AppState) -> Router<AppState> {
                 state,
                 Surface("sign_in"),
                 None,
+            )
+            .layer(map_response(omit_exit_codes)),
+        )
+        .route(
+            "/v1/me/password",
+            gate_method(
+                lorebay_auth::password_route(),
+                state,
+                Surface("recovery"),
+                Some(WEB_API_SURFACE),
             )
             .layer(map_response(omit_exit_codes)),
         )

@@ -15,7 +15,7 @@ use super::super::helpers::{
 };
 use super::driver::IdentityDriver;
 
-async fn hosted_driver(db: &TestDatabase) -> Result<IdentityDriver> {
+pub(super) async fn hosted_driver(db: &TestDatabase) -> Result<IdentityDriver> {
     let driver = IdentityDriver::hosted(
         db,
         ClaimsConfig::builder()
@@ -31,29 +31,37 @@ async fn hosted_driver(db: &TestDatabase) -> Result<IdentityDriver> {
     Ok(driver)
 }
 
-async fn sign_in_hosted(
+pub(super) async fn outside_claims(
     driver: &IdentityDriver,
     username: &str,
-) -> Result<(Secret<String>, String, String)> {
+    method: &str,
+) -> Result<Value> {
     let check = driver
         .provider_request(
             "check",
             json!({"username": username, "password": "test-password"}),
         )
         .await?;
-    let subject = check["subject"].as_str().context("subject")?.to_owned();
     let now = driver
         .state()
         .clock
         .now()
         .duration_since(UNIX_EPOCH)?
         .as_secs();
-    let claims = json!({
-        "iss": driver.issuer()?.url, "aud": "identity-conformance", "sub": subject,
+    Ok(json!({
+        "iss": driver.issuer()?.url, "aud": "identity-conformance", "sub": check["subject"],
         "platform_session": Uuid::now_v7().to_string(), "iat": now, "exp": now + 3600,
-        "authentication": ["password"], "auth_time": now, "email": check["email"],
+        "authentication": [method], "auth_time": now, "email": check["email"],
         "email_verified": true, "preferred_username": username, "name": username,
-    });
+    }))
+}
+
+pub(super) async fn sign_in_hosted(
+    driver: &IdentityDriver,
+    username: &str,
+) -> Result<(Secret<String>, String, String)> {
+    let claims = outside_claims(driver, username, "password").await?;
+    let subject = claims["sub"].as_str().context("subject")?.to_owned();
     let outside = driver.issue(&claims).await?;
     let created = auth_json(
         driver.state(),

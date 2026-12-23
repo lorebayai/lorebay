@@ -354,21 +354,8 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         "/v1/namespaces/{namespace}/search" => &["web_api", "search_by_key", "search_by_name"],
         "/v1/discovery" => &[],
         "/v1/openapi.json" => &["api_reference"],
-        "/v1/me/notification-settings" => &["web_api", "notifications"],
-        "/v1/me/profile" => &["web_api", "profile"],
-        "/v1/me/account" => &["sign_in", "sign_up"],
-        "/v1/me/bot-checks" => &["sign_in", "sign_up", "recovery"],
-        "/v1/me/identities" | "/v1/me/identities/{identity}" => identity_surfaces(path, method),
-        "/v1/me/sessions" | "/v1/me/sessions/{session}" => session_surfaces(path, method),
-        "/v1/me/sessions/refresh"
-        | "/v1/me/setup-links/by-code"
-        | "/v1/me/setup-links/{link}/confirm-links"
-        | "/v1/me/sign-in-attempts"
-        | "/v1/me/username/accept" => &["sign_in"],
-        "/v1/me/device-requests/{user_code}" => &["cli_sign_in"],
-        "/v1/me/cli-steps" | "/v1/me/cli-steps/{id}" => &["web_api", "cli_sign_in"],
+        path if path.starts_with("/v1/me/") => me_surfaces(path, method),
         "/v1/namespaces/{namespace}/links/{token}" => &["web_api", "short_links"],
-        "/v1/me/sign-in-requests/authorize" | "/v1/me/sign-in-requests/{request}" => &["oauth"],
         "/v1/namespaces/{namespace}/sign-ins" if method == "post" => &["oauth"],
         "/v1/namespaces/{namespace}/audit-events" => &["web_api", "audit_log"],
         "/v1/namespaces/{namespace}/inbox"
@@ -380,6 +367,27 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         | "/v1/namespaces/{namespace}/spaces/{space}/mark-seen" => &["web_api", "seen_state"],
         "/v1/namespaces/{namespace}/figures/{figure}" => &["web_api", "figures"],
         path if path.starts_with("/v1/namespaces/{namespace}/home/") => &["web_api", "home"],
+        _ => &["web_api"],
+    }
+}
+
+fn me_surfaces(path: &str, method: &str) -> &'static [&'static str] {
+    match path {
+        "/v1/me/notification-settings" => &["web_api", "notifications"],
+        "/v1/me/profile" => &["web_api", "profile"],
+        "/v1/me/account" => &["sign_in", "sign_up"],
+        "/v1/me/bot-checks" => &["sign_in", "sign_up", "recovery"],
+        "/v1/me/password" => &["recovery"],
+        "/v1/me/identities" | "/v1/me/identities/{identity}" => identity_surfaces(path, method),
+        "/v1/me/sessions" | "/v1/me/sessions/{session}" => session_surfaces(path, method),
+        "/v1/me/sessions/refresh"
+        | "/v1/me/setup-links/by-code"
+        | "/v1/me/setup-links/{link}/confirm-links"
+        | "/v1/me/sign-in-attempts"
+        | "/v1/me/username/accept" => &["sign_in"],
+        "/v1/me/device-requests/{user_code}" => &["cli_sign_in"],
+        "/v1/me/cli-steps" | "/v1/me/cli-steps/{id}" => &["web_api", "cli_sign_in"],
+        "/v1/me/sign-in-requests/authorize" | "/v1/me/sign-in-requests/{request}" => &["oauth"],
         _ => &["web_api"],
     }
 }

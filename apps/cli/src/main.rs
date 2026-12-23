@@ -2,7 +2,7 @@ use std::env;
 use std::process::ExitCode;
 
 use clap::error::ErrorKind;
-use clap::{CommandFactory, FromArgMatches};
+use clap::{ArgMatches, CommandFactory, FromArgMatches};
 
 use crate::args::{Cli, Command, OutputMode};
 use crate::constants::GATED_COMMANDS;
@@ -59,12 +59,26 @@ async fn main() -> ExitCode {
         Some(Command::Unsupported(arguments)) => {
             return finish(fallback, Err(commands::unsupported(&arguments)));
         }
-        Some(command) => commands::run(command, cli.namespace, cli.json, &matches)
-            .await
-            .and_then(|outcome| output::success(mode, outcome)),
+        Some(command) => run(mode, command, cli.namespace, cli.json, &matches).await,
         None => output::help(&help_command().render_help().to_string()).map(|()| 0),
     };
     finish(mode, result)
+}
+
+async fn run(
+    mode: OutputMode,
+    command: Command,
+    namespace: Option<String>,
+    json: bool,
+    matches: &ArgMatches,
+) -> Result<u8> {
+    let mut outcome = commands::run(command, namespace, json, matches).await?;
+    let ending = outcome.ending.take();
+    let code = output::success(mode, outcome)?;
+    if let Some(ending) = ending {
+        ending.run().await?;
+    }
+    Ok(code)
 }
 
 fn help_command() -> clap::Command {

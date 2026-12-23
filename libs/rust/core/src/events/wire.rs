@@ -551,6 +551,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ChangeMember => "ChangeMember",
         WriteOperation::ChangePerson => "ChangePerson",
         WriteOperation::ChangePersonGrants => "ChangePersonGrants",
+        WriteOperation::ChangePassword => "ChangePassword",
         WriteOperation::ChangeProfile => "ChangeProfile",
         WriteOperation::ChangeNotificationSettings => "ChangeNotificationSettings",
         WriteOperation::ChangeSpace => "ChangeSpace",
@@ -679,6 +680,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ChangeMember => Some(MEMBER_CHANGED),
         WriteOperation::ChangePerson => Some(PERSON_CHANGED),
         WriteOperation::ChangePersonGrants => Some(PERSON_GRANTS_CHANGED),
+        WriteOperation::ChangePassword => None,
         WriteOperation::ChangeProfile => None,
         WriteOperation::ChangeNotificationSettings => None,
         WriteOperation::ChangeSpace => Some(SPACE_CHANGED),
@@ -869,6 +871,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ChangeNotificationSettings
         | WriteOperation::ChangePerson
         | WriteOperation::ChangePersonGrants
+        | WriteOperation::ChangePassword
         | WriteOperation::ChangeProfile
         | WriteOperation::ChangeQuietFlags
         | WriteOperation::ChangeSpace
