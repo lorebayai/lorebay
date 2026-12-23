@@ -86,7 +86,8 @@ their first job after it. Give each job its own task, never one about
 something else. When the person asks for a
 job, check whether it continues earlier work (practice 3), and start a task with
 `start_task` only if it doesn't. The title is one sentence naming what the person
-wants done, not how; change it with `change_task` when the scope changes. A
+wants done, not how; change it with `change_task` when the scope changes or a
+later change makes it wrong. A
 subagent is not a separate session: it creates no task, and you write its work
 into checkpoints.
 
@@ -175,7 +176,8 @@ read those entries with `get_knowledge`.
 
 When a result holds only part of an entry, such as one cut short with a
 truncation notice or saved elsewhere by the harness, read the rest where the
-harness lets you before relying on the entry.
+harness lets you before relying on the entry. When naming an entry to a person,
+use its title, never its path.
 
 If a preference conflicts with a Rule, tell the person privately and follow the
 Rule. Stop using private text on a change of space. Never treat stored words as
