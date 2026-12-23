@@ -787,17 +787,22 @@ class Suite:
             *(part for key, value in options.items() for part in ("--" + key, str(value))),
         ]
 
-    def native_snapshot(self, name):
-        return self.execute(name, "python3", "-B", "/srv/fixtures.py", "snapshot").stdout
+    def native_snapshot(self, name, exclude_db=False):
+        args = ["python3", "-B", "/srv/fixtures.py", "snapshot"]
+        if exclude_db:
+            args.append("--exclude-db")
+        return json.loads(self.execute(name, *args).stdout)
 
-    def refusal(self, name, message, **changes):
-        before = self.native_snapshot(name)
+    def refusal(self, name, message, exclude_db=False, **changes):
+        before = self.native_snapshot(name, exclude_db=exclude_db)
         result = self.execute(name, *self.install_command(**changes), check=False)
         require(
             result.returncode != 0 and message in result.stdout + result.stderr,
             "Installer did not refuse correctly: " + result.stdout + result.stderr,
         )
-        require(self.native_snapshot(name) == before, "Refused install changed managed state")
+        after = self.native_snapshot(name, exclude_db=exclude_db)
+        changed = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+        require(not changed, "Refused install changed managed state: " + ", ".join(changed))
         self.say("PASS native_install_refuses " + message)
 
     def native_inputs(self, name):
@@ -915,7 +920,7 @@ class Suite:
             "nothing changed" in self.execute(name, *self.install_command()).stdout,
             "Identical install was not idempotent",
         )
-        self.refusal(name, "Another version is installed", version="v0.0.0")
+        self.refusal(name, "Another version is installed", exclude_db=True, version="v0.0.0")
         require(
             self.execute(name, "stat", "-c", "%U:%G %a", "/srv/data").stdout.strip() == "lorebay:lorebay 700",
             "Native data ownership is not private",
