@@ -24,8 +24,7 @@ use crate::entity::{
 use crate::operation::object_refs;
 use crate::repository::{
     KnowledgeProposalRepository, MemberRepository, PersonRepository, PersonRequestRepository,
-    RequestHoldRepository, RequestRelayRepository, ResolvedPick, TaskRepository,
-    TaskResultRepository, TaskVerdictRepository, TenantRepository,
+    RequestHoldRepository, RequestRelayRepository, ResolvedPick, TaskRepository, TenantRepository,
 };
 use crate::repository::{KnowledgeRepository, RESULT_BATCH, SpaceRepository};
 
@@ -976,12 +975,10 @@ async fn relay_for_void(
         .await?;
     let person = stored_id(caller.person_id());
     let Some(relay) = relay.filter(|relay| Some(relay.person_id) == person) else {
-        let own_verdict = own_direct_verdict(write, observed, decision, person).await?;
         let decided_it = observed.decision_id == Some(decision)
             && observed.decided_by == person
             && observed.decided_channel.as_deref() != Some("relay");
         let own = decided_it
-            || own_verdict.is_some()
             || KnowledgeProposalRepository::builder()
                 .connection(write.transaction())
                 .build()
@@ -992,7 +989,7 @@ async fn relay_for_void(
                     child.decision_id == Some(decision) && child.decided_by == person
                 });
         return Err(if own {
-            let noun = decision_noun(own_verdict.or(observed.resolution_decision.as_deref()));
+            let noun = decision_noun(observed.resolution_decision.as_deref());
             super::request_ask::invalid(
                 "decision",
                 &format!(
@@ -1004,44 +1001,6 @@ async fn relay_for_void(
         });
     };
     Ok(relay)
-}
-
-async fn own_direct_verdict(
-    write: &crate::Write<'_>,
-    observed: &request::Model,
-    decision: Uuid,
-    person: Option<Uuid>,
-) -> Result<Option<&'static str>, PersonRequestError> {
-    if observed.kind != "result" {
-        return Ok(None);
-    }
-    let Some(task_id) = observed.from_task_id else {
-        return Ok(None);
-    };
-    let Some(verdict) = TaskVerdictRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .by_id(decision)
-        .await?
-        .filter(|row| Some(row.decided_by) == person && row.decided_channel != "relay")
-    else {
-        return Ok(None);
-    };
-    let Some(result) = TaskResultRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .by_id(verdict.task_result_id)
-        .await?
-        .filter(|row| row.task_id == task_id && row.version == observed.target_version)
-    else {
-        return Ok(None);
-    };
-    let _ = result;
-    Ok(Some(match verdict.verdict.as_str() {
-        "accepted" => "accept_task",
-        "changes_requested" => "return_task",
-        _ => "decline_task",
-    }))
 }
 
 async fn not_me_parent(

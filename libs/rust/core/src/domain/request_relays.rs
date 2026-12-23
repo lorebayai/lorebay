@@ -244,7 +244,7 @@ pub(super) async fn refusal_words(
             format!("{task_key}'s v{version} isn't {verb} yet.")
         }
     };
-    let link = refusal_destination(write, caller, target, parent, space).await?;
+    let link = refusal_destination(write, caller, target).await?;
     Ok(RelayWords {
         prefix,
         person: names.person,
@@ -257,37 +257,24 @@ async fn refusal_destination(
     write: &Write<'_>,
     caller: &Caller,
     target: RelayTarget<'_>,
-    parent: Option<&space_person_request::Model>,
-    space: Option<Uuid>,
 ) -> Result<String, PersonRequestError> {
     let base = &write.state().settings().web_base;
-    match (parent, space) {
-        (Some(parent), Some(space)) => {
-            space_request_destination(
+    match target {
+        RelayTarget::Result {
+            task,
+            request: None,
+            ..
+        } => {
+            space_task_destination(
                 write.transaction(),
                 base,
                 &caller.tenant_id,
-                space,
-                parent
-                    .number
-                    .ok_or_else(|| anyhow::anyhow!("Missing request number"))?,
+                task.space_id,
+                task.number,
             )
             .await
         }
-        (None, Some(space)) => match target {
-            RelayTarget::Result { task, .. } => {
-                space_task_destination(
-                    write.transaction(),
-                    base,
-                    &caller.tenant_id,
-                    space,
-                    task.number,
-                )
-                .await
-            }
-            _ => Err(PersonRequestError::NotFound),
-        },
-        (Some(parent), None) => Ok(agent_join_destination(
+        RelayTarget::Request(parent) if parent.space_id.is_none() => Ok(agent_join_destination(
             write.transaction(),
             base,
             &caller.tenant_id,
@@ -295,7 +282,19 @@ async fn refusal_destination(
         )
         .await
         .map_err(anyhow::Error::from)?),
-        (None, None) => Err(PersonRequestError::NotFound),
+        RelayTarget::Entry(parent, _)
+        | RelayTarget::Request(parent)
+        | RelayTarget::Result {
+            request: Some(parent),
+            ..
+        } => {
+            let space = target.space()?;
+            let number = parent
+                .number
+                .ok_or_else(|| anyhow::anyhow!("Missing request number"))?;
+            space_request_destination(write.transaction(), base, &caller.tenant_id, space, number)
+                .await
+        }
     }
 }
 

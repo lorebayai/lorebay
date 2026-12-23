@@ -1,7 +1,4 @@
-use std::collections::HashMap;
-
 use sea_orm::{ActiveModelTrait, IntoActiveModel};
-use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
@@ -10,16 +7,14 @@ use super::request_not_me::{
     NotMeStep, apply_due_void, decision_noun, locked_relay, not_me_result, record_void,
 };
 use super::request_relays::{RelayAct, RelayTarget, relay_gate, relay_words};
-use super::stored::{require_stored_id, stored_time};
+use super::stored::stored_time;
+use super::task_verdicts::standing_verdicts_for_result;
 use super::{DecidedRequest, NotMeRequestInput, PersonRequestError};
 use crate::entity::{
     space_person_request as request, space_request_relay as relay, space_task,
     space_task_result as result, space_task_verdict as verdict,
 };
-use crate::repository::{
-    PersonRequestRepository, RequestRelayRepository, TaskRepository, TaskResultRepository,
-    TaskVerdictRepository,
-};
+use crate::repository::{PersonRequestRepository, TaskRepository, TaskResultRepository};
 use crate::{Caller, Write};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -46,9 +41,6 @@ pub(super) async fn not_me_verdict(
 ) -> Result<DecidedRequest, PersonRequestError> {
     let (row, _) = lock_decision_target(write, caller, target).await?;
     let relay = locked_relay(write, caller, row.id, recorded).await?;
-    if row.kind != "result" || row.from_task_id.is_none() {
-        return Err(PersonRequestError::NotFound);
-    }
     if step != NotMeStep::Void {
         let field = if step == NotMeStep::Hold {
             "hold"
@@ -105,29 +97,8 @@ async fn build_plan(
         .by_task_version(task.id, request.target_version)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    let all = TaskVerdictRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .for_results(&[result.id])
-        .await?;
-    if !all.iter().any(|item| item.id == relay.id) {
-        return Err(PersonRequestError::NotFound);
-    }
-    let ids: Vec<Uuid> = all.iter().map(|item| item.id).collect();
-    let relays: HashMap<Uuid, relay::Model> = RequestRelayRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .by_ids(&ids)
-        .await?
-        .into_iter()
-        .map(|row| (row.id, row))
-        .collect();
-    let remaining_verdict = all.into_iter().rfind(|item| {
-        item.id != relay.id
-            && relays
-                .get(&item.id)
-                .is_none_or(|row| row.voided_at.is_none())
-    });
+    let (standing, _) = standing_verdicts_for_result(write.transaction(), result.id).await?;
+    let remaining_verdict = standing.into_iter().rfind(|item| item.id != relay.id);
     let request_after = if remaining_verdict.is_some() {
         RequestAfter::StayResolved
     } else if task.result_version > request.target_version || task.state != "done" {
@@ -214,7 +185,6 @@ async fn apply_plan(
 ) -> Result<DecidedRequest, PersonRequestError> {
     let now = write.now_millis()?;
     let now_db = stored_time(now)?;
-    let _ = require_stored_id(caller.person_id())?;
     let next_review = plan
         .remaining_verdict
         .as_ref()
@@ -225,29 +195,21 @@ async fn apply_plan(
         .build()
         .set_review(plan.result.id, next_review, next_review_at, now_db)
         .await?;
-    let after = match plan.request_after {
-        RequestAfter::Reopen => {
-            let mut updated = plan.request.clone();
-            apply_due_void(&mut updated, plan.relay.person_id);
-            PersonRequestRepository::builder()
-                .connection(write.transaction())
-                .build()
-                .update(updated.into_active_model().reset_all())
-                .await?
-        }
-        RequestAfter::Stale => {
-            let mut updated = plan.request.clone();
-            apply_due_void(&mut updated, plan.relay.person_id);
+    let after = if plan.request_after == RequestAfter::StayResolved {
+        plan.request.clone()
+    } else {
+        let mut updated = plan.request.clone();
+        apply_due_void(&mut updated, plan.relay.person_id);
+        if plan.request_after == RequestAfter::Stale {
             updated.status = "stale".into();
             updated.waits_on = None;
             updated.decided_at = Some(now_db);
-            PersonRequestRepository::builder()
-                .connection(write.transaction())
-                .build()
-                .update(updated.into_active_model().reset_all())
-                .await?
         }
-        RequestAfter::StayResolved => plan.request.clone(),
+        PersonRequestRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .update(updated.into_active_model().reset_all())
+            .await?
     };
     record_void(write, caller, (&plan.request, &after), (plan.relay, now)).await?;
     not_me_result(write, caller, &after, removed).await

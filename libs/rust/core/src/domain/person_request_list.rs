@@ -1124,7 +1124,7 @@ impl RequestProjection<'_> {
                 .zip(resolution_relay.clone())
                 .map(|(row, built)| VerdictRelayContext { row, built });
             return Ok(verdict_from_row(
-                verdict.clone(),
+                verdict,
                 row.target_version,
                 self.names,
                 self.decline_tasks,

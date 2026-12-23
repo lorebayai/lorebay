@@ -1876,10 +1876,6 @@ async fn populate_done_task_review(
     } else {
         None
     };
-    let latest_id = verdict_rows
-        .iter()
-        .map(|row| (row.id, row.clone()))
-        .collect::<HashMap<_, _>>();
     let built = build_task_verdicts(
         (state, Some(caller)),
         (handle.transaction(), &caller.tenant_id),
@@ -1888,21 +1884,24 @@ async fn populate_done_task_review(
             agent_id: result_row.agent_id,
             task_key: task.key.clone(),
         },
-        verdict_rows,
+        &verdict_rows,
     )
     .await?;
     let latest_verdict = built
         .iter()
         .rfind(|verdict| verdict.voided_by.is_none())
-        .and_then(|verdict| Uuid::parse_str(&verdict.id).ok())
-        .and_then(|id| latest_id.get(&id).cloned());
+        .and_then(|latest| {
+            verdict_rows
+                .iter()
+                .find(|row| row.sequence == latest.sequence)
+        });
     task.verdicts = built;
     apply_task_review(
         task,
         TaskReviewContext {
             result_row: Some(result_row),
             open_result,
-            latest_verdict: latest_verdict.as_ref(),
+            latest_verdict,
             last_accepted_version: last_accepted,
             space_name: Some(space_name),
         },

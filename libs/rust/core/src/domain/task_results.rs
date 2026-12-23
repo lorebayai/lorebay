@@ -583,7 +583,7 @@ async fn load_result_reviews(
         (state, Some(caller)),
         (transaction, &caller.tenant_id),
         &result_meta,
-        verdict_rows,
+        &verdict_rows,
     )
     .await?;
     let has_unreviewed = rows.iter().any(|row| row.review_state == "unreviewed");

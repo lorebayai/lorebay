@@ -214,7 +214,7 @@ async fn verdict_relay_refusal_table_leaves_requests_open_and_history_empty() {
         } else {
             json!({"version":1,"quote":ACCEPT_WORDS})
         };
-        assert_problem(
+        let err = assert_problem(
             request(
                 &server,
                 caller,
@@ -227,6 +227,17 @@ async fn verdict_relay_refusal_table_leaves_requests_open_and_history_empty() {
             code,
         )
         .await;
+        let detail = err["detail"].as_str().unwrap();
+        if code == "validation.failed" {
+            assert!(detail.contains("in their own words"), "detail: {detail}");
+        } else {
+            assert!(detail.contains(open_key), "detail: {detail}");
+            assert!(detail.contains("/requests/"), "detail: {detail}");
+            assert!(
+                detail.contains("or through another of their agents"),
+                "detail: {detail}"
+            );
+        }
     }
     assert_shared_and_contributor_and_stale_refusals(
         &server,
@@ -247,7 +258,7 @@ async fn assert_shared_and_contributor_and_stale_refusals(
     let shared = authorize_for_client_with(server, &shared_client, alice, REDIRECT_URI, Some(true))
         .await
         .tokens;
-    assert_problem(
+    let shared_err = assert_problem(
         request(
             server,
             &shared,
@@ -260,6 +271,12 @@ async fn assert_shared_and_contributor_and_stale_refusals(
         "request.relay_not_allowed",
     )
     .await;
+    assert!(
+        shared_err["detail"]
+            .as_str()
+            .unwrap()
+            .contains("shared channel")
+    );
     assert_eq!(read_request(server, alice, req_id).await["state"], "open");
     assert_eq!(
         history_verdicts(server, alice, open_key).await[0]["verdicts"],
@@ -292,11 +309,13 @@ async fn assert_contributor_and_stale_refusals(
         "access.role_not_allowed",
     )
     .await;
-    assert!(bob_err["detail"].as_str().unwrap().contains(" at "));
+    let bob_detail = bob_err["detail"].as_str().unwrap();
+    assert!(bob_detail.contains(" at ") && bob_detail.contains("/requests/"));
     assert_eq!(
         history_verdicts(server, alice, bob_key).await[0]["verdicts"],
         json!([])
     );
+    space_member(server, alice, Method::PATCH, "owner").await;
 
     post_verdict_ok(
         server,
@@ -308,7 +327,7 @@ async fn assert_contributor_and_stale_refusals(
     .await;
     claim_next(server, harbor, open_key).await;
     finish_v2(server, harbor, open_key, "Open refusal target").await;
-    assert_problem(
+    let stale_err = assert_problem(
         request(
             server,
             moss,
@@ -321,6 +340,9 @@ async fn assert_contributor_and_stale_refusals(
         "request.version_changed",
     )
     .await;
+    let stale_detail = stale_err["detail"].as_str().unwrap();
+    assert!(stale_detail.contains("v2") && stale_detail.contains(" at "));
+    assert!(stale_detail.contains("/requests/"));
 }
 
 async fn assert_unreachable_and_no_request_refusals(
@@ -330,16 +352,13 @@ async fn assert_unreachable_and_no_request_refusals(
     moss: &Value,
 ) {
     let no_req = finish_for_verdict(server, harbor, "No request", false, None).await;
-    assert_problem(
+    let no_req_key = no_req["key"].as_str().unwrap();
+    let no_req_err = assert_problem(
         request(
             server,
             harbor,
             Method::POST,
-            &format!(
-                "{}/{}/accept",
-                tasks_path(),
-                no_req["key"].as_str().unwrap()
-            ),
+            &format!("{}/{no_req_key}/accept", tasks_path()),
             json!({"version":1,"quote":ACCEPT_WORDS}),
         )
         .await,
@@ -347,6 +366,10 @@ async fn assert_unreachable_and_no_request_refusals(
         "request.relay_not_allowed",
     )
     .await;
+    let no_req_detail = no_req_err["detail"].as_str().unwrap();
+    assert!(no_req_detail.contains(no_req_key));
+    assert!(no_req_detail.contains("/tasks/"));
+    assert!(no_req_detail.contains("or through another of their agents"));
     create_space(server, alice, "Other").await;
     let other_agent = authorize_for(server, alice, "Other worker").await;
     join_agent_in_space(server, alice, &other_agent, "other", "Other worker").await;
@@ -396,6 +419,27 @@ async fn verdict_relay_after_other_person_returns_already_decided_without_record
     let verdicts = history_verdicts(&server, &alice, key).await[0]["verdicts"].clone();
     assert_eq!(verdicts.as_array().unwrap().len(), 1);
     assert_eq!(verdicts[0]["by"]["name"], "bob");
+
+    let mine = finish_for_verdict(&server, &harbor, "Own repeat target", true, None).await;
+    let my_key = mine["key"].as_str().unwrap();
+    let direct = post_verdict_ok(&server, &alice, my_key, "accept", json!({"version":1})).await;
+    let repeated = post_verdict_ok(
+        &server,
+        &moss,
+        my_key,
+        "accept",
+        json!({"version":1,"quote":ACCEPT_WORDS}),
+    )
+    .await;
+    assert_eq!(repeated["verdict"]["id"], direct["verdict"]["id"]);
+    assert!(repeated["verdict"]["relay"].is_null());
+    assert_eq!(
+        history_verdicts(&server, &alice, my_key).await[0]["verdicts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     server.stop().await;
 }
 
@@ -455,6 +499,24 @@ async fn not_me_by_person_over_web_api_previews_then_voids_and_reopens() {
     let after = read_request(&server, &alice, req_id).await;
     assert_eq!(after["state"], "open");
     assert!(after["resolution"].is_null());
+
+    let second = post_verdict_ok(&server, &alice, key, "accept", json!({"version":1})).await;
+    let repeat = post_verdict_ok(
+        &server,
+        &alice,
+        key,
+        "accept",
+        json!({"version":1,"review_revision":0}),
+    )
+    .await;
+    assert_eq!(repeat["verdict"]["id"], second["verdict"]["id"]);
+    assert_eq!(
+        history_verdicts(&server, &alice, key).await[0]["verdicts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
     server.stop().await;
 }
 
@@ -588,14 +650,31 @@ async fn not_me_stales_request_when_v2_arrived() {
     )
     .await;
     let r2 = v2["review_request"]["id"].as_str().unwrap();
-
-    let (_, res) = void_over_api(&server, &alice, r1).await;
+    let v2_verdict = post_verdict_ok(&server, &alice, key, "accept", json!({"version":2})).await;
+    let r1_decision =
+        read_request(&server, &alice, r1).await["resolution"]["not_me"]["decision"].clone();
+    let r1_preview = not_me_preview(&server, &alice, r1, &r1_decision).await;
+    assert!(
+        r1_preview
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|line| line.as_str().is_some_and(|s| s.contains("v2")))
+    );
+    let res = not_me_confirm(&server, &alice, r1, &r1_decision, &r1_preview).await;
     assert_eq!(res["state"], "stale");
     assert_eq!(read_request(&server, &alice, r1).await["state"], "stale");
-    assert_eq!(read_request(&server, &alice, r2).await["state"], "open");
+    let r2_after = read_request(&server, &alice, r2).await;
+    assert_eq!(r2_after["state"], "resolved");
+    assert_eq!(
+        r2_after["resolution"]["outcome"],
+        v2_verdict["verdict"]["words"]
+    );
     let items = history_verdicts(&server, &alice, key).await;
     assert_eq!(items[0]["version"], 2);
-    assert_eq!(items[0]["review"], "unreviewed");
+    assert_eq!(items[0]["review"], "accepted");
+    assert_eq!(items[0]["verdicts"][0]["id"], v2_verdict["verdict"]["id"]);
+    assert!(items[0]["verdicts"][0]["voided_by"].is_null());
     assert_eq!(items[1]["version"], 1);
     assert_eq!(items[1]["review"], "unreviewed");
     assert_eq!(items[1]["verdicts"][0]["voided_by"]["name"], "alice");
@@ -641,6 +720,10 @@ async fn not_me_leaves_standing_return_and_exposes_not_me_only_to_decider() {
     let alice_req = read_request(&server, &alice, req_id).await;
     assert_eq!(alice_req["state"], "resolved");
     assert_eq!(alice_req["resolution"]["not_me"]["state"], "voided");
+    assert_eq!(
+        alice_req["resolution"]["not_me"]["voided_by"]["name"],
+        "alice"
+    );
     assert!(
         alice_req["resolution"]["outcome"]
             .as_str()

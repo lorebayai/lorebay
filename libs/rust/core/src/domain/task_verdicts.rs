@@ -1,4 +1,5 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::slice::from_ref;
 
 use lorebay_types::Secret;
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -589,6 +590,33 @@ async fn prepare_relay_verdict(
     .map_err(task_relay_error)
 }
 
+pub(super) async fn standing_verdicts_for_result(
+    transaction: &DatabaseTransaction,
+    result_id: Uuid,
+) -> Result<(Vec<space_task_verdict::Model>, i64), DbErr> {
+    let all = TaskVerdictRepository::builder()
+        .connection(transaction)
+        .build()
+        .for_results(&[result_id])
+        .await?;
+    let highest_sequence = all.last().map_or(0, |row| row.sequence);
+    let ids: Vec<Uuid> = all.iter().map(|row| row.id).collect();
+    let voided: HashSet<Uuid> = RequestRelayRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(&ids)
+        .await?
+        .into_iter()
+        .filter(|relay| relay.voided_at.is_some())
+        .map(|relay| relay.id)
+        .collect();
+    let standing = all
+        .into_iter()
+        .filter(|row| !voided.contains(&row.id))
+        .collect();
+    Ok((standing, highest_sequence))
+}
+
 async fn lock_request_and_verdicts(
     transaction: &DatabaseTransaction,
     task_id: Uuid,
@@ -599,26 +627,8 @@ async fn lock_request_and_verdicts(
         .build()
         .lock_open_result_for_task(task_id)
         .await?;
-    let all = TaskVerdictRepository::builder()
-        .connection(transaction)
-        .build()
-        .for_results(&[result_id])
-        .await?;
-    let highest_sequence = all.last().map_or(0, |row| row.sequence);
-    let ids: Vec<Uuid> = all.iter().map(|row| row.id).collect();
-    let relays = RequestRelayRepository::builder()
-        .connection(transaction)
-        .build()
-        .by_ids(&ids)
-        .await?;
-    let mut standing: Vec<_> = all
-        .into_iter()
-        .filter(|row| {
-            !relays
-                .iter()
-                .any(|relay| relay.id == row.id && relay.voided_at.is_some())
-        })
-        .collect();
+    let (mut standing, highest_sequence) =
+        standing_verdicts_for_result(transaction, result_id).await?;
     let latest = standing.pop();
     let previous_revision = standing.last().map_or(0, |row| row.sequence);
     Ok((
@@ -1155,7 +1165,7 @@ async fn build_verdict_outcome(
             agent_id: result_row.agent_id,
             task_key: format_key(KeyKind::Task, task.number),
         },
-        vec![verdict_row],
+        from_ref(&verdict_row),
     )
     .await?;
     let verdict = built
@@ -1209,13 +1219,13 @@ pub(super) async fn build_task_verdicts(
     (state, caller): (&LibraryState, Option<&Caller>),
     (transaction, tenant): (&DatabaseTransaction, &str),
     meta: VerdictResultMeta,
-    rows: Vec<space_task_verdict::Model>,
+    rows: &[space_task_verdict::Model],
 ) -> Result<Vec<TaskVerdict>, TaskError> {
     if rows.is_empty() {
         return Ok(Vec::new());
     }
     let mut result_meta = HashMap::new();
-    for row in &rows {
+    for row in rows {
         result_meta.insert(row.task_result_id, meta.clone());
     }
     let mut grouped =
@@ -1233,7 +1243,7 @@ pub(super) async fn build_verdicts_by_result(
     (state, caller): (&LibraryState, Option<&Caller>),
     (transaction, tenant): (&DatabaseTransaction, &str),
     result_meta: &HashMap<Uuid, VerdictResultMeta>,
-    rows: Vec<space_task_verdict::Model>,
+    rows: &[space_task_verdict::Model],
 ) -> Result<HashMap<Uuid, Vec<TaskVerdict>>, TaskError> {
     if rows.is_empty() {
         return Ok(HashMap::new());
@@ -1258,8 +1268,8 @@ pub(super) async fn build_verdicts_by_result(
     } else {
         agent_names(transaction, &space_ids).await?
     };
-    let names = verdict_people_names(transaction, tenant, &rows, &relays).await?;
-    let tasks = readable_duplicates(state, transaction, caller, &rows).await?;
+    let names = verdict_people_names(transaction, tenant, rows, &relays).await?;
+    let tasks = readable_duplicates(state, transaction, caller, rows).await?;
     let mut by_result: HashMap<Uuid, Vec<TaskVerdict>> = HashMap::new();
     for row in rows {
         let meta = result_meta
@@ -1325,49 +1335,28 @@ fn build_verdict_relay<'a>(
     Ok(VerdictRelayContext { row: relay, built })
 }
 
-fn verdict_channel(
-    row: &space_task_verdict::Model,
-    relay: Option<&VerdictRelayContext<'_>>,
-) -> String {
-    match relay {
-        Some(relay) => relay_channel(relay.row, &relay.built.agent.name),
-        None => format_channel(
-            Some(row.decided_channel.as_str()),
-            row.decided_device.as_deref(),
-        ),
-    }
-}
-
-fn voided_by_person(
+fn verdict_person(
     names: &HashMap<String, String>,
-    relay: Option<&VerdictRelayContext<'_>>,
-) -> Result<Option<TaskVerdictPerson>, DbErr> {
-    relay
-        .and_then(|relay| relay.row.voided_by)
-        .map(|id| {
-            let id_str = id.to_string();
-            let name = names
-                .get(&id_str)
-                .cloned()
-                .ok_or_else(|| DbErr::Type("Missing voided_by person name".into()))?;
-            Ok(TaskVerdictPerson { id: id_str, name })
-        })
-        .transpose()
+    id: Uuid,
+    label: &str,
+) -> Result<TaskVerdictPerson, DbErr> {
+    let id = id.to_string();
+    let name = names
+        .get(&id)
+        .cloned()
+        .ok_or_else(|| DbErr::Type(format!("Missing {label} person name")))?;
+    Ok(TaskVerdictPerson { id, name })
 }
 
 pub(super) fn verdict_from_row(
-    row: space_task_verdict::Model,
+    row: &space_task_verdict::Model,
     version: i64,
     names: &HashMap<String, String>,
     tasks: &HashMap<Uuid, ParentTask>,
     relay: Option<VerdictRelayContext<'_>>,
 ) -> Result<TaskVerdict, DbErr> {
     let verdict = TaskReviewState::try_from(row.verdict.as_str())?;
-    let by_id = row.decided_by.to_string();
-    let by_name = names
-        .get(&by_id)
-        .cloned()
-        .ok_or_else(|| DbErr::Type("Missing verdict decider name".into()))?;
+    let by = verdict_person(names, row.decided_by, "verdict decider")?;
     let tag = row
         .return_tag
         .as_deref()
@@ -1383,12 +1372,24 @@ pub(super) fn verdict_from_row(
     let decline_of = row
         .decline_of_task_id
         .and_then(|id| tasks.get(&id).cloned());
-    let channel = verdict_channel(&row, relay.as_ref());
-    let voided_by = voided_by_person(names, relay.as_ref())?;
+    let channel = relay.as_ref().map_or_else(
+        || {
+            format_channel(
+                Some(row.decided_channel.as_str()),
+                row.decided_device.as_deref(),
+            )
+        },
+        |relay| relay_channel(relay.row, &relay.built.agent.name),
+    );
+    let voided_by = relay
+        .as_ref()
+        .and_then(|relay| relay.row.voided_by)
+        .map(|id| verdict_person(names, id, "voided_by"))
+        .transpose()?;
     let mut words = format_verdict_words(
         verdict,
         version,
-        &by_name,
+        &by.name,
         row.own_party,
         (decline_reason, decline_of.as_ref()),
     );
@@ -1400,15 +1401,12 @@ pub(super) fn verdict_from_row(
         sequence: row.sequence,
         version,
         verdict,
-        by: TaskVerdictPerson {
-            id: by_id,
-            name: by_name,
-        },
+        by,
         at: wire_time(row.created_at),
         channel,
         own_party: row.own_party,
         words,
-        reason: row.reason,
+        reason: row.reason.clone(),
         tag,
         decline_reason,
         decline_of,

@@ -427,20 +427,18 @@ async fn load_export_verdicts(
         .build()
         .for_results(&result_meta.keys().copied().collect::<Vec<_>>())
         .await?;
-    let by_id: HashMap<_, _> = verdict_rows
-        .iter()
-        .map(|row| (row.id, row.clone()))
-        .collect();
     let verdicts =
-        build_verdicts_by_result((state, None), (tx, tenant), &result_meta, verdict_rows).await?;
-    let latest = verdicts
-        .iter()
-        .filter_map(|(result_id, list)| {
-            let standing = list.iter().rfind(|verdict| verdict.voided_by.is_none())?;
-            let id = Uuid::parse_str(&standing.id).ok()?;
-            Some((*result_id, by_id.get(&id)?.clone()))
-        })
-        .collect();
+        build_verdicts_by_result((state, None), (tx, tenant), &result_meta, &verdict_rows).await?;
+    let mut latest = HashMap::new();
+    for row in verdict_rows {
+        let is_latest = verdicts
+            .get(&row.task_result_id)
+            .and_then(|list| list.iter().rfind(|verdict| verdict.voided_by.is_none()))
+            .is_some_and(|standing| standing.sequence == row.sequence);
+        if is_latest {
+            latest.insert(row.task_result_id, row);
+        }
+    }
     Ok((verdicts, latest))
 }
 
