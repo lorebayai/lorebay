@@ -3,6 +3,8 @@ use std::fmt::Write as _;
 use std::io::{self, Write as IoWrite};
 use std::iter::once;
 use std::mem::{replace, take};
+use std::panic::AssertUnwindSafe;
+use std::pin::pin;
 use std::slice::from_ref;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -10,9 +12,10 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use chrono::{TimeDelta, Utc};
-use futures_util::{StreamExt, TryStreamExt, future::BoxFuture, stream};
+use futures_util::stream::{self, FuturesUnordered};
+use futures_util::{FutureExt, StreamExt, TryStreamExt, future::BoxFuture};
 use lorebay_http::ApiTime;
-use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
+use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode};
 use lorebay_storage::{
     ByteStream, Location, ObjectHeader, ObjectKind, PART_LEN, Part, PartBounds, PurgeClass,
     ScopeChain, ScopeKey, ScopeKind, StorageError, Upload, covering_tombstones,
@@ -27,6 +30,8 @@ use sea_orm::{
 };
 use serde::Serialize;
 use serde_json::json;
+use tokio::select;
+use tokio::time::{MissedTickBehavior, interval};
 use uuid::Uuid;
 use zip::write::{SimpleFileOptions, StreamWriter};
 use zip::{CompressionMethod, ZipWriter};
@@ -80,24 +85,6 @@ impl Job for BuildExportsJob {
     }
 
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
-        let tick = context.clone();
-        let mut schedule = Schedule {
-            attempted: HashMap::new(),
-            next_expiry: Instant::now(),
-        };
-        Box::pin(every(context, Duration::from_secs(1), async move || {
-            schedule.tick(&tick).await
-        }))
-    }
-}
-
-struct Schedule {
-    attempted: HashMap<Uuid, Instant>,
-    next_expiry: Instant,
-}
-
-impl Schedule {
-    fn tick<'a>(&'a mut self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             let state = context
                 .parts()
@@ -107,44 +94,136 @@ impl Schedule {
                 .parts()
                 .get::<FileStreams>()
                 .context("File streams are missing")?;
-            if Instant::now() >= self.next_expiry {
-                let delay = match context
-                    .step(state.run_write(async |write| lapse_exports(write).await))
-                    .await
-                {
-                    Ok(true) => Duration::ZERO,
-                    Ok(false) => EXPIRY_INTERVAL,
-                    Err(error) => {
-                        tracing::warn!(%error, "could not clean up expired exports");
-                        RETRY_DELAY
-                    }
-                };
-                self.next_expiry = Instant::now() + delay;
+            Schedule {
+                context,
+                state: &state,
+                streams: &streams,
+                builds: FuturesUnordered::new(),
+                building: HashSet::new(),
+                attempted: HashMap::new(),
+                next_expiry: Instant::now(),
             }
-            self.attempted.retain(|_, at| at.elapsed() < RETRY_DELAY);
-            let skipped = self.attempted.keys().copied().collect();
-            let next = context
-                .step(state.run_server_read(async |handle| {
-                    let tx = handle.transaction();
-                    let now = database_now(tx).await?;
-                    Ok::<_, anyhow::Error>(
-                        ExportRepository::builder()
-                            .connection(tx)
-                            .build()
-                            .next(now, skipped)
-                            .await?,
-                    )
-                }))
-                .await?;
-            if let Some(row) = next {
-                if let Err(error) = build_export(context, &state, &streams, &row).await {
-                    tracing::warn!(export_id = %row.id, %error, "could not build export");
-                }
-                self.attempted.insert(row.id, Instant::now());
-            }
+            .run()
+            .await;
             Ok(())
         })
     }
+}
+
+/// An ended build's export and namespace.
+type Built = (Uuid, Uuid);
+
+// Builds are polled here, never spawned: dropping the job drops them before its lease is freed.
+struct Schedule<'a> {
+    context: &'a JobContext,
+    state: &'a LibraryState,
+    streams: &'a FileStreams,
+    builds: FuturesUnordered<BoxFuture<'a, Built>>,
+    building: HashSet<Uuid>,
+    attempted: HashMap<Uuid, Instant>,
+    next_expiry: Instant,
+}
+
+impl Schedule<'_> {
+    async fn run(mut self) {
+        let context = self.context;
+        let mut ticks = interval(Duration::from_secs(1));
+        ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        loop {
+            select! {
+                biased;
+                () = context.stopped() => break,
+                Some(built) = self.builds.next() => self.free(built),
+                _ = ticks.tick() => self.remove_expired().await,
+            }
+            self.fill().await;
+        }
+        while self.builds.next().await.is_some() {}
+    }
+
+    // A build parked in a transaction holds SQLite's only connection until it is polled again.
+    async fn beside_builds<T>(&mut self, work: impl Future<Output = T>) -> T {
+        let mut work = pin!(work);
+        loop {
+            select! {
+                output = &mut work => return output,
+                Some(built) = self.builds.next() => self.free(built),
+            }
+        }
+    }
+
+    fn free(&mut self, (export_id, tenant_id): Built) {
+        self.building.remove(&tenant_id);
+        self.attempted.insert(export_id, Instant::now());
+    }
+
+    async fn remove_expired(&mut self) {
+        if Instant::now() < self.next_expiry {
+            return;
+        }
+        let (context, state) = (self.context, self.state);
+        let removal = context.step(state.run_write(async |write| lapse_exports(write).await));
+        let delay = match self.beside_builds(removal).await {
+            Ok(true) => Duration::ZERO,
+            Ok(false) => EXPIRY_INTERVAL,
+            Err(error) => {
+                tracing::warn!(%error, "could not clean up expired exports");
+                RETRY_DELAY
+            }
+        };
+        self.next_expiry = Instant::now() + delay;
+    }
+
+    async fn fill(&mut self) {
+        while self.builds.len() < self.state.settings().exports_at_once.get() {
+            let running = self.builds.len();
+            match self.next_waiting().await {
+                Some(row) => {
+                    self.building.insert(row.tenant_id);
+                    let build = build(self.context, self.state, self.streams, row);
+                    self.builds.push(build.boxed());
+                }
+                // A build that ended during the read may have let its namespace's next export in.
+                None if self.builds.len() == running => return,
+                None => {}
+            }
+        }
+    }
+
+    async fn next_waiting(&mut self) -> Option<export::Model> {
+        self.attempted.retain(|_, at| at.elapsed() < RETRY_DELAY);
+        let skipped = self.attempted.keys().copied().collect();
+        let busy = self.building.iter().copied().collect();
+        let (context, state) = (self.context, self.state);
+        let read = context.step(state.run_server_read(async |handle| {
+            let tx = handle.transaction();
+            let now = database_now(tx).await?;
+            let repo = ExportRepository::builder().connection(tx).build();
+            Ok::<_, anyhow::Error>(repo.next(now, skipped, busy).await?)
+        }));
+        self.beside_builds(read).await.unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not find the next export");
+            None
+        })
+    }
+}
+
+// A failure or panic ends this build alone.
+async fn build(
+    context: &JobContext,
+    state: &LibraryState,
+    streams: &FileStreams,
+    row: export::Model,
+) -> Built {
+    let built = AssertUnwindSafe(build_export(context, state, streams, &row));
+    match built.catch_unwind().await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => {
+            tracing::warn!(export_id = %row.id, %error, "could not build export");
+        }
+        Err(_) => tracing::error!(export_id = %row.id, "export build panicked"),
+    }
+    (row.id, row.tenant_id)
 }
 
 struct Source {
@@ -703,6 +782,7 @@ impl PartUpload<'_> {
         sink: &PartSink,
     ) -> Result<()> {
         while let Some(bytes) = sink.take(false)? {
+            anyhow::ensure!(!context.is_stopping(), BuildAbandoned);
             self.push(context, streams, bytes, false).await?;
         }
         Ok(())
@@ -977,6 +1057,8 @@ impl ExportWriter<'_> {
                 self.index(archive.context, &scopes).await?;
             }
             for entry in batch {
+                // The next holder builds it again; these bytes are already set for deletion.
+                anyhow::ensure!(!archive.context.is_stopping(), BuildAbandoned);
                 let item = self.write_entry(archive, root, entry, targets).await?;
                 if let Some(item) = item {
                     entries.push(item);
