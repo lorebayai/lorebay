@@ -40,6 +40,7 @@ impl MigrationTrait for Migration {
 const DIGEST_BYTES: i32 = 32;
 const SUCCESS_STATUS_MIN: i16 = 200;
 const SUCCESS_STATUS_MAX: i16 = 299;
+const CONFLICT_STATUS: i16 = 409;
 
 fn idempotency_run_table() -> TableCreateStatement {
     Table::create()
@@ -94,7 +95,9 @@ fn idempotency_run_table() -> TableCreateStatement {
         ))
         .check((
             "idempotency_run_status_check",
-            Expr::col(IdempotencyRun::Status).between(SUCCESS_STATUS_MIN, SUCCESS_STATUS_MAX),
+            Expr::col(IdempotencyRun::Status)
+                .between(SUCCESS_STATUS_MIN, SUCCESS_STATUS_MAX)
+                .or(Expr::col(IdempotencyRun::Status).eq(CONFLICT_STATUS)),
         ))
         .to_owned()
 }
