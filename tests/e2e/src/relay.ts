@@ -22,7 +22,7 @@ export async function openRelay() {
       client.once("data", (request: Buffer) => {
         const host =
           request[3] === 3
-            ? request.toString("latin1", 5, -2)
+            ? request.toString("latin1", 5, request.length - 2)
             : [...request.subarray(4, 8)].join(".");
         const upstream = connect(
           request.readUInt16BE(request.length - 2),
