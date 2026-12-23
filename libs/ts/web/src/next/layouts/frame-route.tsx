@@ -33,6 +33,7 @@ import {
   withPageQuery,
 } from "../../routes/web-address";
 import { AgentPanel, agentPanelRecord } from "./agent-panel";
+import { useRecordSearch } from "./record-search";
 import { DropMovedNotice } from "./space-moved";
 import type { AppFrameProps } from "../../shell/app-frame";
 import { PageRoutesContext } from "../../shell/page-routes";
@@ -732,6 +733,12 @@ export default function FrameRoute({
     frame.hostPages.length && isReleased("search_by_name", frame.released)
       ? pageSearchTargets(base, pages, navigation, params)
       : undefined;
+  const recordSearch = useRecordSearch(base, namespace.slug, params.space);
+  // A role held to some pages keeps to those pages' search.
+  const searchesRecords =
+    frame.restrictedTo == null &&
+    (isReleased("search_by_key", frame.released) ||
+      isReleased("search_by_name", frame.released));
   const area = pageArea(
     match?.id,
     match?.params.namespace !== undefined,
@@ -784,13 +791,25 @@ export default function FrameRoute({
     filteredPageSearch: targets !== undefined && targets.length > 0,
     searchGroups: targets
       ? [{ id: "pages", label: "Pages", items: targets }]
-      : undefined,
-    onSearchSelect: targets
-      ? (item) => {
-          const target = targets.find((target) => target.id === item.id);
-          if (target) void follow(target.href);
-        }
-      : undefined,
+      : searchesRecords
+        ? []
+        : undefined,
+    onSearchSelect:
+      targets || searchesRecords
+        ? (item) => {
+            const href =
+              recordSearch.hrefs.get(item.id) ??
+              targets?.find((target) => target.id === item.id)?.href;
+            if (href) void follow(href);
+          }
+        : undefined,
+    ...(searchesRecords && {
+      onSearchQuery: recordSearch.onQueryChange,
+      searchFound: recordSearch.found,
+      searchPending: recordSearch.pending,
+      searchFailed: recordSearch.failed,
+      onSearchRetry: recordSearch.retry,
+    }),
     counts,
     spaces: frame.spaces.map((space) => ({
       ...space,
