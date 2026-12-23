@@ -57,7 +57,7 @@ async function readSpaceMembers(
     readFrameTimeZone(),
     readDiscovery(),
     availableRoles !== undefined
-      ? readAllPeople(spaceScope.namespace).catch((error: unknown) => {
+      ? readAllPeople(spaceScope.namespace, page.space.id).catch((error: unknown) => {
           endSessionOnRefusal(error, address);
           return [] as Person[];
         })

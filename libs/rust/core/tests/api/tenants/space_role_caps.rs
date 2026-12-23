@@ -1,10 +1,11 @@
 use anyhow::Context;
 use lorebay_core::{
-    AgentIdentity, Caller, CreatedTask, NewSpace, PageOptions, PersonDetails, Position,
-    RemovalConfirmation, SpaceChanges, SpaceMemberFilters, SpaceMemberKind, SpaceRole,
-    SpaceRoleCapError, SpaceRoleCapInput, SpaceRoleCapResult, TaskState, TenantKind, add_person,
-    add_space_member, archive_space, change_person, change_space, change_space_role_cap,
-    create_space, create_task, list_space_members, read_events, read_space, remove_space_member,
+    AgentIdentity, Caller, CreatedTask, NewSpace, OrgRole, PageOptions, PeopleListOptions,
+    PersonDetails, Position, RemovalConfirmation, SpaceChanges, SpaceMemberFilters,
+    SpaceMemberKind, SpaceRole, SpaceRoleCapError, SpaceRoleCapInput, SpaceRoleCapResult,
+    SpaceRoleCaps, TaskState, TenantKind, add_person, add_space_member, archive_space,
+    change_person, change_space, change_space_role_cap, create_space, create_task,
+    list_directory_people, list_space_members, read_events, read_space, remove_space_member,
     restore_space,
 };
 use lorebay_problem::PreviewItem;
@@ -12,6 +13,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::events::{WAIT, eventually};
+use super::super::isolation::other_tenant;
 use super::{Fixture, SPACE, page, with_postgres, with_sqlite};
 
 #[tokio::test]
@@ -42,6 +44,146 @@ async fn list_space_members_counts_and_filters_by_capped_role_across_pages() {
 async fn list_space_members_filters_former_member_by_cap_set_after_they_left() {
     with_postgres(async |fixture| filters_former_member(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| filters_former_member(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn list_directory_people_gives_org_admin_and_their_agent_every_cap() {
+    with_postgres(async |fixture| admin_sees_caps(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| admin_sees_caps(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn list_directory_people_gives_caps_to_owner_naming_their_space() {
+    with_postgres(async |fixture| owner_sees_caps(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| owner_sees_caps(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn list_directory_people_hides_caps_when_named_space_is_not_visible() {
+    with_postgres(async |fixture| hides_from_outsider(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| hides_from_outsider(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn list_directory_people_hides_caps_from_member_who_may_not_add() {
+    with_postgres(async |fixture| hides_from_member(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| hides_from_member(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn list_directory_people_gives_agent_caps_only_within_its_spaces() {
+    with_postgres(async |fixture| bounds_agent(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| bounds_agent(fixture).await.unwrap()).await;
+}
+
+async fn admin_sees_caps(fixture: &Fixture) -> anyhow::Result<()> {
+    capped_bob(fixture).await?;
+    for caller in [&fixture.person, &fixture.agent] {
+        let admin = Caller {
+            org_role: Some(OrgRole::Admin),
+            ..caller.clone()
+        };
+        assert_eq!(seen_caps(fixture, &admin, None).await?, bob_only());
+    }
+    Ok(())
+}
+
+async fn owner_sees_caps(fixture: &Fixture) -> anyhow::Result<()> {
+    capped_bob(fixture).await?;
+    let owner = &fixture.person;
+    let id = read_space(&fixture.state, owner, SPACE).await?.id;
+    for space in [SPACE, id.as_str()] {
+        assert_eq!(seen_caps(fixture, owner, Some(space)).await?, bob_only());
+    }
+    assert_eq!(seen_caps(fixture, owner, None).await?, None);
+    Ok(())
+}
+
+async fn hides_from_outsider(fixture: &Fixture) -> anyhow::Result<()> {
+    capped_bob(fixture).await?;
+    let person_id = member(fixture, "cara", "Cara Diaz", SpaceRole::Viewer).await?;
+    let cara = Caller {
+        person_id,
+        ..fixture.person.clone()
+    };
+    space_of(fixture, &cara, "Review").await?;
+    for space in ["review", "nowhere"] {
+        assert_eq!(
+            seen_caps(fixture, &fixture.person, Some(space)).await?,
+            None
+        );
+    }
+    let team = read_space(&fixture.state, &fixture.person, SPACE).await?.id;
+    let other_org = other_tenant(fixture).await;
+    assert_eq!(seen_caps(fixture, &other_org, Some(&team)).await?, None);
+    Ok(())
+}
+
+async fn hides_from_member(fixture: &Fixture) -> anyhow::Result<()> {
+    let bob = capped_bob(fixture).await?;
+    for space in [None, Some(SPACE)] {
+        assert_eq!(seen_caps(fixture, &bob, space).await?, None);
+    }
+    Ok(())
+}
+
+async fn bounds_agent(fixture: &Fixture) -> anyhow::Result<()> {
+    let bob = capped_bob(fixture).await?;
+    space_of(fixture, &fixture.person, "Review").await?;
+    let agent = &fixture.agent;
+    assert_eq!(seen_caps(fixture, agent, Some(SPACE)).await?, bob_only());
+    assert_eq!(seen_caps(fixture, agent, Some("review")).await?, None);
+    let bobs = fixture.agent_named(&bob, "notes").await;
+    assert_eq!(seen_caps(fixture, &bobs, Some(SPACE)).await?, None);
+    Ok(())
+}
+
+/// The fixture's person owns the space, where Bob is capped to read-only.
+async fn capped_bob(fixture: &Fixture) -> anyhow::Result<Caller> {
+    fixture.space().await;
+    let person_id = member(fixture, "bob", "Bob Lange", SpaceRole::Admin).await?;
+    set_cap_on(fixture, &person_id, Some(SpaceRole::Viewer), true).await?;
+    Ok(Caller {
+        person_id,
+        ..fixture.person.clone()
+    })
+}
+
+async fn space_of(fixture: &Fixture, owner: &Caller, name: &str) -> anyhow::Result<()> {
+    let space = NewSpace::new(name.into(), None)?;
+    fixture
+        .state
+        .run_write(async |write| create_space(write, owner, space.clone()).await)
+        .await?;
+    Ok(())
+}
+
+fn bob_only() -> Option<Vec<String>> {
+    Some(vec!["bob".to_owned()])
+}
+
+/// The capped usernames the directory shows this caller, or `None` where it hides caps.
+async fn seen_caps(
+    fixture: &Fixture,
+    caller: &Caller,
+    space: Option<&str>,
+) -> anyhow::Result<Option<Vec<String>>> {
+    let options = PeopleListOptions::builder()
+        .space(space.map(str::to_owned))
+        .page(page())
+        .build();
+    let listed = list_directory_people(&fixture.state, caller, options).await?;
+    let capped: Vec<_> = listed
+        .items
+        .into_iter()
+        .filter(|item| item.person.space_role_cap.is_some())
+        .map(|item| item.person.username)
+        .collect();
+    if listed.space_role_caps == SpaceRoleCaps::Shown {
+        return Ok(Some(capped));
+    }
+    assert!(capped.is_empty(), "{capped:?}");
+    Ok(None)
 }
 
 async fn counts_capped_roles(fixture: &Fixture) -> anyhow::Result<()> {

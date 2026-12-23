@@ -105,10 +105,12 @@ async fn assert_directory_pages(server: &Server, viewer: &Value, live: &Value) {
     let sorted = people_page(server, viewer, json!({"sort":"role"})).await;
     assert_eq!(sorted["items"][0]["username"], "bob");
     assert_directory_filters(server, viewer).await;
-    assert_eq!(
-        people_page(server, live, json!({"sort":"role"})).await,
-        sorted
-    );
+    let mut admins = people_page(server, live, json!({"sort":"role"})).await;
+    for item in admins["items"].as_array_mut().unwrap() {
+        let cap = item.as_object_mut().unwrap().remove("space_role_cap");
+        assert_eq!(cap, Some(Value::Null));
+    }
+    assert_eq!(admins, sorted);
 }
 
 async fn assert_directory_filters(server: &Server, viewer: &Value) {
@@ -126,7 +128,7 @@ async fn assert_directory_filters(server: &Server, viewer: &Value) {
     let found = people_page(server, viewer, json!({"find":"car"})).await;
     assert_eq!(found["total"], 1);
     assert_eq!(found["items"][0]["username"], "carol");
-    assert_eq!(found["items"][0].as_object().unwrap().len(), 10);
+    assert_eq!(found["items"][0].as_object().unwrap().len(), 9);
     assert!(found["items"][0].get("email").is_none());
     let subset = people_page(
         server,
@@ -150,6 +152,25 @@ async fn assert_directory_filters(server: &Server, viewer: &Value) {
             json!({"items":[], "total":0, "next_cursor":null})
         );
     }
+}
+
+#[tokio::test]
+async fn list_people_carries_caps_for_named_space_caller_may_add_to() {
+    let server = two_people().await;
+    let owner = server.tokens().await;
+    let team = create_space(&server, &owner, "Team").await;
+    let agent = authorize_for(&server, &owner, "Directory agent").await;
+    let named = json!({"space_id": team["id"]});
+    let people = namespace_path("/people");
+    for page in [
+        call(&server, &agent, "list_people", named).await,
+        list_page(&server, &owner, &people, &[("space", "team")]).await,
+    ] {
+        assert_eq!(page["items"][0].get("space_role_cap"), Some(&Value::Null));
+    }
+    let unnamed = list_page(&server, &owner, &people, &[]).await;
+    assert_eq!(unnamed["items"][0].get("space_role_cap"), None);
+    server.stop().await;
 }
 
 async fn people_page(server: &Server, tokens: &Value, arguments: Value) -> Value {

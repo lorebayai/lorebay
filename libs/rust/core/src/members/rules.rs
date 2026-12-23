@@ -327,6 +327,59 @@ pub fn check_space_member_add_role(
     }
 }
 
+/// Whether the caller, or an agent's sponsor, may add people to the space now; an agent must be in it.
+pub(crate) async fn may_add_people_to(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    reference: &str,
+) -> Result<bool, SpaceMemberError> {
+    match check_people_adder(state, handle, caller, reference).await {
+        Ok(()) => Ok(true),
+        Err(
+            SpaceMemberError::Caller(_)
+            | SpaceMemberError::Access(
+                SpaceAccessError::AgentDeclined { .. }
+                | SpaceAccessError::AgentDisconnected { .. }
+                | SpaceAccessError::AgentJoinWaiting { .. }
+                | SpaceAccessError::Archived { .. }
+                | SpaceAccessError::Caller(_)
+                | SpaceAccessError::Held { .. }
+                | SpaceAccessError::NotFound
+                | SpaceAccessError::PermissionRequired
+                | SpaceAccessError::SponsorRemoved(_)
+                | SpaceAccessError::Tenant(TenantError::NotFound),
+            ),
+        ) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+async fn check_people_adder(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    reference: &str,
+) -> Result<(), SpaceMemberError> {
+    let person = Caller {
+        agent: None,
+        agent_sign_in_id: None,
+        agent_session_key: None,
+        ..caller.clone()
+    };
+    // Viewer is the lowest role, so anyone who may add at all may add it.
+    let space = member_add_space(handle, &person, reference, Some(SpaceRole::Viewer)).await?;
+    let tx = handle.transaction();
+    if caller.is_agent()
+        && role_in_space(tx, caller, &space.checked.id)
+            .await?
+            .is_none()
+    {
+        return Err(SpaceAccessError::NotFound.into());
+    }
+    space.ask_policy(state, tx, &person, reference).await
+}
+
 /// Adds a person, restarting the whole write if its admission facts change.
 pub async fn add_space_member(
     state: &LibraryState,

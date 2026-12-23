@@ -54,6 +54,7 @@ export const listPeople = endpoint({
     role: role.optional(),
     sort: z.enum(["name", "role"]).optional(),
     person_id: z.array(z.string()).optional(),
+    space: z.string().optional(),
   }),
   answer: z.object({
     items: z.array(person),
