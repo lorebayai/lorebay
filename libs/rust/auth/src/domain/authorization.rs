@@ -154,7 +154,8 @@ pub(crate) struct AuthorizationDetails {
 
 #[derive(Clone, Debug)]
 pub(crate) enum AuthorizationTarget {
-    Namespaces(Vec<Tenant>),
+    /// Each with whether the person can only read there.
+    Namespaces(Vec<(Tenant, bool)>),
     Tenant(Tenant),
 }
 
@@ -195,7 +196,7 @@ pub(crate) async fn read_sign_in_request(
                 .ok_or(AuthorizationError::InvalidTarget)?;
             let tenants = namespaces
                 .into_iter()
-                .map(|namespace| namespace.tenant)
+                .map(|namespace| (namespace.tenant, namespace.reads_only))
                 .collect();
             (AuthorizationTarget::Namespaces(tenants), person)
         }

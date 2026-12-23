@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 use crate::AuthState;
 use crate::caller::SignedInAccount;
-use crate::domain::access::{linked_person, person_in_tenant};
+use crate::domain::access::{linked_person, person_in_tenant, reads_only};
 use crate::domain::authorization::{
     self, AuthorizationDecision, AuthorizationError, AuthorizationInput, AuthorizationTarget,
     CLI_CLIENT_ID, SignInRequestDetails,
@@ -376,7 +376,7 @@ struct SignInRequestResponse {
     tenant: Option<TenantResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
-    namespaces: Option<Vec<TenantResponse>>,
+    namespaces: Option<Vec<SignInNamespaceResponse>>,
     read_only: bool,
     posts: bool,
     #[schema(required = true)]
@@ -435,6 +435,14 @@ struct TenantResponse {
     name: String,
 }
 
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct SignInNamespaceResponse {
+    #[serde(flatten)]
+    tenant: TenantResponse,
+    read_only: bool,
+}
+
 impl From<lorebay_core::Tenant> for TenantResponse {
     fn from(tenant: lorebay_core::Tenant) -> Self {
         Self::builder()
@@ -449,11 +457,22 @@ impl From<SignInRequestDetails> for SignInRequestResponse {
     fn from(details: SignInRequestDetails) -> Self {
         let posts = details.authorization.posts;
         let data_terms = details.authorization.vendor.data_terms;
+        // Without a named org, each entry of `namespaces` answers for itself.
+        let read_only =
+            matches!(details.target, AuthorizationTarget::Tenant(_)) && reads_only(&details.person);
         let (tenant, namespaces) = match details.target {
             AuthorizationTarget::Tenant(tenant) => (Some(TenantResponse::from(tenant)), None),
             AuthorizationTarget::Namespaces(namespaces) => (
                 None,
-                Some(namespaces.into_iter().map(TenantResponse::from).collect()),
+                Some(
+                    namespaces
+                        .into_iter()
+                        .map(|(tenant, read_only)| SignInNamespaceResponse {
+                            tenant: tenant.into(),
+                            read_only,
+                        })
+                        .collect(),
+                ),
             ),
         };
         Self::builder()
@@ -478,7 +497,7 @@ impl From<SignInRequestDetails> for SignInRequestResponse {
             )
             .tenant(tenant)
             .namespaces(namespaces)
-            .read_only(false)
+            .read_only(read_only)
             .posts(posts.unwrap_or(false))
             .posts_set_by(posts.map(|_| "tool"))
             .data_terms(data_terms)
@@ -636,13 +655,13 @@ fn hand_off_details(
             },
             document_host: None,
         },
+        read_only: reads_only(&person),
         person: PersonResponse {
             id: person.id,
             name: person.name,
         },
         tenant: Some(TenantResponse::from(tenant)),
         namespaces: None,
-        read_only: false,
         posts: sign_in.posts,
         posts_set_by: match sign_in.posts_source.as_deref() {
             Some("tool") => Some("tool"),

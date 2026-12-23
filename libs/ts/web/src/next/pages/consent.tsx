@@ -140,7 +140,9 @@ async function consentPageContent({ token }: { token?: string }) {
   }
 
   const prompt = consentRequest(record);
-  const allowed = record.tenant ? [record.tenant] : (record.namespaces ?? []);
+  const allowed = record.tenant
+    ? [{ ...record.tenant, read_only: record.read_only }]
+    : (record.namespaces ?? []);
   if (!prompt || allowed.length === 0) return <ConsentView state="lapsed" />;
   const choosePosts =
     record.kind === "first_sign_in" && record.posts_set_by !== "tool";
@@ -150,11 +152,11 @@ async function consentPageContent({ token }: { token?: string }) {
     <ConsentClient
       request={prompt}
       tool={consentTool(record, request)}
-      namespaces={allowed.map(({ slug, name }) => ({
+      namespaces={allowed.map(({ slug, name, read_only }) => ({
         id: slug,
         ...party(name),
+        readOnly: read_only,
       }))}
-      readOnly={record.read_only}
       myAgents={isReleased("my_agents", await readReleasedSurfaces())}
       switchAccount={switchAccount}
       declaredPosting={
