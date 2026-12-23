@@ -19,6 +19,7 @@ import type {
   HomeSecondaryData,
   ResultCard,
 } from "../../views/home/home-page/secondary";
+import type { HomeTool } from "../../views/home/home-page/widget-order";
 import type { Request } from "../../views/spaces/requests/request";
 import {
   ageText,
@@ -58,7 +59,9 @@ export type HomeContext = {
 
 // What Home's orders, filters, chart and links read, so a projection can't leave one out.
 type ProjectedAgent = HomeAgent &
-  Required<Pick<HomeAgent, "connection" | "recentActivity" | "vendor">>;
+  Required<
+    Pick<HomeAgent, "connection" | "recentActivity" | "spaceIds" | "vendor">
+  >;
 type ProjectedResult = ResultCard &
   Required<Pick<ResultCard, "deliveredOn" | "reviewer">>;
 type ProjectedRow = Activity &
@@ -228,19 +231,30 @@ async function readChanges(context: HomeContext): Promise<HomeChange[]> {
   }));
 }
 
-const feedKinds = {
-  goal: "Goal",
-  task: "Result",
-  request: "Question",
-  knowledge: "Knowledge",
-} as const;
-
-const feedGroups: Readonly<Record<string, Activity["group"]>> = {
-  goal: "Goals",
-  task: "Results and tasks",
-  request: "Requests",
-  space: "People and spaces",
+const feedKinds: Partial<Record<string, Pick<Activity, "group" | "kind">>> = {
+  goal: { kind: "Goal", group: "Goals" },
+  task: { kind: "Task", group: "Results and tasks" },
+  knowledge: { kind: "Knowledge", group: "Results and tasks" },
+  request: { group: "Requests" },
+  space: { kind: "Space", group: "People and spaces" },
+  person: { group: "People and spaces" },
+  agent: { group: "People and spaces" },
 };
+
+const requestKinds: Partial<Record<string, Activity["kind"]>> = {
+  question: "Question",
+  approval: "Approval",
+  proposal: "Review",
+  result: "Review",
+};
+
+// A request card names its kind only in the line that opened it.
+function requestKind(card: FeedCard) {
+  const opened = card.lines
+    .map(({ text }) => /^request opened: (\w+)/u.exec(text))
+    .find(Boolean);
+  return requestKinds[opened?.[1] ?? ""];
+}
 
 function feedRow(
   card: FeedCard,
@@ -262,8 +276,11 @@ function feedRow(
     by: actor?.kind === "agent" ? actor.name : undefined,
     actor: actor?.kind === "person" ? actor.name : undefined,
     note: line?.text ?? "",
-    kind: feedKinds[card.record.kind as keyof typeof feedKinds],
-    group: feedGroups[card.record.kind],
+    kind:
+      card.record.kind === "request"
+        ? requestKind(card)
+        : feedKinds[card.record.kind]?.kind,
+    group: feedKinds[card.record.kind]?.group,
     space: card.space.id,
     minutes: agePast(card.newest_at, context.nowMs),
     unread,
@@ -312,6 +329,12 @@ function homeAgent(item: ListedAgent, context: HomeContext) {
     id: item.id,
     name: item.name,
     space: space ?? "",
+    spaceIds: [
+      ...new Set([
+        ...item.spaces.map(({ id }) => id),
+        ...(space ? [space] : []),
+      ]),
+    ],
     harness: record.harness,
     tint,
     state: agentStates[record.status],
@@ -329,14 +352,6 @@ function homeAgent(item: ListedAgent, context: HomeContext) {
   };
   return agent;
 }
-
-const toolStates: Record<string, ConnectedToolRecord["status"]["state"]> = {
-  connected: "live",
-  needs_sign_in: "needs-sign-in",
-  unused: "unused",
-  waiting_for_ok: "waiting-ok",
-  disconnected: "disconnected",
-};
 
 function agentTools(
   item: ListedAgent,
@@ -360,10 +375,29 @@ function agentTools(
       tint: agent.tint,
     },
     spaceIds: item.spaces.map(({ id }) => id),
-    status: { state: toolStates[signIn.state] ?? "live" },
+    status: { state: signIn.state },
     firstUsed: date(signIn.first_used_at),
     lastUsed: date(signIn.last_used_at),
   }));
+}
+
+// A sign-in two agents use is listed under each of them.
+function oneRowPerSignIn(records: readonly HomeTool[]): HomeTool[] {
+  const rows = new Map<string, HomeTool>();
+  for (const record of records) {
+    const first = rows.get(record.id);
+    rows.set(
+      record.id,
+      first
+        ? {
+            ...first,
+            spaceIds: [...new Set([...first.spaceIds, ...record.spaceIds])],
+            alsoUsedBy: [...(first.alsoUsedBy ?? []), record.agent],
+          }
+        : record,
+    );
+  }
+  return [...rows.values()];
 }
 
 async function readAgents(context: HomeContext) {
@@ -374,8 +408,10 @@ async function readAgents(context: HomeContext) {
   const agents = items.map((item) => homeAgent(item, context));
   return {
     agents: agents.filter(({ space }) => space),
-    tools: items.flatMap((item, index) =>
-      agentTools(item, agents[index] as HomeAgent, context),
+    tools: oneRowPerSignIn(
+      items.flatMap((item, index) =>
+        agentTools(item, agents[index] as HomeAgent, context),
+      ),
     ),
     contributors: Object.fromEntries(
       agents.map(({ name, harness, tint }) => [name, { name, harness, tint }]),

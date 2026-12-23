@@ -121,6 +121,7 @@ import {
   compareGoals,
   compareAgents,
   filterChanges,
+  agentInSpace,
   matchesAgent,
   matchesGoal,
   orderRequests,
@@ -674,7 +675,9 @@ function HomePageContent({
   const currentGoals = projectedCurrentGoals.filter(({ space }) =>
     allowedSpace(space),
   );
-  const roster = projectedRoster.filter(({ space }) => allowedSpace(space));
+  const roster = projectedRoster.filter((agent) =>
+    agentInSpace(agent, allowedSpace),
+  );
   const seen = isReleased("seen_state", navigation.released);
   const recentChanges = seen
     ? projectedChanges.filter(({ space }) => allowedSpace(space))
@@ -1055,7 +1058,9 @@ function HomePageContent({
         : {
             kind: "waiting",
             count:
-              firstVisit && !open.length
+              firstVisit &&
+              !open.length &&
+              reading("waiting", null).state === "ready"
                 ? { state: "loading" }
                 : reading("waiting", open.filter(stillWaiting).length),
           },
@@ -1307,7 +1312,12 @@ function HomePageContent({
               resultReview,
             )
           ) &&
-          !(item.kind === "waiting" && firstVisit && !loading && !hadWaiting),
+          !(
+            item.kind === "waiting" &&
+            firstVisit &&
+            !hadWaiting &&
+            reading("waiting", null).state === "ready"
+          ),
       );
   const galleryOptions = gallery.filter(
     ({ kind }) => widgetKind(kind) && widgetAllowed(kind),
@@ -1446,7 +1456,10 @@ function HomePageContent({
     const waitingRequests = promoted ? open : sortedRequests;
     const waitingLead = preview ? undefined : waitingRequests[0];
     const sortedAgents = roster
-      .filter((entry) => scoped(entry.space) && matchesAgent(entry, preference))
+      .filter(
+        (entry) =>
+          agentInSpace(entry, scoped) && matchesAgent(entry, preference),
+      )
       .sort((a, b) => compareAgents(a, b, preference.order));
     const current =
       kind === "changes" ? currentGoalSpace(subjectSpaceId, scopes) : undefined;
@@ -1904,7 +1917,8 @@ function HomePageContent({
               items={roster
                 .filter(
                   (item) =>
-                    scoped(item.space) && matchesAgent(item, preference),
+                    agentInSpace(item, scoped) &&
+                    matchesAgent(item, preference),
                 )
                 .sort((a, b) => compareAgents(a, b, preference.order))}
               render={(page) => (

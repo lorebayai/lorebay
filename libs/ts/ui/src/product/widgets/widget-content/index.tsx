@@ -24,6 +24,8 @@ export type HomeAgent = {
   id: string;
   name: string;
   space: string;
+  /** Every space the agent works in, for filters; `space` is the one its row shows. */
+  spaceIds?: readonly string[];
   harness: ComponentProps<typeof HarnessLogo>["harness"];
   tint: 1 | 2 | 3;
   state: "Waiting" | "Quiet" | "Failed" | "Working" | "Idle";

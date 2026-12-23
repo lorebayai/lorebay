@@ -2,6 +2,12 @@ import type { Translate } from "@lorebay/ui/messages";
 import type { WidgetKind } from "./catalog";
 import type { HomePageViewProps } from "./home-page-view";
 import { changeKinds, healthWords } from "./model";
+import {
+  agentInSpace,
+  signInAgents,
+  toolStates,
+  toolStateWords,
+} from "./widget-order";
 
 export type Option = { value: string; label: string };
 export type Filter = { key: string; label: string; options: readonly Option[] };
@@ -111,7 +117,7 @@ export function widgetOptions(
   const allowed = (spaceId: string) =>
     data.spaces.some(({ id }) => id === spaceId);
   const goals = data.goals.filter(({ space }) => allowed(space));
-  const agents = data.agents.filter(({ space }) => allowed(space));
+  const agents = data.agents.filter((agent) => agentInSpace(agent, allowed));
   const widgets = {
     ...data.widgets,
     askedByYou: data.widgets.askedByYou.filter(({ request }) =>
@@ -306,18 +312,22 @@ export function widgetOptions(
       {
         key: "agent",
         label: "Agent",
-        options: values(widgets.tools.map((item) => item.agent.name)),
+        options: values(
+          widgets.tools.flatMap((item) =>
+            signInAgents(item).map(({ name }) => name),
+          ),
+        ),
       },
       {
         key: "state",
         label: "State",
-        options: key([
-          ["needs-sign-in", "Needs sign-in"],
-          ["waiting-ok", "Waiting for an OK"],
-          ["unused", "Unused"],
-          ["disconnected", "Disconnected"],
-          ["live", "Connected"],
-        ]),
+        options: key(
+          toolStates
+            .filter((state) =>
+              widgets.tools.some(({ status }) => status.state === state),
+            )
+            .map((state) => [state, toolStateWords[state]] as const),
+        ),
       },
     ],
   };
