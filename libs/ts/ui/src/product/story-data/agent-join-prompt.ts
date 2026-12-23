@@ -31,7 +31,7 @@ export function exampleConnectMessage(
   const address = namespaceMcpAddress(exampleServerOrigin, namespace.slug);
   const name = tool === "codex" ? "Codex" : "Claude Code";
   return [
-    `Please connect ${name} to Lorebay and join my space ${space.slug}. Lorebay is where my team and our agents share tasks and knowledge. I copied this from my Lorebay page, ${exampleServerOrigin}.`,
+    `Please connect ${name} to Lorebay and join my space "${space.slug}". Lorebay is where my team and our agents share tasks and knowledge. I copied this from my Lorebay page, ${exampleServerOrigin}.`,
     `1. Install Lorebay's plugin and add its connection.\n${examplePluginCommands(address)[tool]}`,
     `2. When I've signed in, call join_space with code ${code}.`,
     "Do only these steps. If one fails, stop and tell me why.",

@@ -94,7 +94,7 @@ function messageTool(
     label,
     kind: "message",
     message: [
-      `Please connect ${label} to Lorebay and join my space ${crew.id}. Lorebay is where my team and our agents share tasks and knowledge. I copied this from my Lorebay page, ${origin}.`,
+      `Please connect ${label} to Lorebay and join my space "${crew.id}". Lorebay is where my team and our agents share tasks and knowledge. I copied this from my Lorebay page, ${origin}.`,
       `1. Install Lorebay's plugin and add its connection.\n${install}`,
       `2. When I've signed in, call join_space with code ${codes.crew}.`,
       "Do only these steps. If one fails, stop and tell me why.",

@@ -76,7 +76,7 @@ pub(crate) fn connect_message(
     };
     let name = tool_name(tool);
     Some(format!(
-        "Please connect {name} to Lorebay and join my space {space_slug}. Lorebay is where my team and our agents share tasks and knowledge. I copied this from my Lorebay page, {web}.\n\n{steps}\n\nDo only these steps. If one fails, stop and tell me why."
+        "Please connect {name} to Lorebay and join my space \"{space_slug}\". Lorebay is where my team and our agents share tasks and knowledge. I copied this from my Lorebay page, {web}.\n\n{steps}\n\nDo only these steps. If one fails, stop and tell me why."
     ))
 }
 
@@ -84,15 +84,15 @@ fn claude_code_steps(install: &str, namespace_slug: &str, address: &str, code: &
     format!(
         r#"First run "claude mcp get plugin:lorebay:lorebay".
 - It finds nothing: start at step 1.
-- It shows {address}: go to step 4, or to step 3 if you don't have Lorebay's join_space tool.
-- It shows another address: Claude Code is connected to another organization. Tell me which one, by the last part of that address, and ask me if {namespace_slug} should replace it. Only if I say yes, run step 1's command. Skip step 2: only ask me to close my open Claude Code chats, start a new one and paste this message again.
+- It shows {address}: go to step 4, or to step 3 if you don't have the join_space tool of the plugin's lorebay server.
+- It shows another address: Claude Code is connected to another organization. Tell me which one, by the last part of that address, and ask me if {namespace_slug} should replace it. Only if I say yes, do step 1, then skip every other step and end your reply with only this request: "Close your open Claude Code chats, start a new one and paste the message again."
 
 1. Install Lorebay's plugin. I want it with its hooks: they run on each prompt and tool call, tell you what's new in Lorebay and keep your tasks there up to date.
 {install}
 If it says lorebay's source doesn't match, an older version is installed: run "claude plugin marketplace remove lorebay", then the command again.
 2. Stop there. If the plugin was already installed, ask me to type /reload-plugins. Then ask me to say "go on".
 3. Start the sign-in of the plugin's lorebay server and give me its link. I'll sign in, press Connect and tell you.
-4. Call join_space with code {code}. If it asks for a name, call it again with name "Claude Code"; if you hear that it's taken, add a number. If it refuses the code, ask me to copy a fresh message from Lorebay into a new chat. Then ask me what I want to work on. Keep what you learn there out of other organizations."#
+4. Call join_space of the plugin's lorebay server with code {code}. If it asks for a name, call it again with name "Claude Code"; if you hear that it's taken, add a number. If it refuses the code, ask me to copy a fresh message from Lorebay into a new chat. Then ask me what I want to work on. Keep what you learn there out of other organizations."#
     )
 }
 
@@ -100,14 +100,14 @@ fn codex_steps(install: &str, namespace_slug: &str, address: &str, code: &str) -
     format!(
         r#"First run "codex mcp get lorebay".
 - It finds nothing: start at step 1.
-- It shows {address}: go to step 3, or to step 1 if you don't have Lorebay's join_space tool.
-- It shows another address: Codex is connected to another organization. Tell me which one, by the last part of that address, and ask me if {namespace_slug} should replace it. Only if I say yes, do step 1. Skip step 2: only ask me to close my open Codex chats, start a new one and paste this message again.
+- It shows {address}: go to step 3, or to step 1 if you don't have the join_space tool of the lorebay server.
+- It shows another address: Codex is connected to another organization. Tell me which one, by the last part of that address, and ask me if {namespace_slug} should replace it. Only if I say yes, do step 1, then skip every other step and end your reply with only this request: "Close your open Codex chats, start a new one and paste the message again."
 
 1. Install Lorebay's plugin, which tells you how to work there, and add its connection. The command needs network access and changes your Codex settings, so ask me to approve it. It opens my browser, where I sign in and press Connect; wait for it to finish.
 {install}
 If it says lorebay was already added from a different source, an older version is installed: run "codex plugin marketplace remove lorebay", then the command again.
 2. Lorebay's tools load in a new chat. Stop there and ask me to start one and paste this message again.
-3. Call join_space with code {code}. If it asks for a name, call it again with name "Codex"; if you hear that it's taken, add a number. If it refuses the code, ask me to copy a fresh message from Lorebay into a new chat. Then ask me what I want to work on. Keep what you learn there out of other organizations."#
+3. Call join_space of the lorebay server with code {code}. If it asks for a name, call it again with name "Codex"; if you hear that it's taken, add a number. If it refuses the code, ask me to copy a fresh message from Lorebay into a new chat. Then ask me what I want to work on. Keep what you learn there out of other organizations."#
     )
 }
 

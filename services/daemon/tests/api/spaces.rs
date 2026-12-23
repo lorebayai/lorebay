@@ -1177,9 +1177,16 @@ async fn assert_connect_steps(server: &Server, person: &Value, space: &str) {
 
 fn assert_connect_message(tool: &str, answer: &Value) {
     let address = answer["mcp_address"].as_str().unwrap();
-    let install = match tool {
-        "claude-code" => format!("lorebay.git#main --config mcp_url='{address}'"),
-        "codex" => format!("codex mcp add lorebay --url '{address}'"),
+    // The code goes only to the server the message checked, so the call names it.
+    let (install, server_named) = match tool {
+        "claude-code" => (
+            format!("lorebay.git#main --config mcp_url='{address}'"),
+            "the plugin's lorebay server",
+        ),
+        "codex" => (
+            format!("codex mcp add lorebay --url '{address}'"),
+            "the lorebay server",
+        ),
         _ => {
             assert!(answer["connect_message"].is_null());
             return;
@@ -1188,7 +1195,7 @@ fn assert_connect_message(tool: &str, answer: &Value) {
     let message = answer["connect_message"].as_str().unwrap();
     let step = answer["connect_step"].as_str().unwrap();
     let join = format!(
-        "join_space with code {}.",
+        "join_space of {server_named} with code {}.",
         answer["join_code"].as_str().unwrap()
     );
     assert!(message.contains(&install), "{message}");
