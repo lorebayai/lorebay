@@ -354,6 +354,24 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         "/v1/namespaces/{namespace}/search" => &["web_api", "search_by_key", "search_by_name"],
         "/v1/discovery" => &[],
         "/v1/openapi.json" => &["api_reference"],
+        path if path.starts_with("/v1/me/") => me_surfaces(path, method),
+        "/v1/namespaces/{namespace}/links/{token}" => &["web_api", "short_links"],
+        "/v1/namespaces/{namespace}/sign-ins" if method == "post" => &["oauth"],
+        "/v1/namespaces/{namespace}/audit-events" => &["web_api", "audit_log"],
+        "/v1/namespaces/{namespace}/inbox"
+        | "/v1/namespaces/{namespace}/inbox/{update}"
+        | "/v1/namespaces/{namespace}/inbox/counts"
+        | "/v1/namespaces/{namespace}/inbox/mark-read" => &["web_api", "inbox"],
+        "/v1/namespaces/{namespace}/since-you-looked"
+        | "/v1/namespaces/{namespace}/mark-seen"
+        | "/v1/namespaces/{namespace}/spaces/{space}/mark-seen" => &["web_api", "seen_state"],
+        path if path.starts_with("/v1/namespaces/{namespace}/home/") => &["web_api", "home"],
+        _ => &["web_api"],
+    }
+}
+
+fn me_surfaces(path: &str, method: &str) -> &'static [&'static str] {
+    match path {
         "/v1/me/notification-settings" => &["web_api", "notifications"],
         "/v1/me/profile" => &["web_api", "profile"],
         "/v1/me/account" => &["sign_in", "sign_up"],
@@ -369,18 +387,7 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         | "/v1/me/username/accept" => &["sign_in"],
         "/v1/me/device-requests/{user_code}" => &["cli_sign_in"],
         "/v1/me/cli-steps" | "/v1/me/cli-steps/{id}" => &["web_api", "cli_sign_in"],
-        "/v1/namespaces/{namespace}/links/{token}" => &["web_api", "short_links"],
         "/v1/me/sign-in-requests/authorize" | "/v1/me/sign-in-requests/{request}" => &["oauth"],
-        "/v1/namespaces/{namespace}/sign-ins" if method == "post" => &["oauth"],
-        "/v1/namespaces/{namespace}/audit-events" => &["web_api", "audit_log"],
-        "/v1/namespaces/{namespace}/inbox"
-        | "/v1/namespaces/{namespace}/inbox/{update}"
-        | "/v1/namespaces/{namespace}/inbox/counts"
-        | "/v1/namespaces/{namespace}/inbox/mark-read" => &["web_api", "inbox"],
-        "/v1/namespaces/{namespace}/since-you-looked"
-        | "/v1/namespaces/{namespace}/mark-seen"
-        | "/v1/namespaces/{namespace}/spaces/{space}/mark-seen" => &["web_api", "seen_state"],
-        path if path.starts_with("/v1/namespaces/{namespace}/home/") => &["web_api", "home"],
         _ => &["web_api"],
     }
 }
