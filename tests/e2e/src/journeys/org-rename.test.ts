@@ -27,7 +27,7 @@ test("core/shell/addresses: Rename an org and find its old address still opens i
   const session = await signIn(org, personAt(org, 0));
   const signedIn = session.page;
   const web = org.web ?? discovery.bases.web;
-  const space = needsAll(...cliSignInNeeds, "surface.space_pages")
+  const space = needsAll(...cliSignInNeeds, "surface.web_api", "surface.space_pages")
     ? await spaceWith(session, "Annual plans")
     : undefined;
 

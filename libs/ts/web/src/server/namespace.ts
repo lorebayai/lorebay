@@ -11,7 +11,11 @@ import { isReleased, releasedSurfaces } from "../capabilities";
 import type { Bases } from "../host";
 import { liveSlug } from "../live/scope";
 import { isReserved, routePath } from "../routes";
-import { decodeSegment, relativeWebPath } from "../routes/web-address";
+import {
+  decodeSegment,
+  relativeWebPath,
+  withPageQuery,
+} from "../routes/web-address";
 import { namespaceHeader, requestAddress, webAddress } from "./address";
 import { redirectWithPageQuery } from "./page-routes";
 import { call, WebApiError } from "./caller";
@@ -101,18 +105,16 @@ function renamedAddress(
   former: string,
   slug: string,
 ): string | undefined {
-  const { pathname, search } = new URL(address, bases.web);
+  const { pathname, searchParams } = new URL(address, bases.web);
   const segments = relativeWebPath(bases.web, pathname).split("/");
-  const query = new URLSearchParams(search);
   const inPath = decodeSegment(segments[1] ?? "") === former;
-  const inQuery = query.get("namespace") === former;
+  const inQuery = searchParams.get("namespace") === former;
   // A redirect that changes nothing loops, as for a server's route that names it deeper.
   if (!inPath && !inQuery) return;
   if (inPath) segments[1] = slug;
-  if (inQuery) query.set("namespace", slug);
   const target = webAddress(bases, segments.join("/"));
-  target.search = query.toString();
-  return target.href;
+  if (inQuery) target.searchParams.set("namespace", slug);
+  return withPageQuery(bases.web, target.href, searchParams);
 }
 
 export async function resolveNamespace(
