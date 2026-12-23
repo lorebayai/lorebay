@@ -1206,11 +1206,10 @@ function KnowledgeWorkspace({
     </ConfirmDialogPresence>
   );
 
-  const hasBanner =
-    filled(hostBanner) ||
-    Boolean(
-      (olderVersion && entryHref) || receipt || copiedMessage || manualCopy,
-    );
+  const hasPageNotice = Boolean(
+    (olderVersion && entryHref) || receipt || copiedMessage || manualCopy,
+  );
+  const hasBanner = filled(hostBanner) || hasPageNotice;
   const spaceBanner = hasBanner ? (
     <>
       {hostBanner}
@@ -1594,6 +1593,7 @@ function KnowledgeWorkspace({
         }
         spacePageLayout
         spaceBanner={spaceBanner}
+        pageNotice={hasPageNotice}
         entryEditor={
           editor ? (
             inlineConfirmation ? (

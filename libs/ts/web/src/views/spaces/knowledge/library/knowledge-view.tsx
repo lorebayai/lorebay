@@ -102,6 +102,8 @@ export interface KnowledgeViewProps extends SceneNavigation {
   pin?: RecordPinControls;
   readOnlyNotice?: React.ReactNode;
   spaceBanner?: React.ReactNode;
+  /** Whether the page shows one of its own notices (receipt, copy result, older version). */
+  pageNotice?: boolean;
   limitLineEnd?: React.ReactNode;
   /** Offered on the landing page, closed. Nothing here may tell whether the reader has any. */
   personalContext?: PersonalContextProps;
@@ -388,7 +390,7 @@ function KnowledgeLibrary(
   useLayoutEffect(focusRow, [pathKey, location.entryId, searching]);
 
   const shownEntry = useRef<string>(undefined);
-  const noticed = Boolean(props.spaceBanner);
+  const noticed = props.pageNotice ?? Boolean(props.spaceBanner);
   // On a phone an entry opens inside the list, often below the screen.
   useLayoutEffect(() => {
     const id = phone ? location.entryId : undefined;
@@ -1073,7 +1075,6 @@ function KnowledgeLibrary(
                               size="lg"
                               variant="ghost"
                               className={styles.coverEdit}
-                              disabled={!canWrite}
                               onClick={() => {
                                 handleEntryAction("/edit");
                               }}

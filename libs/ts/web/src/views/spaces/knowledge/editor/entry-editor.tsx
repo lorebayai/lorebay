@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
 import { Textarea } from "@lorebay/ui/textarea";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -48,12 +50,17 @@ function normalizeTitle(value: string) {
   return value.replace(/[\r\n]+/g, " ");
 }
 
-/** The link targets a reader can't follow: neither a web address nor a linked entry. */
-function deadLinks(body: string) {
+/** The link targets a reader can't follow: neither a web address nor a live linked entry. */
+function deadLinks(body: string, linkedIds: ReadonlySet<string>) {
   const prose = body.replace(/```[\s\S]*?(?:```|$)|`[^`]*`/g, "");
-  return [...prose.matchAll(/(?<!!)\[[^[\]]+\]\(([^)\s]*)\)/g)]
+  return [...prose.matchAll(/(?<!!)\[[^[\]]+\]\(([^)\s]+)\)/g)]
     .map(([, target = ""]) => target)
-    .filter((target) => !/^(?:entry:|https?:\/\/)/i.test(target));
+    .filter((target) => {
+      if (/^https?:\/\//i.test(target)) return false;
+      if (target.startsWith("entry:"))
+        return !linkedIds.has(target.slice("entry:".length));
+      return true;
+    });
 }
 
 function conflictFields(initial: Draft, latest: EntryParts) {
@@ -271,6 +278,8 @@ export function EntryEditor({
   /** Opens with the field for a new folder's name. */
   namesFolder?: boolean;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const [secrets, setSecrets] = useState(removedSecrets);
   const [refusal, setRefusal] = useState<{ reason: string }>();
   const alert = useRef<HTMLParagraphElement>(null);
@@ -282,7 +291,9 @@ export function EntryEditor({
     setRefusal({ reason });
   };
   const [customFolders, setCustomFolders] = useState<string[]>([]);
-  const [newFolder, setNewFolder] = useState("");
+  const [newFolder, setNewFolder] = useState(() =>
+    namesFolder && draft.folder !== initial.folder ? draft.folder : "",
+  );
   const [namingFolder, setNamingFolder] = useState(namesFolder);
   const baseOptions = availableFolders.map((item) =>
     typeof item === "string"
@@ -365,7 +376,10 @@ export function EntryEditor({
       : [];
   });
 
-  const unfollowable = deadLinks(draft.body);
+  const unfollowable = deadLinks(
+    draft.body,
+    new Set(linked.map(({ slug }) => slug)),
+  );
 
   return (
     <form
@@ -434,7 +448,7 @@ export function EntryEditor({
           return;
         }
         if (namingFolder && draft.folderPath === undefined) {
-          refuse("Enter a folder name. A folder can’t be named “.” or “..”.");
+          refuse(t("web.knowledge.invalidFolderName"));
           return;
         }
         if (!draft.folder.trim()) {
@@ -493,8 +507,11 @@ export function EntryEditor({
               presentation={phone ? "sheet" : "popover"}
               value={selectedFolderKey || null}
               onValueChange={(value) => {
-                if (value === "new") setNamingFolder(true);
-                else if (typeof value === "string") {
+                if (value === "new") {
+                  setNewFolder("");
+                  setNamingFolder(true);
+                  update({ ...draft, folder: "", folderPath: undefined });
+                } else if (typeof value === "string") {
                   const picked = folderOptions.find(
                     (option) => option.key === value,
                   );
@@ -569,6 +586,31 @@ export function EntryEditor({
             </div>
           )}
         </div>
+        {showLimit && (
+          <div className={css.rulesSlot}>
+            {impact.next >= 80 ? (
+              <div className={css.rulesMeter}>
+                <Meter
+                  value={Math.min(impact.next, 100)}
+                  tone={impact.restriction ? "danger" : "default"}
+                >
+                  <MeterLabel className={css.rulesMeterLabel}>
+                    {impact.text}
+                  </MeterLabel>
+                  <MeterTrack>
+                    <MeterIndicator />
+                  </MeterTrack>
+                </Meter>
+                {!impact.restriction && <p>{ruleNote(spaceName)}</p>}
+              </div>
+            ) : (
+              <p className={css.ruleCaption}>
+                {impact.text}
+                {draft.rule && ` · ${ruleNote(spaceName)}`}
+              </p>
+            )}
+          </div>
+        )}
         {namingFolder && (
           <div className={css.formGrid}>
             <label className={css.editField}>
@@ -707,33 +749,15 @@ export function EntryEditor({
             </ul>
           </section>
         )}
-        {showLimit &&
-          (impact.next >= 80 ? (
-            <div className={css.rulesMeter}>
-              <Meter
-                value={Math.min(impact.next, 100)}
-                tone={impact.restriction ? "danger" : "default"}
-              >
-                <MeterLabel className={css.rulesMeterLabel}>
-                  {impact.text}
-                </MeterLabel>
-                <MeterTrack>
-                  <MeterIndicator />
-                </MeterTrack>
-              </Meter>
-              {!impact.restriction && <p>{ruleNote(spaceName)}</p>}
-            </div>
-          ) : (
-            <p className={css.ruleCaption}>
-              {impact.text}
-              {draft.rule && ` · ${ruleNote(spaceName)}`}
-            </p>
-          ))}
       </div>
       {unfollowable.length > 0 && (
         <p className={css.inlineNotice} role="status">
-          Readers can’t follow {unfollowable.map((to) => `“${to}”`).join(", ")}.
-          Use Link to an entry, or a full web address.
+          {t("web.knowledge.unfollowableLinks", {
+            links: format.list(
+              unfollowable.map((to) => `“${to}”`),
+              "and",
+            ),
+          })}
         </p>
       )}
       {secrets > 0 && (

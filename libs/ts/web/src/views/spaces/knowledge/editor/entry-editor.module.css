@@ -89,6 +89,12 @@
   font: var(--type-body-sm);
 }
 
+.rulesSlot {
+  display: grid;
+  align-content: start;
+  min-block-size: 5.5rem;
+}
+
 .rulesMeter,
 .inlineNotice {
   display: grid;
