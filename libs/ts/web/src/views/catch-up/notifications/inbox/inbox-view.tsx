@@ -404,6 +404,7 @@ function InboxContent(projection: InboxViewProps) {
     projection.org ??
     (projection.frame && {
       name: projection.frame.namespace.name,
+      initial: projection.frame.namespace.initial,
       type: "org",
       logo: projection.frame.namespace.logo,
     });

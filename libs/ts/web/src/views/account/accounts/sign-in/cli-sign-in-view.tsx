@@ -18,9 +18,14 @@ import {
   type AccountNotice,
 } from "../sign-up/account-parts";
 import styles from "./cli-sign-in-view.module.css";
+import { unnamedComputer } from "./unnamed-computer";
 
 const cliCodeRefusal =
   "That code doesn't match a waiting sign-in, or it lapsed. Run lorebay login again.";
+
+function computerWords(device: string) {
+  return device === unnamedComputer ? "an unnamed computer" : device;
+}
 
 export type CliNamespace = {
   id: string;
@@ -80,8 +85,8 @@ export function CliSignInView({
     <AccountFocused
       title={
         step
-          ? `Confirm ${step.label} from the Lorebay CLI on ${device}? Code ${code}`
-          : `Sign in the Lorebay CLI on ${device}? Code ${code}`
+          ? `Confirm ${step.label} from the Lorebay CLI on ${computerWords(device)}? Code ${code}`
+          : `Sign in the Lorebay CLI on ${computerWords(device)}? Code ${code}`
       }
       titleSize="section"
       primaryAction={
@@ -292,7 +297,7 @@ export function CliSignedInView({ device, freshSignIn }: CliSignedInViewProps) {
       title={
         freshSignIn
           ? "Confirmed. Go back to the Lorebay CLI."
-          : `The Lorebay CLI on ${device} is signed in. You can close this.`
+          : `The Lorebay CLI on ${computerWords(device)} is signed in. You can close this.`
       }
       trust={<Seal pose="approved" size="moment" />}
     />

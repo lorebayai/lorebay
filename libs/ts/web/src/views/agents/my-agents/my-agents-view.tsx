@@ -1263,7 +1263,8 @@ export function MyAgentsView({
                   followRouteLink(event, href, frame.onNavigate);
                 }}
               >
-                {count} more {count === 1 ? "agent" : "agents"} in {name}
+                {count} more {count === 1 ? "agent" : "agents"} in{" "}
+                <bdi>{name}</bdi>
                 {" "}
                 <span aria-hidden="true">›</span>
               </Link>
