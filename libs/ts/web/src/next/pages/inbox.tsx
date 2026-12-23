@@ -27,9 +27,10 @@ import {
   refreshInbox,
   type PrepareInboxSubmission,
 } from "../actions/inbox";
+import { DrawnNamespace } from "../layouts/current-namespace";
 import ShellNotFoundPage from "../shell-not-found";
 import { InboxClient } from "./inbox-client";
-import { type InboxFilters, readInbox } from "./inbox-data";
+import { type InboxFilters, readInbox, readLinkedRequest } from "./inbox-data";
 
 type Search = Record<string, string | string[] | undefined>;
 
@@ -52,11 +53,15 @@ async function inboxPage(query: Search) {
       typeof query.space === "string" && query.space ? query.space : undefined,
     kind: typeof query.kind === "string" && query.kind ? query.kind : undefined,
   };
-  const [data, { frame, spacesComplete }, displayTimeZone] = await Promise.all([
-    readInbox(namespace.slug, namespace.id, filters),
-    readFrameProjection(),
-    readFrameTimeZone(),
-  ]);
+  const addressed =
+    typeof query.request === "string" ? query.request : undefined;
+  const [data, linked, { frame, spacesComplete }, displayTimeZone] =
+    await Promise.all([
+      readInbox(namespace.slug, namespace.id, filters),
+      readLinkedRequest(namespace.slug, addressed),
+      readFrameProjection(),
+      readFrameTimeZone(),
+    ]);
   return {
     kind: "ready" as const,
     scope: {
@@ -70,7 +75,8 @@ async function inboxPage(query: Search) {
     displayTimeZone,
     filters,
     permissions: namespace.permissions,
-    addressed: typeof query.request === "string" ? query.request : undefined,
+    addressed,
+    linked,
   };
 }
 
@@ -146,13 +152,16 @@ export default async function InboxPage({
   const ctx = slotContext(await readDiscovery(), await pageNamespace(), null);
 
   return (
-    <InboxClient
-      key={`${String(result.scope.viewer.length)}:${result.scope.viewer}${result.scope.namespaceId}`}
-      {...result}
-      actions={{ focusInbox, olderInbox, refreshInbox, prepare }}
-      webBase={host.bases.web}
-      inboxBanner={host.slots.inboxBanner?.(ctx)}
-      notificationGroups={host.slots.notificationGroups?.(ctx) ?? null}
-    />
+    <>
+      <DrawnNamespace id={scope.namespaceId} address={address} />
+      <InboxClient
+        key={`${String(result.scope.viewer.length)}:${result.scope.viewer}${result.scope.namespaceId}`}
+        {...result}
+        actions={{ focusInbox, olderInbox, refreshInbox, prepare }}
+        webBase={host.bases.web}
+        inboxBanner={host.slots.inboxBanner?.(ctx)}
+        notificationGroups={host.slots.notificationGroups?.(ctx) ?? null}
+      />
+    </>
   );
 }

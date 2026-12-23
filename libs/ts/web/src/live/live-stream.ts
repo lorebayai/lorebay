@@ -111,6 +111,9 @@ export function useLiveStream(
         reconnectTimer = setTimeout(connect, delay);
         delay = Math.min(delay * 2, 30_000);
         gap = true;
+        // A queued hint would refresh the page while offline; the resync after reconnecting covers it.
+        for (const { timer } of batches.values()) clearTimeout(timer);
+        batches.clear();
         send(kind);
       }
 

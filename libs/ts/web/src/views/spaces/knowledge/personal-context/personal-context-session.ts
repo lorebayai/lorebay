@@ -2,6 +2,10 @@
 
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  connectionMissing,
+  isDroppedConnection,
+} from "../../../../shell/action-result";
 import type {
   PersonalContextDocument,
   PersonalContextResult,
@@ -76,7 +80,13 @@ export function usePersonalContextSession(source: PersonalContextSource) {
     setPending(action);
     setOutcome(undefined);
     try {
-      const result = await call().catch(() => undefined);
+      let result: Awaited<ReturnType<typeof call>> | undefined;
+      let dropped = false;
+      try {
+        result = await call();
+      } catch (error) {
+        dropped = isDroppedConnection(error);
+      }
       if (isOver(current)) return;
       const keepsText =
         action === "preview-delete" ||
@@ -104,7 +114,8 @@ export function usePersonalContextSession(source: PersonalContextSource) {
           readAgain: result.code === "knowledge.context_changed" || undefined,
           fields: result.fields,
         });
-      else if (action === "share") {
+      // The source keeps a dropped write's idempotency key, so sharing again is safe.
+      else if (action === "share" && !dropped) {
         setShareUncertain(true);
         setOutcome({
           kind: "unknown",
@@ -114,7 +125,7 @@ export function usePersonalContextSession(source: PersonalContextSource) {
       } else
         setOutcome({
           kind: "failed",
-          message: "No answer came back.",
+          message: dropped ? connectionMissing : "No answer came back.",
           retry: () => void run(action, call, done),
         });
     } finally {
