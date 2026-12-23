@@ -1180,7 +1180,7 @@ async fn decide(
     let quote = input.quote.take();
     let relay_target = RelayTarget::Request(&row);
     let act_name = relay_act(operation);
-    let relay = relay_context(write, caller, &row, relay_target, (quote, act_name)).await?;
+    let relay = relay_context(write, caller, relay_target, (quote, act_name)).await?;
     let mut cleaner = TextSanitizer::new();
     clean_decision(&row, operation, &mut input, &mut cleaner)?;
     let mut removed = cleaner.into_removals();
@@ -1310,7 +1310,7 @@ async fn validate_decider(
         if caller.is_agent() {
             let act = relay_act(operation);
             let target = RelayTarget::Request(row);
-            let words = refusal_words(write, caller, row, target, act).await?;
+            let words = refusal_words(write, caller, target, act).await?;
             return Err(PersonRequestError::NotDecider(format!(
                 "{} It waits on {name}, so {name} {} at {}.",
                 words.prefix,
@@ -1609,7 +1609,9 @@ async fn resolve_immediate(
     if let Some(relay) = relay {
         let mapped = row.resolution_option_id;
         let recorded = (None, decision, relay_act(operation), None, mapped);
-        relay.record(write, caller, row, recorded).await?;
+        relay
+            .record(write, caller, RelayTarget::Request(row), recorded)
+            .await?;
     }
     host_effect(write, row, &decider, (operation, &input)).await?;
     request_event(write, caller, row, operation, Some("pending")).await?;

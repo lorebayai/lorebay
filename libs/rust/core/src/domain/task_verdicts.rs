@@ -13,6 +13,7 @@ use super::key::{KeyKind, format_key};
 use super::people::people_names;
 use super::request_arrivals::NewArrival;
 use super::request_decide::{decided_channel_and_device, event_parts, format_channel};
+use super::request_relays::{RelayAct, RelayContext, RelayTarget, refusal_words, relay_gate, relay_words};
 use super::space_access::{SpaceAccessError, SpaceRole, role_in_space, tenant_space};
 use super::spaces::space_identity;
 use super::stored::{require_stored_id, stored_time, wire_time};
@@ -20,16 +21,17 @@ use super::task_access::{TaskAccessError, TaskAction, check_task, resolve_task};
 use super::task_endings::{clean_task_text, resolve_duplicate_task};
 use super::task_review::TaskReviewState;
 use super::tasks::{ParentTask, TaskError, TaskTarget, readable_task, readable_tasks};
+use super::PersonRequestError;
 use crate::entity::{space_person_request, space_task, space_task_result, space_task_verdict};
 use crate::events::REQUEST_RESOLVED;
 use crate::operation::object_refs;
 use crate::repository::{
-    MemberRepository, PersonRequestRepository, TaskRepository, TaskResultRepository,
-    TaskVerdictRepository,
+    MemberRepository, PersonRequestRepository, RequestRelayRepository, TaskRepository,
+    TaskResultRepository, TaskVerdictRepository,
 };
 use crate::{
     Caller, EventKind, LibraryState, TargetKind, TextSanitizer, Write, WriteOperation,
-    lock_tenant_for_write,
+    lock_tenant_for_write, read_role,
 };
 
 pub const TASK_ACCEPTED: EventKind = EventKind {
@@ -123,6 +125,8 @@ pub struct AcceptTaskInput {
     pub version: i64,
     #[builder(default = 0)]
     pub review_revision: i64,
+    #[builder(default = None)]
+    pub quote: Option<String>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -134,6 +138,8 @@ pub struct ReturnTaskInput {
     pub tag: Option<TaskReturnTag>,
     #[builder(default = 0)]
     pub review_revision: i64,
+    #[builder(default = None)]
+    pub quote: Option<String>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -145,6 +151,8 @@ pub struct DeclineTaskInput {
     pub of: Option<String>,
     #[builder(default = 0)]
     pub review_revision: i64,
+    #[builder(default = None)]
+    pub quote: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -240,6 +248,22 @@ impl VerdictRequest {
             Self::Return(input) => input.review_revision,
         }
     }
+
+    const fn relay_act(&self) -> RelayAct {
+        match self {
+            Self::Accept(_) => RelayAct::AcceptTask,
+            Self::Decline(_) => RelayAct::DeclineTask,
+            Self::Return(_) => RelayAct::ReturnTask,
+        }
+    }
+
+    fn quote(&self) -> Option<&str> {
+        match self {
+            Self::Accept(input) => input.quote.as_deref(),
+            Self::Decline(input) => input.quote.as_deref(),
+            Self::Return(input) => input.quote.as_deref(),
+        }
+    }
 }
 
 struct PreparedVerdict {
@@ -331,7 +355,7 @@ async fn decide_task_verdict(
     target: TaskTarget<'_>,
     request: VerdictRequest,
 ) -> Result<TaskVerdictOutcome, TaskError> {
-    validate_verdict_request(&request)?;
+    validate_verdict_request(caller, &request)?;
     write
         .begin_operation(caller, request.operation(), target.into())
         .await??;
@@ -348,7 +372,10 @@ async fn decide_task_verdict(
     apply_verdict(write, caller, target, &task, request).await
 }
 
-fn validate_verdict_request(request: &VerdictRequest) -> Result<(), TaskError> {
+fn validate_verdict_request(caller: &Caller, request: &VerdictRequest) -> Result<(), TaskError> {
+    if caller.is_agent() {
+        caller.agent()?;
+    }
     if request.version() < 1 {
         return Err(TaskError::Validation {
             field: "version",
@@ -406,8 +433,13 @@ async fn reachability_precheck(
         .await
         .map_err(TaskAccessError::from)?
         .ok_or(TaskAccessError::NotFound)?;
-    caller.person()?;
     Ok(task.space_id)
+}
+
+struct StandingVerdicts {
+    latest: Option<space_task_verdict::Model>,
+    previous_revision: i64,
+    highest_sequence: i64,
 }
 
 async fn apply_verdict(
@@ -417,12 +449,24 @@ async fn apply_verdict(
     task: &space_task::Model,
     request: VerdictRequest,
 ) -> Result<TaskVerdictOutcome, TaskError> {
-    let result_row = load_latest_result(write.transaction(), task, request.version()).await?;
+    let result_row = TaskResultRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_task_version(task.id, task.result_version)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("Done task missing latest result"))?;
+    let (open_request, standing) =
+        lock_request_and_verdicts(write.transaction(), task.id, result_row.id).await?;
     let caller_person_id = require_stored_id(caller.person_id())?;
     let same_party = result_row.person_id == caller_person_id;
-    check_accept_party(write.transaction(), caller, task, &request, same_party).await?;
-    let (open_request, latest_verdict) =
-        lock_request_and_verdict(write.transaction(), task.id, result_row.id).await?;
+    let relay = prepare_relay_verdict(
+        write,
+        caller,
+        (task, &result_row, open_request.as_ref()),
+        &request,
+        same_party,
+    )
+    .await?;
     let payload = prepare_verdict_payload(
         (write, caller),
         task,
@@ -431,14 +475,14 @@ async fn apply_verdict(
         same_party,
     )
     .await?;
-    let current_revision = latest_verdict.as_ref().map_or(0, |row| row.sequence);
-    if let Some(standing) = latest_verdict.as_ref().filter(|row| {
+    let current_revision = standing.latest.as_ref().map_or(0, |row| row.sequence);
+    if let Some(first) = standing.latest.as_ref().filter(|row| {
         is_same_person_repeat(
             row,
             caller_person_id,
             &payload,
             request.review_revision(),
-            current_revision,
+            (current_revision, standing.previous_revision),
         )
     }) {
         write.finish_without_record();
@@ -446,7 +490,7 @@ async fn apply_verdict(
             write.transaction(),
             (write.state(), caller),
             (task, &result_row),
-            (standing.clone(), current_revision),
+            (first.clone(), current_revision),
         )
         .await;
     }
@@ -457,7 +501,7 @@ async fn apply_verdict(
             task,
             &result_row,
             open_request.as_ref(),
-            latest_verdict.as_ref(),
+            standing.latest.as_ref(),
         ),
         (request.review_revision(), current_revision, payload.verdict),
     )
@@ -465,77 +509,151 @@ async fn apply_verdict(
     persist_verdict(
         write,
         caller,
-        (task, &result_row, open_request, latest_verdict.as_ref()),
-        (&request, &payload, current_revision + 1),
+        (task, &result_row, open_request, standing.latest.as_ref()),
+        (&request, &payload, relay.as_ref(), standing.highest_sequence + 1),
     )
     .await
 }
 
-async fn lock_request_and_verdict(
+async fn prepare_relay_verdict(
+    write: &Write<'_>,
+    caller: &Caller,
+    (task, result_row, open_request): (
+        &space_task::Model,
+        &space_task_result::Model,
+        Option<&space_person_request::Model>,
+    ),
+    request: &VerdictRequest,
+    same_party: bool,
+) -> Result<Option<RelayContext>, TaskError> {
+    let relay_target = RelayTarget::Result {
+        task,
+        version: request.version(),
+        request: open_request,
+    };
+    let sign_in = relay_gate(
+        write,
+        caller,
+        relay_target,
+        (request.quote().is_some(), request.relay_act()),
+    )
+    .await
+    .map_err(task_relay_error)?;
+    check_latest_version(write, caller, (task, open_request), request).await?;
+    check_accept_party(write, caller, (task, open_request), request, same_party).await?;
+    check_making_agent_accept(write, caller, (task, result_row, open_request), request).await?;
+    relay_words(
+        write,
+        caller,
+        RelayTarget::Result {
+            task,
+            version: result_row.version,
+            request: open_request,
+        },
+        (sign_in, request.quote().map(str::to_owned), request.relay_act()),
+    )
+    .await
+    .map_err(task_relay_error)
+}
+
+async fn lock_request_and_verdicts(
     transaction: &DatabaseTransaction,
     task_id: Uuid,
     result_id: Uuid,
-) -> Result<
-    (
-        Option<space_person_request::Model>,
-        Option<space_task_verdict::Model>,
-    ),
-    TaskError,
-> {
+) -> Result<(Option<space_person_request::Model>, StandingVerdicts), TaskError> {
     let open_request = PersonRequestRepository::builder()
         .connection(transaction)
         .build()
         .lock_open_result_for_task(task_id)
         .await?;
-    let latest_verdict = TaskVerdictRepository::builder()
+    let all = TaskVerdictRepository::builder()
         .connection(transaction)
         .build()
-        .latest_for_result(result_id)
+        .for_results(&[result_id])
         .await?;
-    Ok((open_request, latest_verdict))
+    let highest_sequence = all.last().map_or(0, |row| row.sequence);
+    let ids: Vec<Uuid> = all.iter().map(|row| row.id).collect();
+    let relays = RequestRelayRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(&ids)
+        .await?;
+    let mut standing: Vec<_> = all
+        .into_iter()
+        .filter(|row| {
+            !relays
+                .iter()
+                .any(|relay| relay.id == row.id && relay.voided_at.is_some())
+        })
+        .collect();
+    let latest = standing.pop();
+    let previous_revision = standing.last().map_or(0, |row| row.sequence);
+    Ok((
+        open_request,
+        StandingVerdicts {
+            latest,
+            previous_revision,
+            highest_sequence,
+        },
+    ))
 }
 
-async fn load_latest_result(
-    transaction: &DatabaseTransaction,
-    task: &space_task::Model,
-    given_version: i64,
-) -> Result<space_task_result::Model, TaskError> {
-    let result_row = TaskResultRepository::builder()
-        .connection(transaction)
-        .build()
-        .by_task_version(task.id, task.result_version)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("Done task missing latest result"))?;
-    if given_version != task.result_version {
-        let key = format_key(KeyKind::Task, task.number);
-        return Err(TaskError::VersionChanged(format!(
-            "Nothing was recorded. {key}'s result is at v{}; the answer was for v{given_version}.",
-            task.result_version
-        )));
+async fn check_latest_version(
+    write: &Write<'_>,
+    caller: &Caller,
+    (task, open_request): (&space_task::Model, Option<&space_person_request::Model>),
+    request: &VerdictRequest,
+) -> Result<(), TaskError> {
+    let given_version = request.version();
+    if given_version == task.result_version {
+        return Ok(());
     }
-    Ok(result_row)
+    let key = format_key(KeyKind::Task, task.number);
+    let base = format!(
+        "Nothing was recorded. {key}'s result is at v{}; the answer was for v{given_version}.",
+        task.result_version
+    );
+    if !caller.is_agent() {
+        return Err(TaskError::VersionChanged(base));
+    }
+    let target = RelayTarget::Result {
+        task,
+        version: task.result_version,
+        request: open_request,
+    };
+    let words = refusal_words(write, caller, target, request.relay_act())
+        .await
+        .map_err(task_relay_error)?;
+    Err(TaskError::VersionChanged(format!(
+        "{base} {} reviews v{} at {}.",
+        words.person, task.result_version, words.link
+    )))
 }
 
 async fn check_accept_party(
-    transaction: &DatabaseTransaction,
+    write: &Write<'_>,
     caller: &Caller,
-    task: &space_task::Model,
+    (task, open_request): (&space_task::Model, Option<&space_person_request::Model>),
     request: &VerdictRequest,
     same_party: bool,
 ) -> Result<(), TaskError> {
     if !matches!(request, VerdictRequest::Accept(_)) || !same_party {
         return Ok(());
     }
-    let role = role_in_space(transaction, caller, &task.space_id.to_string())
-        .await
-        .map_err(TaskAccessError::from)?
-        .ok_or(TaskAccessError::NotFound)?;
+    let role = read_role(
+        write.transaction(),
+        caller.person_id(),
+        &task.space_id.to_string(),
+    )
+    .await
+    .map_err(TaskAccessError::from)?
+    .ok_or(TaskAccessError::NotFound)?;
     if role != SpaceRole::Contributor {
         return Ok(());
     }
     let key = format_key(KeyKind::Task, task.number);
     let mut names = people_names(
-        transaction,
+        write.transaction(),
         &caller.tenant_id,
         &[caller.person_id().to_owned()],
     )
@@ -543,11 +661,74 @@ async fn check_accept_party(
     let person = names
         .remove(caller.person_id())
         .ok_or_else(|| anyhow::anyhow!("Missing caller person name"))?;
-    let space = space_identity(transaction, &task.space_id.to_string()).await?;
+    let space = space_identity(write.transaction(), &task.space_id.to_string()).await?;
+    let link = if caller.is_agent() {
+        let target = RelayTarget::Result {
+            task,
+            version: task.result_version,
+            request: open_request,
+        };
+        let words = refusal_words(write, caller, target, RelayAct::AcceptTask)
+            .await
+            .map_err(task_relay_error)?;
+        format!(" at {}", words.link)
+    } else {
+        String::new()
+    };
     Err(TaskError::OwnPartyAccept(format!(
-        "{key}'s result isn't accepted yet. {person}'s own agent made it, so an owner or admin of {} accepts it.",
-        space.name
+        "{key}'s result isn't accepted yet. {person}'s own agent made it, so an owner or admin of {}{link}.",
+        format!("{} accepts it", space.name)
     )))
+}
+
+async fn check_making_agent_accept(
+    write: &Write<'_>,
+    caller: &Caller,
+    (task, result_row, open_request): (
+        &space_task::Model,
+        &space_task_result::Model,
+        Option<&space_person_request::Model>,
+    ),
+    request: &VerdictRequest,
+) -> Result<(), TaskError> {
+    if !caller.is_agent()
+        || !matches!(request, VerdictRequest::Accept(_))
+        || caller.agent_id() != Some(result_row.agent_id)
+    {
+        return Ok(());
+    }
+    let target = RelayTarget::Result {
+        task,
+        version: result_row.version,
+        request: open_request,
+    };
+    let words = refusal_words(write, caller, target, RelayAct::AcceptTask)
+        .await
+        .map_err(task_relay_error)?;
+    Err(TaskError::RelayNotAllowed(format!(
+        "{} {} made it, so {} accepts it at {} or through another of their agents.",
+        words.prefix, words.agent, words.person, words.link
+    )))
+}
+
+fn task_relay_error(error: PersonRequestError) -> TaskError {
+    match error {
+        PersonRequestError::Caller(error) => TaskError::Caller(error),
+        PersonRequestError::Database(error) => TaskError::Database(error),
+        PersonRequestError::NotFound => TaskError::NotFound,
+        PersonRequestError::RelayNotAllowed(detail) => TaskError::RelayNotAllowed(detail),
+        PersonRequestError::TooManyCharacters { field, .. } => TaskError::Validation {
+            field,
+            code: "too_long",
+            detail: error.to_string(),
+        },
+        PersonRequestError::Validation { field, detail } => TaskError::Validation {
+            field,
+            code: "invalid",
+            detail,
+        },
+        other => TaskError::Internal(anyhow::anyhow!(other)),
+    }
 }
 
 async fn prepare_verdict_payload(
@@ -610,11 +791,10 @@ fn is_same_person_repeat(
     caller_person_id: Uuid,
     payload: &PreparedVerdict,
     expected_revision: i64,
-    current_revision: i64,
+    (current_revision, previous_revision): (i64, i64),
 ) -> bool {
     standing.decided_by == caller_person_id
-        && (expected_revision == current_revision
-            || expected_revision == current_revision.saturating_sub(1))
+        && (expected_revision == current_revision || expected_revision == previous_revision)
         && standing.verdict == payload.verdict.as_str()
         && standing.reason == payload.reason
         && standing.return_tag.as_deref() == payload.return_tag.map(TaskReturnTag::as_str)
@@ -716,7 +896,12 @@ async fn persist_verdict(
         Option<space_person_request::Model>,
         Option<&space_task_verdict::Model>,
     ),
-    (request, payload, sequence): (&VerdictRequest, &PreparedVerdict, i64),
+    (request, payload, relay, sequence): (
+        &VerdictRequest,
+        &PreparedVerdict,
+        Option<&RelayContext>,
+        i64,
+    ),
 ) -> Result<TaskVerdictOutcome, TaskError> {
     let now = write.now_millis()?;
     let now_db = stored_time(now)?;
@@ -745,6 +930,21 @@ async fn persist_verdict(
             updated_at: Set(now_db),
         })
         .await?;
+    if let Some(relay) = relay {
+        relay
+            .record(
+                write,
+                caller,
+                RelayTarget::Result {
+                    task,
+                    version: result_row.version,
+                    request: open_request.as_ref(),
+                },
+                (None, inserted.id, request.relay_act(), None, None),
+            )
+            .await
+            .map_err(task_relay_error)?;
+    }
     queue_acceptance_arrival(write, caller, (task, result_row), payload.verdict, now_db)?;
     TaskResultRepository::builder()
         .connection(write.transaction())

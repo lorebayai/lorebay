@@ -114,6 +114,8 @@ pub enum TaskError {
     OwnPartyAccept(String),
     #[error(transparent)]
     Passage(#[from] TaskPassageError),
+    #[error("{0}")]
+    RelayNotAllowed(String),
     #[error("Nothing was recorded. {key}'s result is at v{latest}; the answer was for v{given}.")]
     ResultChanged {
         key: String,
@@ -626,6 +628,7 @@ impl TaskError {
             Self::OtherSponsor(_) => "task.other_sponsor",
             Self::OwnPartyAccept(_) => "access.role_not_allowed",
             Self::Passage(error) => error.code(),
+            Self::RelayNotAllowed(_) => "request.relay_not_allowed",
             Self::CheckpointNotFound => "checkpoint.not_found",
             Self::VerifiedItemNotFound => "verified_item.not_found",
             Self::ResultChanged { .. } => "task.result_changed",

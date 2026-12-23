@@ -206,7 +206,9 @@ pub async fn reject_person_request(
     .await?;
     if let Some(relay) = &relay {
         let recorded = (Some(proposal_id), decision.0, RelayAct::Decline, None, None);
-        relay.record(write, caller, &parent, recorded).await?;
+        relay
+            .record(write, caller, RelayTarget::Request(&parent), recorded)
+            .await?;
         removed.extend(relay.removed.iter().cloned());
     }
     let request = finish_decision(
@@ -1206,7 +1208,7 @@ async fn persist_approval(
             .record(
                 write,
                 caller,
-                parent,
+                RelayTarget::Entry(parent, entry),
                 (
                     Some(proposal_id),
                     decision.0,
@@ -1244,8 +1246,7 @@ async fn decision_relay(
         super::request_relays::relay_context(
             write,
             caller,
-            &locked.parent,
-            RelayTarget::Entry(&locked.entry),
+            RelayTarget::Entry(&locked.parent, &locked.entry),
             (
                 quote,
                 if operation == WriteOperation::ApprovePersonRequest {

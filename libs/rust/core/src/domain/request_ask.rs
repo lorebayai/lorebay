@@ -277,6 +277,28 @@ pub(crate) async fn space_request_destination(
     space_id: Uuid,
     number: i64,
 ) -> Result<String, PersonRequestError> {
+    let key = format_key(KeyKind::Request, number);
+    space_record_destination(transaction, web_base, tenant_id, space_id, ("requests", &key)).await
+}
+
+pub(crate) async fn space_task_destination(
+    transaction: &DatabaseTransaction,
+    web_base: &str,
+    tenant_id: &str,
+    space_id: Uuid,
+    number: i64,
+) -> Result<String, PersonRequestError> {
+    let key = format_key(KeyKind::Task, number);
+    space_record_destination(transaction, web_base, tenant_id, space_id, ("tasks", &key)).await
+}
+
+async fn space_record_destination(
+    transaction: &DatabaseTransaction,
+    web_base: &str,
+    tenant_id: &str,
+    space_id: Uuid,
+    (segment, record_key): (&str, &str),
+) -> Result<String, PersonRequestError> {
     let key = tenant_id.to_owned();
     let namespace = super::tenants_by_id(transaction, from_ref(&key))
         .await
@@ -290,9 +312,8 @@ pub(crate) async fn space_request_destination(
         .await?
         .remove(&space_id)
         .ok_or(PersonRequestError::NotFound)?;
-    let key = format_key(KeyKind::Request, number);
     Ok(format!(
-        "{}/requests/{key}",
+        "{}/{segment}/{record_key}",
         space_address(web_base, &namespace.slug, &space.slug)
     ))
 }

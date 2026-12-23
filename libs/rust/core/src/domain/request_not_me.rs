@@ -595,8 +595,8 @@ async fn not_me_proposal(
         return hold_not_me(write, caller, &locked.parent, relay.id).await;
     }
     let act = (quote, RelayAct::TakeBack);
-    let target = RelayTarget::Entry(&locked.entry);
-    let context = relay_context(write, caller, &locked.parent, target, act).await?;
+    let target = RelayTarget::Entry(&locked.parent, &locked.entry);
+    let context = relay_context(write, caller, target, act).await?;
     let removed = context.map_or_else(Vec::new, |context| context.removed);
     finish_not_me(write, caller, locked, relay, removed).await
 }
@@ -762,7 +762,7 @@ async fn not_me_decision(
         return hold_not_me(write, caller, &row, relay.id).await;
     }
     let act = (quote, RelayAct::TakeBack);
-    let context = relay_context(write, caller, &row, RelayTarget::Request(&row), act).await?;
+    let context = relay_context(write, caller, RelayTarget::Request(&row), act).await?;
     let removed = context.map_or_else(Vec::new, |context| context.removed);
     let at = write.now_millis()?;
     let before = row.clone();

@@ -111,8 +111,7 @@ pub async fn not_me_knowledge(
     let sign_in = relay_gate(
         write,
         caller,
-        &context.locked.parent,
-        RelayTarget::Entry(&context.locked.entry),
+        RelayTarget::Entry(&context.locked.parent, &context.locked.entry),
         (input.quote.is_some(), RelayAct::TakeBack),
     )
     .await?;
@@ -124,8 +123,7 @@ pub async fn not_me_knowledge(
     let words = relay_words(
         write,
         caller,
-        &context.locked.parent,
-        RelayTarget::Entry(&context.locked.entry),
+        RelayTarget::Entry(&context.locked.parent, &context.locked.entry),
         (sign_in, input.quote, RelayAct::TakeBack),
     )
     .await?;
