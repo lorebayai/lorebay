@@ -37,9 +37,8 @@ that uses SeaORM.
   column names, the `schema` helpers and `SchemaManager`.
 - Until its crate's migration set freezes, a schema change edits the
   table's own migration, and local stacks reset their volumes. An OSS set
-  freezes at the earlier of its first public release and a `frozen` marker
-  in `lorebay-database`; a Host's own set freezes at that Host's first
-  deploy.
+  freezes when `libs/rust/database` holds the `frozen` marker; a Host's own
+  set at that Host's first deploy to a database that must be kept.
 - Once frozen, a migration merged to `main` is never edited, renamed or
   reordered. A schema change is a new migration.
 - Every migration keeps the previous release working, because both releases
@@ -97,7 +96,7 @@ that uses SeaORM.
 | Times | `timestamptz` | Stored in UTC; order is never inferred from IDs |
 | Enumerations | `text` with a CHECK listing the values | `DeriveActiveEnum` with string values on the Rust side |
 | Keys of an open set defined in code, such as notification types | `text` with a CHECK on format and length | Code validates the values, so adding one needs no migration |
-| Bounded text | `text` with a CHECK on its length | The same limit as the API's validation |
+| Bounded text | `text` with a CHECK on its length | The ceiling of the API's limit |
 | Opaque structured data | `jsonb` | Only for data no query filters or sorts on |
 
 - CHECKs are portable: none uses a regular expression or a Postgres-only
@@ -135,6 +134,10 @@ Queries use the first of these that can express them:
 - A raw-SQL exception uses
   `#[expect(clippy::disallowed_methods, reason = "...")]` on the narrowest
   item, with a reason naming the missing builder capability.
+- A new query seeks an index by its leading columns, `tenant_id` first where
+  the index has it. The pull request shows its plan, such as SQLite's
+  `EXPLAIN QUERY PLAN`; a `SCAN` of a stored table needs a reason, such as a
+  retention sweep or a list read in index order.
 - Queries never run once per row when a bulk form exists: read with
   `is_in`, write with `insert_many`, upsert with `on_conflict`, update and
   delete by predicate, and aggregate in SQL. Inputs are deduplicated before
@@ -148,6 +151,8 @@ Queries use the first of these that can express them:
   after the commit.
 - A read-modify-write locks the rows it changes with `lock_exclusive`
   (`FOR UPDATE`). Workers claim queued rows with `FOR UPDATE SKIP LOCKED`.
+- All writers of the same rows take their locks in one order. An insert also
+  locks each row it references, with `FOR KEY SHARE`.
 - A lock on a row that other tables reference, taken without deleting the
   row or changing its key, is `FOR NO KEY UPDATE`, so inserts whose foreign
   keys reference the row do not wait for it.
@@ -159,7 +164,6 @@ Queries use the first of these that can express them:
 
 ## Tests
 
-- Integration scenarios run the service against a fresh database per test,
-  on SQLite and on a Testcontainers Postgres 18 where the crate's tables
-  run on both ([testing.md](testing.md#black-box)). The start helper applies migrations
+- Integration tests run against a fresh database per test, on the databases
+  [testing.md](testing.md#databases) sets. The start helper applies migrations
   through `run`, as production does.

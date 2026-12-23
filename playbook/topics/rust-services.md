@@ -84,10 +84,11 @@ clients:
   service is a Host's server, such as `LOREBAY` for `lorebayd` in
   `services/daemon`, and otherwise its folder name in upper snake case:
   `services/media-api` reads `MEDIA_API__<SECTION>__<FIELD>`.
-- `Config` holds `profile: EnvProfile`, each lib's settings under the section
-  name its README uses (`telemetry`, `http`, `auth`), the `database` section
-  of [seaorm.md](seaorm.md#dependencies) when the service stores data, and
-  the service's own keys.
+- In a service that isn't a Host's server, `Config` holds
+  `profile: EnvProfile`, each lib's settings under the section name its README
+  uses (`telemetry`, `http`, `auth`), the `database` section of
+  [seaorm.md](seaorm.md#dependencies) when the service stores data, and the
+  service's own keys. A Host's server takes lorebay-server's `ServerConfig`.
 - A service that isn't a Host's server binds `listen_address`, which
   defaults to `0.0.0.0:8080`. One that serves BFF-only routes beside public
   ones also binds `internal_listen_address`, which defaults to

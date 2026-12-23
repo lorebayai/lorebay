@@ -39,10 +39,11 @@
 
 - Rust checks must use stock stable rustfmt and Clippy. A new convention
   must have a stock check unless this fragment states why it stays unchecked.
-- Authors must run affected projects' `moon run <project>:format` and
-  `moon run <project>:lint` from the repo root, and tests the change adds or
-  edits by name, following [contribution.md](../core/contribution.md#ci).
-  Tools must inherit only `format`, `lint` and `build`, with no `test` task.
+- Authors must run `cargo fmt` and the tests the change adds or edits, by
+  name, or `cargo check` where none compiles the changed crate, following
+  [contribution.md](../core/contribution.md#ci). CI runs Clippy;
+  `moon run <project>:lint` reproduces its failure.
+- Tools must inherit only `format`, `lint` and `build`, with no `test` task.
 - The shared `format`, `lint` and `build` tasks in `.moon/tasks/rust.yml`,
   `test` in `rust-test.yml` and `integration` in `rust-integration.yml` take
   the `src/**/*` and `Cargo.toml` of every `dependsOn` crate through the
@@ -64,10 +65,11 @@
   workspace still resolves.
 - Formatting fixes should use `cargo fmt`; automatic lint fixes should use
   `cargo clippy --fix`. Authors must review automatic fixes and rerun the
-  corresponding moon checks.
+  corresponding checks.
 - Code must pass the workspace lint policy in the
   [root manifest](../../Cargo.toml) and [Clippy settings](../../clippy.toml),
-  including the lint task's `-D warnings`.
+  including the lint task's `-D warnings`. Every rustc and Cargo warning is
+  an error too, including one that was there before the change.
 - Code must not use unsafe code; the workspace forbids it.
 - Production code must not use `unwrap`, `expect`, `panic!`, `todo!`,
   `unimplemented!` or `unreachable!`, or leave `dbg!`, stdout or stderr
@@ -133,9 +135,43 @@
   Functions must have at most one boolean parameter
   (`clippy::fn_params_excessive_bools`), and structs must have at most three
   boolean fields (`clippy::struct_excessive_bools`).
-- Tunables, identifiers and shared literals must be named constants. This
-  rule stays unchecked because stock tools cannot distinguish those values
-  from incidental literals.
+- Identifiers and shared literals must be named constants. This rule stays
+  unchecked because stock tools cannot distinguish those values from
+  incidental literals.
 - Code should prefer iterators over indexed loops, `?` over
   error-propagating `match`, `Option` combinators over manual unwrapping,
   and `From` or `Into` over custom `to_*` conversions.
+
+## Numbers are settings
+
+- A limit, timeout, interval, retention, lifetime, size, count or rate a
+  change adds must be a setting with a default; an empty configuration works.
+- Settings are grouped by what an owner thinks about, in the shared server
+  library. A crate must take only the values it reads, never the whole
+  configuration, another crate's section or the environment, and must check
+  them itself where it builds them, relations included. The top must hold no
+  other crate's rules.
+- Such a number may be a named constant only when changing it breaks a
+  protocol, a stored format, a cryptographic size, a third party's limit or
+  correctness between servers. A one-line comment must say which. A text
+  length is no exception: it is a setting below the ceiling the database
+  checks.
+- What differs by organization must go through Entitlements. Text people read
+  must take the number from the setting.
+
+## IDs and names
+
+- Slugs, usernames and keys are for addresses and text people read. Anything
+  stored, checked, compared, bound into a token, given to a job or saved by a
+  client must use the ID. What a client saves must also be kept apart by
+  organization.
+- Every API route, MCP tool and command a change adds that takes a name must
+  take the ID too and return it. An ID that finds nothing must not be tried as
+  a name, and an ID and a name of different records must be refused.
+- A slug or username a namespace gave up must not go to another namespace.
+- The author and the reviewer must answer: what happens after a rename, after
+  a stranger asks for the old name, after the person leaves, and for someone
+  in two organizations?
+
+Both sections stay unchecked: stock tools can't tell a setting or a name from
+another value.
