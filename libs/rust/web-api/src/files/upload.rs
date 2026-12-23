@@ -78,7 +78,7 @@ struct UploadProgress {
         (status = 403, description = "access.role_not_allowed; task.agent_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 408, description = "request.timeout", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "file.part_changed; file.store_ended; file.store_incomplete; file.version_deleted; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "file.part_changed; file.store_ended; file.store_incomplete; file.version_deleted; task.canceled; task.failed; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "file.larger_than_declared; validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "file.secret_found; file.scan_unfinished; file.part_misaligned; validation.failed (sent below the received bytes, or malformed Idempotency-Key or Idempotency-Item); idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),

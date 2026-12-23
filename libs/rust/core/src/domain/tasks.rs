@@ -531,6 +531,21 @@ fn visible_state_reason(
     }
 }
 
+/// The state reason a read would show this caller, which hides a duplicate of a task they can't read.
+pub(super) async fn readable_state_reason(
+    (state, caller): (&LibraryState, &Caller),
+    handle: OperationHandle<'_>,
+    task: &task::Model,
+) -> anyhow::Result<Option<String>> {
+    let parents = parents_for((state, Some(caller)), handle, from_ref(task)).await?;
+    let cancel_of = task.cancel_of.and_then(|id| parents.get(&id).cloned());
+    let cancel_reason = stored_cancellation(task, cancel_of)?;
+    Ok(visible_state_reason(
+        task.state_reason.clone(),
+        cancel_reason.as_ref(),
+    ))
+}
+
 fn stored_failure(task: &task::Model) -> Option<TaskFailure> {
     (task.state == "failed").then(|| TaskFailure {
         reason: task.state_reason.clone().unwrap_or_default(),

@@ -2063,7 +2063,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             env,
                         )
                         # change_task enrolls an untracked working task and ignores a planned one.
-                        for tid, state in (("t-invalid", "working"), ("t-change-planned", "planned")):
+                        for tid, state in (("t-invalid", "working"), ("t-failed", "working"), ("t-ended", "working"), ("t-change-planned", "planned")):
                             _run_hook(
                                 "post-tool-use",
                                 {
@@ -2136,10 +2136,12 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             env,
                         )
                         tracked = set(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-1"]["tasks"])
-                        self.assertEqual(tracked, {"t-1", "t-parent", "t-invalid", "t-held", "t-planned", "t-lapsed"})
+                        self.assertEqual(tracked, {"t-1", "t-parent", "t-invalid", "t-failed", "t-ended", "t-held", "t-planned", "t-lapsed"})
 
                         delay_state["outcomes"] = {
                             "t-invalid": (409, {"code": "task.state_invalid", "detail": "Task is done."}),
+                            "t-failed": (409, {"code": "task.failed", "detail": "Task failed."}),
+                            "t-ended": (409, {"code": "task.canceled", "detail": "Task was canceled."}),
                             "t-held": (409, {"code": "task.held", "detail": "Task is held elsewhere."}),
                             "t-planned": (
                                 200,

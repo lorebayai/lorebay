@@ -1,6 +1,7 @@
 use crate::helpers as api_helpers;
 use crate::helpers::done_result;
 use crate::idempotency;
+use chrono::DateTime;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -201,7 +202,7 @@ async fn add_checkpoint_refuses_when_task_is_done() {
 }
 
 #[tokio::test]
-async fn add_checkpoint_fails_with_state_hint_for_planned_and_final_tasks() {
+async fn add_checkpoint_fails_with_state_hint_when_task_is_planned() {
     let (server, person, agent) = setup().await;
     let parent = create(&server, &agent, SPACE, "Planning work").await;
     let planned = plan(&server, &agent, &parent, "Planned work").await;
@@ -217,9 +218,6 @@ async fn add_checkpoint_fails_with_state_hint_for_planned_and_final_tasks() {
         read(&server, &person, &task_key(2)).await["state"],
         "planned"
     );
-    for state in ["failed", "canceled"] {
-        assert_final_task_writes_refused(&server, &person, &agent, state).await;
-    }
     server.stop().await;
 }
 
@@ -250,44 +248,57 @@ async fn assert_checkpoint_refused(
     );
 }
 
-async fn assert_final_task_writes_refused(
-    server: &Server,
-    person: &Value,
-    agent: &Value,
-    state: &str,
-) {
-    let task = create(server, agent, SPACE, "Final work").await;
-    let final_task = change(
-        server,
-        agent,
-        &task,
-        if state == "canceled" {
-            json!({"state":state, "reason":{"code":"stopped","words":"Stopped"}})
+#[tokio::test]
+async fn task_writes_say_how_task_ended_when_it_failed_or_was_canceled() {
+    let (server, person, agent) = setup().await;
+    space_member(&server, &person, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let bob_agent = authorize_for(&server, &bob, "Bob agent").await;
+    for state in ["failed", "canceled"] {
+        let task = create(&server, &agent, SPACE, "Final work").await;
+        let key = task["key"].as_str().unwrap();
+        let changes = json!({"state":state, "state_reason":"Stopped."});
+        change(&server, &agent, &task, changes).await;
+        let ended = read(&server, &person, key).await;
+        let at = DateTime::parse_from_rfc3339(ended["ended_at"].as_str().unwrap())
+            .unwrap()
+            .format("%b %-d, %H:%M UTC");
+        let expected = if state == "failed" {
+            format!(
+                "{key} failed at {at}: Stopped. Retry it by starting a new task linked to {key}."
+            )
         } else {
-            json!({"state":state, "state_reason":"Stopped"})
-        },
-    )
-    .await;
-    let expected = format!("Operation is not allowed while the task is {state}; create a new task");
-    assert_checkpoint_refused(server, person, agent, &task, &expected).await;
-    let update_refusal = assert_problem(
-        change_request(
-            server,
-            agent,
-            SPACE,
-            task["task_id"].as_str().unwrap(),
-            json!({"result":{"headline":"Forbidden change"}}),
-        )
-        .await,
-        StatusCode::CONFLICT,
-        "task.state_invalid",
-    )
-    .await;
-    assert_eq!(update_refusal["detail"], expected);
-    assert_eq!(
-        read(server, person, task["key"].as_str().unwrap()).await,
-        final_task
-    );
+            format!(
+                "{key} was canceled by Research agent at {at}: Research agent won't do this. Record follow-up work by starting a new task."
+            )
+        };
+        let path = format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap());
+        for (tokens, method, suffix, body) in [
+            (&agent, Method::POST, "/claim", Value::Null),
+            (
+                &agent,
+                Method::POST,
+                "/checkpoints",
+                json!({"headline":"Late"}),
+            ),
+            (&agent, Method::PATCH, "", json!({"title":"Late"})),
+            (&agent, Method::POST, "/finish", json!({"state":"done"})),
+            (
+                &bob_agent,
+                Method::POST,
+                "/checkpoints",
+                json!({"headline":"Late"}),
+            ),
+        ] {
+            let response = request(&server, tokens, method, &format!("{path}{suffix}"), body).await;
+            let code = format!("task.{state}");
+            let refusal = assert_problem(response, StatusCode::CONFLICT, &code).await;
+            assert_eq!(refusal["detail"], expected);
+        }
+        assert_eq!(read(&server, &person, key).await, ended);
+        assert_eq!(outline(&server, &person, key).await, json!([]));
+    }
+    server.stop().await;
 }
 
 #[tokio::test]

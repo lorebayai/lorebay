@@ -20,7 +20,7 @@ use super::key::{KeyKind, format_key};
 use super::request_arrivals::NewArrival;
 use super::space_hold::{EffectiveClaim, HoldEpisodes, effective_claim};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
-use super::task_access::{TaskAction, check_task};
+use super::task_access::{TaskAction, check_task, ended_refusal};
 use super::tasks::{TaskError, TaskTarget, TaskWrite};
 use super::tenants::lock_live_job_tenant;
 use crate::entity::{space, space_goal, space_person_request as request, space_task as task};
@@ -47,6 +47,7 @@ const DAY_MS: i64 = 86_400_000;
 pub type LapseCursor = (Option<DateTime<Utc>>, Uuid);
 
 const LAPSE_PAGE_SIZE: u64 = 32;
+const LAPSE_FAILURE: &str = "Ended without a result: nothing recorded for 24 h";
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -443,7 +444,9 @@ async fn renew_with(
     if matches!(mode, LeaseRenewal::LeaseOnly) && row.state != "working" {
         return Ok(());
     }
-    require_live_claim(write, caller, row, now).await?;
+    if let Err(error) = require_live_claim(write, caller, row, now).await {
+        return Err(lapsed_refusal(write, caller, (row, now), error).await?);
+    }
     let before = current_flags(write, row, now).await?;
     let session_moved = if matches!(mode, LeaseRenewal::HolderWrite) {
         let prev_session = row.holding_sign_in_id.zip(row.holding_session_key.clone());
@@ -470,6 +473,37 @@ async fn renew_with(
         write.queue_arrival_move(row);
     }
     Ok(())
+}
+
+/// Names the failure the lapse job has yet to apply, for the calls a failed task refuses.
+async fn lapsed_refusal(
+    write: &Write<'_>,
+    caller: &Caller,
+    (row, now): (&task::Model, i64),
+    error: super::TaskAccessError,
+) -> Result<super::TaskAccessError, super::TaskAccessError> {
+    let failing =
+        matches!(&error, super::TaskAccessError::StateInvalid(state) if state == "failed");
+    // A task planning a child or asking a person keeps the state refusal.
+    if !failing
+        || matches!(
+            write.task_operation()?,
+            WriteOperation::AskApproval
+                | WriteOperation::AskQuestion
+                | WriteOperation::CreateTask
+                | WriteOperation::SubmitPersonRequest
+        )
+    {
+        return Ok(error);
+    }
+    let mut ended = row.clone();
+    ended.state = "failed".into();
+    ended.ended_at = current_claim(write, row, now)
+        .await?
+        .and_then(|claim| claim.grace_ends_at)
+        .map(Into::into);
+    ended.state_reason = Some(LAPSE_FAILURE.into());
+    ended_refusal((write.state(), write.handle(), caller), &ended, error).await
 }
 
 /// Whether a task's other due Not me settle before its wait reconciles.
@@ -1139,7 +1173,7 @@ async fn lapse_outcome(
         } else {
             row.state = "failed".into();
             row.ended_at = Some(row.state_changed_at);
-            row.state_reason = Some("Ended without a result: nothing recorded for 24 h".into());
+            row.state_reason = Some(LAPSE_FAILURE.into());
             TASK_FINISHED
         }
     })

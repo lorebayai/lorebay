@@ -3,15 +3,17 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use lorebay_core::{
-    Caller, CancelTaskInput, CreatedTask, NewSpace, PersonDetails, SpaceRole, TaskAccessError,
-    TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskError, TaskFailure,
-    TaskFailureInput, TaskFailureSource, TaskFinishInput, TaskFlag, TaskFlagKind, TaskReason,
-    TaskResultDraft, TaskResultInput, TaskState, TenantKind, add_person, add_space_member,
-    cancel_task, change_task, claim_task, create_space_as_owner, delete_task, finish_task,
-    plan_task, read_task_results, renew_task_claim,
+    Caller, CancelTaskInput, CreatedTask, NewCheckpoint, NewSpace, PersonDetails, SpaceRole,
+    TaskAccessError, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskError,
+    TaskFailure, TaskFailureInput, TaskFailureSource, TaskFinishInput, TaskFlag, TaskFlagKind,
+    TaskReason, TaskResultDraft, TaskResultInput, TaskState, TenantKind, add_checkpoint,
+    add_person, add_space_member, cancel_task, change_task, claim_task, create_space_as_owner,
+    delete_task, finish_task, plan_task, read_task_results, renew_task_claim,
 };
 use tokio::sync::mpsc;
 
+use super::add_space_admin;
+use super::declined_duplicates::refused_state;
 use super::helpers::{Fixture, Gates, Pause, SPACE, next_pid, target, with_postgres};
 
 #[tokio::test]
@@ -593,7 +595,7 @@ async fn lease_lifecycle(
         .run_write(async |w| claim_task(w, &fixture.agent, target(task)).await)
         .await
         .unwrap_err();
-    assert_eq!(refused.code(), "task.state_invalid");
+    assert_eq!(refused.code(), "task.failed");
     let mut after = None;
     while let Some(next) = state
         .run_write(async |w| lorebay_core::change_lapsed_claims(w, after).await)
@@ -1656,12 +1658,57 @@ async fn lapse_beats_renewal(
     fixture.wait_for_lock(next_pid(&mut pid).await).await;
     pause.release();
     assert!(job.await.unwrap().unwrap().is_some());
-    assert_eq!(
-        writer.await.unwrap().unwrap_err().code(),
-        "task.state_invalid"
-    );
+    assert_eq!(writer.await.unwrap().unwrap_err().code(), "task.failed");
     assert_eq!(
         read_at(state, &fixture.person, task).await.state,
         TaskState::Failed
     );
+}
+
+#[tokio::test]
+async fn add_checkpoint_keeps_role_refusal_when_host_refuses_task_read() {
+    super::helpers::with_sqlite(async |fixture, _| assert_ending_hidden(fixture).await).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "a failed write fails the refusal scenario"
+)]
+async fn assert_ending_hidden(fixture: &Fixture) {
+    fixture.space().await;
+    let bob = Caller {
+        person_id: add_space_admin(fixture, "bob", "Bob").await,
+        agent: None,
+        ..fixture.person.clone()
+    };
+    let other = fixture.agent_named(&bob, "Bob worker").await;
+    let task = fixture.task("Canceled work").await;
+    let input = CancelTaskInput::builder()
+        .reason(TaskCancelReason::Agent {
+            code: TaskCancelCode::NotNeeded,
+            words: TaskReason::try_from("Stopped".to_owned()).unwrap(),
+            of: None,
+        })
+        .build();
+    fixture
+        .state
+        .run_write(async |w| cancel_task(w, &fixture.agent, target(&task), input).await)
+        .await
+        .unwrap();
+    let content = || NewCheckpoint {
+        headline: "Late".to_owned().try_into().unwrap(),
+        body: None,
+        steps: None,
+    };
+    let hidden = refused_state(fixture, task.task_id.expose().to_owned());
+    for (state, code) in [
+        (&hidden, "space.permission_required"),
+        (&fixture.state, "task.canceled"),
+    ] {
+        let refused = state
+            .run_write(async |w| add_checkpoint(w, &other, target(&task), content()).await)
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), code);
+    }
 }
