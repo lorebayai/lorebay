@@ -457,6 +457,7 @@ struct ArrivalContext {
     words_input: ServerWordsInput,
     allowed_agent_spaces: HashSet<Uuid>,
     join_answer_spaces: HashSet<Uuid>,
+    withdrawal_spaces: HashSet<Uuid>,
     eligible_sponsor_spaces: HashSet<Uuid>,
     readable_waiting_spaces: HashSet<Uuid>,
 }
@@ -677,7 +678,7 @@ async fn load_context(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let (allowed_agent_spaces, join_answer_spaces) =
+    let spaces =
         load_agent_arrival_spaces(state, tx, caller, (agent_id, person_id), &space_ids).await?;
     let eligible = WaitingRequestRepository::builder()
         .now(now)
@@ -695,11 +696,21 @@ async fn load_context(
         audience,
         now,
         words_input,
-        allowed_agent_spaces,
-        join_answer_spaces,
+        allowed_agent_spaces: spaces.active,
+        join_answer_spaces: spaces.join_answer,
+        withdrawal_spaces: spaces.withdrawal,
         eligible_sponsor_spaces: eligible.into_iter().collect(),
         readable_waiting_spaces: readable.into_iter().collect(),
     })
+}
+
+/// The agent's spaces its policy lets it read, by what each still tells it.
+#[derive(Default)]
+struct AgentArrivalSpaces {
+    active: HashSet<Uuid>,
+    join_answer: HashSet<Uuid>,
+    /// Every membership, since a space the agent has lost still tells it of a withdrawal.
+    withdrawal: HashSet<Uuid>,
 }
 
 async fn load_agent_arrival_spaces(
@@ -708,35 +719,33 @@ async fn load_agent_arrival_spaces(
     caller: &Caller,
     (agent_id, person_id): (Uuid, Uuid),
     space_ids: &[Uuid],
-) -> Result<(HashSet<Uuid>, HashSet<Uuid>), PersonRequestError> {
+) -> Result<AgentArrivalSpaces, PersonRequestError> {
+    let mut spaces = AgentArrivalSpaces::default();
     if space_ids.is_empty() {
-        return Ok((HashSet::new(), HashSet::new()));
+        return Ok(spaces);
     }
     let memberships = MemberRepository::builder()
         .connection(tx)
         .build()
         .agent_memberships(agent_id, space_ids)
         .await?;
-    let mut allowed = HashSet::new();
-    let mut join_answer = HashSet::new();
     for membership in memberships {
-        if membership.account_id != person_id {
-            continue;
-        }
-        let active = membership.state == "active";
-        let join_eligible = active || matches!(membership.state.as_str(), "pending" | "declined");
-        if !join_eligible
+        if membership.account_id != person_id
             || !allow_waiting_space_policy(state, tx, caller, "list_arrivals", membership.space_id)
                 .await?
         {
             continue;
         }
-        join_answer.insert(membership.space_id);
+        spaces.withdrawal.insert(membership.space_id);
+        let active = membership.state == "active";
+        if active || matches!(membership.state.as_str(), "pending" | "declined") {
+            spaces.join_answer.insert(membership.space_id);
+        }
         if active {
-            allowed.insert(membership.space_id);
+            spaces.active.insert(membership.space_id);
         }
     }
-    Ok((allowed, join_answer))
+    Ok(spaces)
 }
 
 async fn load_lookups(
@@ -1335,9 +1344,8 @@ fn space_reaches_non_request(
     if row.agent_id != Some(context.agent_id) {
         return false;
     }
-    // A space the agent has lost still tells it that its own request was withdrawn.
     if row.kind == "withdrawal" {
-        return true;
+        return context.withdrawal_spaces.contains(&space);
     }
     row.kind == "answer"
         && row

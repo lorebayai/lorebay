@@ -18,8 +18,9 @@ use lorebay_core::{
     answer_request, approve_request, approve_request_in_namespace, archive_space, ask_request,
     cancel_task, decline_request, end_agent_work, list_arrivals, list_person_requests,
     list_task_groups, list_waiting_requests, load_agent_list_facts, lock_tenant_for_person_change,
-    preview_agent_departure, read_person_request, read_person_request_by_id, read_task_by_id,
-    record_agent_call, remove_agent, withdraw_host_request, withdraw_person_request,
+    preview_agent_departure, preview_person_departure, read_person_request,
+    read_person_request_by_id, read_task_by_id, record_agent_call, remove_agent,
+    withdraw_host_request, withdraw_person_request,
 };
 use sea_orm::sea_query::{Alias, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, TransactionTrait};
@@ -28,8 +29,8 @@ use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use super::super::helpers::{
-    Fixture, Gate, Gates, PERSON_ID, Pause, SPACE, TENANT_ID, change_space_member_role, filters,
-    next_pid, rm_person, target, wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gate, Gates, PERSON_ID, Pause, RefuseRead, SPACE, TENANT_ID, change_space_member_role,
+    filters, next_pid, rm_person, space_uuid, target, wait_for_events, with_postgres, with_sqlite,
 };
 use super::super::task_claims::StepClock;
 use super::questions::{backdate, change_result, request_events, settlement_job_with};
@@ -976,6 +977,26 @@ async fn approves_once(fixture: &Fixture) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn approve_request_names_decider_and_page_to_asking_agent() {
+    with_postgres(async |fixture| names_decider(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| names_decider(fixture).await.unwrap()).await;
+}
+
+async fn names_decider(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    let (state, _) = registered_people(fixture, None);
+    let id = ask_outside(&state, &fixture.agent, &bob).await?;
+    let error = approve_outside(&state, &fixture.agent, &id)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("Only bob can decide this"), "{error}");
+    assert!(error.contains(&format!("&request={id}")), "{error}");
+    Ok(())
+}
+
 async fn arrival_words(state: &LibraryState, agent: &Caller) -> anyhow::Result<Vec<String>> {
     let arrivals = list_arrivals(state, agent, None).await?;
     Ok(arrivals
@@ -996,8 +1017,22 @@ async fn shows_details(fixture: &Fixture) -> anyhow::Result<()> {
     let bob = person(fixture, "bob").await?;
     let carol = person(fixture, "carol").await?;
     let (state, _) = registered_people(fixture, None);
+    arrival_words(&state, &fixture.agent).await?;
     let id = ask_outside(&state, &fixture.agent, &bob).await?;
     assert_eq!(shown(&state, &bob, &id).await?, (2, true));
+    let other = fixture.agent_named(&bob, "Other").await;
+    assert!(shown(&state, &other, &id).await.is_err());
+    let by_person = ask_outside(&state, &fixture.person, &bob).await?;
+    let unnamed = Caller {
+        agent_sign_in_id: Some(Uuid::now_v7().to_string()),
+        ..carol.clone()
+    };
+    let refused = shown(&state, &unnamed, &by_person).await.unwrap_err();
+    let refused = refused.downcast_ref();
+    assert!(
+        matches!(refused, Some(PersonRequestError::NotFound)),
+        "{refused:?}"
+    );
     assert_eq!(shown(&state, &fixture.person, &id).await?, (2, false));
     assert_eq!(shown(&state, &fixture.agent, &id).await?, (1, false));
     assert_eq!(shown(&state, &carol, &id).await?, (0, false));
@@ -1007,6 +1042,16 @@ async fn shows_details(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(rows_and_sentence(&listed.items[0])?, (0, false));
     approve_outside(&state, &bob, &id).await?;
     assert_eq!(shown(&state, &bob, &id).await?, (0, false));
+    let target = PersonRequestTarget::Id(&by_person);
+    state
+        .run_write(async |w| withdraw_person_request(w, &fixture.person, target, None).await)
+        .await?;
+    assert_eq!(shown(&state, &bob, &by_person).await?, (0, false));
+    let arrivals = list_arrivals(&state, &fixture.agent, None).await?;
+    let decided = |event: &lorebay_core::Event| event.kind == "request.resolved";
+    let events = wait_for_events(&fixture.database, 1, decided).await?;
+    let told = serde_json::to_string(&(arrivals.items, events))?;
+    assert!(!told.contains("kim@example.com"), "{told}");
     Ok(())
 }
 
@@ -1119,7 +1164,13 @@ async fn tells_withdrawal(fixture: &Fixture) -> anyhow::Result<()> {
             .await?;
     }
     let said = "“Use this vendor” was withdrawn: it waited more than 7 days.";
-    assert_eq!(arrival_words(&state, &fixture.agent).await?, [said]);
+    let told = list_arrivals(&state, &fixture.agent, None).await?.items;
+    let [arrival] = told.as_slice() else {
+        anyhow::bail!("expected one arrival, got {told:?}");
+    };
+    assert_eq!(arrival.words.as_deref(), Some(said));
+    let link = format!("&request={stale}");
+    assert!(arrival.address.as_ref().unwrap().ends_with(&link));
     let late = approve_outside(&state, &fixture.person, &stale)
         .await
         .unwrap_err();
@@ -1181,6 +1232,40 @@ async fn tells_archived(fixture: &Fixture) -> anyhow::Result<()> {
     let key = asked.request.details.key.unwrap();
     let said = format!("{key} was withdrawn: ");
     assert!(words.len() == 1 && words[0].starts_with(&said), "{words:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_arrivals_omits_withdrawal_when_policy_refuses_its_space() {
+    with_postgres(async |fixture| refused_space(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refused_space(fixture).await.unwrap()).await;
+}
+
+async fn refused_space(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (state, _) = registered(fixture, RequestForm::Approval);
+    let space = space_uuid(&state, &fixture.person, SPACE).await;
+    let gates = Gates {
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation: "list_arrivals",
+            space_id: Some(space.to_string()),
+        })),
+        ..Gates::default()
+    };
+    let (refusing, _) = registered_with(fixture, RequestForm::Approval, gates);
+    arrival_words(&state, &fixture.agent).await?;
+    let request = input(&fixture.person, RequestForm::Approval);
+    let asked = ask(&state, &fixture.agent, request).await?;
+    let id = Uuid::parse_str(&asked.request.details.id)?;
+    let reason = HostReason {
+        code: "ref.stale",
+        words: "it waited too long.".into(),
+    };
+    let tenant = &fixture.person.tenant_id;
+    state
+        .run_write(async |w| withdraw_host_request(w, tenant, id, reason).await)
+        .await?;
+    assert!(arrival_words(&refusing, &fixture.agent).await?.is_empty());
     Ok(())
 }
 
@@ -1247,6 +1332,12 @@ async fn removes_sender(fixture: &Fixture) -> anyhow::Result<()> {
     let (state, _) = registered_people(fixture, None);
     let (_, gone) = ask_from_no_space(fixture, &state, &dana).await?;
     let kept = ask_outside(&state, &fixture.agent, &fixture.person).await?;
+    let tx = fixture.database.begin().await?;
+    let preview = preview_person_departure(&state, &tx, lead, &dana.person_id).await?;
+    tx.rollback().await?;
+    let outside = preview.withdrawn_requests.iter();
+    let outside: Vec<_> = outside.filter(|group| group.space_id.is_none()).collect();
+    assert!(matches!(outside.as_slice(), [group] if group.count == 1));
     rm_person(&state, TENANT_ID, &dana.person_id).await?;
     assert_withdrawn_alone(fixture, &state, &gone, &kept).await
 }

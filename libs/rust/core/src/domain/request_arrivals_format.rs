@@ -18,6 +18,7 @@ use super::key::{KeyKind, format_key};
 use super::notification_reads::format_month_day;
 use super::person_request_list::person as named_person;
 use super::request_arrivals::ArrivalItem;
+use super::request_ask::{inbox_destination, inbox_with_request};
 use super::request_decide::{decision_channel, decision_outcome};
 use super::request_relays::relay_channel;
 use super::spaces::space_address;
@@ -70,7 +71,7 @@ pub(super) fn format_handoff(
     let key = request
         .number
         .map(|number| format_key(KeyKind::Request, number));
-    let address = request_web_address(lookups, request.space_id, key.as_deref());
+    let address = request_web_address(lookups, request, key.as_deref());
     let shared = lookups.audience == RequestAudience::SharedChannel;
     let label = request_name(request);
     let waits_on = person_if_private(shared, assignment.to_person_id, lookups.names)?;
@@ -140,7 +141,7 @@ pub(super) fn format_withdrawal(
     let key = request
         .number
         .map(|number| format_key(KeyKind::Request, number));
-    let address = request_web_address(lookups, request.space_id, key.as_deref());
+    let address = request_web_address(lookups, request, key.as_deref());
     let shared = lookups.audience == RequestAudience::SharedChannel;
     let words = if shared {
         format!("A request was withdrawn · open in Lorebay: {address}")
@@ -189,7 +190,7 @@ pub(super) fn format_answer(
     let key = request
         .number
         .map(|number| format_key(KeyKind::Request, number));
-    let address = request_web_address(lookups, request.space_id, key.as_deref());
+    let address = request_web_address(lookups, request, key.as_deref());
     let shared = lookups.audience == RequestAudience::SharedChannel;
     let words = if shared {
         format!("A request was decided · open in Lorebay: {address}")
@@ -768,11 +769,15 @@ fn relayed_words(relay: &space_request_relay::Model, lookups: &ArrivalLookups<'_
 
 fn request_web_address(
     lookups: &ArrivalLookups<'_>,
-    space_id: Option<Uuid>,
+    request: &space_person_request::Model,
     key: Option<&str>,
 ) -> String {
     let words = lookups.words_input;
-    if let (Some(space_id), Some(key)) = (space_id, key)
+    if request.space_id.is_none() {
+        let inbox = inbox_destination(&words.host, &words.namespace);
+        return inbox_with_request(&inbox, request.id);
+    }
+    if let (Some(space_id), Some(key)) = (request.space_id, key)
         && let Some(slug) = lookups.space_slugs.get(&space_id)
     {
         return format!(

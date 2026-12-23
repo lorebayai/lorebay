@@ -307,9 +307,9 @@ pub async fn preview_agent_departure(
         .await?;
     if disconnects(input) {
         let asker = OutsideAsker::Agent(require_stored_id(&input.agent_id)?);
-        let outside = open_outside_requests(transaction, tenant, asker).await?;
-        let open = outside.iter().filter(|row| row.status == "pending");
-        departure.requests += open.count() as u64;
+        let now = super::request_decide::live_database_now(transaction).await?;
+        let outside = pending_outside_requests(transaction, tenant, asker, now).await?;
+        departure.requests += outside.len() as u64;
     }
     Ok(departure)
 }
@@ -343,6 +343,27 @@ async fn open_outside_requests(
     Ok(rows)
 }
 
+/// The open requests a departure would withdraw, without those a due hold has already decided.
+pub(crate) async fn pending_outside_requests(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    asker: OutsideAsker,
+    now: DateTime<Utc>,
+) -> anyhow::Result<Vec<space_person_request::Model>> {
+    let mut rows = open_outside_requests(transaction, tenant, asker).await?;
+    let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
+    let pending: BTreeSet<_> = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .pending_ids_at(&ids, now)
+        .await?
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    rows.retain(|row| pending.contains(&row.id));
+    Ok(rows)
+}
+
 /// Ends the open requests a disconnected agent or a departed person asked outside any space.
 pub(crate) async fn withdraw_outside_requests(
     write: &mut Write<'_>,
@@ -351,6 +372,9 @@ pub(crate) async fn withdraw_outside_requests(
     (cause, reason): (&str, Option<&str>),
 ) -> anyhow::Result<u64> {
     let found = open_outside_requests(write.transaction(), tenant, asker).await?;
+    if found.is_empty() {
+        return Ok(0);
+    }
     let ids: Vec<_> = found.iter().map(|row| row.id).collect();
     lock_held_void_entries(write.transaction(), &ids).await?;
     let mut rows = PersonRequestRepository::builder()
