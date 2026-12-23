@@ -14,19 +14,19 @@ use axum::http::{Extensions, HeaderMap, Method, Request, StatusCode};
 use futures_util::future::{BoxFuture, ready};
 use futures_util::{FutureExt, StreamExt, stream};
 use lorebay_core::{
-    Allowance, CallContext, CallOperation, Caller, CallerError, CallerPolicy, CallerResolver,
-    FileStreams, HostRequestKind, KindDecision, KindDecisionAsk, KindOperation, LibraryState,
-    NewSpace, OrgRole, PersonError, PreviewError, Refusal, RefusalKind, RequestForm, RouteAsk,
-    Space, SpaceError, TenantKind, Write, WriteOperation, tenants_without_creator,
+    Allowance, CallContext, CallOperation, Caller, CallerPolicy, CallerResolver, FileStreams,
+    HostRequestKind, KindDecision, KindDecisionAsk, KindOperation, LibraryState, OrgRole,
+    PersonError, PreviewError, Refusal, RefusalKind, RequestForm, RouteAsk, TenantKind, Write,
+    WriteOperation, tenants_without_creator,
 };
 use lorebay_database::{Database, DatabaseOptions};
-use lorebay_http::{KeyedWrite, ProblemSettings, apply_problems};
+use lorebay_http::{ProblemSettings, apply_problems};
 use lorebay_problem::ExitCodes;
 use lorebay_server::Server;
 use lorebay_storage::{LocalKeyFile, Root, ScopeKeys, default_blob_store};
 use lorebay_types::{Bases, Parts, Released, SystemClock};
 use lorebay_web_api::{
-    AgentSpaceError, GrantRequest, IssueItem, OpenedGrant, RenewItem, UploadSlots, WebApiState,
+    GrantRequest, IssueItem, OpenedGrant, RenewItem, UploadSlots, WebApiState,
     routes as web_api_routes,
 };
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
@@ -1592,16 +1592,6 @@ impl WebApiState for TestWebApiState {
 
     fn library(&self) -> &LibraryState {
         &self.library
-    }
-
-    fn create_space_as_agent<'a>(
-        &'a self,
-        _caller: &'a Caller,
-        _input: NewSpace,
-        _keyed: Option<KeyedWrite>,
-    ) -> BoxFuture<'a, Result<(Space, Value), AgentSpaceError>> {
-        let refusal = SpaceError::Caller(CallerError::PersonRequired);
-        Box::pin(ready(Err(AgentSpaceError::Space(refusal))))
     }
 
     fn caller_time_zone(&self, _person_id: &str) -> BoxFuture<'_, anyhow::Result<Option<String>>> {

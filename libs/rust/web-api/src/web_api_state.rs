@@ -1,7 +1,8 @@
 use futures_util::future::BoxFuture;
 
 use lorebay_core::{
-    Caller, CallerResolver, FileStreams, LibraryState, NewSpace, PreviewError, Space, SpaceError,
+    Caller, CallerError, CallerResolver, CreatedAgentSpace, FileStreams, LibraryState, NewSpace,
+    PreviewError,
 };
 use lorebay_http::KeyedWrite;
 use lorebay_problem::Problem;
@@ -18,15 +19,6 @@ pub struct OpenedGrant {
     pub caller: Caller,
     pub version_id: Uuid,
     pub purpose: GrantPurpose,
-}
-
-/// Why an agent's create was refused.
-#[derive(Debug)]
-pub enum AgentSpaceError {
-    /// A refusal only an agent can meet, ready to answer.
-    Problem(Box<Problem>),
-    /// Answered in the words of a person's create.
-    Space(SpaceError),
 }
 
 /// Supplies per-server dependencies shared by Core Web API and content handlers.
@@ -48,13 +40,16 @@ pub trait WebApiState: Clone + Send + Sync + 'static {
 
     /// Creates a space for the agent's sponsor, as the Owner, and admits the agent.
     ///
-    /// Returns the space with its session start, and returns both again for a repeated key.
+    /// Returns the space with its session start in the HTTP representation, and returns both again
+    /// for a repeated key. A Host without agents keeps the default refusal.
     fn create_space_as_agent<'a>(
         &'a self,
-        caller: &'a Caller,
-        input: NewSpace,
-        keyed: Option<KeyedWrite>,
-    ) -> BoxFuture<'a, Result<(Space, Value), AgentSpaceError>>;
+        _caller: &'a Caller,
+        _input: NewSpace,
+        _keyed: Option<KeyedWrite>,
+    ) -> BoxFuture<'a, Result<(CreatedAgentSpace, Value), Box<Problem>>> {
+        Box::pin(async { Err(Box::new(CallerError::PersonRequired.problem())) })
+    }
 
     fn caller_time_zone(&self, person_id: &str) -> BoxFuture<'_, anyhow::Result<Option<String>>>;
 

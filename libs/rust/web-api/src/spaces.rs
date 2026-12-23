@@ -9,21 +9,22 @@ use lorebay_core::{
     write_once,
 };
 use lorebay_core::{
-    FoundSpace, ListedSpace, NewSpace, OpenSpace, Space, SpaceAdders, SpaceChanges,
-    SpaceInputError, SpaceRole, SpaceRoleCap, SpaceView, SpaceVisibility, TaskKeyword,
-    change_space, create_space_as_owner_in, get_space_with_reach, join_space_as_owner_in,
-    list_spaces_filtered, read_space, resolve_reach_space,
+    ConnectStep, FoundSpace, JoinPromptRequest, ListedSpace, NewSpace, OpenSpace, Space,
+    SpaceAdders, SpaceChanges, SpaceInputError, SpaceRole, SpaceRoleCap, SpaceView,
+    SpaceVisibility, TaskKeyword, change_space, create_space_as_owner_in, get_space_with_reach,
+    join_space_as_owner_in, list_spaces_filtered, read_space, resolve_reach_space,
 };
-use lorebay_http::WriteResult;
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_http::{IdempotencyKey, KeyedWrite, OutcomeResponse, RecordedOutcome};
-use lorebay_problem::ProblemDocument;
+use lorebay_http::{WriteResult, validation_failed};
+use lorebay_problem::{InvalidField, ProblemDocument};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
 use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::knowledge::present_nullable_string;
@@ -32,7 +33,6 @@ use crate::problems::{ApiProblem, text_problem};
 use crate::space_members::{SpaceMemberResponse, member_outcome, repeat_member};
 use crate::tasks::TaskSpaceResponse;
 use crate::times::api_time;
-use crate::{AgentSpaceError, WebApiState};
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
@@ -41,10 +41,12 @@ pub(crate) struct CreateSpaceRequest {
     name: String,
     #[serde(default)]
     slug: Option<String>,
-    #[serde(default)]
-    agent_ok: Option<bool>,
-    #[serde(default)]
-    agent_role: Option<String>,
+    #[serde(default, deserialize_with = "present_nullable_string")]
+    #[schema(value_type = Option<bool>)]
+    agent_ok: Option<Option<bool>>,
+    #[serde(default, deserialize_with = "present_nullable_string")]
+    #[schema(value_type = Option<String>)]
+    agent_role: Option<Option<String>>,
     /// Open or private. Omit in a Personal namespace.
     #[serde(
         default,
@@ -180,12 +182,17 @@ pub(crate) struct SpaceResponse {
     created_at: ApiTime,
 }
 
-// Delivery declares `session_start` for every agent answer, so the schema here stays `SpaceResponse`.
-#[derive(Serialize)]
+// Delivery declares `session_start` for every agent answer, so this schema leaves it out.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct CreatedSpaceResponse {
     #[serde(flatten)]
     space: SpaceResponse,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    address: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(ignore)]
     session_start: Option<Value>,
 }
 
@@ -359,8 +366,8 @@ impl TryFrom<CreateSpaceRequest> for NewSpace {
 
     fn try_from(request: CreateSpaceRequest) -> Result<Self, Self::Error> {
         let input = Self::new(request.name, request.slug)?.agent_joining(
-            request.agent_ok.unwrap_or(false),
-            agent_role(request.agent_role.as_deref())?.unwrap_or(SpaceRole::Contributor),
+            request.agent_ok.flatten().unwrap_or(false),
+            agent_role(request.agent_role.flatten().as_deref())?.unwrap_or(SpaceRole::Contributor),
         )?;
         let visibility = request
             .visibility
@@ -445,17 +452,19 @@ impl From<lorebay_core::SpaceJoinPrompt> for JoinPromptResponse {
 pub(crate) struct JoinPromptQuery {
     tool: Option<String>,
     /// Give the connect step even when the tool is already connected.
+    #[param(required = false)]
     #[serde(default)]
     connect_step: bool,
 }
 
-#[utoipa::path(get,path="/v1/namespaces/{namespace}/spaces/{space}/join-prompt",operation_id="get_join_prompt",params(JoinPromptQuery,("namespace"=String,Path),("space"=String,Path)),responses((status=200,body=JoinPromptResponse),(status=422,description="validation.failed",body=ProblemDocument)))]
+#[utoipa::path(get,path="/v1/namespaces/{namespace}/spaces/{space}/join-prompt",operation_id="get_join_prompt",params(JoinPromptQuery,("namespace"=String,Path),("space"=String,Path)),responses((status=200,body=JoinPromptResponse),(status=403,description="caller.person_only",body=ProblemDocument),(status=422,description="validation.failed",body=ProblemDocument)))]
 pub(crate) async fn join_prompt<S: WebApiState>(
     State(state): State<S>,
     ApiQuery(query): ApiQuery<JoinPromptQuery>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
 ) -> Result<Json<JoinPromptResponse>, ApiProblem> {
+    caller.person()?;
     let live_tools = state
         .live_agent_tools(&caller.tenant_id, caller.person_id())
         .await
@@ -465,7 +474,14 @@ pub(crate) async fn join_prompt<S: WebApiState>(
             state.library(),
             &caller,
             &path.space,
-            (query.tool.as_deref(), query.connect_step),
+            JoinPromptRequest::builder()
+                .tool(query.tool.as_deref())
+                .connect_step(if query.connect_step {
+                    ConnectStep::Always
+                } else {
+                    ConnectStep::UnlessLive
+                })
+                .build(),
             &live_tools,
         )
         .await?
@@ -533,17 +549,19 @@ pub(crate) async fn rotate_join_code<S: WebApiState>(
     ),
     request_body = CreateSpaceRequest,
     responses(
-        (status = 201, body = WriteResult<SpaceResponse>),
+        (status = 201, body = WriteResult<CreatedSpaceResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended; agent_sign_in.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "A refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "agent.disconnected; space.sponsor_removed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "space.slug_taken", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
@@ -585,7 +603,7 @@ pub(crate) async fn create<S: WebApiState>(
             read_space(state.library(), &caller, &outcome.result_ids[0].to_string()).await?
         }
     };
-    created(space, None)
+    created(space, None, None)
 }
 
 async fn create_as_agent<S: WebApiState>(
@@ -594,29 +612,44 @@ async fn create_as_agent<S: WebApiState>(
     request: CreateSpaceRequest,
     keyed: Option<KeyedWrite>,
 ) -> Result<CreateAnswer, ApiProblem> {
-    let person_fields = [
+    let refused: Vec<InvalidField> = [
         ("agent_ok", request.agent_ok.is_some()),
         ("agent_role", request.agent_role.is_some()),
-    ];
-    if let Some((field, _)) = person_fields.into_iter().find(|(_, sent)| *sent) {
-        let detail = "An agent's create takes name, slug and visibility.";
-        return Err(ApiProblem::invalid(field, "invalid", detail));
+    ]
+    .into_iter()
+    .filter(|(_, sent)| *sent)
+    .map(|(field, _)| {
+        InvalidField::builder()
+            .field(field)
+            .code("invalid")
+            .detail("An agent's create takes name, slug and visibility.")
+            .build()
+    })
+    .collect();
+    if !refused.is_empty() {
+        return Err(validation_failed(refused).into());
     }
-    let (space, session_start) = state
+    let (created_space, session_start) = state
         .create_space_as_agent(caller, request.try_into()?, keyed)
         .await
-        .map_err(|error| match error {
-            AgentSpaceError::Space(error) => error.into(),
-            AgentSpaceError::Problem(problem) => ApiProblem::from(*problem),
-        })?;
-    created(space, Some(session_start))
+        .map_err(|problem| ApiProblem::from(*problem))?;
+    created(
+        created_space.space,
+        Some(created_space.address),
+        Some(session_start),
+    )
 }
 
-fn created(space: Space, session_start: Option<Value>) -> Result<CreateAnswer, ApiProblem> {
-    let response = CreatedSpaceResponse {
-        space: space.try_into()?,
-        session_start,
-    };
+fn created(
+    space: Space,
+    address: Option<String>,
+    session_start: Option<Value>,
+) -> Result<CreateAnswer, ApiProblem> {
+    let response = CreatedSpaceResponse::builder()
+        .space(SpaceResponse::try_from(space)?)
+        .address(address)
+        .session_start(session_start)
+        .build();
     Ok((StatusCode::CREATED, Json(WriteResult::done(response))))
 }
 

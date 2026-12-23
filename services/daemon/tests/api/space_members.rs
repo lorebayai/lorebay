@@ -1824,11 +1824,15 @@ async fn assert_agent_refused(method: Method, bob_role: Option<&str>, role: &str
     let problem = response.json::<Value>().await.unwrap();
     let mut observed = vec![(path.clone(), status, problem["code"].clone())];
     let mut expected = vec![(path, StatusCode::FORBIDDEN, json!("caller.person_only"))];
-    for (method, suffix, body) in [
-        (Method::POST, "", json!({"name":"Agent space"})),
+    let space_routes = [
         (Method::PATCH, "/missing", json!({"about":"Denied"})),
         (Method::POST, "/missing/rotate-join-code", Value::Null),
-    ] {
+    ];
+    // One of the three callers is enough to cover the space routes.
+    let space_routes = space_routes
+        .into_iter()
+        .take(if method == Method::POST { 2 } else { 0 });
+    for (method, suffix, body) in space_routes {
         let path = format!("{}{suffix}", namespace_path("/spaces"));
         let response = idempotency::send(&server, &agent, (method, &path, &agent_key), body).await;
         let status = response.status();

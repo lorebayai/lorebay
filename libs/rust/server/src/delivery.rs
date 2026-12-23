@@ -211,6 +211,9 @@ async fn maybe_attach_delivery(
         return Response::from_parts(parts, Body::from(bytes));
     };
     if should_skip_object(&object) {
+        if object.contains_key("session_start") {
+            set_delivery_headers(&mut parts.headers, bytes.len());
+        }
         return Response::from_parts(parts, Body::from(bytes));
     }
     let (caller, request) = match select_delivery_request(state, caller, &meta).await {

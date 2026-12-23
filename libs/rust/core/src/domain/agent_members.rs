@@ -180,6 +180,7 @@ pub async fn get_space_join_prompt(
     caller: &Caller,
     target: &str,
 ) -> Result<SpaceJoinPrompt, AgentMembershipError> {
+    caller.person()?;
     state
         .run_read(
             caller,
@@ -222,18 +223,31 @@ pub async fn get_space_join_prompt(
         .await
 }
 
+/// Whether a tool that is already live still gets its connect step.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConnectStep {
+    Always,
+    UnlessLive,
+}
+
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+pub struct JoinPromptRequest<'a> {
+    /// The caller's most recently used live tool when absent.
+    pub tool: Option<&'a str>,
+    pub connect_step: ConnectStep,
+}
+
 /// Adds a stateless connect step, preferring the caller's most recently used live tool.
-///
-/// A live tool gets its step only with `step_when_live`.
 pub async fn get_space_join_prompt_for_tool(
     state: &LibraryState,
     caller: &Caller,
     target: &str,
-    (tool, step_when_live): (Option<&str>, bool),
+    request: JoinPromptRequest<'_>,
     live_tools: &[String],
 ) -> Result<SpaceJoinPrompt, AgentMembershipError> {
     let mut prompt = get_space_join_prompt(state, caller, target).await?;
-    let tool = tool
+    let tool = request
+        .tool
         .or_else(|| live_tools.first().map(String::as_str))
         .filter(|tool| crate::JOIN_PROMPT_TOOLS.contains(tool))
         .ok_or(AgentMembershipError::InvalidTool)?;
@@ -242,7 +256,7 @@ pub async fn get_space_join_prompt_for_tool(
     if live {
         prompt.connected_tool = Some(tool.into());
     }
-    if !live || step_when_live {
+    if !live || request.connect_step == ConnectStep::Always {
         let tenant = state
             .run_server_read(async |handle| {
                 crate::tenants_by_id(handle.transaction(), from_ref(&caller.tenant_id)).await

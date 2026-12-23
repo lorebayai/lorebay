@@ -154,34 +154,44 @@ async fn assert_agent_creates_private_space(server: &Server, person: &Value) {
 
     let path = namespace_path("/spaces");
     let body = json!({"name":"Agent plans over HTTP","visibility":"private"});
-    let (created, _) = idempotency::replay(
+    let (created, key) = idempotency::replay(
         server,
         &agent.tokens,
         (Method::POST, &path),
-        (body, None),
+        (body.clone(), None),
         StatusCode::CREATED,
     )
     .await;
+    let again = idempotency::send(server, &agent.tokens, (Method::POST, &path, &key), body).await;
+    assert_eq!(again.headers()["cache-control"], "private, no-store");
     let member = read(server, person, "agent-plans-over-http").await;
     assert_eq!(member["id"], created["id"]);
     assert_eq!(member["role"], "owner");
     assert_eq!(member["counts"], zero_counts(1, 1));
     assert_eq!(created["role"], member["settings"]["agent_role"]);
     assert_eq!(created["session_start"]["space"]["id"], created["id"]);
+    assert_millis_rfc3339(&created["session_start"]["spaces"][0]["created_at"]);
+    assert!(
+        created["address"]
+            .as_str()
+            .unwrap()
+            .ends_with("/team/agent-plans-over-http")
+    );
     let refused = assert_problem(
         request(
             server,
             &agent.tokens,
             Method::POST,
             &path,
-            json!({"name":"Own role","agent_role":"viewer"}),
+            json!({"name":"Own role","agent_ok":null,"agent_role":null}),
         )
         .await,
         StatusCode::UNPROCESSABLE_ENTITY,
         "validation.failed",
     )
     .await;
-    assert_eq!(refused["errors"][0]["field"], "agent_role");
+    assert_eq!(refused["errors"][0]["field"], "agent_ok");
+    assert_eq!(refused["errors"][1]["field"], "agent_role");
 }
 
 #[tokio::test]
@@ -207,6 +217,12 @@ async fn change_space_fails_when_caller_is_agent() {
         refusals.push(assert_problem(response, StatusCode::FORBIDDEN, "caller.person_only").await);
     }
     assert!(refusals.windows(2).all(|pair| pair[0] == pair[1]));
+    let prompt = format!(
+        "{}/join-prompt?tool=other",
+        namespace_space_path("research")
+    );
+    let response = request(&server, &agent.tokens, Method::GET, &prompt, Value::Null).await;
+    assert_problem(response, StatusCode::FORBIDDEN, "caller.person_only").await;
     assert_eq!(read(&server, &person, "research").await, space);
     assert_eq!(
         list_page(&server, &person, &namespace_path("/spaces"), &[]).await["items"]
