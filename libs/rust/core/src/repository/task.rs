@@ -490,6 +490,20 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .await
     }
 
+    pub async fn lock_open_children(&self, parents: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if parents.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut query = Entity::find()
+            .filter(Column::ParentId.is_in(parents.iter().copied()))
+            .filter(Column::State.is_in(["planned", "working", "waiting"]))
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::NoKeyUpdate);
+        }
+        query.all(self.connection).await
+    }
+
     async fn open_under_goal_with(
         &self,
         goal_id: Uuid,

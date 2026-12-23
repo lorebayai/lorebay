@@ -2,7 +2,7 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    NEWEST_VERSION, Server, assert_problem, authorize_for, call, create_space, invoke,
+    NEWEST_VERSION, Server, assert_problem, authorize_for, call, call_error, create_space, invoke,
     join_agent_in_space, knowledge_key, list_page, namespace_space_path, request, task_key,
 };
 use crate::knowledge::helpers as knowledge;
@@ -132,14 +132,74 @@ async fn cancel_task_tells_planner_or_goal_pursuer_once_that_blocked_task_needs_
     cancel(&server, &holder, &blocker).await;
 
     assert!(arrived(&server, &agent, &parent).await.is_empty());
-    let read = call(
+    let got = call(
         &server,
         &pursuer,
         "get_task",
         json!({"task_id":parent["task_id"]}),
     );
-    assert_eq!(read.await["arrived"]["items"][0]["key"], task_key(6));
+    assert_eq!(got.await["arrived"]["items"][0]["key"], task_key(6));
+
+    assert_canceled_parent_children(&server, &person, &agent, &holder, &parent).await;
     server.stop().await;
+}
+
+async fn assert_canceled_parent_children(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    holder: &Value,
+    parent: &Value,
+) {
+    let planned_child = plan_with(server, agent, parent, json!({"title":"Planned child"})).await;
+    let working_child = plan_with(server, agent, parent, json!({"title":"Working child"})).await;
+    call(
+        server,
+        holder,
+        "claim_task",
+        json!({"task_id":working_child["task_id"],"session_id":"sess-child"}),
+    )
+    .await;
+    cancel(server, agent, parent).await;
+
+    let canceled_child = read(server, person, planned_child["key"].as_str().unwrap()).await;
+    assert_eq!(canceled_child["state"], "canceled");
+    assert_eq!(
+        canceled_child["state_reason"],
+        format!(
+            "not needed: {} was canceled",
+            parent["key"].as_str().unwrap()
+        )
+    );
+    let claim_err = call_error(
+        server,
+        holder,
+        "claim_task",
+        json!({"task_id":planned_child["task_id"],"session_id":"sess-child"}),
+    )
+    .await;
+    assert_eq!(claim_err["code"], "task.canceled");
+    assert_eq!(
+        read(server, person, working_child["key"].as_str().unwrap()).await["state"],
+        "working"
+    );
+    let next = call(
+        server,
+        holder,
+        "get_task",
+        json!({"task_id":working_child["task_id"],"session_id":"sess-child"}),
+    )
+    .await;
+    let notice = &next["arrived"]["items"][0];
+    assert_eq!(notice["kind"], "upstream_canceled");
+    assert_eq!(notice["key"], working_child["key"]);
+    assert!(
+        notice["words"]
+            .as_str()
+            .unwrap()
+            .contains(parent["key"].as_str().unwrap()),
+        "{notice}"
+    );
 }
 
 #[tokio::test]

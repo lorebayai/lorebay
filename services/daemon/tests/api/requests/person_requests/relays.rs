@@ -7,6 +7,7 @@ use crate::helpers::{
     password_session, request, two_people,
 };
 use crate::idempotency::send;
+use crate::knowledge::helpers as knowledge;
 use crate::live::events;
 use crate::space_members::helpers::pending_member_join;
 use crate::tasks::helpers as tasks;
@@ -324,6 +325,60 @@ async fn decline_knowledge_records_sams_decline_when_juno_relays_his_words() {
     for key in ["entry", "version", "mark", "hold", "voided_by"] {
         assert!(not_me.get(key).is_none());
     }
+    assert_relayed_duplicate_decline(&server, &sam, &juno).await;
+}
+
+async fn assert_relayed_duplicate_decline(server: &Server, sam: &Value, juno: &Value) {
+    let dana = login(server, "bob").await;
+    let harbor = authorize_for(server, &dana, "Harbor 2").await;
+    let task = call(
+        server,
+        &harbor,
+        "start_task",
+        json!({"space_id":server.space_id(),"title":"Relay dup","session_id":"sess-dup"}),
+    )
+    .await;
+    knowledge::seed(server, sam, "Existing guide").await;
+    let dup = call(
+        server,
+        &harbor,
+        "propose_knowledge",
+        json!({
+            "task_id": task["task_id"],
+            "action": "create",
+            "path": "Duplicate guide",
+            "summary": "Summary",
+            "content": "Content",
+            "rationale": "Improve the guide",
+            "session_id": "sess-dup"
+        }),
+    )
+    .await;
+    let mut dup_args = decline_arguments(server, &dup);
+    dup_args["reason"] = json!("duplicate");
+    dup_args["duplicate_of"] = json!("Existing guide");
+    dup_args["text"] = json!("Use Existing guide");
+    call(server, juno, "decline_knowledge", dup_args).await;
+    let arrived = call(
+        server,
+        &harbor,
+        "list_arrivals",
+        json!({"session_id":"sess-dup"}),
+    )
+    .await;
+    let item = arrived["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["request_id"] == dup["id"])
+        .unwrap();
+    assert!(
+        item["words"]
+            .as_str()
+            .unwrap()
+            .contains("'Duplicate of Existing guide: Use Existing guide'"),
+        "{item}"
+    );
 }
 
 #[tokio::test]

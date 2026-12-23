@@ -149,7 +149,7 @@ async fn call_finish_task_fails_when_task_is_outside_writable_party() {
     tasks::space_member(&server, &person, Method::PATCH, "viewer").await;
     assert_eq!(
         call_error(&server, &bob_agent, "finish_task", bob_close.clone()).await["code"],
-        "space.permission_required"
+        "access.role_not_allowed"
     );
     tasks::space_member(&server, &person, Method::DELETE, "").await;
     assert_eq!(

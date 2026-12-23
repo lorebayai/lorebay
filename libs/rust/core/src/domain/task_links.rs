@@ -652,7 +652,7 @@ async fn queue_new_plan_notices(
         if let Some(agent) = pursuer.or(row.planner_agent_id) {
             write.queue_arrival(
                 tenant,
-                NewArrival::upstream_canceled((row.space_id, agent), row.id, *blocker, now),
+                NewArrival::upstream_canceled((row.space_id, agent), row.id, *blocker, None, now),
             );
         }
     }

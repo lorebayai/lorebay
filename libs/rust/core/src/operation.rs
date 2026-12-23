@@ -1413,12 +1413,12 @@ pub(crate) fn route_arrival(task: Option<&space_task::Model>, item: &NewArrival)
     if item.kind == "request" {
         return ArrivalRoute::Person;
     }
+    if let Some((sign_in, session)) = &item.captured_target {
+        return ArrivalRoute::Session(*sign_in, session.clone());
+    }
     // The planner plans the blocked task without holding it, so its next response must carry the notice.
     if item.kind == "upstream_canceled" {
         return ArrivalRoute::Agent;
-    }
-    if let Some((sign_in, session)) = &item.captured_target {
-        return ArrivalRoute::Session(*sign_in, session.clone());
     }
     let Some(task) = task else {
         return ArrivalRoute::Agent;

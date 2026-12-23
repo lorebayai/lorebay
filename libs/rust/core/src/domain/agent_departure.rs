@@ -2289,7 +2289,7 @@ fn work_transition(
         .build()
 }
 
-fn cascade_reason(number: i64) -> String {
+pub(super) fn cascade_reason(number: i64) -> String {
     format!(
         "not needed: {} was canceled",
         format_key(KeyKind::Task, number)

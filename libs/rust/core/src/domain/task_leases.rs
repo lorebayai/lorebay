@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::LockType;
 use sea_orm::{
-    ActiveModelTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, IntoActiveModel,
+    ActiveModelTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, IntoActiveModel, Set,
 };
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -176,11 +176,7 @@ pub async fn cancel_task(
     )
     .await?;
     confirm_abandoned(write, caller, &row, input.confirm).await?;
-    let target_agent = row.holder.or(row.agent_id);
-    let target_session = row
-        .holder
-        .filter(|holder| Some(*holder) == target_agent)
-        .and(row.holding_sign_in_id.zip(row.holding_session_key.clone()));
+    let holder = holding_target(&row);
     let before = current_flags(write, &row, now).await?;
     super::task_state::change_state(
         &mut row,
@@ -195,23 +191,59 @@ pub async fn cancel_task(
         .reset_all()
         .update(write.transaction())
         .await?;
+    finish_cancel_side_effects(write, caller, &row, (&before_state, holder), now).await?;
+    super::tasks::task_write_response(write, caller, row, cleaner.into_removals()).await
+}
+
+struct HoldingTarget {
+    agent_id: Uuid,
+    session: Option<(Uuid, String)>,
+}
+
+fn holding_target(row: &task::Model) -> Option<HoldingTarget> {
+    let agent_id = row.holder.or(row.agent_id)?;
+    let session = row
+        .holder
+        .filter(|holder| *holder == agent_id)
+        .and(row.holding_sign_in_id.zip(row.holding_session_key.clone()));
+    Some(HoldingTarget { agent_id, session })
+}
+
+async fn finish_cancel_side_effects(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    row: &task::Model,
+    (before_state, holder): (&str, Option<HoldingTarget>),
+    now: i64,
+) -> Result<(), TaskError> {
     super::request_decide::withdraw_task_requests(
         write,
         (&caller.tenant_id, Some(caller.person_id())),
-        &row,
+        row,
     )
     .await
     .map_err(anyhow::Error::from)?;
-    record_cancel_arrival(write, caller, &row, (target_agent, target_session), now).await?;
+    if let Some(holder) = holder {
+        record_cancel_arrival(
+            write,
+            caller,
+            row,
+            (Some(holder.agent_id), holder.session),
+            now,
+        )
+        .await?;
+    }
+    let ended_at = row.ended_at.unwrap_or(stored_time(now)?);
+    cascade_canceled_children(write, &caller.tenant_id, Some(caller), row, (now, ended_at)).await?;
     queue_upstream_canceled(write, &caller.tenant_id, &[row.id]).await?;
     task_event(
         write,
         &caller.tenant_id,
-        &row,
-        (TASK_CANCELED, &before_state),
+        row,
+        (TASK_CANCELED, before_state),
         now,
     )?;
-    super::tasks::task_write_response(write, caller, row, cleaner.into_removals()).await
+    Ok(())
 }
 
 async fn record_cancel_arrival(
@@ -660,7 +692,7 @@ pub async fn change_lapsed_claims(
     write.begin_task_time(WriteOperation::ChangeLapsedClaims)?;
     let (observed, cursor) = next_lapse_candidate(write, after).await?;
     if let Some(observed) = observed
-        && let Some((mut row, goal)) = lock_worker_task(write, &observed).await?
+        && let Some((mut row, goal, parent)) = lock_worker_task(write, &observed).await?
     {
         let now = write.now_millis()?;
         let episodes = task_episodes(write.transaction(), from_ref(&row))
@@ -672,7 +704,7 @@ pub async fn change_lapsed_claims(
             if let Some(claim) = current_claim(write, &row, now).await?
                 && lapse_due(&row, claim, stored_time(now)?.to_utc())
             {
-                apply_lapse(write, row, claim, now, goal).await?;
+                apply_lapse(write, row, claim, now, (goal, parent)).await?;
             }
         }
     }
@@ -756,28 +788,24 @@ async fn apply_lapse(
     mut row: task::Model,
     claim: EffectiveClaim,
     now: i64,
-    goal: Option<space_goal::Model>,
+    (goal, parent): (Option<space_goal::Model>, Option<task::Model>),
 ) -> anyhow::Result<()> {
     let tenant = task_tenant(write, &row).await?;
     if row.claim_lapsed_at.is_none() {
-        let before = current_flags_at(
-            write,
-            &row,
-            claim.lapses_at - chrono::Duration::microseconds(1),
-        )
-        .await?;
-        row.claim_lapses_at = Some(claim.lapses_at.fixed_offset());
-        row.claim_lapsed_at = row.claim_lapses_at;
-        row.claim_lease_started_at = Some(claim.started_at.fixed_offset());
-        let after = current_flags_at(write, &row, claim.lapses_at).await?;
-        record_flag_change(write, &tenant, &row, (&before, &after), claim.lapses_at)?;
+        record_first_lapse(write, &tenant, &mut row, claim).await?;
     }
     let observed = stored_time(now)?.to_utc();
     if let Some(end) = claim.grace_ends_at.filter(|end| *end <= observed) {
         let before = current_flags(write, &row, now).await?;
         let before_state = row.state.clone();
-        let kind =
-            lapse_outcome(write, &tenant, &mut row, end.fixed_offset(), goal.as_ref()).await?;
+        let kind = lapse_outcome(
+            write,
+            &tenant,
+            &mut row,
+            end.fixed_offset(),
+            (goal.as_ref(), parent.as_ref()),
+        )
+        .await?;
         row.clone()
             .into_active_model()
             .reset_all()
@@ -787,6 +815,14 @@ async fn apply_lapse(
             super::request_decide::withdraw_task_requests(write, (&tenant, None), &row).await?;
         }
         if kind == TASK_CANCELED {
+            cascade_canceled_children(
+                write,
+                &tenant,
+                None,
+                &row,
+                (end.timestamp_millis(), end.fixed_offset()),
+            )
+            .await?;
             queue_upstream_canceled(write, &tenant, &[row.id]).await?;
         }
         let after = current_flags_at(write, &row, end).await?;
@@ -821,9 +857,9 @@ pub async fn change_quiet_flags(
         write.finish_without_record();
         return Ok(None);
     };
-    let Some((mut row, _)) = lock_worker_task(write, &observed)
+    let Some((mut row, _, _)) = lock_worker_task(write, &observed)
         .await?
-        .filter(|(row, _)| matches!(row.state.as_str(), "working" | "waiting"))
+        .filter(|(row, _, _)| matches!(row.state.as_str(), "working" | "waiting"))
     else {
         write.finish_without_record();
         return Ok(Some(observed.id));
@@ -870,7 +906,7 @@ pub async fn change_quiet_flags(
 async fn lock_worker_task(
     write: &Write<'_>,
     observed: &task::Model,
-) -> anyhow::Result<Option<(task::Model, Option<space_goal::Model>)>> {
+) -> anyhow::Result<Option<(task::Model, Option<space_goal::Model>, Option<task::Model>)>> {
     if !lock_live_job_tenant(write.transaction(), observed.tenant_id).await? {
         return Ok(None);
     }
@@ -885,6 +921,19 @@ async fn lock_worker_task(
     } else {
         None
     };
+    let parent = if observed.planner_person_id.is_some()
+        && let Some(parent_id) = observed.parent_id
+    {
+        TaskRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .share_ids(&[parent_id])
+            .await?
+            .into_iter()
+            .next()
+    } else {
+        None
+    };
     let row = TaskRepository::builder()
         .connection(write.transaction())
         .build()
@@ -896,7 +945,7 @@ async fn lock_worker_task(
     if !super::space_state::open_job_space(write, row.space_id).await? {
         return Ok(None);
     }
-    Ok(Some((row, goal)))
+    Ok(Some((row, goal, parent)))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1147,7 +1196,7 @@ async fn lapse_outcome(
     tenant: &str,
     row: &mut task::Model,
     ended: DateTimeWithTimeZone,
-    goal: Option<&space_goal::Model>,
+    (goal, parent): (Option<&space_goal::Model>, Option<&task::Model>),
 ) -> anyhow::Result<EventKind> {
     Ok({
         row.holder = None;
@@ -1160,9 +1209,12 @@ async fn lapse_outcome(
         row.state_changed_by = None;
         row.state_changed_agent_id = None;
         if let Some(planner) = row.planner_person_id {
-            if let Some(reason) =
+            let reason = if let Some(parent) = parent.filter(|parent| parent.state == "canceled") {
+                Some(super::agent_departure::cascade_reason(parent.number))
+            } else {
                 inactive_goal_cancel_reason(write.transaction(), tenant, goal).await?
-            {
+            };
+            if let Some(reason) = reason {
                 row.state = "canceled".into();
                 row.ended_at = Some(ended);
                 row.state_reason = Some(reason);
@@ -1221,6 +1273,151 @@ pub(super) async fn inactive_goal_cancel_reason(
         HashMap::new()
     };
     Ok(inactive_goal_reason(goal, &names))
+}
+
+pub(super) async fn cancel_planned_tasks(
+    write: &mut Write<'_>,
+    tenant: &str,
+    actor_person: Option<&str>,
+    planned: &[task::Model],
+    now_ms: i64,
+) -> anyhow::Result<()> {
+    let Some(sample) = planned.first() else {
+        return Ok(());
+    };
+    let ids: Vec<_> = planned.iter().map(|task| task.id).collect();
+    let update = task::ActiveModel {
+        state: Set(sample.state.clone()),
+        state_reason: Set(sample.state_reason.clone()),
+        state_changed_by: Set(sample.state_changed_by),
+        state_changed_agent_id: Set(sample.state_changed_agent_id),
+        state_changed_at: Set(sample.state_changed_at),
+        ended_at: Set(sample.ended_at),
+        claim_lapses_at: Set(sample.claim_lapses_at),
+        claim_lease_started_at: Set(sample.claim_lease_started_at),
+        claim_lapsed_at: Set(sample.claim_lapsed_at),
+        quiet: Set(sample.quiet),
+        holder: Set(sample.holder),
+        holding_sign_in_id: Set(sample.holding_sign_in_id),
+        holding_session_key: Set(sample.holding_session_key.clone()),
+        ..Default::default()
+    };
+    TaskRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .cancel_tasks(&ids, update)
+        .await?;
+    super::request_decide::withdraw_tasks_requests(write, (tenant, actor_person), planned)
+        .await
+        .map_err(anyhow::Error::from)?;
+    queue_upstream_canceled(write, tenant, &ids).await?;
+    for task in planned {
+        task_event(write, tenant, task, (TASK_CANCELED, "planned"), now_ms)?;
+    }
+    Ok(())
+}
+
+async fn cascade_canceled_children(
+    write: &mut Write<'_>,
+    tenant: &str,
+    caller: Option<&Caller>,
+    root: &task::Model,
+    (now_ms, ended_at): (i64, DateTimeWithTimeZone),
+) -> anyhow::Result<()> {
+    let mut frontier = vec![(root.id, root.number)];
+    while !frontier.is_empty() {
+        let parent_numbers: HashMap<Uuid, i64> = frontier.iter().copied().collect();
+        let parent_ids: Vec<Uuid> = frontier.iter().map(|(id, _)| *id).collect();
+        let children = TaskRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .lock_open_children(&parent_ids)
+            .await?;
+        if children.is_empty() {
+            break;
+        }
+        let (planned, held): (Vec<_>, Vec<_>) = children
+            .into_iter()
+            .partition(|task| task.state == "planned");
+        let mut by_parent: BTreeMap<Uuid, Vec<task::Model>> = BTreeMap::new();
+        let mut next_frontier = Vec::new();
+        for mut child in planned {
+            let Some(parent_id) = child.parent_id else {
+                continue;
+            };
+            let reason = super::agent_departure::cascade_reason(parent_numbers[&parent_id]);
+            if let Some(caller) = caller {
+                super::task_state::change_state(
+                    &mut child,
+                    super::TaskState::Canceled,
+                    Some(reason),
+                    caller,
+                    now_ms,
+                )?;
+            } else {
+                child.state = "canceled".into();
+                child.state_reason = Some(reason);
+                child.state_changed_by = None;
+                child.state_changed_agent_id = None;
+                child.state_changed_at = ended_at;
+                child.ended_at = Some(ended_at);
+                suspend_claim(&mut child);
+            }
+            next_frontier.push((child.id, child.number));
+            by_parent.entry(parent_id).or_default().push(child);
+        }
+        let actor_person = caller.map(Caller::person_id);
+        for group in by_parent.into_values() {
+            cancel_planned_tasks(write, tenant, actor_person, &group, now_ms).await?;
+        }
+        notify_held_children(write, tenant, held, ended_at)?;
+        frontier = next_frontier;
+    }
+    Ok(())
+}
+
+async fn record_first_lapse(
+    write: &mut Write<'_>,
+    tenant: &str,
+    row: &mut task::Model,
+    claim: EffectiveClaim,
+) -> anyhow::Result<()> {
+    let before = current_flags_at(
+        write,
+        row,
+        claim.lapses_at - chrono::Duration::microseconds(1),
+    )
+    .await?;
+    row.claim_lapses_at = Some(claim.lapses_at.fixed_offset());
+    row.claim_lapsed_at = row.claim_lapses_at;
+    row.claim_lease_started_at = Some(claim.started_at.fixed_offset());
+    let after = current_flags_at(write, row, claim.lapses_at).await?;
+    record_flag_change(write, tenant, row, (&before, &after), claim.lapses_at)
+}
+
+fn notify_held_children(
+    write: &mut Write<'_>,
+    tenant: &str,
+    held: Vec<task::Model>,
+    ended_at: DateTimeWithTimeZone,
+) -> anyhow::Result<()> {
+    let stored_tenant = require_stored_id(tenant)?;
+    for child in held {
+        let Some((parent_id, holder)) = child.parent_id.zip(holding_target(&child)) else {
+            continue;
+        };
+        write.queue_arrival(
+            stored_tenant,
+            NewArrival::upstream_canceled(
+                (child.space_id, holder.agent_id),
+                child.id,
+                parent_id,
+                holder.session,
+                ended_at,
+            ),
+        );
+    }
+    Ok(())
 }
 
 pub(super) fn suspend_claim(row: &mut task::Model) {

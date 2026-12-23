@@ -66,7 +66,7 @@ impl TaskAccessError {
                 "task.state_invalid"
             }
             Self::NotFound => "task.not_found",
-            Self::PermissionRequired => "space.permission_required",
+            Self::PermissionRequired => "access.role_not_allowed",
             Self::Space(error) => error.code(),
         }
     }

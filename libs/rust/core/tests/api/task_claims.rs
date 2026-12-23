@@ -712,6 +712,67 @@ async fn lease_lifecycle(
         .await
         .unwrap();
     assert_planned_finish_recipients(fixture, (&planned, &planned_failed, other)).await;
+    let canceled_parent = state
+        .run_write(async |w| {
+            lorebay_core::create_task(
+                w,
+                &fixture.agent,
+                SPACE,
+                lorebay_core::TaskTitle::try_from("Canceled parent".to_owned()).unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let orphaned = state
+        .run_write(async |w| {
+            plan_task(
+                w,
+                &fixture.agent,
+                SPACE,
+                canceled_parent.task_id.expose(),
+                lorebay_core::TaskTitle::try_from("Lapsed child".to_owned()).unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    state
+        .run_write(async |w| claim_task(w, other, target(&orphaned)).await)
+        .await
+        .unwrap();
+    clock.advance(20);
+    state
+        .run_write(async |w| claim_task(w, &fixture.agent, target(&canceled_parent)).await)
+        .await
+        .unwrap();
+    clock.advance(25);
+    let cancel = CancelTaskInput::builder()
+        .reason(TaskCancelReason::Agent {
+            code: TaskCancelCode::NotNeeded,
+            words: TaskReason::try_from("Parent stopped".to_owned()).unwrap(),
+            of: None,
+        })
+        .build();
+    state
+        .run_write(async |w| cancel_task(w, &fixture.agent, target(&canceled_parent), cancel).await)
+        .await
+        .unwrap();
+    clock.advance(86_402);
+    let mut after = None;
+    while let Some(next) = state
+        .run_write(async |w| lorebay_core::change_lapsed_claims(w, after).await)
+        .await
+        .unwrap()
+    {
+        after = Some(next);
+    }
+    let ended_child = read_at(state, &fixture.person, &orphaned).await;
+    assert_eq!(ended_child.state, TaskState::Canceled);
+    assert_eq!(
+        ended_child.state_reason.as_deref(),
+        Some(format!("not needed: {} was canceled", canceled_parent.key).as_str())
+    );
 }
 
 #[expect(
@@ -1704,7 +1765,7 @@ async fn assert_ending_hidden(fixture: &Fixture) {
     };
     let hidden = refused_state(fixture, task.task_id.expose().to_owned());
     for (state, code) in [
-        (&hidden, "space.permission_required"),
+        (&hidden, "access.role_not_allowed"),
         (&fixture.state, "task.canceled"),
     ] {
         let refused = state

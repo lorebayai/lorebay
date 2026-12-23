@@ -169,6 +169,7 @@ impl NewArrival {
         (space_id, agent_id): (Uuid, Uuid),
         task_id: Uuid,
         blocker_id: Uuid,
+        target_session: Option<(Uuid, String)>,
         created_at: DateTimeWithTimeZone,
     ) -> Self {
         Self {
@@ -181,7 +182,7 @@ impl NewArrival {
             task_id: Some(blocker_id),
             source_id: Some(task_id),
             actor_person_id: None,
-            captured_target: None,
+            captured_target: target_session,
             version: None,
             created_at,
         }
@@ -404,6 +405,7 @@ struct LoadedLookups {
     requests: HashMap<Uuid, space_person_request::Model>,
     assignments: HashMap<Uuid, space_request_assignment::Model>,
     proposals: HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
+    duplicates: HashMap<Uuid, String>,
     relays: HashMap<Uuid, space_request_relay::Model>,
     agents: HashMap<Uuid, String>,
     expired_picks: HashSet<Uuid>,
@@ -522,7 +524,7 @@ async fn render_rows(
         });
     }
     let context = load_context(state, handle, caller, (agent_id, person_id), &rows).await?;
-    let mut lookups = load_lookups(handle, caller, &context, &rows).await?;
+    let mut lookups = load_lookups(state, handle, caller, &context, &rows).await?;
     lookups.readable_links = readable_links(state, handle, caller, (&rows, &lookups.tasks)).await?;
     let filtered = filter_rows(&context, &lookups, rows);
     if filtered.is_empty() {
@@ -645,6 +647,7 @@ async fn load_agent_arrival_spaces(
 }
 
 async fn load_lookups(
+    state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
     context: &ArrivalContext,
@@ -671,6 +674,7 @@ async fn load_lookups(
     let goals = load_goals(tx, rows, &tasks, &pursuits).await?;
     let assignments = load_latest_assignments(tx, rows, &requests).await?;
     let mut proposals = load_proposals_by_request(tx, rows, &requests).await?;
+    let duplicates = load_duplicate_entries(state, tx, caller, &proposals).await?;
     let expired_picks = apply_due_holds(tx, (&mut requests, &mut proposals), context.now).await?;
     let relays = load_missed_relays(tx, rows, &requests, &proposals).await?;
     let relay_spaces: Vec<_> = relays.values().map(|relay| relay.space_id).collect();
@@ -693,6 +697,7 @@ async fn load_lookups(
         requests,
         assignments,
         proposals,
+        duplicates,
         relays,
         agents,
         expired_picks,
@@ -700,6 +705,28 @@ async fn load_lookups(
         projected_requests: HashMap::new(),
         readable_links: HashSet::new(),
     })
+}
+
+async fn load_duplicate_entries(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    proposals: &HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
+) -> Result<HashMap<Uuid, String>, PersonRequestError> {
+    let duplicate_ids: Vec<_> = proposals
+        .values()
+        .flatten()
+        .filter_map(|proposal| proposal.decline_duplicate_of)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    Ok(
+        super::person_request_list::duplicate_entries(state, tx, Some(caller), &duplicate_ids)
+            .await?
+            .into_iter()
+            .map(|entry| (entry.id, entry.path))
+            .collect(),
+    )
 }
 
 async fn load_pursuits(
@@ -1213,6 +1240,7 @@ fn assemble_items(
         requests: &lookups.requests,
         assignments: &lookups.assignments,
         proposals: &lookups.proposals,
+        duplicates: &lookups.duplicates,
         relays: &lookups.relays,
         agents: &lookups.agents,
         words_input: &context.words_input,
