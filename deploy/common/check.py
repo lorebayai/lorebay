@@ -84,6 +84,8 @@ notices_check = (
     "writeFileSync(join(d, 'badapp/.next/standalone/apps/app/.next/server/a.js'), 'next/dist/compiled/bytes'); "
     "writeFileSync(join(d, 'badapp/.next/static/b.js'), 'next/dist/compiled/process'); "
     "assert.throws(() => generateWebNotices({ root: '.', appDir: join(d, 'badapp'), out: join(d, 'out.txt') }), /Missing directory: .*server\\/app/); "
+    "mkdirSync(join(d, 'badapp/.next/standalone/node_modules/.pnpm/swc/node_modules/@swc/core-linux-x64-gnu'), { recursive: true }); "
+    "assert.throws(() => generateWebNotices({ root: '.', appDir: join(d, 'badapp'), out: join(d, 'out.txt') }), /Build-only package in the standalone output: @swc\\/core-linux-x64-gnu/); "
     "} finally { rmSync(d, { recursive: true, force: true }); }"
 )
 run("node", "--input-type=module", "-e", notices_check, cwd=HERE.parents[1])

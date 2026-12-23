@@ -13,13 +13,10 @@ const STANDARD = {
 };
 
 const JS_RE = /\.(?:m?js|cjs)$/;
-// next-intl depends on these for its build plugin; nothing the web release runs loads them.
-const BUILD_ONLY = [
-  "@swc/core",
-  "@parcel/watcher",
-  "@eloqnt/extractor",
-  "@eloqnt/swc-plugin-extractor",
-];
+// Only these native binaries of next-intl's build plugin are skipped: they have no dependencies and
+// no JavaScript to bundle, so shipping one puts its folder in the standalone output.
+const BUILD_ONLY = ["@swc/core-", "@parcel/watcher-"];
+const isBuildOnly = (name) => BUILD_ONLY.some((p) => name.startsWith(p));
 const readJson = (p) => JSON.parse(readFileSync(p, "utf8"));
 const readText = (p) => readFileSync(p, "utf8").trim();
 const need = (v, msg) => {
@@ -133,7 +130,7 @@ export function generateWebNotices({
     );
   const walkDeps = (deps) => {
     for (const [n, info] of Object.entries(deps || {})) {
-      if (BUILD_ONLY.includes(n)) continue;
+      if (isBuildOnly(n)) continue;
       if (!n.startsWith("@lorebay/")) shipped.add(n);
       if (!standalonePkgs.has(n)) walkDeps(info.dependencies);
     }
@@ -142,9 +139,7 @@ export function generateWebNotices({
     ?.dependencies;
   need(Object.keys(rootDeps || {}), "Missing dependencies from pnpm list");
   walkDeps(rootDeps);
-  const leaked = [...standalonePkgs].find((n) =>
-    BUILD_ONLY.some((name) => n === name || n.startsWith(`${name}-`)),
-  );
+  const leaked = [...standalonePkgs].find(isBuildOnly);
   need(!leaked, `Build-only package in the standalone output: ${leaked}`);
   const entries = new Map();
   const seen = new Set();
