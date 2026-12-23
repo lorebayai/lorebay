@@ -48,7 +48,13 @@ export type SecurityChange =
 export type SecurityDialog =
   | { kind: "setup"; setup: AuthenticatorSetup; busy?: boolean }
   | { kind: "backup"; codes: OnceBackupCodes; stage?: "authenticator-setup" }
-  | { kind: "remove" | "new"; codeRule?: string; verification?: CodeFeedback }
+  | {
+      kind: "remove" | "new";
+      codeRule?: string;
+      verification?: CodeFeedback;
+      /** A change went unanswered, so keeping things as they were can't be offered. */
+      unconfirmed?: boolean;
+    }
   | { kind: "sign-out"; busy?: boolean; error?: string }
   | {
       kind: "sign-out-browser";

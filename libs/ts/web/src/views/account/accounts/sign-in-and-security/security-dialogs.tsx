@@ -382,7 +382,13 @@ function ManageCodes({
       confirmDisabled={verification?.status === "verifying"}
       blockedLabel="Enter your code"
       tone="danger"
-      cancelLabel={removing ? "Keep two-step sign-in" : "Keep existing codes"}
+      cancelLabel={
+        dialog.unconfirmed
+          ? "Close"
+          : removing
+            ? "Keep two-step sign-in"
+            : "Keep existing codes"
+      }
       confirmLabel={
         removing ? "Remove two-step sign-in" : "Make new backup codes"
       }

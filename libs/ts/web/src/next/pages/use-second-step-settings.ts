@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useRef, type Dispatch, type SetStateAction } from "react";
+import { useRef, useState, type Dispatch, type SetStateAction } from "react";
 
 import type {
   CodeFeedback,
@@ -14,6 +14,9 @@ import {
 import { networkResult } from "./network-result";
 
 const failed = "We couldn’t change two-step sign-in. Try again.";
+const unconfirmed = "We didn’t hear back. The change may have gone through.";
+const unconfirmedCodes =
+  "We didn’t hear back. Your old codes may no longer work, so make new ones.";
 
 /** Sign-in & security's two-step dialogs; the setup key and backup codes live only in the open dialog. */
 export function useSecondStepSettings({
@@ -33,25 +36,22 @@ export function useSecondStepSettings({
 }) {
   const router = useRouter();
   const pending = useRef(false);
+  const startPending = useRef(false);
+  const [starting, setStarting] = useState(false);
   const issue = useRef(0);
   const emailed = showSecurityEmails
     ? "A security email is on its way."
     : undefined;
 
   function run(change: SecondStepChange) {
-    pending.current = true;
     return networkResult(
       () => secondStepSettingsAction({ viewerId, ...change }),
       failed,
-    )
-      .catch(() => ({
-        ok: false as const,
-        code: "unavailable",
-        detail: failed,
-      }))
-      .finally(() => {
-        pending.current = false;
-      });
+    ).catch(() => ({
+      ok: false as const,
+      code: "unavailable",
+      detail: failed,
+    }));
   }
 
   function showCode(verification: CodeFeedback) {
@@ -73,23 +73,32 @@ export function useSecondStepSettings({
       setDialog({ kind, codeRule });
       return;
     }
-    if (pending.current) return;
+    if (startPending.current) return;
+    startPending.current = true;
+    setStarting(true);
     void run({ change: "start" }).then((result) => {
+      startPending.current = false;
+      setStarting(false);
       if (!result.ok || result.value.kind !== "set_up") {
         setFeedback((!result.ok && result.detail) || failed);
+        router.refresh();
         return;
       }
       const { secret, uri } = result.value;
       const app = URL.parse(uri)?.protocol === "otpauth:" ? uri : undefined;
-      setDialog({
-        kind: "setup",
-        setup: {
-          key: secret,
-          qrPayload: app,
-          authenticatorHref: app,
-          codeRule,
-        },
-      });
+      // A dialog opened while the setup started stays.
+      setDialog(
+        (current) =>
+          current ?? {
+            kind: "setup",
+            setup: {
+              key: secret,
+              qrPayload: app,
+              authenticatorHref: app,
+              codeRule,
+            },
+          },
+      );
     });
   }
 
@@ -106,13 +115,27 @@ export function useSecondStepSettings({
     else showCode({ value: code, status: "verifying" });
     const change =
       kind === "setup" ? "finish" : kind === "remove" ? "off" : "new";
+    pending.current = true;
     void run({ change, code }).then((result) => {
+      pending.current = false;
       if (!result.ok || result.value.kind !== "done") {
+        const lost = !result.ok && result.code === "unavailable";
+        if (lost)
+          setDialog((current) =>
+            current?.kind === "remove" || current?.kind === "new"
+              ? { ...current, unconfirmed: true }
+              : current,
+          );
         showCode({
           value: code,
           status: "wrong",
-          message: (!result.ok && result.detail) || failed,
+          message: lost
+            ? kind === "new"
+              ? unconfirmedCodes
+              : unconfirmed
+            : (!result.ok && result.detail) || failed,
         });
+        router.refresh();
         return;
       }
       const { codes } = result.value;
@@ -139,6 +162,7 @@ export function useSecondStepSettings({
     open,
     submit,
     saved,
+    starting,
     busy: () => pending.current,
     setQrOpen: (qrOpen: boolean) => {
       setDialog((current) =>

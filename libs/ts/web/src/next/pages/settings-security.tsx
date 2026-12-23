@@ -253,6 +253,7 @@ export default async function SettingsSecurityPage() {
     <>
       <DrawnNamespace id={namespaceId} address={address} />
       <SettingsSecurityClient
+        key={viewerId}
         viewerId={viewerId}
         initialMethods={methods}
         initialBrowsers={browsers}

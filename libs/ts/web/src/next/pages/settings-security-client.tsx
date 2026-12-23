@@ -207,6 +207,7 @@ export function SettingsSecurityClient({
           browsers={browsers}
           supportsSecondStep={supportsSecondStep}
           authenticator={authenticator}
+          setupStarting={secondStep.starting}
           requiredBy={requiredBy}
           tokenCount={0}
           showSecurityEmails={showSecurityEmails}
