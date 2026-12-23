@@ -132,7 +132,7 @@ pub struct KindReadAsk<'a> {
 #[builder(field_defaults(setter(into)))]
 pub struct KindDetails {
     /// Rows this reader gets after the request's own.
-    #[builder(default)]
+    #[builder(default = Vec::new())]
     pub values: Vec<ApprovalValue>,
     /// Says nothing is left to change; only the decider gets it.
     #[builder(default = None)]

@@ -1780,14 +1780,7 @@ impl<'a> Write<'a> {
         {
             return Ok(Err(refused));
         }
-        let defer_allowance = matches!(
-            operation,
-            WriteOperation::AddMember
-                | WriteOperation::ChangeSpace
-                | WriteOperation::CreateSpace
-                | WriteOperation::DeleteSpace
-                | WriteOperation::RestoreSpace
-        ) || preapproved;
+        let defer_allowance = preapproved || defers_allowance(operation);
         let space_id = space.map(|space| space.id.as_str());
         if !defer_allowance
             && let Err(refused) = self
@@ -3138,6 +3131,17 @@ fn allowed(allowance: Allowance) -> Result<(), CallerError> {
         Allowance::Hold(_) => Err(CallerError::AgentRequired),
         Allowance::Refused(refusal) => Err(CallerError::Refused(refusal)),
     }
+}
+
+fn defers_allowance(operation: WriteOperation) -> bool {
+    matches!(
+        operation,
+        WriteOperation::AddMember
+            | WriteOperation::ChangeSpace
+            | WriteOperation::CreateSpace
+            | WriteOperation::DeleteSpace
+            | WriteOperation::RestoreSpace
+    )
 }
 
 fn person_add_origin(

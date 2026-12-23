@@ -47,6 +47,7 @@ pub async fn create_setup_link_in_transaction(
     state
         .library
         .run_write_in_transaction(transaction, async |write| {
+            lock_offering_org(state, write.transaction(), link.tenant_id).await?;
             let tenant = link.tenant_id.to_string();
             let given = give_link_in(state, write.transaction(), link, email_key).await?;
             write.record_setup_link(&tenant, given.id)?;
@@ -63,6 +64,7 @@ pub async fn give_setup_link(
     link: NewSetupLink,
 ) -> Result<SetupLinkGiven, SetupLinkError> {
     let (link, email_key) = checked_link(state, link)?;
+    lock_offering_org(state, write.transaction(), link.tenant_id).await?;
     let tenant = link.tenant_id.to_string();
     let given = give_link_in(state, write.transaction(), link, email_key).await?;
     write.record_given_setup_link(&tenant, given.id)?;
@@ -106,7 +108,6 @@ async fn give_link_in(
     mut link: NewSetupLink,
     email_key: Option<String>,
 ) -> Result<SetupLinkGiven, SetupLinkError> {
-    lock_offering_org(state, transaction, link.tenant_id).await?;
     let links = SetupLinkRepository::builder()
         .connection(transaction)
         .build();

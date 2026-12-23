@@ -29,8 +29,8 @@ use crate::repository::{
     MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
-    CallTarget, Caller, HostTarget, RequestForm, RequestWordClass, ServerWordPlace,
-    ServerWordsInput, TextSanitizer, Write, WriteOperation, lock_tenant_for_write,
+    CallTarget, Caller, HostRequestKind, HostTarget, RequestForm, RequestWordClass,
+    ServerWordPlace, ServerWordsInput, TextSanitizer, Write, WriteOperation, lock_tenant_for_write,
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder, ToSchema)]
@@ -162,13 +162,7 @@ pub async fn ask_request(
             ));
         }
     };
-    // A held Question settles later without the tenant lock a change to people needs.
-    if kind.changes_people() && (kind.form() != RequestForm::Approval || input.space.is_some()) {
-        return Err(invalid(
-            "kind",
-            "A kind that changes people asks only for an Approval outside a space.",
-        ));
-    }
+    check_people_change(kind.as_ref(), input.space.as_deref())?;
     let target = input
         .space
         .as_deref()
@@ -838,6 +832,20 @@ fn prepare_host_words(
             },
         ),
     }
+}
+
+// A held Question settles later without the tenant lock a change to people needs.
+fn check_people_change(
+    kind: &dyn HostRequestKind,
+    space: Option<&str>,
+) -> Result<(), PersonRequestError> {
+    if kind.changes_people() && (kind.form() != RequestForm::Approval || space.is_some()) {
+        return Err(invalid(
+            "kind",
+            "A kind that changes people asks only for an Approval outside a space.",
+        ));
+    }
+    Ok(())
 }
 
 fn validate_host_target_kind(kind: &str) -> Result<(), PersonRequestError> {
