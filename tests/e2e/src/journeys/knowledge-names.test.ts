@@ -7,6 +7,7 @@ import {
   spaceWith,
 } from "../flows";
 import { KnowledgePage } from "../pages/knowledge";
+import { expectLinkNotice } from "../pages/notices";
 
 test("core/spaces/knowledge: Open entries and folders by names with spaces, accents and other scripts", async ({
   target,
@@ -27,7 +28,15 @@ test("core/spaces/knowledge: Open entries and folders by names with spaces, acce
   const person = personAt(org, 0);
   const session = await signIn(org, person);
   const space = await spaceWith(session, `Names ${person.username}`, []);
-  const knowledge = new KnowledgePage(session.page, discovery.bases.web);
+  const knowledge = new KnowledgePage(
+    session.page,
+    org.web ?? discovery.bases.web,
+  );
+  if (!test.needs("surface.space_pages")) {
+    await session.page.goto(knowledge.address(org.slug, space.slug).href);
+    await expectLinkNotice(session.page);
+    return;
+  }
   const open = (path: string) =>
     session.page.goto(
       knowledge.address(org.slug, space.slug, ...path.split("/")).href,
@@ -45,6 +54,10 @@ test("core/spaces/knowledge: Open entries and folders by names with spaces, acce
   await knowledge.expectEntryText("At HR Policies/Überblick.");
 
   await knowledge.moveToNewFolder("Überblick", "🌴 Team Offsite");
+  await expect(session.page).toHaveURL(
+    /\/knowledge\/%F0%9F%8C%B4%20Team%20Offsite\/%C3%9Cberblick$/u,
+  );
+  await knowledge.expectEntryText("At HR Policies/Überblick.");
   await knowledge.openLanding(org.slug, space.slug);
   await expect(
     session.page.getByRole("link", { name: /^🌴 Team Offsite/u }).first(),
