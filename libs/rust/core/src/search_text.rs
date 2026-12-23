@@ -16,6 +16,7 @@ fn fold(text: &str) -> String {
     let composed = text
         .nfkd()
         .filter(|&character| !is_optional_mark(character) && !is_invisible(character))
+        .map(typed_form)
         .nfkc()
         .collect::<String>();
     CaseMapper::new()
@@ -40,7 +41,28 @@ fn is_optional_mark(character: char) -> bool {
         )
 }
 
-// A tatweel, a soft hyphen, joiners and direction marks change how text looks, not what it says.
+// Keyboards type these letters and digits in either of two forms.
+fn typed_form(character: char) -> char {
+    match character {
+        'ı' => 'i',
+        'ی' => 'ي',
+        'ک' => 'ك',
+        '٠' | '۰' => '0',
+        '١' | '۱' => '1',
+        '٢' | '۲' => '2',
+        '٣' | '۳' => '3',
+        '٤' | '۴' => '4',
+        '٥' | '۵' => '5',
+        '٦' | '۶' => '6',
+        '٧' | '۷' => '7',
+        '٨' | '۸' => '8',
+        '٩' | '۹' => '9',
+        other => other,
+    }
+}
+
+// A tatweel, a soft hyphen, joiners, variation selectors and direction marks change how text
+// looks, not what it says.
 fn is_invisible(character: char) -> bool {
     matches!(
         character,
@@ -51,6 +73,7 @@ fn is_invisible(character: char) -> bool {
             | '\u{202A}'..='\u{202E}'
             | '\u{2060}'
             | '\u{2066}'..='\u{2069}'
+            | '\u{FE00}'..='\u{FE0F}'
             | '\u{FEFF}'
     )
 }
@@ -58,5 +81,38 @@ fn is_invisible(character: char) -> bool {
 fn is_separator(character: char) -> bool {
     character.is_whitespace()
         || character.is_ascii_punctuation()
-        || matches!(character, '。' | '、' | '・' | '،' | '؛' | '؟' | '־')
+        || matches!(
+            character,
+            '\u{05F3}'
+                | '\u{05F4}'
+                | '\u{2010}'..='\u{2027}'
+                | '\u{2030}'..='\u{205E}'
+                | '。'
+                | '、'
+                | '・'
+                | '،'
+                | '؛'
+                | '؟'
+                | '־'
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fold;
+
+    #[test]
+    fn typed_forms_fold_alike() {
+        for (stored, typed) in [
+            ("Bob's plan", "Bob’s plan"),
+            ("Q3 - plan", "Q3 – plan"),
+            ("צה\"ל", "צה״ל"),
+            ("IŞIK", "ışık"),
+            ("❤", "❤️"),
+            ("علي كتاب", "علی کتاب"),
+            ("4 4", "٤ ۴"),
+        ] {
+            assert_eq!(fold(stored), fold(typed), "{stored} / {typed}");
+        }
+    }
 }

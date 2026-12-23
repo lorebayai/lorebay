@@ -10,15 +10,9 @@ use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use super::helpers::{Fixture, SPACE, target, title, with_postgres, with_sqlite};
 
 #[tokio::test]
-async fn renaming_a_task_replaces_its_stored_name() {
-    with_postgres(assert_renamed).await;
-    with_sqlite(async |fixture, _| assert_renamed(fixture).await).await;
-}
-
-#[tokio::test]
-async fn deleting_a_task_deletes_its_stored_name() {
-    with_postgres(assert_task_deleted).await;
-    with_sqlite(async |fixture, _| assert_task_deleted(fixture).await).await;
+async fn a_tasks_stored_name_follows_its_rename_and_deletion() {
+    with_postgres(assert_task_followed).await;
+    with_sqlite(async |fixture, _| assert_task_followed(fixture).await).await;
 }
 
 #[tokio::test]
@@ -33,7 +27,7 @@ async fn a_declined_create_proposal_leaves_no_stored_name() {
     with_sqlite(async |fixture, _| assert_proposal_declined(fixture).await).await;
 }
 
-async fn assert_renamed(fixture: &Fixture) {
+async fn assert_task_followed(fixture: &Fixture) {
     fixture.space().await;
     let task = fixture.task("Refunds").await;
     let changes = TaskChanges::builder()
@@ -46,12 +40,6 @@ async fn assert_renamed(fixture: &Fixture) {
         .unwrap();
     let names = stored_names(fixture, "task").await;
     assert_eq!(names, ["\nt 1\nvendor payouts\n"]);
-}
-
-async fn assert_task_deleted(fixture: &Fixture) {
-    fixture.space().await;
-    let task = fixture.task("Refunds").await;
-    assert_eq!(stored_names(fixture, "task").await, ["\nt 1\nrefunds\n"]);
     fixture
         .state
         .run_write(async |write| delete_task(write, &fixture.person, target(&task)).await)

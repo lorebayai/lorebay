@@ -2321,7 +2321,6 @@ fn account_erasure_registry() -> Result<ErasureRegistry> {
         lorebay_auth::space_purge_functions(),
         lorebay_core::comment_purge_functions(),
         lorebay_core::pin_purge_functions(),
-        lorebay_core::search_purge_functions(),
         lorebay_core::render_job_purge_functions(),
         lorebay_core::file_purge_functions(
             Arc::new(lorebay_core::AllowAll),

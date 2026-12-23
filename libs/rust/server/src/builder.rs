@@ -26,7 +26,6 @@ use lorebay_core::{
     file_location_owners, file_purge_functions, log_jobs, moment_fact_purge_functions,
     personal_context_purge_function, pin_purge_functions, record_deletion_purge_functions,
     register_positions, render_job_location_owners, render_job_purge_functions,
-    search_purge_functions,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::{
@@ -674,7 +673,6 @@ impl ServerBuilder {
                 space_purge_functions(),
                 comment_purge_functions(),
                 pin_purge_functions(),
-                search_purge_functions(),
                 render_job_purge_functions(),
                 preview_grant_purge_functions(),
                 file_purge_functions(entitlements.clone(), events),

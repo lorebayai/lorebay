@@ -66,8 +66,6 @@ mod previews;
 pub use previews::*;
 mod pins;
 pub use pins::*;
-mod search;
-pub use search::*;
 mod record_deletion;
 pub use record_deletion::record_deletion_purge_functions;
 mod request_ask;
