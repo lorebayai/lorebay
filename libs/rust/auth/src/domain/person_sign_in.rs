@@ -136,6 +136,8 @@ pub struct Identity {
     pub(crate) sign_up_window: FixedRateLimit,
     pub(crate) device_window: FixedRateLimit,
     pub(crate) device_verification_window: FixedRateLimit,
+    /// The least time between two saves of an agent sign-in's last use.
+    pub(crate) agent_use_saved_every: Duration,
     /// The longest one save of a sign-in's last use may take.
     pub(crate) use_saved_within: Duration,
     #[builder(default = Arc::new(Notify::new()))]
@@ -215,6 +217,7 @@ impl Identity {
             .sign_up_window(sign_up)
             .device_window(device)
             .device_verification_window(device_verification)
+            .agent_use_saved_every(config.agent_use_saved_every)
             .use_saved_within(Duration::from_millis(config.sign_in_use_saved_within_ms))
             .setup_link_used(parts.get::<Arc<dyn SetupLinkUsedCallback>>())
             .build())

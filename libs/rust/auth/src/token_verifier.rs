@@ -9,7 +9,7 @@ use sea_orm::{DatabaseConnection, TransactionTrait};
 use typed_builder::TypedBuilder;
 
 use crate::caller_resolver::{VerifierParts, map_verification_refusal};
-use crate::domain::access::{PersonSignIn, save_use, verify_agent};
+use crate::domain::access::{AgentVerifyContext, PersonSignIn, save_use, verify_agent};
 use crate::domain::account_deletion::{refuse_deleted_account, refuse_deleted_identity};
 use crate::domain::person_sign_in::{self, LoginError};
 use crate::domain::session::{session_idle_cutoff, session_is_live};
@@ -225,15 +225,13 @@ async fn verify_agent_token(parts: &VerifierParts, claims: Claims) -> Result<Opt
         .and_then(DateTime::from_timestamp_secs);
     let audiences = claims.aud.clone();
     let claim_tenant = claims.tenant_id.clone();
-    match verify_agent(
-        &parts.database,
-        claims,
-        parts.clock.as_ref(),
-        &parts.agent_timers,
-        &parts.server_words,
-    )
-    .await
-    {
+    let ctx = AgentVerifyContext::builder()
+        .clock(parts.clock.as_ref())
+        .timers(&parts.agent_timers)
+        .words(&parts.server_words)
+        .identity(parts.identity.as_ref())
+        .build();
+    match verify_agent(&parts.database, claims, &ctx).await {
         Ok(caller) => {
             if claim_tenant.as_deref() != Some(caller.tenant_id.as_str()) {
                 return Ok(None);

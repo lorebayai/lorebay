@@ -58,6 +58,8 @@ use uuid::Uuid;
 
 use crate::conformance::keys::CapturingKeys;
 
+use super::named_agents::connection_history;
+
 use super::helpers::{
     AuthHarness, InMemoryAccountMap, KeySource, MAX_RESPONSE_BODY_BYTES, OAUTH_REDIRECT,
     PKCE_CHALLENGE, PKCE_VERIFIER, SettableClock, TestDatabase, UNVERIFIED, agent_sign_in,
@@ -2059,6 +2061,43 @@ async fn run_cleanup_and_end_sessions(
         cleaned?;
         ended?;
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn verify_token_accepts_agent_when_its_sign_in_is_locked() -> Result<()> {
+    with_database(verify_agent_while_sign_in_is_held).await
+}
+
+#[tokio::test]
+async fn verify_token_accepts_agent_when_sqlite_is_locked() -> Result<()> {
+    with_observed_sqlite(verify_agent_while_sign_in_is_held).await
+}
+
+// Holding a row on SQLite takes the database's write lock; plain `with_database` has no observer there.
+async fn verify_agent_while_sign_in_is_held(db: &TestDatabase) -> Result<()> {
+    let Some(observer) = db.observer.as_ref() else {
+        return Ok(());
+    };
+    let harness = AuthHarness::new(db).await?;
+    let t0 = aligned_now()?;
+    harness.clock.set(t0);
+    let org = past_org_id(1);
+    harness.create_org(org, "org-a").await?;
+    let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
+    let cli = cli_sign_in(&auth, "alice").await?;
+    let (_, agent) = agent_sign_in(&auth, token(&cli)?, "held-agent").await?;
+    let sid = token_sid(&agent)?;
+    let before = connection_history(&auth, &cli, sid).await?;
+
+    harness.clock.set(t0 + Duration::from_secs(120));
+    let held = hold_row(observer, "agent_sign_in", ("id", sid), LockType::Update).await?;
+    let verified = verify_token(&parts, token(&agent)?).await?;
+    held.rollback().await?;
+
+    assert!(verified.is_some());
+    let after = connection_history(&auth, &cli, sid).await?;
+    assert_eq!(after["last_used_at"], before["last_used_at"]);
     Ok(())
 }
 
