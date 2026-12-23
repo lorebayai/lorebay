@@ -18,6 +18,7 @@ use lorebay_types::{Clock, Secret, unix_millis};
 use sea_orm::{DbErr, Set};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
+use tokio::time::sleep;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -344,27 +345,35 @@ pub async fn rotate_signing_key(
         created_at: Set(stored_time(now)?),
         expires_at: Set(None),
     };
-    match database
-        .write(async |transaction| {
-            let repo = TokenSigningKeyRepository::builder()
-                .connection(transaction)
-                .build();
-            repo.replace(current_id, expires_at).await?;
-            repo.insert(model).await
-        })
-        .await
-    {
-        Ok(()) => Ok(()),
-        Err(WriteError::Operation(DbErr::RecordNotUpdated)) => {
-            Err(anyhow!("Another rotation finished first. Nothing changed."))
+    let mut attempt = 1;
+    // A running server can hold SQLite's write lock past the bound; a timed-out write never commits.
+    loop {
+        match database
+            .write(async |transaction| {
+                let repo = TokenSigningKeyRepository::builder()
+                    .connection(transaction)
+                    .build();
+                repo.replace(current_id, expires_at).await?;
+                repo.insert(model.clone()).await
+            })
+            .await
+        {
+            Ok(()) => return Ok(()),
+            Err(WriteError::Timeout(_)) if attempt < ROTATION_ATTEMPTS => attempt += 1,
+            Err(WriteError::Operation(DbErr::RecordNotUpdated)) => {
+                return Err(anyhow!("Another rotation finished first. Nothing changed."));
+            }
+            Err(error) => return Err(error).context("could not rotate token-signing key"),
         }
-        Err(error) => Err(error).context("could not rotate token-signing key"),
+        sleep(ROTATION_RETRY_WAIT).await;
     }
 }
 
 // Every server loads a key before any server signs with it.
 const PUBLISH_BEFORE_SIGNING: Duration = Duration::from_secs(60);
 const KEY_CACHE: Duration = Duration::from_secs(10 * 60);
+const ROTATION_ATTEMPTS: u32 = 5;
+const ROTATION_RETRY_WAIT: Duration = Duration::from_millis(200);
 const TOKEN_EXPIRY_LEEWAY_SECONDS: u64 = 60;
 pub(crate) const REFRESH_REUSE_WINDOW_MILLIS: i64 = 10_000;
 const SUCCESSOR_KEY_LEN: usize = 32;
