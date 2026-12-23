@@ -609,11 +609,12 @@ fn review_task() -> (ToolName, Tool) {
 fn accept_task() -> (ToolName, Tool) {
     tool(
         ToolName::AcceptTask,
-        "Record an acceptance verdict on a Done task's result version (people only; agents are refused with caller.person_only on reachable spaces).",
+        "Relay your person's acceptance on a Done task's result version in their name, with their exact words in quote. Never use this for your own judgment, and an agent cannot relay an acceptance of a result it made itself.",
         json!({
             "task_id":{"type":"string"},
             "version":{"type":"integer", "minimum":1, "maximum":i64::MAX, "description":"Result version reviewed."},
-            "review_revision":{"type":"integer", "minimum":0, "maximum":i64::MAX, "default":0, "description":"Latest review revision read (0 for unreviewed)."}
+            "review_revision":{"type":"integer", "minimum":0, "maximum":i64::MAX, "default":0, "description":"Latest review revision read (0 for unreviewed)."},
+            "quote":{"type":"string"}
         }),
         &["task_id", "version"],
         false,
@@ -623,13 +624,14 @@ fn accept_task() -> (ToolName, Tool) {
 fn return_task() -> (ToolName, Tool) {
     tool(
         ToolName::ReturnTask,
-        "Return a Done task's result version for another attempt with a required reason and optional tag (people only; agents are refused with caller.person_only on reachable spaces).",
+        "Relay your person's request for changes on a Done task's result version in their name, with a required reason, optional tag, and their exact words in quote. Never use this for your own judgment.",
         json!({
             "task_id":{"type":"string"},
             "version":{"type":"integer", "minimum":1, "maximum":i64::MAX, "description":"Result version reviewed."},
             "reason":{"type":"string", "minLength":1, "maxLength":TASK_REASON_MAX_CHARACTERS},
             "tag":{"type":"string", "enum":["has_errors", "incomplete", "needs_evidence"]},
-            "review_revision":{"type":"integer", "minimum":0, "maximum":i64::MAX, "default":0, "description":"Latest review revision read (0 for unreviewed)."}
+            "review_revision":{"type":"integer", "minimum":0, "maximum":i64::MAX, "default":0, "description":"Latest review revision read (0 for unreviewed)."},
+            "quote":{"type":"string"}
         }),
         &["task_id", "version", "reason"],
         false,
@@ -639,13 +641,14 @@ fn return_task() -> (ToolName, Tool) {
 fn decline_task() -> (ToolName, Tool) {
     tool(
         ToolName::DeclineTask,
-        "Decline a Done task's result version with reason duplicate, not_needed, or wrong_approach (people only; agents are refused with caller.person_only on reachable spaces).",
+        "Relay your person's decline on a Done task's result version in their name, with reason duplicate, not_needed, or wrong_approach and their exact words in quote. Never use this for your own judgment.",
         json!({
             "task_id":{"type":"string"},
             "version":{"type":"integer", "minimum":1, "maximum":i64::MAX, "description":"Result version reviewed."},
             "reason":{"type":"string", "enum":["duplicate", "not_needed", "wrong_approach"]},
             "of":{"type":"string", "description":"Task ID of the duplicate task in the same space, required when reason is duplicate."},
-            "review_revision":{"type":"integer", "minimum":0, "maximum":i64::MAX, "default":0, "description":"Latest review revision read (0 for unreviewed)."}
+            "review_revision":{"type":"integer", "minimum":0, "maximum":i64::MAX, "default":0, "description":"Latest review revision read (0 for unreviewed)."},
+            "quote":{"type":"string"}
         }),
         &["task_id", "version", "reason"],
         false,

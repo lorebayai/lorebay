@@ -342,8 +342,8 @@ pub(super) async fn not_me(
         quote: arguments.optional_string("quote"),
         hold: None,
         undo: None,
-        confirm: None,
-        preview: None,
+        confirm: arguments.optional_bool("confirm")?,
+        preview: arguments.optional_string_list("preview")?,
     };
     let call = arguments.write_call(
         caller,

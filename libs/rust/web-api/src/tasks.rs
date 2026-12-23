@@ -357,6 +357,8 @@ pub(crate) struct AcceptTaskRequest {
     version: Option<i64>,
     #[serde(default)]
     review_revision: Option<i64>,
+    #[serde(default)]
+    quote: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -374,6 +376,8 @@ pub(crate) struct ReturnTaskRequest {
     tag: Option<String>,
     #[serde(default)]
     review_revision: Option<i64>,
+    #[serde(default)]
+    quote: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -390,6 +394,8 @@ pub(crate) struct DeclineTaskRequest {
     of: Option<String>,
     #[serde(default)]
     review_revision: Option<i64>,
+    #[serde(default)]
+    quote: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
@@ -3027,7 +3033,7 @@ async fn run_task_verdict<S: WebApiState, R: Serialize>(
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "request.already_decided; request.version_changed; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
@@ -3072,7 +3078,7 @@ pub(crate) async fn accept<S: WebApiState>(
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "request.already_decided; request.version_changed; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
@@ -3117,7 +3123,7 @@ pub(crate) async fn return_task<S: WebApiState>(
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "request.already_decided; request.version_changed; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
@@ -3181,6 +3187,7 @@ impl TryFrom<AcceptTaskRequest> for AcceptTaskInput {
         Ok(Self::builder()
             .version(parse_verdict_version(request.version)?)
             .review_revision(parse_review_revision(request.review_revision)?)
+            .quote(request.quote)
             .build())
     }
 }
@@ -3209,6 +3216,7 @@ impl TryFrom<ReturnTaskRequest> for ReturnTaskInput {
             .reason(reason)
             .tag(tag)
             .review_revision(review_revision)
+            .quote(request.quote)
             .build())
     }
 }
@@ -3252,6 +3260,7 @@ impl TryFrom<DeclineTaskRequest> for DeclineTaskInput {
             .reason(reason)
             .of(request.of)
             .review_revision(review_revision)
+            .quote(request.quote)
             .build())
     }
 }
