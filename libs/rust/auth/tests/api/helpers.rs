@@ -23,11 +23,11 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, FixedOffset};
 use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_auth::{
-    AccountChangeError, AccountFlow, AccountStore, AccountStoreCapabilities, AgentSignInTimers,
-    AuthState, Config, EmailChange, EmailChangeReason, EndedCounts, FlowMode, Identity,
-    MCP_SURFACE, NewAccount, OrgTenant, OutsideIdentity, PasswordChangeReason, SecondStep,
-    TokenVerifier, UsersFileAccountMap, UsersFileAccounts, Verified, WEB_API_SURFACE, WaysToSignIn,
-    add_identity_route, caller_resolver, cli_sign_in_routes, consent_decision_route,
+    AccountChangeError, AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities,
+    AgentSignInTimers, AuthState, Config, EmailChange, EmailChangeReason, EndedCounts, FlowMode,
+    Identity, MCP_SURFACE, NewAccount, OrgTenant, OutsideIdentity, PasswordChangeReason,
+    SecondStep, TokenVerifier, UsersFileAccountMap, UsersFileAccounts, Verified, WEB_API_SURFACE,
+    WaysToSignIn, add_identity_route, caller_resolver, cli_sign_in_routes, consent_decision_route,
     consent_request_routes, default_account_store, default_sign_up_policy, hash_password, jobs,
     link_routes, list_identities_route, oauth_routes, profile_routes, remove_identity_route,
     routes, session_routes, state as auth_state, token_verifier,
@@ -57,7 +57,7 @@ use lorebay_storage::{
     Upload, default_blob_store, journal_entry, purge_functions,
 };
 use lorebay_testkit::database::{postgres, sqlite};
-use lorebay_types::{Bases, Clock, HashKey, Parts, Released, Secret};
+use lorebay_types::{Bases, Clock, HashKey, Parts, Released, Secret, Surface};
 use sea_orm::sea_query::{
     Alias, Asterisk, Cond, Expr, ExprTrait, Func, LockBehavior, LockType, Query,
 };
@@ -144,6 +144,8 @@ pub(super) struct RecordingAccountStore {
     email_change_hold: Arc<Mutex<EmailChangeHold>>,
     #[builder(default = Arc::default())]
     email_change_mode: Arc<Mutex<Option<FlowMode>>>,
+    #[builder(default = Arc::default())]
+    requires_second_step: Arc<AtomicBool>,
 }
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
@@ -374,6 +376,11 @@ impl RecordingAccountStore {
         (entered_rx, resume_tx)
     }
 
+    /// Offers the second step and holds every session at it.
+    pub fn require_second_step(&self) {
+        self.requires_second_step.store(true, Ordering::Release);
+    }
+
     pub fn set_email_change_mode(&self, mode: FlowMode) {
         *self
             .email_change_mode
@@ -384,7 +391,11 @@ impl RecordingAccountStore {
 
 impl AccountStore for RecordingAccountStore {
     fn capabilities(&self) -> AccountStoreCapabilities {
-        self.inner.capabilities()
+        let mut capabilities = self.inner.capabilities();
+        if self.requires_second_step.load(Ordering::Acquire) {
+            capabilities.features.push(AccountFeature::SecondStep);
+        }
+        capabilities
     }
 
     fn change_email<'a>(
@@ -495,6 +506,9 @@ impl AccountStore for RecordingAccountStore {
         account_id: &'a str,
         session_id: &'a str,
     ) -> BoxFuture<'a, Result<SecondStep>> {
+        if self.requires_second_step.load(Ordering::Acquire) {
+            return Box::pin(ready(Ok(SecondStep::Required)));
+        }
         self.inner.second_step(credential, account_id, session_id)
     }
 
@@ -2379,8 +2393,11 @@ fn build_library_state_with(
         .build();
     if let Some(released) = released {
         settings.released = released;
-    } else if personal_spaces {
-        let surfaces = HashSet::from([PERSONAL_SPACES_SURFACE, SHORT_LINKS_SURFACE]);
+    } else {
+        let mut surfaces = HashSet::from([SHORT_LINKS_SURFACE, Surface("social_sign_in")]);
+        if personal_spaces {
+            surfaces.insert(PERSONAL_SPACES_SURFACE);
+        }
         settings.released = Released::builder().surfaces(surfaces).build();
     }
     LibraryState::new(settings, interfaces)

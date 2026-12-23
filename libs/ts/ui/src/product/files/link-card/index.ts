@@ -7,6 +7,7 @@ export {
   type LinkLineProps,
   type LinkVersion,
 } from "./link-card";
+export { LinkGlyph } from "./link-glyph";
 export type {
   LinkAccessReports,
   LinkReportAction,

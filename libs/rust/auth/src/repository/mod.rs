@@ -24,6 +24,7 @@ pub(crate) mod refresh_token_history;
 pub(crate) mod session;
 pub(crate) mod setup_link;
 pub(crate) mod setup_link_confirm;
+pub(crate) mod sign_in_attempt_receipt;
 pub(crate) mod sign_up_allowlist;
 pub(crate) mod token_signing_key;
 

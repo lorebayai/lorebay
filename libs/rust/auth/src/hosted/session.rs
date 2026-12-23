@@ -66,6 +66,7 @@ pub(crate) async fn start_hosted_session(
     bearer: &Secret<String>,
     device: &DeviceHeaders<'_>,
     fresh_challenge: Option<Secret<&str>>,
+    provider: Option<&str>,
 ) -> Result<HostedSession, HostedSessionError> {
     let token = state
         .identity
@@ -108,7 +109,7 @@ pub(crate) async fn start_hosted_session(
         .await?;
     let sign_in = HostedSignIn::builder()
         .session_key(session_key)
-        .method(method)
+        .method(provider.map_or(method, str::to_owned))
         .signed_in_at(signed_in_at.fixed_offset())
         .qualifying(token.qualifying)
         .auth_time(token.auth_time)

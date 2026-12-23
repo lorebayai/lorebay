@@ -68,7 +68,9 @@ override it. Use `LOREBAY_RENDERER__LISTEN_ADDRESS` for the top-level key and
 
 When all slots are occupied or shutdown interrupts a render before its
 response starts, the sidecar returns 503 `render.busy` with `Retry-After: 1`.
-Docker failures before streaming starts return 500 `server.internal`.
+When it can't start a sandbox, it returns 503 `render.unavailable` with
+`Retry-After: 60`; a Docker failure after that, before streaming starts, returns
+500 `server.internal`.
 Startup logs an error naming `sandbox.docker_host` or `sandbox.image` when
 its check fails and continues serving.
 

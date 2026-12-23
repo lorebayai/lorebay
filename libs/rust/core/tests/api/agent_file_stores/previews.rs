@@ -13,7 +13,7 @@ use lorebay_core::{
 use lorebay_jobs::RunningJobs;
 use lorebay_renderer::{
     Facts, Pack, PreviewKind, PreviewRenderer, PreviewRendererCapabilities, RenderError,
-    RenderRequest, RenderStream, write_pack,
+    RenderRequest, RenderStream, RendererClient, write_pack,
 };
 use lorebay_storage::{Scope, ScopeKind};
 use sea_orm::ConnectionTrait;
@@ -22,6 +22,8 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
+use wiremock::matchers::method;
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
     StoreFixture, StoresRecorded, erase_scope, listing, make_render_jobs, make_render_jobs_for,
@@ -30,6 +32,7 @@ use super::support::{
 use super::{
     job_parts, run_jobs, run_jobs_with, run_purges, uploaded_named, version_scope, wait_for_listing,
 };
+use crate::events::eventually;
 use crate::helpers::{
     Fixture, Gates, SPACE, TENANT_ID, TIMEOUT, new_task, now_millis, target, wait_for_events,
     wait_until_after, with_blob_stores,
@@ -214,6 +217,80 @@ async fn dispatch_records_nothing_when_version_is_erased_mid_render() {
 }
 
 #[tokio::test]
+async fn dispatch_keeps_job_pending_while_renderer_is_down() {
+    let gateway = ResponseTemplate::new(502).set_body_raw("<html>Bad Gateway</html>", "text/html");
+    let gateway = answering(gateway).await;
+    let unavailable = json!({"code": "render.unavailable"});
+    let sidecar = answering(ResponseTemplate::new(503).set_body_json(unavailable)).await;
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let state = renders_pages(fixture);
+        let task = new_task(&state, &fixture.agent, "Renderer down").await;
+        for (name, url) in [
+            ("gateway.html", gateway.uri()),
+            ("sidecar.html", sidecar.uri()),
+            ("refused.html", "http://127.0.0.1:1".to_owned()),
+        ] {
+            let file = uploaded_named(store, &task, name, b"<p>Page</p>").await;
+            make_render_jobs_for(store, &file, &[PreviewKind::Page]).await;
+            // One more than a job's attempts.
+            for _ in 0..4 {
+                run_one_try(store, &state, &url).await;
+                let pending = preview(&state, fixture, &file).await;
+                assert_eq!(pending.state, "preparing", "{name}");
+                make_due(fixture, &file).await;
+            }
+            let (sender, mut calls) = mpsc::unbounded_channel();
+            let runner = dispatch_with(store, &state, HeldRenderer(sender)).await;
+            let (_, answer) = calls.recv().await.unwrap();
+            answer.send(()).unwrap();
+            let recorded = |event: &Event| is_change(event) && names_file(event, &file);
+            wait_for_events(&fixture.database, 1, recorded)
+                .await
+                .unwrap();
+            runner.stop().await;
+            let back = preview(&state, fixture, &file).await;
+            assert_eq!(back.state, "ready", "{name}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn dispatch_takes_plain_job_first_when_files_wait_for_renderer() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let state = renders_pages(fixture);
+        let task = new_task(&state, &fixture.agent, "Renderer backlog").await;
+        for number in 0..5 {
+            let name = format!("{number}.html");
+            let page = uploaded_named(store, &task, &name, b"<p>Page</p>").await;
+            make_render_jobs_for(store, &page, &[PreviewKind::Page]).await;
+        }
+        let (sender, mut calls) = mpsc::unbounded_channel();
+        let runner = dispatch_with(store, &state, HeldRenderer(sender)).await;
+        let mut held = Vec::new();
+        for _ in 0..4 {
+            held.push(calls.recv().await.unwrap());
+        }
+        let table = uploaded_named(store, &task, "data.csv", b"ok").await;
+        make_render_jobs(store, &table).await;
+        let (_, answer) = held.remove(0);
+        answer.send(()).unwrap();
+        let recorded = |event: &Event| is_change(event) && names_file(event, &table);
+        wait_for_events(&fixture.database, 1, recorded)
+            .await
+            .unwrap();
+        let preview = preview(&state, fixture, &table).await;
+        assert_eq!(text_rendition(&preview).state, "ready");
+        runner.stop().await;
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn dispatch_retries_a_lapsed_attempt_and_fails_the_third() {
     with_blob_stores(async |store| {
         let fixture = &store.fixture;
@@ -354,6 +431,17 @@ fn released(fixture: &Fixture) -> LibraryState {
     )
 }
 
+fn renders_pages(fixture: &Fixture) -> LibraryState {
+    fixture.state_on(
+        &fixture.database,
+        Gates {
+            previews: true,
+            renderer_kinds: vec![PreviewKind::Page],
+            ..Gates::default()
+        },
+    )
+}
+
 fn browser(fixture: &Fixture) -> Caller {
     Caller {
         channel: Some(ActorChannel::Web),
@@ -395,6 +483,41 @@ async fn next_call(
     calls: &mut mpsc::UnboundedReceiver<(RenderRequest, oneshot::Sender<()>)>,
 ) -> (RenderRequest, oneshot::Sender<()>) {
     timeout(TIMEOUT, calls.recv()).await.unwrap().unwrap()
+}
+
+async fn dispatch_with(
+    store: &StoreFixture,
+    state: &LibraryState,
+    renderer: impl PreviewRenderer + 'static,
+) -> RunningJobs {
+    let mut parts = job_parts(store, state);
+    parts.insert::<Arc<dyn PreviewRenderer>>(Arc::new(renderer));
+    run_jobs_with(store, parts, vec![Arc::new(PreviewDispatchJob)]).await
+}
+
+/// Starts dispatch afresh, as a restart clears its pause, and waits until its try at `url` has ended.
+async fn run_one_try(store: &StoreFixture, state: &LibraryState, url: &str) {
+    let (sender, mut calls) = mpsc::unbounded_channel();
+    let client = RendererClient::new(url.parse().unwrap(), vec![PreviewKind::Page]).unwrap();
+    let runner = dispatch_with(store, state, Relay(client, sender)).await;
+    let request = calls.recv().await.unwrap();
+    let ended = async || {
+        read_render_source(state, &store.streams, request.attempt_id, &request.grant)
+            .await
+            .unwrap()
+            .is_none()
+    };
+    assert!(eventually(TIMEOUT, ended).await, "the try at {url} ends");
+    runner.stop().await;
+}
+
+async fn answering(response: ResponseTemplate) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(response)
+        .mount(&server)
+        .await;
+    server
 }
 
 async fn purge(store: &StoreFixture) -> RunningJobs {
@@ -446,6 +569,46 @@ async fn lapse_text_claim(fixture: &Fixture, file: &AgentFileStore, attempts: i1
         .await
         .unwrap();
     assert_eq!(written.rows_affected(), 1);
+}
+
+/// Ends the wait of the file's handed-back job, which no API can.
+async fn make_due(fixture: &Fixture, file: &AgentFileStore) {
+    let lapsed = Utc::now().fixed_offset() - TimeDelta::hours(1);
+    let written = fixture
+        .database
+        .execute(
+            &Query::update()
+                .table(Alias::new("render_job"))
+                .value(Alias::new("claimed_until"), lapsed)
+                .and_where(
+                    Expr::col(Alias::new("version_id")).eq(Uuid::parse_str(&file.id).unwrap()),
+                )
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(written.rows_affected(), 1);
+}
+
+/// Passes each call to a real client, and its request to the test, which a renderer that is down can't.
+struct Relay(RendererClient, mpsc::UnboundedSender<RenderRequest>);
+
+impl PreviewRenderer for Relay {
+    fn capabilities(&self) -> PreviewRendererCapabilities {
+        self.0.capabilities()
+    }
+
+    fn kinds(&self) -> Vec<PreviewKind> {
+        self.0.kinds()
+    }
+
+    fn render<'a>(
+        &'a self,
+        request: &'a RenderRequest,
+    ) -> BoxFuture<'a, Result<RenderStream, RenderError>> {
+        self.1.send(request.clone()).unwrap();
+        self.0.render(request)
+    }
 }
 
 /// A Page renderer that answers each call once the test lets it.

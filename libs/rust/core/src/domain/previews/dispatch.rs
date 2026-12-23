@@ -1,5 +1,6 @@
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
@@ -22,6 +23,7 @@ use super::super::request_decide::database_now;
 use super::csv_table;
 use super::image_process;
 use super::kinds::{PreviewFileKind, Reason, renderer_pairs, rendition_name, renditions};
+use super::outage::Outage;
 use super::plain_text;
 use super::renditions::{
     Failing, MAX_JOB_ATTEMPTS, RenditionStream, fail_job, hand_back, record_rendition,
@@ -43,7 +45,7 @@ pub(super) enum AttemptFailure {
     OverBound,
     /// The version or its key is gone; the removal that took it settles the job.
     Refused,
-    /// No connection to the renderer: the claim is left to lapse, so a restart doesn't use every attempt up.
+    /// The renderer is down, so the attempt doesn't count and the job waits a minute.
     Unreached(anyhow::Error),
 }
 
@@ -64,9 +66,10 @@ impl Job for PreviewDispatchJob {
         Box::pin(async move {
             // Dropping the set, as a restarted job does, aborts its attempts.
             let attempts = Arc::new(Mutex::new(JoinSet::new()));
+            let outage = Arc::new(Mutex::new(Outage::default()));
             let (tick_context, tick_attempts) = (context.clone(), attempts.clone());
             let result = every(context, TICK, async move || {
-                tick(&tick_context, &mut *tick_attempts.lock().await).await
+                tick(&tick_context, &mut *tick_attempts.lock().await, &outage).await
             })
             .await;
             attempts.lock().await.shutdown().await;
@@ -99,6 +102,8 @@ const MAX_ATTEMPTS: usize = 4;
 const CLAIM: Duration = Duration::from_secs(60);
 // Ends before the claim lapses, so a slow attempt never overlaps its successor.
 const ATTEMPT_LIMIT: Duration = Duration::from_secs(50);
+const BUSY_WAIT: Duration = Duration::from_secs(1);
+const DOWN_WAIT: Duration = Duration::from_secs(60);
 
 enum Claimed {
     Attempt(render_job::Model, Uuid, Location, Secret<String>),
@@ -114,6 +119,11 @@ struct Attempt {
     id: Uuid,
     location: Location,
     grant: Secret<String>,
+    outage: Arc<Mutex<Outage>>,
+    /// The outage's epoch, when this is the one try a passed pause let through.
+    probe: Option<u64>,
+    /// Whether the renderer was asked, without which the attempt says nothing about it.
+    called: AtomicBool,
 }
 
 impl Attempt {
@@ -128,6 +138,8 @@ impl Attempt {
         let Some(converted) = self.until(deadline, self.convert()).await else {
             return Ok(());
         };
+        // Told before the job is settled and its place is free, so the next claim sees it.
+        self.report(converted.as_ref().err()).await;
         let (version, bound, rendition) = match converted {
             Ok(converted) => converted,
             Err(failure) => return self.settle(failure).await,
@@ -155,6 +167,23 @@ impl Attempt {
                 record_rendition(write, &self.job, attempt, (size, parts, &facts)).await
             }))
             .await
+    }
+
+    /// Tells the outage what the attempt found out about the renderer.
+    async fn report(&self, failure: Option<&AttemptFailure>) {
+        if let Some(AttemptFailure::Unreached(error)) = failure {
+            if self.outage.lock().await.down(Instant::now()) {
+                tracing::warn!(
+                    key = "previews.renderer_url",
+                    %error,
+                    "the preview renderer is down; its files wait"
+                );
+            }
+        } else if let Some(epoch) = self.probe
+            && self.called.load(Ordering::Relaxed)
+        {
+            self.outage.lock().await.answered(epoch);
+        }
     }
 
     /// Runs `work` within the attempt's budget; `None` when the job is stopping.
@@ -218,6 +247,7 @@ impl Attempt {
         let size =
             u64::try_from(self.job.size).map_err(|error| AttemptFailure::Failed(error.into()))?;
         let attempt = (self.id, &self.grant);
+        self.called.store(true, Ordering::Relaxed);
         rich::convert(renderer.as_ref(), source, attempt, (name, size), kinds).await
     }
 
@@ -284,15 +314,7 @@ impl Attempt {
 
     async fn settle(&self, failure: AttemptFailure) -> Result<()> {
         let (over_bound, reason) = match failure {
-            AttemptFailure::Busy => {
-                return self
-                    .context
-                    .step(
-                        self.state
-                            .run_write(async |write| hand_back(write, &self.job, self.id).await),
-                    )
-                    .await;
-            }
+            AttemptFailure::Busy => return self.hand_back(BUSY_WAIT).await,
             AttemptFailure::Failed(error) => {
                 tracing::warn!(%error, job = %self.job.id, "preview attempt failed");
                 (false, Reason::Failed)
@@ -300,10 +322,7 @@ impl Attempt {
             AttemptFailure::Locked => (false, Reason::PasswordProtected),
             AttemptFailure::OverBound => (true, Reason::Failed),
             AttemptFailure::Refused => return Ok(()),
-            AttemptFailure::Unreached(error) => {
-                tracing::warn!(%error, job = %self.job.id, "could not reach the preview renderer");
-                return Ok(());
-            }
+            AttemptFailure::Unreached(_) => return self.hand_back(DOWN_WAIT).await,
         };
         let failing = Failing::Attempt {
             id: self.id,
@@ -317,6 +336,15 @@ impl Attempt {
             )
             .await?;
         Ok(())
+    }
+
+    async fn hand_back(&self, wait: Duration) -> Result<()> {
+        self.context
+            .step(
+                self.state
+                    .run_write(async |write| hand_back(write, &self.job, self.id, wait).await),
+            )
+            .await
     }
 }
 
@@ -338,7 +366,11 @@ pub(super) fn converted_pairs(offered: &[PreviewKind]) -> Vec<(&'static str, &'s
         .collect()
 }
 
-async fn tick(context: &JobContext, attempts: &mut JoinSet<()>) -> Result<()> {
+async fn tick(
+    context: &JobContext,
+    attempts: &mut JoinSet<()>,
+    outage: &Arc<Mutex<Outage>>,
+) -> Result<()> {
     while let Some(done) = attempts.try_join_next() {
         if let Err(error) = done {
             tracing::error!(%error, "preview attempt panicked");
@@ -356,7 +388,7 @@ async fn tick(context: &JobContext, attempts: &mut JoinSet<()>) -> Result<()> {
         .get::<FileStreams>()
         .context("File streams are missing")?;
     // Failing the tick would restart the job and abort the attempts already running.
-    if let Err(error) = claim_attempts(context, &state, &streams, attempts).await {
+    if let Err(error) = claim_attempts(context, &state, &streams, attempts, outage).await {
         tracing::warn!(%error, "could not claim preview jobs");
     }
     Ok(())
@@ -367,18 +399,26 @@ async fn claim_attempts(
     state: &LibraryState,
     streams: &FileStreams,
     attempts: &mut JoinSet<()>,
+    outage: &Arc<Mutex<Outage>>,
 ) -> Result<()> {
     // A job no write changed, or one just claimed, is not claimed again in this tick.
     let mut skipped = Vec::new();
-    let pairs = converted_pairs(&state.settings().preview_kinds);
+    let own = converted_pairs(&[]);
+    let all = converted_pairs(&state.settings().preview_kinds);
+    // One job the server converts itself goes first, so a backlog for the renderer doesn't hold it up.
+    let mut own_first = all.len() > own.len();
     while attempts.len() < MAX_ATTEMPTS && !context.is_stopping() {
+        let paused = outage.lock().await.paused(Instant::now());
+        // With nothing running there are places to spare, and an idle tick asks only once.
+        let own_turn = own_first && !attempts.is_empty();
+        let pairs = if paused || own_turn { &own } else { &all };
         let claimed = context
             .step(
-                state
-                    .run_write(async |write| claim(write, &streams.root, (&pairs, &skipped)).await),
+                state.run_write(async |write| claim(write, &streams.root, (pairs, &skipped)).await),
             )
             .await?;
         match claimed {
+            None if own_turn && !paused => own_first = false,
             None => break,
             Some(Claimed::Exhausted(job)) => {
                 let changed = context
@@ -392,6 +432,13 @@ async fn claim_attempts(
             }
             Some(Claimed::Attempt(job, id, location, grant)) => {
                 skipped.push(job.id);
+                let pair = (job.file_kind.as_str(), job.rendition_kind.as_str());
+                let probe = if own.contains(&pair) {
+                    own_first = false;
+                    None
+                } else {
+                    outage.lock().await.claimed(Instant::now())
+                };
                 let attempt = Attempt {
                     context: context.clone(),
                     state: state.clone(),
@@ -400,6 +447,9 @@ async fn claim_attempts(
                     id,
                     location,
                     grant,
+                    outage: outage.clone(),
+                    probe,
+                    called: AtomicBool::new(false),
                 };
                 attempts.spawn(attempt.run());
             }

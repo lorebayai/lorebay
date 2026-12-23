@@ -154,6 +154,9 @@ export function SignUpClient({
               notice={
                 resend.failed ? refusalNotice(result, outdated) : undefined
               }
+              {...(hosted && {
+                providers: props.providers.map(({ name }) => name),
+              })}
               changeEmailForm={result.signUp ? changeEmailForm : undefined}
             />
           )}
@@ -171,6 +174,7 @@ export function SignUpClient({
           <SignUpView
             {...props}
             key={entryEmail}
+            emailOnly={hosted}
             entry={{ ...props.entry, email: entryEmail }}
             initialDraft={result?.draft}
             usernameChoice={

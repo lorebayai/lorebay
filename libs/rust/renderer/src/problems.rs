@@ -12,7 +12,8 @@ use utoipa::ToSchema;
 
 use crate::runtime::JobError;
 use crate::wire::{
-    REASON_FAILED, RENDER_BUSY_CODE, RENDER_SOURCE_FAILED_CODE, RENDER_UNRENDERABLE_CODE,
+    REASON_FAILED, RENDER_BUSY_CODE, RENDER_SOURCE_FAILED_CODE, RENDER_UNAVAILABLE_CODE,
+    RENDER_UNRENDERABLE_CODE,
 };
 
 pub(crate) const RENDER_BUSY: ErrorCode = ErrorCode {
@@ -25,6 +26,12 @@ pub(crate) const RENDER_SOURCE_FAILED: ErrorCode = ErrorCode {
     code: RENDER_SOURCE_FAILED_CODE,
     status: 502,
     title: "Render source failed",
+    exit_code: 8,
+};
+pub(crate) const RENDER_UNAVAILABLE: ErrorCode = ErrorCode {
+    code: RENDER_UNAVAILABLE_CODE,
+    status: 503,
+    title: "Sandbox can't start",
     exit_code: 8,
 };
 pub(crate) const RENDER_UNRENDERABLE: ErrorCode = ErrorCode {
@@ -50,6 +57,11 @@ pub(crate) fn render_problem(error: JobError) -> Response {
             "Every sandbox is busy. Try again in a second.",
             Some(RETRY_AFTER),
         ),
+        JobError::NoSandbox(_) => shared_problem(
+            RENDER_UNAVAILABLE,
+            "The renderer can't start a sandbox. Try again in a minute.",
+            Some(UNAVAILABLE_RETRY_AFTER),
+        ),
         JobError::Source(_) => shared_problem(
             RENDER_SOURCE_FAILED,
             "The render source didn't give the version's bytes.",
@@ -65,6 +77,7 @@ pub(crate) fn render_problem(error: JobError) -> Response {
 const REASON_PASSWORD_PROTECTED: &str = "password_protected";
 const REASON_TEXT_CHANGED: &str = "text_changed";
 const RETRY_AFTER: Duration = Duration::from_secs(1);
+const UNAVAILABLE_RETRY_AFTER: Duration = Duration::from_secs(60);
 
 fn shared_problem(
     code: ErrorCode,

@@ -559,6 +559,15 @@
   padding-block-end: 0;
 }
 
+/* The scroller's mask would fade a dock stuck to its end along with the text behind it. */
+.root[data-pinned]
+  > .split
+  > .pushPanel[popover]
+  .scroll:has([data-space-dock], [data-dock]) {
+  --fade-after: 0px;
+  --fade-after-edge: 0px;
+}
+
 .root[data-pinned] > .split > .pushPanel[popover] .body {
   flex: 1 0 auto;
   grid-template-rows: minmax(0, 1fr);

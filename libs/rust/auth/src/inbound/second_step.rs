@@ -14,7 +14,7 @@ use crate::entity::session;
 use crate::repository::account::AccountRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 use crate::repository::session::{SESSION_ID_BATCH_SIZE, SessionRepository};
-use crate::token_verifier::{PASSKEY_METHOD, QualifyingSignIn, qualifying_sign_in};
+use crate::token_verifier::{QualifyingSignIn, is_own_passkey, qualifying_sign_in};
 
 const END_REASON: &str = "second_step";
 
@@ -139,7 +139,7 @@ impl AccountInbound {
 impl SecondStepPass {
     fn ends(self, other: &session::Model) -> bool {
         match self {
-            Self::Passed => other.second_step_passed_at.is_none() && other.method != PASSKEY_METHOD,
+            Self::Passed => other.second_step_passed_at.is_none() && !is_own_passkey(other),
             Self::SetUp => true,
         }
     }

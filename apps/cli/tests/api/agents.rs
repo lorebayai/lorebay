@@ -6,7 +6,7 @@ use tokio::time::timeout;
 
 use crate::helpers::{
     SECOND_USERNAME, Server, WAIT, assert_success, assert_write_retries, body, create, create_task,
-    list_items, next_command,
+    list_items, next_command, run_list_hint,
 };
 
 #[tokio::test]
@@ -29,7 +29,9 @@ async fn agent_list_returns_next_page_when_cursor_is_given() {
         let next = if mode == "json" {
             assert!(first.stderr.is_empty());
             assert_eq!(list_items(&first).len(), 25);
-            let lines: Vec<Value> = String::from_utf8_lossy(&first.stdout)
+            let first_stdout = String::from_utf8_lossy(&first.stdout);
+            assert!(!first_stdout.contains("shown."));
+            let lines: Vec<Value> = first_stdout
                 .lines()
                 .map(|line| serde_json::from_str(line).unwrap())
                 .collect();
@@ -37,7 +39,9 @@ async fn agent_list_returns_next_page_when_cursor_is_given() {
             assert_eq!(lines.last().unwrap().as_object().unwrap().len(), 1);
             next_command(&first).unwrap()
         } else {
-            assert_eq!(String::from_utf8_lossy(&first.stdout).lines().count(), 26);
+            let first_stdout = String::from_utf8_lossy(&first.stdout);
+            assert_eq!(first_stdout.lines().count(), 27);
+            assert!(first_stdout.ends_with("\n25 of 26 shown.\n"));
             String::from_utf8_lossy(&first.stderr)
                 .trim()
                 .strip_prefix("Next page: ")
@@ -46,16 +50,7 @@ async fn agent_list_returns_next_page_when_cursor_is_given() {
         };
         assert!(next.starts_with("lorebay agent list --namespace 'team' --after '"));
         assert_eq!(next.ends_with(" --json"), mode == "json");
-        let last = server
-            .cli(&[])
-            .args(
-                next.split_whitespace()
-                    .skip(1)
-                    .map(|word| word.trim_matches('\'')),
-            )
-            .output()
-            .await
-            .unwrap();
+        let last = run_list_hint(&server, &next).await;
         assert_success(&last);
         assert!(last.stderr.is_empty());
         if mode == "json" {
@@ -66,6 +61,7 @@ async fn agent_list_returns_next_page_when_cursor_is_given() {
             let table = String::from_utf8_lossy(&last.stdout);
             assert_eq!(table.lines().count(), 2);
             assert!(table.lines().nth(1).unwrap().contains("\tAgent 25\t"));
+            assert!(!table.contains("shown."));
             assert!(!next.contains("--json"));
         }
     }

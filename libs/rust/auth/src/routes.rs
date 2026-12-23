@@ -130,6 +130,7 @@ where
 {
     Router::new()
         .route("/me/sessions/refresh", post(sessions::refresh))
+        .route("/me/sign-in-attempts", post(sign_in_attempts::record))
         .route("/me/username/accept", post(username::accept))
         .layer(idempotency_layer())
 }
@@ -239,6 +240,7 @@ mod people;
 mod person_sign_in;
 mod sessions;
 mod setup_links;
+mod sign_in_attempts;
 mod username;
 mod users;
 
