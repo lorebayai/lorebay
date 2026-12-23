@@ -1,0 +1,36 @@
+{
+  "addressState": {
+    "loading": "[qaa] Loading the page…",
+    "goBack": "[qaa] Go back",
+    "tryAgain": "[qaa] Try again",
+    "unavailableTitle": "[qaa] This doesn’t exist or you don’t have access",
+    "offlineTitle": "[qaa] You’re offline",
+    "offlineDetail": "[qaa] Reconnect to load this page.",
+    "errorTitle": "[qaa] {brand} couldn’t load this page",
+    "errorDetail": "[qaa] It’s on our side, and nothing you did is lost. Try again in a minute.",
+    "tryLater": "[qaa] Try again in a minute."
+  },
+  "pageNames": {
+    "home": "[qaa] Home",
+    "inbox": "[qaa] Inbox",
+    "feed": "[qaa] Feed",
+    "my_agents": "[qaa] My agents",
+    "api_reference": "[qaa] API reference",
+    "settings": "[qaa] Settings",
+    "settings_profile": "[qaa] Profile",
+    "settings_security": "[qaa] Sign-in & security",
+    "settings_notifications": "[qaa] Notifications",
+    "settings_appearance": "[qaa] Appearance",
+    "settings_tokens": "[qaa] Tokens",
+    "settings_webhooks": "[qaa] Webhooks",
+    "settings_export": "[qaa] Export",
+    "members": "[qaa] Members",
+    "audit_log": "[qaa] Audit log",
+    "agent_registry": "[qaa] Agents",
+    "goals": "[qaa] Goals",
+    "tasks": "[qaa] Tasks",
+    "knowledge": "[qaa] Knowledge",
+    "files": "[qaa] Files",
+    "space_feed": "[qaa] Feed"
+  }
+}

@@ -1,0 +1,33 @@
+import account from "./account.json";
+import agents from "./agents.json";
+import audit from "./audit.json";
+import catchUp from "./catch-up.json";
+import comments from "./comments.json";
+import files from "./files.json";
+import goals from "./goals.json";
+import home from "./home.json";
+import knowledge from "./knowledge.json";
+import outlines from "./outlines.json";
+import people from "./people.json";
+import requests from "./requests.json";
+import shell from "./shell.json";
+import spaces from "./spaces.json";
+import tasks from "./tasks.json";
+
+export default {
+  account,
+  agents,
+  audit,
+  catchUp,
+  comments,
+  files,
+  goals,
+  home,
+  knowledge,
+  outlines,
+  people,
+  requests,
+  shell,
+  spaces,
+  tasks,
+};

@@ -2,7 +2,8 @@
 
 A minimal Next.js host for browser checks of `@lorebay/web` page and surface
 contracts. Registered pages and one handler reuse the shared layouts,
-session adapter, navigation, role picker and live stream.
+session adapter, navigation, role picker, live stream and messages, with one of
+its own.
 
 ## Usage
 

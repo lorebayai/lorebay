@@ -22,7 +22,12 @@ import {
   Sparkles,
   Target,
 } from "lucide-react";
-import { useState, type Dispatch, type SetStateAction } from "react";
+import {
+  useState,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+} from "react";
 import { quoteCliArgument } from "../../tables/request-commands";
 import styles from "./link-notice-view.module.css";
 
@@ -58,7 +63,7 @@ export type NoticeChange = {
   detail?: string;
 };
 
-export type NoticeWayBack = { href: string; label?: string };
+export type NoticeWayBack = { href: string; label?: ReactNode };
 
 export type LinkNoticeViewProps = {
   object?: NoticeObject;

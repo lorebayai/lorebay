@@ -1,0 +1,36 @@
+{
+  "addressState": {
+    "loading": "Loading the page…",
+    "goBack": "Go back",
+    "tryAgain": "Try again",
+    "unavailableTitle": "This doesn’t exist or you don’t have access",
+    "offlineTitle": "You’re offline",
+    "offlineDetail": "Reconnect to load this page.",
+    "errorTitle": "{brand} couldn’t load this page",
+    "errorDetail": "It’s on our side, and nothing you did is lost. Try again in a minute.",
+    "tryLater": "Try again in a minute."
+  },
+  "pageNames": {
+    "home": "Home",
+    "inbox": "Inbox",
+    "feed": "Feed",
+    "my_agents": "My agents",
+    "api_reference": "API reference",
+    "settings": "Settings",
+    "settings_profile": "Profile",
+    "settings_security": "Sign-in & security",
+    "settings_notifications": "Notifications",
+    "settings_appearance": "Appearance",
+    "settings_tokens": "Tokens",
+    "settings_webhooks": "Webhooks",
+    "settings_export": "Export",
+    "members": "Members",
+    "audit_log": "Audit log",
+    "agent_registry": "Agents",
+    "goals": "Goals",
+    "tasks": "Tasks",
+    "knowledge": "Knowledge",
+    "files": "Files",
+    "space_feed": "Feed"
+  }
+}
