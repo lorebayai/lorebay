@@ -3,7 +3,7 @@ use std::fmt::{self, Debug, Formatter};
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use futures_util::future::BoxFuture;
+use futures_util::future::{BoxFuture, ready};
 use lorebay_core::{Caller, InboxRecordFact};
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
@@ -113,6 +113,15 @@ pub trait RecipientDirectory: Send + Sync {
         &'a self,
         tenant_ids: &'a [Uuid],
     ) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>>;
+
+    /// Each space's `namespace/space` web path, for links to the space and its records.
+    /// Spaces left out, and the default of no spaces, get no link.
+    fn space_paths<'a>(
+        &'a self,
+        _space_ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>> {
+        Box::pin(ready(Ok(BTreeMap::new())))
+    }
 
     /// The candidates identical in words and options to an earlier open question from the same
     /// asker to the same person, as `(request_id, person_id)` pairs, read from Core's current text.
