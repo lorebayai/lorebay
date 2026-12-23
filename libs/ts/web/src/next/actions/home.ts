@@ -3,11 +3,9 @@
 import { z } from "zod";
 
 import {
-  addHomeWidget,
   changeHomeTemplate,
   getHomeLayout,
   hideHomeSuggestion,
-  homeWidgetSize,
   restoreHomeLayout,
   savedWidget,
   saveHomeLayout,
@@ -31,11 +29,6 @@ const saveSchema = scope.extend({
   revision: z.number().int().nonnegative(),
   widgets: z.array(savedWidget),
   pins: z.array(z.uuid()),
-});
-const addSchema = scope.extend({
-  kind: z.string(),
-  size: homeWidgetSize,
-  from_space: z.string().optional(),
 });
 const templateSchema = scope.extend({ template: z.string() });
 
@@ -76,21 +69,6 @@ export async function saveHomeAction(
   if (!checked.success) return { ok: false, code: "failed" };
   return write(checked.data.namespace, () =>
     call(saveHomeLayout, checked.data, key()),
-  );
-}
-
-export async function addHomeWidgetAction(
-  input: z.input<typeof addSchema>,
-): Promise<HomeWriteResult> {
-  const checked = addSchema.safeParse(input);
-  if (!checked.success) return { ok: false, code: "failed" };
-  const { namespace, kind, size, from_space } = checked.data;
-  return write(namespace, () =>
-    call(
-      addHomeWidget,
-      { namespace, add: { kind, size, from_space, filters: {} } },
-      key(),
-    ),
   );
 }
 

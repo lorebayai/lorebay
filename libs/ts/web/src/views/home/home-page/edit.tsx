@@ -471,6 +471,19 @@ export function EditPanels({
   );
 }
 
+/** Widget names, numbered where a kind repeats, so each control's name is its own. */
+function numbered(
+  items: readonly LayoutItem[],
+  title: (kind: string) => string,
+) {
+  return (kind: string, id: string) => {
+    const same = items.filter((item) => item.kind === kind);
+    if (same.length < 2) return title(kind);
+    const position = same.findIndex((item) => item.id === id) + 1;
+    return `${title(kind)} ${String(position)}`;
+  };
+}
+
 export function EditableWidgets({
   items,
   setItems,
@@ -495,6 +508,7 @@ export function EditableWidgets({
 }) {
   const instructions = useId();
   const [announcement, say] = useState("");
+  const named = numbered(items, title);
   const {
     root,
     line,
@@ -508,13 +522,13 @@ export function EditableWidgets({
   } = useColumnWidgetReorder({
     items,
     update: setItems,
-    title,
+    title: named,
     say,
     projectColumns,
   });
 
   function renderItem(item: LayoutItem) {
-    const name = title(item.kind);
+    const name = named(item.kind, item.id);
     const active = lift?.id === item.id;
     const frozenSubject =
       (item.kind === "changes" || item.kind === "storage") &&
@@ -674,7 +688,7 @@ export function PhoneEditLayout({
     <WidgetPhoneEditor
       title={labels.editing}
       items={rows}
-      name={title}
+      name={numbered(rows, title)}
       sizes={sizes}
       removable
       spacesFor={(item) => {

@@ -68,7 +68,7 @@ async function readPage(address: string) {
         : ("no-space" as const);
   const { layout, setupLine, firstVisit } = await readLayout(namespace.slug);
   const sources =
-    mode === "ready" ? homeSources(layout, frame.released) : new Set<never>();
+    mode === "ready" ? homeSources(frame.released) : new Set<never>();
   const [reads, personalUpdates] = await Promise.all([
     readHome(address, context, sources),
     mode === "personal" ? readPersonalUpdates(context) : undefined,

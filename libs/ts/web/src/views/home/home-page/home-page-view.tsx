@@ -441,6 +441,7 @@ function EditLayoutButton({
       className={css.editLayout}
       variant="ghost"
       leadingIcon={SlidersHorizontal}
+      data-home-edit-start=""
       onClick={() => {
         onStartEdit(null);
       }}
@@ -462,9 +463,27 @@ function Greeting({ text, name }: { text: string; name: string }) {
   );
 }
 
+/** Edit layout and its end unmount the control in use; focus follows to the next one. */
+function useEditFocus(editing: boolean) {
+  const was = useRef(editing);
+  useEffect(() => {
+    if (was.current === editing) return;
+    was.current = editing;
+    if (document.activeElement !== document.body) return;
+    document
+      .querySelector<HTMLElement>(
+        editing
+          ? '[data-home-edit-target="templates"]'
+          : "[data-home-edit-start]",
+      )
+      ?.focus({ preventScroll: true });
+  }, [editing]);
+}
+
 export function HomePageView(props: HomePageViewProps) {
   const inheritedBase = useContext(FrameWebBase);
   const base = props.webBase ?? inheritedBase;
+  useEditFocus(Boolean(props.edit));
   const [error, setError] = useState<{
     namespaceId: string;
     message: string;

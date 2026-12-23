@@ -24,7 +24,6 @@ import type { PersonalUpdate } from "../../views/home/personal-namespace/persona
 import { requestHref } from "../../views/spaces/requests/request";
 import { homeWidgetCode, homeWidgetServed, homeWidgets } from "../../widgets";
 import {
-  addHomeWidgetAction,
   changeHomeTemplateAction,
   dismissHomeSetupAction,
   restoreHomeAction,
@@ -44,6 +43,7 @@ const templateIds: Readonly<Record<string, string>> = {
 const templateKeys = Object.fromEntries(
   Object.entries(templateIds).map(([key, id]) => [id, key]),
 );
+const addedPrefix = "added-";
 const sizes = { s: "S", m: "M", l: "L" } as const;
 const savedSizes = { S: "s", M: "m", L: "l" } as const;
 const openKinds: Readonly<Record<string, string>> = {
@@ -208,8 +208,6 @@ export function HomeClient({
     const current = "home" in result ? result.home.layout : null;
     if (result.ok && current) {
       apply(current);
-      // A widget just added may need a read the page hasn't made.
-      retry();
     } else if (!result.ok && current) {
       adopt(current);
       setEditing((old) => old && { ...old, layoutChanged: true });
@@ -223,8 +221,9 @@ export function HomeClient({
     return saveHomeAction({
       namespace: namespace.slug,
       revision,
-      widgets: widgets.map(({ id, size, from_space, filters }) => ({
-        id,
+      // A widget added in this edit has no ID until the save creates it.
+      widgets: widgets.map(({ id, kind, size, from_space, filters }) => ({
+        ...(id.startsWith(addedPrefix) ? { kind } : { id }),
         size,
         from_space,
         filters,
@@ -267,15 +266,19 @@ export function HomeClient({
     onPanelChange: (panel) => {
       setEditing((old) => old && { ...old, panel });
     },
-    onAdd: (kind) => {
+    onAdd: (kind, spaceId) => {
       const code = homeWidgetCode(kind);
       if (!code || !widgetKind(kind)) return false;
-      void addHomeWidgetAction({
-        namespace: namespace.slug,
-        kind: code,
-        size: "s",
-      }).then((result) => {
-        settle(result, adopt);
+      setEditing((old) => {
+        if (!old) return old;
+        const added: HomeWidgetAnswer = {
+          id: `${addedPrefix}${String(old.draft.length)}-${String(Date.now())}`,
+          kind: code,
+          size: "s",
+          from_space: null,
+          filters: spaceId ? { spaces: [spaceId] } : {},
+        };
+        return { ...old, draft: [...old.draft, added] };
       });
       return true;
     },
@@ -318,6 +321,7 @@ export function HomeClient({
   return (
     <HomePageView
       frame={frame}
+      canStart
       embedded
       webBase={webBase}
       namespaceId={namespace.id}

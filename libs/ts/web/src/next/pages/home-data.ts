@@ -7,7 +7,6 @@ import { listAgents } from "../../api/agents";
 import type { FeedCard } from "../../api/catch-up";
 import { getDoneLately, type DoneLatelyFigure } from "../../api/figures";
 import { listNamespaceResults, type LatestResultAnswer } from "../../api/files";
-import type { HomeLayoutAnswer } from "../../api/home";
 import { listInbox } from "../../api/notifications";
 import { listWaitingFirst, type InboxRequest } from "../../api/requests";
 import { isReleased } from "../../capabilities";
@@ -57,20 +56,11 @@ export type HomeReads = {
   failed: HomeSource[];
 };
 
-/** The sources the drawn widgets and the heading need, among those this server serves. */
-export function homeSources(
-  layout: HomeLayoutAnswer,
-  released: ReadonlySet<string>,
-): Set<HomeSource> {
-  const headingKinds = ["waiting_on_you", "since_you_looked"];
+/** Every source this server serves: Edit layout previews and adds widgets not yet on Home. */
+export function homeSources(released: ReadonlySet<string>): Set<HomeSource> {
   return new Set(
-    [...headingKinds, ...layout.widgets.map(({ kind }) => kind)].flatMap(
-      (kind) => {
-        const definition = homeWidgets[kind];
-        return definition?.source && released.has(definition.surface)
-          ? [definition.source]
-          : [];
-      },
+    Object.values(homeWidgets).flatMap(({ source, surface }) =>
+      source && released.has(surface) ? [source] : [],
     ),
   );
 }
