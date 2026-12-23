@@ -528,6 +528,10 @@ pub(super) const HOLD_PIN_LOOKUP: u8 = 61;
 pub(super) const SELF_HOSTED_EDITION: u8 = 62;
 pub(super) const CLOUD_EDITION: u8 = 63;
 pub(super) const LOSE_PROFILE_WRITE: u8 = 64;
+pub(super) const PROFILE_EMAIL_LINKS_SENT: u8 = 65;
+pub(super) const PROFILE_EMAIL_BROWSER_ONLY: u8 = 66;
+pub(super) const LOSE_PROFILE_EMAIL: u8 = 67;
+pub(super) const PROFILE_EMAIL_INVALID: u8 = 68;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
@@ -725,6 +729,7 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
     if let Some(response) = csv_response(&state, &headers)
         .or_else(|| write_outcome_response(&state, &headers))
         .or_else(|| request_fault_response(&state, &headers, refresh))
+        .or_else(|| profile_email_response(&state, &headers, &body))
     {
         record_request(&state, &headers, &body, &response).await;
         return socket.write_all(&response).await;
@@ -1177,10 +1182,58 @@ fn take_fault(fault: &AtomicU8, value: u8) -> bool {
         .is_ok()
 }
 
+// `lorebayd` offers no email change, so the proxy answers that call itself.
+fn profile_email_response(state: &ProxyState, headers: &str, body: &[u8]) -> Option<Vec<u8>> {
+    if !headers.starts_with(&format!("PATCH /api{} ", api("/me/profile")))
+        || serde_json::from_slice::<Value>(body)
+            .ok()?
+            .get("email")
+            .is_none()
+    {
+        return None;
+    }
+    if state
+        .fault
+        .compare_exchange(
+            LOSE_PROFILE_EMAIL,
+            PROFILE_EMAIL_LINKS_SENT,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        )
+        .is_ok()
+    {
+        return Some(Vec::new());
+    }
+    let (status, reply) = match state.fault.load(Ordering::SeqCst) {
+        PROFILE_EMAIL_LINKS_SENT => (
+            "200 OK",
+            json!({"outcome": "done", "name": "Sam", "email": "maya@example.com",
+                "email_change": {"new_address": "sam@example.com", "confirmed": [],
+                    "links_sent": ["maya@example.com", "sam@example.com"]}}),
+        ),
+        PROFILE_EMAIL_BROWSER_ONLY => (
+            "403 Forbidden",
+            json!({"code": "caller.browser_only", "status": 403, "exit_code": 1,
+                "detail": "This runs only in a browser signed in to lorebay.example.com."}),
+        ),
+        PROFILE_EMAIL_INVALID => (
+            "422 Unprocessable Entity",
+            json!({"code": "validation.failed", "status": 422, "exit_code": 2,
+                "detail": "Enter an email address such as maya@example.com.",
+                "errors": [{"field": "email",
+                    "detail": "Enter an email address such as maya@example.com."}]}),
+        ),
+        _ => return None,
+    };
+    let reply = reply.to_string();
+    Some(format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len()).into_bytes())
+}
+
 async fn record_request(state: &ProxyState, headers: &str, body: &[u8], response: &[u8]) {
     let record_get = state.record_space_gets.load(Ordering::SeqCst)
         && headers.starts_with(&format!("GET /api{}", api("/namespaces/team/spaces")));
     if record_get
+        || headers.starts_with(&format!("PATCH /api{} ", api("/me/profile")))
         || headers.starts_with(&format!("POST /api{}/", agents_path("team")))
         || ["POST", "PATCH", "DELETE"].iter().any(|method| {
             headers.starts_with(&format!("{method} /api{}", api("/namespaces/team/spaces")))
@@ -1676,6 +1729,32 @@ async fn assert_space_write_keys(proxy: &Proxy) {
         );
         assert!(pending_writes(proxy).is_empty());
     }
+}
+
+#[tokio::test]
+async fn retry_key_stays_with_its_kept_space() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let first = create(&proxy.server, "First").await;
+    let second = create(&proxy.server, "Second").await;
+    let add = [
+        "member",
+        "add",
+        SECOND_USERNAME,
+        "--role",
+        "viewer",
+        "--json",
+    ];
+    assert_success(&proxy.server.run(&["space", "use", &first]).await);
+    proxy.fault.store(WRITE_UNAVAILABLE, Ordering::SeqCst);
+    assert_eq!(proxy.server.run(&add).await.status.code(), Some(8));
+
+    assert_success(&proxy.server.run(&["space", "use", &second]).await);
+    assert_success(&proxy.server.run(&add).await);
+    assert_eq!(pending_writes(&proxy).len(), 1);
+    assert_success(&proxy.server.run(&["space", "use", &first]).await);
+    assert_success(&proxy.server.run(&add).await);
+    assert!(pending_writes(&proxy).is_empty());
 }
 
 #[expect(

@@ -75,9 +75,13 @@ async fn spaces_removed_writes_update_for_removed_person_only() -> Result<()> {
         let text = render(&directory, &row, None).await?;
         assert_eq!(
             text.lines,
-            ["You were removed from Annual plans by Sam · T-38 and T-52 canceled"]
+            ["You were removed from Annual plans by Sam · your agents' T-38 and T-52 canceled"]
         );
-        assert!(text.action.is_none(), "a removal offers nothing to open");
+        assert_eq!(
+            link(&text),
+            Some("https://lorebay.example.com/team/".into()),
+            "a removal leads to the reader's Home"
+        );
         let other = list_inbox(
             db.database.connection(),
             &inbox_query(PAT_ACCOUNT, TENANT, 10),
@@ -126,20 +130,20 @@ fn spaces_removed_joins_canceled_task_keys() -> Result<()> {
     for (keys, words) in [
         (
             json!(["T-38"]),
-            "You were removed from Annual plans by Sam · T-38 canceled",
+            "You were removed from Annual plans by Sam · your agent's T-38 canceled",
         ),
         (
             json!(["T-38", "T-52"]),
-            "You were removed from Annual plans by Sam · T-38 and T-52 canceled",
+            "You were removed from Annual plans by Sam · your agents' T-38 and T-52 canceled",
         ),
         (
             json!(["T-1", "T-2", "T-3"]),
-            "You were removed from Annual plans by Sam · T-1, T-2 and T-3 canceled",
+            "You were removed from Annual plans by Sam · your agents' T-1, T-2 and T-3 canceled",
         ),
         (json!([]), "You were removed from Annual plans by Sam"),
         (
             json!(["T-38", "  ", ""]),
-            "You were removed from Annual plans by Sam · T-38 canceled",
+            "You were removed from Annual plans by Sam · your agent's T-38 canceled",
         ),
     ] {
         let mut event = member_event("member.removed", "RemoveMember", LARK, Some(SAM))?;
@@ -178,7 +182,7 @@ fn spaces_removed_without_actor_names_no_one() -> Result<()> {
         .context("no removal words")?;
     assert_eq!(
         text.lines,
-        ["You were removed from Annual plans · T-38 canceled"]
+        ["You were removed from Annual plans · your agent's T-38 canceled"]
     );
     Ok(())
 }
@@ -441,7 +445,7 @@ async fn agents_disconnected_writes_update_for_sponsor_when_someone_else_disconn
             (row.type_key.as_str(), row.kind.as_deref(), row.agent_id),
             ("agents.disconnected", Some("org"), Some(HARBOR))
         );
-        assert_eq!(text.lines, ["Sam disconnected Harbor"]);
+        assert_eq!(text.lines, ["Sam disconnected your agent Harbor from Acme"]);
         assert_no_email(db, "another actor's disconnect never sends email").await
     })
     .await
@@ -474,7 +478,10 @@ async fn agents_disconnected_names_lorebay_when_event_has_no_actor() -> Result<(
         raise(db, &directory, &disconnect_event(None, None)?).await?;
         let row = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
         let text = render(&directory, &row, None).await?;
-        assert_eq!(text.lines, ["Lorebay disconnected Harbor"]);
+        assert_eq!(
+            text.lines,
+            ["Lorebay disconnected your agent Harbor from Acme"]
+        );
         Ok(())
     })
     .await
@@ -520,7 +527,7 @@ fn agents_disconnected_words_only_contract_reasons() -> Result<()> {
         .context("no disconnect words")?;
     assert_eq!(
         text.lines,
-        ["Lorebay disconnected your agent · a space you were in was archived"],
+        ["Lorebay disconnected your agent from your namespace · a space you were in was archived"],
         "missing names fall back to plain words"
     );
     Ok(())
@@ -530,22 +537,38 @@ const DISCONNECT_REASON_CASES: &[(Option<Uuid>, Option<&str>, &str)] = &[
     (
         None,
         Some("space_archived"),
-        "Lorebay disconnected Harbor · Annual plans was archived",
+        "Lorebay disconnected your agent Harbor from Acme · Annual plans was archived",
     ),
     (
         None,
         Some("server_limit"),
-        "Lorebay disconnected Harbor · a server limit refuses it",
+        "Lorebay disconnected your agent Harbor from Acme · a server limit refuses it",
     ),
-    (None, Some("misc_unknown"), "Lorebay disconnected Harbor"),
-    (None, None, "Lorebay disconnected Harbor"),
+    (
+        None,
+        Some("misc_unknown"),
+        "Lorebay disconnected your agent Harbor from Acme",
+    ),
+    (
+        None,
+        None,
+        "Lorebay disconnected your agent Harbor from Acme",
+    ),
     (
         Some(LARK),
         Some("server_limit"),
-        "Lark disconnected Harbor · a server limit refuses it",
+        "Lark disconnected your agent Harbor from Acme · a server limit refuses it",
     ),
-    (Some(LARK), Some("left"), "Lark disconnected Harbor"),
-    (Some(LARK), None, "Lark disconnected Harbor"),
+    (
+        Some(LARK),
+        Some("left"),
+        "Lark disconnected your agent Harbor from Acme",
+    ),
+    (
+        Some(LARK),
+        None,
+        "Lark disconnected your agent Harbor from Acme",
+    ),
 ];
 
 #[test]
@@ -657,7 +680,8 @@ async fn agents_sign_in_unused_tells_sponsor_when_it_disconnects() -> Result<()>
         );
         assert_eq!(
             text.action.as_ref().map(|action| action.sentence.as_str()),
-            Some("Open Agents in Lorebay to check or disconnect it.")
+            Some(""),
+            "the button says it"
         );
         assert_eq!(
             link(&text),
@@ -849,13 +873,12 @@ async fn agents_disconnected_sends_sponsor_a_receipt_for_own_disconnect() -> Res
         };
         assert_eq!(email.subject, "You disconnected Harbor from Acme");
         for expected in [
-            "You disconnected Harbor from Acme at 10:02 Berlin time on December 4, 2026.",
+            "\n10:02 Berlin time on December 4, 2026.",
             "G-12 loses its agent.",
             "1 working task canceled: T-65",
             "1 planned task returned for another agent: T-68",
             "1 request withdrawn",
             "To bring Harbor back, reconnect Lorebay in its tool if it stopped there, then paste a join prompt into its chat.",
-            "View your agents in Lorebay.",
             "https://lorebay.example.com/team/agents?namespace=acme",
             "Lorebay always sends emails about changes to your access. You can't turn them off.",
         ] {
@@ -1008,6 +1031,14 @@ fn tokens_stopped_words_each_reason_code() -> Result<()> {
             .render(&notice.key, &fields, &context(names, HashMap::new())?)
             .context("no token words")?;
         assert_eq!(text.lines, [words]);
+        let url = text
+            .action
+            .and_then(|action| action.link)
+            .map(|link| link.url);
+        assert_eq!(
+            url.as_ref().map(Url::as_str),
+            Some("https://lorebay.example.com/team/settings/tokens")
+        );
     }
     Ok(())
 }

@@ -240,7 +240,8 @@ pub const MEMBER_LEFT: EventKind = EventKind {
     name: "member.left",
     version: 1,
 };
-/// `AddPerson`: a moment for the person.
+/// `AddPerson`: a moment for the person. A setup-link join holds `metadata.setup_link` and,
+/// when a person gave the link, `metadata.issued_by`.
 pub const PERSON_ADDED: EventKind = EventKind {
     name: "person.added",
     version: 1,
@@ -601,6 +602,13 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::LinkFile => "LinkFile",
         WriteOperation::MarkInboxRead => "MarkInboxRead",
         WriteOperation::MarkSeen => "MarkSeen",
+        WriteOperation::AddHomeOpen => "AddHomeOpen",
+        WriteOperation::ChangeHomeLayout => "ChangeHomeLayout",
+        WriteOperation::ChangeHomePins => "ChangeHomePins",
+        WriteOperation::ChangeHomeTemplate => "ChangeHomeTemplate",
+        WriteOperation::CreateHomeLayout => "CreateHomeLayout",
+        WriteOperation::HideHomeSuggestion => "HideHomeSuggestion",
+        WriteOperation::RestoreHomeLayout => "RestoreHomeLayout",
         WriteOperation::MarkUnusedAgentSignIn => "MarkUnusedAgentSignIn",
         WriteOperation::OkAgent => "OkAgent",
         WriteOperation::WithdrawPersonRequest => "WithdrawPersonRequest",
@@ -718,6 +726,13 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::JoinSpaceAsOwner => None,
         WriteOperation::LinkFile => Some(FILE_LINKED),
         WriteOperation::MarkInboxRead | WriteOperation::MarkSeen => None,
+        WriteOperation::AddHomeOpen
+        | WriteOperation::ChangeHomeLayout
+        | WriteOperation::ChangeHomePins
+        | WriteOperation::ChangeHomeTemplate
+        | WriteOperation::CreateHomeLayout
+        | WriteOperation::HideHomeSuggestion
+        | WriteOperation::RestoreHomeLayout => None,
         WriteOperation::MarkUnusedAgentSignIn => None,
         WriteOperation::OkAgent => Some(AGENT_OK_GIVEN),
         WriteOperation::WithdrawPersonRequest | WriteOperation::WithdrawRequest => {
@@ -907,6 +922,13 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::LinkFile
         | WriteOperation::MarkInboxRead
         | WriteOperation::MarkSeen
+        | WriteOperation::AddHomeOpen
+        | WriteOperation::ChangeHomeLayout
+        | WriteOperation::ChangeHomePins
+        | WriteOperation::ChangeHomeTemplate
+        | WriteOperation::CreateHomeLayout
+        | WriteOperation::HideHomeSuggestion
+        | WriteOperation::RestoreHomeLayout
         | WriteOperation::MarkUnusedAgentSignIn
         | WriteOperation::PassPersonRequest
         | WriteOperation::ProposePersonalContext

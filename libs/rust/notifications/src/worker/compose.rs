@@ -11,7 +11,7 @@ use crate::delivery::{
     RECORD_RECIPIENT, RELAY_COPY_TYPE_KEY, RELAY_PURPOSE, REMINDER_PURPOSE, REQUEST_PURPOSE,
 };
 use crate::email::{
-    DigestRow, EmailContext, EmailFooter, RequestWhy, action_url, render_email,
+    DigestBody, EmailContext, EmailFooter, LOGO, RequestWhy, action_url, render_email,
     valid_email_url_base,
 };
 use crate::entity::notification_delivery::Model;
@@ -113,8 +113,9 @@ impl DeliveryWorker {
             .filter(|from| !from.is_empty())
             .ok_or_else(|| unconfigured("notifier"))?;
         let (mut context, unsubscribe) = self.category_links(row, policy.category())?;
+        context.home.clone_from(&self.settings.web_base);
         context.relay_entries = &content.entries;
-        context.digest_rows = &content.digest_rows;
+        context.digest = content.digest.as_ref();
         context.request.clone_from(&content.request_why);
         let (text, html) =
             render_email(&content.text, policy.footer(), &context).map_err(|_| unrenderable())?;
@@ -122,10 +123,11 @@ impl DeliveryWorker {
             class,
             from: from.to_owned(),
             to,
-            subject: content.text.subject.clone(),
+            subject: content.subject.clone(),
             text,
             html,
             unsubscribe,
+            inline_images: vec![LOGO],
         })
     }
 
@@ -171,6 +173,7 @@ impl DeliveryWorker {
             offers_email: true,
             names: facts.names,
             slugs,
+            space_paths: BTreeMap::new(),
             request: facts.request,
             comment: facts.comment,
         }
@@ -227,14 +230,20 @@ impl DeliveryWorker {
             }
             (None, context)
         };
-        let mut text = self
+        let subject = self
             .registry
             .render(&row.type_key, &fields, context)
+            .ok_or_else(unrenderable)?
+            .subject;
+        let mut text = self
+            .registry
+            .email_text(&row.type_key, &fields, context)
             .ok_or_else(unrenderable)?;
         if row.recipient_kind == RECORD_RECIPIENT {
             text.action = action;
         }
         let mut content = Content::from(text);
+        content.subject = subject;
         content.request_why = request_why(row, &fields, context);
         Ok(content)
     }
@@ -306,10 +315,11 @@ const WAITING_ACTION: &str = "Open Waiting on you to answer them.";
 const WAITING_PATH: &str = "/inbox";
 
 struct Content {
+    subject: String,
     request_why: Option<RequestWhy>,
     text: RenderedText,
     entries: Vec<RenderedText>,
-    digest_rows: Vec<DigestRow>,
+    digest: Option<DigestBody>,
 }
 
 impl Content {
@@ -318,7 +328,11 @@ impl Content {
         for entry in &mut self.entries {
             retain_local_action(entry, base);
         }
-        for row in &mut self.digest_rows {
+        let sections = self
+            .digest
+            .iter_mut()
+            .flat_map(|digest| &mut digest.sections);
+        for row in sections.flat_map(|section| &mut section.rows) {
             if row
                 .url
                 .as_ref()
@@ -333,10 +347,11 @@ impl Content {
 impl From<RenderedText> for Content {
     fn from(text: RenderedText) -> Self {
         Self {
+            subject: text.subject.clone(),
             request_why: None,
             text,
             entries: Vec::new(),
-            digest_rows: Vec::new(),
+            digest: None,
         }
     }
 }
@@ -410,10 +425,16 @@ impl<'a> RelayContent<'a> {
         Ok(())
     }
 
-    fn finish(self) -> Result<Content, Resolution> {
+    fn finish(mut self) -> Result<Content, Resolution> {
         let count = self.entries.len();
         if count == 0 {
             return Err(Resolution::Skipped(Reason::NoAccess));
+        }
+        // The subject already names a lone agent and space.
+        if self.agents.len() == 1 && self.spaces.len() == 1 {
+            for entry in &mut self.entries {
+                entry.lines.pop();
+            }
         }
         let agents = self.agents.into_iter().collect::<Vec<_>>().join(", ");
         let spaces = self.spaces.into_iter().collect::<Vec<_>>().join(", ");
@@ -422,16 +443,15 @@ impl<'a> RelayContent<'a> {
         } else {
             format!("{count} decisions")
         };
+        let text = RenderedText {
+            subject: format!("{agents} recorded {decisions} in your name · {spaces}"),
+            preheader: None,
+            lines: Vec::new(),
+            action: None,
+        };
         Ok(Content {
-            request_why: None,
-            text: RenderedText {
-                subject: format!("{agents} recorded {decisions} in your name · {spaces}"),
-                preheader: None,
-                lines: Vec::new(),
-                action: None,
-            },
             entries: self.entries,
-            digest_rows: Vec::new(),
+            ..Content::from(text)
         })
     }
 }
@@ -523,15 +543,13 @@ fn batch_text(row: &Model, context: &RenderContext) -> Result<RenderedText, Reso
     let agent = named(&context.names, agent)?;
     let namespace = named(&context.names, tenant)?;
     Ok(RenderedText {
-        subject: format!("More from {agent} are waiting · open your Inbox"),
+        subject: format!("More from {agent} are waiting"),
         preheader: None,
-        lines: vec![format!(
-            "More from {agent} are waiting on you in {namespace}."
-        )],
-        action: Some(Action {
-            sentence: WAITING_ACTION.into(),
-            link: context.namespace_link(tenant, WAITING_PATH, "Open Waiting on you"),
-        }),
+        lines: vec![format!("They're in {namespace}.")],
+        action: Some(Action::button_or(
+            context.namespace_link(tenant, WAITING_PATH, "Open Waiting on you"),
+            WAITING_ACTION,
+        )),
     })
 }
 

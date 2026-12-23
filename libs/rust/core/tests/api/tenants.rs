@@ -50,8 +50,9 @@ use super::agent_file_stores::erase_storage_scope;
 use super::agent_file_stores::support::FixedClock;
 use super::helpers::{
     FIRST_TENANT_ID, Fixture, Gates, OTHER_TENANT_ID, PERSON_ID, Pause, Records, SECOND_TENANT_ID,
-    SPACE, TENANT_ID, TIMEOUT, new_space, next_pid, now_millis, org_member, page, spawn_tenant,
-    title, wait_for_events, wait_until_after, with_postgres, with_sqlite,
+    SPACE, TENANT_ID, TIMEOUT, change_space_member_role, new_space, next_pid, now_millis,
+    org_member, page, spawn_tenant, title, wait_for_events, wait_until_after, with_postgres,
+    with_sqlite,
 };
 use super::person_requests::archive_requests;
 use super::space_hold::hold_for_review;
@@ -979,7 +980,7 @@ async fn setup_link_people(
     for _ in 0..2 {
         state
             .run_write(async |write| {
-                add_person_from_setup_link(write, &caller, details.clone(), offer).await
+                add_person_from_setup_link(write, &caller, details.clone(), offer, None).await
             })
             .await?;
         {
@@ -1541,7 +1542,7 @@ async fn history_observer(fixture: &Fixture, state: &LibraryState) -> anyhow::Re
         SpaceRole::Contributor,
     )
     .await?;
-    lorebay_core::change_space_member_role(
+    change_space_member_role(
         state,
         &fixture.person,
         SPACE,
@@ -1563,8 +1564,7 @@ async fn rejoin_original_history(
     second: &CreatedTask,
 ) -> anyhow::Result<()> {
     add_space_member(state, observer, SPACE, "alice", SpaceRole::Contributor).await?;
-    lorebay_core::change_space_member_role(state, observer, SPACE, "alice", SpaceRole::Owner)
-        .await?;
+    change_space_member_role(state, observer, SPACE, "alice", SpaceRole::Owner).await?;
     assert_eq!(fixture.read(first).await.task.person, "Original Alice");
     assert_eq!(fixture.read(second).await.task.person, "Replacement Alice");
     Ok(())
@@ -2438,7 +2438,7 @@ async fn active_child_write(
     username: &str,
     writer: CoreWriter,
 ) -> anyhow::Result<()> {
-    use lorebay_core::{SpaceRole, TaskChanges, TaskTarget, change_space_member_role, change_task};
+    use lorebay_core::{SpaceRole, TaskChanges, TaskTarget, change_task};
     match writer {
         CoreWriter::Counter => {
             let slug = Uuid::now_v7().simple().to_string();
@@ -3270,8 +3270,7 @@ async fn check_viewer_repeat(fixture: &Fixture) -> anyhow::Result<()> {
     let recording = fixture.recording_state(&records);
     for _ in 0..2 {
         let changed =
-            lorebay_core::change_space_member_role(&recording, by, SPACE, "ana", SpaceRole::Viewer)
-                .await?;
+            change_space_member_role(&recording, by, SPACE, "ana", SpaceRole::Viewer).await?;
         assert_eq!(changed.role, SpaceRole::Viewer);
     }
     let committed = records.lock().map_err(|error| anyhow::anyhow!("{error}"))?;
@@ -3369,8 +3368,7 @@ async fn check_access_settings_people(fixture: &Fixture) -> anyhow::Result<(Call
     )
     .await
     .0;
-    lorebay_core::change_space_member_role(state, &fixture.person, SPACE, "lead", SpaceRole::Admin)
-        .await?;
+    change_space_member_role(state, &fixture.person, SPACE, "lead", SpaceRole::Admin).await?;
     Ok((member, admin))
 }
 
@@ -3566,8 +3564,7 @@ async fn check_restore_allowance(fixture: &Fixture, custom: &LibraryState) -> an
     let admin = org_member(state, &Default::default(), owner, "operator", &[SPACE])
         .await
         .0;
-    lorebay_core::change_space_member_role(state, owner, SPACE, "operator", SpaceRole::Admin)
-        .await?;
+    change_space_member_role(state, owner, SPACE, "operator", SpaceRole::Admin).await?;
     assert_eq!(
         archive_space(state, &admin, SPACE, true)
             .await

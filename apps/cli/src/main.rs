@@ -87,7 +87,12 @@ fn help_command() -> clap::Command {
     };
     let gated: Vec<&str> = GATED_COMMANDS
         .iter()
-        .filter(|(surface, _)| !sign_in.surfaces.iter().any(|listed| listed == surface))
+        .filter(|(surfaces, _)| {
+            !sign_in
+                .surfaces
+                .iter()
+                .any(|listed| surfaces.contains(&listed.as_str()))
+        })
         .flat_map(|(_, paths)| paths.iter().copied())
         .collect();
     command.mut_subcommands(|group| {

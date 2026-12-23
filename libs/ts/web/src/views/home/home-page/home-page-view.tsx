@@ -61,6 +61,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { useTranslations } from "#translator";
 import { widgetLanes } from "./layout";
 import { homeSentence } from "./sentence";
 
@@ -397,25 +398,29 @@ function EmptySpaceContact({
   href?: string;
   onNavigate?: (href: string) => void;
 }) {
-  const name = <bdi>{owner.name}</bdi>;
+  const t = useTranslations();
   return (
     <span dir="auto">
-      Ask{" "}
-      {href ? (
-        <Link
-          variant="prose"
-          className={css.ownerLink}
-          href={href}
-          onClick={(event) => {
-            followRouteLink(event, href, onNavigate);
-          }}
-        >
-          {name}
-        </Link>
-      ) : (
-        name
-      )}{" "}
-      to add you to a space.
+      {t.rich("web.home.emptySpace.askOwner", {
+        name: owner.name,
+        contact: (chunks) => {
+          const name = <bdi>{chunks}</bdi>;
+          return href ? (
+            <Link
+              variant="prose"
+              className={css.ownerLink}
+              href={href}
+              onClick={(event) => {
+                followRouteLink(event, href, onNavigate);
+              }}
+            >
+              {name}
+            </Link>
+          ) : (
+            name
+          );
+        },
+      })}
     </span>
   );
 }

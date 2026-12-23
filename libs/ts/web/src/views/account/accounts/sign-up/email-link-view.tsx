@@ -132,6 +132,7 @@ export type SignUpEmailSentViewProps = {
   onChangeEmail?: () => void;
   changeEmailForm?: string;
   resend?: ResendEmail;
+  notice?: AccountNotice;
 };
 
 export function SignUpEmailSentView({
@@ -139,11 +140,13 @@ export function SignUpEmailSentView({
   onChangeEmail,
   changeEmailForm,
   resend,
+  notice,
 }: SignUpEmailSentViewProps) {
   return (
     <EmailSentView
       title="Check your email"
       resend={resend}
+      notice={notice}
       before={
         (onChangeEmail || changeEmailForm) && (
           <p>

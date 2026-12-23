@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 
 import { getKnowledgeRequest } from "../../api/knowledge";
 import { routePath } from "../../routes";
+import { decodeSegment } from "../../routes/web-address";
 import { requestAddress, webAddress } from "../../server/address";
 import { redirectWithPageQuery } from "../../server/page-routes";
 import { call, WebApiError } from "../../server/caller";
@@ -159,10 +160,15 @@ export default async function KnowledgePage({
   searchParams: Promise<Search>;
 }) {
   const address = await requestAddress();
-  const [resolvedParams, resolvedSearch] = await Promise.all([
+  const [encodedParams, resolvedSearch] = await Promise.all([
     params,
     searchParams,
   ]);
+  // Next.js leaves the path percent-encoded, while entries and folders are named decoded.
+  const resolvedParams = {
+    ...encodedParams,
+    path: encodedParams.path?.map(decodeSegment),
+  };
   const result = await guardedRead(address, async () => {
     const access = await gate("knowledge");
     if (access.kind === "notice") return { kind: "notice" } as const;

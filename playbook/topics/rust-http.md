@@ -7,14 +7,14 @@ Rust edge service, beside [rust-services.md](rust-services.md).
 
 - Routing, middleware, health probes, body extraction and problem responses
   follow [lorebay-http](../../libs/rust/http/README.md). Token verification
-  and route policies follow [lorebay-auth](../../libs/rust/auth/README.md),
+  and sign-in follow [lorebay-auth](../../libs/rust/auth/README.md),
   and error codes follow
   [lorebay-problem](../../libs/rust/problem/README.md). This fragment covers
   only what those libs leave to the service.
 
 ## Layout
 
-- `src/api/mod.rs` builds the service's root `PolicyRouter`, nesting each
+- `src/api/mod.rs` builds the service's root router, nesting each
   API version under its prefix, such as `/v1`. A public service, one that
   callers on the internet reach through the load balancer, builds one per
   listener, and a Host's server takes the shared routers from
@@ -38,17 +38,16 @@ Rust edge service, beside [rust-services.md](rust-services.md).
 
 - Request and response types are data structs per
   [rust.md](../languages/rust.md#errors-and-data-structures) and derive
-  `ToSchema`. Requests also derive `Deserialize` and `Validate`, responses
-  `Serialize`.
+  `ToSchema`. Requests also derive `Deserialize`, responses `Serialize`.
 - JSON members are snake_case, the Rust field names serde writes by default
   and the form lorebay-problem's field paths use.
 - IDs travel as UUID strings, and times as RFC 3339 strings in UTC.
 - List endpoints take lorebay-http's `PageQuery` and return its `Page`, with
   cursors from lorebay-database.
 - Field rules that need no stored data, such as lengths, ranges and formats,
-  are `validator` attributes on the request type, so `ValidatedJson` rejects
-  them with 422 `validation.failed`. Rules that need stored data, such as a
-  taken slug, belong to the domain function.
+  are refused with 422 `validation.failed`. A length or range a setting holds
+  is checked against the setting. Rules that need stored data, such as a taken
+  slug, belong to the domain function.
 - Request and response types never reach the domain layer. A handler
   converts the request into the domain function's input, and the domain
   result into the response type, with `From` or `TryFrom`.
@@ -61,9 +60,8 @@ Rust edge service, beside [rust-services.md](rust-services.md).
   result. It holds no business rule.
 - A handler returns `Result<T, ProblemResponse>`, and `?` converts the
   domain error.
-- A handler passes the verified caller's user ID to the domain function,
-  from `principal.user_id` or from an extractor that wraps the `Principal`,
-  never the `Principal` itself.
+- A handler passes the domain function lorebay-core's `Caller` for the
+  verified caller, never the request or its token.
 - Methods and statuses:
 
   | Operation | Method | Success |
@@ -76,12 +74,11 @@ Rust edge service, beside [rust-services.md](rust-services.md).
 
 ## Policies and exposure
 
-- Each route takes the narrowest policy its callers need: `Authenticated`,
-  unless the endpoint serves signed-out users.
-- Browser code never calls an edge service, so `http.cors_allowed_origins`
-  stays empty. BFFs call edge services from the server,
-  and a public service, such as a Host's server, is also called by agents'
-  tools, the CLI and scripts.
+- A route requires a verified caller unless its endpoint serves signed-out
+  users.
+- Browser code never calls an edge service, so none sends CORS headers. BFFs
+  call edge services from the server, and a public service, such as a Host's
+  server, is also called by agents' tools, the CLI and scripts.
 - A public service serves its BFF-only routes on its Internal listener,
   which the load balancer never routes to, apart from its Public listener. A
   BFF-only route is never public.
@@ -91,10 +88,9 @@ Rust edge service, beside [rust-services.md](rust-services.md).
 - Every handler carries `#[utoipa::path]` listing its request body, its
   success response and each problem code it returns, as a `Problem` response
   with the code's status.
-- The service's OpenAPI document is its root router's
-  `PolicyRouter::openapi()`, with `info` set to the crate's name and
-  version.
-- The service serves the document at `GET /openapi.json` under
-  `AuthPolicy::Public`. A public service serves its internal router's
+- The service's OpenAPI document lists every route it serves, with `info` set
+  to the crate's name and version.
+- The service serves the document at `GET /openapi.json` without sign-in. A
+  public service serves its internal router's
   document, on its Internal listener alone, so it describes the BFF-only
   routes and the `/v1` routes the BFF calls.

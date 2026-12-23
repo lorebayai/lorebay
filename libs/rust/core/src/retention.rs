@@ -16,7 +16,7 @@ use crate::entity::{export, export_contents as contents};
 
 const EXPORT_RETENTION_LEASE: LeaseKey = LeaseKey::new(20);
 
-/// Seen-state retention rules use precise timestamps for their cutoff.
+/// Seen-state and Home-open retention rules use precise timestamps for their cutoff.
 pub fn retention_rules(_config: &Config) -> Vec<RetentionRule> {
     vec![
         RetentionRule::builder()
@@ -32,6 +32,11 @@ pub fn retention_rules(_config: &Config) -> Vec<RetentionRule> {
         RetentionRule::builder()
             .table("last_look")
             .age_column("looked_at")
+            .window(Duration::from_secs(14 * 24 * 60 * 60))
+            .build(),
+        RetentionRule::builder()
+            .table("home_open")
+            .age_column("opened_at")
             .window(Duration::from_secs(14 * 24 * 60 * 60))
             .build(),
     ]

@@ -11,9 +11,12 @@ import {
   type TaskSummary,
 } from "../../api/tasks";
 import {
+  allowedRouteHref,
+  basedRouteHref,
   sceneRouteHref,
   type SceneNavigation,
 } from "../../shell/route-navigation";
+import { useAppRefresh } from "../../shell/navigation";
 import { useSpacePanelKept } from "../layouts/space-panel";
 import { stylesFor } from "../../views/spaces/tasks/tasks-list/task-appearance";
 import {
@@ -170,6 +173,7 @@ export function TasksClient({
   first,
   readAt,
   people,
+  canConnect,
 }: {
   scene: SceneNavigation;
   webBase: string;
@@ -179,8 +183,10 @@ export function TasksClient({
   first: TasksAnswer;
   readAt: number;
   people: readonly Option[];
+  canConnect: boolean;
 }) {
   const router = useRouter();
+  const refresh = useAppRefresh();
   const { key: openTask } = useParams<{ key?: string }>();
   const phone = usePhone();
   const { keptRecord, clearKeptRecord, panelOpen } = useSpacePanelKept();
@@ -286,6 +292,27 @@ export function TasksClient({
   const { paging, cursors, counts, rows, now } = current;
   const loading = paging?.kind === "loading" ? paging.group : undefined;
   const state = paging?.kind === "offline" ? "offline" : "ready";
+  const filtered = searchParams(query).size > 0;
+  const agents = canConnect
+    ? allowedRouteHref(
+        webBase,
+        scene.navigation,
+        basedRouteHref(webBase, "my_agents"),
+        "my_agents",
+      )
+    : undefined;
+  // Given to a list with tasks, the view would add the button to its header too.
+  const prompt =
+    agents && !filtered && rows.length === 0
+      ? {
+          kind: "connect" as const,
+          onOpen: () => {
+            const url = new URL(agents, window.location.origin);
+            url.searchParams.set("namespace", scene.namespace);
+            router.push(url.href);
+          },
+        }
+      : undefined;
   return (
     <TasksListView
       {...scene}
@@ -299,6 +326,7 @@ export function TasksClient({
       folds={{}}
       onFolds={noop}
       onDecision={noop}
+      prompt={prompt}
       tasks={rows.map((summary) => taskRow(summary, scene.spaceId, now))}
       served={{
         counts,
@@ -309,7 +337,7 @@ export function TasksClient({
               (group) => cursors[group] && (!loading || loading === group),
             ),
         ),
-        filtered: searchParams(query).size > 0,
+        filtered,
         loading,
         failed: loading ? undefined : paging?.group,
         onMore: (group) => {
@@ -321,9 +349,7 @@ export function TasksClient({
       keptTask={keptRecord}
       onAddress={onAddress}
       onOpen={onOpen}
-      onRetry={() => {
-        router.refresh();
-      }}
+      onRetry={refresh}
     />
   );
 }

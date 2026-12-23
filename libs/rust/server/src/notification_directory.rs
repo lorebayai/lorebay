@@ -16,7 +16,7 @@ use lorebay_core::{
     NotificationReadCandidate, NotificationReadDecision, RequestNotificationFacts,
     RequestNotificationRead, TenantKind, active_tenant_links_in, identical_questions_in,
     moment_facts, namespace_slugs_in, notification_names_in, read_comment_notifications_in,
-    read_notifications_in, request_notifications_in,
+    read_notifications_in, request_notifications_in, space_paths_in,
 };
 use lorebay_database::{Database, begin_read};
 use lorebay_notifications::{
@@ -293,6 +293,10 @@ impl RecipientDirectory for ServerNotificationDirectory {
         t: &'a [Uuid],
     ) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>> {
         Box::pin(async move { Ok(namespace_slugs_in(self.db(), t).await?) })
+    }
+
+    fn space_paths<'a>(&'a self, ids: &'a [Uuid]) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>> {
+        Box::pin(async move { Ok(space_paths_in(self.db(), ids).await?) })
     }
 
     fn identical_questions<'a>(

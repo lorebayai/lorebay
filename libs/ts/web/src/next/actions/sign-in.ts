@@ -4,9 +4,8 @@ import { host } from "@host";
 import { cookies } from "next/headers";
 import { z } from "zod";
 
-import { resendConfirmation, startOidc } from "../../api/accounts";
+import { startOidc } from "../../api/accounts";
 import { isReleased, releasedSurfaces } from "../../capabilities";
-import { call, newIdempotencyKey } from "../../server/caller";
 import { readAccountDiscovery } from "../../server/discovery";
 import { takeFreshChallenge } from "../../server/fresh-challenge";
 import {
@@ -20,7 +19,7 @@ import {
   localAuthAction,
   opaqueCode,
   readAuthPreamble,
-  refused,
+  resendConfirmationEmail,
   returnPath,
   validationFailure,
   type AuthFlow,
@@ -92,19 +91,14 @@ export async function signInAction(
   }
 
   if (intent === "resend") {
-    const email = resendConfirmation.input.safeParse({
-      email: formText(form, "email"),
-    });
+    const email = emailInput.safeParse(formText(form, "email"));
     if (!email.success) return { ok: false, code: "validation.failed", draft };
-    draft.login = email.data.email;
-    try {
-      await call(resendConfirmation, email.data, {
-        idempotencyKey: newIdempotencyKey(),
-      });
-      return { ok: true, value: { kind: "email_sent" }, draft };
-    } catch (error) {
-      return { ...refused(error), draft };
-    }
+    draft.login = email.data;
+    const result = await resendConfirmationEmail({
+      from: "sign_in",
+      email: email.data,
+    });
+    return { ...result, draft };
   }
 
   if (

@@ -158,6 +158,23 @@ impl TypeRegistry {
         }
         text
     }
+
+    pub(crate) fn email_text(
+        &self,
+        key: &str,
+        fields: &Fields,
+        context: &RenderContext,
+    ) -> Option<RenderedText> {
+        let Some(notice) = self.get(key) else {
+            error!("notification update has an unregistered type");
+            return None;
+        };
+        let text = notice.handler.email_text(fields, context);
+        if text.is_none() {
+            error!(type_key = key, "notification fields cannot be rendered");
+        }
+        text
+    }
 }
 
 #[derive(Debug, Default)]

@@ -90,6 +90,7 @@ async fn run_host() -> Result<()> {
         .mcp_server_name("reference_host")
         .server_words(words::words())
         .request_kinds(vec![Arc::new(kinds::VendorCheck)])
+        .widget_kinds(kinds::widgets())
         .account_store(store.clone())
         .initialize(move |state| {
             startup_store.bind(AccountInbound::new(AuthState::from_ref(state)))

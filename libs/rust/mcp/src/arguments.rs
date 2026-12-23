@@ -18,7 +18,7 @@ use lorebay_core::{
     TaskFailureInput, TaskFilters, TaskFinishInput, TaskGroup, TaskGroupError, TaskGroupQuery,
     TaskInclude, TaskIncludeRequest, TaskKeyword, TaskNote, TaskReason, TaskResultDraft,
     TaskResultInput, TaskReturnTag, TaskState, TaskStateError, TaskTitle, VerifiedAgentOutcome,
-    VerifiedItemInput, VerifyTaskInput, WriteOperation,
+    VerifiedItemInput, VerifyTaskInput, WriteOperation, decode_task_id,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, IdempotencyKey, KeyedWrite};
 use lorebay_problem::InvalidField;
@@ -668,6 +668,17 @@ impl Arguments {
                     })
             })
             .transpose()
+    }
+
+    /// Task IDs alone: anything else, a key included, is emptied and finds nothing.
+    pub(crate) fn optional_task_ids(&self, name: &str) -> Result<Vec<String>, ToolError> {
+        let mut values = self.optional_string_list(name)?.unwrap_or_default();
+        for value in &mut values {
+            if decode_task_id(value).is_none() {
+                value.clear();
+            }
+        }
+        Ok(values)
     }
 
     pub(crate) fn optional_id(&self, name: &str) -> Option<String> {

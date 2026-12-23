@@ -44,6 +44,8 @@ pub struct Model {
     pub created_at: DateTimeWithTimeZone,
     #[sea_orm(column_type = "Text")]
     pub title: String,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub brief: Option<String>,
     #[sea_orm(column_type = "Text")]
     pub state: String,
     pub result_version: i64,
@@ -137,6 +139,8 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     SelfRef1,
+    #[sea_orm(has_many = "super::space_task_knowledge::Entity")]
+    SpaceTaskKnowledge,
     #[sea_orm(has_many = "super::space_task_result::Entity")]
     SpaceTaskResult,
     #[sea_orm(has_many = "super::space_task_verdict::Entity")]
@@ -170,6 +174,12 @@ impl Related<super::space_checkpoint::Entity> for Entity {
 impl Related<super::space_goal::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceGoal.def()
+    }
+}
+
+impl Related<super::space_task_knowledge::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceTaskKnowledge.def()
     }
 }
 
