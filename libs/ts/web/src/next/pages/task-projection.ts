@@ -472,6 +472,20 @@ function resultText(result: TaskResult | null) {
   return result.headline?.trim() || undefined;
 }
 
+/** A finished result's words, without what its page shows elsewhere. */
+function deliveredText(result: TaskResult, placedNotes?: ReadonlySet<number>) {
+  return resultText({
+    ...result,
+    headline: null,
+    confidence: null,
+    deliverables: result.deliverables.filter(
+      (item) =>
+        item.role !== "requested" || ("link" in item && Boolean(item.link)),
+    ),
+    open: result.open.filter((_, index) => !placedNotes?.has(index)),
+  });
+}
+
 /** Where a task's linked records live; a record with no address is drawn without one. */
 export interface TaskLinkHrefs {
   task: (key: string) => string | undefined;
@@ -865,6 +879,13 @@ export function projectTask(
       ask: review.ask,
       comments: 0,
     };
+    const resultFiles = completedResult
+      ? deliverableFiles(completedResult.deliverables, task, fileOptions)
+      : [];
+    // A result waiting for review opens on its requested file, not on a summary.
+    const opensOnFile =
+      review.ask?.kind === "verdict" &&
+      resultFiles.some(({ group }) => group === "review");
     const historyLocations = projectHistoryLocations(
       completedResult,
       checkpoints,
@@ -885,14 +906,15 @@ export function projectTask(
       returnReason: undefined,
       returnTag: undefined,
       content: {
-        delivered: {},
+        delivered:
+          completedResult && !opensOnFile
+            ? { markdown: deliveredText(completedResult, placedNotes) }
+            : {},
         history: checkpoints.map((checkpoint) =>
           taskChapter(checkpoint, clock),
         ),
       },
-      files: completedResult
-        ? deliverableFiles(completedResult.deliverables, task, fileOptions)
-        : [],
+      files: resultFiles,
       tested: completedResult
         ? projectTested(completedResult.verified, review.maker, clock)
         : [],

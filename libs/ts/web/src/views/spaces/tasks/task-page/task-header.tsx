@@ -123,6 +123,11 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
         )}
       </>
     ) : undefined;
+  // The review bar already quotes the headline when the agent left no other line.
+  const showHeadline =
+    scene.kind === "delivered" &&
+    !view.historyRequest &&
+    !(showsReviewBar(view) && view.decisionAsk?.title === scene.headline);
   const showReturnContext =
     !view.historyRequest &&
     (scene.word === "Working" || scene.word.startsWith("Waiting")) &&
@@ -170,6 +175,14 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
         verdict={verdict}
         phone={phone}
       />
+      {showHeadline && scene.headline && (
+        <p className={css.headline}>
+          {!phone && <Mark name={scene.agent} />}
+          <span>
+            <Name name={scene.agent} /> says <q dir="auto">{scene.headline}</q>
+          </span>
+        </p>
+      )}
       {!phone &&
         isResultPage(view) &&
         !view.historyRequest &&

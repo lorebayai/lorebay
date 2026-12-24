@@ -308,7 +308,7 @@ export function ResultPage({ view }: { view: TaskView }) {
         onModeChange={onMode}
         documents={view.documents}
         reading={view.reading}
-        footer={<Headline view={view} />}
+        footer={delivered ? undefined : <Headline view={view} />}
         warning={warning}
         renderAuthor={(author) => <Mark name={author} />}
         renderName={(label) => <Named>{label}</Named>}
