@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use lorebay_core::inbox_records;
+use lorebay_core::{InboxTask, inbox_records};
 use lorebay_database::Database;
 use url::Url;
 use uuid::Uuid;
@@ -19,8 +19,8 @@ use crate::{
     Action, CommentNoticeFacts, CurrentNotification, DeliveryWorker, DigestAsk,
     DigestContributions, DigestRequest, DigestUpdateLine, DigestUpdates, Fields, Link,
     NotificationCandidate, NotificationFacts, NotificationReadKind, NotificationReader,
-    NotificationSource, RenderContext, RenderedText, SPACES_REMOVED, TaskNames, format_email_quote,
-    with_moment_facts,
+    NotificationSource, RenderContext, RenderedText, SPACES_ADDED, SPACES_REMOVED, TaskNames,
+    added_to, addition, delivered_result, format_email_quote, with_moment_facts,
 };
 
 use super::{Content, Reason, Resolution, WAITING_PATH, named, reader, unrenderable};
@@ -153,6 +153,7 @@ impl DeliveryWorker {
             person,
             updates: DigestUpdates::default(),
             mailed: false,
+            additions: None,
         };
         loop {
             let page = rows
@@ -231,6 +232,9 @@ impl DeliveryWorker {
             .map_err(|_| Resolution::unavailable())?;
         for (update, facts) in readable {
             let task = update.row.record_id.and_then(|id| named.tasks.get(&id));
+            if listed_as_waiting(&update, task) {
+                continue;
+            }
             let context = RenderContext {
                 comment: digest_comment(facts),
                 space_paths: row_paths(&space_paths, &update, facts),
@@ -242,16 +246,23 @@ impl DeliveryWorker {
                 task_names: TaskNames::Titles(task.map(|task| task.title.clone())),
                 ..gathering.context.clone()
             };
-            if let Some(text) = self.digest_text(&update, &context) {
-                gathering.list(text, update.row.occurred_at.to_utc());
+            if let Some((fields, text)) = self.digest_text(&update, &context) {
+                gathering.list_update(&update, &fields, &context, text);
             }
         }
         Ok(())
     }
 
-    fn digest_text(&self, update: &StoredUpdate, context: &RenderContext) -> Option<RenderedText> {
+    fn digest_text(
+        &self,
+        update: &StoredUpdate,
+        context: &RenderContext,
+    ) -> Option<(Fields, RenderedText)> {
         let fields = serde_json::from_value::<Fields>(update.row.fields.clone()).ok()?;
-        self.registry.render(&update.row.type_key, &fields, context)
+        let text = self
+            .registry
+            .render(&update.row.type_key, &fields, context)?;
+        Some((fields, text))
     }
 
     async fn space_paths(
@@ -319,12 +330,56 @@ struct Gathering<'a> {
     updates: DigestUpdates,
     /// Whether an update was left out because it was mailed on its own.
     mailed: bool,
+    additions: Option<Additions>,
+}
+
+/// The line that names every space the reader was added to.
+struct Additions {
+    line: usize,
+    spaces: Vec<String>,
+    /// Who added them, where one person added them to all.
+    actor: Option<String>,
 }
 
 impl Gathering<'_> {
+    fn list_update(
+        &mut self,
+        update: &StoredUpdate,
+        fields: &Fields,
+        context: &RenderContext,
+        text: RenderedText,
+    ) {
+        let occurred_at = update.row.occurred_at.to_utc();
+        let added = update.row.type_key == SPACES_ADDED;
+        let Some((space, actor)) = added.then(|| addition(fields, context)).flatten() else {
+            return self.list(text, occurred_at);
+        };
+        let Some(additions) = &mut self.additions else {
+            let line = self.updates.lines.len();
+            if line < INBOX_LINES {
+                self.additions = Some(Additions {
+                    line,
+                    spaces: vec![space.into()],
+                    actor: actor.map(Into::into),
+                });
+            }
+            return self.list(text, occurred_at);
+        };
+        self.updates.total += 1;
+        self.updates.listed += 1;
+        additions.spaces.push(space.into());
+        additions.actor = additions.actor.take().filter(|one| Some(&**one) == actor);
+        let spaces: Vec<_> = additions.spaces.iter().map(String::as_str).collect();
+        let words = added_to(&spaces, additions.actor.as_deref());
+        if let Some(line) = self.updates.lines.get_mut(additions.line) {
+            line.text = RenderedText::sentence(words, Action::button(context.home_link()));
+        }
+    }
+
     fn list(&mut self, text: RenderedText, occurred_at: DateTime<Utc>) {
         self.updates.total += 1;
         if self.updates.lines.len() < INBOX_LINES {
+            self.updates.listed += 1;
             self.updates
                 .lines
                 .push(DigestUpdateLine { text, occurred_at });
@@ -487,7 +542,7 @@ impl Digest<'_> {
             self.all_updates(context)
         } else if self.personal {
             context
-                .namespace_link(self.tenant, "/", "Open Home")
+                .namespace_link(self.tenant, "/", context.start_label())
                 .or_else(|| context.home_link())
         } else {
             context.namespace_page(self.tenant, format!("Open {}", self.namespace))
@@ -580,7 +635,7 @@ fn updates_section(updates: &DigestUpdates, inbox: Option<Url>) -> Option<Digest
             )
         })
         .collect();
-    let remaining = updates.total.saturating_sub(updates.lines.len() as u64);
+    let remaining = updates.total.saturating_sub(updates.listed);
     if remaining > 0 {
         rows.push(DigestRow {
             url: inbox,
@@ -627,6 +682,12 @@ fn row_paths(
         .and_then(|space| Some((space, paths.get(&space)?.clone())))
         .into_iter()
         .collect()
+}
+
+/// "Waiting on you" already lists a result under review, so it is no news besides.
+fn listed_as_waiting(update: &StoredUpdate, task: Option<&InboxTask>) -> bool {
+    task.is_some_and(|task| task.result_waits)
+        && delivered_result(&update.row.type_key, &update.row.fields)
 }
 
 fn digest_comment(facts: &NotificationFacts) -> Option<Box<CommentNoticeFacts>> {

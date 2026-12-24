@@ -573,8 +573,9 @@ fn request_provenance(
         names.get(&facts.asker_person_id)?.clone()
     };
     let asker = match vendors.get(&agent_id) {
-        Some(vendor) => format!("{agent} ({vendor})"),
-        None => agent.clone(),
+        // An agent still named after its tool is named once.
+        Some(vendor) if !vendor.eq_ignore_ascii_case(agent) => format!("{agent} ({vendor})"),
+        _ => agent.clone(),
     };
     Some(format!("{asker} for {sponsor}"))
 }

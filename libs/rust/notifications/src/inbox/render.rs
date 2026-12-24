@@ -50,7 +50,7 @@ pub(crate) struct InboxListItemResponse {
     #[schema(required = true)]
     #[builder(default = None)]
     pub(crate) record_key: Option<String>,
-    /// The task's title on a New for you item; null on every other.
+    /// The title of the task the update is about; null when it is about none.
     #[schema(required = true)]
     #[builder(default = None)]
     pub(crate) record_title: Option<String>,

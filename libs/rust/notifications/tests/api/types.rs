@@ -300,6 +300,35 @@ async fn tasks_canceled_writes_update_naming_canceler() -> Result<()> {
 }
 
 #[tokio::test]
+async fn verdict_writes_no_update_when_recipient_gave_it() -> Result<()> {
+    with_database(async |db| {
+        let mut event = task_event("task.declined", "DeclineTask", None)?;
+        event.actor = Some(person_actor(LARK));
+        raise(db, &directory(), &event).await?;
+
+        let query = inbox_query(LARK_ACCOUNT, TENANT, 10);
+        let updates = list_inbox(db.database.connection(), &query).await?;
+        assert!(updates.is_empty(), "nobody is told of their own act");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn tokens_stopped_reaches_recipient_who_caused_it() -> Result<()> {
+    with_database(async |db| {
+        let mut event = token_event(Some("left_org"))?;
+        event.actor = Some(person_actor(LARK));
+        raise(db, &directory(), &event).await?;
+
+        let row = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
+        assert_eq!(row.type_key, "tokens.stopped");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn knowledge_out_of_date_writes_update_for_proposer() -> Result<()> {
     with_database(async |db| {
         let directory = directory();
@@ -502,7 +531,7 @@ fn agents_disconnected_words_only_contract_reasons() -> Result<()> {
         assert_eq!(
             notice.policy_for(&fields),
             Some(notice.default_policy()),
-            "non-receipt disconnects keep the Activity policy without email"
+            "disconnects keep the Activity policy without email"
         );
         let text = registry
             .render(
@@ -570,46 +599,6 @@ const DISCONNECT_REASON_CASES: &[(Option<Uuid>, Option<&str>, &str)] = &[
         "Lark disconnected your agent Harbor from Acme",
     ),
 ];
-
-#[test]
-fn agents_disconnected_receipt_lists_only_what_ended() -> Result<()> {
-    let registry = TypeRegistry::new(core_types())?;
-    let notice = registry
-        .types_for("agent.disconnected", 1)
-        .context("no disconnect type")?;
-    let ctx = context(&directory_names(), HashMap::from([(TENANT, "acme".into())]))?;
-    let way_back = "To bring Harbor back, reconnect Lorebay in its tool if it stopped there, then paste a join prompt into its chat.";
-    let header = "You disconnected Harbor from Acme at 10:02 Berlin time on December 4, 2026.";
-    for (extra, expected) in [
-        (
-            json!({
-                "reason": "disconnected",
-                "canceled_tasks": ["T-65", "T-68"],
-                "returned_tasks": ["T-70", "T-71"],
-                "released_goals": ["G-12", "G-15"],
-                "withdrawn_requests": 2,
-            }),
-            vec![
-                header,
-                "G-12 and G-15 lose their agent.",
-                "2 working tasks canceled: T-65 and T-68",
-                "2 planned tasks returned for another agent: T-70 and T-71",
-                "2 requests withdrawn",
-                way_back,
-            ],
-        ),
-        (json!({"reason": "disconnected"}), vec![header, way_back]),
-    ] {
-        let mut event = disconnect_event(Some(LARK), Some("disconnected"))?;
-        event.metadata = metadata(extra)?;
-        let fields = notice.handler.fields(&event).context("receipt fields")?;
-        let text = registry
-            .render(&notice.key, &fields, &ctx)
-            .context("receipt words")?;
-        assert_eq!(text.lines, expected);
-    }
-    Ok(())
-}
 
 #[test]
 fn agents_sign_in_unused_names_every_agent() -> Result<()> {
@@ -844,65 +833,6 @@ fn agents_sign_in_links_open_agents_page_when_agent_view_is_off() -> Result<()> 
 }
 
 #[tokio::test]
-async fn agents_disconnected_sends_sponsor_a_receipt_for_own_disconnect() -> Result<()> {
-    with_database(async |db| {
-        let (clock, directory, event) = mailed_event(receipt_event()?)?;
-        seed_directory(db, Some(TENANT), &directory).await?;
-        queue_mail(db, core_types(), &directory, &clock, from_ref(&event)).await?;
-
-        let row = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
-        assert_eq!(
-            (row.type_key.as_str(), row.kind.as_deref(), row.agent_id),
-            ("agents.disconnected", Some("org"), Some(HARBOR))
-        );
-        let intents = list_deliveries(db.database.connection(), LARK_ACCOUNT).await?;
-        assert_eq!(
-            intents.iter().map(|intent| intent.class).collect::<Vec<_>>(),
-            [EmailClass::Transactional]
-        );
-
-        let notifier = Arc::new(CapturingNotifier::default());
-        let settings = worker_settings(directory, clock, notifier.clone(), None)?;
-        let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
-        let sent = delivery_when(db, LARK_ACCOUNT, |row| row.state == DeliveryState::Sent).await;
-        jobs.stop().await;
-        sent?;
-        let emails = notifier.emails();
-        let [email] = emails.as_slice() else {
-            anyhow::bail!("own disconnect sends one receipt email");
-        };
-        assert_eq!(email.subject, "You disconnected Harbor from Acme");
-        for expected in [
-            "\n10:02 Berlin time on December 4, 2026.",
-            "G-12 loses its agent.",
-            "1 working task canceled: T-65",
-            "1 planned task returned for another agent: T-68",
-            "1 request withdrawn",
-            "To bring Harbor back, reconnect Lorebay in its tool if it stopped there, then paste a join prompt into its chat.",
-            "https://lorebay.example.com/team/agents?namespace=acme",
-            "Lorebay always sends emails about changes to your access. You can't turn them off.",
-        ] {
-            assert!(email.text.contains(expected), "missing {expected:?} in:\n{}", email.text);
-        }
-        Ok(())
-    })
-    .await
-}
-
-fn receipt_event() -> Result<Event> {
-    let mut event = disconnect_event(Some(LARK), Some("disconnected"))?;
-    event.refs.space_id = None;
-    event.metadata = metadata(json!({
-        "reason": "disconnected",
-        "canceled_tasks": ["T-65"],
-        "returned_tasks": ["T-68"],
-        "released_goals": ["G-12"],
-        "withdrawn_requests": 1,
-    }))?;
-    Ok(event)
-}
-
-#[tokio::test]
 async fn agents_space_decisions_write_one_update_for_sponsor() -> Result<()> {
     with_database(async |db| {
         let directory = directory();
@@ -1133,7 +1063,6 @@ fn types_render_nothing_when_required_field_is_unreadable() -> Result<()> {
         }
     }
     assert_malformed_optionals_render_nothing(&registry, &mut context);
-    assert_malformed_receipt_renders_nothing(&registry, &context);
     Ok(())
 }
 
@@ -1232,31 +1161,6 @@ fn assert_malformed_optionals_render_nothing(registry: &TypeRegistry, context: &
         assert!(
             registry.render(key, &Fields(bad_agents), context).is_none(),
             "{key} renders nothing when agents holds a non-UUID"
-        );
-    }
-}
-
-fn assert_malformed_receipt_renders_nothing(registry: &TypeRegistry, context: &RenderContext) {
-    let mut receipt_base = valid_fields("agents.disconnected");
-    receipt_base.extend([
-        ("receipt".into(), json!(true)),
-        ("tenant_id".into(), json!(Uuid::from_u128(7))),
-        ("at".into(), json!(AT)),
-        ("withdrawn_requests".into(), json!(0)),
-    ]);
-    for (field, bad) in [
-        ("tenant_id", json!("not-a-uuid")),
-        ("at", json!("not-a-time")),
-        ("receipt", json!("yes")),
-        ("withdrawn_requests", json!(-1)),
-    ] {
-        let mut fields = receipt_base.clone();
-        fields.insert(field.into(), bad);
-        assert!(
-            registry
-                .render("agents.disconnected", &Fields(fields), context)
-                .is_none(),
-            "receipt renders nothing when {field} is unreadable"
         );
     }
 }

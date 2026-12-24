@@ -370,6 +370,7 @@ async fn assert_finished_batch(
             "request.created",
             "knowledge.proposed",
             "knowledge.approved",
+            "knowledge.declined",
             "request.resolved",
         ],
         (
@@ -2049,7 +2050,10 @@ fn assert_request_event_facts(
             assert_ne!(id, event.id);
             let shares_decision = event.operation == "WithdrawRequest"
                 || (event.operation == "ApprovePersonRequest" && event.kind == "request.resolved")
-                || (event.kind == "knowledge.approved" && previous.1 == "knowledge.removed");
+                || (event.kind == "knowledge.approved" && previous.1 == "knowledge.removed")
+                || (event.kind == "request.resolved"
+                    && previous.1 == "knowledge.declined"
+                    && *decision == previous.0);
             if shares_decision {
                 assert_eq!(*decision, previous.0);
             } else {
@@ -2073,6 +2077,23 @@ fn assert_request_event_facts(
             "{}",
             event.kind
         );
+        if let Some(agent) = asker.agent_id()
+            && matches!(
+                event.kind.as_str(),
+                "knowledge.approved" | "knowledge.declined"
+            )
+        {
+            expected["agent"] = json!(agent);
+        }
+        // The proposer hears of each decision that was not theirs.
+        let recipients = match event.kind.as_str() {
+            "knowledge.approved" | "knowledge.declined" => {
+                let proposer = Uuid::parse_str(&asker.person_id)?;
+                let actor = event.actor.as_ref().map(|actor| actor.person_id);
+                Vec::from_iter(Some(proposer).filter(|_| actor != Some(proposer)))
+            }
+            _ => recipients,
+        };
         assert_eq!(event.recipients, recipients, "{}", event.kind);
     }
     Ok(())

@@ -184,6 +184,114 @@ async fn org_deleted_notice_keeps_its_names() -> Result<()> {
 }
 
 #[tokio::test]
+async fn demotion_to_viewer_tells_person_and_goal_receiver() -> Result<()> {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let mut cfg = fixture.config.clone();
+    cfg.roles = vec![ProcessRole::Serve, ProcessRole::Work];
+    let names = ["alice", "bob", "carol"];
+    cfg.users_file = Some(write_users_file(
+        fixture.directory.path(),
+        "users.json",
+        &names,
+    ));
+    let (serving, internal, _auth) = serve_auth(users_file_builder(cfg)).await?;
+    let alice = browser_session(internal, "alice").await;
+    let bob = browser_session(internal, "bob").await;
+    let carol = browser_session(internal, "carol").await;
+    let space = "/v1/namespaces/team/spaces";
+    json_call(
+        internal,
+        ("POST", space),
+        &alice,
+        json!({"name":"Team"}),
+        201,
+    )
+    .await;
+    let members = "/v1/namespaces/team/spaces/team/members";
+    for (name, role) in [("bob", "admin"), ("carol", "contributor")] {
+        let added = json!({"person":name,"role":role});
+        json_call(internal, ("POST", members), &alice, added, 201).await;
+    }
+    let goals = "/v1/namespaces/team/spaces/team/goals";
+    let checks = json!([{"wording":"The plan is out"}]);
+    let goal = json!({"title":"Launch","outcome":"Shipped","checks":checks,"due":"2099-01-01"});
+    json_call(internal, ("POST", goals), &carol, goal, 201).await;
+
+    let viewer = json!({"role":"viewer","confirm":true});
+    let demoted = format!("{members}/carol");
+    json_call(internal, ("PATCH", &demoted), &bob, viewer, 200).await;
+
+    let inbox = ("GET", "/v1/namespaces/team/inbox");
+    wait_for(|| async {
+        let told = json_call(internal, inbox, &carol, Value::Null, 200).await;
+        let received = json_call(internal, inbox, &alice, Value::Null, 200).await;
+        let both = told
+            .to_string()
+            .contains("You were made a Viewer of Team by bob")
+            && received
+                .to_string()
+                .contains("carol became a Viewer of Team: G-1 passed to you");
+        Ok(both.then_some(()))
+    })
+    .await?;
+    let actor = json_call(internal, inbox, &bob, Value::Null, 200).await;
+    ensure!(!actor.to_string().contains("Viewer"), "{actor}");
+
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn proposal_decisions_tell_proposer_by_entry_title() -> Result<()> {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let mut cfg = fixture.config.clone();
+    cfg.roles = vec![ProcessRole::Serve, ProcessRole::Work];
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice", "bob"]);
+    cfg.users_file = Some(users);
+    let (serving, internal, _auth) = serve_auth(users_file_builder(cfg)).await?;
+    let alice = browser_session(internal, "alice").await;
+    let bob = browser_session(internal, "bob").await;
+    propose_as_contributor(internal, (&alice, &bob), ["Shipping", "Refunds"]).await?;
+    let space = "/v1/namespaces/team/spaces/team/knowledge";
+    let listed = format!("{space}/proposals");
+    let waiting = json_call(internal, ("GET", &listed), &alice, Value::Null, 200).await;
+    for request in waiting["items"].as_array().context("no proposals")? {
+        let proposal = &request["proposals"][0];
+        let id = proposal["id"].as_str().context("no proposal ID")?;
+        let hash = &proposal["change"]["hash"];
+        let (verb, body) = match proposal["entry"]["path"].as_str() {
+            Some("Shipping") => ("approve", json!({"hash":hash})),
+            _ => ("decline", json!({"hash":hash,"text":"Needs sources"})),
+        };
+        let decide = format!("{listed}/{id}/{verb}");
+        json_call(internal, ("POST", &decide), &alice, body, 200).await;
+    }
+
+    let inbox = ("GET", "/v1/namespaces/team/inbox");
+    let declined = wait_for(|| async {
+        let news = json_call(internal, inbox, &bob, Value::Null, 200).await;
+        let items = news["items"].as_array().cloned().unwrap_or_default();
+        let told = |words: &str| items.iter().find(|item| item["text"] == words).cloned();
+        let approved = told("alice approved your change to Shipping · Team");
+        let declined = told("alice declined your change to Refunds: \"Needs sources\" · Team");
+        Ok(approved.and(declined))
+    })
+    .await?;
+    let update = format!("{}/{}", inbox.1, declined["id"].as_str().context("no ID")?);
+    let opened = json_call(internal, ("GET", &update), &bob, Value::Null, 200).await;
+    ensure!(opened["records"][0]["kind"] == "request", "{opened}");
+
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn digest_lists_requests_waiting_on_recipient_with_blocking_first() -> Result<()> {
     let stub = MailStub::start().await?;
     let mut fixture = Fixture::new().await;
@@ -207,14 +315,16 @@ async fn digest_lists_requests_waiting_on_recipient_with_blocking_first() -> Res
     });
 
     let (agent, space) = agent_in_space((public, internal), &alice, "Team").await?;
-    let question = json!({"space_id":space,"to":alice_id,"question":"Which color?"});
-    tool(public, &agent, "ask_question", question).await?;
-    let work = json!({"space_id":space,"title":"Refunds batch 3"});
-    let task = tool(public, &agent, "start_task", work).await?["task_id"].clone();
-    let question = json!({
-        "space_id":space,"to":alice_id,"question":"Refund in full?","task_id":task,"wait":true
-    });
-    tool(public, &agent, "ask_question", question).await?;
+    ask_and_deliver(public, &agent, (&space, &alice_id)).await?;
+    let inbox = ("GET", "/v1/namespaces/team/inbox");
+    wait_for(|| async {
+        let news = json_call(internal, inbox, &alice, Value::Null, 200).await;
+        Ok(news
+            .to_string()
+            .contains("delivered a result")
+            .then_some(()))
+    })
+    .await?;
     let (other, private) = agent_in_space((public, internal), &bob, "Private").await?;
     let question = json!({"space_id":private,"to":bob_id,"question":"Acquire Globex?"});
     tool(public, &other, "ask_question", question).await?;
@@ -224,7 +334,7 @@ async fn digest_lists_requests_waiting_on_recipient_with_blocking_first() -> Res
         let digest = stub.messages().into_iter().filter_map(|mail| mail.text);
         Ok(digest
             .into_iter()
-            .find(|text| text.contains("Waiting on you (2)")))
+            .find(|text| text.contains("Waiting on you (3)")))
     })
     .await?;
     let blocking =
@@ -232,7 +342,8 @@ async fn digest_lists_requests_waiting_on_recipient_with_blocking_first() -> Res
     let other = mail.find("Team · 1 min\nPlanner asks: \"Which color?\"");
     ensure!(blocking.is_some() && blocking < other, "{mail}");
     let linked = mail.matches("/team/team/requests/R-").count();
-    ensure!(linked == 2, "each request links its own page: {mail}");
+    ensure!(linked == 3, "each request links its own page: {mail}");
+    ensure!(!mail.contains("delivered a result"), "said once: {mail}");
     ensure!(
         !mail.contains("Globex") && !mail.contains("Private"),
         "{mail}"
@@ -250,6 +361,56 @@ fn configure_digest_email(cfg: &mut ServerConfig) {
     let unsubscribe = Secret::from("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc".to_owned());
     cfg.notifications.unsubscribe_keys = BTreeMap::from([(1_u8, unsubscribe)]);
     cfg.timers.digest = Duration::from_secs(1);
+}
+
+/// Bob, a Contributor in Alice's Team space, proposes an entry under each path.
+async fn propose_as_contributor(
+    internal: SocketAddr,
+    (alice, bob): (&str, &str),
+    paths: [&str; 2],
+) -> Result<()> {
+    let spaces = "/v1/namespaces/team/spaces";
+    json_call(
+        internal,
+        ("POST", spaces),
+        alice,
+        json!({"name":"Team"}),
+        201,
+    )
+    .await;
+    let members = format!("{spaces}/team/members");
+    let added = json!({"person":"bob","role":"contributor"});
+    json_call(internal, ("POST", &members), alice, added, 201).await;
+    let entries = format!("{spaces}/team/knowledge");
+    for path in paths {
+        let entry = json!({"path":path,"name":path,"summary":"How we do it","content":"Body"});
+        json_call(internal, ("POST", &entries), bob, entry, 201).await;
+    }
+    Ok(())
+}
+
+/// The agent asks Alice two questions, one of them blocking, and hands her a result to review.
+async fn ask_and_deliver(
+    public: SocketAddr,
+    agent: &str,
+    (space, alice): (&str, &Value),
+) -> Result<()> {
+    let question = json!({"space_id":space,"to":alice,"question":"Which color?"});
+    tool(public, agent, "ask_question", question).await?;
+    let work = json!({"space_id":space,"title":"Refunds batch 3"});
+    let task = tool(public, agent, "start_task", work).await?["task_id"].clone();
+    let question = json!({
+        "space_id":space,"to":alice,"question":"Refund in full?","task_id":task,"wait":true
+    });
+    tool(public, agent, "ask_question", question).await?;
+    let work = json!({"space_id":space,"title":"Refund policy"});
+    let task = tool(public, agent, "start_task", work).await?["task_id"].clone();
+    let done = json!({
+        "task_id":task,"state":"done","review":true,"reviewer":alice,
+        "result":{"headline":"The emails match."}
+    });
+    tool(public, agent, "finish_task", done).await?;
+    Ok(())
 }
 
 /// Has the person's own agent join a new space; returns its token and the space's ID.

@@ -269,6 +269,7 @@ pub enum CurrentNotification {
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NotificationFacts {
+    /// What the fields' IDs are called; a proposal notice's IDs give its entry's title and reason.
     pub names: BTreeMap<Uuid, String>,
     #[builder(default = 0)]
     pub identical_open_requests: u32,

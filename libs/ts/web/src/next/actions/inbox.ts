@@ -298,11 +298,11 @@ async function targetNavigation(
   };
 }
 
-async function commentDestination(
+async function updateDestination(
   namespace: string,
   update: z.output<typeof getInboxUpdate.answer>,
 ) {
-  if (update.kind !== "comment" || !update.space) return;
+  if (!["comment", "knowledge"].includes(update.kind) || !update.space) return;
   const scope = { namespace, space: update.space.slug };
   const record =
     update.records.find(({ kind }) => kind === "request") ?? update.records[0];
@@ -360,7 +360,7 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
               },
             );
       const destination = navigation
-        ? await commentDestination(scope.namespace, update)
+        ? await updateDestination(scope.namespace, update)
         : undefined;
       return { kind: "update" as const, update, navigation, destination };
     }

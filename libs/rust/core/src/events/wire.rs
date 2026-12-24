@@ -195,7 +195,7 @@ pub const KNOWLEDGE_APPROVED: EventKind = EventKind {
     name: "knowledge.approved",
     version: 1,
 };
-/// `RejectPersonRequest` while other proposals keep the parent open.
+/// `RejectPersonRequest`: each declined proposal, save the proposer's own that closes its request.
 pub const KNOWLEDGE_DECLINED: EventKind = EventKind {
     name: "knowledge.declined",
     version: 1,
@@ -526,6 +526,7 @@ const CORE_KINDS: &[EventKind] = &[
 ];
 const LEFT: &str = "left";
 const PERSON: &str = "person";
+const ROLE: &str = "role";
 
 /// The operation's name on its events and the kind it records; `None` where no contract names a kind.
 const fn wire(operation: WriteOperation) -> (&'static str, Option<EventKind>) {
@@ -1066,7 +1067,11 @@ async fn complete(
     complete_task_event(transaction, record.operation, event).await?;
     request_moment(kind, event)?;
     match kind {
-        COMMENT_ADDED | COMMENT_EDITED | KNOWLEDGE_OUT_OF_DATE => take_recipients(event),
+        COMMENT_ADDED
+        | COMMENT_EDITED
+        | KNOWLEDGE_APPROVED
+        | KNOWLEDGE_DECLINED
+        | KNOWLEDGE_OUT_OF_DATE => take_recipients(event),
         FILE_VERSION_DELETED => mark_owner_authorized(transaction, record, event).await,
         SPACE_ARCHIVED => space_archive_moment(transaction, event).await,
         AGENT_DECLINED | AGENT_OK_GIVEN | AGENT_REMOVED => {
@@ -1081,12 +1086,7 @@ async fn complete(
         {
             reach_join_moment(transaction, event).await
         }
-        MEMBER_CHANGED => {
-            if made_owner_or_viewer(transaction, event).await? {
-                member_moment(event, record.operation);
-            }
-            Ok(())
-        }
+        MEMBER_CHANGED => role_moment(transaction, event, record.operation).await,
         REQUEST_PASSED_ON => {
             if let Some(person) = event
                 .metadata
@@ -1097,6 +1097,12 @@ async fn complete(
                 event.recipients = vec![Uuid::parse_str(person)?];
             }
             Ok(())
+        }
+        // A role change passes on goals nobody chose to hand over, so their new owner hears.
+        GOAL_OWNER_CHANGED
+            if event.metadata.get("cause").and_then(Value::as_str) == Some("role_changed") =>
+        {
+            take_owner(event)
         }
         PERSON_ADDED => {
             person_moment(transaction, event).await?;
@@ -1236,15 +1242,26 @@ async fn mark_owner_authorized(
 }
 
 // A changed member's row still exists, so its role is read after the change.
-async fn made_owner_or_viewer(transaction: &DatabaseTransaction, event: &Event) -> Result<bool> {
+async fn role_moment(
+    transaction: &DatabaseTransaction,
+    event: &mut Event,
+    operation: WriteOperation,
+) -> Result<()> {
     let (Some(space_id), Some(record)) = (event.refs.space_id, &event.refs.record) else {
-        return Ok(false);
+        return Ok(());
     };
     if record.kind != PERSON {
-        return Ok(false);
+        return Ok(());
     }
-    let role = read_role(transaction, &record.id.to_string(), &space_id.to_string()).await?;
-    Ok(matches!(role, Some(SpaceRole::Owner | SpaceRole::Viewer)))
+    match read_role(transaction, &record.id.to_string(), &space_id.to_string()).await? {
+        Some(SpaceRole::Owner) => member_moment(event, operation),
+        Some(SpaceRole::Viewer) => {
+            event.metadata.insert(ROLE.into(), Value::from("viewer"));
+            member_moment(event, operation);
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 /// Makes a person member the moment's recipient; an agent member has none.
@@ -1563,6 +1580,13 @@ fn agent_subject(event: &Event) -> Option<Uuid> {
                 .and_then(Value::as_str)
                 .and_then(|id| id.parse().ok())
         })
+}
+
+fn take_owner(event: &mut Event) -> Result<()> {
+    if let Some(owner) = event.metadata.get("to") {
+        event.recipients = vec![serde_json::from_value(owner.clone())?];
+    }
+    Ok(())
 }
 
 fn take_recipients(event: &mut Event) -> Result<()> {

@@ -7,7 +7,9 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use jiff::tz::TimeZone;
-use lorebay_core::{Event, LogHandler, Position, RecordRef, read_events};
+use lorebay_core::{
+    Actor, ActorChannel, ActorKind, Event, LogHandler, Position, RecordRef, read_events,
+};
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
     Action, CurrentNotification, DEFAULT_DIGEST_TIMER, DIGEST_TYPE_KEY, Delivery, DeliveryIntent,
@@ -167,6 +169,76 @@ fn assert_space_links(email: &RenderedEmail) {
     assert!(email.text.contains("a space you were in"));
     let all = "https://lorebay.example.com/team/inbox?namespace=acme&view=all";
     assert!(email.text.contains(&format!("Open your Inbox: {all}")));
+}
+
+#[tokio::test]
+async fn digest_names_every_space_reader_was_added_to_in_one_line() -> Result<()> {
+    with_database(async |db| {
+        let at = FLOOR.parse::<DateTime<Utc>>()?;
+        let clock = Arc::new(TestClock::new(at));
+        let (directory, additions) = two_additions(at)?;
+        seed_directory(db, additions[0].tenant_id, &directory).await?;
+        queue_mail(db, core_types(), &directory, &clock, &additions).await?;
+        let timer = DEFAULT_DIGEST_TIMER;
+        seed_schedule(db, &clock, ACCOUNT, (8, "Europe/Berlin"), timer).await?;
+        clock.set(FIRST.parse()?);
+        run_digest(db, &directory, &clock, timer, (ACCOUNT, 1)).await?;
+        let notifier = Arc::new(CapturingNotifier::default());
+        let settings = worker_settings(directory, clock, notifier.clone(), Some(keys()?))?;
+        let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
+        let sent = delivery_when(db, ACCOUNT, |row| {
+            row.type_key == DIGEST_TYPE_KEY && row.state != DeliveryState::Pending
+        })
+        .await;
+        jobs.stop().await;
+        sent?;
+        let emails = notifier.emails();
+        let text = &emails.first().context("no digest")?.text;
+        assert!(
+            text.contains("You were added to Design and Ops by Dana"),
+            "{text}"
+        );
+        assert_eq!(text.matches("You were added to").count(), 1, "{text}");
+        Ok(())
+    })
+    .await
+}
+
+/// One reader added to Ops and then to Design by the same person.
+fn two_additions(at: DateTime<Utc>) -> Result<(Directory, [Event; 2])> {
+    let (template, mut directory) = fan_out(1)?;
+    let tenant = template.tenant_id.context("missing tenant")?;
+    let person = template.recipients[0];
+    add_member(&mut directory, ACCOUNT, tenant, person, "Europe/Berlin");
+    directory
+        .digest_scopes
+        .insert((ACCOUNT, tenant), current_org(tenant, "Acme"));
+    directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
+    directory.slugs.insert(tenant, "acme".into());
+    let actor = Uuid::from_u128(99);
+    let additions = [(24, "Ops", 0), (25, "Design", 1)].map(|(id, name, later)| {
+        let space = Uuid::from_u128(id);
+        let mut event = inbox_event(&template, at + TimeDelta::seconds(later));
+        event.kind = "member.added".into();
+        event.actor = Some(
+            Actor::builder()
+                .kind(ActorKind::Person)
+                .person_id(actor)
+                .channel(ActorChannel::WebApi)
+                .build(),
+        );
+        event.refs.space_id = Some(space);
+        event.refs.record = Some(RecordRef::builder().id(person).kind("person").build());
+        let facts = NotificationFacts {
+            names: BTreeMap::from([(space, name.into()), (actor, "Dana".into())]),
+            ..NotificationFacts::default()
+        };
+        directory
+            .current_digest
+            .insert((ACCOUNT, event.id), CurrentNotification::Ready(facts));
+        event
+    });
+    Ok((directory, additions))
 }
 
 async fn scoped_digest_inbox(

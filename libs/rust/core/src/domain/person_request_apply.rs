@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
-use serde_json::json;
+use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -12,7 +12,7 @@ use crate::entity::{
     space_person_request as person_request,
 };
 use crate::events::{
-    EventKind, KNOWLEDGE_APPROVED, KNOWLEDGE_DECLINED, KNOWLEDGE_DISMISSED, KNOWLEDGE_REMOVED,
+    KNOWLEDGE_APPROVED, KNOWLEDGE_DECLINED, KNOWLEDGE_DISMISSED, KNOWLEDGE_REMOVED,
     REQUEST_RESOLVED,
 };
 use crate::operation::object_refs;
@@ -117,7 +117,7 @@ pub async fn approve_person_request(
         write,
         caller,
         parent,
-        (WriteOperation::ApprovePersonRequest, None, decision, None),
+        (WriteOperation::ApprovePersonRequest, decision, None),
         relay.is_some(),
     )
     .await?;
@@ -132,12 +132,12 @@ fn record_approval(
     caller: &Caller,
     parent: &person_request::Model,
     (entry, version_id): (&entry::Model, Uuid),
-    (decision, action, removed, relayed): (Uuid, String, bool, bool),
+    (decision, action, removed, relayed, proposer): (Uuid, String, bool, bool, Uuid),
 ) {
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
     refs.version = entry.latest_version;
     let operation = WriteOperation::ApprovePersonRequest;
-    let metadata = BTreeMap::from([
+    let mut metadata = BTreeMap::from([
         ("decision".into(), json!(decision)),
         ("request".into(), json!(parent.id)),
         ("version_id".into(), json!(version_id)),
@@ -153,6 +153,11 @@ fn record_approval(
             &caller.tenant_id,
             (vec![refs.clone()], metadata.clone()),
         );
+    }
+    name_proposer(&mut metadata, caller, (proposer, parent));
+    // The notice is dropped without the entry's key.
+    if let Some(record) = &mut refs.record {
+        record.key = Some(format_key(KeyKind::Knowledge, entry.number));
     }
     write.record_kind_metadata(
         operation,
@@ -200,7 +205,7 @@ pub async fn reject_person_request(
         rejection,
     )
     .await?;
-    let proposal_id = model.id;
+    let (proposal_id, proposer) = (model.id, model.requested_by);
     let decision = save_decision(
         write.transaction(),
         caller,
@@ -222,9 +227,11 @@ pub async fn reject_person_request(
         parent,
         (
             operation,
-            Some(KNOWLEDGE_DECLINED),
             decision,
-            rejection.reason,
+            Some(Decline {
+                proposer,
+                reason: rejection.reason,
+            }),
         ),
         relay.is_some(),
     )
@@ -261,15 +268,38 @@ async fn prepare_rejection(
     Ok((model, rejection, removed))
 }
 
+/// What a decline adds to the events a decision records.
+struct Decline {
+    proposer: Uuid,
+    reason: Option<super::DeclineReason>,
+}
+
+/// The event's recipients for news of a proposal: its proposer, unless the act was theirs.
+pub(super) fn told(caller: &Caller, proposer: Uuid) -> Value {
+    let other = Some(proposer).filter(|id| id.to_string() != caller.person_id());
+    json!(other.into_iter().collect::<Vec<_>>())
+}
+
+/// Tells the proposer, and names the agent that proposed for them.
+fn name_proposer(
+    metadata: &mut BTreeMap<String, Value>,
+    caller: &Caller,
+    (proposer, parent): (Uuid, &person_request::Model),
+) {
+    metadata.insert("recipients".into(), told(caller, proposer));
+    if let Some(agent) = parent.requester_agent_id {
+        metadata.insert("agent".into(), json!(agent));
+    }
+}
+
 async fn finish_decision(
     write: &mut Write<'_>,
     caller: &Caller,
     parent: person_request::Model,
-    (operation, non_final_kind, (decision, decision_at), reason): (
+    (operation, (decision, decision_at), decline): (
         WriteOperation,
-        Option<EventKind>,
         (Uuid, DateTimeWithTimeZone),
-        Option<super::DeclineReason>,
+        Option<Decline>,
     ),
     relayed: bool,
 ) -> Result<PersonRequest, PersonRequestError> {
@@ -292,28 +322,26 @@ async fn finish_decision(
         ItemRef::Id(&parent.id.to_string()),
     )
     .await?;
-    if let Some(kind) = if resolved {
-        Some(REQUEST_RESOLVED)
-    } else {
-        non_final_kind
-    } {
-        let mut metadata = if resolved {
-            request_event_metadata(&parent, REQUEST_RESOLVED, false)
-        } else {
-            BTreeMap::new()
-        };
-        metadata.insert("decision".into(), json!(decision));
-        if resolved && relayed {
+    let mut decided = BTreeMap::from([("decision".into(), json!(decision))]);
+    if let Some(decline) = &decline {
+        decided.insert("request".into(), json!(parent.id));
+        if let Some(reason) = decline.reason {
+            decided.insert("reason".into(), json!(reason.as_str()));
+        }
+    }
+    if let Some(decline) = decline {
+        let declined = (decided.clone(), decline);
+        record_decline(write, caller, (operation, &parent), declined, resolved);
+    }
+    if resolved {
+        let mut metadata = request_event_metadata(&parent, REQUEST_RESOLVED, false);
+        metadata.extend(decided);
+        if relayed {
             metadata.insert("recipients".into(), json!([caller.person_id()]));
         }
-        if operation == WriteOperation::RejectPersonRequest {
-            metadata.insert("request".into(), json!(parent.id));
-            if let Some(reason) = reason {
-                metadata.insert("reason".into(), json!(reason.as_str()));
-            }
-        }
         let refs = object_refs("request", parent.id, Some(parent_space_id));
-        write.record_kind_metadata(operation, kind, &caller.tenant_id, (vec![refs], metadata));
+        let kind = (vec![refs], metadata);
+        write.record_kind_metadata(operation, REQUEST_RESOLVED, &caller.tenant_id, kind);
     }
     if let Some(agent_id) = parent.requester_agent_id {
         write.queue_arrival(
@@ -328,6 +356,29 @@ async fn finish_decision(
         );
     }
     Ok(result)
+}
+
+/// The proposer hears of each decline, the one that closes the request too.
+fn record_decline(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (operation, parent): (WriteOperation, &person_request::Model),
+    (mut metadata, decline): (BTreeMap<String, Value>, Decline),
+    resolved: bool,
+) {
+    // Closing one's own request says it already.
+    if resolved && decline.proposer.to_string() == caller.person_id() {
+        return;
+    }
+    name_proposer(&mut metadata, caller, (decline.proposer, parent));
+    let mut refs = object_refs("request", parent.id, parent.space_id);
+    if let Some(record) = &mut refs.record {
+        record.key = parent
+            .number
+            .map(|number| format_key(KeyKind::Request, number));
+    }
+    let kind = (vec![refs], metadata);
+    write.record_kind_metadata(operation, KNOWLEDGE_DECLINED, &caller.tenant_id, kind);
 }
 
 async fn decision_person_request(
@@ -1186,7 +1237,7 @@ pub async fn dismiss_person_request(
         write,
         caller,
         locked.parent,
-        (operation, None, decision, None),
+        (operation, decision, None),
         false,
     )
     .await?;
@@ -1206,7 +1257,7 @@ async fn persist_approval(
     let version = latest(write.transaction(), entry).await?;
     let removed = model.action == "delete" && model.base_version != entry.latest_version;
     let action = model.action.clone();
-    let proposal_id = model.id;
+    let (proposal_id, proposer) = (model.id, model.requested_by);
     let decision = save_decision(write.transaction(), caller, model, "approved", None).await?;
     let removed_words = if let Some(relay) = &relay {
         relay
@@ -1232,7 +1283,7 @@ async fn persist_approval(
         caller,
         parent,
         (entry, version.id),
-        (decision.0, action, removed, relay.is_some()),
+        (decision.0, action, removed, relay.is_some(), proposer),
     );
     Ok((decision, removed_words))
 }

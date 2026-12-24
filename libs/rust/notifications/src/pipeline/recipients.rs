@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use jiff::tz::TimeZone;
 use lorebay_auth::EMAIL_HAD_PREVIOUS_ADDRESS;
-use lorebay_core::{Event, FAN_OUT_PART, HandlerFailure};
+use lorebay_core::{ActorKind, Event, FAN_OUT_PART, HandlerFailure};
 use lorebay_database::Database;
 use serde_json::Value;
 use uuid::Uuid;
@@ -16,8 +16,8 @@ use crate::repository::notification_delivery::DeliveryRows;
 use crate::types::{WAITING_KEY, is_question, is_waiting_question};
 use crate::zone::read_time_zones;
 use crate::{
-    EXPIRY, EmailPace, IdenticalAsk, NotificationPreferences, NotificationType, PipelineSettings,
-    RecipientDirectory, RelayCopy, RowPlace, TypeRegistry, update_id,
+    EXPIRY, EmailPace, IdenticalAsk, NotificationClass, NotificationPreferences, NotificationType,
+    PipelineSettings, RecipientDirectory, RelayCopy, RowPlace, TypeRegistry, UpdateKind, update_id,
 };
 
 use super::effects::{DeliveryEffects, Destination};
@@ -240,9 +240,11 @@ fn event_recipients(
         return Ok(Vec::new());
     };
     let narrowed = notice.handler.recipients(event);
+    let own_action = own_action_of(event, notice);
     let mut recipients: Vec<_> = event
         .recipients
         .iter()
+        .filter(|person_id| Some(**person_id) != own_action)
         .filter(|person_id| {
             narrowed
                 .as_ref()
@@ -256,6 +258,17 @@ fn event_recipients(
     recipients.sort_unstable_by_key(|recipient| (recipient.id, recipient.person_id));
     recipients.dedup_by_key(|recipient| recipient.id);
     Ok(recipients)
+}
+
+/// The person who is not told because they did this themselves; security notices still reach them.
+fn own_action_of(event: &Event, notice: &NotificationType) -> Option<Uuid> {
+    let security = notice.class == NotificationClass::Security
+        || notice.update_kind == Some(UpdateKind::Security);
+    event
+        .actor
+        .as_ref()
+        .filter(|actor| actor.kind == ActorKind::Person && !security)
+        .map(|actor| actor.person_id)
 }
 
 fn recipient(event: &Event, type_key: &str, id: Uuid, person_id: Option<Uuid>) -> Recipient {

@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel, Set};
 use serde_json::json;
@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
 use super::knowledge_input::KNOWLEDGE_CONTENT_MAX_CHARACTERS;
+use super::person_request_apply::told;
 use super::person_request_events::request_event_metadata;
 use super::request_decide::{HoldAction, settle_held_voids};
 use super::stored::stored_time;
@@ -122,19 +123,20 @@ async fn record_out_of_date(
         return Ok(());
     }
     let ids = lost.iter().map(|item| item.request_id).collect::<Vec<_>>();
-    let reversals = PersonRequestRepository::builder()
+    // A reversal nobody proposed tells nobody.
+    let numbers = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
         .by_ids(&ids)
         .await?
         .into_iter()
-        .filter(|parent| parent.reverses_decision.is_some())
-        .map(|parent| parent.id)
-        .collect::<BTreeSet<_>>();
-    for item in lost
-        .iter()
-        .filter(|item| !reversals.contains(&item.request_id))
-    {
+        .filter(|parent| parent.reverses_decision.is_none())
+        .filter_map(|parent| Some((parent.id, parent.number?)))
+        .collect::<BTreeMap<_, _>>();
+    for item in lost {
+        let Some(&number) = numbers.get(&item.request_id) else {
+            continue;
+        };
         // The notice is dropped without the entry's key.
         let record = RecordRef::builder()
             .kind("knowledge")
@@ -145,15 +147,20 @@ async fn record_out_of_date(
             .space_id(Some(entry.space_id))
             .record(Some(record))
             .build();
-        // Nobody is told of their own act.
-        let recipients =
-            Some(item.writer_id).filter(|writer| writer.to_string() != caller.person_id());
-        let recipients = json!(recipients.into_iter().collect::<Vec<_>>());
+        // `request` would file the event under the request's own history.
+        let metadata = BTreeMap::from([
+            (
+                "proposal_key".into(),
+                json!(format_key(KeyKind::Request, number)),
+            ),
+            ("proposal_request".into(), json!(item.request_id)),
+            ("recipients".into(), told(caller, item.writer_id)),
+        ]);
         write.record_kind_metadata(
             operation,
             KNOWLEDGE_OUT_OF_DATE,
             &caller.tenant_id,
-            (vec![refs], [("recipients".into(), recipients)].into()),
+            (vec![refs], metadata),
         );
     }
     Ok(())

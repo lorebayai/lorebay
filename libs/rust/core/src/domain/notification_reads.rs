@@ -22,6 +22,7 @@ use self::NotificationReadDecision::{Denied, Ready};
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::knowledge::display_name_or_derived;
+use super::proposal_notices::{ProposalSource, load_proposal_words};
 use super::space_access::{SpaceAccessError, check_caller_namespace};
 use super::stored::require_stored_id;
 use crate::entity::{
@@ -335,6 +336,7 @@ struct BatchState {
     live_spaces: HashSet<Uuid>,
     live_tenants: HashMap<Uuid, bool>,
     names: BTreeMap<Uuid, String>,
+    proposal_words: HashMap<Uuid, Vec<(Uuid, String)>>,
     reader_live: bool,
     removed_records: HashSet<Uuid>,
     requests: HashMap<Uuid, spr::Model>,
@@ -345,6 +347,7 @@ struct BatchState {
 #[derive(Default)]
 struct EventIds {
     all: BTreeSet<Uuid>,
+    proposal: Option<ProposalSource>,
     spaces: BTreeSet<Uuid>,
 }
 
@@ -405,6 +408,11 @@ impl BatchState {
             .collect();
         ni.extend(objs.requests.values().filter_map(|v| v.space_id));
         let names = notification_names_in(c, &unique_ids(&ni)).await?;
+        let sources: Vec<_> = events
+            .iter()
+            .filter_map(|(id, event)| Some((*id, event.proposal?)))
+            .collect();
+        let proposal_words = load_proposal_words(c, &sources).await?;
         Ok(Self {
             admitted,
             events,
@@ -413,6 +421,7 @@ impl BatchState {
             live_spaces,
             live_tenants: live_t,
             names,
+            proposal_words,
             reader_live,
             removed_records: objs.removed_records,
             requests: objs.requests,
@@ -556,6 +565,10 @@ impl BatchState {
             } else {
                 unresolved_ids.insert(id);
             }
+        }
+        if let Some(words) = c.event_id.and_then(|id| self.proposal_words.get(&id)) {
+            names.extend(words.iter().cloned());
+            unresolved_ids.retain(|id| !names.contains_key(id));
         }
         Ready {
             names,
@@ -1022,10 +1035,32 @@ async fn load_event_ids(
                 .into_iter()
                 .flat_map(|o| o.values());
             all.extend(strs.filter_map(|v| Uuid::parse_str(v.as_str()?).ok()));
-            map.insert(row.id, EventIds { all, spaces });
+            let proposal = proposal_source(&row);
+            let ids = EventIds {
+                all,
+                proposal,
+                spaces,
+            };
+            map.insert(row.id, ids);
         }
     }
     Ok(map)
+}
+
+fn proposal_source(row: &event::Model) -> Option<ProposalSource> {
+    let record = row.refs.get("record").and_then(|v| json_uuid(v, "id"))?;
+    match row.kind.as_str() {
+        "knowledge.approved" => Some(ProposalSource::Approved {
+            request: json_uuid(&row.metadata, "request")?,
+            entry: record,
+        }),
+        "knowledge.out_of_date" => Some(ProposalSource::OutOfDate { entry: record }),
+        "knowledge.declined" => Some(ProposalSource::Declined {
+            request: record,
+            decision: json_uuid(&row.metadata, "decision")?,
+        }),
+        _ => None,
+    }
 }
 
 async fn load_tombstones(

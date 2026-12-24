@@ -122,6 +122,7 @@ fn record_goal_transfers(
                     ("from".into(), json!(person)),
                     ("to".into(), json!(to)),
                     ("cause".into(), json!(cause)),
+                    ("key".into(), json!(format_key(KeyKind::Goal, row.number))),
                 ]
                 .into(),
             ),
