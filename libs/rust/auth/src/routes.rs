@@ -92,6 +92,14 @@ where
             "/sign-in",
             delete(person_sign_in::log_out).layer(Extension(SecondStepRoute)),
         )
+        .route(
+            "/namespaces/{namespace}/cli-sign-ins/{cli_sign_in}",
+            delete(person_sign_in::delete_cli_sign_in),
+        )
+        .route(
+            "/namespaces/{namespace}/tokens",
+            get(person_sign_in::list_tokens),
+        )
         .layer(idempotency_layer())
 }
 

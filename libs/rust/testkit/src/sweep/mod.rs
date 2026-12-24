@@ -280,6 +280,7 @@ macro_rules! isolation_sweep {
             CreateAccount => $crate::IsolationWriteDriver::Http("POST", "/v1/me/sessions"),
             CreateAgentSignIn => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
             CreateCliSignIn => $crate::IsolationWriteDriver::Http("POST", "/v1/me/device-requests/{user_code}"),
+            DeleteCliSignIn => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/cli-sign-ins/{cli_sign_in}"),
             CreateConfirmLink => $crate::IsolationWriteDriver::Http("POST", "/v1/me/setup-links/{link}/confirm-links"),
             CreateExport => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/exports"),
             CreateKnowledgeEntry => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/knowledge"),
