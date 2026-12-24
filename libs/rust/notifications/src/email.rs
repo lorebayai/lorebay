@@ -259,3 +259,36 @@ fn category_label(category: Category) -> &'static str {
         Category::WaitingOnYou => "Waiting on you",
     }
 }
+
+mod filters {
+    use std::fmt::Display;
+
+    use askama::filters::{Html, Safe, escape};
+    use askama::{Result, Values};
+
+    /// Escapes the text, keeping each key such as T-41 on one line.
+    #[askama::filter_fn]
+    pub fn whole_keys(text: impl Display, _: &dyn Values) -> Result<Safe<String>> {
+        let text = text.to_string();
+        let mut words = Vec::new();
+        for word in text.split(' ') {
+            let escaped = escape(word, Html)?.to_string();
+            words.push(if is_key(word) {
+                format!("<span style=\"white-space: nowrap\">{escaped}</span>")
+            } else {
+                escaped
+            });
+        }
+        Ok(Safe(words.join(" ")))
+    }
+
+    fn is_key(word: &str) -> bool {
+        let word = word.trim_matches(|one: char| !one.is_ascii_alphanumeric());
+        word.split_once('-').is_some_and(|(kind, number)| {
+            kind.len() == 1
+                && kind.starts_with(|one: char| one.is_ascii_uppercase())
+                && !number.is_empty()
+                && number.chars().all(|one| one.is_ascii_digit())
+        })
+    }
+}

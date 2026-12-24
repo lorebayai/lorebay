@@ -1,5 +1,5 @@
 {% macro show_action(action) %} {% if !action.sentence.is_empty() %}
-<p style="margin: 16px 0 0">{{ action.sentence }}</p>
+<p style="margin: 16px 0 0">{{ action.sentence|whole_keys }}</p>
 {% endif %} {% if let Some(link) = action.link %}
 <table
   role="presentation"
@@ -27,7 +27,7 @@
             sans-serif;
           text-decoration: none;
         "
-        >{{ link.label }}</a
+        >{{ link.label|whole_keys }}</a
       >
     </td>
   </tr>
@@ -127,10 +127,10 @@
                       serif;
                   "
                 >
-                  {{ data.title }}
+                  {{ data.title|whole_keys }}
                 </h1>
                 {% for line in data.rendered.body_lines() %}
-                <p style="margin: 16px 0 0">{{ line }}</p>
+                <p style="margin: 16px 0 0">{{ line|whole_keys }}</p>
                 {% endfor %} {% for section in data.sections %} {% if let
                 Some(heading) = section.heading %}
                 <h2
@@ -168,9 +168,9 @@
                   <a
                     href="{{ url }}"
                     style="color: #1f6f78; text-decoration: underline"
-                    >{{ row.title }}</a
+                    >{{ row.title|whole_keys }}</a
                   >
-                  {% else %} {{ row.title }} {% endif %} {% if let Some(aside) =
+                  {% else %} {{ row.title|whole_keys }} {% endif %} {% if let Some(aside) =
                   row.aside %}
                   <span
                     style="color: #536468; font-size: 13px; white-space: nowrap"
@@ -179,25 +179,25 @@
                   {% endif %}
                 </p>
                 {% for detail in row.details %}
-                <p style="margin: 8px 0 0">{{ detail }}</p>
+                <p style="margin: 8px 0 0">{{ detail|whole_keys }}</p>
                 {% endfor %} {% endfor %} {% endfor %} {% if let Some(action) =
                 data.rendered.action %} {% call show_action(action) %}{% endcall
                 %} {% endif %} {% for entry in data.entries %}
                 <p style="margin: 16px 0 0">
-                  <strong>{{ entry.subject }}</strong>
+                  <strong>{{ entry.subject|whole_keys }}</strong>
                 </p>
                 {% for line in entry.body_lines() %}
-                <p style="margin: 8px 0 0">{{ line }}</p>
+                <p style="margin: 8px 0 0">{{ line|whole_keys }}</p>
                 {% endfor %} {% if let Some(action) = entry.action %} {% if
                 data.entries.len() == 1 %} {% call show_action(action) %}{%
                 endcall %} {% else %} {% if !action.sentence.is_empty() %}
-                <p style="margin: 8px 0 0">{{ action.sentence }}</p>
+                <p style="margin: 8px 0 0">{{ action.sentence|whole_keys }}</p>
                 {% endif %} {% if let Some(link) = action.link %}
                 <p style="margin: 8px 0 0">
                   <a
                     href="{{ link.url }}"
                     style="color: #1f6f78; text-decoration: underline"
-                    >{{ link.label }}</a
+                    >{{ link.label|whole_keys }}</a
                   >
                 </p>
                 {% endif %} {% endif %} {% endif %} {% endfor %}
@@ -216,7 +216,7 @@
                 "
               >
                 {% for line in data.footer %}
-                <p style="margin: 8px 0 0">{{ line }}</p>
+                <p style="margin: 8px 0 0">{{ line|whole_keys }}</p>
                 {% endfor %} {% if let Some(link) = data.unsubscribe %}
                 <p style="margin: 8px 0 0">
                   <a
