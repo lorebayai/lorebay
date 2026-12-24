@@ -31,6 +31,10 @@ async fn list_tasks_returns_persons_tasks_when_person_was_removed_from_space() {
     assert_eq!(page["items"][0]["person"], "bob");
     assert_eq!(page["items"][0]["person_id"], bob_id);
     assert_eq!(page["items"][0]["agent_name"], "Bob agent");
+    let path = format!("{}/{}", tasks_path(), task_key(1));
+    let task = list_response(&path, &server, &person, &[]).await;
+    let text = task.text().await.unwrap();
+    assert_eq!(text.matches("\"person_id\"").count(), 1);
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     let path = api(&format!("/namespaces/{TEST_USERNAME}"));
     let personal = server
