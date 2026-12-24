@@ -1926,15 +1926,15 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
         DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask, DeleteTenant,
         DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, EditComment,
-        EndAbandonedStores, FinishTask, HideHomeSuggestion, JoinSpace, JoinSpaceAsOwner, LinkFile,
-        MarkInboxRead, MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn, MovePin, NotMeKnowledge,
-        NotMeRequest, OkAgent, PassPersonRequest, ProposePersonalContext, PursueGoal,
-        RecordRequestPickup, RecordSpaceContextDelivery, RefuseAgentFile, RegisterAgentFile,
-        RejectPersonRequest, ReleaseGoal, RemoveAgent, RemoveComment, RemoveMember, RemovePerson,
-        RemovePin, RestoreHomeLayout, RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewTask,
-        RevisePersonRequest, RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
-        SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask,
-        WithdrawPersonRequest, WithdrawRequest,
+        EndAbandonedStores, FinishTask, HideHomeSuggestion, HideSetupCard, JoinSpace,
+        JoinSpaceAsOwner, LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen,
+        MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest, OkAgent, PassPersonRequest,
+        ProposePersonalContext, PursueGoal, RecordRequestPickup, RecordSpaceContextDelivery,
+        RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, ReleaseGoal, RemoveAgent,
+        RemoveComment, RemoveMember, RemovePerson, RemovePin, RestoreHomeLayout, RestoreSpace,
+        RestoreSpaceLayout, ReturnTask, ReviewTask, RevisePersonRequest, RevokeExports,
+        RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal, SetPersonalContext,
+        StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest, WithdrawRequest,
     };
     match operation {
         WriteOperation::ChangeGoal
@@ -1983,7 +1983,8 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         }
         MarkInboxRead | MarkSeen | RemoveComment | SetGoal | AddHomeOpen | ChangeHomeLayout
         | ChangeHomePins | ChangeHomeTemplate | CreateHomeLayout | HideHomeSuggestion
-        | RestoreHomeLayout | ChangeSpaceLayout | ChangeSpaceTemplate | RestoreSpaceLayout => {
+        | RestoreHomeLayout | ChangeSpaceLayout | ChangeSpaceTemplate | RestoreSpaceLayout
+        | HideSetupCard => {
             caller.person()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
         }

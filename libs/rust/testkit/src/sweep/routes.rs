@@ -90,6 +90,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "PATCH",
         "/v1/namespaces/{namespace}/spaces/{space}/template",
     ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/setup-card/hide",
+    ),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/pins"),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/pins"),
     (
@@ -842,6 +846,8 @@ fn namespace_payload(
         request.json(&json!({"page":"overview","revision":0}))
     } else if template.ends_with("/{space}/template") {
         request.json(&json!({"template":"balanced","revision":0}))
+    } else if template.ends_with("/{space}/setup-card/hide") {
+        request.json(&json!({}))
     } else if template.ends_with("/home/template") {
         request.json(&json!({"template":"balanced"}))
     } else if template.ends_with("/home/opens") {
@@ -1114,7 +1120,10 @@ fn display_state_released(
     if template.contains("/home/") {
         return Some(home);
     }
-    if template.contains("/{space}/layout") || template.ends_with("/{space}/template") {
+    if template.contains("/{space}/layout")
+        || template.ends_with("/{space}/template")
+        || template.ends_with("/{space}/setup-card/hide")
+    {
         return Some(overview);
     }
     (template.ends_with("/since-you-looked") || template.ends_with("/mark-seen")).then_some(seen)

@@ -488,6 +488,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::ChangeSpaceLayout
         | WriteOperation::ChangeSpaceTemplate
         | WriteOperation::RestoreSpaceLayout
+        | WriteOperation::HideSetupCard
         | WriteOperation::RemoveComment
         | WriteOperation::DeleteComment
         | WriteOperation::EditComment

@@ -312,6 +312,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | ChangeSpaceLayout
         | ChangeSpaceTemplate
         | RestoreSpaceLayout
+        | HideSetupCard
         | AddMember
         | AddRequestReminders
         | AnswerRequest
@@ -515,6 +516,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | ChangeSpaceLayout
         | ChangeSpaceTemplate
         | RestoreSpaceLayout
+        | HideSetupCard
         | RestoreSpace
         | ReturnTask
         | ReviewTask

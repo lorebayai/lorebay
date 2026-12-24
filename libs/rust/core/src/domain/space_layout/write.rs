@@ -115,35 +115,12 @@ impl Open {
     async fn begin(
         write: &mut Write<'_>,
         caller: &Caller,
-        (namespace, space): (&str, &str),
+        at: (&str, &str),
         operation: WriteOperation,
     ) -> Result<Self, SpaceLayoutError> {
-        require_space_layouts(write.state(), caller)?;
-        write
-            .begin_operation(caller, operation, CallTarget::Space(space))
-            .await??;
-        lock_tenant_for_write(write.transaction(), &caller.tenant_id)
-            .await
-            .map_err(SpaceAccessError::from)?;
-        check_caller_namespace(write.transaction(), caller, namespace)
-            .await
-            .map_err(SpaceAccessError::from)?;
-        let found = lead(write, caller, space).await?;
-        // The tenant lock holds off every erasure of the space, and opening it reads those made.
-        let space_row = open_space(write, found.space.id, SpaceEntry::Target(found.role)).await?;
-        MemberRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .share_space(&space_row.id.to_string())
-            .await?;
-        // A role that changed while this waited for the members' rows counts.
-        let current = lead(write, caller, space).await?;
-        write.check_planned_space(current.space.id)?;
-        let row = find(write.transaction(), &current.space).await?;
-        Ok(Self {
-            space: current.space,
-            row,
-        })
+        let space = lead_space(write, caller, at, operation).await?;
+        let row = find(write.transaction(), &space).await?;
+        Ok(Self { space, row })
     }
 
     async fn check_revision(
@@ -187,16 +164,7 @@ impl Open {
             return Err(winner.stale(write, caller).await?);
         }
         let layout = answer(tx, caller, row.as_ref(), Some(&self.space)).await?;
-        if let Some(bus) = &write.state().live_bus {
-            let hint = Hint {
-                scope: Scope::Space {
-                    tenant_id: self.space.tenant_id,
-                    space_id: self.space.id,
-                },
-                kinds: ["display".into()].into(),
-            };
-            bus.publish(tx, &[hint]).await?;
-        }
+        hint_space(write, &self.space).await?;
         write.finish_without_record();
         Ok(layout)
     }
@@ -277,6 +245,55 @@ impl Open {
             revision: row.revision,
         })
     }
+}
+
+/// Locks a space for a write of the Display state its Owners and Admins share.
+pub(super) async fn lead_space(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (namespace, space): (&str, &str),
+    operation: WriteOperation,
+) -> Result<space::Model, SpaceLayoutError> {
+    require_space_layouts(write.state(), caller)?;
+    write
+        .begin_operation(caller, operation, CallTarget::Space(space))
+        .await??;
+    lock_tenant_for_write(write.transaction(), &caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    check_caller_namespace(write.transaction(), caller, namespace)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    let found = lead(write, caller, space).await?;
+    // The tenant lock holds off every erasure of the space, and opening it reads those made.
+    let space_row = open_space(write, found.space.id, SpaceEntry::Target(found.role)).await?;
+    MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .share_space(&space_row.id.to_string())
+        .await?;
+    // A role that changed while this waited for the members' rows counts.
+    let current = lead(write, caller, space).await?;
+    write.check_planned_space(current.space.id)?;
+    Ok(current.space)
+}
+
+/// Tells the pages of the space's members to read its Display state again.
+pub(super) async fn hint_space(
+    write: &Write<'_>,
+    space: &space::Model,
+) -> Result<(), SpaceLayoutError> {
+    if let Some(bus) = &write.state().live_bus {
+        let hint = Hint {
+            scope: Scope::Space {
+                tenant_id: space.tenant_id,
+                space_id: space.id,
+            },
+            kinds: ["display".into()].into(),
+        };
+        bus.publish(write.transaction(), &[hint]).await?;
+    }
+    Ok(())
 }
 
 async fn lead(

@@ -1,13 +1,16 @@
 use lorebay_core::{
-    ActorChannel, Caller, LayoutSave, LayoutWidget, SpaceLayout, SpaceLayoutError, SpaceRole,
-    add_space_member, change_space_layout, change_space_member_role_in, change_space_template,
-    get_space_layout, read_space, restore_space_layout,
+    ActorChannel, AgentIdentity, Caller, LayoutSave, LayoutWidget, LibraryState, NewSpace,
+    SUGGESTIONS_SURFACE, SetupAgent, SetupCard, SetupCardChange, SpaceChanges, SpaceLayout,
+    SpaceLayoutError, SpaceRole, add_space_member, change_space, change_space_layout,
+    change_space_member_role_in, change_space_template, create_space, get_space_layout,
+    hide_setup_card, read_space, restore_space_layout,
 };
 use sea_orm::{DatabaseTransaction, TransactionTrait};
 use tokio::task::JoinHandle;
+use uuid::Uuid;
 
 use super::helpers::{
-    Fixture, SPACE, TestCallerResolver, next_pid, org_member, with_postgres, with_sqlite,
+    Fixture, Gates, SPACE, TestCallerResolver, next_pid, org_member, with_postgres, with_sqlite,
 };
 use super::isolation::other_tenant;
 
@@ -28,6 +31,7 @@ async fn databases(run: impl AsyncFn(&Fixture)) {
 
 fn web(caller: &Caller) -> Caller {
     Caller {
+        account_id: Some(caller.person_id.clone()),
         channel: Some(ActorChannel::Web),
         ..caller.clone()
     }
@@ -241,4 +245,167 @@ async fn demote(fixture: &Fixture, transaction: &DatabaseTransaction) {
         })
         .await
         .unwrap();
+}
+
+async fn card(fixture: &Fixture, caller: &Caller) -> Option<SetupCard> {
+    let layout = get_space_layout(&fixture.state, caller, "team", SPACE, "overview").await;
+    layout.unwrap().setup_card
+}
+
+async fn hide(
+    state: &LibraryState,
+    caller: &Caller,
+    change: SetupCardChange,
+) -> Result<Option<SetupCard>, SpaceLayoutError> {
+    let answer = state
+        .run_write(async |write| hide_setup_card(write, caller, AT, change).await)
+        .await?;
+    Ok(answer.setup_card)
+}
+
+async fn viewer(fixture: &Fixture) -> Caller {
+    let resolver = TestCallerResolver::default();
+    let (vera, _) = org_member(&fixture.state, &resolver, &fixture.person, "vera", &[]).await;
+    let role = SpaceRole::Viewer;
+    add_space_member(&fixture.state, &fixture.person, SPACE, "vera", role)
+        .await
+        .unwrap();
+    web(&vera)
+}
+
+async fn set_role(fixture: &Fixture, person: &str, role: SpaceRole) {
+    fixture
+        .state
+        .run_write(async |write| {
+            let to = (role, false);
+            change_space_member_role_in(write, &fixture.person, SPACE, (person, None), to).await
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn hide_setup_card_hides_it_for_the_reader_alone_until_undone() {
+    databases(async |fixture| {
+        fixture.space().await;
+        let bob = contributor(fixture).await;
+        let vera = viewer(fixture).await;
+        let hidden = SetupCardChange::default();
+
+        let answer = hide(&fixture.state, &bob, hidden).await.unwrap();
+        let unseen = hide(&fixture.state, &vera, hidden).await.unwrap();
+
+        assert!(answer.unwrap().hidden);
+        assert!(unseen.is_none());
+        assert!(card(fixture, &bob).await.unwrap().hidden);
+        assert!(!card(fixture, &web(&fixture.person)).await.unwrap().hidden);
+        set_role(fixture, "vera", SpaceRole::Contributor).await;
+        assert!(!card(fixture, &vera).await.unwrap().hidden);
+        let undone = SetupCardChange {
+            hidden: false,
+            ..hidden
+        };
+        let answer = hide(&fixture.state, &bob, undone).await.unwrap();
+        assert!(!answer.unwrap().hidden);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn dismiss_setup_card_returns_role_not_allowed_when_caller_is_contributor() {
+    databases(async |fixture| {
+        fixture.space().await;
+        let bob = contributor(fixture).await;
+        let alice = web(&fixture.person);
+        let state = fixture.state_with(Gates {
+            surfaces: vec![SUGGESTIONS_SURFACE],
+            ..Gates::default()
+        });
+        let dismiss = SetupCardChange {
+            for_everyone: true,
+            hidden: true,
+        };
+
+        let refused = hide(&state, &bob, dismiss).await.unwrap_err();
+
+        let code = refused.problem().unwrap().code.code;
+        assert_eq!(code, "access.role_not_allowed");
+        hide(&state, &alice, dismiss).await.unwrap();
+        let dismissed = card(fixture, &bob).await.unwrap().dismissed;
+        assert_eq!(dismissed.unwrap().by.name, "alice");
+        let undo = SetupCardChange {
+            hidden: false,
+            ..dismiss
+        };
+        let answer = hide(&state, &alice, undo).await.unwrap();
+        assert!(answer.unwrap().dismissed.is_none());
+        let off = hide(&fixture.state, &alice, dismiss).await.unwrap_err();
+        let detail = off.problem().unwrap().detail;
+        assert_eq!(detail, "This Lorebay server doesn't support suggestions.");
+    })
+    .await;
+}
+
+fn agent(sponsor: &Caller, name: &str) -> Caller {
+    Caller {
+        account_id: None,
+        channel: None,
+        agent: Some(AgentIdentity {
+            id: Uuid::now_v7().to_string(),
+            name: name.into(),
+        }),
+        ..sponsor.clone()
+    }
+}
+
+async fn joins_wait(fixture: &Fixture, wait: bool) {
+    let changes = SpaceChanges::new(None, None, None, Some(wait), None).unwrap();
+    fixture
+        .state
+        .run_write(async |write| change_space(write, &fixture.person, SPACE, changes).await)
+        .await
+        .unwrap();
+}
+
+async fn other_space(fixture: &Fixture) {
+    let new = NewSpace::new("Other".to_owned(), None).unwrap();
+    fixture
+        .state
+        .run_write(async |write| create_space(write, &fixture.person, new).await)
+        .await
+        .unwrap();
+    let role = SpaceRole::Contributor;
+    add_space_member(&fixture.state, &fixture.person, "other", "bob", role)
+        .await
+        .unwrap();
+}
+
+async fn named(fixture: &Fixture, caller: &Caller) -> Option<SetupAgent> {
+    card(fixture, caller).await.unwrap().agent
+}
+
+#[tokio::test]
+async fn setup_card_names_the_readers_agent_here_before_one_elsewhere() {
+    databases(async |fixture| {
+        fixture.space().await;
+        let bob = contributor(fixture).await;
+        other_space(fixture).await;
+        joins_wait(fixture, true).await;
+        fixture.join_agent(&agent(&bob, "Waiting"), SPACE).await;
+        // A teammate's agent is here, and the reader's own has only asked.
+        assert!(named(fixture, &bob).await.is_none());
+        joins_wait(fixture, false).await;
+
+        fixture.join_agent(&agent(&bob, "Harbor"), "other").await;
+        let elsewhere = named(fixture, &bob).await.unwrap();
+        let quay = agent(&bob, "Quay");
+        fixture.join_agent(&quay, SPACE).await;
+        fixture.join_agent(&agent(&bob, "Cove"), "other").await;
+
+        assert_eq!((elsewhere.name.as_str(), elsewhere.here), ("Harbor", false));
+        let found = named(fixture, &bob).await.unwrap();
+        assert_eq!(found.id.to_string(), quay.agent.unwrap().id);
+        assert!(found.here);
+    })
+    .await;
 }

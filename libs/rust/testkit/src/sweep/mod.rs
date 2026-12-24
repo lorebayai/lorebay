@@ -252,6 +252,7 @@ macro_rules! isolation_sweep {
             ChangeSpaceLayout => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/layout"),
             ChangeSpaceTemplate => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/template"),
             RestoreSpaceLayout => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/layout/restore"),
+            HideSetupCard => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/setup-card/hide"),
             AddComment => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments"),
             AddExportContents => $crate::IsolationWriteDriver::Library("services/daemon/tests/api"),
             AddCheckpoint => $crate::IsolationWriteDriver::Tool("add_checkpoint"),

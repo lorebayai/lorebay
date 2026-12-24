@@ -321,6 +321,7 @@ impl SpaceLayoutError {
                 problem.members = members.try_into().ok()?;
                 problem
             }
+            Self::SuggestionsUnsupported => lorebay_http::feature_unsupported("suggestions"),
             Self::Unsupported => lorebay_http::feature_unsupported("overview"),
         })
     }

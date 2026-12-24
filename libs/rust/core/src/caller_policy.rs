@@ -302,6 +302,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::ChangeSpaceLayout
             | WriteOperation::ChangeSpaceTemplate
             | WriteOperation::RestoreSpaceLayout
+            | WriteOperation::HideSetupCard
             | WriteOperation::RemoveComment
             | WriteOperation::DeleteComment
             | WriteOperation::EditComment

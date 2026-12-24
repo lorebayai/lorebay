@@ -66,6 +66,7 @@ pub(super) const PERSON_WRITES: &[(&str, &str, &str)] = &[
     ("ChangeSpaceLayout", "PATCH", "/layout"),
     ("ChangeSpaceTemplate", "PATCH", "/template"),
     ("RestoreSpaceLayout", "POST", "/layout/restore"),
+    ("HideSetupCard", "POST", "/setup-card/hide"),
     ("AddComment", "POST", "/knowledge/{entry}/comments"),
     (
         "EditComment",
@@ -840,6 +841,7 @@ macro_rules! __archived_write_cases {
             ChangeSpaceLayout => Refused(Case("archived_ChangeSpaceLayout")); held,
             ChangeSpaceTemplate => Refused(Case("archived_ChangeSpaceTemplate")); held,
             RestoreSpaceLayout => Refused(Case("archived_RestoreSpaceLayout")); held,
+            HideSetupCard => Refused(Case("archived_HideSetupCard")); held,
             DeleteSpace => Allowed(Library("delete_space_deletes_archived_space_and_answers_generic_after")),
             RestoreSpace => Allowed(Case("archived_RestoreSpace")),
             ReturnTask => Refused(Case("archived_return_task")),
