@@ -26,6 +26,9 @@ pub struct Config {
     /// The old slugs a namespace keeps, positive, 10 by default. Lowering it frees none; a namespace at or past it adds none.
     #[builder(default = None)]
     pub kept_slugs_max: Option<u32>,
+    /// How long a started file upload and its address last, `1s` to `24h`; `1h` by default.
+    #[builder(default = None)]
+    pub upload_store_lifetime: Option<DurationText>,
     /// The sub-tasks an agent's read of a task names before it counts the rest: 1 to 100, 10 by default.
     #[builder(default = None)]
     pub subtasks_named: Option<usize>,
@@ -48,6 +51,7 @@ pub struct Settings {
     pub request_reminder: Duration,
     /// From `timers`: `TimersConfig::check` sets it.
     pub task_timers: TaskTimers,
+    pub upload_store_lifetime: Duration,
 }
 
 /// The `timers` keys Core reads, as written; each `1s` to `3650d`.
@@ -94,6 +98,12 @@ impl Config {
             defaults.kept_slugs_max.get(),
             1..,
         );
+        let lifetime = group.duration(
+            "upload_store_lifetime",
+            self.upload_store_lifetime.as_ref(),
+            defaults.upload_store_lifetime,
+            UPLOAD_STORE_LIFETIME_RANGE,
+        );
         let subtasks = group.count(
             "subtasks_named",
             self.subtasks_named,
@@ -112,6 +122,7 @@ impl Config {
                 .unwrap_or(defaults.check_findings_shown),
             exports_at_once: NonZeroUsize::new(exports.value).unwrap_or(defaults.exports_at_once),
             kept_slugs_max: NonZeroU32::new(slugs.value).unwrap_or(defaults.kept_slugs_max),
+            upload_store_lifetime: lifetime.value,
             subtasks_named: NonZeroUsize::new(subtasks.value).unwrap_or(defaults.subtasks_named),
             other_agent_tasks_named: NonZeroUsize::new(named.value)
                 .unwrap_or(defaults.other_agent_tasks_named),
@@ -131,6 +142,7 @@ impl Default for Settings {
             other_agent_tasks_named: DEFAULT_OTHER_AGENT_TASKS_NAMED,
             request_reminder: DEFAULT_REQUEST_REMINDER,
             task_timers: TaskTimers::default(),
+            upload_store_lifetime: DEFAULT_UPLOAD_STORE_LIFETIME,
         }
     }
 }
@@ -180,3 +192,8 @@ const DEFAULT_SUBTASKS_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(9)
 const DEFAULT_OTHER_AGENT_TASKS_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(4);
 const OTHER_AGENT_TASKS_NAMED_MAX: usize = 100;
 const DEFAULT_REQUEST_REMINDER: Duration = Duration::from_secs(4 * 3600);
+// A multipart write must finish before the one-day lifecycle and local orphan cleanup.
+const UPLOAD_STORE_LIFETIME_RANGE: RangeInclusive<Duration> =
+    Duration::from_secs(1)..=Duration::from_secs(24 * 3600);
+// The address sends bytes without a token, so it lasts a short time.
+const DEFAULT_UPLOAD_STORE_LIFETIME: Duration = Duration::from_secs(3600);

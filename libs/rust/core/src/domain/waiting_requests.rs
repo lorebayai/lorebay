@@ -461,7 +461,7 @@ impl WaitingRequestsHead {
                 answer: count("question"),
                 approve: count("approval") + count("agent_join"),
                 review: count("knowledge") + count("result"),
-                decide: 0,
+                decide: count("achievement"),
             },
         }
     }
@@ -485,7 +485,8 @@ pub(super) fn validate_request_filters(
     for value in [space, agent].into_iter().flatten() {
         super::reject_nul(value, || PersonRequestError::InvalidFilter)?;
     }
-    if kind.is_some_and(|kind| !matches!(kind, "proposal" | "question" | "approval" | "result"))
+    let kinds = ["achievement", "proposal", "question", "approval", "result"];
+    if kind.is_some_and(|kind| !kinds.contains(&kind))
         || agent.is_some_and(|agent| agent.trim().is_empty() || agent.chars().count() > 100)
     {
         return Err(PersonRequestError::InvalidFilter);
