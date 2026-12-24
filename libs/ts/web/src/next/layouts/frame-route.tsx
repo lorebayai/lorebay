@@ -935,7 +935,7 @@ export default function FrameRoute({
       });
     },
     hideDesktopHeader: true,
-    phonePage: match?.id === "task" ? "full" : undefined,
+    phonePage: match?.id === "task" && currentSpace ? "full" : undefined,
     scrollPhoneWorkspace: true,
     onNavigate: navigate,
     onSignOut: () => {
