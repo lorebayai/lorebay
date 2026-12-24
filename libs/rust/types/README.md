@@ -11,6 +11,7 @@ operation it doesn't offer.
 `Reference` tells whether a caller typed an ID or a name, `is_id_shaped` marks the text no name
 may have, and `same_record` resolves an ID and a name sent together.
 Hidden-text classification is shared by text writes and file extracts.
+The text ceilings are the upper bounds of the database's length checks.
 `RESERVED_WORDS` and `is_reserved` define reserved first path segments.
 The cursor codec also encodes keyset positions bound to a list, a caller
 and a version. The crate has no database, MCP or async dependency.

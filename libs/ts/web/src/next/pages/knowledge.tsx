@@ -8,6 +8,7 @@ import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { decodeSegment } from "../../routes/web-address";
 import { requestAddress, webAddress } from "../../server/address";
+import { readDiscovery } from "../../server/discovery";
 import { redirectWithPageQuery } from "../../server/page-routes";
 import { call, WebApiError } from "../../server/caller";
 import { readFrameProjection, readFrameTimeZone } from "../../server/frame";
@@ -19,6 +20,7 @@ import {
 import { readKnowledgeReviewData } from "../../server/knowledge-review";
 import { requireViewer } from "../../server/session";
 import { viewStateKey } from "../../shell/route-navigation";
+import { slotContext } from "../../slots";
 import { noticeDate } from "../../tables/notice-change";
 import type { PersonalContextAccess } from "../../views/spaces/knowledge/personal-context/personal-context-model";
 import { DrawnNamespace } from "../layouts/current-namespace";
@@ -103,10 +105,11 @@ async function lacksWritingAgent(namespace: string, space: string) {
 }
 
 async function readKnowledgePage(params: Params, search: Search) {
-  const [{ frame }, page, timeZone] = await Promise.all([
+  const [{ frame }, page, timeZone, discovery] = await Promise.all([
     readFrameProjection(),
     readSpacePage({ namespace: params.namespace, space: params.space }),
     readFrameTimeZone(),
+    host.slots.spaceBanner ? readDiscovery() : undefined,
   ]);
   const requestedVersion = parseVersionQuery(search.r);
   const reviewView = singleQuery(search.view) === "review";
@@ -196,6 +199,7 @@ async function readKnowledgePage(params: Params, search: Search) {
     },
     webBase: host.bases.web,
     today: noticeDate(await getLocale(), new Date().toISOString(), timeZone),
+    discovery,
   } as const;
 }
 
@@ -238,6 +242,7 @@ async function KnowledgePage({
     webBase,
     today,
     needsTool,
+    discovery,
   } = result.value;
   // Not the request's address: the space redirect strips `notice` from it.
   const addressKey = viewStateKey(
@@ -261,6 +266,7 @@ async function KnowledgePage({
     space,
   );
 
+  const locale = await getLocale();
   const readOnly = space.state === "archived" || space.held === true;
   const personalContext:
     { sessionKey: string; access: PersonalContextAccess } | undefined =
@@ -310,6 +316,17 @@ async function KnowledgePage({
         focusedRequestKey={focusedRequestKey}
         today={today}
         needsTool={needsTool}
+        hostBanner={
+          discovery &&
+          host.slots.spaceBanner?.(
+            slotContext(
+              discovery,
+              namespace,
+              { id: space.id, slug: space.slug },
+              locale,
+            ),
+          )
+        }
       />
     </>
   );

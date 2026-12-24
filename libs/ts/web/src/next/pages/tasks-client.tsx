@@ -3,7 +3,13 @@
 import { useTranslations } from "#translator";
 import type { FilterField, FilterOption } from "@lorebay/ui/filter-bar";
 import { useParams, useRouter } from "next/navigation";
-import { startTransition, useOptimistic, useRef, useState } from "react";
+import {
+  startTransition,
+  useOptimistic,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import {
   listTasks,
@@ -177,6 +183,7 @@ export function TasksClient({
   moreUnopened,
   chosenPerson,
   canConnect,
+  spaceBanner,
 }: {
   scene: SceneNavigation;
   webBase: string;
@@ -191,6 +198,7 @@ export function TasksClient({
   /** The person the address filters by, as the page read it. */
   chosenPerson?: FilterOption;
   canConnect: boolean;
+  spaceBanner?: ReactNode;
 }) {
   const t = useTranslations();
   const router = useRouter();
@@ -361,6 +369,7 @@ export function TasksClient({
     <TasksListView
       {...scene}
       webBase={webBase}
+      spaceBanner={spaceBanner}
       phone={phone}
       presentation="page"
       state={state}

@@ -14,6 +14,7 @@ import {
   useState,
   type ComponentProps,
   type ReactElement,
+  type ReactNode,
 } from "react";
 
 import {
@@ -100,6 +101,7 @@ import {
 } from "../actions/knowledge";
 import css from "./knowledge.module.css";
 import { personalContextSource } from "./personal-context-source";
+import { filled } from "../../slots";
 import { usePhone } from "./use-phone";
 
 export interface KnowledgeClientProps {
@@ -128,6 +130,8 @@ export interface KnowledgeClientProps {
   focusedRequestKey?: string;
   today: string;
   needsTool: boolean;
+  /** A host's line, above the page's own notices. */
+  hostBanner?: ReactNode;
 }
 
 type EditorSession = {
@@ -279,6 +283,7 @@ function KnowledgeWorkspace({
   focusedRequestKey,
   today,
   needsTool,
+  hostBanner,
 }: WorkspaceProps) {
   const router = useRouter();
   const navigate = useAppNavigate();
@@ -1159,11 +1164,14 @@ function KnowledgeWorkspace({
     </ConfirmDialogPresence>
   );
 
-  const hasBanner = Boolean(
-    (olderVersion && entryHref) || receipt || copiedMessage || manualCopy,
-  );
+  const hasBanner =
+    filled(hostBanner) ||
+    Boolean(
+      (olderVersion && entryHref) || receipt || copiedMessage || manualCopy,
+    );
   const spaceBanner = hasBanner ? (
     <>
+      {hostBanner}
       {olderVersion && entryHref && (
         <Notice variant="tinted" tone="info">
           Version {olderVersion.viewing}. Version {olderVersion.latest} is in

@@ -40,8 +40,11 @@ SSL_CERT_FILE=/path/to/bundle.pem agy
 ## What the plugin does
 
 - A new conversation starts with its session start and its session ID.
-- Each Lorebay tool call carries the conversation's session and, when the call
-  names none, its agent. A subagent's calls count as the main conversation's.
+- In `agy` and the desktop app, each Lorebay tool call carries the
+  conversation's session and, when the call names none, its agent. A subagent's
+  calls count as the main conversation's. In the IDE the plugin leaves calls
+  unchanged, and the skill has the agent pass both.
+- The plugin approves no tool call; Antigravity's own permission checks apply.
 - Joining or working as an agent saves the agent and space for the Git
   repository, or for the folder outside one. Worktrees and subfolders use the
   repository's entry unless an entry for a folder covers them.

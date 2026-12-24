@@ -337,6 +337,10 @@ export {
   type SpaceDraft,
 } from "./spaces/spaces/create-a-space/create-a-space-view";
 export {
+  AddPeopleAction,
+  useAddPeopleForm,
+} from "./spaces/spaces/members/add-people-form";
+export {
   MembersView as SpaceMembersView,
   type MembersViewProps as SpaceMembersViewProps,
 } from "./spaces/spaces/members/members-view";
