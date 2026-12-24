@@ -121,6 +121,12 @@ function RequestDrawerFrame({
   children: ReactNode;
 }) {
   const drawerTitle = useRef<HTMLHeadingElement>(null);
+  // The row may be gone, answered or never drawn; the Overview behind takes focus then.
+  const returnFocus =
+    finalFocus &&
+    (() =>
+      document.querySelector<HTMLElement>(finalFocus) ??
+      document.querySelector<HTMLElement>("[data-overview-root]"));
   if (phone) {
     return (
       <PhonePane
@@ -130,6 +136,7 @@ function RequestDrawerFrame({
         back={back}
         close={onClose}
         bodyRef={bodyRef}
+        finalFocus={returnFocus}
       >
         {children}
       </PhonePane>
@@ -147,7 +154,7 @@ function RequestDrawerFrame({
       <DrawerContent
         className={css.sheet}
         initialFocus={() => drawerTitle.current}
-        finalFocus={finalFocus}
+        finalFocus={returnFocus}
       >
         <header className={css.header}>
           <DrawerTitle

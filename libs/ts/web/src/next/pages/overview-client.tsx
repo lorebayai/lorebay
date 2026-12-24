@@ -227,6 +227,8 @@ export function OverviewClient(props: OverviewClientProps) {
   const frame = useContext(FrameContext);
   const phone = usePhone();
   const [panel, setPanel] = useState<Panel>();
+  // A request can open without `onNavigate`, from search or history.
+  if (props.requestOpen && panel) setPanel(undefined);
   const navigation: RouteNavigation = {
     ...props.navigation,
     released: new Set(props.navigation.released),
@@ -482,7 +484,7 @@ export function OverviewClient(props: OverviewClientProps) {
       spaceBanner={props.spaceBanner}
       layout={{ items }}
       widgets={widgets}
-      record={props.requestOpen ? undefined : record}
+      record={record}
       onCloseRecord={() => {
         setPanel(undefined);
       }}
