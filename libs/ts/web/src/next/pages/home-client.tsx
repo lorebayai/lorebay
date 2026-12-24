@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useContext, useState, useTransition } from "react";
+import { useContext, useState } from "react";
 
 import type { Home, HomeLayoutAnswer, HomeWidgetAnswer } from "../../api/home";
 import { matchRoute } from "../../routes";
@@ -17,6 +17,7 @@ import {
   HomePageView,
   SaveRefused,
 } from "../../views/home/home-page/home-page-view";
+import type { HomeSecondaryData } from "../../views/home/home-page/secondary";
 import type {
   HomeEdit,
   HomeLayout,
@@ -33,6 +34,7 @@ import {
   homeWidgetCode,
   homeWidgetServed,
   homeWidgets,
+  type HomeSource,
 } from "../../widgets";
 import {
   changeHomeTemplateAction,
@@ -40,8 +42,10 @@ import {
   saveHomeAction,
   type HomeWriteResult,
 } from "../actions/home";
-import type { HomeReads } from "./home-data";
+import type { HomeAnswers } from "./home-data";
+import { homeSources, joinHome, neededSources } from "./home-reads";
 import { usePhone } from "./use-phone";
+import { useSources } from "./use-sources";
 
 const templateIds: Readonly<Record<string, string>> = {
   balanced: "balanced",
@@ -92,7 +96,8 @@ export interface HomeClientProps {
   mode: HomeMode;
   layout: HomeLayoutAnswer;
   templates: Home["templates"];
-  reads: HomeReads;
+  /** Home's data before any source answers; a new one for each server render. */
+  data: HomeSecondaryData;
   personalUpdates?: readonly PersonalUpdate[];
   /** Every space the person is in, archived ones too. */
   knownSpaces: readonly string[];
@@ -190,7 +195,7 @@ export function HomeClient({
   mode,
   layout,
   templates,
-  reads,
+  data,
   personalUpdates,
   knownSpaces,
   canBrowseSpaces,
@@ -203,7 +208,6 @@ export function HomeClient({
   const { frame } = frameContext;
   const phone = usePhone();
   const router = useRouter();
-  const [, startRefresh] = useTransition();
   const [saved, setSaved] = useState(layout);
   const [served, setServed] = useState(layout);
   const [editing, setEditing] = useState<Editing>();
@@ -212,6 +216,39 @@ export function HomeClient({
     setServed(layout);
     if (layout.revision > saved.revision) setSaved(layout);
   }
+
+  /** What the browser reads now: Edit layout previews and adds widgets not yet on Home. */
+  function wantedSources(): Set<HomeSource> {
+    if (mode !== "ready") return new Set();
+    if (editing) return homeSources(frame.released);
+    const codes = saved.widgets.map(({ kind }) => kind);
+    return neededSources(codes, attention === "changes", frame.released);
+  }
+
+  function sourceAddress(source: HomeSource): string {
+    const address = new URL(
+      "web/home-data",
+      new URL(webBase.replace(/\/?$/u, "/")),
+    );
+    address.searchParams.set("namespace", namespace.slug);
+    address.searchParams.set("source", source);
+    // Follow along counts every goal, not only the reader's.
+    if (source === "done" && saved.template === "follow_along")
+      address.searchParams.set("goals", "all");
+    return address.href;
+  }
+
+  const {
+    answers,
+    unanswered,
+    refresh: retry,
+  } = useSources<HomeAnswers>(
+    new Map(
+      [...wantedSources()].map((source) => [source, sourceAddress(source)]),
+    ),
+    data.asOf,
+  );
+  const reads = joinHome(data, answers);
 
   const offered = (kind: WidgetKind) => homeWidgetServed(kind, frame.released);
   const drawn = (widgets: readonly HomeWidgetAnswer[]) =>
@@ -396,14 +433,9 @@ export function HomeClient({
     webBase;
 
   const widgetStates: Partial<Record<WidgetKind, HomeWidgetStatus>> = {};
-  for (const { view, source } of Object.values(homeWidgets))
-    if (source && reads.failed.includes(source))
-      widgetStates[view] = { state: "failed" };
-
-  function retry() {
-    startRefresh(() => {
-      router.refresh();
-    });
+  for (const { view, source } of Object.values(homeWidgets)) {
+    const state = source && unanswered[source];
+    if (state) widgetStates[view] = { state };
   }
 
   /** What an address opens, for links into this server's web only. */
@@ -504,8 +536,6 @@ export function HomeClient({
         }).then((result) => {
           if (result.ok && result.home.layout) {
             keep(result.home.layout);
-            // Follow along counts other goals, so its figure is read again.
-            if ([template, saved.template].includes("follow_along")) retry();
             return;
           }
           router.refresh();

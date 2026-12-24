@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::{
     AgentMembershipError, CallerError, CommentError, HomeError, KnowledgeError,
     PersonalContextError, PersonalContextSharePreview, PinError, Refusal, RefusalKind, SearchError,
-    SpaceAccessError, SpaceRoleCapError, SpaceRoleCapPreview, TenantError,
+    SpaceAccessError, SpaceLayoutError, SpaceRoleCapError, SpaceRoleCapPreview, TenantError,
 };
 
 impl crate::ExportError {
@@ -273,6 +273,39 @@ impl PinError {
     }
 }
 
+impl SpaceLayoutError {
+    /// Maps public layout refusals. Internal failures use the Host's error mapper.
+    pub fn problem(&self) -> Option<Problem> {
+        let detail = self.to_string();
+        Some(match self {
+            Self::Access(error) => return error.problem(),
+            Self::Caller(error) => error.problem(),
+            Self::Database(_) | Self::Internal(_) => return None,
+            Self::BrowserOnly(_) => Problem::builder()
+                .code(lorebay_http::CALLER_BROWSER_ONLY)
+                .detail(detail)
+                .build(),
+            Self::Invalid { field, .. } => join_validation(field, "invalid", detail),
+            Self::LayoutChanged {
+                saved_by,
+                saved_at,
+                revision,
+                ..
+            } => {
+                let members = serde_json::Map::from_iter([
+                    ("saved_by".to_owned(), json!(saved_by)),
+                    ("saved_at".to_owned(), json!(saved_at)),
+                    ("revision".to_owned(), json!(revision)),
+                ]);
+                let mut problem = refusal("layout.changed", 409, "Layout changed", 1, detail);
+                problem.members = members.try_into().ok()?;
+                problem
+            }
+            Self::Unsupported => lorebay_http::feature_unsupported("overview"),
+        })
+    }
+}
+
 impl SpaceAccessError {
     /// A shared caller or membership refusal; storage and tenant errors stay typed.
     pub fn problem(&self) -> Option<Problem> {
@@ -291,6 +324,7 @@ impl SpaceAccessError {
                 ("not_found.generic", 404, "Not found", 4)
             }
             Self::PermissionRequired
+            | Self::LayoutRoleRequired { .. }
             | Self::PinRoleRequired { .. }
             | Self::GoalRoleRequired { .. }
             | Self::CommentRemovalRoleRequired { .. } => (self.code(), 403, "Role not allowed", 1),

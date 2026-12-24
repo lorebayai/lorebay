@@ -1,6 +1,7 @@
 import type { Translate } from "@lorebay/ui/messages";
 import "server-only";
 
+import { host } from "@host";
 import type { ConnectedToolRecord } from "@lorebay/ui/connected-tools";
 
 import type { ListedAgent } from "../../api/agents";
@@ -15,6 +16,7 @@ import { isReleased } from "../../capabilities";
 import { call } from "../../server/caller";
 import { endSessionOnRefusal } from "../../server/session";
 import { routePath } from "../../routes";
+import type { PageNamespace } from "../../server/namespace";
 import type {
   HomeFeedRow,
   HomeSecondaryData,
@@ -28,12 +30,8 @@ import {
   spaceOnlyTarget,
 } from "../../views/spaces/requests/request";
 import type { Activity } from "../../views/catch-up/notifications/inbox/activity";
-import type {
-  HomeAgent,
-  HomeChange,
-  HomeContributor,
-} from "../../views/home/home-page/model";
-import { homeWidgets, type HomeSource, changeKinds } from "../../widgets";
+import type { HomeAgent, HomeChange } from "../../views/home/home-page/model";
+import { type HomeSource, changeKinds } from "../../widgets";
 import { agentRow } from "./agents-data";
 import { readFeed } from "./feed-data";
 import { requestView } from "./inbox-projection";
@@ -41,14 +39,11 @@ import { listUpdateActivity } from "../../views/catch-up/notifications/inbox/act
 
 const minuteMs = 60_000;
 
-export type HomeSpaceRef = { id: string; slug: string; name: string };
-
 export type HomeContext = {
   namespace: string;
   namespaceId: string;
   userId: string;
   personId: string;
-  spaces: readonly HomeSpaceRef[];
   released: ReadonlySet<string>;
   timeZone: string;
   webBase: string;
@@ -68,29 +63,28 @@ type ProjectedResult = ResultCard &
 type ProjectedRow = HomeFeedRow &
   Required<Pick<Activity, "href" | "space" | "unread">>;
 
-export type HomeReads = {
-  queue: Request[];
-  agents: HomeAgent[];
-  contributors: Record<string, HomeContributor>;
-  changes: HomeChange[];
-  widgets: HomeSecondaryData;
-  failed: HomeSource[];
-};
-
-/** Every source this server serves: Edit layout previews and adds widgets not yet on Home. */
-export function homeSources(released: ReadonlySet<string>): Set<HomeSource> {
-  return new Set(
-    Object.values(homeWidgets).flatMap(({ source, surface }) =>
-      source && released.has(surface) ? [source] : [],
-    ),
-  );
+export function homeContext({
+  namespace,
+  ...read
+}: Pick<HomeContext, "userId" | "released" | "timeZone" | "t" | "allGoals"> & {
+  namespace: Pick<PageNamespace, "id" | "slug" | "person_id">;
+}): HomeContext {
+  return {
+    ...read,
+    namespace: namespace.slug,
+    namespaceId: namespace.id,
+    personId: namespace.person_id ?? read.userId,
+    webBase: host.bases.web,
+    nowMs: Date.now(),
+  };
 }
 
 function dayIn(timeZone: string, at: number): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone }).format(at);
 }
 
-function emptyData(context: HomeContext): HomeSecondaryData {
+/** Home's data before any source has answered. */
+export function emptyData(context: HomeContext): HomeSecondaryData {
   const date = dayIn(context.timeZone, context.nowMs);
   return {
     today: date,
@@ -215,10 +209,9 @@ async function readWaiting(context: HomeContext) {
     ),
   ].flatMap((batch) => (batch ? [batch] : []));
   // The queue puts the most pressing first, so an agent links to its first request.
-  const asked = new Map<string, string>();
+  const asked: Record<string, string> = {};
   for (const row of answer.items)
-    if (row.asker.kind === "agent" && !asked.has(row.asker.id))
-      asked.set(row.asker.id, row.id);
+    if (row.asker.kind === "agent") asked[row.asker.id] ??= row.id;
   return { queue, batches, asked };
 }
 
@@ -495,6 +488,31 @@ function doneWeeks(
   });
 }
 
+async function readDone(context: HomeContext) {
+  const figure = await call(getDoneLately, {
+    namespace: context.namespace,
+    goals: context.allGoals ? "all" : undefined,
+  });
+  return doneWeeks(figure);
+}
+
+const sources = {
+  agents: readAgents,
+  done: readDone,
+  feed: readActivity,
+  results: readResults,
+  seen: readChanges,
+  waiting: readWaiting,
+} satisfies Record<HomeSource, (context: HomeContext) => Promise<unknown>>;
+
+export type HomeAnswers = {
+  [Source in HomeSource]: Awaited<ReturnType<(typeof sources)[Source]>>;
+};
+
+export function readHomeSource(source: HomeSource, context: HomeContext) {
+  return sources[source](context);
+}
+
 type Outcome<T> = { ok: true; value: T } | { ok: false };
 
 export async function attempt<T>(
@@ -509,60 +527,6 @@ export async function attempt<T>(
     endSessionOnRefusal(error, address);
     return { ok: false };
   }
-}
-
-/** Reads each needed source once; a failed one marks only its own widgets. */
-export async function readHome(
-  address: string,
-  context: HomeContext,
-  sources: ReadonlySet<HomeSource>,
-): Promise<HomeReads> {
-  const [waiting, seen, activity, agents, results, done] = await Promise.all([
-    attempt(address, sources.has("waiting"), () => readWaiting(context)),
-    attempt(address, sources.has("seen"), () => readChanges(context)),
-    attempt(address, sources.has("feed"), () => readActivity(context)),
-    attempt(address, sources.has("agents"), () => readAgents(context)),
-    attempt(address, sources.has("results"), () => readResults(context)),
-    attempt(address, sources.has("done"), () =>
-      call(getDoneLately, {
-        namespace: context.namespace,
-        goals: context.allGoals ? "all" : undefined,
-      }),
-    ),
-  ]);
-  const data = emptyData(context);
-  const outcomes = { waiting, seen, feed: activity, agents, results, done };
-  const queue = (waiting.ok && waiting.value?.queue) || [];
-  return {
-    queue,
-    agents: ((agents.ok && agents.value?.agents) || []).map((agent) => ({
-      ...agent,
-      requestId:
-        agent.state === "Waiting" && waiting.ok
-          ? waiting.value?.asked.get(agent.id)
-          : undefined,
-    })),
-    contributors: (agents.ok && agents.value?.contributors) || {},
-    changes: (seen.ok && seen.value) || [],
-    widgets: {
-      ...data,
-      galleryRequests: queue,
-      knowledge: {
-        ...data.knowledge,
-        batches: (waiting.ok && waiting.value?.batches) || [],
-      },
-      feed: (activity.ok && activity.value) || [],
-      tools: (agents.ok && agents.value?.tools) || [],
-      latestResults: (results.ok && results.value) || [],
-      done:
-        done.ok && done.value
-          ? { ...data.done, weeks: doneWeeks(done.value) }
-          : data.done,
-    },
-    failed: (Object.keys(outcomes) as HomeSource[]).filter(
-      (source) => !outcomes[source].ok,
-    ),
-  };
 }
 
 export async function readPersonalUpdates(context: HomeContext) {

@@ -9,6 +9,7 @@ use utoipa::{IntoParams, ToSchema};
 use super::records::{FileTaskResponse, SpaceFileResponse};
 use crate::WebApiState;
 use crate::extract::{ApiQuery, NamespaceCaller};
+use crate::figures::space_names;
 use crate::pagination::{api_page, page_options};
 use crate::problems::ApiProblem;
 use crate::tasks::{ApiTaskReviewState, TaskSpaceResponse};
@@ -21,6 +22,10 @@ use crate::times::api_time;
 pub(crate) struct ViewQuery {
     /// Only `results`, the latest results with their requested files.
     view: Option<String>,
+    /// A space's slug or ID, to list that space's results alone.
+    space: Option<String>,
+    /// The space's ID; beside `space`, both must name the same space.
+    space_id: Option<String>,
     // `PageQuery` reads these two; naming them lets every other parameter be refused.
     #[param(ignore)]
     #[serde(rename = "limit")]
@@ -107,6 +112,8 @@ pub(crate) async fn latest<S: WebApiState>(
     if query.view.as_deref() != Some("results") {
         return Err(AgentFileError::InvalidFilter("view").into());
     }
-    let page = list_latest_results(state.library(), &caller, page_options(&page)).await?;
+    let named = space_names(query.space.as_deref(), query.space_id.as_deref())?;
+    let options = page_options(&page);
+    let page = list_latest_results(state.library(), &caller, named, options).await?;
     Ok(Json(api_page(page)?))
 }

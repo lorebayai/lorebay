@@ -22,10 +22,9 @@ import { withAreas } from "../messages";
 import { HomeClient } from "./home-client";
 import {
   attempt,
-  homeSources,
-  readHome,
+  emptyData,
+  homeContext,
   readPersonalUpdates,
-  type HomeContext,
 } from "./home-data";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
@@ -82,19 +81,13 @@ async function readPage(address: string) {
     readAllSpaces(namespace.slug, "archived"),
   ]);
   const spaces = directory.filter(isMemberSpace);
-  const t = await getTranslations();
-  const context: HomeContext = {
-    namespace: namespace.slug,
-    namespaceId: namespace.id,
+  const context = homeContext({
+    namespace,
     userId: admission.viewer.userId,
-    personId: namespace.person_id ?? admission.viewer.userId,
-    spaces,
     released: frame.released,
     timeZone,
-    webBase: host.bases.web,
-    nowMs: Date.now(),
-    t,
-  };
+    t: await getTranslations(),
+  });
   const mode = spaces.length
     ? ("ready" as const)
     : namespace.kind === "personal"
@@ -107,16 +100,9 @@ async function readPage(address: string) {
     mode === "personal" &&
     !isReleased("personal_spaces", frame.released) &&
     isReleased("inbox", frame.released);
-  const [reads, personalUpdates] = await Promise.all([
-    readHome(
-      address,
-      { ...context, allGoals: layout.template === "follow_along" },
-      mode === "ready" ? homeSources(frame.released) : new Set(),
-    ),
-    inboxUpdates
-      ? attempt(address, true, () => readPersonalUpdates(context))
-      : undefined,
-  ]);
+  const personalUpdates = inboxUpdates
+    ? await attempt(address, true, () => readPersonalUpdates(context))
+    : undefined;
   const owner =
     mode === "no-space" && !directory.length
       ? await readContact(address, namespace.slug)
@@ -133,7 +119,7 @@ async function readPage(address: string) {
     templates,
     firstVisit,
     mode,
-    reads,
+    data: emptyData(context),
     personalUpdates: personalUpdates?.ok ? personalUpdates.value : undefined,
     viewer: spaces.length > 0 && spaces.every(({ role }) => role === "viewer"),
     knownSpaces: [...spaces, ...archived].map(({ id }) => id),
@@ -159,7 +145,7 @@ async function HomePage() {
     );
   }
   if (!result.value) return <LinkNoticePage />;
-  const { namespace, reads, mode, viewer, ...page } = result.value;
+  const { namespace, mode, viewer, ...page } = result.value;
   return (
     <>
       <DrawnNamespace id={namespace.id} address={address} />
@@ -170,7 +156,6 @@ async function HomePage() {
         attention={viewer ? "changes" : "waiting"}
         canAnswer={!viewer}
         mode={mode}
-        reads={reads}
         {...page}
       />
     </>

@@ -31,7 +31,7 @@ use crate::entity::{
 use crate::repository::SpaceRepository;
 use crate::{CallTarget, Caller, CallerError, Hint, Scope, Write, WriteOperation};
 
-pub(super) const MAX_WIDGETS: usize = 50;
+pub(in crate::domain) const MAX_WIDGETS: usize = 50;
 const MAX_PINS: usize = 100;
 const OPEN_KINDS: &[&str] = &[
     "request",
