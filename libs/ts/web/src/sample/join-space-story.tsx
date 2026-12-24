@@ -66,6 +66,7 @@ export function JoinSpaceStory({
     >
       <JoinSpaceView
         space={space}
+        linked={state === "linked"}
         outcome={outcome}
         phone={phone}
         onJoin={() => {
