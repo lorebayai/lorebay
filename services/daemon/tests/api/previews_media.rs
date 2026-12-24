@@ -168,6 +168,7 @@ async fn video_stays_ready_when_playable_fails() {
         renderer.call().await.answer(unrenderable());
     }
     let id = film["id"].as_str().unwrap();
+    ready_state(&server, &browser, id).await;
     let body = rendition_state(&server, &browser, id, ("playable", "failed")).await;
     assert_eq!(
         [&body["state"], &body["reason"], &body["detail"]],
@@ -254,7 +255,7 @@ async fn read_media(server: &Server, method: Method, token: &str, range: Option<
     request.send().await.unwrap()
 }
 
-/// Waits for the file's `playable`, of `parts` parts, then checks what a player of it gets.
+/// Waits for the version and its `playable`, of `parts` parts, then checks what a player of it gets.
 async fn assert_plays(
     server: &Server,
     browser: &Value,
@@ -262,6 +263,7 @@ async fn assert_plays(
     (media_type, media, parts): (&str, &[u8], u32),
 ) {
     let id = file["id"].as_str().unwrap();
+    ready_state(server, browser, id).await;
     let body = rendition_state(server, browser, id, ("playable", "ready")).await;
     assert_eq!(body["state"], "ready");
     let renditions = body["renditions"].as_array().unwrap();
