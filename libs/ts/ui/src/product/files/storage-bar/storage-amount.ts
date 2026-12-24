@@ -1,4 +1,5 @@
 import type { Translate } from "../../../../messages";
+import { formats } from "../../../format";
 
 const units = ["KB", "MB", "GB", "TB"] as const;
 
@@ -10,10 +11,10 @@ function print(locale: string, gb: number, digits: 1 | 2) {
     value /= 1_000;
     unit += 1;
   }
-  const amount = new Intl.NumberFormat([locale, "en"], {
+  const amount = formats(locale).number(value, {
     maximumFractionDigits: digits,
   });
-  return `${amount.format(value)} ${units[unit] ?? "TB"}`;
+  return `${amount} ${units[unit] ?? "TB"}`;
 }
 
 /** Prints decimal gigabytes in the unit that keeps them under 1,000, with a second decimal where one would read as a limit they aren't at. */

@@ -2,6 +2,7 @@ import type { ComponentProps } from "react";
 import type { CheckPipState } from "@lorebay/ui/check-pips";
 import type { TargetReadings } from "@lorebay/ui/target-readings";
 import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
+import { formats } from "@lorebay/ui/format";
 import type { Request } from "../../requests/request";
 
 export type GoalTab = "checks" | "updates" | "work" | "details";
@@ -150,10 +151,9 @@ export function elapsedDays(start: string | number, end: string | number) {
 }
 
 export function money(locale: string, amount: number, currency = "USD") {
-  return new Intl.NumberFormat([locale, "en"], {
-    style: "currency",
+  return formats(locale).money(amount, {
     currency,
     maximumFractionDigits: 2,
     minimumFractionDigits: 0,
-  }).format(amount);
+  });
 }
