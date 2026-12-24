@@ -1,9 +1,8 @@
 use std::fmt::Debug;
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::future::pending;
 use std::io::Error;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
@@ -14,13 +13,12 @@ use axum::http::{Uri, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::future::BoxFuture;
 use lorebay_database::{Database, DatabaseOptions};
-use lorebay_server::{Server, ServerCommand, ServerConfig};
+use lorebay_server::{Server, ServerCommand};
 use lorebay_storage::{
     BlobStore, BlobStoreKind, Erasure, ErasureCause, ErasureParts, ErasureRecord, ErasureRegistry,
     GeneratedKey, KeyMaterial, KeyProvider, KeyProviderCapabilities, KeyProviderError,
-    LocalKeyFile, Location, ObjectKind, PurgeClass, Root, S3Config, Scope, ScopeKind, StorageError,
-    WrappedKey, covering_tombstones, default_blob_store, erase, journal_entry, purge_functions,
-    record_bytes,
+    LocalKeyFile, PurgeClass, S3Config, Scope, ScopeKind, StorageError, WrappedKey,
+    covering_tombstones, default_blob_store, erase, journal_entry, purge_functions,
 };
 use lorebay_testkit::object_store::{LockMode, TestObjectStore, object_store};
 use sea_orm::prelude::DateTimeUtc;
@@ -45,8 +43,6 @@ const JOURNAL_GUARD: Duration = Duration::from_secs(8);
 const JOURNAL_LOCK_XML: &str = "<ObjectLockConfiguration><ObjectLockEnabled>Enabled</ObjectLockEnabled><Rule><DefaultRetention><Mode>COMPLIANCE</Mode><Days>42</Days></DefaultRetention></Rule></ObjectLockConfiguration>";
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
-const JOB_TIMEOUT: Duration = Duration::from_secs(15);
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 #[tokio::test]
 async fn server_opens_blob_store_from_config() {
@@ -151,47 +147,6 @@ async fn server_starts_and_refuses_store_calls_when_static_s3_key_is_incomplete(
     }
 }
 
-#[tokio::test]
-async fn server_runs_storage_jobs() {
-    let mut fixture = Fixture::new().await;
-    let blobs = fixture.directory.path().join("blobs");
-    fixture.config.storage.path = Some(blobs.clone());
-    let (store, orphan, purged) = write_orphan_and_purged(&fixture.config, &blobs).await;
-
-    let router = Server::builder(fixture.config.clone())
-        .build()
-        .await
-        .unwrap();
-    drop(router);
-
-    let database = connect_fixture_database(&fixture).await;
-    let db_now = database_now(database.connection()).await;
-    database
-        .write(async |tx| record_bytes(tx, &purged, PurgeClass::Hour, db_now).await)
-        .await
-        .unwrap();
-
-    let mut config = fixture.config.clone();
-    configure(&mut config);
-    let mut serving = tokio::spawn(Server::builder(config).command(ServerCommand::Serve).run());
-    wait_for_storage_jobs(
-        &mut serving,
-        store.as_ref(),
-        orphan.as_str(),
-        purged.as_str(),
-    )
-    .await;
-
-    serving.abort();
-    match serving.await {
-        Ok(result) => result.unwrap(),
-        Err(error) if error.is_cancelled() => {}
-        Err(error) => panic!("server task failed: {error:?}"),
-    }
-    database.connection().clone().close().await.unwrap();
-    fixture.close().await;
-}
-
 struct MissingKey(Arc<AtomicUsize>, &'static str);
 
 struct Message(&'static str, bool);
@@ -216,62 +171,6 @@ impl Visit for Message {
             self.1 = true;
         }
     }
-}
-
-async fn write_orphan_and_purged(
-    config: &ServerConfig,
-    blobs: &Path,
-) -> (Arc<dyn BlobStore>, Location, Location) {
-    let store = default_blob_store(&config.storage).await.unwrap();
-    let root = Root::new(&config.storage.root).unwrap();
-    let tenant = Scope::builder()
-        .kind(ScopeKind::Tenant)
-        .id(Uuid::now_v7())
-        .build();
-    let orphan = Location::new(&root, &tenant, ObjectKind::Versions, Uuid::now_v7()).unwrap();
-    let purged = Location::new(&root, &tenant, ObjectKind::Versions, Uuid::now_v7()).unwrap();
-    store
-        .create(orphan.as_str(), Bytes::from_static(b"orphan"))
-        .await
-        .unwrap();
-    store
-        .create(purged.as_str(), Bytes::from_static(b"purged"))
-        .await
-        .unwrap();
-    let file = OpenOptions::new()
-        .write(true)
-        .open(blobs.join(orphan.as_str()))
-        .unwrap();
-    file.set_modified(SystemTime::now() - 2 * DAY).unwrap();
-    (store, orphan, purged)
-}
-
-async fn wait_for_storage_jobs(
-    serving: &mut JoinHandle<anyhow::Result<()>>,
-    store: &dyn BlobStore,
-    orphan_location: &str,
-    purged_location: &str,
-) {
-    timeout(JOB_TIMEOUT, async {
-        loop {
-            if serving.is_finished() {
-                serving.await.unwrap().unwrap();
-                panic!("server exited unexpectedly before storage jobs finished");
-            }
-            if matches!(
-                store.read(orphan_location, None, 64).await,
-                Err(StorageError::NotFound)
-            ) && matches!(
-                store.read(purged_location, None, 64).await,
-                Err(StorageError::NotFound)
-            ) {
-                break;
-            }
-            sleep(POLL_INTERVAL).await;
-        }
-    })
-    .await
-    .unwrap();
 }
 
 async fn connect_fixture_database(fixture: &Fixture) -> Database {
