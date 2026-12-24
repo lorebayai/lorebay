@@ -1042,25 +1042,7 @@ async fn assert_returned_verdict_dropped_on_reclose(fixture: &Fixture) {
     fixture.space().await;
     let task = fixture.task("Returned verdict rebuild").await;
     save_checkpoint(fixture, &fixture.agent, &task, "Work step", None).await;
-    let finish_in = |headline: &str| {
-        let res = TaskResultInput::try_new(
-            TaskResultDraft::builder()
-                .headline(Some(headline.to_owned()))
-                .build(),
-        )
-        .unwrap();
-        TaskFinishInput::builder()
-            .result(res)
-            .ending(TaskEnding::Done)
-            .build()
-    };
-    fixture
-        .state
-        .run_write(async |w| {
-            finish_task(w, &fixture.agent, key_target(&task), finish_in("v1")).await
-        })
-        .await
-        .unwrap();
+    finish_with_headline(fixture, &task, "v1").await;
     let before = read_text(fixture, &fixture.agent, &task, empty_input())
         .await
         .unwrap();
@@ -1080,13 +1062,7 @@ async fn assert_returned_verdict_dropped_on_reclose(fixture: &Fixture) {
         .run_write(async |w| claim_task(w, &fixture.agent, key_target(&task)).await)
         .await
         .unwrap();
-    fixture
-        .state
-        .run_write(async |w| {
-            finish_task(w, &fixture.agent, key_target(&task), finish_in("v2")).await
-        })
-        .await
-        .unwrap();
+    finish_with_headline(fixture, &task, "v2").await;
     wait_kind(fixture, 1, TASK_RETURNED.name).await;
 
     let ch2 = read_text(
@@ -1101,6 +1077,24 @@ async fn assert_returned_verdict_dropped_on_reclose(fixture: &Fixture) {
     .await
     .unwrap();
     assert!(!ch2.text.contains("Verdict on v1"), "{}", ch2.text);
+}
+
+async fn finish_with_headline(fixture: &Fixture, task: &CreatedTask, headline: &str) {
+    let res = TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .headline(Some(headline.to_owned()))
+            .build(),
+    )
+    .unwrap();
+    let finish_in = TaskFinishInput::builder()
+        .result(res)
+        .ending(TaskEnding::Done)
+        .build();
+    fixture
+        .state
+        .run_write(async |w| finish_task(w, &fixture.agent, key_target(task), finish_in).await)
+        .await
+        .unwrap();
 }
 
 async fn create_claimed_task(fixture: &Fixture, agent: &Caller, title: &str) -> CreatedTask {
