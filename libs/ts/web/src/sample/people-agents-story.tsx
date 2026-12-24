@@ -78,7 +78,6 @@ import {
   newGoalHref,
   renamePrompt,
   rosterSample,
-  sampleAgent,
   stopPrompt,
   namespaceTarget,
   pluginRequest,
@@ -93,6 +92,8 @@ type DisconnectPick = {
 
 type StoryProps = {
   mode: string;
+  /** The card a person in no space gets in place of the setup card. */
+  connect?: ReactNode;
 
   phone?: boolean;
   linked?: {
@@ -417,6 +418,7 @@ function acceptedAgentSubject(
 
 export function PeopleAgentsStory({
   mode: named,
+  connect,
 
   phone: forcePhone = false,
   linked,
@@ -1176,27 +1178,27 @@ export function PeopleAgentsStory({
           : undefined
       }
       empty={
-        ownsOrganization
-          ? {
-              createSpaceHref:
-                signedIn && !canWrite ? undefined : createSpaceHref,
-              connectHref: routePath("my_agents"),
-              goalHref: newGoalHref,
-              sample: sampleAgent,
-            }
-          : personalOnly
+        connect
+          ? { connect, createSpaceHref }
+          : ownsOrganization
             ? {
-                createSpaceHref: personalScope.listed
-                  ? undefined
-                  : personalSpaceNamespace.href,
-                connectHref: personalSettingsLinks.agents,
-                goalHref: routePath("goals", {
-                  namespace: world.me.personal,
-                  space: personalScope.record.slug,
-                }),
-                sample: sampleAgent,
+                createSpaceHref:
+                  signedIn && !canWrite ? undefined : createSpaceHref,
+                connectHref: routePath("my_agents"),
+                goalHref: newGoalHref,
               }
-            : undefined
+            : personalOnly
+              ? {
+                  createSpaceHref: personalScope.listed
+                    ? undefined
+                    : personalSpaceNamespace.href,
+                  connectHref: personalSettingsLinks.agents,
+                  goalHref: routePath("goals", {
+                    namespace: world.me.personal,
+                    space: personalScope.record.slug,
+                  }),
+                }
+              : undefined
       }
       history={
         ownsOrganization

@@ -9,9 +9,10 @@ use lorebay_core::{
     write_once,
 };
 use lorebay_core::{
-    ConnectStep, FoundSpace, JoinPromptRequest, ListedSpace, NewSpace, OpenSpace, PLUGIN_TOOL,
-    Space, SpaceAdders, SpaceChanges, SpaceInputError, SpaceMemberPreview, SpaceRole, SpaceRoleCap,
-    SpaceView, SpaceVisibility, TaskKeyword, change_space, create_space_as_owner_in,
+    ConnectStep, FoundSpace, JoinPromptRequest, ListedSpace, NamespaceIdentity, NewSpace,
+    OpenSpace, PLUGIN_TOOL, Space, SpaceAdders, SpaceChanges, SpaceInputError, SpaceMemberPreview,
+    SpaceRole, SpaceRoleCap, SpaceView, SpaceVisibility, TaskKeyword, change_space,
+    create_space_as_owner_in,
     get_space_with_reach, join_space_as_owner_in, list_spaces_filtered, read_space,
     resolve_reach_space,
 };
@@ -512,36 +513,102 @@ pub(crate) async fn join_prompt<S: WebApiState>(
     ApiPath(path): ApiPath<SpacePath>,
 ) -> Result<Json<JoinPromptResponse>, ApiProblem> {
     caller.person()?;
-    let live_tools = state
-        .live_agent_tools(&caller.tenant_id, caller.person_id())
-        .await
-        .map_err(|error| ApiProblem::internal(error.as_ref()))?;
+    let live_tools = live_tools(&state, &caller).await?;
     let mut prompt: JoinPromptResponse = lorebay_core::get_space_join_prompt_for_tool(
         state.library(),
         &caller,
         &path.space,
-        JoinPromptRequest::builder()
-            .tool(query.tool.as_deref())
-            .connect_step(if query.connect_step {
-                ConnectStep::Always
-            } else {
-                ConnectStep::UnlessLive
-            })
-            .build(),
+        query.request(),
         &live_tools,
     )
     .await?
     .into();
-    if prompt.connected_tool.as_deref() == Some(PLUGIN_TOOL)
+    let tool = prompt.connected_tool.as_deref();
+    prompt.plugin_request = offered_plugin_request(&state, &caller, tool).await?;
+    Ok(Json(prompt))
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AccountJoinPromptResponse {
+    namespace: NamespaceIdentity,
+    mcp_address: String,
+    /// The prompt for a connected tool to make the first space; null for someone who may not.
+    prompt: Option<String>,
+    /// The same as a message for Claude Code or Codex; null for every other tool.
+    connect_message: Option<String>,
+    connect_step: Option<String>,
+    connected_tool: Option<String>,
+    /// Whether the person is in any space of the namespace.
+    in_space: bool,
+}
+
+impl From<lorebay_core::AccountJoinPrompt> for AccountJoinPromptResponse {
+    fn from(prompt: lorebay_core::AccountJoinPrompt) -> Self {
+        Self {
+            namespace: prompt.namespace,
+            mcp_address: prompt.mcp_address,
+            prompt: prompt.prompt,
+            connect_message: prompt.connect_message,
+            connect_step: prompt.connect_step,
+            connected_tool: prompt.connected_tool,
+            in_space: prompt.in_space,
+        }
+    }
+}
+
+impl JoinPromptQuery {
+    fn request(&self) -> JoinPromptRequest<'_> {
+        JoinPromptRequest::builder()
+            .tool(self.tool.as_deref())
+            .connect_step(if self.connect_step {
+                ConnectStep::Always
+            } else {
+                ConnectStep::UnlessLive
+            })
+            .build()
+    }
+}
+
+#[utoipa::path(get,path="/v1/namespaces/{namespace}/join-prompt",operation_id="get_account_join_prompt",params(JoinPromptQuery,("namespace"=String,Path,description="The namespace's slug or ID")),responses((status=200,body=AccountJoinPromptResponse),(status=403,description="caller.person_only",body=ProblemDocument),(status=422,description="validation.failed",body=ProblemDocument)))]
+pub(crate) async fn account_join_prompt<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiQuery(query): ApiQuery<JoinPromptQuery>,
+) -> Result<Json<AccountJoinPromptResponse>, ApiProblem> {
+    let live_tools = state.live_agent_tools(&caller.tenant_id, caller.person_id());
+    Ok(Json(
+        lorebay_core::get_account_join_prompt(
+            state.library(),
+            &caller,
+            query.request(),
+            live_tools,
+        )
+        .await?
+        .into(),
+    ))
+}
+
+/// The request a page offers where the connected tool hasn't run the plugin.
+async fn offered_plugin_request<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    connected_tool: Option<&str>,
+) -> Result<Option<String>, ApiProblem> {
+    let suggested = connected_tool == Some(PLUGIN_TOOL)
         && state
             .plugin_suggested(&caller.tenant_id, caller.person_id())
             .await
-            .map_err(|error| ApiProblem::internal(error.as_ref()))?
-    {
-        let source_ref = &state.library().settings().source_ref;
-        prompt.plugin_request = Some(lorebay_core::plugin_request(source_ref));
-    }
-    Ok(Json(prompt))
+            .map_err(|error| ApiProblem::internal(error.as_ref()))?;
+    let source_ref = &state.library().settings().source_ref;
+    Ok(suggested.then(|| lorebay_core::plugin_request(source_ref)))
+}
+
+async fn live_tools<S: WebApiState>(state: &S, caller: &Caller) -> Result<Vec<String>, ApiProblem> {
+    state
+        .live_agent_tools(&caller.tenant_id, caller.person_id())
+        .await
+        .map_err(|error| ApiProblem::internal(error.as_ref()))
 }
 
 #[utoipa::path(post,path="/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code",operation_id="rotate_join_code",params(("namespace"=String,Path,description="The namespace's slug or ID"),("space"=String,Path)),responses((status = 409, description = "space.held", body = ProblemDocument, content_type = "application/problem+json"),(status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=WriteResult<JoinPromptResponse>)))]
@@ -1153,6 +1220,10 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
         .route(
             "/namespaces/{namespace}/spaces/{space}/join-as-owner",
             post(join_as_owner::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/join-prompt",
+            get(account_join_prompt::<S>),
         )
         .route(
             "/namespaces/{namespace}/spaces/{space}/join-prompt",
