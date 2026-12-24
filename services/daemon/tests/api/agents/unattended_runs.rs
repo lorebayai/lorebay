@@ -229,6 +229,31 @@ async fn agent_sign_in_lists_its_tool_and_vendor() {
     assert_eq!(tool["space"], Value::Null);
     assert_eq!(run_item["tool"], tool["tool"]);
     assert_eq!(run_item["vendor"], tool["vendor"]);
+    assert!(tool["plugin_request"].is_string());
+    assert_eq!(run_item.get("plugin_request"), None);
+    sponsor.server.stop().await;
+}
+
+#[tokio::test]
+async fn unattended_run_neither_raises_nor_hides_the_plugin_suggestion() {
+    let sponsor = sponsor().await;
+    let run = add_run(&sponsor).await;
+    exchanged(&sponsor.server, &sponsor.client, &run).await;
+    let path = namespace_path("/agents/Juno/sign-ins");
+    let listed = list_page(&sponsor.server, &sponsor.alice, &path, &[]).await;
+    let mut items = listed["items"].as_array().unwrap().iter();
+    let tool = items.find(|item| item["kind"] == "tool").unwrap();
+    let join_prompt = format!("{}/join-prompt", namespace_space_path("team"));
+
+    let claude_code = [("tool", "claude-code")];
+
+    let used_last = list_page(&sponsor.server, &sponsor.alice, &join_prompt, &claude_code).await;
+    disconnect(&sponsor, tool).await;
+    let run_alone = list_page(&sponsor.server, &sponsor.alice, &join_prompt, &claude_code).await;
+
+    assert!(used_last["plugin_request"].is_string(), "{used_last}");
+    assert_eq!(run_alone["connected_tool"], "claude-code", "{run_alone}");
+    assert_eq!(run_alone["plugin_request"], Value::Null);
     sponsor.server.stop().await;
 }
 

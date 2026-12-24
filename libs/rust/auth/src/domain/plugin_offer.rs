@@ -7,7 +7,9 @@ use uuid::Uuid;
 
 use super::access::AgentCaller;
 use super::agent_session_start::discover_agent_caller;
-use super::agents::{is_live_connection, live_sign_ins, retention_cutoff, sign_in_tool};
+use super::agents::{
+    is_live_connection, is_unattended_run, live_sign_ins, retention_cutoff, sign_in_tool,
+};
 use super::named_agents::{NamedAgentError, NamedJoin};
 use super::stored::{require_stored_id, wire_time};
 use crate::AuthState;
@@ -15,8 +17,8 @@ use crate::entity::agent_sign_in;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::agent_sign_in_agent::AgentSignInAgentRepository;
 
-/// Whether the join prompt offers the plugin's request: the person's latest live Claude Code
-/// sign-in in the tenant still awaits the plugin.
+/// Whether the join prompt offers the plugin's request: the person's latest live Claude Code tool
+/// sign-in in the tenant, runs aside, still awaits the plugin.
 pub async fn plugin_suggested(
     database: &lorebay_database::Database,
     tenant: &str,
@@ -26,7 +28,9 @@ pub async fn plugin_suggested(
 ) -> anyhow::Result<bool> {
     let tenant = require_stored_id(tenant)?;
     let rows = live_sign_ins(database, (tenant, require_stored_id(person)?), now, unused).await?;
-    let latest = rows.iter().find(|row| sign_in_tool(row) == PLUGIN_TOOL);
+    let latest = rows
+        .iter()
+        .find(|row| !is_unattended_run(row) && sign_in_tool(row) == PLUGIN_TOOL);
     let Some(latest) = latest.filter(|row| awaits_plugin(row)) else {
         return Ok(false);
     };
@@ -53,9 +57,9 @@ pub async fn plugin_suggestion_due(
 }
 
 /// Only the plugin asks for a renewal-only credential, so a Claude Code sign-in without one hasn't
-/// heard from it.
+/// heard from it. A run connects no tool a person could add the plugin to.
 pub(super) fn awaits_plugin(row: &agent_sign_in::Model) -> bool {
-    sign_in_tool(row) == PLUGIN_TOOL && row.renewal_token_hash.is_none()
+    !is_unattended_run(row) && sign_in_tool(row) == PLUGIN_TOOL && row.renewal_token_hash.is_none()
 }
 
 /// The plugin's hooks pause while Claude Code holds a live connection to a second organization.
