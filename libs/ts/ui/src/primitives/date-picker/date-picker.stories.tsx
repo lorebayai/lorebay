@@ -44,6 +44,10 @@ export const Invalid: Story = {
     input.blur();
   },
 };
+export const Chinese: Story = {
+  globals: { locale: "zh-CN" },
+  render: () => <DeadlineExample defaultValue="2026-11-28" />,
+};
 export const WorstCase: Story = {
   render: () => (
     <DeadlineExample

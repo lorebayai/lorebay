@@ -412,7 +412,12 @@ pub(super) async fn tombstone(fixture: &Fixture, space: Uuid, scope: Scope) {
     mark_content(fixture, space, scope, ErasureCause::Erasure).await;
 }
 
-async fn mark_content(fixture: &Fixture, space: Uuid, scope: Scope, cause: ErasureCause) {
+pub(super) async fn mark_content(
+    fixture: &Fixture,
+    space: Uuid,
+    scope: Scope,
+    cause: ErasureCause,
+) {
     let erasure = Erasure {
         scope,
         tenant_id: Some(uid(&fixture.person.tenant_id)),

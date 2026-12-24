@@ -1,17 +1,19 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import { startOfWeek } from "@ui-sdk/core/date";
 import {
   mergeProps,
   renderElement,
   type PartProps,
 } from "@ui-sdk/react/primitive";
 import { useCallback, useSyncExternalStore } from "react";
+import { formats, useFormats, type Formats } from "../../format";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../tooltip";
 import styles from "./relative-time.module.css";
 
 const minute = 60_000;
-const hour = 60 * minute;
-const day = 24 * hour;
+const day = 24 * 60 * minute;
 
 export type RelativeTimeProps = Omit<
   PartProps<"time">,
@@ -23,74 +25,35 @@ export type RelativeTimeProps = Omit<
   size?: "default" | "phone";
   /** A controlled reference time in milliseconds, for views with their own clock. */
   now?: number;
-  /** Calendar labels use the viewer's local time unless set to UTC. */
-  timeZone?: "UTC";
+  /** An IANA zone for dates and clock times. Defaults to the page's. */
+  timeZone?: string;
   /** Words before the timestamp in the tooltip, such as “Last heard”. */
   tooltipPrefix?: string;
   defaultTooltipOpen?: boolean;
 };
 
-function civilDate(date: Date, currentYear?: number, timeZone?: "UTC") {
-  const year = timeZone === "UTC" ? date.getUTCFullYear() : date.getFullYear();
-  return date.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: year === currentYear ? undefined : "numeric",
-    timeZone,
-  });
-}
-
-function clockTime(date: Date, timeZone?: "UTC") {
-  return date.toLocaleTimeString("en-US", {
-    hour: "numeric",
-    minute: "2-digit",
-    timeZone,
-  });
-}
-
-function ageLabel(age: number) {
-  if (age < minute) return "now";
-  if (age < hour) return `${Math.floor(age / minute).toString()} min`;
-  if (age < day) return `${Math.floor(age / hour).toString()} h`;
-  return `${Math.floor(age / day).toString()} d`;
-}
-
 function displayLabel(
-  date: Date,
+  { isoDay, firstWeekday, time, dateTime, age, ago }: Formats,
+  timestamp: number,
   reference: number | null,
   variant: NonNullable<RelativeTimeProps["variant"]>,
   dateLabel: string,
-  timeZone?: "UTC",
 ) {
   if (reference === null) return dateLabel;
-  const current = new Date(reference);
-  const age = reference - date.getTime();
+  const elapsed = reference - timestamp;
 
   if (variant === "graded") {
-    const dateOptions = { timeZone };
-    if (
-      date.toLocaleDateString("en-US", dateOptions) ===
-      current.toLocaleDateString("en-US", dateOptions)
-    ) {
-      return clockTime(date, timeZone);
-    }
-    const startOfWeek = new Date(current);
-    if (timeZone === "UTC") {
-      startOfWeek.setUTCDate(current.getUTCDate() - current.getUTCDay());
-      startOfWeek.setUTCHours(0, 0, 0, 0);
-    } else {
-      startOfWeek.setDate(current.getDate() - current.getDay());
-      startOfWeek.setHours(0, 0, 0, 0);
-    }
-    if (age >= 0 && date >= startOfWeek) {
-      return date.toLocaleDateString("en-US", { weekday: "long", timeZone });
-    }
+    const day = isoDay(timestamp);
+    const today = isoDay(reference);
+    if (day === today) return time(timestamp);
+    if (elapsed >= 0 && day >= startOfWeek(today, firstWeekday))
+      return dateTime(timestamp, { weekday: "long" });
     return dateLabel;
   }
 
-  if (age < 0 || age >= 7 * day) return dateLabel;
-  const label = ageLabel(age);
-  return variant === "sentence" && age >= minute ? `${label} ago` : label;
+  if (elapsed < 0 || elapsed >= 7 * day) return dateLabel;
+  const minutes = elapsed / minute;
+  return variant === "sentence" || minutes < 1 ? ago(minutes) : age(minutes);
 }
 
 export function RelativeTime({
@@ -134,20 +97,27 @@ export function RelativeTime({
     [getTime, live],
   );
   const reference = useSyncExternalStore(subscribe, getTime, () => now ?? null);
+  const t = useTranslations();
+  const page = useFormats();
 
   if (!Number.isFinite(timestamp)) return null;
 
   const date = new Date(timestamp);
-  const timeZone = reference === null ? "UTC" : displayZone;
-  const current = reference === null ? undefined : new Date(reference);
-  const currentYear =
-    timeZone === "UTC" ? current?.getUTCFullYear() : current?.getFullYear();
-  const dateLabel = civilDate(date, currentYear, timeZone);
-  const weekday = date.toLocaleDateString("en-US", {
-    weekday: "short",
-    timeZone,
+  const format = displayZone ? formats(page.locale, displayZone) : page;
+  const yearOf = (at: number) => format.isoDay(at).slice(0, 4);
+  const dayOptions = {
+    month: "short",
+    day: "numeric",
+    year:
+      reference !== null && yearOf(timestamp) === yearOf(reference)
+        ? undefined
+        : ("numeric" as const),
+  } as const;
+  const dateLabel = format.dateTime(timestamp, dayOptions);
+  const exact = t("ui.primitives.relativeTime.exact", {
+    date: format.dateTime(timestamp, { ...dayOptions, weekday: "short" }),
+    time: format.time(timestamp),
   });
-  const exact = `${weekday}, ${dateLabel} at ${clockTime(date, timeZone)}`;
 
   return (
     <Tooltip type="description" toggleable defaultOpen={defaultTooltipOpen}>
@@ -169,11 +139,11 @@ export function RelativeTime({
                     .filter(Boolean)
                     .join(" ") || undefined,
                 children: displayLabel(
-                  date,
+                  format,
+                  timestamp,
                   reference,
                   variant,
                   dateLabel,
-                  timeZone,
                 ),
               },
               props,

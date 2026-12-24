@@ -28,14 +28,14 @@ Released Inbox types with fields write updates and account hints together.
 `jobs(registry, settings, bus, digest_timer)` registers `DeliveryWorker`,
 `RelayCopyJob`, `DigestJob` and `NotificationRetentionJob`, sharing the directory,
 `Notifier::capabilities()`, `UnsubscribeKeys::from_config`, the clock and release gates.
-The digest skips accounts being deleted, covers one namespace, leaves out mailed updates
-and links through `RecipientDirectory::space_paths`. A `Notifier` sends `inline_images`
-inline. Held-only relay copies are due when the decision's day ends, with 24 h to send.
+The digest skips accounts being deleted, covers one namespace, leaves out mailed updates and
+results under review, and links through `RecipientDirectory::space_paths`. A `Notifier` sends
+`inline_images` inline. Held-only relay copies are due as the decision's day ends, with 24 h to send.
 
 `list_inbox` and `unread_count` serve library-level queries; `routes()` serves `GET
 /namespaces/{namespace}/inbox` (keyset paging by ID in `newest`/`oldest`, `after`
 code or `position`, filters, omitting `read` for non-browser callers, `new_work`
-for New for you, the only items with `record_title`) and `GET
+for New for you, `record_title` on every item about a task) and `GET
 /namespaces/{namespace}/inbox/{update}` (with live, removed or key-only record
 facts; leaves unread), `inbox_routes()` serves browser-only `counts` and `POST
 /namespaces/{namespace}/inbox/mark-read` (`inbox_scope_in`, `{update, read}`,

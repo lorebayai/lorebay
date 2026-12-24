@@ -3,7 +3,6 @@ import {
   addMonths,
   endOfMonth,
   endOfWeek,
-  formatDate,
   startOfMonth,
   startOfWeek,
   weekday,
@@ -20,11 +19,11 @@ import {
 } from "@ui-sdk/react/date-picker";
 import { ChevronLeft, ChevronRight, CircleAlert } from "lucide-react";
 import { useId, type KeyboardEvent } from "react";
+import { useFormats } from "../../format";
 import { Icon } from "../../icon";
 import { cx } from "../../styles/cx";
 import { IconButton } from "../icon-button";
 import styles from "./date-picker.module.css";
-import { dateLocale } from "./dates";
 
 export function MonthNavigation() {
   return (
@@ -58,11 +57,12 @@ interface MonthProps {
 
 export function Month({ month, offset = 0, preview, range }: MonthProps) {
   const title = useId();
+  const { firstWeekday, dateTime, number } = useFormats();
   const date = addMonths(`${month}-01`, offset);
   return (
     <div className={styles.month}>
       <p id={title} className={styles.monthTitle} aria-live="polite">
-        {formatDate(date, dateLocale, { month: "long", year: "numeric" })}
+        {dateTime(date, { month: "long", year: "numeric" })}
       </p>
       <CalendarGrid
         offset={offset}
@@ -80,8 +80,11 @@ export function Month({ month, offset = 0, preview, range }: MonthProps) {
               to && from !== to && (!from || date >= from) && date <= to,
             );
             const endpoint = date === from || date === to;
-            const leftEdge = weekday(date) === 0 || date === startOfMonth(date);
-            const rightEdge = weekday(date) === 6 || date === endOfMonth(date);
+            const leftEdge =
+              weekday(date) === firstWeekday || date === startOfMonth(date);
+            const rightEdge =
+              weekday(date) === (firstWeekday + 6) % 7 ||
+              date === endOfMonth(date);
             return (
               <CalendarDay
                 value={date}
@@ -94,7 +97,9 @@ export function Month({ month, offset = 0, preview, range }: MonthProps) {
                 data-right-edge={inBand && rightEdge ? "" : undefined}
                 data-endpoint={endpoint ? "" : undefined}
               >
-                {({ label }) => <span className={styles.day}>{label}</span>}
+                <span className={styles.day}>
+                  {number(Number(date.slice(8)))}
+                </span>
               </CalendarDay>
             );
           }}
@@ -119,7 +124,11 @@ export function focusedDay(target: EventTarget | null) {
     : null;
 }
 
-function navigationDate(event: KeyboardEvent, date: ISODate) {
+function navigationDate(
+  event: KeyboardEvent,
+  date: ISODate,
+  firstWeekday: number,
+) {
   const direction =
     getComputedStyle(event.currentTarget).direction === "rtl" ? -1 : 1;
   switch (event.key) {
@@ -132,9 +141,9 @@ function navigationDate(event: KeyboardEvent, date: ISODate) {
     case "ArrowDown":
       return addDays(date, 7);
     case "Home":
-      return startOfWeek(date);
+      return startOfWeek(date, firstWeekday);
     case "End":
-      return endOfWeek(date);
+      return endOfWeek(date, firstWeekday);
     case "PageUp":
       return addMonths(date, event.shiftKey ? -12 : -1);
     case "PageDown":
@@ -146,11 +155,12 @@ function navigationDate(event: KeyboardEvent, date: ISODate) {
 
 export function stopAtCalendarBoundary(
   event: KeyboardEvent,
+  firstWeekday: number,
   bounds: { min?: ISODate; max?: ISODate },
 ) {
   const date = focusedDay(event.target)?.dataset.value;
   if (!date) return;
-  const next = navigationDate(event, date);
+  const next = navigationDate(event, date, firstWeekday);
   // The grid clamps at its bounds, but an attempted key move out of view leaves focus where it was.
   if ((bounds.min && next < bounds.min) || (bounds.max && next > bounds.max)) {
     event.preventDefault();
