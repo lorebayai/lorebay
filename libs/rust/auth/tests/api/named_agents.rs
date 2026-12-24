@@ -8174,8 +8174,9 @@ async fn second_sign_in_handoff_omits_unattended_run() -> Result<()> {
         config.fresh_sign_in_for = Some("15m".into());
         let (store, timers) = (harness.store.clone(), super::helpers::timers_with_retention(Duration::from_secs(3_600)));
         harness.configure_with_timers(config, timers, store, Vec::new()).await?;
-        harness.create_org(past_org_id(1), "org-a").await?;
-        let (auth, _) = harness.apply_org(past_org_id(1), "org-a", &["alice"]).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
         let alice = cli_sign_in(&auth, "alice").await?;
         let prompt = team_prompt(&auth, &alice).await?;
         let meta = json!({"client_name": "Claude Code", "software_id": "claude-code", "redirect_uris": [OAUTH_REDIRECT], "token_endpoint_auth_method": "none"});
