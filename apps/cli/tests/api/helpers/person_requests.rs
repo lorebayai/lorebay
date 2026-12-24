@@ -1287,6 +1287,17 @@ pub async fn approve_on_step_up_page(
         .await;
 }
 
+/// `request approve` and `knowledge approve`, both for the request's first change.
+pub fn rule_approvals<'a>(space: &'a str, request: &'a Value) -> [Vec<&'a str>; 2] {
+    let change = &request["proposals"][0];
+    let [key, id, hash] =
+        [&request["key"], &change["id"], &change["hash"]].map(|value| value.as_str().unwrap());
+    [
+        vec!["request", "approve", key, "--space", space],
+        vec!["knowledge", "approve", id, "--hash", hash, "--space", space],
+    ]
+}
+
 pub fn step_up_line(request: &Value) -> String {
     format!(
         "{} changes a Rule, so it steps up. Approve it on the step-up page: {}\n",

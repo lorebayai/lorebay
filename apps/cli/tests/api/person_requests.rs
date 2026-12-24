@@ -17,8 +17,8 @@ use crate::helpers::{
     change_task, contributor, create, create_contributor_request, create_entry,
     create_person_request, create_task, done_body, knowledge_context, knowledge_json,
     knowledge_key, list_items, next_command, output_args, parent_submission, person_request_json,
-    propose_rollback, read_entry_version, request_key, request_proposal_id, rule_request,
-    run_list_hint, show_entry, show_person_request, space_path, step_up_line,
+    propose_rollback, read_entry_version, request_key, request_proposal_id, rule_approvals,
+    rule_request, run_list_hint, show_entry, show_person_request, space_path, step_up_line,
     submit_agent_person_request, team, while_waiting,
 };
 use crate::network::{Proxy, SPACE_LESS_REQUEST};
@@ -705,25 +705,41 @@ async fn knowledge_approve_waits_for_its_own_change() {
 #[tokio::test]
 async fn no_wait_leaves_the_rule_change_open() {
     let (server, space, request) = rule_request(&["rule.md"]).await;
-    let key = request["key"].as_str().unwrap();
-    let change = &request["proposals"][0];
-    let (id, hash) = (change["id"].as_str(), change["hash"].as_str());
     let (opener, marker) = server.browser_opener();
-    let knowledge = ["knowledge", "approve", id.unwrap(), "--hash", hash.unwrap()];
-    for command in [&["request", "approve", key][..], &knowledge] {
-        let command = [command, &["--space", &space]].concat();
+    for command in rule_approvals(&space, &request) {
         let mut asked = server.cli(&command);
         asked.arg("--no-wait").env("BROWSER", &opener);
-        let asked = timeout(WAIT, asked.output()).await.unwrap().unwrap();
-        for output in [asked, server.run(&command).await] {
-            assert_eq!(output.status.code(), Some(5));
-            assert_eq!(
-                String::from_utf8_lossy(&output.stderr),
-                step_up_line(&request)
-            );
-        }
+        let output = timeout(WAIT, asked.output()).await.unwrap().unwrap();
+        assert_eq!(output.status.code(), Some(5));
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            step_up_line(&request)
+        );
     }
     assert!(!marker.exists());
+    let key = request["key"].as_str().unwrap();
+    assert_eq!(
+        show_person_request(&server, &space, key).await["proposals"][0]["status"],
+        "pending"
+    );
+}
+
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "webbrowser opens the real default browser on macOS and ignores BROWSER"
+)]
+#[tokio::test]
+async fn rule_approval_exits_five_when_no_browser_is_available() {
+    let (server, space, request) = rule_request(&["rule.md"]).await;
+    for command in rule_approvals(&space, &request) {
+        let output = server.run(&command).await;
+        assert_eq!(output.status.code(), Some(5));
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            step_up_line(&request)
+        );
+    }
+    let key = request["key"].as_str().unwrap();
     assert_eq!(
         show_person_request(&server, &space, key).await["proposals"][0]["status"],
         "pending"
