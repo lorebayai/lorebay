@@ -83,7 +83,12 @@ export function FindNote({
           ? query && find.none(query)
           : hasMore && find.more;
   const children = note ? (
-    <span className={styles.note}>{note}</span>
+    <span
+      className={styles.note}
+      data-loading={status === "loading" ? "" : undefined}
+    >
+      {note}
+    </span>
   ) : (
     status === "idle" &&
     count > 0 && (
@@ -183,7 +188,9 @@ export function FindMenu({
         <FindNote
           find={find}
           found={found}
-          render={(note) => <ComboboxStatus>{note}</ComboboxStatus>}
+          render={(note) => (
+            <ComboboxStatus className={styles.status}>{note}</ComboboxStatus>
+          )}
         />
         {failed && (
           <Button
