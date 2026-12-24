@@ -3,6 +3,7 @@
 import { ArrowUp } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../../../primitives/button";
+import { HarnessLogo } from "../../agents/harness-logo";
 import {
   SegmentedControl,
   SegmentedControlItem,
@@ -21,6 +22,8 @@ export interface FileComment {
 
 export interface ReadingNote {
   author: string;
+  /** The author's tool, drawn after their name where the label starts with it. */
+  harness?: string;
   label?: string;
   shortLabel?: string;
   quote?: string;
@@ -110,6 +113,23 @@ function Note({
   );
 }
 
+function byline(label: string, author: string, harness?: string) {
+  if (!harness || !label.startsWith(author)) return label;
+  return (
+    <>
+      <bdi>
+        {author}
+        <span className={css.tool}>
+          {/* A word joiner keeps the logo off a line of its own. */}
+          {"\u2060"}
+          <HarnessLogo harness={harness} presentation="nested" />
+        </span>
+      </bdi>
+      {label.slice(author.length)}
+    </>
+  );
+}
+
 export function PassageNotes({
   notes,
   version,
@@ -130,7 +150,17 @@ export function PassageNotes({
     <div className={css.notes}>
       {items.map(
         (
-          { author, label, shortLabel, quote, quotePre, words, date, age },
+          {
+            author,
+            harness,
+            label,
+            shortLabel,
+            quote,
+            quotePre,
+            words,
+            date,
+            age,
+          },
           index,
         ) => (
           <Note
@@ -143,11 +173,15 @@ export function PassageNotes({
               label &&
               (shortLabel ? (
                 <>
-                  <span className={css.fullLabel}>{label}</span>
-                  <span className={css.shortLabel}>{shortLabel}</span>
+                  <span className={css.fullLabel}>
+                    {byline(label, author, harness)}
+                  </span>
+                  <span className={css.shortLabel}>
+                    {byline(shortLabel, author, harness)}
+                  </span>
                 </>
               ) : (
-                label
+                byline(label, author, harness)
               ))
             }
             date={date}
