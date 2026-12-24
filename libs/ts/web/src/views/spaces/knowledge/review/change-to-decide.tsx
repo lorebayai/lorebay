@@ -6,6 +6,7 @@ import {
   DisclosurePanel,
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
+import type { Translate } from "@lorebay/ui/messages";
 import { Fragment, type ReactNode } from "react";
 import { useTranslations } from "#translator";
 import css from "./change-to-decide.module.css";
@@ -22,6 +23,18 @@ export interface ChangeFacts {
   rule?: "becomes" | "stops" | "changes";
   effects?: readonly string[];
   removes?: boolean;
+}
+
+export function actText(t: Translate, act: ChangeAct) {
+  return t("web.knowledge.act", { act });
+}
+
+export function topLevelText(t: Translate) {
+  return t("web.knowledge.topLevel");
+}
+
+export function writtenForText(t: Translate, version: number) {
+  return t("web.knowledge.writtenFor", { version });
 }
 
 function Facts({

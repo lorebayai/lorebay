@@ -44,7 +44,10 @@ import type { DecisionDetails, Request } from "../request";
 import { goalDate, money } from "../../goals/goal-page/goal-model";
 import { deriveFolderName } from "../../knowledge/library/model";
 import {
+  actText,
   ChangeToDecide,
+  topLevelText,
+  writtenForText,
   type ChangeAct,
   type ChangeFacts,
 } from "../../knowledge/review/change-to-decide";
@@ -708,7 +711,7 @@ export function KnowledgeProposal({
         context={
           !around && (
             <>
-              {t("web.knowledge.act", { act })}
+              {actText(t, act)}
               {keepTogether(" · ")}
               {proposalAuthor(proposer)}
               {proposer.kind !== "person" && ` for ${proposer.for.name}`}
@@ -732,7 +735,7 @@ export function KnowledgeProposal({
         }
         facts={proposalFacts(proposal, {
           around,
-          topLevel: t("web.knowledge.topLevel"),
+          topLevel: topLevelText(t),
         })}
         details={
           <>
@@ -746,9 +749,7 @@ export function KnowledgeProposal({
             </p>
             {proposal.written_for !== null && !proposal.out_of_date && (
               <p className={css.muted}>
-                {t("web.knowledge.writtenFor", {
-                  version: proposal.written_for,
-                })}
+                {writtenForText(t, proposal.written_for)}
               </p>
             )}
             {proposal.similar && (
