@@ -1,16 +1,17 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, Error, Result};
+use anyhow::{Context, Result};
 use futures_util::future::BoxFuture;
 use lorebay_auth::live_sessions_in;
-use lorebay_database::{Database, WriteError};
+use lorebay_database::Database;
 use lorebay_jobs::{
-    Job, JobContext, LeaseKey, ProcessRole, RETENTION_BATCH, RETENTION_INTERVAL, RunMode, every,
+    Job, JobContext, LeaseKey, ProcessRole, RETENTION_BATCH, RETENTION_INTERVAL, RunMode,
+    batch_error, every,
 };
 use lorebay_types::Clock;
 use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
-use sea_orm::{ColumnTrait, DbErr, ExprTrait};
+use sea_orm::{ColumnTrait, ExprTrait};
 use uuid::Uuid;
 
 use crate::entity::preview_grant::Column;
@@ -137,11 +138,4 @@ async fn delete_dead_tab_grants(database: &Database, session_ids: &[Uuid]) -> Re
         })
         .await
         .map_err(batch_error)
-}
-
-fn batch_error(error: WriteError<DbErr>) -> Error {
-    match error {
-        WriteError::Operation(error) => Error::from(error),
-        other => other.into(),
-    }
 }
