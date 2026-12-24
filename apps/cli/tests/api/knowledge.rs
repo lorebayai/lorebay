@@ -14,7 +14,7 @@ use crate::helpers::{
     assert_viewer_reads_knowledge, body, confirm_deletion, content_input, create, create_entry,
     knowledge_context, knowledge_json, knowledge_key, list_items, next_command, output_args, pages,
     piped_yes, read_entry_version, request_key, rollback_second_version, run_in_home,
-    run_list_hint, save_agent_credentials, show_entry, space_path,
+    run_list_hint, save_agent_credentials, show_entry, space_path, while_waiting,
 };
 use crate::network::{Proxy, assert_rule_continuation};
 use reqwest::Method;
@@ -478,9 +478,10 @@ async fn contributor_knowledge_writes_open_proposals_and_viewer_is_refused() {
             edit_json_key = Some(found);
         }
     }
-    assert_eq!(show_entry(&server, &space, &key).await, entry);
+    let waiting = while_waiting(&entry);
+    assert_eq!(show_entry(&server, &space, &key).await, waiting);
     assert_single_knowledge_entry(&server, &space).await;
-    assert_viewer_reads_knowledge(&server, &space, &entry).await;
+    assert_viewer_reads_knowledge(&server, &space, &waiting).await;
 
     let blocked = server
         .run_as(

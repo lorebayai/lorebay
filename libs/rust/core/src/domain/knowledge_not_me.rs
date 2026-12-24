@@ -430,12 +430,11 @@ async fn restore_in_force(
         )
         .await?;
     } else {
-        let after = EntrySnapshot::read(write.transaction(), &entry).await?;
         rebase_open_proposals(
-            write.transaction(),
-            entry.id,
-            &before,
-            &after,
+            write,
+            caller,
+            WriteOperation::NotMeKnowledge,
+            (&entry, &before),
             Some(locked.proposal.id),
         )
         .await?;

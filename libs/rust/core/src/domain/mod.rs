@@ -40,6 +40,7 @@ pub use inbox_tasks::*;
 pub use join_prompt_connect::JOIN_PROMPT_TOOLS;
 pub(crate) use knowledge::display_name_or_derived;
 pub use knowledge::*;
+pub use knowledge_diff::*;
 mod knowledge_diff;
 pub use knowledge_error::*;
 pub use knowledge_history::*;

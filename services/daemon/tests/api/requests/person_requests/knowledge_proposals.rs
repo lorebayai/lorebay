@@ -174,7 +174,7 @@ fn assert_change_review(review: &Value) {
         "every agent reads this at session start · Rules limit 0% → 1%"
     );
     let unapprovable = review["effects"][1].as_str().unwrap();
-    assert!(unapprovable.starts_with("Nobody can approve a Rule change"));
+    assert!(unapprovable.starts_with("Rule changes can't be approved here yet"));
     assert_eq!(
         review["change"]["difference"],
         json!(["Becomes a Rule", "[-Content-]{+Updated alpha.+}"])
@@ -223,7 +223,7 @@ async fn repeat_says_unapprovable(
     for answer in [&first, &again] {
         let say = answer["say"].as_str().unwrap_or_default();
         assert!(
-            say.starts_with("Nobody can approve a Rule change"),
+            say.starts_with("Rule changes can't be approved here yet"),
             "{answer}"
         );
     }

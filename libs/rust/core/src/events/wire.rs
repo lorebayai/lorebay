@@ -205,6 +205,11 @@ pub const KNOWLEDGE_EDITED: EventKind = EventKind {
     name: "knowledge.edited",
     version: 1,
 };
+/// A new version left an open proposal that no longer applies.
+pub const KNOWLEDGE_OUT_OF_DATE: EventKind = EventKind {
+    name: "knowledge.out_of_date",
+    version: 1,
+};
 /// `SubmitPersonRequest`: proposals opened on a new parent or appended to an already open parent.
 pub const KNOWLEDGE_PROPOSED: EventKind = EventKind {
     name: "knowledge.proposed",
@@ -466,6 +471,7 @@ const CORE_KINDS: &[EventKind] = &[
     KNOWLEDGE_APPROVED,
     KNOWLEDGE_DECLINED,
     KNOWLEDGE_EDITED,
+    KNOWLEDGE_OUT_OF_DATE,
     KNOWLEDGE_PROPOSED,
     KNOWLEDGE_REMOVED,
     KNOWLEDGE_RESTORED,
@@ -1060,7 +1066,7 @@ async fn complete(
     complete_task_event(transaction, record.operation, event).await?;
     request_moment(kind, event)?;
     match kind {
-        COMMENT_ADDED | COMMENT_EDITED => take_recipients(event),
+        COMMENT_ADDED | COMMENT_EDITED | KNOWLEDGE_OUT_OF_DATE => take_recipients(event),
         FILE_VERSION_DELETED => mark_owner_authorized(transaction, record, event).await,
         SPACE_ARCHIVED => space_archive_moment(transaction, event).await,
         AGENT_DECLINED | AGENT_OK_GIVEN | AGENT_REMOVED => {
