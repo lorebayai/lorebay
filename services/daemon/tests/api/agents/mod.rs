@@ -4309,6 +4309,11 @@ async fn assert_prompt_query_validation(server: &Server, cli: &Value, agent_id: 
         ("?kind=rename&name=.", "name"),
         ("?kind=rename&name=..", "name"),
         ("?kind=rename&name=%00", "name"),
+        ("?kind=rename&name=A%0AB", "name"),
+        ("?kind=rename&name=A%1BB", "name"),
+        ("?kind=rename&name=A%E2%80%8BB", "name"),
+        ("?kind=rename&name=Lorebay", "name"),
+        ("?kind=rename&name=Bob", "name"),
         ("?kind=rename&name=A&name=B", "name"),
         (too_long.as_str(), "name"),
     ] {
