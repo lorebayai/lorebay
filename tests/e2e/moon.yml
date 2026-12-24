@@ -21,7 +21,8 @@ tasks:
       runInCI: false
   install-seal-browsers:
     toolchains: ["javascript", "node", "typescript"]
-    command: "playwright install chrome firefox webkit"
+    # Chrome goes last: with `CI` empty, Playwright stops at an installed Chrome and skips the rest.
+    command: "playwright install firefox webkit chrome"
     options:
       cache: false
       runInCI: false
