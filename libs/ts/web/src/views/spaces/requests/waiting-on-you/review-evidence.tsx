@@ -23,6 +23,7 @@ import { RelativeTime } from "@lorebay/ui/relative-time";
 import { StatusLabel } from "@lorebay/ui/status-label";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
+  createContext,
   useContext,
   useRef,
   useState,
@@ -42,6 +43,7 @@ import {
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
 import type { DecisionDetails, Request } from "../request";
+import type { GoalDecisionResult } from "../../goals/confirm-achieved/confirm-achieved-view";
 import { goalDate, money } from "../../goals/goal-page/goal-model";
 import {
   deriveFolderName,
@@ -55,6 +57,8 @@ import {
   type ChangeAct,
   type ChangeFacts,
 } from "../../knowledge/review/change-to-decide";
+import { TakeBack } from "../../knowledge/review/review-change-actions";
+import { redoLine } from "../../knowledge/review/review-model";
 import { declineKnowledge, ReasonForm } from "./decision-reason";
 
 import { keepTogether } from "../../space-words";
@@ -702,6 +706,11 @@ function proposalFacts(
   };
 }
 
+/** Takes back a change the reader wrote; the page that can provides it. */
+export const TakeBackProposal = createContext<
+  ((proposal: KnowledgeReview) => Promise<GoalDecisionResult>) | undefined
+>(undefined);
+
 export function KnowledgeProposal({
   proposal,
   phone,
@@ -728,6 +737,21 @@ export function KnowledgeProposal({
   const root = useRef<HTMLDivElement>(null);
   const { change, proposed_by: proposer, before } = proposal;
   const { entry } = change;
+  const takeBack = useContext(TakeBackProposal);
+  const byHand = proposal.mine === "person";
+  const open = proposal.state === "open";
+  // Their own hand change is taken back, not declined, once it is out of date or not theirs to approve.
+  const declines =
+    byHand && open && (proposal.out_of_date || !approve) ? undefined : decline;
+  const line = !open
+    ? undefined
+    : proposal.out_of_date
+      ? proposer.kind === "lorebay"
+        ? "The entry changed since, so this can’t be undone here. Edit the entry, or dismiss this."
+        : redoLine(proposal.mine, proposer.name, !!declines)
+      : proposal.mine && !approve
+        ? `${byHand ? "You" : "Your agent"} proposed this, so an owner or admin approves it.`
+        : undefined;
   const Title = headingTags[headingLevel];
   // Without a title of its own, the evidence's headings sit where the title would.
   const sub = around?.named ? headingLevel : headingLevel === 2 ? 3 : 4;
@@ -782,10 +806,17 @@ export function KnowledgeProposal({
           )
         }
         notices={
-          proposal.out_of_date && (
-            <Notice tone="warning">
-              Written for version {proposal.written_for}. The entry has changed.
+          line ? (
+            <Notice tone={proposal.out_of_date ? "warning" : "info"}>
+              {line}
             </Notice>
+          ) : (
+            proposal.out_of_date && (
+              <Notice tone="warning">
+                Written for version {proposal.written_for}. The entry has
+                changed.
+              </Notice>
+            )
           )
         }
         summary={before ? undefined : entry?.summary}
@@ -923,7 +954,7 @@ export function KnowledgeProposal({
           />
         </div>
       ) : (
-        (approve || decline) && (
+        (approve || declines || (byHand && open && takeBack)) && (
           <div
             className={decisionCss.actions}
             data-stacked={phone || undefined}
@@ -934,17 +965,29 @@ export function KnowledgeProposal({
                 Approve change
               </Button>
             )}
-            {decline && (
+            {byHand && open && takeBack && (
+              <TakeBack
+                phone={phone}
+                size={actionSize}
+                disabled={suspended}
+                onTakeBack={() => takeBack(proposal)}
+              />
+            )}
+            {declines && (
               <Button
                 ref={declineButton}
                 size={actionSize}
                 disabled={suspended}
                 onClick={() => {
-                  if (proposer.kind === "lorebay") decline("");
+                  if (proposer.kind === "lorebay") declines("");
                   else setDeclining(true);
                 }}
               >
-                {proposer.kind === "lorebay" ? "Dismiss proposal" : "Decline…"}
+                {proposer.kind !== "lorebay"
+                  ? "Decline…"
+                  : proposal.out_of_date
+                    ? "Dismiss"
+                    : "Dismiss proposal"}
               </Button>
             )}
           </div>

@@ -252,7 +252,8 @@ function KnowledgeReview({
       const left = proposal.changes.filter(
         (change) =>
           (!change.stale ||
-            (proposal.mine && change.staleReason !== "removed")) &&
+            (change.staleReason !== "removed" &&
+              (proposal.mine || !change.noDeclineDecision))) &&
           !change.withdrawn &&
           !standing[change.id],
       );
@@ -280,8 +281,8 @@ function KnowledgeReview({
   const revision = current && proposalRevision(current);
   const waits = [
     ...otherWaits,
-    ...queue.flatMap(({ proposal, count }) =>
-      Array<number>(count).fill(proposal.hours),
+    ...queue.flatMap(({ proposal, left }) =>
+      left.filter(({ stale }) => !stale).map(() => proposal.hours),
     ),
   ];
   const groupControl = queue.length > 0 && (

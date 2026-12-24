@@ -7,6 +7,7 @@ export async function readKnowledgeBatch(
   namespace: string,
   space: string,
   requestId: string,
+  viewerPersonId?: string,
 ): Promise<DecisionReview | undefined> {
   const scope = { namespace, space };
   const groups = await collectPages((cursor) =>
@@ -38,8 +39,16 @@ export async function readKnowledgeBatch(
         (Array.isArray(difference) ||
           previousBody !== undefined ||
           proposal.written_for === null);
+      const by = proposal.proposed_by;
+      const mine =
+        by.kind === "person" && by.id === viewerPersonId
+          ? ("person" as const)
+          : by.kind === "agent" && by.for.id === viewerPersonId
+            ? ("agent" as const)
+            : undefined;
       return {
         ...proposal,
+        ...(mine ? { mine } : {}),
         complete,
         ...(previousBody !== undefined ? { previousBody } : {}),
       };

@@ -44,6 +44,7 @@ import type {
   InboxWriteReceipt,
 } from "../../views/catch-up/notifications/inbox/inbox-model";
 import { InboxView } from "../../views/catch-up/notifications/inbox/inbox-view";
+import { TakeBackProposal } from "../../views/spaces/requests/waiting-on-you/review-evidence";
 import { TakeBackDialog } from "../../views/catch-up/notifications/inbox/take-back-dialog";
 import {
   type DecisionDetails,
@@ -62,6 +63,9 @@ import type {
   InboxSubmission,
   PrepareInboxSubmission,
 } from "../actions/inbox";
+import { withdrawProposalAction } from "../actions/knowledge";
+import type { KnowledgeReview } from "../../api/decision-review";
+import type { GoalDecisionResult } from "../../views/spaces/goals/confirm-achieved/confirm-achieved-view";
 import type {
   InboxCursor,
   InboxData,
@@ -1923,7 +1927,29 @@ export function InboxClient({
     () => ({ [frame.namespace.name]: orgActor }),
     [frame.namespace.name, orgActor],
   );
-  return (
+  async function takeBack(
+    proposal: KnowledgeReview,
+  ): Promise<GoalDecisionResult> {
+    if (!selectedSpace) return;
+    const result = await withdrawProposalAction({
+      namespace: scope.namespace,
+      space: selectedSpace.slug,
+      request: proposal.request.id,
+      proposal: proposal.id,
+      idempotencyKey: newIdempotencyKey(),
+    });
+    setFocus(undefined);
+    void refresh(latest.current.filters);
+    if (result.ok) return;
+    return result.code === "unavailable"
+      ? { kind: "unknown", message: result.detail }
+      : {
+          kind: "refused",
+          message: result.detail ?? "Lorebay couldn’t take this change back.",
+        };
+  }
+
+  const view = (
     <InboxView
       namespaceId={scope.namespaceId}
       navigation={nav}
@@ -2130,4 +2156,5 @@ export function InboxClient({
       }}
     />
   );
+  return <TakeBackProposal value={takeBack}>{view}</TakeBackProposal>;
 }

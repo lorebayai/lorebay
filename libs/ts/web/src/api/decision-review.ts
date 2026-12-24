@@ -130,6 +130,8 @@ export const knowledgeProposalReview = requestKnowledgeReview
     out_of_date: z.boolean(),
     rule_change: z.boolean(),
     viewed: z.boolean(),
+    // The page sets this for the reader's own; the server does not send it.
+    mine: z.enum(["person", "agent"]).optional(),
     similar: lines.optional(),
     before: z
       .object({

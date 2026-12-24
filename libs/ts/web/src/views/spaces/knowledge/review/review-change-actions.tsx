@@ -19,6 +19,7 @@ import { editDraft, ReviewEdit, type EditDraft } from "./review-edit";
 import {
   changeStatus,
   folderLabel,
+  redoLine,
   type Decision,
   type Decisions,
   type ReviewChange,
@@ -53,18 +54,26 @@ export type TakeBackChange = (
   changeId: string,
 ) => Promise<GoalDecisionResult>;
 
-function TakeBack({
+export function TakeBack({
   phone,
+  size,
+  disabled,
   onTakeBack,
 }: {
   phone: boolean;
+  size: "touch" | "lg" | "sm";
+  disabled?: boolean;
   onTakeBack: () => Promise<GoalDecisionResult>;
 }) {
   const [outcome, setOutcome] = useState<WriteOutcome>();
   return (
     <ConfirmDialog
       presentation={phone ? "sheet" : "dialog"}
-      trigger={<Button size={phone ? "touch" : "lg"}>Take back</Button>}
+      trigger={
+        <Button size={size} disabled={disabled}>
+          Take back
+        </Button>
+      }
       title="Take back this change?"
       confirmLabel="Take back"
       cancelLabel="Keep it"
@@ -143,8 +152,9 @@ export function ReviewChangeActions({
   onTakeBack?: (changeId: string) => Promise<GoalDecisionResult>;
 }) {
   const t = useTranslations();
-  const { id, kind, stale, staleRevision, withdrawn } = change;
+  const { id, kind, stale, withdrawn } = change;
   const decision = decisions[id];
+  const actionSize = phone ? "touch" : "lg";
   if (decidedElsewhere) return null;
   if (withdrawn) {
     return (
@@ -154,16 +164,6 @@ export function ReviewChangeActions({
           fallbackSubject="this change"
           prefix="Withdrawn · "
         />
-      </p>
-    );
-  }
-  if (stale) {
-    if (change.staleReason === "removed")
-      return <p className={css.outcome}>Entry was removed</p>;
-    return (
-      <p className={css.outcome}>
-        Needs redoing · the entry changed since this was written
-        {staleRevision && ` for version ${staleRevision}`}.
       </p>
     );
   }
@@ -182,7 +182,6 @@ export function ReviewChangeActions({
     );
   }
 
-  const actionSize = phone ? "touch" : "lg";
   const rule = ruleIds.has(id);
   const viewed = isViewed(id);
   const mustView = revised && !viewed;
@@ -226,6 +225,46 @@ export function ReviewChangeActions({
           cancel={onCancelForm}
         />
       </div>
+    );
+  }
+
+  const takeBack = mine === "person" && onTakeBack && (
+    <TakeBack
+      phone={phone}
+      size={actionSize}
+      onTakeBack={() => onTakeBack(id)}
+    />
+  );
+  const declines =
+    !change.noDeclineDecision && !(mine === "person" && ownParty);
+  const decline = (
+    <Button
+      ref={declineTrigger}
+      variant={ownParty ? "ghost" : "secondary"}
+      size={actionSize}
+      onClick={() => {
+        onOpenForm("decline");
+      }}
+    >
+      Decline…
+    </Button>
+  );
+
+  if (stale) {
+    if (change.staleReason === "removed")
+      return <p className={css.outcome}>Entry was removed</p>;
+    // An out-of-date change of the reader's own by hand is taken back, not declined.
+    const declinable = declines && mine !== "person";
+    return (
+      <>
+        <p className={css.outcome}>{redoLine(mine, agent, declinable)}</p>
+        {(takeBack || declinable) && (
+          <div className={css.actions}>
+            {takeBack}
+            {declinable && decline}
+          </div>
+        )}
+      </>
     );
   }
 
@@ -279,21 +318,8 @@ export function ReviewChangeActions({
           Edit
         </Button>
       )}
-      {mine === "person" && onTakeBack && (
-        <TakeBack phone={phone} onTakeBack={() => onTakeBack(id)} />
-      )}
-      {!change.noDeclineDecision && !(ownParty && mine === "person") && (
-        <Button
-          ref={declineTrigger}
-          variant={ownParty ? "ghost" : "secondary"}
-          size={actionSize}
-          onClick={() => {
-            onOpenForm("decline");
-          }}
-        >
-          Decline…
-        </Button>
-      )}
+      {takeBack}
+      {declines && decline}
       {approveAll && !phone && !ownParty && !single && !viewed && (
         <Button
           size={actionSize}

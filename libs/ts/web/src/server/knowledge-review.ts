@@ -110,6 +110,9 @@ function readerGroup(
   viewerPersonId: string | undefined,
 ): ReviewProposal["group"] {
   if (whoseChange(req, viewerPersonId)) return "agents";
+  // An out-of-date change waits on nobody.
+  if (req.proposals.length > 0 && req.proposals.every((p) => p.outdated))
+    return "also";
   return viewerPersonId && req.waits_on?.id === viewerPersonId ? "you" : "also";
 }
 

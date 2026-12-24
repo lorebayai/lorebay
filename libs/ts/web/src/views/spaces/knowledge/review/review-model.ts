@@ -343,7 +343,7 @@ export function changeStatus(
   stale?: boolean,
   withdrawn?: boolean,
 ) {
-  if (stale) return "Needs redoing";
+  if (stale && !decision && !withdrawn) return "Needs redoing";
   if (withdrawn) return "Withdrawn";
   if (decision?.kind === "declined") return "Declined";
   if (
@@ -355,4 +355,18 @@ export function changeStatus(
   if (decision?.kind === "approved") return "Approved";
   if (viewed === undefined) return undefined;
   return viewed ? "Viewed" : "Not viewed";
+}
+
+/** What an out-of-date change says to this reader. */
+export function redoLine(
+  mine: ReviewProposal["mine"],
+  agent: string,
+  declinable: boolean,
+) {
+  const lead = "Needs redoing. The entry changed after";
+  if (mine === "person")
+    return `${lead} you wrote this. Take it back and edit the entry again.`;
+  if (mine === "agent")
+    return `${lead} this was written. Ask ${agent} to redo it${declinable ? ", or decline it" : ""}.`;
+  return `${lead} this was written${declinable ? ", so it can’t be approved" : ""}.`;
 }

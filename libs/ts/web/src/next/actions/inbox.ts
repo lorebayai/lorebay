@@ -374,7 +374,11 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
     const [target, review] = canDecide
       ? await Promise.all([
           readInboxTarget(scope.namespace, row),
-          readInboxReview(scope.namespace, row).then(
+          readInboxReview(
+            scope.namespace,
+            row,
+            access.namespace.person_id,
+          ).then(
             (value) => ({ value }),
             async (error: unknown) => {
               if (!(error instanceof WebApiError)) throw error;
