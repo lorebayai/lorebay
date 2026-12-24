@@ -1,3 +1,4 @@
+use lorebay_messages::{Message, message};
 use sea_orm::DbErr;
 use serde::Serialize;
 use thiserror::Error;
@@ -15,7 +16,7 @@ use super::{
 };
 
 use super::knowledge_input::validate_rationale;
-use crate::{Caller, TextSanitizer};
+use crate::{Caller, TextSanitizer, messages};
 
 pub const PERSON_REQUEST_REASON_MAX_CHARACTERS: usize = 2000;
 // Matches the space_step_up_proposal_hash_check database ceiling.
@@ -235,6 +236,7 @@ pub fn validate_proposal_hash(hash: &str) -> Result<(), PersonRequestError> {
 }
 
 #[derive(Debug, Error)]
+#[error("{}", self.message().english())]
 #[non_exhaustive]
 pub enum PersonRequestError {
     #[error(transparent)]
@@ -243,9 +245,7 @@ pub enum PersonRequestError {
     AlreadyDecided(String),
     #[error("{0}")]
     AlreadyStale(String),
-    #[error("More than one space has a request with this key. Open it by space or request ID.")]
     AmbiguousKey,
-    #[error("Open this request in a browser to hold or undo a pick.")]
     BrowserOnly,
     #[error(transparent)]
     Caller(#[from] CallerError),
@@ -272,11 +272,9 @@ pub enum PersonRequestError {
         "Expected a valid status, a keyword of 1 to 200 characters without NUL bytes, and space and agent filters without NUL bytes."
     )]
     InvalidFilter,
-    #[error("Provide the proposal hash you read, without NUL bytes.")]
     InvalidHash,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
-    #[error("Select one of this request's open proposals.")]
     InvalidProposal,
     #[error("Provide text of 1 to 2000 characters without NUL bytes.")]
     InvalidReason,
@@ -376,6 +374,51 @@ impl PersonRequestError {
             }
             Self::OwnParty { .. } => "person_request.own_party",
             Self::Task(error) => error.code(),
+        }
+    }
+
+    /// The refusal's words; none for a failure that answers as a server error.
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Access(error) => error.message(),
+            Self::AmbiguousKey => {
+                message!(messages, "core-request-invalid-query-ambiguous-request")
+            }
+            Self::BrowserOnly => message!(messages, "core-caller-browser-only-request-pick"),
+            Self::Caller(error) => error.message(),
+            Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::InvalidHash => message!(messages, "core-validation-failed-proposal-hash"),
+            Self::InvalidPageSize(error) => error.message(),
+            Self::InvalidProposal => message!(messages, "core-validation-failed-invalid-proposal"),
+            Self::Task(error) => error.message(),
+            Self::AlreadyDecided(_)
+            | Self::AlreadyStale(_)
+            | Self::ConfirmRequired { .. }
+            | Self::Decided
+            | Self::EmptyBatch
+            | Self::Input(_)
+            | Self::InvalidCursor
+            | Self::InvalidDuplicateOf
+            | Self::InvalidFilter
+            | Self::InvalidReason
+            | Self::Knowledge(_)
+            | Self::NameTaken
+            | Self::NeedsClick(_)
+            | Self::NoApprovalPage(_)
+            | Self::NotDecider(_)
+            | Self::NotFound
+            | Self::Outdated { .. }
+            | Self::OwnParty { .. }
+            | Self::PreviewChanged { .. }
+            | Self::ProposalChanged { .. }
+            | Self::ProposalStale
+            | Self::RelayNotAllowed(_)
+            | Self::RuleStepUpRelay { .. }
+            | Self::StalePlan
+            | Self::TooManyCharacters { .. }
+            | Self::Validation { .. }
+            | Self::VersionChanged(_)
+            | Self::Withdrawn(_) => self.to_string().into(),
         }
     }
 }

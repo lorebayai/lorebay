@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::slice::from_ref;
 
+use lorebay_messages::{Message, Value, message};
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -16,20 +17,18 @@ use crate::repository::{MemberRepository, PersonRepository};
 use crate::repository::{SpaceRepository, SpaceSlugRepository};
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, CallerError, LibraryState, OrgRole, Tenant,
-    TenantError, TenantKind, TenantSlug, namespace_name, person_by_id, read_role,
+    TenantError, TenantKind, TenantSlug, messages, namespace_name, person_by_id, read_role,
     require_live_tenant, resolve_tenant, tenants_by_id,
 };
 
 #[derive(Debug, Error)]
+#[error("{}", self.message().english())]
 #[non_exhaustive]
 pub enum SpaceAccessError {
-    #[error("{agent}'s join to {space} was declined.")]
     AgentDeclined { agent: String, space: String },
-    #[error("{agent} was removed from {space}. Join again with its current code.")]
     AgentDisconnected { agent: String, space: String },
     #[error("{detail}")]
     AgentJoinWaiting { detail: String },
-    #[error("{space} is archived. You can't do that here.")]
     Archived { space: String },
     #[error(transparent)]
     Caller(#[from] crate::CallerError),
@@ -53,15 +52,12 @@ pub enum SpaceAccessError {
     Internal(#[from] anyhow::Error),
     #[error("Only Owners and Admins of {space} can change this.")]
     LayoutRoleRequired { space: String },
-    #[error("Space not found")]
     NotFound,
-    #[error("The space role does not allow this operation")]
     PermissionRequired,
     #[error("Only Owners and Admins of {space} can pin.")]
     PinRoleRequired { space: String },
     #[error("{0}")]
     SponsorRemoved(String),
-    #[error("The target changed while the operation was being planned")]
     StalePlan,
     #[error(transparent)]
     Tenant(#[from] TenantError),
@@ -89,6 +85,42 @@ impl SpaceAccessError {
             Self::SponsorRemoved(_) => "space.sponsor_removed",
             Self::StalePlan => "server.timeout",
             Self::Tenant(error) => error.code(),
+        }
+    }
+
+    /// The refusal's words; none for a failure that answers as a server error.
+    pub fn message(&self) -> Message {
+        let text = |value: &String| Value::Text(value.clone());
+        match self {
+            Self::AgentDeclined { agent, space } => message!(
+                messages,
+                "agent-declined",
+                agent = text(agent),
+                space = text(space)
+            ),
+            Self::AgentDisconnected { agent, space } => message!(
+                messages,
+                "agent-disconnected",
+                agent = text(agent),
+                space = text(space)
+            ),
+            Self::Archived { space } => message!(messages, "space-archived", space = text(space)),
+            Self::Caller(error) => error.message(),
+            Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::NotFound => message!(messages, "space-not-found"),
+            Self::PermissionRequired => message!(messages, "core-access-role-not-allowed"),
+            Self::StalePlan => message!(messages, "core-server-timeout-stale-plan"),
+            Self::Tenant(error) => error.message(),
+            Self::AgentJoinWaiting { .. }
+            | Self::CommentRemovalRoleRequired { .. }
+            | Self::GoalEditOwnerRequired { .. }
+            | Self::GoalOwnerRequired
+            | Self::GoalPersonRequired { .. }
+            | Self::GoalRoleRequired { .. }
+            | Self::Held { .. }
+            | Self::LayoutRoleRequired { .. }
+            | Self::PinRoleRequired { .. }
+            | Self::SponsorRemoved(_) => self.to_string().into(),
         }
     }
 }

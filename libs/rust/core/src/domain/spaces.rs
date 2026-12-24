@@ -101,11 +101,11 @@ impl SpaceError {
     /// The refusal's words; none for a failure that answers as a server error.
     pub fn message(&self) -> Message {
         match self {
-            Self::Access(error) => error.to_string().into(),
+            Self::Access(error) => error.message(),
             Self::ArchiveConfirm(_) => {
                 message!(messages, "core-validation-failed-space-archive-confirm")
             }
-            Self::Caller(error) => error.to_string().into(),
+            Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
             Self::DeleteConfirm(_) => {
                 message!(messages, "core-validation-failed-space-delete-confirm")

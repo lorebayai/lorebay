@@ -75,7 +75,7 @@ impl TenantError {
     pub fn message(&self) -> Message {
         let text = |value: &String| MessageValue::Text(value.clone());
         match self {
-            Self::Caller(error) => error.to_string().into(),
+            Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
             Self::IdTaken => message!(messages, "tenant-id-taken"),
             Self::Input(error) => error.message(),

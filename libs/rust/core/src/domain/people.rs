@@ -82,8 +82,8 @@ impl PersonError {
     /// The refusal's words; none for a failure that answers as a server error.
     pub fn message(&self) -> Message {
         match self {
-            Self::Access(error) => error.to_string().into(),
-            Self::Caller(error) => error.to_string().into(),
+            Self::Access(error) => error.message(),
+            Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
             Self::IdTaken => message!(messages, "person-id-taken"),
             Self::InvalidCursor => message!(messages, "core-request-invalid-cursor"),

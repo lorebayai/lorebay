@@ -81,7 +81,8 @@ pub async fn archived_agent_refusal(
                 agent: member.agent_name.unwrap_or_default(),
                 space: space.name,
             }
-            .to_string(),
+            .to_string()
+            .into(),
         )
     };
     Ok(Some(error))
@@ -294,7 +295,8 @@ async fn require_named_agent_space(
         state
             .settings()
             .server_words
-            .render(ServerWordPlace::AgentNoSpace, &input),
+            .render(ServerWordPlace::AgentNoSpace, &input)
+            .into(),
     )))
 }
 
