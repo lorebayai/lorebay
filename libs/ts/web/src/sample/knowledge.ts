@@ -1560,11 +1560,8 @@ export function reviewFixture(state: string) {
       opening: { viewed: [] },
     };
   const example = reviewExamples[state];
-  const contributor = [
-    "contributor",
-    "review-own",
-    "review-contributor",
-  ].includes(state);
+  const contributor = ["contributor", "review-contributor"].includes(state);
+  const ownAgents = contributor || state === "review-own";
   const empty = ["review-empty", "quiet", "empty", "empty-connect"].includes(
     state,
   );
@@ -1573,7 +1570,7 @@ export function reviewFixture(state: string) {
   const available = proposals
     .filter(({ id }) => !contributor || id !== "R-15")
     .map((proposal) => {
-      if (contributor && proposal.group === "agents") {
+      if (ownAgents && proposal.group === "agents") {
         return { ...proposal, condition: "own-party" as const };
       }
       return (also && proposal.id === "R-34") ||
