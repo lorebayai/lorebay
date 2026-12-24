@@ -13,7 +13,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{GOAL_BODY_LIMIT, GoalPath};
+use super::{GOAL_BODY_LIMIT, GoalPath, keyed_goal_path};
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
 use crate::idempotency::keyed_write;
@@ -180,7 +180,7 @@ pub(crate) async fn add<S: WebApiState>(
     ApiJson(request): ApiJson<RoundRequest, GOAL_BODY_LIMIT>,
 ) -> Result<(StatusCode, Json<WriteResult<RecordedRound>>), ApiProblem> {
     let (path, ids) = if key.is_some() {
-        keyed_path(&state, &caller, path).await?
+        keyed_goal_path(&state, &caller, &path.space, &path.goal).await?
     } else {
         (path, Vec::new())
     };
@@ -225,27 +225,4 @@ pub(crate) async fn add<S: WebApiState>(
         }
     };
     Ok((StatusCode::CREATED, Json(WriteResult::done(recorded))))
-}
-
-/// A keyed call names the space and goal by ID, so a repeat matches however they were named.
-async fn keyed_path<S: WebApiState>(
-    state: &S,
-    caller: &Caller,
-    path: GoalPath,
-) -> Result<(GoalPath, Vec<Uuid>), ApiProblem> {
-    let space = lorebay_core::read_space(state.library(), caller, &path.space)
-        .await?
-        .id;
-    let goal = lorebay_core::get_goal(state.library(), caller, &space, &path.goal, None)
-        .await?
-        .goal;
-    let ids = vec![
-        Uuid::parse_str(&space).map_err(anyhow::Error::from)?,
-        goal.id,
-    ];
-    let path = GoalPath {
-        space,
-        goal: goal.id.to_string(),
-    };
-    Ok((path, ids))
 }
