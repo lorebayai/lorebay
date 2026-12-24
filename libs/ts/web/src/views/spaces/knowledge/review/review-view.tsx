@@ -34,6 +34,7 @@ import {
 import { AgeLine } from "@lorebay/ui/age-line";
 import type { RecordComments } from "../../comments/comments-panel";
 import { FocusedReview } from "./focused-review";
+import type { TakeBackChange } from "./review-change-actions";
 import {
   leftToDecide,
   proposalDecisions,
@@ -72,6 +73,7 @@ export interface ReviewViewProps extends SceneNavigation {
     decisions: Decisions,
     subject: { namespace: string; spaceId: string; proposalId: string },
   ) => GoalDecisionResult | Promise<GoalDecisionResult>;
+  onTakeBack?: TakeBackChange;
   completedAction?: ReactNode;
   spaceBanner?: ReactNode;
   /** Rendered while `proposal` is the one on screen. */
@@ -157,6 +159,7 @@ function KnowledgeReview({
   onEntry,
   onBack,
   onSettle,
+  onTakeBack,
   completedAction,
   spaceBanner,
   signal,
@@ -535,6 +538,7 @@ function KnowledgeReview({
               if (selected === undefined) setSelected(current.id);
               settle(current, { [id]: decision });
             }}
+            onTakeBack={onTakeBack}
             onApproveAll={(results) => {
               if (selected === undefined) setSelected(current.id);
               settle(current, results);

@@ -643,6 +643,7 @@ function KnowledgeScenario({
             }
             hiddenRules={review.hiddenRules}
             context={reviewContext}
+            onTakeBack={() => Promise.resolve(undefined)}
             onEntry={openEntry}
             onBack={() => {
               setSurface("browse");

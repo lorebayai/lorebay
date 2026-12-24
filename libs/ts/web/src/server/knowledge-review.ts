@@ -614,7 +614,7 @@ export async function readKnowledgeReviewData({
         dismissal: hasOp(item.decisions, "dismiss_knowledge")
           ? "dismiss"
           : "decline",
-        requestId: requestKey,
+        requestId: req.id,
         entryPath: item.target.path || (item.new_path ?? ""),
       };
       let before: string;

@@ -61,6 +61,7 @@ import { knowledgeLinks } from "../library/model";
 import css from "./focused-review.module.css";
 import {
   ReviewChangeActions,
+  type TakeBackChange,
   UnapprovableRule,
   type FormDraft,
   type FormMode,
@@ -129,6 +130,7 @@ export function FocusedReview({
   phone,
   onDecision,
   onApproveAll,
+  onTakeBack,
   onEntry,
   onBack,
   backHref,
@@ -150,6 +152,7 @@ export function FocusedReview({
   phone: boolean;
   onDecision: (id: string, decision: Decision) => void;
   onApproveAll: (decisions: Decisions) => void;
+  onTakeBack?: TakeBackChange;
   onEntry?: (id: string, intent?: ReviewEntryIntent) => void;
   onBack?: () => void;
   backHref?: string;
@@ -459,7 +462,7 @@ export function FocusedReview({
     if (target === "sheet")
       sheetFoot.current?.closest<HTMLElement>('[role="dialog"]')?.focus();
     else activeHeading.current?.focus();
-  }, [decisions]);
+  }, [decisions, proposal.condition]);
 
   useLayoutEffect(() => {
     // The pane can end below the fold; the review actions stay in view beside the thread.
@@ -627,6 +630,12 @@ export function FocusedReview({
     single,
     ownParty,
     mine: proposal.mine,
+    onTakeBack:
+      onTakeBack &&
+      ((changeId: string) => {
+        settleFocus.current = commentsSheet ? "sheet" : "heading";
+        return onTakeBack(proposal, changeId);
+      }),
     decidedElsewhere,
     form,
     draft: formDraft,

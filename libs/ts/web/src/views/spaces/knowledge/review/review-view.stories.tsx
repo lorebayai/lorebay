@@ -86,6 +86,14 @@ export const ReviewViewPhone: Story = {
   ...story("review", true),
   name: "Review view on a phone",
 };
+export const ReviewMine: Story = {
+  ...story("review-mine"),
+  name: "Review · your own change",
+};
+export const ReviewMinePhone: Story = {
+  ...story("review-mine", true),
+  name: "Review · your own change on a phone",
+};
 export const ReviewFolder: Story = {
   ...story("review-folder"),
   name: "Review · by folder",

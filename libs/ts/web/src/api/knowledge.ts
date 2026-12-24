@@ -383,6 +383,14 @@ export const dismissKnowledge = {
   ...meta,
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
+export const withdrawKnowledgeProposal = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/withdraw",
+  input: scope.extend({ request: z.string(), proposal: z.string() }),
+  answer: z.looseObject({}),
+  ...meta,
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
 export type KnowledgeListItem = z.output<typeof listItem>;
 export type KnowledgeProvenance = z.output<typeof knowledgeProvenance>;
 export type KnowledgeEntry = z.output<typeof knowledgeEntry>;

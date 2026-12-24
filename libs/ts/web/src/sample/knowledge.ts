@@ -1401,6 +1401,21 @@ const ownParty: ReviewProposal = {
   group: "agents",
 };
 
+const mine: ReviewProposal = {
+  ...newEntry,
+  agent: approvers.elena.name,
+  person: approvers.elena,
+  sponsor: approvers.elena.name,
+  harness: undefined,
+  condition: "own-party",
+  group: "agents",
+  mine: "person",
+  changes: newEntry.changes.map((change) => ({
+    ...change,
+    noDeclineDecision: true,
+  })),
+};
+
 const decided: ReviewProposal = {
   ...demoProposals[2],
   condition: "decided",
@@ -1505,6 +1520,7 @@ export const reviewOptions = {
   "review-stale": "Review · out of date",
   "review-revised": "Review · changed since opened",
   "review-own": "Review · own party",
+  "review-mine": "Review · your own change",
   "review-contributor": "Review · Contributor",
   "review-decided": "Review · decided elsewhere",
   "review-mixed": "Review · partly stale, one declined",
@@ -1533,6 +1549,7 @@ const reviewExamples: Readonly<Record<string, ReviewProposal>> = {
   "review-stale": stale,
   "review-revised": revised,
   "review-own": ownParty,
+  "review-mine": mine,
   "review-decided": decided,
   "review-mixed": mixed,
 };
@@ -1590,7 +1607,11 @@ export function reviewFixture(state: string) {
       opening: { viewed: [] },
     };
   const example = reviewExamples[state];
-  const contributor = ["contributor", "review-contributor"].includes(state);
+  const contributor = [
+    "contributor",
+    "review-contributor",
+    "review-mine",
+  ].includes(state);
   const empty = ["review-empty", "quiet", "empty", "empty-connect"].includes(
     state,
   );

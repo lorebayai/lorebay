@@ -4,8 +4,12 @@ import { useTranslations } from "#translator";
 import { ActorMark } from "@lorebay/ui/actor-mark";
 import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
+import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
+import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
-import type { Ref } from "react";
+import { useState, type Ref } from "react";
+import { thrownWrite } from "../../../../shell/action-result";
+import type { GoalDecisionResult } from "../../goals/confirm-achieved/confirm-achieved-view";
 import {
   declineKnowledge,
   emptyReason,
@@ -44,6 +48,42 @@ export function UnapprovableRule() {
   );
 }
 
+export type TakeBackChange = (
+  proposal: ReviewProposal,
+  changeId: string,
+) => Promise<GoalDecisionResult>;
+
+function TakeBack({
+  phone,
+  onTakeBack,
+}: {
+  phone: boolean;
+  onTakeBack: () => Promise<GoalDecisionResult>;
+}) {
+  const [outcome, setOutcome] = useState<WriteOutcome>();
+  return (
+    <ConfirmDialog
+      presentation={phone ? "sheet" : "dialog"}
+      trigger={<Button size={phone ? "touch" : "lg"}>Take back</Button>}
+      title="Take back this change?"
+      confirmLabel="Take back"
+      cancelLabel="Keep it"
+      onOpenChange={() => {
+        setOutcome(undefined);
+      }}
+      onConfirm={async () => {
+        const refused = await onTakeBack().catch(thrownWrite);
+        if (!refused) return;
+        setOutcome(refused);
+        // A rejected action keeps the dialog open over its outcome.
+        throw new Error(refused.message);
+      }}
+    >
+      <OutcomeLine outcome={outcome} />
+    </ConfirmDialog>
+  );
+}
+
 export function ReviewChangeActions({
   change,
   decisions,
@@ -71,6 +111,7 @@ export function ReviewChangeActions({
   onMarkViewed,
   editOnApprove = true,
   approveAll,
+  onTakeBack,
 }: {
   change: ReviewChange;
   decisions: Decisions;
@@ -98,6 +139,8 @@ export function ReviewChangeActions({
   onMarkViewed: (id: string) => void;
   editOnApprove?: boolean;
   approveAll: boolean;
+  /** Takes back a change the reader wrote, before anyone decides it. */
+  onTakeBack?: (changeId: string) => Promise<GoalDecisionResult>;
 }) {
   const t = useTranslations();
   const { id, kind, stale, staleRevision, withdrawn } = change;
@@ -236,7 +279,10 @@ export function ReviewChangeActions({
           Edit
         </Button>
       )}
-      {!change.noDeclineDecision && (
+      {mine === "person" && onTakeBack && (
+        <TakeBack phone={phone} onTakeBack={() => onTakeBack(id)} />
+      )}
+      {!change.noDeclineDecision && !(ownParty && mine === "person") && (
         <Button
           ref={declineTrigger}
           variant={ownParty ? "ghost" : "secondary"}

@@ -95,6 +95,7 @@ import {
   approveProposalAction,
   declineProposalAction,
   dismissProposalAction,
+  withdrawProposalAction,
   editEntryAction,
   moveEntryAction,
   removeEntryAction,
@@ -1387,6 +1388,47 @@ function KnowledgeWorkspace({
     return undefined;
   }
 
+  async function takeBack(
+    proposal: ReviewProposal,
+    changeId: string,
+  ): Promise<GoalDecisionResult> {
+    const binding = review?.bindings[changeId];
+    if (!binding) return undefined;
+    const result = await withdrawProposalAction({
+      namespace: scene.namespace,
+      space: scene.spaceSlug,
+      request: binding.requestId,
+      proposal: binding.proposalUuid,
+      idempotencyKey: idempotencyKeyFor(`take-back|${binding.proposalUuid}`),
+    });
+    if (!result.ok) {
+      return finishWriteFailure(
+        result,
+        "Lorebay couldn’t take this change back.",
+        true,
+      );
+    }
+    attemptRef.current = undefined;
+    setSettledBodies((prev) => rememberBodies(resolved.root, new Map(prev)));
+    setSettledProposals((prev) => ({
+      ...prev,
+      [proposal.id]: {
+        ...proposal,
+        condition: "decided",
+        changes: proposal.changes.map((change) =>
+          change.id === changeId
+            ? {
+                ...change,
+                withdrawn: { by: viewer.name, requestKey: proposal.id },
+              }
+            : change,
+        ),
+      },
+    }));
+    router.refresh();
+    return undefined;
+  }
+
   const focusedProposal =
     !reviewMode && focusedRequestKey
       ? mergedProposals.find((p) => p.id === focusedRequestKey)
@@ -1424,6 +1466,7 @@ function KnowledgeWorkspace({
           navigate(knowledgeBase);
         }}
         onSettle={settleProposal}
+        onTakeBack={takeBack}
       />
     );
   }
@@ -1468,6 +1511,7 @@ function KnowledgeWorkspace({
           });
       }}
       onApproveAll={() => {}}
+      onTakeBack={takeBack}
     />
   );
 
