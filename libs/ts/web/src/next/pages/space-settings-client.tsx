@@ -13,13 +13,7 @@ import { useMedia } from "@lorebay/ui/goal-live-road";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { Notice } from "@lorebay/ui/notice";
 import { useRouter } from "next/navigation";
-import {
-  useEffect,
-  useRef,
-  useState,
-  useTransition,
-  type ReactNode,
-} from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 import {
   joinPromptAnswer,
@@ -67,6 +61,7 @@ import {
   rotateJoinCodeAction,
   type SpaceDeletionPreview,
 } from "../actions/space-settings";
+import { StartMove } from "../layouts/moved-address";
 import { networkResult } from "./network-result";
 import { viewRole } from "./space-members-data";
 
@@ -273,7 +268,7 @@ export function SpaceSettingsClient({
   const t = useTranslations();
   const locale = useLocale();
   const router = useRouter();
-  const [, startTransition] = useTransition();
+  const startMove = useContext(StartMove);
   const phone = useMedia(settingsCompactViewport);
 
   const [space, setSpace] = useState(initialSpace);
@@ -345,7 +340,7 @@ export function SpaceSettingsClient({
     if (next.id !== undefined) setSaved(next.id);
     setReceipt(next.receipt);
     setRefusal(next.refusal);
-    startTransition(() => {
+    startMove(() => {
       if (next.slug && next.slug !== prevSlug) {
         const href = withPageQuery(
           webBase,
@@ -711,7 +706,7 @@ export function SpaceSettingsClient({
         });
       } else {
         deleted = true;
-        startTransition(() => {
+        startMove(() => {
           const base = webBase.replace(/\/+$/u, "");
           const href = routePath("namespace", { namespace: namespace.slug });
           router.replace(new URL(base + href).pathname);

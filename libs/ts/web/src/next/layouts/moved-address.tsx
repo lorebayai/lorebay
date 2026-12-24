@@ -1,10 +1,8 @@
 "use client";
 
-import { usePathname } from "next/navigation";
-import { useEffect } from "react";
+import { createContext, startTransition, useContext, useEffect } from "react";
 
 const typedIn = new Set<EventTarget>();
-let onItsWay = false;
 function note({ target }: Event) {
   if (target) typedIn.add(target);
 }
@@ -23,18 +21,18 @@ function holdsText(field: EventTarget) {
   return field.isContentEditable && field.textContent !== "";
 }
 
-/** Holds the move while a navigation is on its way, since a reload would cancel it. */
-export function holdMove(held: boolean) {
-  onItsWay = held;
-}
+/** True while a navigation is on its way, since a reload would cancel it. */
+export const MoveHeld = createContext(false);
+
+/** Starts a navigation that holds the move until React has drawn or dropped it. */
+export const StartMove = createContext(startTransition);
 
 /** Loads a page whose address has changed again, once no field holds typed text. */
 export function MovedAddress({ moved }: { moved: boolean }) {
-  // Renders again when the next page is drawn, so a held move happens then.
-  usePathname();
+  const held = useContext(MoveHeld);
   useEffect(() => {
     // A reload, so the server redirects whichever page the tab is on by now.
-    if (moved && !onItsWay && ![...typedIn].some(holdsText))
+    if (moved && !held && ![...typedIn].some(holdsText))
       window.location.reload();
   });
   return null;
