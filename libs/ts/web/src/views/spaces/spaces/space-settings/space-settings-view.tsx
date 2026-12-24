@@ -518,14 +518,14 @@ function Editor({
             setError(undefined);
           }}
         >
-          <SelectTrigger id={id}>
+          <SelectTrigger id={id} wrap>
             <SelectValue placeholder={field.label}>
-              {chosen?.tool && (
+              {chosen?.tool ? (
                 <ToolName tool={chosen.tool}>{chosen.value}</ToolName>
-              )}
+              ) : undefined}
             </SelectValue>
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent wrap>
             <SelectList>
               {field.choices.map(({ value, tool, disabled }) => (
                 <SelectItem key={value} value={value} disabled={disabled}>

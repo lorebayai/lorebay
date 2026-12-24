@@ -31,7 +31,7 @@ use crate::entity::{
     space_task as task, space_task_result as result, space_task_verdict as verdict,
 };
 use crate::repository::{RequestRelayRepository, TaskVerdictRepository};
-use crate::{LibraryState, NamespaceIdentity};
+use crate::{AgentVendorMark, KnowledgeProposalVendor, LibraryState, NamespaceIdentity};
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use sea_orm::sea_query::{Expr, ExprTrait};
 
@@ -153,6 +153,7 @@ struct Records {
     requests: HashMap<Uuid, request::Model>,
     people: HashMap<Uuid, person::Model>,
     agents: HashMap<(Uuid, Uuid), member::Model>,
+    vendor_marks: HashMap<Uuid, AgentVendorMark>,
     verdicts: HashMap<Uuid, Vec<verdict::Model>>,
     proposals_by_decision: HashMap<Uuid, ProposalDecision>,
     relays_by_decision: HashMap<Uuid, relay::Model>,
@@ -297,6 +298,7 @@ impl Records {
             requests: load_requests(access, ids("request")).await?,
             people: by_id!(load!(tx, tenant, people, person, Id)),
             agents,
+            vendor_marks: load_vendor_marks(access, rows.clone()).await?,
             verdicts: load_verdicts(access, rows.clone()).await?,
             ..Self::default()
         };
@@ -463,6 +465,10 @@ impl Records {
                 id,
                 name: self.agent_name(row.tenant_id, row.space_id, id)?,
                 sponsor: row.actor_person_id.and_then(|id| self.person(id)),
+                vendor: self
+                    .vendor_marks
+                    .get(&id)
+                    .map(KnowledgeProposalVendor::from),
             });
         }
         let person = self.person(row.actor_person_id?)?;
@@ -471,6 +477,7 @@ impl Records {
             id: person.id,
             name: person.name,
             sponsor: None,
+            vendor: None,
         })
     }
 
@@ -809,6 +816,29 @@ async fn load_agents(
         }
     }
     Ok(agents)
+}
+
+async fn load_vendor_marks<'a>(
+    access: &FeedAccess<'_>,
+    rows: impl Iterator<Item = &'a change::Model>,
+) -> Result<HashMap<Uuid, AgentVendorMark>, FeedError> {
+    let ids = rows
+        .filter_map(|row| row.actor_agent_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let now = access.state.read_time();
+    let mut marks = HashMap::new();
+    for batch in ids.chunks(200) {
+        marks.extend(
+            access
+                .state
+                .agent_vendor_marks(access.tx, access.tenant, batch, now)
+                .await
+                .map_err(FeedError::Internal)?,
+        );
+    }
+    Ok(marks)
 }
 
 async fn load_verdicts<'a>(

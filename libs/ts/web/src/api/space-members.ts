@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { vendor } from "./decision-review";
 import { endpoint } from "./endpoint";
 
 const scope = z.object({ namespace: z.string(), space: z.string() });
@@ -21,6 +22,7 @@ export const spaceMemberAgent = z.object({
   agent: z.object({
     id: z.string(),
     name: z.string(),
+    vendor: vendor.optional(),
   }),
   role: spaceRole,
   state: z.enum(["active", "pending"]).optional(),

@@ -210,7 +210,7 @@ function Decision({
     <Card className={css.decision}>
       <h3>{waitingLabel}</h3>
       <p className={css.asker}>
-        <AgentMark name={request.asker} harness={undefined} nested />
+        <AgentMark name={request.asker} harness={request.askerHarness} nested />
         <span>
           asks · <bdi>{request.age}</bdi>
         </span>
