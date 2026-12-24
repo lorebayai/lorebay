@@ -58,6 +58,13 @@ pub(super) fn length(column: impl IntoColumnRef) -> Expr {
         .into()
 }
 
+// `length` counts characters, and a B-tree index limits its entry in bytes.
+pub(super) fn byte_length(column: impl IntoColumnRef) -> Expr {
+    Func::cust(Alias::new("octet_length"))
+        .arg(Expr::col(column))
+        .into()
+}
+
 pub(super) fn composite_fk<F, T, C1, C2>(
     name: &str,
     from_table: F,

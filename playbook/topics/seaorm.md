@@ -96,7 +96,7 @@ that uses SeaORM.
 | Times | `timestamptz` | Stored in UTC; order is never inferred from IDs |
 | Enumerations | `text` with a CHECK listing the values | `DeriveActiveEnum` with string values on the Rust side |
 | Keys of an open set defined in code, such as notification types | `text` with a CHECK on format and length | Code validates the values, so adding one needs no migration |
-| Bounded text | `text` with a CHECK on its length | The ceiling of the API's limit |
+| Bounded text | `text` with a CHECK on its length | A ceiling at or above the API's limit; a text in a unique index must fit Postgres's 2,704-byte entry |
 | Opaque structured data | `jsonb` | Only for data no query filters or sorts on |
 
 - CHECKs are portable: none uses a regular expression or a Postgres-only

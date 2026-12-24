@@ -139,6 +139,11 @@ mod task_passages;
 )]
 mod tenant_foreign_keys;
 mod tenants;
+#[expect(
+    clippy::unwrap_used,
+    reason = "text ceiling assertions fail the scenario"
+)]
+mod text_ceilings;
 mod transactions;
 mod vendors;
 
