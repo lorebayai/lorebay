@@ -3,9 +3,9 @@ use axum::http::StatusCode;
 use axum::routing::{get, patch};
 use axum::{Json, Router};
 use lorebay_core::{
-    AgentMemberTarget, Caller, LibraryState, RemovalConfirmation, SpaceMember, SpaceMemberAgent,
-    SpaceMemberAgentState, SpaceMemberCounts, SpaceMemberFilters, SpaceMemberFormer,
-    SpaceMemberGroup, SpaceMemberKind, SpaceRole, SpaceVisibility, TaskKeyword,
+    AgentMemberTarget, Caller, KnowledgeProposalVendor, LibraryState, RemovalConfirmation,
+    SpaceMember, SpaceMemberAgent, SpaceMemberAgentState, SpaceMemberCounts, SpaceMemberFilters,
+    SpaceMemberFormer, SpaceMemberGroup, SpaceMemberKind, SpaceRole, SpaceVisibility, TaskKeyword,
     add_space_member_at_in, add_space_member_in, change_agent_member_role_in,
     change_space_member_role_in, list_space_members, read_space_agent_member, read_space_member,
     remove_space_member_in, resolve_add_member_space, resolve_space_agent_member,
@@ -131,6 +131,9 @@ struct SpaceMemberPersonResponse {
 struct SpaceMemberAgentIdentityResponse {
     id: String,
     name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    vendor: Option<KnowledgeProposalVendor>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -195,7 +198,7 @@ impl From<SpaceMember> for SpaceMemberResponse {
     path = "/v1/namespaces/{namespace}/spaces/{space}/members",
     operation_id = "list_members",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         PageQuery,
         ListMembersQuery,
@@ -315,6 +318,7 @@ fn agent_response(agent: SpaceMemberAgent) -> Result<SpaceMemberAgentResponse, A
         agent: SpaceMemberAgentIdentityResponse {
             id: agent.agent.id,
             name: agent.agent.name,
+            vendor: agent.agent.vendor,
         },
         role: agent.role.as_str(),
         joined_at: optional_time(agent.joined_at)?,
@@ -338,7 +342,7 @@ fn former_response(former: SpaceMemberFormer) -> Result<SpaceMemberFormerRespons
     path = "/v1/namespaces/{namespace}/spaces/{space}/members",
     operation_id = "add_member",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
     ),
     request_body = AddMemberRequest,
@@ -426,7 +430,7 @@ async fn add_attempt(
     path = "/v1/namespaces/{namespace}/spaces/{space}/members/{member}",
     operation_id = "change_member",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("member" = String, Path, description = "The person's username, or the agent's name or ID when a sponsor is supplied"),
     ),
@@ -589,7 +593,7 @@ pub(crate) struct RemoveMemberRequest {
     path = "/v1/namespaces/{namespace}/spaces/{space}/members/{member}",
     operation_id = "remove_member",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("member" = String, Path, description = "The member's username"),
     ),

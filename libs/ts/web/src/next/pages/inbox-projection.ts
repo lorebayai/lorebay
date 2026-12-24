@@ -276,6 +276,9 @@ export function requestView(
     kind,
     asker: row.asker.name ?? "",
     askerSponsor: row.asker.kind === "agent" ? row.asker.sponsor : undefined,
+    askerId: row.asker.kind === "agent" ? row.asker.id : undefined,
+    askerHarness:
+      row.asker.kind === "agent" ? row.asker.vendor?.name : undefined,
     assignedTo: row.waits_on?.name ?? "",
     age: ageText(t, Math.floor(minutes)),
     minutes,

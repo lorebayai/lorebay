@@ -116,7 +116,7 @@ struct DeclineBody {
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/ask", operation_id = "ask_question",
-    params(("namespace" = String, Path), ("space" = String, Path)), request_body = QuestionBody, responses(
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path)), request_body = QuestionBody, responses(
         (status = 409, description = "space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 201, body = WriteResult<ActionResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -154,7 +154,7 @@ pub(crate) async fn ask<S: WebApiState>(
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/ask-approval", operation_id = "ask_approval",
-    params(("namespace" = String, Path), ("space" = String, Path)), request_body = ApprovalBody, responses(
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path)), request_body = ApprovalBody, responses(
         (status = 409, description = "space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 201, body = WriteResult<ActionResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -192,7 +192,7 @@ pub(crate) async fn ask_approval<S: WebApiState>(
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/answer", operation_id = "answer_request",
-    params(("namespace" = String, Path), ("space" = String, Path), ("request" = String, Path)), request_body = AnswerBody, responses(
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path), ("request" = String, Path)), request_body = AnswerBody, responses(
         (status = 200, body = WriteResult<ActionResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
@@ -229,7 +229,7 @@ pub(crate) async fn answer<S: WebApiState>(
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/requests/{request}/answer", operation_id = "answer_namespace_request",
-    params(("namespace" = String, Path), ("request" = String, Path)), request_body = AnswerBody, responses(
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("request" = String, Path)), request_body = AnswerBody, responses(
         (status = 200, body = WriteResult<ActionResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
@@ -265,7 +265,7 @@ pub(crate) async fn answer_namespace<S: WebApiState>(
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/approve", operation_id = "approve_request",
-    params(("namespace" = String, Path), ("space" = String, Path), ("request" = String, Path)), request_body = ApproveBody, responses(
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path), ("request" = String, Path)), request_body = ApproveBody, responses(
         (status = 200, body = WriteResult<ActionResponse>),
         (status = 202, body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -303,7 +303,7 @@ pub(crate) async fn approve<S: WebApiState>(
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/requests/{request}/approve", operation_id = "approve_namespace_request",
-    params(("namespace" = String, Path), ("request" = String, Path)), request_body = ApproveBody, responses(
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("request" = String, Path)), request_body = ApproveBody, responses(
         (status = 200, body = WriteResult<ActionResponse>),
         (status = 202, body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -340,7 +340,7 @@ pub(crate) async fn approve_namespace<S: WebApiState>(
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/decline", operation_id = "decline_request",
-    params(("namespace" = String, Path), ("space" = String, Path), ("request" = String, Path)), request_body = DeclineBody, responses(
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path), ("request" = String, Path)), request_body = DeclineBody, responses(
         (status = 200, body = WriteResult<ActionResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
@@ -377,7 +377,7 @@ pub(crate) async fn decline<S: WebApiState>(
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/not-me", operation_id = "not_me_request",
-    params(("namespace" = String, Path), ("space" = String, Path), ("request" = String, Path)), request_body = NotMeRequestInput, responses(
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path), ("request" = String, Path)), request_body = NotMeRequestInput, responses(
         (status = 200, body = WriteResult<ActionResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
@@ -414,7 +414,7 @@ pub(crate) async fn not_me<S: WebApiState>(
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/requests/{request}/decline", operation_id = "decline_namespace_request",
-    params(("namespace" = String, Path), ("request" = String, Path)), request_body = DeclineBody, responses(
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("request" = String, Path)), request_body = DeclineBody, responses(
         (status = 200, body = WriteResult<ActionResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),

@@ -8,7 +8,7 @@ const time = z.iso.datetime();
 const lines = z.array(z.string());
 const named = z.object({ id, name: z.string() });
 const keyed = z.object({ id, key: z.string() });
-const vendor = z.object({
+export const vendor = z.object({
   code: z.string().optional(),
   name: z.string(),
   strength: z.enum(["verified", "declared", "self_described"]).optional(),

@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,20 +9,21 @@ use axum::http::{Method, StatusCode};
 use chrono::Utc;
 use futures_util::TryFutureExt;
 use lorebay_auth::{
-    AccountInbound, AuthState, ChangedOrgPerson, CheckedOrgPerson, CreatedOrg, NewOrg,
-    OrgPersonChange, OrgPersonError, OrgPersonTarget, PersonCaller, ProfileChange, VerifiedCaller,
-    WEB_API_SURFACE, caller_resolver, change_org_person_checked_in, change_org_person_in,
-    change_profile, create_org, delete_account, org_members_in, org_role_in,
-    previous_account_addresses_in,
+    AccountInbound, AddOrgPersonError, AuthState, ChangedOrgPerson, CheckedOrgPerson, CreatedOrg,
+    InviteOrgPersonError, NewOrg, NewSetupLink, OrgPersonChange, OrgPersonError,
+    OrgPersonInvitation, OrgPersonTarget, PersonCaller, ProfileChange, SetupLinkGiven,
+    VerifiedCaller, WEB_API_SURFACE, caller_resolver, change_org_person_checked_in,
+    change_org_person_in, change_profile, create_org, create_setup_link, delete_account,
+    invite_org_person, org_members_in, org_role_in, previous_account_addresses_in,
 };
 use lorebay_core::OrgRole::{Admin, Member};
 use lorebay_core::RoleChange::{Changed, Unchanged};
 use lorebay_core::WriteOperation::{ChangePerson, ChangePersonGrants};
 use lorebay_core::{
-    ActorChannel, CallerError, Entitlements, Event, Namespace, OrgRole, Person, PersonError,
-    PersonGrantChanges, PersonIdentities, Refusal, RefusalKind, RoleChange, TenantDetails,
-    TenantError, TenantKind, Write, WriteAsk, WriteOperation, WriteSubject, change_person_grants,
-    person_by_id, read_namespace, remove_person,
+    ActorChannel, AuditNamesRequest, CallerError, Entitlements, Event, Namespace, OrgRole, Person,
+    PersonError, PersonGrantChanges, PersonIdentities, Refusal, RefusalKind, RoleChange,
+    TenantDetails, TenantError, TenantKind, Write, WriteAsk, WriteOperation, WriteSubject,
+    change_person_grants, person_by_id, read_audit_names, read_namespace, remove_person,
 };
 use lorebay_database::begin_read;
 use lorebay_problem::ExitCodes;
@@ -40,6 +42,7 @@ use super::helpers::{
     token, wait_for_database_lock_waiters, wait_for_events, with_database,
 };
 use super::org_creation::{TestHostRows, create_host_rows, host_row_count};
+use super::tokens::token_caller;
 
 const RIVAL_WAITS: Duration = Duration::from_millis(100);
 const ROLE_PEOPLE: &[&str] = &["alice", "bob", "charlie"];
@@ -213,6 +216,62 @@ async fn member_read_returns_address_and_deleting_state_for_tenant_alone() -> Re
     .await
 }
 
+#[tokio::test]
+async fn read_audit_names_marks_person_former_until_added_back() -> Result<()> {
+    with_database(async |db| {
+        let f = RoleFixture::new(db, None, ROLE_PEOPLE).await?;
+        let request = AuditNamesRequest {
+            tenant_id: Uuid::parse_str(&f.org.id)?,
+            person_ids: &[f.target],
+            ..AuditNamesRequest::default()
+        };
+        let former = async || {
+            read_audit_names(f.state.database.connection(), &request)
+                .await
+                .map(|names| names.former)
+        };
+        f.request(Method::DELETE, json!({"confirm":true}), StatusCode::OK)
+            .await?;
+        assert_eq!(former().await?, HashSet::from([f.target]));
+        f.h.apply_users(request.tenant_id, &f.org.slug, ROLE_PEOPLE)
+            .await?;
+        assert!(former().await?.is_empty());
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn list_people_returns_grants_when_caller_is_admin() -> Result<()> {
+    with_database(async |db| {
+        let f = RoleFixture::new(db, None, ROLE_PEOPLE).await?;
+        let (tenant, kind) = (&f.org.id, TenantKind::Org);
+        let charlie = person_id_in(&f.h, Uuid::parse_str(tenant)?, "charlie").await?;
+        let first = PersonGrantChanges::new(Some(Some("first".to_owned())))?.reach(Some(true));
+        f.state
+            .library
+            .run_write(async |write| {
+                change_person_grants(write, tenant, kind, &charlie.to_string(), first).await
+            })
+            .await?;
+        assert_eq!(
+            f.listed_grants(&f.bearer).await?,
+            json!([
+                {"username":"alice","reach":false,"takes_ownerless":null},
+                {"username":"bob","reach":false,"takes_ownerless":null},
+                {"username":"charlie","reach":true,"takes_ownerless":"first"},
+            ])
+        );
+        let member = create_browser_session(&f.state, "charlie").await?;
+        assert_eq!(
+            f.listed_grants(token(&member)?).await?,
+            json!([{"username":"alice"}, {"username":"bob"}, {"username":"charlie"}])
+        );
+        Ok(())
+    })
+    .await
+}
+
 async fn fixture(
     db: &TestDatabase,
     people: &[&str],
@@ -242,6 +301,14 @@ pub(super) async fn make_org(
         },
     )
     .await?)
+}
+
+async fn member_link(harness: &AuthHarness, tenant_id: &str) -> Result<SetupLinkGiven> {
+    let offer = NewSetupLink::builder()
+        .tenant_id(Uuid::parse_str(tenant_id)?)
+        .role(Member)
+        .build();
+    Ok(create_setup_link(&harness.state, offer).await?)
 }
 
 async fn assign_first_verified_email(state: &AuthState, account: Uuid) -> Result<()> {
@@ -422,6 +489,108 @@ async fn setup_link_accept_names_personal_org_only_to_its_owner() -> Result<()> 
             )
             .await?;
             assert_eq!(response_json(response, status).await?["code"], code);
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn setup_link_accept_by_org_id_answers_not_found_to_outsider_without_code() -> Result<()> {
+    with_database(async |db| {
+        let (harness, state, org, other) = fixture(db, &["alice", "bob"]).await?;
+        let link = member_link(&harness, &other.tenant.id).await?;
+        let alice = create_browser_session(&state, "alice").await?;
+        let former = person_id_in(&harness, Uuid::parse_str(&org.tenant.id)?, "bob").await?;
+        let removal = auth_request(
+            &state,
+            Method::DELETE,
+            &format!("/namespaces/first/people/{former}"),
+            json!({"confirm": true}),
+            Some(token(&alice)?),
+        )
+        .await?;
+        response_json(removal, StatusCode::OK).await?;
+        let bob = create_browser_session(&state, "bob").await?;
+        for (session, namespace) in [
+            (&alice, other.tenant.id),
+            (&alice, Uuid::now_v7().to_string()),
+            (&bob, org.tenant.id),
+        ] {
+            let response = auth_request(
+                &state,
+                Method::POST,
+                &format!("/namespaces/{namespace}/people"),
+                json!({"setup_link": link.id, "revision": link.revision}),
+                Some(token(session)?),
+            )
+            .await?;
+            let body = response_json(response, StatusCode::NOT_FOUND).await?;
+            assert_eq!(body["code"], "not_found.generic");
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn setup_link_accept_answers_by_id_as_by_slug_to_member_or_code_holder() -> Result<()> {
+    with_database(async |db| {
+        let (harness, state, org, other) = fixture(db, &["alice", "bob"]).await?;
+        let link = member_link(&harness, &other.tenant.id).await?;
+        let personal = harness.personal_tenant("alice").await?;
+        let session = create_browser_session(&state, "alice").await?;
+        for (namespace, code, expected) in [
+            (personal.id, None, "tenant.personal_namespace"),
+            (org.tenant.id, None, "setup_link.not_offered"),
+            (other.tenant.id, link.code, "setup_link.not_offered"),
+        ] {
+            let response = auth_request(
+                &state,
+                Method::POST,
+                &format!("/namespaces/{namespace}/people"),
+                json!({"setup_link": link.id, "revision": link.revision, "code": code}),
+                Some(token(&session)?),
+            )
+            .await?;
+            let body = response_json(response, StatusCode::CONFLICT).await?;
+            assert_eq!(body["code"], expected);
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn invite_org_person_answers_another_org_id_like_missing_one() -> Result<()> {
+    with_database(async |db| {
+        let (harness, state, org, other) = fixture(db, &["alice", "bob"]).await?;
+        let session = create_browser_session(&state, "alice").await?;
+        let caller = token_caller(&state, token(&session)?, &org.tenant.slug).await?;
+        let actor = harness.account_id_from_records(&harness.personal_tenant("alice").await?.id)?;
+        for namespace in [other.tenant.id, Uuid::now_v7().to_string()] {
+            let invitation = OrgPersonInvitation::builder()
+                .namespace(namespace)
+                .actor_account_id(actor)
+                .email("carol@example.com")
+                .username("carol")
+                .name("Carol")
+                .role(Member)
+                .caller(caller.clone())
+                .build();
+            let refused = invite_org_person(
+                &state,
+                invitation,
+                || async { anyhow::bail!("a refused invitation must not call the provider") },
+                |_| async { Ok(()) },
+            )
+            .await;
+            assert!(matches!(
+                refused,
+                Err(InviteOrgPersonError::AddPerson(AddOrgPersonError::Tenant(
+                    TenantError::NotFound
+                )))
+            ));
         }
         Ok(())
     })
@@ -791,6 +960,20 @@ impl RoleFixture {
         let events = wait_for_events(db, count, |e| e.kind == "person.changed").await?;
         assert_eq!(events.len(), count);
         Ok(events)
+    }
+
+    /// Each listed person's username, with whichever of the two admin-only keys came with it.
+    async fn listed_grants(&self, bearer: &str) -> Result<Value> {
+        let path = format!("/namespaces/{}/people", self.org.slug);
+        let response =
+            auth_request(&self.state, Method::GET, &path, Value::Null, Some(bearer)).await?;
+        let mut page = response_json(response, StatusCode::OK).await?;
+        for item in page["items"].as_array_mut().context("items")? {
+            let keys = ["username", "reach", "takes_ownerless"];
+            let item = item.as_object_mut().context("person")?;
+            item.retain(|key, _| keys.contains(&key.as_str()));
+        }
+        Ok(page["items"].take())
     }
 
     async fn request(&self, method: Method, body: Value, status: StatusCode) -> Result<Value> {

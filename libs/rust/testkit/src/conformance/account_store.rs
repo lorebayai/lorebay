@@ -2103,6 +2103,8 @@ macro_rules! __identity_account_support {
                         });
                         if role == "admin" {
                             item["space_role_cap"] = Value::Null;
+                            item["reach"] = Value::Bool(false);
+                            item["takes_ownerless"] = Value::Null;
                         }
                         Ok::<_, anyhow::Error>(item)
                     })

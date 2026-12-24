@@ -146,7 +146,7 @@ pub fn openapi() -> Document {
     document
 }
 
-#[utoipa::path(get, path = "/v1/namespaces/{namespace}/changes", params(("namespace" = String, Path), ("switcher" = Option<String>, Query), ("read_ms_ago" = Option<u32>, Query)), responses((status = 200, content_type = "text/event-stream"),(status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),(status = 401, description = "auth.unauthorized, caller.account_deleted, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
+#[utoipa::path(get, path = "/v1/namespaces/{namespace}/changes", params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("switcher" = Option<String>, Query), ("read_ms_ago" = Option<u32>, Query)), responses((status = 200, content_type = "text/event-stream"),(status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),(status = 401, description = "auth.unauthorized, caller.account_deleted, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
 (status = 402, description = "A caller policy limit refuses the read", body = ProblemDocument, content_type = "application/problem+json"),
 (status = 403, description = "caller.person_only, caller.browser_only, or a caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
 (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
@@ -165,7 +165,7 @@ async fn namespace_changes(
     watch(auth, live, caller, path, query).await
 }
 
-#[utoipa::path(get, path = "/v1/namespaces/{namespace}/spaces/{space}/changes", params(("namespace" = String, Path), ("space" = String, Path), ("live_view" = Option<String>, Query), ("switcher" = Option<String>, Query), ("read_ms_ago" = Option<u32>, Query)), responses((status = 200, content_type = "text/event-stream"),(status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),(status = 401, description = "auth.unauthorized, caller.account_deleted, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
+#[utoipa::path(get, path = "/v1/namespaces/{namespace}/spaces/{space}/changes", params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path), ("live_view" = Option<String>, Query), ("switcher" = Option<String>, Query), ("read_ms_ago" = Option<u32>, Query)), responses((status = 200, content_type = "text/event-stream"),(status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),(status = 401, description = "auth.unauthorized, caller.account_deleted, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
 (status = 402, description = "A caller policy limit refuses the read", body = ProblemDocument, content_type = "application/problem+json"),
 (status = 403, description = "caller.person_only, caller.browser_only, or a caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
 (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
@@ -247,7 +247,7 @@ async fn watch(
         .into_response())
 }
 
-#[utoipa::path(get, path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/viewers", params(("namespace" = String, Path), ("space" = String, Path), ("task" = String, Path)), responses((status = 200, body = TaskViewers),(status = 401, description = "auth.unauthorized, caller.account_deleted, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
+#[utoipa::path(get, path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/viewers", params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path), ("task" = String, Path)), responses((status = 200, body = TaskViewers),(status = 401, description = "auth.unauthorized, caller.account_deleted, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
 (status = 402, description = "A caller policy limit refuses the read", body = ProblemDocument, content_type = "application/problem+json"),
 (status = 403, description = "caller.person_only, caller.browser_only, or a caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
 (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
@@ -277,7 +277,7 @@ async fn task_viewers(
     Ok(Json(TaskViewers { people }))
 }
 
-#[utoipa::path(get, path = "/v1/namespaces/{namespace}/spaces/{space}/viewers", params(("namespace" = String, Path), ("space" = String, Path), ("ids" = String, Query)), responses((status = 200, body = ViewerItems),(status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),(status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),(status = 401, description = "auth.unauthorized, caller.account_deleted, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
+#[utoipa::path(get, path = "/v1/namespaces/{namespace}/spaces/{space}/viewers", params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path), ("ids" = String, Query)), responses((status = 200, body = ViewerItems),(status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),(status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),(status = 401, description = "auth.unauthorized, caller.account_deleted, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
 (status = 402, description = "A caller policy limit refuses the read", body = ProblemDocument, content_type = "application/problem+json"),
 (status = 403, description = "caller.person_only, caller.browser_only, or a caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
 (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
