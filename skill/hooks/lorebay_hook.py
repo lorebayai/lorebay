@@ -1258,6 +1258,8 @@ def _render_other_agent_tasks(data: dict[str, Any], harness: str) -> str:
         f" · {task.get('agent_name', '')} · {_task_status_words(task)} · started {task.get('started', '')}"
         for task in others["items"]
     ]
+    if not lines and not others.get("more"):
+        return ""
 
     def render(kept: list[str], dropped: int) -> str:
         more = dropped + (others.get("more") or 0)
