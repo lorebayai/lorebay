@@ -1,0 +1,182 @@
+"use client";
+
+import { Notice } from "@lorebay/ui/notice";
+import type { PageWidget } from "@lorebay/ui/widget-grid";
+import { useRef, useState } from "react";
+
+import type { SpaceLayoutAnswer } from "../../api/layouts";
+import { newIdempotencyKey } from "../../shell/action-result";
+import type { SpaceLayout } from "../../views/spaces/spaces/space-layout-editor";
+import { saveLayoutAction } from "../actions/space-layout";
+import { networkResult } from "./network-result";
+import {
+  mergeLayout,
+  overviewCatalog,
+  overviewTemplates,
+  pageWidgets,
+} from "./overview-layout";
+
+type Editing = {
+  /** A new one starts the editor's draft over from `base`. */
+  session: number;
+  /** What the lead opened, or took with See theirs; a save is checked against its revision. */
+  base: SpaceLayoutAnswer;
+  conflict?: { title: string; revision: number; theirs: SpaceLayoutAnswer };
+  error?: string;
+  locked?: boolean;
+  saving?: boolean;
+};
+
+const unsaved = "Couldn't save the layout. Try again.";
+// Refusals that no later Save can pass while this editor is open.
+const lasting = [
+  "access.role_not_allowed",
+  "space.archived",
+  "space.held",
+] as const;
+
+const newest = (next: SpaceLayoutAnswer) => (old: SpaceLayoutAnswer) =>
+  next.revision >= old.revision ? next : old;
+
+const reveal = (node: HTMLElement | null) => {
+  node?.scrollIntoView({ block: "nearest" });
+};
+
+/** The Overview's layout: the newest saved one, and a lead's draft until it is saved. */
+export function useLayoutEditor({
+  layout,
+  namespace,
+  space,
+  released,
+  onEdit,
+}: {
+  layout: SpaceLayoutAnswer;
+  /** The namespace's and space's IDs. */
+  namespace: string;
+  space: string;
+  released: ReadonlySet<string>;
+  onEdit: () => void;
+}) {
+  const [saved, setSaved] = useState(layout);
+  const [served, setServed] = useState(layout);
+  if (served !== layout) {
+    setServed(layout);
+    setSaved(newest(layout));
+  }
+  const [editing, setEditing] = useState<Editing>();
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  // A Save nobody answered goes again under the same key, so it can't apply twice.
+  const attempt = useRef<{ payload: string; key: string }>(null);
+
+  const change = (next: Partial<Editing>) => {
+    setEditing((current) => current && { ...current, ...next });
+  };
+
+  async function submit(
+    draft: readonly PageWidget[],
+    template: string | undefined,
+    replaced: boolean,
+    conflict?: Editing["conflict"],
+  ) {
+    if (!editing || editing.saving) return;
+    const { base } = editing;
+    const picked = replaced
+      ? overviewTemplates.find(({ id }) => id === template)
+      : undefined;
+    const over = picked ?? conflict?.theirs ?? base;
+    const save = {
+      namespace,
+      space,
+      revision: (conflict ?? base).revision,
+      template: picked?.id,
+      widgets: mergeLayout(over.widgets, base.widgets, draft, released),
+    };
+    const payload = JSON.stringify(save);
+    const key =
+      attempt.current?.payload === payload
+        ? attempt.current.key
+        : newIdempotencyKey();
+    attempt.current = { payload, key };
+    change({ saving: true, error: undefined });
+    let result;
+    try {
+      result = await networkResult(() =>
+        saveLayoutAction({ ...save, idempotencyKey: key }),
+      );
+    } catch (error) {
+      change({ saving: false, conflict: undefined, error: unsaved });
+      throw error;
+    }
+    if (result.ok || result.code !== "unavailable") attempt.current = null;
+    if (result.ok) {
+      setSaved(newest(result.value));
+      setEditing(undefined);
+    } else if ("conflict" in result) {
+      change({ saving: false, conflict: result.conflict });
+    } else {
+      change({
+        saving: false,
+        conflict: undefined,
+        error: result.detail ?? unsaved,
+        locked: lasting.some((code) => code === result.code),
+      });
+    }
+  }
+
+  const editor: SpaceLayout["editor"] = editing && {
+    template: editing.base.template ?? undefined,
+    session: editing.session,
+    saving: editing.saving,
+    saveDisabled: editing.locked,
+    afterToolbar: editing.error && (
+      <Notice ref={reveal} tone="danger" role="alert">
+        {editing.error}
+      </Notice>
+    ),
+    cancel: () => {
+      setEditing(undefined);
+    },
+    save: (draft, template, replaced) => {
+      void submit(draft, template, replaced);
+    },
+    conflict: editing.conflict && {
+      title: editing.conflict.title,
+      dismiss: () => {
+        change({ conflict: undefined });
+      },
+      latest: () => {
+        const theirs = editing.conflict?.theirs;
+        if (!theirs || editing.saving) return;
+        setSaved(newest(theirs));
+        setEditing({ session: editing.session + 1, base: theirs });
+      },
+      overwrite: (draft, template, replaced) => {
+        void submit(draft, template, replaced, editing.conflict);
+      },
+    },
+    catalog: {
+      ...overviewCatalog(released),
+      galleryOpen,
+      onGallery: setGalleryOpen,
+      templatesOpen,
+      onTemplates: setTemplatesOpen,
+      onAdded: () => {},
+    },
+  };
+
+  return {
+    saved,
+    editing: Boolean(editing),
+    layout: {
+      items: pageWidgets((editing?.base ?? saved).widgets, released),
+      editor,
+      onEdit: () => {
+        onEdit();
+        setGalleryOpen(false);
+        setTemplatesOpen(false);
+        setEditing({ session: 0, base: saved });
+      },
+    },
+  };
+}
