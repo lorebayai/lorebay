@@ -11,11 +11,6 @@ import { isReleased } from "../../../../capabilities";
 import { routePath, type RouteId } from "../../../../routes";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
-  motionDuration,
-  motionReduced,
-  observeMotionReduction,
-} from "../../../../shell/list-motion";
-import {
   allowedRouteHref,
   followRouteLink,
   routeIsVisible,
@@ -45,14 +40,13 @@ import { Tile, type TileProps } from "@lorebay/ui/tile";
 import { WidgetFrame } from "@lorebay/ui/widget-frame";
 import { WidgetPage, type PageWidget } from "@lorebay/ui/widget-grid";
 import {
+  useCallback,
   useContext,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
   type ReactNode,
-  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { Ellipsis, Tag } from "lucide-react";
@@ -94,7 +88,7 @@ export type SpaceOverviewViewProps = {
   widgets: Readonly<Record<string, OverviewWidget | undefined>>;
   setup?: Omit<
     SetupCardProps,
-    "focusAfterExit" | "goalHref" | "connectHref"
+    "size" | "goalHref" | "connectHref" | "setupCardLine"
   > & { goalHref?: string };
   spaceBanner?: ReactNode;
   setupCardLine?: ReactNode;
@@ -200,78 +194,6 @@ function LoadingOverview({
   );
 }
 
-function OverviewSetup({
-  setup,
-  goalHref,
-  connectHref,
-  goalAction,
-  invite,
-  focusAfterExit,
-  setupCardLine,
-}: {
-  setup: NonNullable<SpaceOverviewViewProps["setup"]>;
-  goalHref: string;
-  connectHref: string;
-  goalAction?: ReactNode;
-  invite?: ReactNode;
-  focusAfterExit: RefObject<HTMLElement | null>;
-  setupCardLine?: ReactNode;
-}) {
-  const box = useRef<HTMLDivElement>(null);
-  const expanded = useRef(false);
-  const complete = setup.step === "complete";
-  const [hidden, setHidden] = useState(setup.defaultHidden ?? false);
-  useLayoutEffect(() => {
-    const element = box.current;
-    if (!element) return;
-    if (!complete) {
-      expanded.current = true;
-      delete element.dataset.complete;
-      return;
-    }
-    const settle = () => {
-      element.dataset.complete = "";
-    };
-    const duration =
-      expanded.current && !hidden && !motionReduced()
-        ? motionDuration(getComputedStyle(element), "--duration-slow")
-        : 0;
-    if (!duration) {
-      settle();
-      return;
-    }
-    const timer = window.setTimeout(finish, duration);
-    const stopWatching = observeMotionReduction(finish);
-    function cancel() {
-      window.clearTimeout(timer);
-      stopWatching();
-    }
-    function finish() {
-      cancel();
-      settle();
-    }
-    return cancel;
-  }, [complete, hidden]);
-
-  return (
-    <div className={css.setupSlot} ref={box} data-hidden={hidden || undefined}>
-      <SetupCard
-        {...setup}
-        goalHref={goalHref}
-        connectHref={connectHref}
-        focusAfterExit={focusAfterExit}
-        setupCardLine={setupCardLine}
-        onHiddenChange={(hidden) => {
-          setHidden(hidden);
-          setup.onHiddenChange?.(hidden);
-        }}
-      />
-      {!hidden && !complete && goalAction}
-      {!hidden && !complete && invite}
-    </div>
-  );
-}
-
 export function SpaceOverviewView(props: SpaceOverviewViewProps) {
   const inheritedBase = useContext(FrameWebBase);
   const base = props.webBase ?? inheritedBase;
@@ -372,6 +294,14 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     isReleased("layout_versions", navigation.released),
   );
   const next = useRef<HTMLDivElement>(null);
+  // The card leaves with the button that had focus, so the page takes it.
+  const keepFocus = useCallback((card: HTMLDivElement | null) => {
+    if (!card) return;
+    return () => {
+      if (card.contains(document.activeElement))
+        next.current?.focus({ preventScroll: true });
+    };
+  }, []);
   const [waitingAnchor, setWaitingAnchor] = useState<HTMLDivElement | null>(
     null,
   );
@@ -463,15 +393,17 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     </Link>
   );
   const setup = canWrite && props.setup && (
-    <OverviewSetup
-      setup={props.setup}
-      goalHref={goalHref ?? ""}
-      goalAction={goalAction}
-      connectHref={connectHref ?? ""}
-      invite={!setupInvite?.showInPeopleCount && invite}
-      focusAfterExit={next}
-      setupCardLine={props.setupCardLine}
-    />
+    <div className={css.setup} ref={keepFocus}>
+      <SetupCard
+        {...props.setup}
+        size={props.phone ? "S" : "L"}
+        goalHref={goalHref ?? ""}
+        connectHref={connectHref ?? ""}
+        setupCardLine={props.setupCardLine}
+      />
+      {goalAction}
+      {!setupInvite?.showInPeopleCount && invite}
+    </div>
   );
   const setupMenu = setup &&
     lead &&

@@ -1,25 +1,4 @@
-.fold {
-  display: grid;
-  grid-template-rows: 1fr;
-  transition:
-    grid-template-rows var(--duration-slow) var(--easing-out),
-    opacity var(--setup-card-fade-size) var(--easing-button-hover),
-    visibility var(--duration-slow) var(--easing-button-hover);
-}
-
-.fold[data-collapsed] {
-  grid-template-rows: 0fr;
-  visibility: hidden;
-  opacity: 0;
-}
-
-.foldContent {
-  min-height: 0;
-  overflow: clip;
-  overflow-clip-margin: var(--space-xs);
-}
-
-.foldContent > section {
+.tray {
   margin-bottom: var(--space-md);
 }
 
@@ -215,6 +194,31 @@
   transition: transform var(--duration-popover) var(--easing-out);
 }
 
+.quiet {
+  width: 100%;
+}
+
+.quiet > span:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.quietNote {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  text-align: end;
+}
+
+.quiet[data-open] .quietNote,
+.contents[data-size="S"] .quietNote {
+  display: none;
+}
+
+.quietPanel {
+  display: grid;
+  gap: 14px;
+}
+
 .go[data-open] .chevron {
   transform: rotate(90deg);
 }
@@ -263,7 +267,8 @@
 
 @container setup-steps (width >= 672px) {
   .contents[data-size="L"] .steps {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
     gap: 0 28px;
   }
 
@@ -277,6 +282,15 @@
     grid-column: 2;
     justify-self: start;
   }
+}
+
+.contents[data-card][data-size="S"] .action {
+  grid-column: 1 / -1;
+  justify-self: stretch;
+}
+
+.contents[data-card][data-size="S"] .action > button {
+  flex: 1;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -298,12 +312,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fold,
   .chevron {
     transition: none;
   }
 }
 
-:global(:root[data-motion="reduce"]) :is(.fold, .chevron) {
+:global(:root[data-motion="reduce"]) .chevron {
   transition: none;
 }

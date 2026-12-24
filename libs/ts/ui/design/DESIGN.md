@@ -2687,7 +2687,6 @@ components:
   setup-card-marker-outline: {width: 1.5px}
   setup-card-small-icon: {size: 14px}
   setup-card-progress: {width: 220px}
-  setup-card-fade: {size: 200ms}
   setup-card-story: {width: 1160px}
   setup-card-phone: {width: 338px}
   feed-card-figure: {width: 300px}

@@ -334,7 +334,6 @@ function AgentSetup({
             joinPrompt={join.target.prompt}
             connectHref={empty.connectHref}
             goalHref={empty.goalHref}
-            focusAfterExit={section}
             onConnect={join.onConnect}
             setupCardLine={setupCardLine}
           />
