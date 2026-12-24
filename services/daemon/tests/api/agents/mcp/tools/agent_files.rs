@@ -174,6 +174,7 @@ async fn call_upload_agent_file_fails_with_error_result_when_name_is_empty() {
         json!({"description":"Valid"}),
         json!({"name":"report.txt","description":"Valid","size":-1}),
         json!({"name":"report.txt","description":"Valid","size":0.5}),
+        json!({"name":"report.txt","description":"Valid","sent":0}),
     ] {
         let mut arguments = json!({"task_id":task["task_id"],"size":0});
         arguments
