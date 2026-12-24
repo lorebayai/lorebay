@@ -304,9 +304,15 @@ async fn read_lookups(
         .map(|id| id.to_string())
         .collect();
     let people = Vec::from_iter(people);
+    let by_an_agent = proposals.iter().any(|row| row.requester_agent_id.is_some());
+    let agents = if by_an_agent || !relays.is_empty() {
+        agent_names(transaction, &[space]).await?
+    } else {
+        HashMap::new()
+    };
     Ok(Lookups {
         people: people_names(transaction, tenant, &people).await?,
-        agents: agent_names(transaction, &[space]).await?,
+        agents,
         requests,
         proposals,
         relays,
