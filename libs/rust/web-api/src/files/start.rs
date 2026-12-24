@@ -195,8 +195,9 @@ impl StartRequest {
         Ok(Some(bytes))
     }
 
-    /// The file this start declares; `counted` is the size of the content it came with.
-    fn file(self, counted: Option<u64>) -> Result<NewAgentFileStore, ApiProblem> {
+    /// The file this start declares; `content` it came with is counted for its size.
+    fn file(self, content: Option<&[u8]>) -> Result<NewAgentFileStore, ApiProblem> {
+        let counted = content.map(|bytes| bytes.len() as u64);
         let size = counted.or(self.size).ok_or_else(|| {
             ApiProblem::invalid("size", "required", "`size` is required without content.")
         })?;
@@ -273,9 +274,7 @@ pub(super) async fn start<S: WebApiState>(
     if let Some(problem) = store_start_upload_refusal(state.library(), content.is_some()) {
         return Err(problem.into());
     }
-    let input = request
-        .clone()
-        .file(content.as_ref().map(|bytes| bytes.len() as u64))?;
+    let input = request.clone().file(content.as_deref())?;
     if input.size > lorebay_core::STORE_SIZE_LIMIT {
         return Err(lorebay_core::AgentFileError::FileTooLarge.into());
     }
