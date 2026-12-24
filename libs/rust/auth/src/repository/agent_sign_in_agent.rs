@@ -99,8 +99,9 @@ impl<C: ConnectionTrait> AgentSignInAgentRepository<'_, C> {
             .all(self.connection)
             .await
     }
-    pub async fn delete_by_sign_in_ids(&self, ids: &[Uuid]) -> Result<(), DbErr> {
+    pub async fn delete_by_sign_in_ids(&self, tenant: Uuid, ids: &[Uuid]) -> Result<(), DbErr> {
         Entity::delete_many()
+            .filter(Column::TenantId.eq(tenant))
             .filter(Column::AgentSignInId.is_in(ids.iter().copied()))
             .exec(self.connection)
             .await?;

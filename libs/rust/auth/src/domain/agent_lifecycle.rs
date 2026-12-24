@@ -118,7 +118,7 @@ async fn remove_lapsed_owner(
     AgentSignInAgentRepository::builder()
         .connection(&transaction)
         .build()
-        .delete_by_sign_in_ids(&lapsed)
+        .delete_by_sign_in_ids(tenant, &lapsed)
         .await?;
     let removed = repository.delete_by_ids(&lapsed).await?;
     let records = lapsed
