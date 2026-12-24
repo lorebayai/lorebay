@@ -56,50 +56,30 @@ impl AppRefusal {
     }
 
     pub(crate) fn message(self, host: Option<&str>) -> Message {
-        let site = |host: &str| MessageValue::Text(host.to_owned());
-        match (self, host) {
-            (Self::Address, _) => message!(messages, "sign-in-app-refused-address"),
-            (Self::ClientIdMismatch, Some(host)) => message!(
+        let Some(host) = host else {
+            return message!(messages, "sign-in-app-refused-address");
+        };
+        let site = MessageValue::Text(host.to_owned());
+        match self {
+            Self::Address => message!(messages, "sign-in-app-refused-address"),
+            Self::ClientIdMismatch => message!(
                 messages,
                 "sign-in-app-refused-client-id-mismatch",
-                host = site(host)
+                host = site
             ),
-            (Self::ClientIdMismatch, None) => {
-                message!(messages, "sign-in-app-refused-client-id-mismatch-no-host")
-            }
-            (Self::InvalidDocument, Some(host)) => message!(
+            Self::InvalidDocument => message!(
                 messages,
                 "sign-in-app-refused-invalid-document",
-                host = site(host)
+                host = site
             ),
-            (Self::InvalidDocument, None) => {
-                message!(messages, "sign-in-app-refused-invalid-document-no-host")
-            }
-            (Self::RedirectUriNotListed, Some(host)) => message!(
+            Self::RedirectUriNotListed => message!(
                 messages,
                 "sign-in-app-refused-redirect-uri-not-listed",
-                host = site(host)
+                host = site
             ),
-            (Self::RedirectUriNotListed, None) => message!(
-                messages,
-                "sign-in-app-refused-redirect-uri-not-listed-no-host"
-            ),
-            (Self::Response, Some(host)) => {
-                message!(messages, "sign-in-app-refused-response", host = site(host))
-            }
-            (Self::Response, None) => message!(messages, "sign-in-app-refused-response-no-host"),
-            (Self::TooLarge, Some(host)) => {
-                message!(messages, "sign-in-app-refused-too-large", host = site(host))
-            }
-            (Self::TooLarge, None) => message!(messages, "sign-in-app-refused-too-large-no-host"),
-            (Self::Unreachable, Some(host)) => message!(
-                messages,
-                "sign-in-app-refused-unreachable",
-                host = site(host)
-            ),
-            (Self::Unreachable, None) => {
-                message!(messages, "sign-in-app-refused-unreachable-no-host")
-            }
+            Self::Response => message!(messages, "sign-in-app-refused-response", host = site),
+            Self::TooLarge => message!(messages, "sign-in-app-refused-too-large", host = site),
+            Self::Unreachable => message!(messages, "sign-in-app-refused-unreachable", host = site),
         }
     }
 }

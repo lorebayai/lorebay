@@ -98,13 +98,31 @@ pub(crate) enum DeviceError {
 impl DeviceError {
     pub(crate) fn message(&self) -> Message {
         match self {
+            Self::Caller(error) => error.message(),
+            Self::Idempotency(error) => error.message(),
             Self::NamespaceRequired => {
                 message!(messages, "auth-validation-failed-namespace-required")
             }
             Self::NamespaceUnexpected => {
                 message!(messages, "auth-validation-failed-namespace-unexpected")
             }
-            _ => Message::default(),
+            Self::Tenant(error) => error.message(),
+            Self::AccessDenied
+            | Self::AccountDeleted
+            | Self::AuthorizationPending
+            | Self::Database(_)
+            | Self::ExpiredToken
+            | Self::Internal(_)
+            | Self::InvalidClient
+            | Self::InvalidDeviceName
+            | Self::InvalidGrant
+            | Self::InvalidTarget
+            | Self::InvalidUserCode
+            | Self::Login(_)
+            | Self::NamespaceNotFound
+            | Self::RateLimit(_)
+            | Self::SlowDown
+            | Self::Unauthorized => Message::default(),
         }
     }
 }

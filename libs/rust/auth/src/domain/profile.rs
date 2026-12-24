@@ -77,9 +77,13 @@ pub enum ProfileError {
 impl ProfileError {
     pub(crate) fn message(&self) -> Message {
         match self {
+            Self::Caller(error) => error.message(),
+            Self::Idempotency(error) => error.message(),
             Self::InvalidTimeZone => time_zone_message(),
+            Self::Person(error) => error.message(),
+            Self::Tenant(error) => error.message(),
             Self::UsernameFixed => message!(messages, "profile-username-fixed"),
-            _ => Message::default(),
+            Self::AccountDeleted | Self::NotFound | Self::Unavailable(_) => Message::default(),
         }
     }
 }

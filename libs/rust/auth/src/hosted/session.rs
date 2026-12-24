@@ -75,10 +75,9 @@ pub(crate) enum HostedSessionError {
 impl HostedSessionError {
     pub(crate) fn message(&self) -> Message {
         match self {
+            Self::Inbound(error) => error.message(),
             Self::RecoveryExpiry => message!(messages, "auth-validation-failed-recovery-expiry"),
-            Self::Inbound(_) | Self::Internal(_) | Self::SessionEnded | Self::Unauthorized => {
-                Message::default()
-            }
+            Self::Internal(_) | Self::SessionEnded | Self::Unauthorized => Message::default(),
         }
     }
 }

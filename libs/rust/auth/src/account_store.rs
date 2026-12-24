@@ -151,7 +151,13 @@ impl AccountChangeError {
             Self::PasswordRule { sentence } => sentence.clone(),
             Self::PasswordUnchanged => message!(messages, "password-unchanged"),
             Self::ProviderSignInRequired => message!(messages, "session-provider-sign-in-required"),
-            _ => Message::default(),
+            Self::AccountDeleted
+            | Self::KeyExpired
+            | Self::KeyReused
+            | Self::NotFound
+            | Self::PlatformFailure
+            | Self::Unsettled
+            | Self::Unsupported => Message::default(),
         }
     }
 }

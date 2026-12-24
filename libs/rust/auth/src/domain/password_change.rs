@@ -66,8 +66,11 @@ pub(crate) enum PasswordChangeError {
 impl PasswordChangeError {
     pub(crate) fn message(&self) -> Message {
         match self {
+            Self::Caller(error) => error.message(),
+            Self::Idempotency(error) => error.message(),
+            Self::Store(error) => error.message(),
             Self::Unproven => message!(messages, "auth-session-fresh-sign-in-required-recovery"),
-            _ => Message::default(),
+            Self::AccountDeleted | Self::NotFound | Self::Unavailable(_) => Message::default(),
         }
     }
 }

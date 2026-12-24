@@ -40,8 +40,8 @@ use crate::{
     messages, normalized_address,
 };
 
-pub(crate) const PASSWORD_MIN_CHARS: usize = 12;
-pub(crate) const PASSWORD_MAX_CHARS: usize = 128;
+const PASSWORD_MIN_CHARS: usize = 12;
+const PASSWORD_MAX_CHARS: usize = 128;
 
 /// Keeps local account credentials in the server's database.
 pub struct DatabaseAccounts {

@@ -95,9 +95,17 @@ pub(crate) enum StepUpError {
 impl StepUpError {
     pub(crate) fn message(&self) -> Message {
         match self {
+            Self::Caller(error) => error.message(),
+            Self::Idempotency(error) => error.message(),
+            Self::Inbound(error) => error.message(),
             Self::MissingPassword => message!(messages, "auth-validation-failed-password-required"),
             Self::PasswordMismatch => message!(messages, "step-up-password-mismatch"),
-            _ => Message::default(),
+            Self::Request(error) => error.message(),
+            Self::AccountDeleted
+            | Self::Database(_)
+            | Self::Internal(_)
+            | Self::Locked { .. }
+            | Self::NotFound => Message::default(),
         }
     }
 }
