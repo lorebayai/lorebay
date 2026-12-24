@@ -10,6 +10,7 @@ use lorebay_core::{
     require_suggestions, restore_space_layout, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteOutcome, WriteResult, idempotency_layer};
+use lorebay_messages::{Message, message};
 use lorebay_problem::ProblemDocument;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -19,7 +20,7 @@ use utoipa::ToSchema;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, LayoutCaller};
 use crate::idempotency::{keyed_write, resolve_write_space, resolve_write_space_with_role};
 use crate::problems::ApiProblem;
-use crate::{ApiCaller, WebApiState};
+use crate::{ApiCaller, WebApiState, messages};
 
 const HIDE_SETUP_CARD: &str = "/namespaces/{namespace}/spaces/{space}/setup-card/hide";
 const LAYOUT: &str = "/namespaces/{namespace}/spaces/{space}/layout";
@@ -229,7 +230,8 @@ pub(crate) async fn hide<S: WebApiState>(
     key: Option<IdempotencyKey>,
     request: Request,
 ) -> Result<Response, ApiProblem> {
-    let change: SetupCardChange = body(&state, request, "Send what to hide, and for whom.").await?;
+    let shape = message!(messages, "setup-card-hide-body");
+    let change: SetupCardChange = body(&state, request, shape).await?;
     if change.for_everyone {
         require_dismissal(state.library(), &caller, &path.space).await?;
     }
@@ -263,7 +265,7 @@ async fn require_dismissal(
 async fn body<S: WebApiState, T: DeserializeOwned>(
     state: &S,
     request: Request,
-    message: &'static str,
+    message: impl Into<Message>,
 ) -> Result<T, ApiProblem> {
     let ApiJson(value) = ApiJson::<Value>::from_request(request, state).await?;
     serde_json::from_value(value).map_err(|_| ApiProblem::invalid("body", "invalid", message))
