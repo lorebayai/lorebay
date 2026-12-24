@@ -84,6 +84,8 @@ export function signInNotice(
 
 export type SignInViewProps = {
   entry?: AccountEntry;
+  /** An export asked for this sign-in: a fresh one, or one to download it. */
+  forExport?: "again" | "download";
   providers: readonly AccountProvider[];
   methods: AccountMethods;
   /** The account store takes no username with a password. */
@@ -115,8 +117,18 @@ export type SignInViewProps = {
   challengeField?: ReactNode;
 };
 
+function signInTitle(
+  entry: AccountEntry | undefined,
+  forExport: SignInViewProps["forExport"],
+): string {
+  if (forExport === "again") return "Sign in again to export";
+  if (forExport === "download") return "Sign in to download this export";
+  return entry?.returnTo ? "Sign in to open this link" : "Sign in to Lorebay";
+}
+
 export function SignInView({
   entry,
+  forExport,
   providers,
   methods,
   emailOnly,
@@ -202,9 +214,7 @@ export function SignInView({
 
   return (
     <AccountAuthPanel
-      title={
-        entry?.returnTo ? "Sign in to open this link" : "Sign in to Lorebay"
-      }
+      title={signInTitle(entry, forExport)}
       notice={refusalNotice ?? notice}
       noticeBeforeProviders={
         !offline && (refusal?.kind === "allowlist" || refusal?.kind === "ended")

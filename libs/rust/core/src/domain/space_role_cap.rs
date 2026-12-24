@@ -7,6 +7,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use super::agent_departure::end_sponsored_work_in_spaces;
+use super::preview_passing_goals;
 use super::request_routing::{PlannedRoster, pass_ineligible_requests, preview_passing_requests};
 use super::space_state::{SpaceEntry, open_locked_space};
 use super::stored::stored_time;
@@ -16,9 +17,9 @@ use crate::operation::object_refs;
 use crate::repository::active_space_holds;
 use crate::repository::{MemberRepository, PersonRepository, SpaceRepository};
 use crate::{
-    AgentMembershipEffect, AgentRemovalPreview, CallerError, PassingRequestsPreview, Person,
-    Preview, PreviewPerson, Refusal, SpaceRole, TenantError, TenantKind, Write, WriteAsk,
-    WriteOperation, WriteSubject, lock_tenant_for_person_change,
+    AgentMembershipEffect, AgentRemovalPreview, CallerError, PassingGoalPreview,
+    PassingRequestsPreview, Person, Preview, PreviewPerson, Refusal, SpaceRole, TenantError,
+    TenantKind, Write, WriteAsk, WriteOperation, WriteSubject, lock_tenant_for_person_change,
     preview_sponsored_agent_departures,
 };
 
@@ -87,6 +88,7 @@ pub struct CappedSpacePreview {
     pub from: SpaceRole,
     pub to: SpaceRole,
     pub new_owners: Vec<PreviewPerson>,
+    pub goals: Vec<PassingGoalPreview>,
     pub agents: Vec<AgentRemovalPreview>,
     pub requests: Vec<PassingRequestsPreview>,
 }
@@ -361,6 +363,8 @@ async fn preview_change(
     change: &CapChange,
     host: Preview,
 ) -> Result<SpaceRoleCapPreview, SpaceRoleCapError> {
+    // Goals come before agents' work, so a list takes its locks in the write's order.
+    let mut goals = preview_cap_goals(write, tenant, person.id, change).await?;
     let now = write.pick_now().await?;
     let mut spaces = Vec::new();
     let person_id = person.id.to_string();
@@ -405,6 +409,7 @@ async fn preview_change(
             from: space.from,
             to,
             new_owners,
+            goals: goals.remove(&space_id).unwrap_or_default(),
             agents,
             requests,
         });
@@ -415,6 +420,27 @@ async fn preview_change(
         lines: host.lines,
         refusal: host.refusal,
     })
+}
+
+async fn preview_cap_goals(
+    write: &Write<'_>,
+    tenant: &str,
+    person: Uuid,
+    change: &CapChange,
+) -> Result<BTreeMap<Uuid, Vec<PassingGoalPreview>>, SpaceRoleCapError> {
+    let mut goals = BTreeMap::new();
+    for space in change.spaces.iter().filter(|space| space.lowered()) {
+        let space_id = space.member.space_id;
+        let (promotions, _) = preview_owners(&space.successors, &change.people)?;
+        let lowered = PlannedRoster::Lowered {
+            to: space.roles.authorized(),
+            new_owners: &promotions,
+        };
+        let departing = (person, None);
+        let passing = preview_passing_goals(write, tenant, space_id, departing, lowered).await?;
+        goals.insert(space_id, passing);
+    }
+    Ok(goals)
 }
 
 type PreviewOwners = (Vec<(Uuid, SpaceRole)>, Vec<PreviewPerson>);

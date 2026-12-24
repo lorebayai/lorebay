@@ -23,6 +23,7 @@ mod confirm_link;
 mod consumers;
 mod data_directory;
 mod delivery;
+mod digest_sections;
 mod discovery;
 #[expect(
     clippy::arbitrary_source_item_ordering,

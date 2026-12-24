@@ -699,7 +699,7 @@ async fn remove_agent_and_remove_member_list_goals_that_lose_their_agent() {
 }
 
 /// Quill pursues a goal in Team, and another in a Private space alice isn't in.
-async fn pursue_in_two_spaces(f: &Fixture) -> Caller {
+async fn pursue_in_two_spaces(f: &Fixture) -> (Caller, String) {
     let (sam, quill) = sam_and_quill(f).await;
     pursue(&f.state, &quill, "G-1").await.unwrap();
     let private = NewSpace::new("Quiet".into(), None)
@@ -719,13 +719,13 @@ async fn pursue_in_two_spaces(f: &Fixture) -> Caller {
         .run_write(async |write| pursue_goal(write, &quill, target).await)
         .await
         .unwrap();
-    sam
+    (sam, slug)
 }
 
 #[tokio::test]
 async fn remove_person_and_role_cap_count_goals_that_lose_their_agent() {
     databases(async |f| {
-        let sam = pursue_in_two_spaces(f).await;
+        let (sam, private) = pursue_in_two_spaces(f).await;
 
         let transaction = f.database.begin().await.unwrap();
         let removal =
@@ -735,6 +735,10 @@ async fn remove_person_and_role_cap_count_goals_that_lose_their_agent() {
         assert_eq!(removal.agents[0].goals_released, 1);
         assert_eq!(removal.private_work.unwrap().goals_released, 1);
 
+        // Capping sam needs someone to take the goal they hold there.
+        add_space_member(&f.state, &sam, &private, "alice", SpaceRole::Admin)
+            .await
+            .unwrap();
         let cap = SpaceRoleCapInput::new(Some(SpaceRole::Viewer), "Team policy").unwrap();
         let tenant = &f.person.tenant_id;
         let refused = f

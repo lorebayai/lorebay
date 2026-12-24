@@ -13,6 +13,7 @@ const spacePin = z.object({
   version: z.object({ number: z.number().int().positive() }).nullable(),
   /** The newest version above the pinned one. */
   newer: z.number().int().positive().nullable(),
+  pinned_by: z.object({ id: z.string(), name: z.string() }),
 });
 
 export type SpacePin = z.output<typeof spacePin>;
@@ -30,6 +31,20 @@ export const listSpacePins = endpoint({
     items: z.array(spacePin),
     next_cursor: z.string().nullable(),
   }),
+  surface: "pins",
+  caller: "web_session",
+});
+
+export const removeSpacePin = endpoint({
+  method: "DELETE",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/pins/{record}",
+  input: z.object({
+    namespace: z.string(),
+    space: z.string(),
+    /** The pinned target's ID. */
+    record: z.string(),
+  }),
+  answer: z.object({ outcome: z.literal("done") }),
   surface: "pins",
   caller: "web_session",
 });

@@ -116,20 +116,24 @@ impl TypeHandler for TaskNotice {
         let agent = context
             .name(Some(fields.uuid(AGENT_ID)?))
             .unwrap_or("your agent");
+        let named = context.task_names.name(task)?;
         let words = match self {
             Self::Finished => match fields.text(STATE)? {
-                moments::DONE => format!("{agent} delivered a result on {task} · {space}"),
-                moments::FAILED => format!("{agent}'s {task} failed · {space}"),
+                moments::DONE => format!("{agent} delivered a result on {named} · {space}"),
+                moments::FAILED => format!("{agent}'s {named} failed · {space}"),
                 _ => return None,
             },
             Self::Canceled => {
                 let actor = context
                     .name(fields.optional_uuid(ACTOR_PERSON_ID)?)
                     .unwrap_or("someone");
-                format!("{actor} canceled {agent}'s {task} · {space}")
+                format!("{actor} canceled {agent}'s {named} · {space}")
             }
             Self::Verdict => {
-                format!("{} · {space}", verdict_words(fields, context, agent, task)?)
+                format!(
+                    "{} · {space}",
+                    verdict_words(fields, context, agent, named)?
+                )
             }
         };
         let action = Action {

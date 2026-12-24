@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::moments::{ACTOR_PERSON_ID, SPACE_ID};
 use super::{
     Action, EmailRule, Fields, NotificationClass, NotificationType, RenderContext, RenderedText,
-    TypeHandler, UpdateKind, moments,
+    TaskNames, TypeHandler, UpdateKind, moments,
 };
 
 pub(crate) const SPACES_REMOVED: &str = "spaces.removed";
@@ -105,7 +105,7 @@ impl TypeHandler for SpaceNotice {
                 if actor_id.is_some() {
                     words.push_str(&format!(" by {}", actor.unwrap_or("someone")));
                 }
-                if let Some(note) = canceled_note(&canceled_keys(fields)) {
+                if let Some(note) = canceled_note(&canceled_keys(fields), &context.task_names) {
                     words.push_str(&note);
                 }
                 Some(RenderedText::sentence(
@@ -125,11 +125,16 @@ impl TypeHandler for SpaceNotice {
 }
 
 /// One whole phrase per count, so each can move to a message catalog.
-pub(super) fn canceled_note(keys: &[&str]) -> Option<String> {
-    match keys {
-        [] => None,
-        [key] => Some(format!(" · your agent's {key} canceled")),
-        keys => Some(format!(" · your agents' {} canceled", join_keys(keys))),
+pub(super) fn canceled_note(keys: &[&str], names: &TaskNames) -> Option<String> {
+    match (keys, names) {
+        ([], _) => None,
+        ([key], TaskNames::Keys) => Some(format!(" · your agent's {key} canceled")),
+        (keys, TaskNames::Keys) => Some(format!(" · your agents' {} canceled", join_keys(keys))),
+        // The reader can no longer open them, so a digest has no title to give.
+        ([_], TaskNames::Titles(_)) => Some(" · your agent's task canceled".into()),
+        (keys, TaskNames::Titles(_)) => {
+            Some(format!(" · {} of your agents' tasks canceled", keys.len()))
+        }
     }
 }
 

@@ -4,6 +4,7 @@ import { useId, useState } from "react";
 import {
   SignInView,
   type SignInRefusal,
+  type SignInViewProps,
 } from "../../views/account/accounts/sign-in/sign-in-view";
 import type {
   AccountMethods,
@@ -53,6 +54,7 @@ function signInRefusal(
 export function SignInClient({
   action,
   entry,
+  forExport,
   methods,
   emailOnly,
   providers,
@@ -67,6 +69,7 @@ export function SignInClient({
     form: FormData,
   ) => Promise<SignInResult>;
   entry: AccountEntry;
+  forExport?: SignInViewProps["forExport"];
   methods: AccountMethods;
   emailOnly: boolean;
   providers: readonly AccountProvider[];
@@ -146,6 +149,7 @@ export function SignInClient({
           <SignInView
             key={entryEmail}
             entry={{ ...entry, email: entryEmail }}
+            forExport={forExport}
             initialDraft={{ login }}
             busy={busy}
             challenge={challenge}
