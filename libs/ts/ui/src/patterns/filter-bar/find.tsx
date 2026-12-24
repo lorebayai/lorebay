@@ -1,6 +1,13 @@
 "use client";
 
-import { useState, type ReactElement, type ReactNode } from "react";
+import {
+  useImperativeHandle,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { Button } from "../../primitives/button";
 import {
   Combobox,
@@ -48,8 +55,13 @@ export function useFind(find: FilterFind, immediate = false) {
     },
     { immediate },
   );
+  // The hook keeps the last items through a failure; they answer another search.
+  const [stale, setStale] = useState(false);
+  const failed = options.status === "error";
+  if (options.status !== "loading" && stale !== failed) setStale(failed);
   return {
     ...options,
+    items: stale || failed ? [] : options.items,
     typed,
     type(next: string, composing?: boolean) {
       setTyped(next);
@@ -59,6 +71,8 @@ export function useFind(find: FilterFind, immediate = false) {
 }
 
 export type Find = ReturnType<typeof useFind>;
+
+type FindSearch = Find["setQuery"];
 
 /** What the search says under its options, read out when it changes. */
 export function FindNote({
@@ -117,36 +131,32 @@ export function FindMenu({
   trigger: ReactElement;
   children: ReactNode;
 }) {
-  const found = useFind(find);
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
-  const [input, setInput] = useState<HTMLInputElement | null>(null);
-  const [retry, setRetry] = useState<HTMLButtonElement | null>(null);
-  const failed = found.status === "error";
-  const items = failed ? [] : found.items;
-  // The chosen one stays in reach when the first options don't hold it.
-  const missing =
-    chosen &&
-    (failed || !found.query.trim()) &&
-    !items.some(({ value }) => value === chosen.value);
-  const rows = missing ? [chosen, ...items] : items;
+  const [typed, setTyped] = useState("");
+  const [opening, setOpening] = useState(0);
+  const search = useRef<FindSearch>(null);
   return (
     <Combobox
       filter={false}
       presentation="popover"
       value={chosen?.value ?? null}
       itemToLabel={(value) =>
-        rows.find((option) => option.value === value)?.label ?? value
+        (value === chosen?.value ? chosen.label : undefined) ?? value
       }
       onValueChange={(value, details) => {
         if (details.reason === "item-press" && value !== null) onChoose(value);
       }}
-      query={found.typed}
+      query={typed}
       onQueryChange={(next, details) => {
-        if (details.reason === "input-change")
-          found.type(next, details.composing);
+        if (details.reason !== "input-change") return;
+        setTyped(next);
+        search.current?.(next, details);
       }}
       onOpenChange={(open) => {
-        if (open) found.type("");
+        if (open) {
+          setTyped("");
+          setOpening(opening + 1);
+        }
         onOpenChange?.(open);
       }}
     >
@@ -159,55 +169,94 @@ export function FindMenu({
         {children}
       </ComboboxTrigger>
       <ComboboxContent anchor={anchor} aria-label={label}>
-        <ComboboxInput
-          ref={setInput}
-          autoFocus
-          aria-label={find.label}
-          placeholder={find.label}
-          onKeyDown={(event) => {
-            // The SDK treats Tab from its search as dismissal, even with a button below.
-            if (event.key !== "Tab" || event.shiftKey || !retry) return;
-            event.preventDefault();
-            retry.focus();
-          }}
-        />
-        <ComboboxList aria-label={label}>
-          {rows.map((option) => (
-            <ComboboxItem
-              key={option.value}
-              value={option.value}
-              label={option.label ?? option.value}
-              trailing={
-                option.detail && (
-                  <span className={styles.detail}>{option.detail}</span>
-                )
-              }
-            />
-          ))}
-        </ComboboxList>
-        <FindNote
+        <FindResults
+          key={opening}
+          ref={search}
+          label={label}
           find={find}
-          found={found}
-          render={(note) => (
-            <ComboboxStatus className={styles.status}>{note}</ComboboxStatus>
-          )}
+          chosen={chosen}
         />
-        {failed && (
-          <Button
-            ref={setRetry}
-            className={styles.retry}
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              // The button leaves with the failure, so focus goes back first.
-              input?.focus();
-              found.reload();
-            }}
-          >
-            Try again
-          </Button>
-        )}
       </ComboboxContent>
     </Combobox>
+  );
+}
+
+/** The popup's search, mounted anew for each opening; unmounting ends its load. */
+function FindResults({
+  ref,
+  label,
+  find,
+  chosen,
+}: {
+  ref: Ref<FindSearch>;
+  label: string;
+  find: FilterFind;
+  chosen: FilterOption | undefined;
+}) {
+  const found = useFind(find, true);
+  const { setQuery } = found;
+  useImperativeHandle(ref, () => setQuery, [setQuery]);
+  const [input, setInput] = useState<HTMLInputElement | null>(null);
+  const [retry, setRetry] = useState<HTMLButtonElement | null>(null);
+  const failed = found.status === "error";
+  // The chosen one stays in reach when the first options don't hold it.
+  const missing =
+    chosen &&
+    (failed || !found.query.trim()) &&
+    !found.items.some(({ value }) => value === chosen.value);
+  const rows = missing ? [chosen, ...found.items] : found.items;
+  return (
+    <>
+      <ComboboxInput
+        ref={setInput}
+        autoFocus
+        aria-label={find.label}
+        placeholder={find.label}
+        onKeyDown={(event) => {
+          // The SDK treats Tab from its search as dismissal, even with a button below.
+          const { key, shiftKey, altKey, ctrlKey, metaKey } = event;
+          const modified = shiftKey || altKey || ctrlKey || metaKey;
+          if (key !== "Tab" || modified || !retry) return;
+          event.preventDefault();
+          retry.focus();
+        }}
+      />
+      <ComboboxList aria-label={label}>
+        {rows.map((option) => (
+          <ComboboxItem
+            key={option.value}
+            value={option.value}
+            label={option.label ?? option.value}
+            trailing={
+              option.detail && (
+                <span className={styles.detail}>{option.detail}</span>
+              )
+            }
+          />
+        ))}
+      </ComboboxList>
+      <FindNote
+        find={find}
+        found={found}
+        render={(note) => (
+          <ComboboxStatus className={styles.status}>{note}</ComboboxStatus>
+        )}
+      />
+      {failed && (
+        <Button
+          ref={setRetry}
+          className={styles.retry}
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            // The button leaves with the failure, so focus goes back first.
+            input?.focus();
+            found.reload();
+          }}
+        >
+          Try again
+        </Button>
+      )}
+    </>
   );
 }

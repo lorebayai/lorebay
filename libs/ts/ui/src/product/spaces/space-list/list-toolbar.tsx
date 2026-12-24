@@ -1,7 +1,7 @@
 "use client";
 
 import { ListFilter } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Button } from "../../../primitives/button";
 import { Checkbox, CheckboxIndicator } from "../../../primitives/checkbox";
 import { RadioGroup, RadioOption } from "../../../primitives/radio-group";
@@ -167,6 +167,7 @@ function PhoneToolbar({
   children,
 }: PhoneListToolsProps & { children?: ReactNode }) {
   const [draft, setDraft] = useState(filters);
+  const [opening, setOpening] = useState(0);
   const [order, setOrder] = useState(sort);
   const [grouped, setGrouped] = useState(grouping?.value);
   const active = Object.values(filters).reduce(
@@ -214,6 +215,7 @@ function PhoneToolbar({
         <PhoneSheet
           onOpenChange={(open) => {
             if (open) {
+              setOpening(opening + 1);
               setDraft(filters);
               setOrder(sort);
               setGrouped(grouping?.value);
@@ -296,6 +298,7 @@ function PhoneToolbar({
                       <legend>{field.label}</legend>
                       {field.find ? (
                         <FoundOptions
+                          key={opening}
                           find={field.find}
                           chosen={field.options.filter(({ value }) =>
                             filters[field.id]?.includes(value),
@@ -380,7 +383,7 @@ function OptionRow({
   );
 }
 
-/** A searching field's rows; it mounts with the sheet, so each opening loads. */
+/** A searching field's rows, mounted anew for each opening of the sheet. */
 function FoundOptions({
   find,
   chosen,
@@ -394,9 +397,10 @@ function FoundOptions({
   row: (option: FilterOption) => ReactNode;
 }) {
   const found = useFind(find, true);
+  const input = useRef<HTMLInputElement>(null);
   const [seen, setSeen] = useState<readonly FilterOption[]>([]);
   const failed = found.status === "error";
-  const items = failed ? [] : found.items;
+  const { items } = found;
   const unlisted = (option: FilterOption, list: readonly FilterOption[]) =>
     !list.some(({ value }) => value === option.value);
   // A selection stays in sight after a new search stops listing it.
@@ -408,7 +412,11 @@ function FoundOptions({
     !failed && found.query.trim()
       ? []
       : [
-          ...chosen,
+          // The loaded entry has the name and, between namesakes, the username.
+          ...chosen.map(
+            (option) =>
+              items.find(({ value }) => value === option.value) ?? option,
+          ),
           ...seen.filter(
             (option) =>
               selected.includes(option.value) &&
@@ -423,6 +431,7 @@ function FoundOptions({
   return (
     <>
       <SearchField
+        inputRef={input}
         label={find.label}
         placeholder={find.label}
         value={found.typed}
@@ -443,6 +452,8 @@ function FoundOptions({
           size="touch"
           variant="ghost"
           onClick={() => {
+            // The button leaves with the failure, so focus goes back first.
+            input.current?.focus();
             found.reload();
           }}
         >

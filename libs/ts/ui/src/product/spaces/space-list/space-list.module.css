@@ -788,6 +788,7 @@
   font: var(--type-body-md);
 }
 .optionDetail {
+  margin-inline-start: var(--space-xs);
   color: var(--color-on-surface-muted);
   font: var(--type-body-xs);
   unicode-bidi: isolate;

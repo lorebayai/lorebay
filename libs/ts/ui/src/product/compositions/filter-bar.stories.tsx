@@ -144,7 +144,10 @@ function FindsPeopleExample({
       id: "for",
       label: "For",
       single: true,
-      options: samplePeople.filter(({ value }) => filters.for?.includes(value)),
+      // Like the Tasks page, which knows a chosen person by name alone.
+      options: samplePeople
+        .filter(({ value }) => filters.for?.includes(value))
+        .map(({ value, label }) => ({ value, label })),
       find: peopleFinder(fails),
     },
   ];
