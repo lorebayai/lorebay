@@ -211,6 +211,8 @@ test("web/account/accounts: Sign up again in a browser whose account was deleted
   hostRun,
 }) => {
   const web = discovery.bases.web;
+  // A recovery the server runs signs the browser in on Confirm.
+  hostRun.backend.set({ recoveryMode: "run" });
   await page.goto(confirmAddress(web, "reset", "recovery"));
   await page.getByRole("button", { name: "Confirm" }).click();
   await expect(page).toHaveURL(/\/new-password/);
@@ -229,6 +231,8 @@ test("web/account/accounts: Show an error where a gateway refuses the sign-in ch
   hostRun,
 }) => {
   const web = discovery.bases.web;
+  // A recovery the server runs signs the browser in on Confirm.
+  hostRun.backend.set({ recoveryMode: "run" });
   await page.goto(confirmAddress(web, "reset", "recovery"));
   await page.getByRole("button", { name: "Confirm" }).click();
   await expect(page).toHaveURL(/\/new-password/);
