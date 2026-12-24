@@ -44,10 +44,10 @@ import {
   calendarDayInZone,
   countFileItems,
   countFilesSummary,
-  deliveryTimeMs,
   duplicateStoredFileNames,
   fileBasename,
   filesSearchParams,
+  resultState,
   spaceActor,
   spaceFileDownloadHref,
   spaceFileHref,
@@ -314,72 +314,60 @@ export function FilesClient({
     }
   }
 
-  const latestCards: LatestResult[] = first.deliveries
-    .flatMap((delivery) => {
-      const { task, file: chosen } = delivery;
-      const href = spaceFileHref(webBase, scene, chosen.key, chosen.version);
-      if (!href) return [];
-      const deliveredMs = deliveryTimeMs(delivery);
-      const minutes = Math.max(
-        0,
-        Math.floor((current.now - deliveredMs) / 60_000),
-      );
-      const actor = spaceActor(chosen.agent_name);
-      const kindLabel = spaceFileKindLabel(chosen.kind);
-      const facts =
-        chosen.size !== undefined ? sizeText(locale, chosen.size) : "";
-      const isImage =
-        chosen.kind === "image" || fileNameKind(chosen.title) === "image";
-      return [
-        {
-          deliveredMs,
-          card: {
-            id: chosen.id,
-            taskKey: task.key,
-            title: task.title,
-            href,
-            space: { id: scene.spaceId, name: space.name },
-            goal: "",
-            agent: {
-              name: actor.name,
-              letter: actor.letter,
-              tone: actor.tone,
-            },
-            file: {
-              name: chosen.title,
-              kind: kindLabel,
-              facts,
-              preview: isImage
-                ? {
-                    kind: "image" as const,
-                    src: spaceFileDownloadHref(
-                      webBase,
-                      scene,
-                      chosen.id,
-                      chosen.version,
-                    ),
-                  }
-                : {
-                    kind: "kind" as const,
-                    icon: fileKindIcon(chosen.kind),
-                    extension: kindLabel,
-                    size: facts,
-                  },
-            },
-            review: delivery.review,
-            waitsOnId: delivery.waitsOnId,
-            age: ageText(t, minutes),
-            ageMinutes: minutes,
-            deliveredOn: calendarDayInZone(delivery.deliveredAt, timeZone),
-          },
+  const latestCards: LatestResult[] = first.results.flatMap((result) => {
+    const { task } = result;
+    const chosen = result.files.find((file) => !file.link);
+    const href =
+      chosen && spaceFileHref(webBase, scene, chosen.key, chosen.version);
+    if (!chosen || !href) return [];
+    const minutes = Math.max(
+      0,
+      Math.floor((current.now - Date.parse(result.delivered_at)) / 60_000),
+    );
+    const actor = spaceActor(chosen.agent_name);
+    const kindLabel = spaceFileKindLabel(chosen.kind);
+    const facts =
+      chosen.size !== undefined ? sizeText(locale, chosen.size) : "";
+    const isImage =
+      chosen.kind === "image" || fileNameKind(chosen.title) === "image";
+    return [
+      {
+        id: chosen.id,
+        taskKey: task.key,
+        title: task.title,
+        href,
+        space: { id: scene.spaceId, name: space.name },
+        goal: "",
+        agent: { name: actor.name, letter: actor.letter, tone: actor.tone },
+        file: {
+          name: chosen.title,
+          kind: kindLabel,
+          facts,
+          preview: isImage
+            ? {
+                kind: "image" as const,
+                src: spaceFileDownloadHref(
+                  webBase,
+                  scene,
+                  chosen.id,
+                  chosen.version,
+                ),
+              }
+            : {
+                kind: "kind" as const,
+                icon: fileKindIcon(chosen.kind),
+                extension: kindLabel,
+                size: facts,
+              },
         },
-      ];
-    })
-    .sort(
-      (a, b) =>
-        a.card.ageMinutes - b.card.ageMinutes || b.deliveredMs - a.deliveredMs,
-    )
-    .map(({ card }) => card);
+        review: resultState(result),
+        waitsOnId: result.waits_on_you ? reader : undefined,
+        age: ageText(t, minutes),
+        ageMinutes: minutes,
+        deliveredOn: calendarDayInZone(result.delivered_at, timeZone),
+      },
+    ];
+  });
 
   const emptySpace =
     first.items.length === 0 &&
