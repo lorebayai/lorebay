@@ -1,15 +1,14 @@
 use std::time::Duration;
 
-use axum::Json;
-use axum::http::StatusCode;
-use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
 use lorebay_http::{ProblemResponse, server_internal};
-use lorebay_problem::{ErrorCode, ExitCodes, PROBLEM_JSON, Problem, ProblemDocument};
+use lorebay_messages::{Message, message};
+use lorebay_problem::{ErrorCode, Problem, ProblemDocument};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
+use crate::messages;
 use crate::runtime::JobError;
 use crate::wire::{
     REASON_FAILED, RENDER_BUSY_CODE, RENDER_SOURCE_FAILED_CODE, RENDER_UNAVAILABLE_CODE,
@@ -54,17 +53,17 @@ pub(crate) fn render_problem(error: JobError) -> Response {
     match error {
         JobError::Busy | JobError::ShuttingDown => shared_problem(
             RENDER_BUSY,
-            "Every sandbox is busy. Try again in a second.",
+            message!(messages, "render-busy"),
             Some(RETRY_AFTER),
         ),
         JobError::NoSandbox(_) => shared_problem(
             RENDER_UNAVAILABLE,
-            "The renderer can't start a sandbox. Try again in a minute.",
+            message!(messages, "render-unavailable"),
             Some(UNAVAILABLE_RETRY_AFTER),
         ),
         JobError::Source(_) => shared_problem(
             RENDER_SOURCE_FAILED,
-            "The render source didn't give the version's bytes.",
+            message!(messages, "render-source-failed"),
             None,
         ),
         JobError::PasswordProtected => unrenderable(REASON_PASSWORD_PROTECTED),
@@ -79,11 +78,7 @@ const REASON_TEXT_CHANGED: &str = "text_changed";
 const RETRY_AFTER: Duration = Duration::from_secs(1);
 const UNAVAILABLE_RETRY_AFTER: Duration = Duration::from_secs(60);
 
-fn shared_problem(
-    code: ErrorCode,
-    detail: &'static str,
-    retry_after: Option<Duration>,
-) -> Response {
+fn shared_problem(code: ErrorCode, detail: Message, retry_after: Option<Duration>) -> Response {
     ProblemResponse::from(
         Problem::builder()
             .code(code)
@@ -95,18 +90,12 @@ fn shared_problem(
 }
 
 fn unrenderable(reason: &'static str) -> Response {
-    let problem = Problem::builder()
-        .code(RENDER_UNRENDERABLE)
-        .detail("This file can't be rendered.")
-        .build();
-    let body = UnrenderableProblem {
-        problem: problem.document(ExitCodes::Omit),
-        reason,
-    };
-    (
-        StatusCode::UNPROCESSABLE_ENTITY,
-        [(CONTENT_TYPE, PROBLEM_JSON)],
-        Json(body),
+    ProblemResponse::from(
+        Problem::builder()
+            .code(RENDER_UNRENDERABLE)
+            .detail(message!(messages, "render-unrenderable"))
+            .reason(Some(reason.into()))
+            .build(),
     )
-        .into_response()
+    .into_response()
 }

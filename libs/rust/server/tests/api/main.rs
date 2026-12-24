@@ -29,6 +29,7 @@ mod helpers;
 mod home;
 mod host_accounts;
 mod join_prompts;
+mod languages;
 mod namespaces;
 mod notifications;
 mod org_directory;

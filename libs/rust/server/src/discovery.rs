@@ -9,7 +9,7 @@ use lorebay_types::{Bases, Parts, Released, Surface};
 use serde_json::json;
 
 use crate::capabilities;
-use crate::{AppState, HostRoute};
+use crate::{AppState, HostRoute, ServerConfig};
 
 pub(crate) const DISCOVERY_PATH: &str = "/v1/discovery";
 
@@ -18,7 +18,7 @@ pub(crate) fn build(
     routes: &[HostRoute],
     surfaces: &[Surface],
     edition: &str,
-    help_email: Option<&str>,
+    config: &ServerConfig,
 ) -> Result<Bytes> {
     let bases = parts.get::<Bases>().context("missing Bases")?;
     let released = parts.get::<Released>().context("missing Released")?;
@@ -34,7 +34,8 @@ pub(crate) fn build(
         "capabilities":capabilities::read(parts, routes, &released)?,
         "extensions":[],
         "commands":[],
-        "help_email":help_email,
+        "help_email":config.help_email,
+        "default_language":config.default_language,
     });
     serde_json::to_vec(&answer)
         .map(Bytes::from)

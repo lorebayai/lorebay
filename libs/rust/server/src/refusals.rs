@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use lorebay_core::{CORE_REQUEST_KINDS, HostRequestKind, WidgetKindEntry};
 use lorebay_jobs::{Job, ProcessRole, RunnerError, check_jobs};
+use lorebay_messages::{Catalogs, Locale};
 use lorebay_notifications::TypeRegistryError;
 use lorebay_problem::ErrorCode;
 use lorebay_storage::{ErasureCause, ScopeKind};
@@ -14,7 +15,7 @@ use url::Url;
 use crate::bases::join;
 use crate::discovery::DISCOVERY_PATH;
 use crate::router::{CORE_NAMESPACE_AREAS, NAMESPACES, OSS_ROUTES};
-use crate::{HostRoute, Listener};
+use crate::{HostRoute, Listener, catalogs};
 
 /// The item that prevents a server from starting.
 #[derive(Debug, Error)]
@@ -53,6 +54,8 @@ pub enum ServerError {
         "widget kind {kind} needs at most 100 letters, digits, `.`, `_` or `-`, and sizes among s, m and l"
     )]
     InvalidWidgetKind { kind: String },
+    #[error("invalid message catalogs: {faults}")]
+    MessageCatalog { faults: String },
     #[error("missing {listener} listener for role {role:?}")]
     MissingListener {
         listener: &'static str,
@@ -159,6 +162,7 @@ pub(crate) fn check_server_jobs(jobs: &[Arc<dyn Job>]) -> anyhow::Result<()> {
 }
 
 pub(crate) fn check_problem_codes(codes: &[ErrorCode]) -> Result<(), ServerError> {
+    let core = catalogs(None);
     for (index, declared) in codes.iter().enumerate() {
         let code = declared.code;
         let category = code.split_once('.').map_or(code, |(category, _)| category);
@@ -168,8 +172,35 @@ pub(crate) fn check_problem_codes(codes: &[ErrorCode]) -> Result<(), ServerError
         if codes[..index].iter().any(|earlier| earlier.code == code) {
             return Err(ServerError::DuplicateProblemCode { code: code.into() });
         }
+        let id = message_id(code);
+        if core.title(&id, &Locale::ENGLISH).is_some() {
+            let faults = format!("problem code {code} has the message ID {id} of a Core code");
+            return Err(ServerError::MessageCatalog { faults });
+        }
+        if let Some(earlier) = codes[..index]
+            .iter()
+            .find(|earlier| message_id(earlier.code) == id)
+        {
+            let earlier = earlier.code;
+            let faults = format!("problem codes {earlier} and {code} share the message ID {id}");
+            return Err(ServerError::MessageCatalog { faults });
+        }
     }
     Ok(())
+}
+
+pub(crate) fn check_catalogs(catalogs: &Catalogs) -> Result<(), ServerError> {
+    let faults = catalogs.conflicts();
+    if !faults.is_empty() {
+        let faults = faults.join("; ");
+        return Err(ServerError::MessageCatalog { faults });
+    }
+    Ok(())
+}
+
+// Must match the ID lorebay-problem looks a code's title up by.
+fn message_id(code: &str) -> String {
+    code.replace(['.', '_'], "-")
 }
 
 // Core answers every code under these categories, so a Host's codes carry its own prefix.
@@ -183,6 +214,8 @@ const CORE_PROBLEM_CATEGORIES: &[&str] = &[
     "caller",
     "checkpoint",
     "cli_sign_in",
+    "comment",
+    "export",
     "file",
     "idempotency",
     "inbox",
@@ -194,8 +227,10 @@ const CORE_PROBLEM_CATEGORIES: &[&str] = &[
     "member",
     "not_found",
     "notifications",
+    "password",
     "person",
     "person_request",
+    "previews",
     "profile",
     "render",
     "request",

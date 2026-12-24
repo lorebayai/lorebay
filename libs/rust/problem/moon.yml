@@ -1,6 +1,9 @@
 language: "rust"
 layer: "library"
 
+dependsOn:
+  - "lorebay-messages"
+
 tasks:
   integration:
     env:

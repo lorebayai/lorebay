@@ -14,8 +14,8 @@ use axum::response::{IntoResponse, Response};
 use futures_util::future::poll_fn;
 use http_body::Body as HttpBody;
 use lorebay_http::{
-    ProblemResponse, RouteLimits, malformed, payload_too_large, request_timeout, server_timeout,
-    unsupported_media_type,
+    ProblemResponse, RouteLimits, malformed, missing_content_type, payload_too_large,
+    request_timeout, server_timeout, unsupported_media_type,
 };
 use lorebay_problem::Problem;
 use tokio::time::{Instant, timeout, timeout_at};
@@ -188,16 +188,18 @@ async fn run_handler(
 }
 
 fn check_media(headers: &HeaderMap, limits: &RouteLimits) -> Result<(), ProblemResponse> {
-    let content_type = headers
+    let essence = headers
         .get(CONTENT_TYPE)
-        .ok_or_else(|| unsupported_media_type("a body without a Content-Type"))?;
-    let essence = String::from_utf8_lossy(content_type.as_bytes());
-    let essence = essence
-        .split(';')
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .to_ascii_lowercase();
+        .map(|value| {
+            String::from_utf8_lossy(value.as_bytes())
+                .split(';')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase()
+        })
+        .filter(|essence| !essence.is_empty())
+        .ok_or_else(missing_content_type)?;
     if limits
         .media_types
         .iter()

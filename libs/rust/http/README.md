@@ -1,8 +1,8 @@
 # lorebay-http
 
 `lorebay-http` exports HTTP serving, readiness probes and Web API contracts.
-Its Web API contract layer provides Hosts with list pages, problem responses,
-route limits, listener layers, and OpenAPI filtering. `filter_openapi` selects
+Its Web API contract layer provides Hosts with list pages, problem responses in
+the request's `Accept-Language`, route limits, listener layers, and OpenAPI filtering. `filter_openapi` selects
 operations by path and method, repairs local references, and drops unreachable
 components. `without_exit_codes`, or `omit_exit_codes` on one method, leaves
 `exit_code` out of the problems of routes only the web calls. Hosts use
@@ -37,3 +37,4 @@ check this crate's entities.
 | Key | Default | Description |
 | --- | --- | --- |
 | `http.trusted_proxies` | None | A list or comma-separated value of IP addresses and CIDR networks. By default, no forwarded hop names the client. |
+| `http.accept_language_entries` | `10` | How many `Accept-Language` entries a request is read to, 1 to 100. |

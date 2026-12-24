@@ -1,0 +1,193 @@
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+use std::{fmt, ptr};
+
+use fluent_bundle::concurrent::FluentBundle;
+use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
+use typed_builder::TypedBuilder;
+use unic_langid::LanguageIdentifier;
+
+use crate::{Locale, Message, Value};
+
+/// One Fluent file a crate ships: its locale, its name and its text.
+#[derive(Clone, Copy, Debug)]
+pub struct File {
+    pub(crate) locale: &'static str,
+    pub(crate) name: &'static str,
+    pub(crate) source: &'static str,
+}
+
+/// A crate's messages, in every locale it ships.
+pub struct Catalog {
+    pub(crate) files: &'static [File],
+    bundles: OnceLock<BTreeMap<&'static str, Bundle>>,
+}
+
+/// A Host's catalogs and the locales it offers.
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+pub struct HostCatalogs {
+    pub locales: &'static [&'static str],
+    pub catalogs: &'static [&'static Catalog],
+}
+
+/// The catalogs of the crates a server runs, and the locales it offers.
+#[derive(Clone, Debug)]
+pub struct Catalogs {
+    pub(crate) catalogs: Vec<&'static Catalog>,
+    pub(crate) offered: Vec<Locale>,
+}
+
+impl File {
+    pub const fn new(locale: &'static str, name: &'static str, source: &'static str) -> Self {
+        Self {
+            locale,
+            name,
+            source,
+        }
+    }
+}
+
+impl Catalog {
+    pub const fn new(files: &'static [File]) -> Self {
+        Self {
+            files,
+            bundles: OnceLock::new(),
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn __message(&'static self, id: &'static str) -> Message {
+        Message::catalog(self, id)
+    }
+
+    /// The words of `id` in `locale`, else in English.
+    pub(crate) fn format(
+        &self,
+        id: &str,
+        locale: Locale,
+        values: &[(Cow<'static, str>, Value)],
+    ) -> Option<String> {
+        self.format_in(id, locale, values)
+            .or_else(|| self.format_in(id, Locale::ENGLISH, values))
+    }
+
+    fn format_in(
+        &self,
+        id: &str,
+        locale: Locale,
+        values: &[(Cow<'static, str>, Value)],
+    ) -> Option<String> {
+        let bundle = self.bundle(locale)?;
+        let pattern = bundle.get_message(id)?.value()?;
+        let mut args = FluentArgs::new();
+        for (name, value) in values {
+            let value: FluentValue = match value {
+                Value::Count(count) => (*count).into(),
+                Value::Message(message) => message.render(&locale)?.into(),
+                Value::Text(text) => text.as_str().into(),
+            };
+            args.set(name.as_ref(), value);
+        }
+        let mut errors = Vec::new();
+        let words = bundle.format_pattern(pattern, Some(&args), &mut errors);
+        errors.is_empty().then(|| words.into_owned())
+    }
+
+    /// The `attribute` of `id` in `locale` alone.
+    fn attribute(&self, id: &str, attribute: &str, locale: Locale) -> Option<String> {
+        let bundle = self.bundle(locale)?;
+        let pattern = bundle.get_message(id)?.get_attribute(attribute)?.value();
+        let mut errors = Vec::new();
+        let words = bundle.format_pattern(pattern, None, &mut errors);
+        errors.is_empty().then(|| words.into_owned())
+    }
+
+    fn bundle(&self, locale: Locale) -> Option<&Bundle> {
+        self.bundles
+            .get_or_init(|| bundles(self.files))
+            .get(locale.as_str())
+    }
+}
+
+impl fmt::Debug for Catalog {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Catalog").finish_non_exhaustive()
+    }
+}
+
+/// A catalog is a static, so it equals itself alone.
+impl PartialEq for Catalog {
+    fn eq(&self, other: &Self) -> bool {
+        ptr::eq(self, other)
+    }
+}
+
+impl Eq for Catalog {}
+
+impl Catalogs {
+    /// These catalogs, offering the locales `locales.json` lists.
+    pub fn new(catalogs: &[&'static Catalog]) -> Self {
+        let mut offered = Locale::listed();
+        if cfg!(feature = "fixture-locale") {
+            offered.push(Locale::FIXTURE);
+        }
+        Self {
+            catalogs: catalogs.to_vec(),
+            offered,
+        }
+    }
+
+    /// Adds a Host's catalogs, and offers only the locales both lists hold.
+    pub fn with_host(mut self, host: HostCatalogs) -> Self {
+        self.offered
+            .retain(|locale| *locale == Locale::FIXTURE || host.locales.contains(&locale.as_str()));
+        self.catalogs.extend_from_slice(host.catalogs);
+        self
+    }
+
+    pub fn offered(&self) -> &[Locale] {
+        &self.offered
+    }
+
+    /// The offered locale that serves these `Accept-Language` values, read to their first
+    /// `entries` entries.
+    pub fn negotiate<'a>(
+        &self,
+        accept_language: impl Iterator<Item = &'a str>,
+        entries: usize,
+    ) -> Option<Locale> {
+        crate::negotiate(&self.offered, accept_language, entries)
+    }
+
+    /// The `.title` of the message `id` in `locale` alone, from whichever catalog defines it.
+    pub fn title(&self, id: &str, locale: &Locale) -> Option<String> {
+        self.catalogs
+            .iter()
+            .find_map(|catalog| catalog.attribute(id, "title", *locale))
+    }
+}
+
+type Bundle = FluentBundle<FluentResource>;
+
+fn bundles(files: &'static [File]) -> BTreeMap<&'static str, Bundle> {
+    let mut bundles = BTreeMap::new();
+    for file in files {
+        // `conflicts` reports what doesn't parse or is defined twice; the rest still words.
+        let resource = FluentResource::try_new(file.source.to_owned())
+            .unwrap_or_else(|(resource, _)| resource);
+        bundles
+            .entry(file.locale)
+            .or_insert_with(|| empty_bundle(file.locale))
+            .add_resource_overriding(resource);
+    }
+    bundles
+}
+
+fn empty_bundle(locale: &str) -> Bundle {
+    let language: LanguageIdentifier = locale.parse().unwrap_or_default();
+    let mut bundle = FluentBundle::new_concurrent(vec![language]);
+    // Isolation marks would change the English bytes; the web and mail isolate with markup.
+    bundle.set_use_isolating(false);
+    bundle
+}

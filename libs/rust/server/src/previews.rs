@@ -14,8 +14,8 @@ use lorebay_auth::bearer;
 use lorebay_core::{PREVIEWS_SURFACE, RICH_PREVIEWS_SURFACE, read_render_source};
 use lorebay_database::RetentionRule;
 use lorebay_http::{
-    ProblemResponse, ProblemSettings, RouteLimits, apply_limits, apply_problems,
-    feature_unsupported, method_not_allowed, server_internal,
+    ProblemResponse, RouteLimits, apply_limits, apply_problems, feature_unsupported,
+    method_not_allowed, server_internal,
 };
 use lorebay_problem::{ErrorCode, ExitCodes, Problem};
 use lorebay_types::Surface;
@@ -58,13 +58,7 @@ pub(crate) fn routes(state: &AppState) -> Router<AppState> {
             preview_live_routes(state.web_api.live_settings.clone()),
             RICH_PREVIEWS_SURFACE,
         ));
-    let routes = apply_problems(
-        routes,
-        ProblemSettings::builder()
-            .exit_codes(ExitCodes::Omit)
-            .host(state.library().settings().server_name.clone())
-            .build(),
-    );
+    let routes = apply_problems(routes, state.problem_settings(ExitCodes::Omit));
     with_preview_headers(routes, state)
 }
 

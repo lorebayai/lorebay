@@ -1,3 +1,4 @@
+use lorebay_messages::Message;
 use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PreviewItem, Problem, ProblemMembers};
 use serde_json::{Map, Result, json, to_value};
 
@@ -12,7 +13,9 @@ const MISSING: ErrorCode = ErrorCode {
 fn problem_document_carries_contract_members() {
     let problem = Problem::builder()
         .code(MISSING)
-        .detail("Task T-9 doesn't exist or you don't have access.")
+        .detail(Message::verbatim(
+            "Task T-9 doesn't exist or you don't have access.",
+        ))
         .build();
     assert_eq!(
         to_value(problem.document(ExitCodes::Include)).unwrap(),
@@ -35,12 +38,12 @@ fn problem_document_carries_contract_members() {
 
     let invalid = Problem::builder()
         .code(MISSING)
-        .detail("x")
+        .detail(Message::verbatim("x"))
         .errors(vec![
             InvalidField::builder()
                 .field("profile.name")
                 .code("required")
-                .detail("Name a profile.")
+                .detail(Message::verbatim("Name a profile."))
                 .build(),
         ])
         .build();
@@ -55,8 +58,10 @@ fn problem_document_carries_contract_members() {
             title: "Slug taken",
             exit_code: 1,
         })
-        .detail("team is taken in this namespace. Try team-2.")
-        .suggestion(Some("team-2".into()))
+        .detail(Message::verbatim(
+            "team is taken in this namespace. Try team-2.",
+        ))
+        .suggestion(Some(Message::verbatim("team-2")))
         .build();
     assert_eq!(
         to_value(taken.document(ExitCodes::Include)).unwrap()["suggestion"],
@@ -69,7 +74,7 @@ fn problem_document_carries_contract_members() {
 fn problem_document_writes_host_members_beside_its_own() {
     let problem = Problem::builder()
         .code(MISSING)
-        .detail("Related records are unavailable.")
+        .detail(Message::verbatim("Related records are unavailable."))
         .members(
             ProblemMembers::try_from(Map::from_iter([
                 ("affected".into(), json!([{"key": "T-1", "reason": null}])),
@@ -106,7 +111,7 @@ fn problem_refuses_host_member_named_as_its_own() {
 
 fn assert_preview_wire_shape(mut problem: Problem) -> Result<()> {
     let items = vec![
-        PreviewItem::Line("Access ends now.".into()),
+        PreviewItem::Line(Message::verbatim("Access ends now.")),
         PreviewItem::Record([("target".into(), json!("T-1"))].into()),
     ];
     for (preview, expected) in [

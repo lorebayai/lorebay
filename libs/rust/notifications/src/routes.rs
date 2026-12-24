@@ -16,6 +16,7 @@ use lorebay_http::{
     NOT_FOUND_GENERIC, PageQuery, ProblemResponse, RequestDigest, RouteCall, WriteResult,
     idempotency_layer, malformed, method_not_allowed, validation_failed,
 };
+use lorebay_messages::Message;
 use lorebay_problem::{InvalidField, Problem, ProblemDocument};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -744,7 +745,7 @@ fn parse_kind(value: &str) -> Result<KindGroup, (&'static str, &'static str)> {
 fn invalid_field(
     field: &'static str,
     code: &'static str,
-    detail: impl Into<String>,
+    detail: impl Into<Message>,
 ) -> InvalidField {
     InvalidField::builder()
         .field(field)

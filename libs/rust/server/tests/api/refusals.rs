@@ -418,6 +418,17 @@ async fn duplicate_job_fails_startup_with_its_key() {
     fixture.close().await;
 }
 
+async fn assert_core_message_id_refused(config: ServerConfig, declared: ErrorCode) {
+    let error = Server::builder(config)
+        .problem_codes(vec![declared])
+        .build()
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error.downcast_ref::<ServerError>(), Some(ServerError::MessageCatalog { faults }) if faults.contains("not-found-generic"))
+    );
+}
+
 #[tokio::test]
 async fn duplicate_notification_type_or_problem_code_fails_startup_with_its_key() {
     let fixture = Fixture::new().await;
@@ -445,6 +456,7 @@ async fn duplicate_notification_type_or_problem_code_fails_startup_with_its_key(
         "not_found.generic",
         "notifications.taken",
         "bot_check.failed",
+        "export.taken",
     ] {
         let core = Server::builder(config.clone())
             .problem_codes(vec![declared(code)])
@@ -456,6 +468,7 @@ async fn duplicate_notification_type_or_problem_code_fails_startup_with_its_key(
         );
         assert!(core.to_string().contains(code));
     }
+    assert_core_message_id_refused(config.clone(), declared("not.found_generic")).await;
     let twice = Server::builder(config)
         .problem_codes(vec![declared("ref.taken"), declared("ref.taken")])
         .build()

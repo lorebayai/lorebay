@@ -4,6 +4,7 @@ lorebay-config = 1
 lorebay-database = 1
 lorebay-http = 1
 lorebay-jobs = 1
+lorebay-messages = 1
 lorebay-problem = 1
 lorebay-testkit = 1
 lorebay-types = 1

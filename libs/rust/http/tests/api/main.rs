@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test values")]
+
 mod helpers;
 mod idempotency;
 mod listener;

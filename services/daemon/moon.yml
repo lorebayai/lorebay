@@ -11,6 +11,7 @@ dependsOn:
   - "lorebay-jobs"
   - "lorebay-live"
   - "lorebay-mcp"
+  - "lorebay-messages"
   - "lorebay-notifications"
   - "lorebay-problem"
   - "lorebay-renderer"
@@ -80,7 +81,7 @@ tasks:
       - "@group(rust)"
       - "@group(rust-tests)"
       - project: "^"
-        filter: ["src/**/*", "Cargo.toml"]
+        filter: ["src/**/*", "messages/**/*", "Cargo.toml"]
       - project: "lorebay-core"
         filter: ["tests/fixtures/**/*"]
       - project: "lorebay-renderer"

@@ -15,6 +15,7 @@ use lorebay_http::{
     AUTH_UNAUTHORIZED, NOT_FOUND_GENERIC, ProblemResponse, invalid_cursor, invalid_limit,
     server_internal, server_timeout, validation_failed,
 };
+use lorebay_messages::Message;
 use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem};
 use serde_json::to_value;
 
@@ -219,7 +220,7 @@ impl ApiProblem {
         self.1
     }
 
-    pub(crate) fn new(code: ErrorCode, detail: impl Into<String>) -> Self {
+    pub(crate) fn new(code: ErrorCode, detail: impl Into<Message>) -> Self {
         Problem::builder().code(code).detail(detail).build().into()
     }
 
@@ -238,7 +239,7 @@ impl ApiProblem {
         )
     }
 
-    pub(crate) fn invalid(field: &str, code: &str, detail: impl Into<String>) -> Self {
+    pub(crate) fn invalid(field: &str, code: &str, detail: impl Into<Message>) -> Self {
         validation_failed(vec![
             InvalidField::builder()
                 .field(field)
@@ -443,7 +444,7 @@ impl From<SpaceError> for ApiProblem {
             SpaceError::SlugTaken { ref suggestion, .. } => Problem::builder()
                 .code(SPACE_SLUG_TAKEN)
                 .detail(error.to_string())
-                .suggestion(Some(suggestion.clone().into_boxed_str()))
+                .suggestion(Some(suggestion.clone().into()))
                 .build()
                 .into(),
             SpaceError::FeatureUnsupported => {
@@ -482,9 +483,10 @@ impl From<SpaceMemberError> for ApiProblem {
                         .detail("Confirm joining as an Owner.")
                         .build(),
                 ]);
-                problem.preview = Some(vec![PreviewItem::Line(format!(
-                    "{space_name}'s Owners and Admins are told you joined as an Owner."
-                ))]);
+                problem.preview = Some(vec![PreviewItem::Line(
+                    format!("{space_name}'s Owners and Admins are told you joined as an Owner.")
+                        .into(),
+                )]);
                 problem.into()
             }
             SpaceMemberError::LastOwner => Self::new(SPACE_LAST_OWNER, error.to_string()),
@@ -567,7 +569,7 @@ impl From<TaskError> for ApiProblem {
                         .detail("Confirm this cancellation.")
                         .build(),
                 ]);
-                problem.preview = Some(vec![PreviewItem::Line(preview)]);
+                problem.preview = Some(vec![PreviewItem::Line(preview.into())]);
                 problem.into()
             }
             TaskError::CheckpointNotFound
@@ -826,14 +828,14 @@ fn confirm_member_change(detail: &'static str, preview: Vec<PreviewItem>) -> Api
 
 fn render_member_removal_preview(preview: lorebay_core::MemberRemovalPreview) -> Vec<PreviewItem> {
     let mut items = vec![
-        PreviewItem::Line(format!(
-            "{} loses access to {} now.",
-            preview.person_name, preview.space_name
-        )),
-        PreviewItem::Line(format!(
-            "{}'s work stays marked as theirs.",
-            preview.person_name
-        )),
+        PreviewItem::Line(
+            format!(
+                "{} loses access to {} now.",
+                preview.person_name, preview.space_name
+            )
+            .into(),
+        ),
+        PreviewItem::Line(format!("{}'s work stays marked as theirs.", preview.person_name).into()),
     ];
     items.extend(render_member_effects(preview));
     items

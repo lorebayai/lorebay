@@ -1,0 +1,7 @@
+language: "rust"
+layer: "library"
+
+tasks:
+  integration:
+    env:
+      LOREBAY_TEST_DATABASE: sqlite

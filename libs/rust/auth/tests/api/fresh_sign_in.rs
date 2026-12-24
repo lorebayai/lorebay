@@ -172,7 +172,7 @@ async fn assert_cli_poll_order(
     let refused = fresh_refusal(auth, caller, &second).await?;
     assert!(refused.challenge.is_some());
     assert_eq!(
-        refused.suggestion.as_deref(),
+        refused.suggestion.map(|words| words.english()).as_deref(),
         Some("Another command replaced this confirmation. Run the command again.")
     );
     run(auth, caller, &first).await?;

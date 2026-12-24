@@ -1,5 +1,6 @@
 use axum::extract::{FromRequestParts, Query};
 use http::request::Parts;
+use lorebay_messages::message;
 use lorebay_problem::InvalidField;
 use lorebay_types::{CursorBinding, KeysetPosition, decode_keyset_cursor, encode_keyset_cursor};
 use serde::Serialize;
@@ -7,6 +8,7 @@ use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 
 use super::{ProblemResponse, malformed, validation_failed};
+use crate::messages;
 
 /// The number of items requested when a list caller omits its limit.
 pub const DEFAULT_PAGE_LIMIT: u8 = 25;
@@ -110,7 +112,7 @@ pub fn invalid_limit() -> ProblemResponse {
         InvalidField::builder()
             .field("limit")
             .code("out_of_range")
-            .detail("Send a limit from 1 to 100.")
+            .detail(message!(messages, "validation-failed-limit"))
             .build(),
     ])
     .into()
@@ -122,7 +124,7 @@ pub fn invalid_cursor() -> ProblemResponse {
         InvalidField::builder()
             .field("cursor")
             .code("invalid")
-            .detail("Send a cursor this list returned.")
+            .detail(message!(messages, "validation-failed-cursor"))
             .build(),
     ])
     .into()
