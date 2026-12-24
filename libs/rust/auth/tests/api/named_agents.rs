@@ -44,11 +44,11 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::helpers::{
-    AuthHarness, OAUTH_REDIRECT, TestDatabase, UNVERIFIED, aligned_now, assert_personal_access,
-    auth_json, auth_request, auth_request_with_headers, change_space_member_role, cli_sign_in,
-    create_browser_session, hold_row, join_agent_setup, past_org_id, register_and_authorize,
-    register_and_authorize_with, resolve_agent, response_json, token, token_sid, verify_token,
-    wait_for_database_lock_waiters, wait_for_events, with_database,
+    AuthHarness, OAUTH_REDIRECT, TestDatabase, UNVERIFIED, aligned_now, assert_agent_ended_detail,
+    assert_personal_access, auth_json, auth_request, auth_request_with_headers,
+    change_space_member_role, cli_sign_in, create_browser_session, hold_row, join_agent_setup,
+    past_org_id, register_and_authorize, register_and_authorize_with, resolve_agent, response_json,
+    token, token_sid, verify_token, wait_for_database_lock_waiters, wait_for_events, with_database,
 };
 use super::tokens::{exchange_code_response, token_caller};
 
@@ -4781,6 +4781,33 @@ fn long_lived_auth_config() -> lorebay_auth::Config {
         .refresh_token_lifetime_seconds(90_u64 * 86_400)
         .agent_sign_in_rate_limit(50_u32)
         .build()
+}
+
+#[tokio::test]
+async fn deleted_org_agent_call_names_deletion_until_retention() -> Result<()> {
+    with_database(async |db| {
+        let one_hour = Duration::from_secs(3_600);
+        let org = past_org_id(1);
+        let (harness, auth) = setup_retention_org_with_window(db, org, "org-a", one_hour).await?;
+        // The deletion is stamped by the database's clock, so the test clock starts at real time.
+        let t0 = aligned_now()?;
+        harness.clock.set(t0);
+        let person = cli_sign_in(&auth, "alice").await?;
+        let (_, tool) = connect_client_for_retention(&auth, token(&person)?, "Gone").await?;
+        lorebay_auth::delete_org_tenant(&auth, None, &org.to_string()).await?;
+        assert_eq!(
+            assert_agent_ended_detail(&harness.parts, token(&tool)?).await?,
+            "This tool's connection ended because its org was deleted. It can't work there now."
+        );
+        harness.clock.set(t0 + Duration::from_secs(7_200));
+        assert!(
+            resolve_agent(&harness.parts, token(&tool)?)
+                .await?
+                .is_none()
+        );
+        Ok(())
+    })
+    .await
 }
 
 #[tokio::test]
