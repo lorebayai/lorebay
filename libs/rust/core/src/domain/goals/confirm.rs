@@ -17,6 +17,7 @@ use super::pursuit::{latest_row, pursuer_name, update_goal};
 use super::read::render;
 use super::{GoalError, GoalText, GoalWrite};
 use crate::domain::agent_members::and_list;
+use crate::domain::id::primary_key;
 use crate::domain::key::{ItemRef, KeyKind};
 use crate::domain::people::people_names;
 use crate::domain::person_request_apply::waiting_person_name;
@@ -539,6 +540,7 @@ async fn resolve(
 ) -> Result<(), GoalError> {
     let (channel, device) = decided_channel_and_device(caller);
     row.status = "resolved".into();
+    row.decision_id = Some(primary_key());
     row.decided_by = Some(require_stored_id(caller.person_id())?);
     row.decided_at = Some(stored_time(write.now_millis()?)?);
     row.decided_channel = Some(channel.into());
