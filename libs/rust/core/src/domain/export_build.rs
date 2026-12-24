@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::{self, Write as IoWrite};
 use std::iter::once;
@@ -53,7 +53,7 @@ use crate::entity::{
 use crate::operation::object_refs;
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, ExportContent, ExportRepository,
-    KnowledgeVersionRepository, TaskRepository, TenantRepository, contents_match,
+    GoalRepository, KnowledgeVersionRepository, TaskRepository, TenantRepository, contents_match,
     current_identity_query, grouped_space_counts, live_versions,
 };
 use crate::{
@@ -1244,9 +1244,10 @@ async fn read_requests(
     .await?;
     let next = rows.last().map(|row| row.id);
     let task_keys = task_keys(tx, rows.iter().filter_map(|row| row.from_task_id)).await?;
+    let goals = goal_names(tx, &rows).await?;
     let entries = rows
         .into_iter()
-        .map(|row| request_entry(row, &task_keys))
+        .map(|row| request_entry(row, &task_keys, &goals))
         .collect::<Result<_>>()?;
     Ok((entries, next))
 }
@@ -1356,6 +1357,25 @@ async fn read_files(
         })
         .collect();
     Ok((entries, next))
+}
+
+/// Each confirmed or waiting goal's key and title, which head its request's title.
+async fn goal_names(
+    tx: &DatabaseTransaction,
+    rows: &[request::Model],
+) -> Result<HashMap<Uuid, String>> {
+    let ids: BTreeSet<_> = rows.iter().filter_map(|row| row.goal_id).collect();
+    Ok(GoalRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&ids.into_iter().collect::<Vec<_>>())
+        .await?
+        .into_iter()
+        .map(|goal| {
+            let key = format_key(KeyKind::Goal, goal.number);
+            (goal.id, format!("{key} {}", goal.title))
+        })
+        .collect())
 }
 
 async fn task_keys(
@@ -1511,11 +1531,24 @@ fn task_markdown(
     Ok(markdown)
 }
 
-fn request_entry(row: request::Model, task_keys: &HashMap<Uuid, String>) -> Result<Entry> {
+/// An Achievement request's title starts with its goal, which its words don't name.
+fn request_title(row: &request::Model, goals: &HashMap<Uuid, String>) -> String {
+    let prompt = row.prompt.clone().unwrap_or_else(|| row.kind.clone());
+    match row.goal_id.and_then(|id| goals.get(&id)) {
+        Some(goal) => format!("{goal}: {prompt}"),
+        None => prompt,
+    }
+}
+
+fn request_entry(
+    row: request::Model,
+    task_keys: &HashMap<Uuid, String>,
+    goals: &HashMap<Uuid, String>,
+) -> Result<Entry> {
     let values = (row.kind == "approval")
         .then(|| approval_values(&row))
         .transpose()?;
-    let title = row.prompt.clone().unwrap_or_else(|| row.kind.clone());
+    let title = request_title(&row, goals);
     let key = row
         .number
         .map_or_else(|| row.id.to_string(), |n| format_key(KeyKind::Request, n));
@@ -1603,7 +1636,7 @@ fn request_data(
     if let Some(task_key) = task_key {
         data["from_task_key"] = json!(task_key);
     }
-    if row.kind == "result" {
+    if matches!(row.kind.as_str(), "achievement" | "result") {
         data["target_version"] = json!(row.target_version);
     }
     data
