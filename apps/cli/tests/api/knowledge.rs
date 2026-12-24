@@ -1210,6 +1210,11 @@ async fn knowledge_dismiss_settles_reversing_proposal() {
     let person = creds["access_token"].as_str();
     let key = reversal["request"]["key"].as_str().unwrap();
     let address = format!("{}/team/{space}/requests/{key}", server.url);
+    let shown = server
+        .run(&["request", "show", key, "--space", &space])
+        .await;
+    let text = String::from_utf8_lossy(&shown.stdout);
+    assert!(text.contains(" (Not me); review it.\n"), "{text}");
     let output = server
         .run(&["knowledge", "dismiss", &address, "--json"])
         .await;
@@ -1226,6 +1231,31 @@ async fn knowledge_dismiss_settles_reversing_proposal() {
         .await;
     assert_eq!(settled["state"], "resolved");
     assert_eq!(settled["proposals"][0]["status"], "dismissed");
+}
+
+#[tokio::test]
+async fn request_answer_names_dismiss_for_reversing_proposal() {
+    let (server, space) = knowledge_context().await;
+    seed_cli_proposals(&server, &space, 1).await;
+    let output = server
+        .run(&["knowledge", "proposals", "--space", &space, "--json"])
+        .await;
+    assert_success(&output);
+    let proposal = list_items(&output)[0]["proposals"][0].clone();
+    let id = proposal["id"].as_str().unwrap();
+    let hash = &proposal["change"]["hash"];
+    let reversal = cli_reversing_proposal(&server, &space, id, hash)
+        .await
+        .unwrap();
+    let key = reversal["request"]["key"].as_str().unwrap();
+    let arguments = ["request", "answer", key, "Yes", "--space", &space, "--json"];
+    let problem = assert_json_error(&server.run(&arguments).await, 2, "validation.failed");
+    assert_eq!(
+        problem["errors"][0]["detail"],
+        format!(
+            "{key} is a Knowledge proposal. Use lorebay knowledge approve or lorebay knowledge dismiss."
+        )
+    );
 }
 
 #[tokio::test]

@@ -19,7 +19,9 @@ use lorebay_http::{
 };
 use lorebay_problem::{ErrorCode, ExitCodes, Problem};
 use lorebay_types::Surface;
-use lorebay_web_api::{WebApiState, preview_image_routes, preview_media_routes};
+use lorebay_web_api::{
+    WebApiState, preview_image_routes, preview_live_routes, preview_media_routes,
+};
 use uuid::Uuid;
 
 use crate::AppState;
@@ -37,8 +39,6 @@ pub(crate) fn retention_rules() -> Vec<RetentionRule> {
 
 pub(crate) fn routes(state: &AppState) -> Router<AppState> {
     let routes = Router::new()
-        // TODO(#589): serve live previews.
-        .route("/previews/{token}/live", any(rich_unsupported))
         // TODO(#589): serve preview tabs.
         .route("/previews/{token}/tab", any(rich_unsupported))
         // TODO(#589): renew preview tabs.
@@ -51,6 +51,11 @@ pub(crate) fn routes(state: &AppState) -> Router<AppState> {
         .merge(grant_routes(
             state,
             preview_media_routes(),
+            RICH_PREVIEWS_SURFACE,
+        ))
+        .merge(grant_routes(
+            state,
+            preview_live_routes(state.web_api.live_settings.clone()),
             RICH_PREVIEWS_SURFACE,
         ));
     let routes = apply_problems(routes, state.problem_settings(ExitCodes::Omit));
@@ -70,15 +75,12 @@ const GRANT_REFUSED: ErrorCode = ErrorCode {
     title: "Render attempt ended",
     exit_code: 1,
 };
-const PREVIEW_HEADERS: [(HeaderName, &str); 4] = [
+const PREVIEW_HEADERS: [(HeaderName, &str); 3] = [
     (header::CACHE_CONTROL, "no-store"),
     (header::REFERRER_POLICY, "no-referrer"),
     (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-    (
-        header::CONTENT_SECURITY_POLICY,
-        "sandbox; default-src 'none'",
-    ),
 ];
+const STRICT_POLICY: &str = "sandbox; default-src 'none'";
 
 /// Routes a grant's token opens, with the refusals they share, closed while `surface` isn't released.
 fn grant_routes(state: &AppState, routes: Router<AppState>, surface: Surface) -> Router<AppState> {
@@ -131,6 +133,12 @@ fn with_preview_headers(routes: Router<AppState>, state: &AppState) -> Router<Ap
         let headers = response.headers_mut();
         for (name, value) in PREVIEW_HEADERS {
             headers.insert(name, HeaderValue::from_static(value));
+        }
+        if !headers.contains_key(header::CONTENT_SECURITY_POLICY) {
+            headers.insert(
+                header::CONTENT_SECURITY_POLICY,
+                HeaderValue::from_static(STRICT_POLICY),
+            );
         }
         if shares_web_origin {
             let sandbox = HeaderValue::from_static("sandbox");

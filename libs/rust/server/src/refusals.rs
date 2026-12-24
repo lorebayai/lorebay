@@ -135,7 +135,6 @@ pub(crate) fn check_public_routes(routes: &[HostRoute], bases: &Bases) -> Result
             .chain(["/healthz".to_owned(), "/readyz".to_owned()]);
         let exclusive = [&bases.api, &bases.mcp]
             .into_iter()
-            .chain(bases.previews.iter())
             .filter(|other| other.origin() == base.origin() && !ptr::eq(*other, base))
             .map(|other| other.path().trim_end_matches('/').to_owned())
             .chain(

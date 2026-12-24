@@ -233,7 +233,7 @@ async fn propose(
     }
     let agent = body["proposal"]["writer"]["name"]
         .as_str()
-        .unwrap_or("Agent");
+        .unwrap_or("An agent");
     let proposal_id = body["proposal"]["id"].as_str().unwrap_or_default();
     let next_rev = body["revision"].as_str().unwrap_or_default();
     let label = space_label(&space, &cached);
@@ -273,8 +273,8 @@ async fn approve(
     if is_replayed(&body) {
         return Ok(repeat_outcome(body));
     }
-    let approver = body["approved_by"]["name"].as_str().unwrap_or("Person");
-    let agent = body["writer"]["name"].as_str().unwrap_or("Agent");
+    let approver = body["approved_by"]["name"].as_str().unwrap_or("A person");
+    let agent = body["writer"]["name"].as_str().unwrap_or("an agent");
     let label = space_label(&space, &cached);
     let sentence = format!("{approver} approved {agent}'s Personal context in {label}.");
     Ok(Outcome::sentence(body, sentence))
@@ -448,7 +448,7 @@ fn render_show(space_name: &str, body: &Value) -> String {
         format!("Revision {}", output::safe(revision)),
     ];
     if let Some(text) = body["text"].as_str() {
-        let writer = body["writer"]["name"].as_str().unwrap_or("Unknown");
+        let writer = body["writer"]["name"].as_str().unwrap_or("a former member");
         let updated_at = body["updated_at"]
             .as_str()
             .map_or_else(String::new, format_local_time);
@@ -466,7 +466,7 @@ fn render_show(space_name: &str, body: &Value) -> String {
         lines.push("No Personal context in this space.".to_owned());
     }
     for proposal in body["proposals"].as_array().into_iter().flatten() {
-        let agent = proposal["writer"]["name"].as_str().unwrap_or("Agent");
+        let agent = proposal["writer"]["name"].as_str().unwrap_or("an agent");
         let id = proposal["id"].as_str().unwrap_or_default();
         let text = proposal["text"].as_str().unwrap_or_default();
         lines.push(String::new());

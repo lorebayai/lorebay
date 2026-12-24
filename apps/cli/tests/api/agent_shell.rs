@@ -1360,3 +1360,39 @@ async fn agent_shell_refuses_broken_codex_pointer() {
         .await;
     assert!(list_items(&listed).is_empty());
 }
+
+#[tokio::test]
+async fn task_checkpoint_saves_for_holding_agent() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Ops").await;
+    let tokens = server.agent("Harbor").await;
+    let agent_id = find_agent_id(&server, "Harbor").await;
+    let task = create_task(&server, &space, &tokens, "Refund letter").await;
+    let choice = (Some(agent_id.as_str()), Some(space.as_str()));
+    let env = agent_shell(&server, Some(&tokens), choice, "checkpoint").await;
+    let file = server.directory.path().join("checkpoint.md");
+    fs::write(&file, "Waiting for the amount.\n").unwrap();
+    let arguments = [
+        "task",
+        "checkpoint",
+        task["key"].as_str().unwrap(),
+        "--headline",
+        "Letter drafted",
+        "--body-file",
+        file.to_str().unwrap(),
+        "--steps",
+        "3/7",
+    ];
+    let saved = run_shell(&server, &env, &arguments).await;
+    assert_success(&saved);
+    let text = String::from_utf8_lossy(&saved.stdout);
+    let rows = "\nSteps: 3 of 7\nBody: Waiting for the amount.\nSaved at: ";
+    assert!(text.contains(rows), "{text}");
+    let listed = server
+        .run(&["task", "list", "--space", &space, "--json"])
+        .await;
+    assert_eq!(
+        list_items(&listed)[0]["latest_checkpoint"]["headline"],
+        "Letter drafted"
+    );
+}

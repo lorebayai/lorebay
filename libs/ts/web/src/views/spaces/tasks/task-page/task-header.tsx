@@ -7,7 +7,7 @@ import { useRef } from "react";
 import { routePath } from "../../../../routes";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { TaskAvailability } from "./edges";
-import { Mark, Name, Named, TaskStatus } from "./frame";
+import { Mark, Name, TaskStatus } from "./frame";
 import { VerdictName } from "./request-details";
 import {
   hasDetails,
@@ -96,7 +96,7 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
         />
         {leadingName ? (
           <>
-            <Named>{scene.why.slice(leadingName.length)}</Named>
+            {scene.why.slice(leadingName.length)}
             {recordedReason && (
               <>
                 {" "}
@@ -107,7 +107,7 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
         ) : scene.verdictWords || recordedReason !== undefined ? (
           <>
             {" "}
-            · <Named>{scene.why}</Named>
+            · {scene.why}
             {recordedReason && (
               <>
                 {" "}
@@ -159,7 +159,7 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
           {isResultPage(view) && (
             <span className={css.phoneAgent}>
               <Mark name={scene.agent} />
-              <Name name={scene.agent} />
+              <Name name={scene.agent} harness={scene.harness} />
             </span>
           )}
           <VersionSwitcher view={view} />
@@ -182,7 +182,8 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
         <p className={css.headline}>
           {!phone && <Mark name={scene.agent} />}
           <span>
-            <Name name={scene.agent} /> says <q dir="auto">{scene.headline}</q>
+            <Name name={scene.agent} harness={scene.harness} /> says{" "}
+            <q dir="auto">{scene.headline}</q>
           </span>
         </p>
       )}

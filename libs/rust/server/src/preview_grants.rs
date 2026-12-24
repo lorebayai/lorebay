@@ -12,7 +12,8 @@ use lorebay_database::Database;
 use lorebay_storage::{Scope, ScopeKind, StorageError, covering_tombstones};
 use lorebay_types::{Bases, Clock, Parts};
 use lorebay_web_api::{
-    GrantPurpose, GrantRefusal, GrantRequest, IssueItem, IssuedGrant, OpenedGrant, RenewItem,
+    ClientHints, GrantPurpose, GrantRefusal, GrantRequest, IssueItem, IssuedGrant, OpenedGrant,
+    RenewItem, live_scripts_on,
 };
 use sea_orm::Set;
 use sea_orm::prelude::DateTimeUtc;
@@ -37,6 +38,7 @@ pub(crate) struct PreviewGrants {
     clock: Arc<dyn Clock>,
     keys: Option<PreviewGrantKeys>,
     base: Url,
+    has_preview_base: bool,
 }
 
 impl PreviewGrants {
@@ -51,12 +53,14 @@ impl PreviewGrants {
             tracing::error!("previews.grant_key is not set; preview grants are not issued");
         }
         let bases = parts.get::<Bases>().context("missing Bases")?;
+        let has_preview_base = bases.previews.is_some();
         Ok(Self {
             library,
             database: parts.get::<Database>().context("missing Database")?,
             clock: parts.get::<Arc<dyn Clock>>().context("missing Clock")?,
             keys,
             base: bases.previews.unwrap_or(bases.web),
+            has_preview_base,
         })
     }
 
@@ -65,6 +69,7 @@ impl PreviewGrants {
         caller: &Caller,
         namespace: &str,
         items: &[GrantRequest],
+        hints: Option<&ClientHints>,
     ) -> Result<Vec<IssueItem>, PreviewError> {
         require_preview_browser(&self.library, caller)?;
         let keys = self.keys()?;
@@ -87,6 +92,15 @@ impl PreviewGrants {
                 .collect());
         }
         let (settled, expires_at) = self.insert_grants(ids, slots).await?;
+        let frame_scripts = if live_scripts_on(
+            self.has_preview_base,
+            hints.and_then(|hints| hints.ua.as_deref()),
+            hints.and_then(|hints| hints.ua_platform.as_deref()),
+        ) {
+            "on"
+        } else {
+            "off"
+        };
         Ok(settled
             .into_iter()
             .map(|slot| match slot {
@@ -104,6 +118,7 @@ impl PreviewGrants {
                         token,
                         expires_at,
                         preview,
+                        scripts: (purpose == GrantPurpose::Frame).then_some(frame_scripts),
                     })
                 }
             })
@@ -371,9 +386,10 @@ fn initial_issue_slots(
 /// Whether an issue or a renewal may give `purpose` for the version.
 fn purpose_offered(purpose: GrantPurpose, version: &PreviewVersion, rich_released: bool) -> bool {
     match purpose {
-        GrantPurpose::Frame | GrantPurpose::Tab => false,
+        GrantPurpose::Frame => rich_released && version.takes_frame,
         GrantPurpose::Media => rich_released && version.takes_media,
         GrantPurpose::Rendition => version.takes_rendition,
+        GrantPurpose::Tab => false,
     }
 }
 

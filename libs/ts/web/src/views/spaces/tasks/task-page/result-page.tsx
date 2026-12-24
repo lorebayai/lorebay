@@ -26,7 +26,7 @@ import { CommentsPanel } from "../../comments/comments-panel";
 import { CompareView } from "./compare-view";
 import { FileCard, FileWarning } from "./file-card";
 import type { FileRecord } from "./files-model";
-import { Mark, Named } from "./frame";
+import { Mark } from "./frame";
 import { Headline } from "./tabs";
 import { renderTaskCheckpoint } from "./task-result-review";
 import type { TaskView } from "./use-task";
@@ -315,7 +315,6 @@ export function ResultPage({ view }: { view: TaskView }) {
         footer={delivered ? undefined : <Headline view={view} />}
         warning={warning}
         renderAuthor={(author) => <Mark name={author} />}
-        renderName={(label) => <Named>{label}</Named>}
         onWhenAppeared={
           view.content.history?.length ? view.whenAppeared : undefined
         }
