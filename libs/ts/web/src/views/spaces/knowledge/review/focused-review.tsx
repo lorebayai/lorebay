@@ -75,6 +75,7 @@ import {
   changeStatus,
   isRuleChange,
   previewApprovals,
+  leftToDecide,
   proposalDecisions,
   reversalApplies,
   reviewAfter,
@@ -1115,8 +1116,6 @@ export function FocusedReview({
     );
   }
 
-  const countWord =
-    ["", "one", "two", "three"][pending.length] ?? pending.length;
   const words =
     pending.length === 0
       ? stale.length
@@ -1124,7 +1123,7 @@ export function FocusedReview({
         : "Review complete"
       : rule
         ? `Review the Rule change to ${proposal.title}.`
-        : `Review ${String(countWord)} ${pending.length === 1 ? "change" : "changes"} to ${proposal.title}.`;
+        : `Review ${leftToDecide(t, proposal, pending, "one")}.`;
   const notices = (
     <>
       {proposal.condition === "revised" && (
