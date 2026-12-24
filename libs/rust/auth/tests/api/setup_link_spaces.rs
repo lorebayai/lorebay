@@ -232,8 +232,9 @@ async fn accepted_spaces_returns_not_found_for_another_organization() -> Result<
             .await?;
         let rival = make_org(&team.harness, "bob", "rival").await?;
         let rival = Uuid::parse_str(&rival.tenant.id)?;
-        let read = begin_read(team.state.database.connection()).await?;
+        // Signing in writes, so it can't wait inside the read on SQLite.
         let alice = team.person("alice").await?;
+        let read = begin_read(team.state.database.connection()).await?;
         assert!(matches!(
             accepted_spaces_in(&read, rival, link.id, alice).await,
             Err(SetupLinkError::NotFound)
