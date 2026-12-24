@@ -404,25 +404,29 @@ export function LatestResults({
       title={title}
       icon={variant === "cover-shelf" ? undefined : FileText}
       state={frameState}
-      menu={{
-        ...menu,
-        order:
-          options.length > 1
-            ? {
-                value: activeOrder,
-                options,
-                onChange: (value) => {
-                  const next = options.find(
-                    (item) => item.value === value,
-                  )?.value;
-                  if (!next) return;
-                  setLocalOrder(next);
-                  onOrderChange?.(next);
-                  menu?.order?.onChange(next);
-                },
-              }
-            : undefined,
-      }}
+      menu={
+        menu || options.length > 1
+          ? {
+              ...menu,
+              order:
+                options.length > 1
+                  ? {
+                      value: activeOrder,
+                      options,
+                      onChange: (value) => {
+                        const next = options.find(
+                          (item) => item.value === value,
+                        )?.value;
+                        if (!next) return;
+                        setLocalOrder(next);
+                        onOrderChange?.(next);
+                        menu?.order?.onChange(next);
+                      },
+                    }
+                  : undefined,
+            }
+          : undefined
+      }
       headerActions={
         variant === "cover-shelf" && seeAll ? (
           <Button

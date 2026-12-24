@@ -354,6 +354,17 @@ export function SinceYouLooked({
   const order = options.some(({ value }) => value === localOrder)
     ? localOrder
     : (options[0]?.value ?? "most-change");
+  const orderMenu =
+    options.length > 1
+      ? (menu?.order ?? {
+          value: order,
+          options,
+          onChange: (value: string) => {
+            const selected = options.find((option) => option.value === value);
+            if (selected) setOrder(selected.value);
+          },
+        })
+      : undefined;
   const current =
     firstVisit && (space ? firstVisit.space.id === space.id : !scopeIds?.length)
       ? firstVisit
@@ -404,7 +415,7 @@ export function SinceYouLooked({
         changes={positive}
         size={chartSize}
         space={space}
-        byKind={(menu?.order?.value ?? order) === "by-kind"}
+        byKind={(orderMenu?.value ?? order) === "by-kind"}
       />
     ));
 
@@ -421,23 +432,7 @@ export function SinceYouLooked({
       state={frameState}
       className={cx(styles.frame, className)}
       cardClassName={cx(pending && styles.pending, cardClassName)}
-      menu={{
-        ...menu,
-        order:
-          menu?.order ??
-          (options.length > 1
-            ? {
-                value: order,
-                options,
-                onChange: (value) => {
-                  const selected = options.find(
-                    (option) => option.value === value,
-                  );
-                  if (selected) setOrder(selected.value);
-                },
-              }
-            : undefined),
-      }}
+      menu={menu || orderMenu ? { ...menu, order: orderMenu } : undefined}
       seeAll={
         seeAll && {
           ...seeAll,
