@@ -18,8 +18,8 @@ use jiff::tz::TimeZone;
 use lorebay_auth::{
     AccountStore, AuthState, Config as AuthConfig, Identity, OrgTenant, SignUpMode, TokenVerifier,
     TokenVerifierCapabilities, UsersFileAccountMap, UsersFileAccounts, Verified,
-    account_time_zones_in, agent_names_in, default_account_store, default_sign_up_policy,
-    hash_password, notification_tenant_links_in, sign_in_names_in,
+    account_languages_in, account_time_zones_in, agent_names_in, default_account_store,
+    default_sign_up_policy, hash_password, notification_tenant_links_in, sign_in_names_in,
 };
 use lorebay_core::{
     AllowAll, Caller, CallerResolver, ChangeConsumer, DatabaseTransactions, Event, EventLog,
@@ -36,6 +36,7 @@ use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
 };
 use lorebay_live::InProcessLiveBus;
+use lorebay_messages::AccountLanguage;
 use lorebay_notifications::{
     AccountEmailRead, AccountEmailState, Channel, CurrentNotification, Delivery, DeliverySettings,
     DeliveryWorker, EmailClass, IdenticalAsk, NoDigestSections, NoNotifier, NotificationCandidate,
@@ -1163,6 +1164,12 @@ impl RecipientDirectory for TestNotificationDirectory {
         a: &'a [Uuid],
     ) -> BoxFuture<'a, Result<HashMap<Uuid, String>>> {
         Box::pin(async move { Ok(account_time_zones_in(tx, a).await?) })
+    }
+    fn languages<'a>(
+        &'a self,
+        a: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, AccountLanguage>>> {
+        Box::pin(async move { Ok(account_languages_in(self.database.connection(), a).await?) })
     }
     fn email_accounts<'a>(
         &'a self,

@@ -1,5 +1,6 @@
 use chrono::{DateTime, Utc};
 use lorebay_core::{TenantSlug, WriteOperation};
+use lorebay_messages::Locale;
 use lorebay_types::Secret;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use thiserror::Error;
@@ -22,6 +23,7 @@ pub(crate) struct SignUp<'a> {
     pub code_hash: String,
     pub password: PreparedPassword,
     pub device: DeviceHeaders<'a>,
+    pub language_detected: Option<Locale>,
 }
 
 pub(crate) struct SignUpDetails {
@@ -138,6 +140,7 @@ async fn write_sign_up(
         .email_verified_at(verified.then_some(now))
         .username_confirmed(true)
         .time_zone(details.time_zone.clone())
+        .language_detected(sign_up.language_detected)
         .created_at(now)
         .build();
     let mut account = create_database_account(
