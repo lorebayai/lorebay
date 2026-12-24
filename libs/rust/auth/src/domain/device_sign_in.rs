@@ -324,8 +324,17 @@ pub(crate) async fn decide_device_request(
     }
     let account_id = person.account_id;
     let caller = device_decision_caller(state, account_id, &input, decision).await?;
-    let (row_id, keyed) =
-        device_decision_claim(state, account_id, &input, (decision, idempotency_key)).await?;
+    // A key binds the namespace the request resolved to, under whichever name it arrived.
+    let bound = (input.namespace.is_some() || matches!(decision, DeviceDecision::Approve))
+        .then(|| require_stored_id(&caller.tenant_id))
+        .transpose()?;
+    let (row_id, keyed) = device_decision_claim(
+        state,
+        (account_id, bound),
+        &input,
+        (decision, idempotency_key),
+    )
+    .await?;
     let result = run_device_decision(
         state,
         &caller,
@@ -401,7 +410,7 @@ async fn device_decision_caller(
 
 async fn device_decision_claim(
     state: &AuthState,
-    account_id: Uuid,
+    (account_id, tenant_id): (Uuid, Option<Uuid>),
     input: &DeviceVerification,
     (decision, idempotency_key): (DeviceDecision, Option<IdempotencyKey>),
 ) -> Result<(Option<Uuid>, Option<KeyedWrite>), DeviceError> {
@@ -437,9 +446,10 @@ async fn device_decision_claim(
         let call = RouteCall::builder()
             .method("POST")
             .route("/v1/me/device-requests/{user_code}")
+            .tenant_id(tenant_id)
             .object_ids([row_id])
             .build();
-        let request = serde_json::json!({ "decision": decision, "namespace": input.namespace });
+        let request = serde_json::json!({ "decision": decision });
         let digest = RequestDigest::of(&call, &request).map_err(anyhow::Error::from)?;
         Ok::<_, DeviceError>(
             KeyedWrite::builder()

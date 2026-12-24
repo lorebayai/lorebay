@@ -353,25 +353,50 @@ async fn approve_device_request_issues_cli_tokens_on_internal_route() {
     server.stop().await;
 }
 
-#[tokio::test]
-async fn approve_device_request_accepts_namespace_id_and_former_slug() {
+/// Org `team` renamed to `acme`, a signed-in person, a device request and the org's ID.
+async fn renamed_org() -> (Server, Value, Value, String) {
     let directory = Server::start().await.stop().await;
     let server = Server::restart_configured(directory, |config| {
         config["org"]["slug"] = json!("acme");
     })
     .await;
     let person = create_password_session_ok(&server, DEVICE_A).await;
-    let first = codes(&server).await;
-    let details = read(&server, first["user_code"].as_str().unwrap(), &person)
+    let device = codes(&server).await;
+    let details = read(&server, device["user_code"].as_str().unwrap(), &person)
         .await
         .json::<Value>()
         .await
         .unwrap();
     let namespaces = details["namespaces"].as_array().unwrap();
     let org = namespaces.iter().find(|item| item["slug"] == "acme");
-    let id = org.unwrap()["id"].as_str().unwrap();
-    for (codes, namespace) in [(first, id), (codes(&server).await, "team")] {
-        let response = decide(&server, &codes, &person, "confirm", Some(namespace)).await;
+    let id = org.unwrap()["id"].as_str().unwrap().to_owned();
+    (server, person, device, id)
+}
+
+#[tokio::test]
+async fn approve_device_request_accepts_namespace_id_and_former_slug() {
+    let (server, person, first, id) = renamed_org().await;
+    for (device, namespace) in [(first, id.as_str()), (codes(&server).await, "team")] {
+        let response = decide(&server, &device, &person, "confirm", Some(namespace)).await;
+        assert_decision(response, "confirm").await;
+        let cli: Value = exchange(&server, CLI_CLIENT, &device)
+            .await
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(cli["namespace"], "acme");
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn decide_device_request_replays_one_key_under_any_name_of_namespace() {
+    let (server, person, device, id) = renamed_org().await;
+    let path = decision_path(device["user_code"].as_str().unwrap());
+    let key = uuid::Uuid::now_v7().to_string();
+    for namespace in ["acme", "team", id.as_str()] {
+        let body = json!({"decision": "confirm", "namespace": namespace});
+        let response = idempotency::send(&server, &person, (Method::POST, &path, &key), body).await;
         assert_decision(response, "confirm").await;
     }
     server.stop().await;
