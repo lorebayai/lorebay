@@ -28,6 +28,10 @@ export type RequestRowHeldProps = Omit<PartProps<"div">, "children"> & {
   paused?: boolean;
   onUndo: (event: MouseEvent<HTMLElement>) => void;
   undoRef?: Ref<HTMLButtonElement>;
+  /** Undo was pressed and waits for its answer. */
+  undoPending?: boolean;
+  /** The caller reads the row out itself. */
+  silent?: boolean;
   undoLabel?: string;
   /** Read after the action by screen readers. */
   undoHint?: string;
@@ -42,6 +46,8 @@ export function RequestRowHeld({
   paused = false,
   onUndo,
   undoRef,
+  undoPending,
+  silent,
   undoLabel = "Undo",
   undoHint = "Undo for 10 seconds.",
   render,
@@ -72,7 +78,7 @@ export function RequestRowHeld({
             <span className={styles.check}>
               <Icon icon={Check} />
             </span>
-            <p className={styles.heldText} role="status">
+            <p className={styles.heldText} role={silent ? undefined : "status"}>
               {verb}
               {detail && (
                 <>
@@ -87,6 +93,7 @@ export function RequestRowHeld({
               className={styles.undo}
               size="sm"
               variant="ghost"
+              loading={undoPending}
               onClick={onUndo}
             >
               {undoLabel}

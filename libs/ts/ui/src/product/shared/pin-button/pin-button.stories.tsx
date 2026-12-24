@@ -289,16 +289,23 @@ export const DeclinedTarget: Story = {
 
 function ListExample({
   initialItems,
+  phone,
 }: {
   initialItems: readonly PinnedItem[];
+  phone?: boolean;
 }) {
   const [items, setItems] = useState(initialItems);
   return (
     <PinnedList
+      phone={phone}
       items={items}
       onPinnedChange={(id, pinned) => {
         setItems((current) =>
-          current.map((item) => (item.id === id ? { ...item, pinned } : item)),
+          current.map((item) =>
+            item.id === id
+              ? { ...item, pinned, undoUntil: undefined, error: undefined }
+              : item,
+          ),
         );
       }}
     />
@@ -310,6 +317,62 @@ export const PinnedHeader: Story = {
     <Stage>
       <ListExample initialItems={pins} />
     </Stage>
+  ),
+};
+
+/** The pinned rows with the second one just unpinned, or refused its Undo. */
+function secondUnpinned(state: Partial<PinnedItem>): PinnedItem[] {
+  return pins.map((item, index) =>
+    index === 1 ? { ...item, pinned: false, ...state } : item,
+  );
+}
+
+function UndoExample({
+  phone,
+  refusal,
+}: {
+  phone?: boolean;
+  /** Shown on the row above the one just unpinned. */
+  refusal?: string;
+}) {
+  const [items] = useState(() =>
+    secondUnpinned({ undoUntil: Date.now() + 10_000 }).map((item, index) =>
+      refusal && index === 0
+        ? { ...item, pinned: false, error: refusal }
+        : item,
+    ),
+  );
+  return <ListExample initialItems={items} phone={phone} />;
+}
+
+const refused = `Only Owners and Admins of ${research.name} can pin.`;
+
+export const UnpinnedWithUndo: Story = {
+  name: "Unpinned, with Undo",
+  render: () => (
+    <div className={styles.stage}>
+      <UndoExample />
+    </div>
+  ),
+};
+
+export const UndoRefused: Story = {
+  name: "Undo refused",
+  render: () => (
+    <div className={styles.stage}>
+      <ListExample initialItems={secondUnpinned({ error: refused })} />
+    </div>
+  ),
+};
+
+export const UndoOnAPhone: Story = {
+  name: "Unpinned, with Undo and a refusal · phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  parameters: { layout: "fullscreen" },
+  render: () => (
+    <PhoneStoryShell space="research" section="Knowledge">
+      <UndoExample phone refusal={refused} />
+    </PhoneStoryShell>
   ),
 };
 

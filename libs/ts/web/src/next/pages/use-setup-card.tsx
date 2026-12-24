@@ -242,5 +242,5 @@ export function useSetupCard(
     </>
   );
 
-  return { setup, dismiss: () => void write(true, true), aside };
+  return { setup, dismiss: () => void write(true, true), say, aside };
 }

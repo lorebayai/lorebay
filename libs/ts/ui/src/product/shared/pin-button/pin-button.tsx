@@ -13,6 +13,7 @@ import {
   type RefObject,
 } from "react";
 import { Icon } from "../../../icon";
+import { RequestRowHeld } from "../../requests/request-row/request-row-held";
 import {
   PhoneSheet,
   PhoneSheetAction,
@@ -23,6 +24,7 @@ import {
 import { Button } from "../../../primitives/button";
 import { Card } from "../../../primitives/card";
 import { IconButton } from "../../../primitives/icon-button";
+import { Notice } from "../../../primitives/notice";
 import {
   Menu,
   MenuCheckboxItem,
@@ -301,6 +303,12 @@ export interface PinnedItem {
   space: string;
   pinnedBy: string;
   pinned: boolean;
+  /** The row's control was pressed and waits for its answer. */
+  pending?: boolean;
+  /** Set on an item unpinned just now: its row offers Undo until then. */
+  undoUntil?: number;
+  /** Why the last change to this pin didn't happen. */
+  error?: string;
 }
 
 export interface PinnedListProps {
@@ -322,62 +330,122 @@ export function PinnedList({
   phone,
 }: PinnedListProps) {
   const id = useId();
+  const t = useTranslations();
   const feedback = usePinFeedback();
   const heading = useRef<HTMLHeadingElement>(null);
+  // Each row's one control, Unpin or Undo.
   const buttons = useRef(new Map<string, HTMLButtonElement>());
-  const nextFocus = useRef<string | null | undefined>(undefined);
-  const pinned = items.filter((item) => item.pinned);
+  // The rows to try in turn once the items change.
+  const nextFocus = useRef<readonly (string | undefined)[]>(undefined);
+  const focused = useRef<string>(undefined);
+  const shown = items.filter(
+    (item) => item.pinned || item.undoUntil !== undefined || item.error,
+  );
+  const pinned = shown.filter(
+    (item) => item.pinned && item.undoUntil === undefined,
+  );
 
   useLayoutEffect(() => {
-    if (nextFocus.current === undefined) return;
-    const target = nextFocus.current && buttons.current.get(nextFocus.current);
+    // Else follow the focused row, whose control was swapped or which left.
+    const lost = focused.current && document.activeElement === document.body;
+    const rows = nextFocus.current ?? (lost ? [focused.current] : undefined);
+    if (!rows) return;
+    const target = rows
+      .map((row) => row && buttons.current.get(row))
+      .find(Boolean);
     (target || heading.current)?.focus({ preventScroll: true });
     nextFocus.current = undefined;
   }, [items]);
 
-  function unpin(item: PinnedItem, index: number) {
+  function button(row: string) {
+    return (element: HTMLButtonElement | null) => {
+      if (element) buttons.current.set(row, element);
+      else buttons.current.delete(row);
+    };
+  }
+
+  function unpin(item: PinnedItem) {
     if (onPinnedChange(item.id, false) === false) return;
     const active = buttons.current.get(item.id);
     if (active && active === active.ownerDocument.activeElement) {
-      nextFocus.current = (pinned[index + 1] ?? pinned[index - 1])?.id ?? null;
+      const index = pinned.indexOf(item);
+      nextFocus.current = [
+        item.id,
+        pinned[index + 1]?.id,
+        pinned[index - 1]?.id,
+      ];
     }
     feedback?.unpinned(`${id}-${item.id}`, `Unpinned ${item.name}`, () => {
       if (onPinnedChange(item.id, true, "undo") === false) return false;
-      if (heading.current) nextFocus.current = item.id;
+      if (heading.current) nextFocus.current = [item.id];
       feedback.announce(`Pinned ${item.name}`);
     });
   }
 
   const rows =
-    pinned.length > 0 ? (
+    shown.length > 0 ? (
       <ul className={phone ? styles.phoneList : styles.list}>
-        {pinned.map((item, index) => (
+        {shown.map((item) => (
           <li
             className={phone ? styles.phoneListItem : styles.listItem}
             key={item.id}
+            onFocus={() => {
+              focused.current = item.id;
+            }}
+            onBlur={() => {
+              focused.current = undefined;
+            }}
           >
-            <span className={styles.listName}>
-              {item.name}
-              <small className={styles.summary}>
-                {item.kind} · {item.space} · pinned by {item.pinnedBy}
-              </small>
-            </span>
-            <Button
-              size="sm"
-              variant="ghost"
-              type="button"
-              ref={(element) => {
-                if (element) buttons.current.set(item.id, element);
-                else buttons.current.delete(item.id);
-              }}
-              aria-label={`Unpin ${item.name}`}
-              data-pin-id={item.id}
-              onClick={() => {
-                unpin(item, index);
-              }}
-            >
-              Unpin
-            </Button>
+            {item.undoUntil !== undefined ? (
+              <RequestRowHeld
+                className={styles.wholeRow}
+                variant="line"
+                size="sm"
+                verb={t("ui.shared.pinnedList.unpinned")}
+                detail={<bdi>{item.name}</bdi>}
+                until={item.undoUntil}
+                undoRef={button(item.id)}
+                undoPending={item.pending}
+                silent
+                paused={item.pending}
+                onUndo={() => {
+                  onPinnedChange(item.id, true, "undo");
+                }}
+              />
+            ) : (
+              <>
+                <span className={styles.listName}>
+                  {item.name}
+                  <small className={styles.summary}>
+                    {item.kind} · {item.space} ·{" "}
+                    {item.pinned
+                      ? `pinned by ${item.pinnedBy}`
+                      : t("ui.shared.pinnedList.unpinned")}
+                  </small>
+                </span>
+                {item.pinned && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    type="button"
+                    ref={button(item.id)}
+                    loading={item.pending}
+                    aria-label={`Unpin ${item.name}`}
+                    data-pin-id={item.id}
+                    onClick={() => {
+                      unpin(item);
+                    }}
+                  >
+                    Unpin
+                  </Button>
+                )}
+              </>
+            )}
+            {item.error && (
+              <Notice tone="danger" role="alert" className={styles.wholeRow}>
+                <bdi>{item.error}</bdi>
+              </Notice>
+            )}
           </li>
         ))}
       </ul>
@@ -403,6 +471,17 @@ export function PinnedList({
         actions={<span className={styles.count}>{pinned.length}</span>}
       />
       {phone ? rows : <Card size="tight">{rows}</Card>}
+      {/* A region that was there before the row, or screen readers miss it. */}
+      <VisuallyHidden role="status" aria-atomic={false}>
+        {shown.map(
+          (item) =>
+            item.undoUntil !== undefined && (
+              <span key={item.id}>
+                {t("ui.shared.pinnedList.removed", { name: item.name })}{" "}
+              </span>
+            ),
+        )}
+      </VisuallyHidden>
     </Tray>
   );
 }

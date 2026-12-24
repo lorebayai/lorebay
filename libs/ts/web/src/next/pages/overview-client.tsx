@@ -37,7 +37,7 @@ import { overviewWidgets, type OverviewSource } from "../../widgets";
 import { spaceActor } from "./files-data";
 import type { OverviewAnswers } from "./overview-data";
 import { drawnWidget, overviewControls, pageWidgets } from "./overview-layout";
-import { UnpinList } from "./unpin-list";
+import { UnpinList } from "./space-unpin-list";
 import type { ConnectCheck, InitialJoin } from "./use-join-control";
 import { useLayoutEditor } from "./use-layout-editor";
 import { usePhone } from "./use-phone";
@@ -256,7 +256,6 @@ export function OverviewClient(props: OverviewClientProps) {
   const { namespace } = props.navigation;
   const getStarted = useSetupCard(props, navigation, phone);
   const params = { namespace, space: space.slug };
-  const lead = space.role === "owner" || space.role === "admin";
   const editor = useLayoutEditor({
     layout: props.layout,
     namespace: props.namespaceId,
@@ -486,8 +485,8 @@ export function OverviewClient(props: OverviewClientProps) {
           : undefined,
     });
 
+  // Drawn only in Edit layout, and kept for someone who loses the role there, to say why.
   const unpinList =
-    lead &&
     navigation.released.has("pins") &&
     (answers.pins ? (
       <UnpinList
@@ -495,6 +494,7 @@ export function OverviewClient(props: OverviewClientProps) {
         space={space}
         pins={answers.pins}
         phone={phone}
+        say={getStarted.say}
       />
     ) : (
       unanswered.pins === "failed" && (
