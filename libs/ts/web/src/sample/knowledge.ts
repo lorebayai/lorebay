@@ -1364,13 +1364,32 @@ const stale: ReviewProposal = {
   })),
 };
 
+// Long enough that the end of the new text starts below the window.
+const userRules = (users: number) =>
+  [
+    "A trial holds {n} users for 30 days.",
+    "An invoice covers {n} users each month.",
+    "Adding a user past {n} asks an owner first.",
+    "A guest counts toward the {n} users.",
+    "Support quotes {n} users in every reply.",
+    "The pricing page lists {n} users under Crew.",
+    "A refund keeps {n} users until the period ends.",
+    "The welcome email names the {n} users.",
+    "A downgrade warns a team above {n} users.",
+    "An export lists all {n} users by name.",
+  ]
+    .map((rule) => `## ${rule.replace("{n} ", "")}\n\n${rule}`)
+    .join("\n\n")
+    .replaceAll("{n}", String(users));
+
 const revised: ReviewProposal = {
   ...crew,
   condition: "revised",
   changes: crew.changes.map((change, index) => ({
     ...change,
     ...(index === 0 && {
-      after: "Crew includes up to 25 named users.",
+      before: userRules(10),
+      after: userRules(25),
       effects: ["The pricing FAQ will show 25 named users."],
     }),
   })),

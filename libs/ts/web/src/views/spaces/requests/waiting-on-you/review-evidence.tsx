@@ -16,6 +16,7 @@ import {
 } from "@lorebay/ui/disclosure";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Link } from "@lorebay/ui/link";
+import { LtrValue } from "@lorebay/ui/ltr-value";
 import { MarkdownView } from "@lorebay/ui/markdown-view";
 import { Notice } from "@lorebay/ui/notice";
 import { RelativeTime } from "@lorebay/ui/relative-time";
@@ -42,7 +43,10 @@ import {
 } from "../../../../shell/route-navigation";
 import type { DecisionDetails, Request } from "../request";
 import { goalDate, money } from "../../goals/goal-page/goal-model";
-import { deriveFolderName } from "../../knowledge/library/model";
+import {
+  deriveFolderName,
+  folderPathLabel,
+} from "../../knowledge/library/model";
 import {
   actText,
   ChangeToDecide,
@@ -606,6 +610,49 @@ type Proposal = Extract<
   { kind: "knowledge" }
 >["proposals"][number];
 
+// The lines above say what these rows of Core's say; any other row is a server's own, such as a file's.
+const saidRow =
+  /^(Creates |Moves .+ to |Name: |Summary: |(Becomes a|Takes off) Rule$|Removes summary$)/u;
+
+/** The server's other rows and the files the entry will hold, as links. */
+function Attached({
+  rows = [],
+  files,
+  ...context
+}: ReviewNavigation & {
+  rows?: readonly string[];
+  files: NonNullable<Proposal["change"]["entry"]>["files"];
+}) {
+  const attaches = (name: string) => `Attaches ${name}`;
+  const others = rows.filter(
+    (row) => !files.some(({ name }) => row === attaches(name)),
+  );
+  if (!files.length && !others.length) return null;
+  return (
+    <ul className={css.lines} role="list">
+      {files.map((file) => (
+        <li key={file.id} dir="auto">
+          {rows.includes(attaches(file.name)) ? (
+            "Attaches "
+          ) : (
+            <>
+              <span className={css.key}>{file.key}</span>{" "}
+            </>
+          )}
+          <ReviewLink {...context} url={file.short_link}>
+            {file.name}
+          </ReviewLink>
+        </li>
+      ))}
+      {others.map((row) => (
+        <li key={row} dir="auto">
+          {row}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 const segments = (path: string) => path.split("/").filter(Boolean);
 const parentPath = (path: string) => segments(path).slice(0, -1).join("/");
 const leaf = (path: string) => segments(path).at(-1) ?? "";
@@ -628,8 +675,10 @@ function proposalFacts(
             : undefined,
   };
   if (!entry) return facts;
-  const parent = segments(entry.path).at(-2);
-  const folder = parent ? deriveFolderName(parent) : topLevel;
+  const parents = segments(entry.path).slice(0, -1);
+  const folder = parents.length
+    ? folderPathLabel(undefined, parents)
+    : topLevel;
   if (!before)
     return {
       ...facts,
@@ -676,6 +725,7 @@ export function KnowledgeProposal({
   const [declining, setDeclining] = useState(false);
   const heading = useRef<HTMLButtonElement>(null);
   const declineButton = useRef<HTMLButtonElement>(null);
+  const root = useRef<HTMLDivElement>(null);
   const { change, proposed_by: proposer, before } = proposal;
   const { entry } = change;
   const Title = headingTags[headingLevel];
@@ -687,8 +737,14 @@ export function KnowledgeProposal({
   const tooLarge = Array.isArray(change.difference)
     ? undefined
     : change.difference.too_large;
-  const { spacing, body } = textChange(
-    Array.isArray(change.difference) ? change.difference : [],
+  const rows = Array.isArray(change.difference) ? change.difference : [];
+  const { spacing, body } = textChange(rows);
+  // The last row compares the text when it changed.
+  const serverRows = (change.text_changed ? rows.slice(0, -1) : rows).filter(
+    (row) =>
+      !markedRevision(row).marked &&
+      !saidRow.test(row) &&
+      (entry || !row.startsWith("Removes ")),
   );
   const showsNewText =
     !before || (change.text_changed && !body && !spacing.length);
@@ -701,7 +757,12 @@ export function KnowledgeProposal({
         : parentPath(before.path) === parentPath(entry.path)
           ? "change"
           : "move";
-  function close(next: RefObject<HTMLButtonElement | null>) {
+  // Declining takes the actions away, so a proposal the page names hands focus to the pane's heading.
+  const paneHeading = () =>
+    root.current
+      ?.closest("section:has([data-pane-heading])")
+      ?.querySelector<HTMLElement>("[data-pane-heading]") ?? null;
+  function close(next: RefObject<HTMLElement | null>) {
     setDeclining(false);
     requestAnimationFrame(() => next.current?.focus());
   }
@@ -739,16 +800,16 @@ export function KnowledgeProposal({
         })}
         details={
           <>
-            <p className={css.muted}>
+            <p className={css.muted} dir="auto">
               <ReviewLink {...context} url={proposal.entry.short_link}>
                 {proposal.entry.key}
               </ReviewLink>
-              {keepTogether(
-                ` · ${proposal.entry.path} · ${proposal.placement}`,
-              )}
+              {keepTogether(" · ")}
+              <LtrValue>{proposal.entry.path}</LtrValue>
+              {keepTogether(` · ${proposal.placement}`)}
             </p>
             {proposal.written_for !== null && !proposal.out_of_date && (
-              <p className={css.muted}>
+              <p className={css.muted} dir="auto">
                 {writtenForText(t, proposal.written_for)}
               </p>
             )}
@@ -781,18 +842,7 @@ export function KnowledgeProposal({
                   ) : (
                     <LargeText what="This text" {...entry.body.too_large} />
                   )}
-                  {!!entry.files.length && (
-                    <ul className={css.lines} role="list">
-                      {entry.files.map((file) => (
-                        <li key={file.id}>
-                          <span className={css.key}>{file.key}</span>{" "}
-                          <ReviewLink {...context} url={file.short_link}>
-                            {file.name}
-                          </ReviewLink>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
+                  <Attached {...context} files={entry.files} />
                 </>
               ) : (
                 <p>Approval removes this entry.</p>
@@ -807,6 +857,7 @@ export function KnowledgeProposal({
           </>
         }
       >
+        <Attached {...context} rows={serverRows} files={entry?.files ?? []} />
         {tooLarge && <LargeText what="The difference" {...tooLarge} />}
         {showsNewText &&
           entry &&
@@ -864,7 +915,7 @@ export function KnowledgeProposal({
                 reasonChoice: choice.selectedId,
                 reasonText: choice.text,
               });
-              close(around?.named ? declineButton : heading);
+              close(around?.named ? { current: paneHeading() } : heading);
             }}
             cancel={() => {
               close(declineButton);
@@ -901,7 +952,12 @@ export function KnowledgeProposal({
       )}
     </div>
   );
-  if (around?.named) return <div className={css.proposal}>{evidence}</div>;
+  if (around?.named)
+    return (
+      <div ref={root} className={css.proposal}>
+        {evidence}
+      </div>
+    );
   return (
     <Disclosure defaultOpen className={css.proposal}>
       <Title className={css.title}>

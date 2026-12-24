@@ -21,6 +21,7 @@ import {
 } from "@lorebay/ui/dialog";
 import { Link } from "@lorebay/ui/link";
 import { MarkdownView } from "@lorebay/ui/markdown-view";
+import { LtrValue } from "@lorebay/ui/ltr-value";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import {
   SegmentedControl,
@@ -700,7 +701,9 @@ export function FocusedReview({
         : `Review ${leftToDecide(t, proposal, pending, "one")}.`;
   // The visible title is the entry's, so the sentence that says what is reviewed names the pane.
   const paneName =
-    pending.length > 0 && !proposal.erasure && !reversing ? words : undefined;
+    pending.length > 0 && !confirmationRule && !proposal.erasure && !reversing
+      ? words
+      : undefined;
 
   function renderPane(body: ReactNode, foot?: ReactNode) {
     const completed =
@@ -889,7 +892,9 @@ export function FocusedReview({
           ) : (
             <AgentMark name={proposal.agent} harness={proposal.harness} />
           )}{" "}
-          <span>for {proposal.sponsor}</span>
+          <span>
+            for <bdi>{proposal.sponsor}</bdi>
+          </span>
         </>
       )}
     </span>
@@ -910,13 +915,13 @@ export function FocusedReview({
                       ? "move"
                       : "change",
             space: crew.name,
-            link: spaceLink,
+            link: (name) => spaceLink(<bdi>{name}</bdi>),
           })
-        : spaceLink(crew.name)}
+        : spaceLink(<bdi>{crew.name}</bdi>)}
       {keepTogether(" · ")}
       {byline}
       {keepTogether(" · ")}
-      {proposal.age}
+      <LtrValue>{proposal.age}</LtrValue>
     </p>
   );
   const commentsLauncher = comments && (
@@ -1010,7 +1015,8 @@ export function FocusedReview({
         </header>
         <ChangeEvidence
           proposal={proposal}
-          change={first}
+          change={evidenceChange(first)}
+          markRule
           context={context}
           layout={layout}
           decisions={decisions}
@@ -1190,7 +1196,14 @@ export function FocusedReview({
     </header>
   );
   const textChanges = (change: Change) =>
-    change.kind !== "new" && !change.textUnchanged;
+    change.kind !== "new" &&
+    !change.textUnchanged &&
+    change.before !==
+      reviewAfter(
+        change,
+        decisions[change.id] ?? ruleDrafts[change.id],
+        context,
+      );
   const layoutControl = (
     <SegmentedControl
       className={css.wideToggle}
@@ -1447,7 +1460,7 @@ export function FocusedReview({
               change={evidenceChange(current)}
               titleLevel={2}
               layout={layout}
-              why={single ? why : undefined}
+              why={why}
               tools={textChanges(current) && layoutControl}
               detailsOpen={opening.preview}
               decisions={decisions}
@@ -1535,6 +1548,7 @@ export function FocusedReview({
                         context={context}
                         proposal={proposal}
                         change={evidenceChange(change)}
+                        markRule
                         layout={phone ? "inline" : layout}
                         detailsOpen={opening.preview}
                         decisions={decisions}

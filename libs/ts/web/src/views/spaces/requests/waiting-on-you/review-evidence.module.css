@@ -96,7 +96,26 @@
   margin-block-end: var(--space-xs);
   padding-block-start: var(--space-xs);
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
-  box-shadow: 0 var(--space-lg) var(--color-surface-raised);
+  box-shadow: 0 max(var(--space-lg), env(safe-area-inset-bottom))
+    var(--color-surface-raised);
+}
+
+/* As the pane's own foot does, the actions scroll away in a short window. */
+@media (height < 30rem) {
+  .proposal [data-sticky] {
+    position: static;
+    box-shadow: none;
+  }
+}
+
+/* A control reached by keyboard ends above the held actions, stacked on a phone. */
+.proposal:has([data-sticky])
+  :is(a, button, summary, [tabindex]):not([data-sticky] *) {
+  scroll-margin-block-end: var(--held-actions, 5rem);
+}
+
+.proposal:has([data-sticky][data-stacked]) {
+  --held-actions: 9rem;
 }
 
 .body {

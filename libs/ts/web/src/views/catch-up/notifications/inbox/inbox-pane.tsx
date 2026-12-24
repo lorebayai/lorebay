@@ -24,9 +24,19 @@ export function InboxPane({
   useLayoutEffect(() => {
     // CSS can't tell where the pane starts: the frame and notices above it vary.
     const pane = detail.current;
-    if (phone || !pane?.parentElement) return;
-    const top = pane.parentElement.getBoundingClientRect().top + window.scrollY;
-    pane.style.setProperty("--pane-start", `${String(top)}px`);
+    const split = pane?.parentElement;
+    if (phone || !split) return;
+    const measure = () => {
+      const top = split.getBoundingClientRect().top + window.scrollY;
+      pane.style.setProperty("--pane-start", `${String(top)}px`);
+    };
+    measure();
+    // A frame later, since the card's new height resizes the page being watched.
+    const observer = new ResizeObserver(() => requestAnimationFrame(measure));
+    observer.observe(document.body);
+    return () => {
+      observer.disconnect();
+    };
   });
   if (!phone)
     return (

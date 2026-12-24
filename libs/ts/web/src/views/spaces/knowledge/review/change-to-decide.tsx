@@ -6,6 +6,7 @@ import {
   DisclosurePanel,
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
+import { LtrValue } from "@lorebay/ui/ltr-value";
 import type { Translate } from "@lorebay/ui/messages";
 import { Fragment, type ReactNode } from "react";
 import { useTranslations } from "#translator";
@@ -51,11 +52,15 @@ function Facts({
   const sentences = [
     goesIn && t("web.knowledge.goesIn", { folder: goesIn }),
     movesTo && t("web.knowledge.movesTo", { folder: movesTo }),
-    address && t("web.knowledge.newAddress", { path: address }),
+    address &&
+      t.rich("web.knowledge.newAddress", {
+        path: address,
+        value: (path) => <LtrValue>{path}</LtrValue>,
+      }),
     rule && t("web.knowledge.ruleMark", { rule }),
     ...effects,
     removes && t("web.knowledge.removes"),
-  ].filter((sentence) => typeof sentence === "string");
+  ].filter(Boolean);
   return (
     <>
       {sentences.length > 0 && (
@@ -65,7 +70,8 @@ function Facts({
               {index > 0 && " "}
               {/* Not every server sentence ends with a full stop. */}
               <bdi>
-                {/\p{Sentence_Terminal}$/u.test(sentence)
+                {typeof sentence !== "string" ||
+                /\p{Sentence_Terminal}$/u.test(sentence)
                   ? sentence
                   : `${sentence}.`}
               </bdi>

@@ -212,8 +212,8 @@
   pointer-events: none;
 }
 
-.sentinel:last-child {
-  inset-block: auto 0;
+.textEnd {
+  block-size: var(--space-border);
 }
 
 .article,

@@ -50,8 +50,8 @@ accept, above its actions.
   and a Rule change is shown whole. Details, closed at first, holds the key and
   path, the version the change was written for, similar entries or “None
   stated”, and the preview as approved. A difference too large to show gives
-  its size, the most one read shows and the new text, with the version in force
-  in Details.
+  its size, the most one read shows, the new text and, open under it, the
+  version in force.
 - One Knowledge change doesn't repeat the space, title, asker or why the pane
   already gives. Several each fold under their title, with their own actions.
   A long change keeps its actions in reach: at the foot of the pane, or of the
