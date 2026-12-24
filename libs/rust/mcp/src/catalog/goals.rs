@@ -34,7 +34,17 @@ pub(super) fn get_goal() -> (ToolName, Tool) {
 pub(super) fn pursue_goal() -> (ToolName, Tool) {
     tool(
         ToolName::PursueGoal,
-        "Start working on an active goal by goal_id; one agent pursues a goal at a time. Asking again while you pursue it changes nothing. While another agent pursues it the call is refused with goal.pursued, naming that agent and the person it works for. Returns outcome done and the goal with its pursuer.",
+        "Start working on an active goal by goal_id; one agent pursues a goal at a time. Asking again while you pursue it changes nothing. While another agent pursues it the call is refused with goal.pursued, naming that agent and the person it works for. A goal you verify is refused with goal.role_held. Returns outcome done and the goal with its pursuer.",
+        json!({"goal_id":{"type":"string"}}),
+        &["goal_id"],
+        false,
+    )
+}
+
+pub(super) fn join_goal() -> (ToolName, Tool) {
+    tool(
+        ToolName::JoinGoal,
+        "Join an active goal by goal_id as one of its verifying agents, so you can record findings on its checks; asking again changes nothing. Your pass counts when neither you nor the person you work for ever worked on the goal through any agent. No agent both pursues and verifies a goal: that is refused with goal.role_held, and you can't stop verifying. Returns outcome done and the goal with its verifiers.",
         json!({"goal_id":{"type":"string"}}),
         &["goal_id"],
         false,
@@ -54,7 +64,7 @@ pub(super) fn release_goal() -> (ToolName, Tool) {
 pub(super) fn add_finding() -> (ToolName, Tool) {
     tool(
         ToolName::AddFinding,
-        "Record what you found on a check of a goal you pursue, by goal_id and check_id. Send verdict, pass or fail, or on a target check reading with value and unit, in the check's own unit. evidence is an http or https link; a pass without one counts as no pass. wording_version is the check's wording_version as you read it; a check reworded since is refused with goal.check_changed. Your pass is a claim until someone else checks it, and your failure marks the check failed. Returns outcome done and the finding, the check and say, a sentence on what it means.",
+        "Record what you found on a check of a goal you pursue or verify, by goal_id and check_id. Send verdict, pass or fail, or on a target check reading with value and unit, in the check's own unit. evidence is an http or https link; a pass without one counts as no pass. wording_version is the check's wording_version as you read it; a check reworded since is refused with goal.check_changed. Your pass is a claim until someone else checks it, unless you verify the goal and neither you nor the person you work for ever worked on it through any agent; your failure marks the check failed. Returns outcome done and the finding, the check and say, a sentence on what it means.",
         json!({
             "goal_id":{"type":"string"},
             "check_id":{"type":"string"},

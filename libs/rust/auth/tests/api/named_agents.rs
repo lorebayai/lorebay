@@ -386,6 +386,99 @@ async fn join_requires_consent_for_same_vendor_and_refuses_other_vendor_name() -
     .await
 }
 
+#[tokio::test]
+async fn join_offers_to_continue_agent_when_tool_name_differs_only_in_brackets() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice", "eve"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
+        let first = connection(
+            &auth,
+            token(&alice)?,
+            "Claude Code (plugin:lorebay:lorebay)",
+        )
+        .await?;
+        let agent = seed_joined_agent(&auth, &prompt, &first, "Claude Code").await?;
+
+        let other = connection(&auth, token(&alice)?, "Codex (lorebay-acme)").await?;
+        let refused = join(
+            &auth,
+            token(&other)?,
+            target,
+            "Claude Code",
+            StatusCode::CONFLICT,
+        )
+        .await?;
+        assert_eq!(refused["code"], "agent.name_other_vendor");
+
+        let eve = cli_sign_in(&auth, "eve").await?;
+        let hers = connection(&auth, token(&eve)?, "Claude Code (lorebay-acme)").await?;
+        let own = join(&auth, token(&hers)?, target, "Claude Code", StatusCode::OK).await?;
+        assert_ne!(own["agent"]["id"], agent.as_str());
+
+        let same = connection(&auth, token(&alice)?, "Claude Code (lorebay-acme)").await?;
+        let held = join(
+            &auth,
+            token(&same)?,
+            target,
+            "Claude Code",
+            StatusCode::CONFLICT,
+        )
+        .await?;
+        assert_eq!(held["code"], "agent.name_taken");
+        let detail = held["detail"].as_str().context("detail")?;
+        assert!(
+            detail.starts_with("You already have Claude Code in "),
+            "{detail}"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn join_waits_for_click_when_unattached_agent_has_another_bracket_in_tool_name() -> Result<()>
+{
+    with_database(async |db| {
+        let (harness, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
+        // A join the Host refuses leaves the agent with no sign-in.
+        let limited = harness.with_policy(&auth, Arc::new(JoinLimit::Join))?;
+        let first = connection(&auth, token(&alice)?, "Claude Code (one)").await?;
+        let status = StatusCode::PAYMENT_REQUIRED;
+        join(&limited, token(&first)?, target, "Claude Code", status).await?;
+
+        let second = connection(&auth, token(&alice)?, "Claude Code (two)").await?;
+        let held = join(
+            &auth,
+            token(&second)?,
+            target,
+            "Claude Code",
+            StatusCode::CONFLICT,
+        )
+        .await?;
+        assert_eq!(held["code"], "agent.name_taken");
+        let waiting = join(
+            &auth,
+            token(&second)?,
+            target,
+            "Claude Code",
+            StatusCode::ACCEPTED,
+        )
+        .await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let (_, _, details) = read_hand_off(&auth, token(&browser)?, &waiting).await?;
+        assert_eq!(details["kind"], "second_sign_in");
+        assert_eq!(details["sign_in"], Value::Null, "{details}");
+        confirm(&auth, token(&browser)?, &waiting, "connect").await?;
+        Ok(())
+    })
+    .await
+}
+
 fn problem_code(error: NamedAgentError) -> &'static str {
     lorebay_problem::Problem::from(error).code.code
 }

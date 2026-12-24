@@ -669,6 +669,7 @@ impl crate::GoalError {
             Self::NotPursuer(_) => ("goal.not_pursuer", 409, "Not the pursuer"),
             Self::NotTargetCheck { .. } => ("goal.not_target_check", 409, "Not a target check"),
             Self::Pursued(_) => ("goal.pursued", 409, "Goal pursued"),
+            Self::RoleHeld(_) => ("goal.role_held", 409, "Role held"),
             Self::RoleNotAllowed(_) => ("access.role_not_allowed", 403, "Role not allowed"),
             Self::StateInvalid(_) => ("goal.state_invalid", 409, "Goal state invalid"),
             Self::ReadingUnit { .. } | Self::UnitMismatch { .. } => {

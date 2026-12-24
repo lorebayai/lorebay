@@ -387,6 +387,25 @@ export const listWaitingNext = {
   }),
 } as const;
 
+// One unreadable row fails the read, so a count of a space's requests is never short.
+export const listSpaceRequestRows = {
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/requests",
+  input: z.object({
+    namespace: z.string().min(1),
+    space: z.string().min(1),
+    status: z.literal("pending"),
+    limit: positive.max(100),
+    cursor: z.string().min(1).optional(),
+  }),
+  answer: z.object({
+    items: z.array(open),
+    next_cursor: z.string().min(1).nullable(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
 const position = z.object({ position: z.string().min(1) });
 export const listInboxRequests = {
   ...listRequests,

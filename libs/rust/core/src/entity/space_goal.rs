@@ -67,6 +67,8 @@ pub enum Relation {
     SpaceGoalTermCheck,
     #[sea_orm(has_many = "super::space_goal_terms::Entity")]
     SpaceGoalTerms,
+    #[sea_orm(has_many = "super::space_goal_verifier::Entity")]
+    SpaceGoalVerifier,
     #[sea_orm(
         belongs_to = "super::space_person::Entity",
         from = "(Column::TenantId, Column::FinishedByPersonId)",
@@ -131,9 +133,24 @@ impl Related<super::space_goal_terms::Entity> for Entity {
     }
 }
 
+impl Related<super::space_goal_verifier::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceGoalVerifier.def()
+    }
+}
+
 impl Related<super::space_task::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceTask.def()
+    }
+}
+
+impl Related<super::space_person::Entity> for Entity {
+    fn to() -> RelationDef {
+        super::space_goal_verifier::Relation::SpacePerson.def()
+    }
+    fn via() -> Option<RelationDef> {
+        Some(super::space_goal_verifier::Relation::SpaceGoal.def().rev())
     }
 }
 

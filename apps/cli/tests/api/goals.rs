@@ -622,6 +622,13 @@ async fn goal_release_takes_an_agent_off_from_the_terminal() {
     let flags = ["--reason", "Wrong goal", "--json"];
     let again = goal_command(&server, &space, "release", &flags).await;
     assert_json_error(&again, 1, "goal.not_pursuer");
+    server
+        .json(Method::POST, &format!("{path}/join"), json!(null), token)
+        .await;
+    let shown = goal_command(&server, &space, "show", &[]).await;
+    let text = String::from_utf8_lossy(&shown.stdout);
+    let sponsor = format!(" for {} · verifying G-1 since ", server.username);
+    assert!(text.contains(&sponsor), "{text}");
 }
 
 #[tokio::test]

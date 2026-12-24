@@ -64,6 +64,9 @@ pub struct ServerWordsInput {
     pub namespace: String,
     #[builder(default = false)]
     pub inbox_released: bool,
+    /// The kind of the asked request, such as `question` or `approval`.
+    #[builder(default = String::new())]
+    pub request_kind: String,
     #[builder(default = String::new())]
     pub action: String,
     #[builder(default = false)]
@@ -139,8 +142,22 @@ fn request_waiting(input: &ServerWordsInput) -> String {
         request_class,
         has_chat,
         destination,
+        inbox_released,
+        request_kind,
         ..
     } = input;
+    if *inbox_released {
+        let sent = format!("{key} is in {person}'s Inbox; you don't need to send anything.");
+        return match request_kind.as_str() {
+            "approval" => format!(
+                "{sent} Only {person} can decide it. Share its address only if your person asks."
+            ),
+            "question" => format!(
+                "{sent} Only {person}'s own words answer it. Share its address only if your person asks."
+            ),
+            _ => format!("{sent} Share its address only if your person asks."),
+        };
+    }
     match (request_class, has_chat) {
         (RequestWordClass::Urgent, true) => format!(
             "{key} is waiting on {person}; {person}'s agent brings it at its next session start. To reach {person} sooner, tell {person}, or have {person} ask their agent."

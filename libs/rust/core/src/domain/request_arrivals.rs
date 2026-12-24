@@ -32,6 +32,7 @@ use super::agent_names::agent_names;
 use super::agent_waiting::{
     allow_waiting_space_policy, readable_waiting_spaces, waiting_words_input,
 };
+use super::goals::named_agents;
 use super::live::readable_live_tasks;
 use super::people::people_names;
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
@@ -790,7 +791,7 @@ async fn load_lookups(
     let mut tasks = load_tasks(tx, rows, &requests).await?;
     let verdicts = load_sent_back(tx, rows, &mut tasks).await?;
     let pursuits = load_pursuits(tx, rows).await?;
-    let flips = load_flips(tx, rows).await?;
+    let flips = load_flips((tx, state), &caller.tenant_id, rows).await?;
     let goals = load_goals(tx, rows, &tasks, (&pursuits, &flips)).await?;
     let assignments = load_latest_assignments(tx, rows, &requests).await?;
     let mut proposals = load_proposals_by_request(tx, rows, &requests).await?;
@@ -871,14 +872,12 @@ async fn load_pursuits(
 }
 
 async fn load_flips(
-    tx: &DatabaseTransaction,
+    (tx, state): (&DatabaseTransaction, &LibraryState),
+    tenant: &str,
     rows: &[agent_arrival::Model],
-) -> Result<HashMap<Uuid, FlippedCheck>, DbErr> {
-    let ids: Vec<Uuid> = rows
-        .iter()
-        .filter(|row| row.kind == CHECK_FLIPPED)
-        .filter_map(|row| row.source_id)
-        .collect();
+) -> Result<HashMap<Uuid, FlippedCheck>, PersonRequestError> {
+    let flipped = || rows.iter().filter(|row| row.kind == CHECK_FLIPPED);
+    let ids: Vec<Uuid> = flipped().filter_map(|row| row.source_id).collect();
     let findings = GoalFindingRepository::builder()
         .connection(tx)
         .build()
@@ -893,11 +892,23 @@ async fn load_flips(
         .into_iter()
         .map(|check| (check.id, check.number))
         .collect();
+    let spaces: Vec<_> = flipped().filter_map(|row| row.space_id).collect();
+    let authors: Vec<_> = findings.iter().filter_map(|row| row.agent_id).collect();
+    let (spaces, authors) = (unique_uuids(&spaces), unique_uuids(&authors));
+    let agents = named_agents((tx, state), tenant, &spaces, &authors)
+        .await
+        .map_err(anyhow::Error::from)?;
     Ok(findings
         .into_iter()
         .filter_map(|finding| {
             let number = *numbers.get(&finding.check_id)?;
-            Some((finding.id, FlippedCheck { finding, number }))
+            let agent = finding.agent_id.and_then(|id| agents.get(&id).cloned());
+            let flip = FlippedCheck {
+                finding,
+                number,
+                agent,
+            };
+            Some((flip.finding.id, flip))
         })
         .collect())
 }

@@ -62,6 +62,33 @@ export function visibleModeEntries(
   return filterModeEntries(mode, pages);
 }
 
+/** The routes open to a reader in one space: the host's limit for it, within their frame's. */
+export function spaceModeEntries(
+  discovery: Discovery | undefined,
+  scope: {
+    namespace: PageNamespace;
+    space: { id: string; slug: string };
+    released: ReturnType<typeof releasedSurfaces>;
+    locale: string;
+  },
+  frameEntries: readonly string[] | null | undefined,
+) {
+  const entries =
+    discovery &&
+    visibleModeEntries(
+      host.restrictedTo?.({
+        namespace: scope.namespace,
+        capabilities: discovery.capabilities,
+        surfaces: scope.released,
+        space: { id: scope.space.id, slug: scope.space.slug },
+        locale: scope.locale,
+      }),
+    );
+  return (
+    entries?.filter((id) => frameEntries?.includes(id) ?? true) ?? frameEntries
+  );
+}
+
 /** Whether the person's frame mode shows the route, for a read made outside a page. */
 export function modeShows(
   discovery: Discovery,

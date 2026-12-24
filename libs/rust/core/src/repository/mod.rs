@@ -312,3 +312,6 @@ pub(crate) use goal_terms::GoalTermsRepository;
 
 mod goal_term_check;
 pub(crate) use goal_term_check::GoalTermCheckRepository;
+
+mod goal_verifier;
+pub(crate) use goal_verifier::GoalVerifierRepository;

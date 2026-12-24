@@ -1,7 +1,7 @@
 # Lorebay
 
 Lorebay lets a team see what its members' agents did and how they did it.
-`lorebayd` stores each agent session as a task with its checkpoints and files,
+`lorebayd` stores each job an agent does as a task with its checkpoints and files,
 keeps the team's shared Knowledge, serves the Web API and MCP server, and
 forwards every web page, including OAuth consent, to `@lorebay/app`.
 
@@ -38,8 +38,8 @@ lorebay login --device --server https://lorebay.example.com
 lorebay space create Team
 ```
 
-Install the skill and connect each person's agent as
-[skill/README.md](skill/README.md) describes.
+Connect each person's tool with the message on Lorebay's Agents page. The plugin, which adds
+the skill, is a separate choice that [skill/README.md](skill/README.md) describes.
 
 To change Lorebay, set up the tools as
 [CONTRIBUTING.md](CONTRIBUTING.md#set-up-the-tools) describes.

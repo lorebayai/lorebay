@@ -11,7 +11,8 @@ use super::check_state::{
 };
 use super::health;
 use super::input::{TEXT_LIMIT, UNIT_LIMIT, clean, invalid};
-use super::pursuit::{PursuitTarget, enter, latest_row, update_goal};
+use super::pursuit::{PursuitTarget, enter, latest_row, named_agents, update_goal};
+use super::verifying::verifies;
 use super::words::{self, Names};
 use super::{GoalError, GoalVerdict, NewFinding, NewGoalReading, RecordedFinding};
 use crate::domain::agent_file_links::LinkAddress;
@@ -23,14 +24,15 @@ use crate::domain::stored::{require_stored_id, stored_id};
 use crate::entity::{space_goal, space_goal_finding, space_goal_pursuit, space_goal_term_check};
 use crate::operation::object_refs;
 use crate::repository::{
-    GoalCheckRepository, GoalFindingRepository, GoalRepository, GoalTermCheckRepository,
+    GoalCheckRepository, GoalFindingRepository, GoalPursuitRepository, GoalRepository,
+    GoalTermCheckRepository, GoalVerifierRepository,
 };
 use crate::{
     CallTarget, Caller, LibraryState, OperationAccess, OperationHandle, TargetKind, Write,
     WriteOperation,
 };
 
-/// Records one finding on a check, from a person or the agent working on the goal.
+/// Records one finding on a check, from a person or an agent that pursues or verifies the goal.
 ///
 /// A person must give the wording version they read and a link or a note.
 pub async fn add_finding(
@@ -46,7 +48,7 @@ pub async fn add_finding(
     let pursuer = pursuit
         .as_ref()
         .filter(|pursuit| pursuit.ended_at.is_none());
-    require_role(caller, &row, pursuer)?;
+    require_role(write, caller, &row, pursuer).await?;
     let draft = draft(write, &row).await?;
     let (number, worded) = find_check(write, &row, &draft, check).await?;
     require_wording(caller, &row, (number, worded), input.wording_version)?;
@@ -146,8 +148,9 @@ async fn readable_goal(
 /// `passed` or `failed`, with the value and unit of the reading it came from.
 type Judged = (&'static str, Option<(f64, String)>);
 
-/// Refuses an agent that isn't working on the goal.
-fn require_role(
+/// Refuses an agent with no role on the goal.
+async fn require_role(
+    write: &Write<'_>,
     caller: &Caller,
     row: &space_goal::Model,
     pursuer: Option<&space_goal_pursuit::Model>,
@@ -155,10 +158,29 @@ fn require_role(
     if !caller.is_agent() || pursuer.is_some_and(|p| caller.agent_id() == Some(p.agent_id)) {
         return Ok(());
     }
+    if verifies(write, row.id, require_stored_id(caller.agent()?)?).await? {
+        return Ok(());
+    }
     Err(GoalError::NotJoined(format!(
-        "Only the agent working on {} can record findings on it.",
+        "Join {} as verifying before you record a finding on it.",
         goal_key(row)
     )))
+}
+
+/// A person's finding is independent; an agent's only outside every pursuer's party.
+async fn independent(write: &Write<'_>, caller: &Caller, goal: Uuid) -> Result<bool, GoalError> {
+    let Some(agent) = caller.agent_id() else {
+        return Ok(true);
+    };
+    let sponsor = require_stored_id(caller.person_id())?;
+    let pursuits = GoalPursuitRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .for_goal(goal)
+        .await?;
+    Ok(!pursuits
+        .iter()
+        .any(|pursuit| pursuit.agent_id == agent || pursuit.sponsor_person_id == sponsor))
 }
 
 /// The current check a key or ID names, with its number.
@@ -348,7 +370,7 @@ async fn new_finding(
         wording_version: check.wording_version,
         person_id: require_stored_id(caller.person_id())?,
         agent_id: caller.agent_id(),
-        independent: !caller.is_agent(),
+        independent: independent(write, caller, row.id).await?,
         sets_state: sets_state(write.transaction(), caller, row, check).await?,
         verdict: verdict.into(),
         reading_value,
@@ -464,11 +486,66 @@ async fn recorded(
     let check = words::checks(&identities, &checks, &names, &board)?
         .pop()
         .ok_or(GoalError::NotFound)?;
+    let reason = claim_reason((tx, state), &row, &finding, (&board, &names)).await?;
     Ok(RecordedFinding {
         finding: board.finding(&finding, &names)?,
         check,
-        say: say(&board, &names, &row, (number, &finding))?,
+        say: say(&board, &names, &row, (number, &finding), reason)?,
     })
+}
+
+/// Why a verifying agent's pass is only a claim; the pursuing agent's needs no reason.
+async fn claim_reason(
+    (tx, state): (&DatabaseTransaction, &LibraryState),
+    goal: &space_goal::Model,
+    finding: &space_goal_finding::Model,
+    (board, names): (&Board, &Names),
+) -> Result<Option<String>, GoalError> {
+    // Only an evidenced pass on a check an agent can set says why it is a claim.
+    let pass_claim = !finding.independent
+        && finding.verdict != FAILED
+        && has_evidence(finding)
+        && board.worded(finding)?.kind != "judgment";
+    let Some(agent) = finding.agent_id.filter(|_| pass_claim) else {
+        return Ok(None);
+    };
+    // A verifier can't pursue, so a finding from before it joined was the pursuing agent's.
+    let joined = GoalVerifierRepository::builder()
+        .connection(tx)
+        .build()
+        .find(goal.id, agent)
+        .await?;
+    if joined.is_none_or(|row| row.created_at > finding.created_at) {
+        return Ok(None);
+    }
+    let author = board.author(finding, names)?;
+    let pursuits = GoalPursuitRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goal(goal.id)
+        .await?;
+    if pursuits.iter().any(|pursuit| pursuit.agent_id == agent) {
+        return Ok(Some(format!(
+            "{author} worked on {} earlier",
+            goal_key(goal)
+        )));
+    }
+    let shared = pursuits
+        .iter()
+        .filter(|pursuit| pursuit.sponsor_person_id == finding.person_id)
+        .max_by_key(|pursuit| (pursuit.ended_at.is_none(), pursuit.started_at))
+        .ok_or_else(|| anyhow::anyhow!("Missing the pursuit behind a claim"))?
+        .agent_id;
+    let tenant = goal.tenant_id.to_string();
+    let pursuer = named_agents((tx, state), &tenant, &[goal.space_id], &[shared])
+        .await?
+        .remove(&shared)
+        .ok_or_else(|| anyhow::anyhow!("Missing pursuit agent"))?;
+    Ok(Some(format!(
+        "{} runs {author} and {}",
+        words::person(names, finding.person_id)?.name,
+        pursuer.name
+    )))
 }
 
 /// What a finding means to the one who recorded it.
@@ -477,6 +554,7 @@ fn say(
     names: &Names,
     goal: &space_goal::Model,
     (number, finding): (i64, &space_goal_finding::Model),
+    reason: Option<String>,
 ) -> Result<String, GoalError> {
     let key = format_key(KeyKind::Check, number);
     let worded = board.worded(finding)?;
@@ -522,17 +600,24 @@ fn say(
         return Ok(format!(
             "Recorded: {claim}, with no evidence linked, so it counts as no pass. {key} needs {needs}."
         ));
+    } else if finding.independent {
+        format!(
+            "Recorded: {key} passed. {}",
+            board.entry_words(finding, names)?
+        )
     } else {
-        let checks = if reading.is_some() {
-            "measures"
-        } else {
-            "checks"
-        };
-        format!("Recorded: {claim}. It counts once someone else {checks} it.")
+        claimed(&claim, reason, reading.is_some())
     };
     Ok(if evidenced {
         say
     } else {
         format!("{say} No evidence is linked: {key} needs {needs}.")
     })
+}
+
+/// What an agent reads on a pass that someone else has yet to confirm.
+fn claimed(claim: &str, reason: Option<String>, reading: bool) -> String {
+    let counts = reason.map_or_else(|| "It counts".into(), |why| format!("{why}, so it counts"));
+    let checks = if reading { "measures" } else { "checks" };
+    format!("Recorded: {claim}. {counts} once someone else {checks} it.")
 }
