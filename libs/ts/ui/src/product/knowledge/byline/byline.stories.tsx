@@ -25,7 +25,7 @@ type Story = StoryObj<typeof meta>;
 
 const provenance: BylineProps["provenance"] = [
   { ...writtenBy, label: "Written by" },
-  { ...approvedBy, label: "Approved by" },
+  { ...approvedBy, note: "On the web", label: "Approved by" },
   { ...approvedBy, date: "Nov 23", label: "Marked up to date by" },
 ];
 

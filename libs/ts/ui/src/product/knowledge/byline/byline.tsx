@@ -37,6 +37,8 @@ export interface ProvenanceFact extends ProvenanceActor {
   date: string;
   isoDate?: string;
   forWhom?: ProvenanceActor;
+  /** Shown under the name, such as how an approval was given. */
+  note?: string;
 }
 
 export interface ProvenanceRow extends ProvenanceFact {
@@ -115,7 +117,7 @@ function provenanceLabel(provenance: readonly ProvenanceRow[]) {
   return provenance
     .map(
       (row) =>
-        `${row.label} ${actorLabel(row)}${row.forWhom ? ` for ${actorLabel(row.forWhom)}` : ""}, ${row.date}`,
+        `${row.label} ${actorLabel(row)}${row.forWhom ? ` for ${actorLabel(row.forWhom)}` : ""}${row.note ? `, ${row.note}` : ""}, ${row.date}`,
     )
     .join(" · ");
 }
@@ -239,6 +241,7 @@ export function Byline({
                           {face(row.forWhom)} for {actorName(row.forWhom)}
                         </small>
                       )}
+                      {row.note && <small>{row.note}</small>}
                       <small>{row.date}</small>
                     </span>
                   </li>

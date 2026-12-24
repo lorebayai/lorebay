@@ -9,9 +9,11 @@ import {
   readKnowledgeHistory,
   type KnowledgeEntry,
   type KnowledgeListItem,
+  type KnowledgeProvenance,
   type KnowledgeVersionItem,
 } from "../api/knowledge";
 import { noticeDate } from "../tables/notice-change";
+import type { ProvenanceFact } from "@lorebay/ui/byline";
 import type { Draft } from "../views/spaces/knowledge/editor/entry-draft";
 import type { EntryVersion } from "../views/spaces/knowledge/editor/entry-workflow";
 import {
@@ -224,38 +226,61 @@ export function projectEntry(
 ): Entry {
   const segments = entry.path.split("/").filter(Boolean);
   const slug = segments.at(-1) ?? entry.key;
-  const proposed = entry.state === "proposed";
-  const removed =
-    entry.kind === "deletion" && entry.applied_by && entry.applied_at
-      ? {
-          name: entry.applied_by,
-          date: noticeDate(locale, entry.applied_at, timeZone),
-        }
-      : undefined;
-  const writtenBy =
-    !proposed &&
-    entry.kind !== "deletion" &&
-    entry.applied_by &&
-    entry.applied_at
-      ? {
-          name: entry.applied_by,
-          date: noticeDate(locale, entry.applied_at, timeZone),
-        }
-      : undefined;
   return {
     id: entry.id,
     slug,
     canonicalPath: segments.slice(0, -1),
-    changedAt: entry.applied_at ?? undefined,
+    changedAt: entry.provenance?.at,
     name: entry.name,
     summary: entry.summary ?? "",
     body: entry.content ?? "",
     rule: entry.rule,
-    proposed,
+    proposed: entry.state === "proposed",
     changeWaiting: entry.state === "change_waiting",
-    removed,
-    writtenBy,
+    ...entryCredit(locale, entry, timeZone),
     dailyReads: [],
+  };
+}
+
+/** Who put a version in force: its approver, or else whoever wrote it directly. */
+export function actedBy({ approved_by, written_by }: KnowledgeProvenance) {
+  return approved_by?.name ?? written_by?.person.name ?? "";
+}
+
+function writerFact(
+  { person, agent }: NonNullable<KnowledgeProvenance["written_by"]>,
+  date: string,
+): ProvenanceFact {
+  if (!agent) return { name: person.name, date };
+  return {
+    name: agent.name,
+    agent: true,
+    harness: agent.vendor?.code ?? agent.vendor?.name,
+    forWhom: { name: person.name },
+    date,
+  };
+}
+
+function approvalNote({ channel, mark }: KnowledgeProvenance) {
+  const how = channel && channel.charAt(0).toUpperCase() + channel.slice(1);
+  return [how, mark].filter(Boolean).join(" · ") || undefined;
+}
+
+function entryCredit(
+  locale: string,
+  { provenance, kind }: KnowledgeEntry,
+  timeZone: string,
+): Pick<Entry, "approver" | "removed" | "writtenBy"> {
+  if (!provenance) return {};
+  const date = noticeDate(locale, provenance.at, timeZone);
+  if (kind === "deletion")
+    return { removed: { name: actedBy(provenance), date } };
+  const { written_by, approved_by } = provenance;
+  return {
+    writtenBy: written_by ? writerFact(written_by, date) : undefined,
+    approver: approved_by
+      ? { name: approved_by.name, date, note: approvalNote(provenance) }
+      : undefined,
   };
 }
 

@@ -22,7 +22,7 @@ export interface Entry {
   changeWaiting?: boolean;
   fresh?: boolean;
   flag?: "review-due" | "broken-links";
-  approver?: ProvenanceFact & { initials: string };
+  approver?: ProvenanceFact;
   writtenBy?: ProvenanceFact;
   markedUpToDateBy?: ProvenanceFact;
   removed?: { name: string; date: string };
