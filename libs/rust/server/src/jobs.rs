@@ -57,7 +57,11 @@ pub(crate) fn notification_jobs(
     let settings = DeliverySettings::builder()
         .notifier(notifier)
         .directory(directory.clone())
-        .sections(Arc::new(ServerDigestSections::new(database, library)) as Arc<dyn DigestSections>)
+        .sections(Arc::new(ServerDigestSections::new(
+            database,
+            library,
+            bases.web.clone(),
+        )) as Arc<dyn DigestSections>)
         .released(Arc::new(move |surface| released.contains(surface))
             as Arc<dyn Fn(Surface) -> bool + Send + Sync>)
         .web_base(Some(bases.web))

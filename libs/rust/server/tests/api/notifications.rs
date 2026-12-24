@@ -183,7 +183,6 @@ async fn org_deleted_notice_keeps_its_names() -> Result<()> {
     Ok(())
 }
 
-/// Creates the Cartography org with alice as its admin and bob as a member; returns alice in it.
 #[tokio::test]
 async fn digest_lists_requests_waiting_on_recipient_with_blocking_first() -> Result<()> {
     let stub = MailStub::start().await?;
@@ -191,6 +190,7 @@ async fn digest_lists_requests_waiting_on_recipient_with_blocking_first() -> Res
     configure(&mut fixture.config);
     configure_security_email(&mut fixture.config, &stub)?;
     configure_digest_email(&mut fixture.config);
+    fixture.config.release.insert("short_links".into(), false);
     let users = write_users_file(fixture.directory.path(), "users.json", &["alice", "bob"]);
     fixture.config.users_file = Some(users);
     let (builder, received) = capture_auth(users_file_builder(fixture.config.clone()));
@@ -231,6 +231,8 @@ async fn digest_lists_requests_waiting_on_recipient_with_blocking_first() -> Res
         mail.find("[Blocking] T-1 Refunds batch 3 · 1 min\nPlanner asks: \"Refund in full?\"");
     let other = mail.find("Team · 1 min\nPlanner asks: \"Which color?\"");
     ensure!(blocking.is_some() && blocking < other, "{mail}");
+    let linked = mail.matches("/team/team/requests/R-").count();
+    ensure!(linked == 2, "each request links its own page: {mail}");
     ensure!(
         !mail.contains("Globex") && !mail.contains("Private"),
         "{mail}"
@@ -295,6 +297,7 @@ async fn send_digests_to(auth: &AuthState, username: &str, timer: Duration) -> R
     Ok(())
 }
 
+/// Creates the Cartography org with alice as its admin and bob as a member; returns alice in it.
 async fn second_org(auth: &AuthState, alice: &str, bob: &str) -> Result<Caller> {
     let slug = TenantSlug::try_from("cartography".to_owned())?;
     let creator = session_caller(auth, alice, "alice").await?;

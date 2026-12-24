@@ -2,13 +2,14 @@ use anyhow::Result;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     Caller, LibraryState, MAX_PAGE_SIZE, PageOptions, PersonRequestError, PersonRequestListItem,
-    RequestAsker, RequestWords, WaitingRequestFilters, list_waiting_requests, namespace_name,
-    notification_names_in,
+    PersonRequestStatus, RequestAsker, RequestWords, WaitingRequestFilters, list_waiting_requests,
+    namespace_name, namespace_slugs_in, notification_names_in, space_address,
 };
 use lorebay_database::{Database, begin_read};
 use lorebay_http::ApiTime;
 use lorebay_notifications::{
     Action, DigestAsk, DigestContributions, DigestRequest, DigestSections, Link, RenderedText,
+    email_quote,
 };
 use url::Url;
 use uuid::Uuid;
@@ -19,11 +20,16 @@ use crate::notification_directory::recipient_caller;
 pub(crate) struct ServerDigestSections {
     database: Database,
     library: LibraryState,
+    web_base: Url,
 }
 
 impl ServerDigestSections {
-    pub(crate) fn new(database: Database, library: LibraryState) -> Self {
-        Self { database, library }
+    pub(crate) fn new(database: Database, library: LibraryState, web_base: Url) -> Self {
+        Self {
+            database,
+            library,
+            web_base,
+        }
     }
 
     async fn requests(&self, ask: &DigestAsk) -> Result<Vec<DigestRequest>> {
@@ -31,18 +37,23 @@ impl ServerDigestSections {
         let namespace = (ask.tenant_id, ask.person_id);
         let caller = recipient_caller(&tx, ask.account_id, namespace).await?;
         let mut names = notification_names_in(&tx, &[ask.tenant_id]).await?;
+        let mut slugs = namespace_slugs_in(&tx, &[ask.tenant_id]).await?;
         tx.commit().await?;
         let Some(caller) = caller else {
             return Ok(Vec::new());
         };
         let name = names.remove(&ask.tenant_id).unwrap_or_default();
         let namespace = namespace_name(caller.tenant_kind, name).name;
+        let slug = slugs.remove(&ask.tenant_id).unwrap_or_default();
         let mut waiting = self.waiting(&caller).await?;
         // Blocking first, then by when the asker needs an answer, then the oldest.
         waiting.sort_by_key(|item| (!item.blocking, item.due.is_none(), item.due, item.asked_at));
         Ok(waiting
             .into_iter()
-            .map(|item| row(item, ask.person_id, &namespace))
+            .map(|item| {
+                let link = request_link(&item, self.web_base.as_str(), &slug);
+                row(item, (ask.person_id, &namespace), link)
+            })
             .collect())
     }
 
@@ -82,7 +93,30 @@ impl DigestSections for ServerDigestSections {
     }
 }
 
-fn row(item: PersonRequestListItem, person: Uuid, namespace: &str) -> DigestRequest {
+/// The request's short link, or its own page where the server makes none.
+fn request_link(item: &PersonRequestListItem, web_base: &str, namespace: &str) -> Option<Url> {
+    if let Some(link) = &item.short_link {
+        return Url::parse(link).ok();
+    }
+    let address = match (&item.space, &item.key) {
+        (Some(space), Some(key)) => {
+            let space = space_address(web_base, namespace, &space.slug);
+            format!("{space}/requests/{key}")
+        }
+        _ => format!(
+            "{}/inbox?namespace={namespace}&request={}",
+            web_base.trim_end_matches('/'),
+            item.id
+        ),
+    };
+    Url::parse(&address).ok()
+}
+
+fn row(
+    item: PersonRequestListItem,
+    (person, namespace): (Uuid, &str),
+    link: Option<Url>,
+) -> DigestRequest {
     let (RequestAsker::Agent { name: asker, .. } | RequestAsker::Person { name: asker, .. }) =
         &item.asker;
     // A join's target is the agent asking, so its row names the space it asks to work in.
@@ -99,7 +133,7 @@ fn row(item: PersonRequestListItem, person: Uuid, namespace: &str) -> DigestRequ
             .to_owned(),
     };
     let (verb, words) = asked(&item);
-    let words = words.map(|words| words.split_whitespace().collect::<Vec<_>>().join(" "));
+    let words = words.and_then(|words| email_quote(&words));
     let line = match &words {
         Some(words) => format!("{asker} {verb}: \"{words}\""),
         None => format!("{asker} {verb}"),
@@ -115,7 +149,6 @@ fn row(item: PersonRequestListItem, person: Uuid, namespace: &str) -> DigestRequ
         .and_then(ApiTime::from_millis)
         .unwrap_or(item.asked_at)
         .0;
-    let link = item.short_link.and_then(|link| Url::parse(&link).ok());
     let action = link.map(|url| Action {
         sentence: String::new(),
         link: Some(Link {
@@ -145,7 +178,12 @@ fn asked(item: &PersonRequestListItem) -> (String, Option<String>) {
             ("asks to approve".into(), Some(words.action.clone()))
         }
         Some(RequestWords::Proposal(_)) => {
-            let why = item.proposals.first().and_then(|p| p.rationale.clone());
+            let why = item
+                .proposals
+                .iter()
+                .filter(|proposal| proposal.status == PersonRequestStatus::Pending)
+                .filter_map(|proposal| proposal.rationale.clone())
+                .find(|why| !why.trim().is_empty());
             match why {
                 Some(why) => ("proposes".into(), Some(why)),
                 None => ("proposes a change".into(), None),
