@@ -73,6 +73,7 @@ export function ConsentClient({
           state={outcome.kind}
           tool={tool.name}
           request={request}
+          org={org?.name}
           continueHref={outcome.href}
         />
       </>

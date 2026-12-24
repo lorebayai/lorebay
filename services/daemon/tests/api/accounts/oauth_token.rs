@@ -1,21 +1,21 @@
 use std::time::Duration;
 
+use chrono::{TimeDelta, Utc};
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::sleep;
 use uuid::Uuid;
 
 use crate::helpers::{
-    DEVICE_A, PKCE_VERIFIER, REDIRECT_URI, Server, Settings, TEST_USERNAME, agents_path, api,
-    assert_problem, create_password_session_ok, create_space, decode_claims, list_page,
-    list_response, namespace_path, namespace_space_path, oauth,
+    DEVICE_A, PKCE_VERIFIER, REDIRECT_URI, Server, TEST_USERNAME, agents_path, api, assert_problem,
+    create_password_session_ok, create_space, decode_claims, list_page, list_response,
+    namespace_path, namespace_space_path, oauth,
 };
 
 mod postgres;
 
 const AGENT_NAME: &str = "Build agent";
 const CLI_CLIENT: &str = "lorebay-cli";
-const RENEWAL_WAIT: Duration = Duration::from_millis(1800);
 
 #[tokio::test]
 async fn exchange_code_returns_access_and_refresh_tokens() {
@@ -184,14 +184,20 @@ async fn exchange_code_fails_when_client_differs() {
 
 #[tokio::test]
 async fn refresh_token_returns_new_tokens() {
-    let server =
-        Server::start_with_settings(Settings::builder().refresh_seconds(3_u64).build()).await;
+    let server = Server::start().await;
     let agent = server.authorize_agent("Build agent").await;
     let oldest_refresh = agent.tokens["refresh_token"].as_str().unwrap().to_owned();
     let mut tokens = agent.tokens;
     let mut first_successor = Value::Null;
     for step in 0..2 {
-        sleep(RENEWAL_WAIT).await;
+        let deadline = (Utc::now() + TimeDelta::hours(1)).fixed_offset();
+        server
+            .set_timestamp_by_hash(
+                ("agent_sign_in", "refresh_token_hash", "refresh_expires_at"),
+                tokens["refresh_token"].as_str().unwrap(),
+                deadline,
+            )
+            .await;
         let refreshed = assert_tokens(
             server
                 .refresh_oauth(&agent.client_id, tokens["refresh_token"].as_str().unwrap())
@@ -203,6 +209,10 @@ async fn refresh_token_returns_new_tokens() {
         assert_ne!(refreshed["access_token"], tokens["access_token"]);
         assert_eq!(claims(&refreshed)["sid"], claims(&tokens)["sid"]);
         assert_eq!(claims(&refreshed)["kind"], "agent_sign_in");
+        // Only a sign-in the refresh renewed outlives its earlier deadline.
+        server
+            .lapse_through("agent_sign_in", "refresh_expires_at", deadline)
+            .await;
         if step == 0 {
             first_successor = refreshed["refresh_token"].clone();
         }
@@ -274,12 +284,18 @@ async fn refresh_token_ends_agent_sign_in_when_refresh_token_was_already_exchang
 
 #[tokio::test]
 async fn refresh_token_renews_person_sign_in_when_client_is_cli() {
-    let server =
-        Server::start_with_settings(Settings::builder().refresh_seconds(3_u64).build()).await;
+    let server = Server::start().await;
     let mut tokens = server.tokens().await;
     let oldest_refresh = tokens["refresh_token"].as_str().unwrap().to_owned();
     for _ in 0..2 {
-        sleep(RENEWAL_WAIT).await;
+        let deadline = (Utc::now() + TimeDelta::hours(1)).fixed_offset();
+        server
+            .set_timestamp_by_hash(
+                ("person_sign_in", "refresh_token_hash", "expires_at"),
+                tokens["refresh_token"].as_str().unwrap(),
+                deadline,
+            )
+            .await;
         let refreshed = assert_tokens(
             server
                 .refresh_oauth(CLI_CLIENT, tokens["refresh_token"].as_str().unwrap())
@@ -289,6 +305,10 @@ async fn refresh_token_renews_person_sign_in_when_client_is_cli() {
         assert_ne!(refreshed["refresh_token"], tokens["refresh_token"]);
         assert_ne!(refreshed["access_token"], tokens["access_token"]);
         assert_eq!(claims(&refreshed)["sid"], claims(&tokens)["sid"]);
+        // Lapses the replaced token's record and any sign-in the refresh left unrenewed.
+        for table in ["person_sign_in", "refresh_token_history"] {
+            server.lapse_through(table, "expires_at", deadline).await;
+        }
         assert_person(&server, &refreshed).await;
         tokens = refreshed;
     }
