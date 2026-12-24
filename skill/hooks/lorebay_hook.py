@@ -902,14 +902,13 @@ def _take_session_agent(paths: dict[str, Path], session_id: str, mcp_url: str) -
         entry = current.get(session_id)
         if not isinstance(entry, dict) or _normalize_url(entry.get("server")) != mcp_url:
             return doc
-        bound_agent = _nonempty_str(entry.get("agent_id"))
-        if not bound_agent:
+        unbound = {k: v for k, v in entry.items() if k != "agent_id" and k not in AGENT_SCOPED_FIELDS}
+        if unbound == entry:
             return doc
-        taken.append(bound_agent)
+        if bound_agent := _nonempty_str(entry.get("agent_id")):
+            taken.append(bound_agent)
         updated_sessions = dict(current)
-        updated_sessions[session_id] = {
-            k: v for k, v in entry.items() if k != "agent_id" and k not in AGENT_SCOPED_FIELDS
-        }
+        updated_sessions[session_id] = unbound
         return _sessions_doc(doc, updated_sessions)
 
     update_json_file(paths["sessions"], mutate)
@@ -2794,6 +2793,10 @@ def _record_lorebay_tool_use(
         return
     tool_input = parsed_input if parsed_input is not None else {}
 
+    # The sign-in may have changed, so an answer that names no agent leaves none bound.
+    if bare_name == "get_session_start" and session_id and not isinstance(result.get("agent"), dict):
+        _take_session_agent(paths, session_id, mcp_url)
+
     if (
         bare_name == "get_session_start"
         and isinstance(result.get("agents"), list)
@@ -2807,8 +2810,6 @@ def _record_lorebay_tool_use(
             def mark_mcp_awaiting(doc: dict[str, Any]) -> dict[str, Any]:
                 current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
                 entry = current.get(session_id) if isinstance(current.get(session_id), dict) else {}
-                if _normalize_url(entry.get("server")) == mcp_url and _nonempty_str(entry.get("agent_id")):
-                    return doc
                 updated = dict(entry)
                 if _normalize_url(updated.get("server")) != mcp_url:
                     for key in SERVER_SCOPED_FIELDS:

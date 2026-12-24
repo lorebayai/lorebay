@@ -4935,6 +4935,28 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         assert_adds(env, "s-new", "list_spaces", {"session_id": "s-new", "agent_id": "agent-2"})
 
 
+    def test_post_tool_use_leaves_agent_bound_only_when_session_start_names_one(self):
+        old = {"agent_id": "agent-old", "space_slug": "ops"}
+        no_agent = {"connection": "c-new", "next_step": "Join a space."}
+        several = {"instruction": "select", "agents": [{"id": "a1", "name": "Harbor"}, {"id": "a2", "name": "Tern"}]}
+        named = {"agent": {"id": "agent-2", "name": "Tern"}, "space": {"id": "sp-2", "slug": "ops"}}
+        cases = (
+            ("no agent", old, no_agent, (None, None)),
+            ("several agents", old, several, (None, None)),
+            ("space alone", {"space_slug": "ops"}, no_agent, (None, None)),
+            ("named agent", old, named, ("agent-2", "ops")),
+        )
+        mcp_url = "http://127.0.0.1:1/mcp/acme"
+        with _hook_tmpdir() as tmp:
+            for harness, setup_fn in (("claude", _setup_claude_env), ("codex", _setup_codex_env)):
+                for label, seeded, answer, bound in cases:
+                    with self.subTest(harness=harness, answer=label):
+                        env, state_dir = setup_fn(Path(tmp) / f"{harness}-{label}", mcp_url)
+                        sessions = _seed_session(harness, state_dir, "s1", mcp_url, **seeded)
+                        _run_hook("post-tool-use", _post_tool("s1", Path(tmp), "mcp__lorebay__get_session_start", {}, answer), env)
+                        entry = _read_settled_state(sessions)["sessions"]["s1"]
+                        self.assertEqual((entry.get("agent_id"), entry.get("space_slug")), bound)
+
     def test_antigravity_session_start_injects_briefing_for_new_conversation(self):
         body = _named_session_start_payload(pc_text="p" * 10_000)
         with _fake_server_ctx(lambda _q, _a, _n: (200, body)) as server, _hook_tmpdir() as tmp:
