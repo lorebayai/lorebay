@@ -49,7 +49,7 @@ impl MigrationTrait for Migration {
     }
 }
 
-fn agent_indexes() -> [IndexCreateStatement; 8] {
+fn agent_indexes() -> [IndexCreateStatement; 9] {
     [
         index(
             "agent_sign_in_account_tenant_id_idx",
@@ -64,6 +64,11 @@ fn agent_indexes() -> [IndexCreateStatement; 8] {
             "agent_sign_in_ended_at_idx",
             AgentSignIn::Table,
             [AgentSignIn::EndedAt],
+        ),
+        index(
+            "agent_sign_in_tenant_id_space_id_idx",
+            AgentSignIn::Table,
+            [AgentSignIn::TenantId, AgentSignIn::SpaceId],
         ),
         index(
             "oauth_code_oauth_client_id_idx",
@@ -141,6 +146,12 @@ fn agent_sign_in() -> TableCreateStatement {
         .col(uuid(AgentSignIn::TenantId))
         .col(uuid(AgentSignIn::OauthClientId))
         .col(uuid(AgentSignIn::SponsorPersonId))
+        .col(text(AgentSignIn::Kind))
+        .check((
+            "agent_sign_in_kind_check",
+            Expr::col(AgentSignIn::Kind).is_in(["tool", "unattended_run"]),
+        ))
+        .col(uuid_null(AgentSignIn::SpaceId))
         .col(text_null(AgentSignIn::LastRefusedName))
         .check((
             "agent_sign_in_last_refused_name_check",
@@ -175,8 +186,11 @@ fn agent_sign_in() -> TableCreateStatement {
             "agent_sign_in_posts_source_check",
             Expr::col(AgentSignIn::PostsSource).is_in(["person", "tool"]),
         ))
-        .col(text_uniq(AgentSignIn::RefreshTokenHash))
-        .col(timestamp_with_time_zone(AgentSignIn::RefreshExpiresAt))
+        .col(text_null(AgentSignIn::RefreshTokenHash).unique_key())
+        .col(timestamp_with_time_zone_null(AgentSignIn::RefreshExpiresAt))
+        .col(text_null(AgentSignIn::RunCodeHash).unique_key())
+        .col(timestamp_with_time_zone_null(AgentSignIn::RunCodeExpiresAt))
+        .check(("agent_sign_in_credential_check", agent_sign_in_credential()))
         .col(text_null(AgentSignIn::RenewalTokenHash))
         .col(big_integer(AgentSignIn::RenewalTokenGeneration).default(0))
         .col(timestamp_with_time_zone(AgentSignIn::CreatedAt));
@@ -221,10 +235,47 @@ fn add_agent_sign_in_foreign_keys(table: &mut TableCreateStatement) {
         )
         .foreign_key(
             ForeignKey::create()
+                .name("agent_sign_in_tenant_id_space_id_fkey")
+                .from(
+                    AgentSignIn::Table,
+                    (AgentSignIn::TenantId, AgentSignIn::SpaceId),
+                )
+                .to(Space::Table, (Space::TenantId, Space::Id))
+                .on_delete(ForeignKeyAction::NoAction),
+        )
+        .foreign_key(
+            ForeignKey::create()
                 .name("agent_sign_in_oauth_client_id_fkey")
                 .from(AgentSignIn::Table, AgentSignIn::OauthClientId)
                 .to(OauthClient::Table, OauthClient::Id),
         );
+}
+
+/// A waiting unattended run holds its one-time code; every other row holds a refresh credential.
+fn agent_sign_in_credential() -> Cond {
+    let holds = |column| Expr::col(column).is_not_null();
+    let lacks = |column| Expr::col(column).is_null();
+    let run = || Expr::col(AgentSignIn::Kind).eq("unattended_run");
+    Cond::all()
+        .add(
+            Cond::any()
+                .add(
+                    Cond::all()
+                        .add(holds(AgentSignIn::RefreshTokenHash))
+                        .add(holds(AgentSignIn::RefreshExpiresAt))
+                        .add(lacks(AgentSignIn::RunCodeHash))
+                        .add(lacks(AgentSignIn::RunCodeExpiresAt)),
+                )
+                .add(
+                    Cond::all()
+                        .add(lacks(AgentSignIn::RefreshTokenHash))
+                        .add(lacks(AgentSignIn::RefreshExpiresAt))
+                        .add(holds(AgentSignIn::RunCodeHash))
+                        .add(holds(AgentSignIn::RunCodeExpiresAt))
+                        .add(run()),
+                ),
+        )
+        .add(Cond::any().add(lacks(AgentSignIn::SpaceId)).add(run()))
 }
 
 fn agent_sign_in_ending() -> Cond {

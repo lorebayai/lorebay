@@ -6262,34 +6262,7 @@ async fn delete_space_purges_consent_hand_off_and_delivery() -> Result<()> {
 
         lorebay_core::archive_space(&auth.library, &owner, "team", true).await?;
         lorebay_core::delete_space(&auth.library, &owner, "team", true, Some("Team")).await?;
-        let registry = harness
-            .parts
-            .get::<lorebay_storage::ErasureRegistry>()
-            .context("erasure registry")?;
-        let jobs = lorebay_storage::jobs(
-            harness.blobs.clone(),
-            registry,
-            lorebay_storage::Root::new("lorebay")?,
-            harness.clock.clone(),
-        );
-        let runner = JobRunner::start(db.runner_settings(harness.parts.clone()), jobs).await?;
-        let pending = Query::select()
-            .expr(Expr::val(1))
-            .from(Alias::new("purge_rows"))
-            .and_where(Expr::col(Alias::new("done_at")).is_null())
-            .limit(1)
-            .to_owned();
-        let connection = db.database.connection();
-        let done = super::helpers::until(Duration::from_secs(30), || async {
-            Ok(connection
-                .query_one(&pending)
-                .await?
-                .is_none()
-                .then_some(()))
-        })
-        .await;
-        runner.stop().await;
-        done?;
+        purge_deleted_spaces(&harness, db).await?;
         for table in ["consent_hand_off", "space_agent_delivery", "space"] {
             assert_eq!(
                 count_tenant_table_rows(&db.database, table, org).await?,
@@ -6300,6 +6273,112 @@ async fn delete_space_purges_consent_hand_off_and_delivery() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+/// Runs the erasure jobs until no purge is left.
+async fn purge_deleted_spaces(harness: &AuthHarness, db: &TestDatabase) -> Result<()> {
+    let registry = harness
+        .parts
+        .get::<lorebay_storage::ErasureRegistry>()
+        .context("erasure registry")?;
+    let jobs = lorebay_storage::jobs(
+        harness.blobs.clone(),
+        registry,
+        lorebay_storage::Root::new("lorebay")?,
+        harness.clock.clone(),
+    );
+    let runner = JobRunner::start(db.runner_settings(harness.parts.clone()), jobs).await?;
+    let pending = Query::select()
+        .expr(Expr::val(1))
+        .from(Alias::new("purge_rows"))
+        .and_where(Expr::col(Alias::new("done_at")).is_null())
+        .limit(1)
+        .to_owned();
+    let connection = db.database.connection();
+    let done = super::helpers::until(Duration::from_secs(30), || async {
+        Ok(connection
+            .query_one(&pending)
+            .await?
+            .is_none()
+            .then_some(()))
+    })
+    .await;
+    runner.stop().await;
+    done
+}
+
+#[tokio::test]
+async fn run_session_starts_in_its_space() -> Result<()> {
+    with_database(async |db| {
+        let mut harness = AuthHarness::new(db).await?;
+        let mut config = harness.state.config.clone();
+        config.fresh_sign_in_for = Duration::from_secs(900);
+        let store = harness.store.clone();
+        harness.configure(config, store, Vec::new()).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let (run, run_id) = run_in_second_space(&auth, &alice).await?;
+        let run = token(&run)?;
+        assert_run_space(&auth, (run, &alice, &run_id), Some("annex")).await?;
+
+        lorebay_core::archive_space(&auth.library, &owner, "annex", true).await?;
+        lorebay_core::delete_space(&auth.library, &owner, "annex", true, Some("Annex")).await?;
+        assert_run_space(&auth, (run, &alice, &run_id), None).await?;
+        purge_deleted_spaces(&harness, db).await?;
+        assert_run_space(&auth, (run, &alice, &run_id), None).await
+    })
+    .await
+}
+
+/// Exchanges a run for an agent in Team and Annex, bound to Annex; answers its tokens and ID.
+async fn run_in_second_space(auth: &AuthState, alice: &Value) -> Result<(Value, String)> {
+    let metadata = json!({"client_name": "Workbench", "software_id": "claude-code",
+        "redirect_uris": [OAUTH_REDIRECT], "token_endpoint_auth_method": "none"});
+    let (client, code) = register_and_authorize_with(auth, token(alice)?, metadata).await?;
+    let response = exchange_code_response(auth, &client, &code).await?;
+    let tool = response_json(response, StatusCode::OK).await?;
+    let team = team_prompt(auth, alice).await?;
+    let owner = token_caller(auth, token(alice)?, "org-a").await?;
+    create_space_as_owner(&auth.library, &owner, NewSpace::new("Annex".into(), None)?).await?;
+    let annex = get_space_join_prompt(&auth.library, &owner, "annex").await?;
+    join_agent_id(auth, &team, &tool, "Moss").await?;
+    join_agent_id(auth, &annex, &tool, "Moss").await?;
+
+    let browser = create_browser_session(auth, "alice").await?;
+    let add = (Method::POST, "/namespaces/org-a/agents/Moss/runs");
+    let body = json!({"space": "annex"});
+    let added = auth_json(auth, add, body, Some(token(&browser)?), StatusCode::CREATED).await?;
+    let body = json!({"grant_type": "urn:lorebay:params:oauth:grant-type:run-code",
+        "client_id": client, "code": added["code"]});
+    let exchange = (Method::POST, "/oauth/token");
+    let tokens = auth_json(auth, exchange, body, None, StatusCode::OK).await?;
+    let id = added["sign_in"]["id"].as_str().context("run id")?;
+    Ok((tokens, id.to_owned()))
+}
+
+/// The space the run's session starts in, and the one its sign-in lists.
+async fn assert_run_space(
+    auth: &AuthState,
+    (run, alice, run_id): (&str, &Value, &str),
+    expected: Option<&str>,
+) -> Result<()> {
+    let start = (Method::GET, "/namespaces/org-a/session-start");
+    let status = expected.map_or(StatusCode::NOT_FOUND, |_| StatusCode::OK);
+    let started = auth_json(auth, start, Value::Null, Some(run), status).await?;
+    assert_eq!(started["space"]["slug"].as_str(), expected, "{started}");
+
+    let check = (Method::GET, "/namespaces/org-a/session-start?check=true");
+    let checked = auth_json(auth, check, Value::Null, Some(run), StatusCode::OK).await?;
+    assert_eq!(checked["space"]["slug"].as_str(), expected, "{checked}");
+
+    let path = format!("/namespaces/org-a/sign-ins/{run_id}");
+    let read = (Method::GET, path.as_str());
+    let listed = auth_json(auth, read, Value::Null, Some(token(alice)?), StatusCode::OK).await?;
+    assert_eq!(listed["space"]["slug"].as_str(), expected, "{listed}");
+    Ok(())
 }
 
 async fn count_delivery_events(

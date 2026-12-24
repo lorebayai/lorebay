@@ -34,8 +34,10 @@ use super::access::{
 use super::agent_ending::{AgentEnding, agent_disconnected_sentence, person_name};
 use super::agent_names::{check_new_agent_name, refused_name_text};
 use super::agent_session_start::discover_agent_caller;
+use super::agents::{holds_current_refresh, is_unattended_run, is_waiting_run};
 use super::authorization::{AuthorizationDecision, validate_agent_name};
 use super::caller::VerifiedCaller;
+use super::personal_context::is_personal_tool;
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::tenant_deletion::end_agent_sign_ins;
 use crate::AuthState;
@@ -419,7 +421,7 @@ pub(crate) async fn verify_delivery_caller_in_transaction(
         .find(|row| row.id == conn_id)
         .ok_or(NamedAgentError::NotFound)?;
     let now = unix_millis(context.clock.now()).map_err(anyhow::Error::from)?;
-    if wire_time(sign_in.refresh_expires_at) <= now
+    if !holds_current_refresh(&sign_in, now)
         || sign_in.sponsor_person_id.to_string() != caller.person_id
     {
         return Err(NamedAgentError::NotFound);
@@ -427,7 +429,7 @@ pub(crate) async fn verify_delivery_caller_in_transaction(
     let agent = verify_delivery_agent(transaction, caller, session, selection).await?;
     Ok(VerifiedDeliveryCaller {
         agent,
-        posts: sign_in.posts,
+        posts: !is_personal_tool(&sign_in),
     })
 }
 
@@ -2672,6 +2674,7 @@ async fn finish_join(
     if intent.input.rename_of.is_some() {
         return Box::pin(rename_join(write, caller, (named, carried), intent)).await;
     }
+    refuse_run_other_agent(connection, &carried, named.as_ref())?;
     if let Some(named) = named {
         return Box::pin(continue_named_join(
             write,
@@ -2706,6 +2709,23 @@ async fn finish_join(
             .await??;
     }
     Box::pin(attach_and_admit(write, caller, named, intent)).await
+}
+
+/// A run is one agent's sign-in, so no join code gives it another.
+fn refuse_run_other_agent(
+    connection: &agent_sign_in::Model,
+    carried: &[agent::Model],
+    named: Option<&agent::Model>,
+) -> Result<(), NamedAgentError> {
+    if !is_unattended_run(connection)
+        || named.is_some_and(|named| carried.iter().any(|agent| agent.id == named.id))
+    {
+        return Ok(());
+    }
+    let agent = carried_name_list(carried);
+    Err(NamedAgentError::SignInHasAgent(format!(
+        "This sign-in is an unattended run of {agent}. Join as {agent}."
+    )))
 }
 
 async fn refuse_join_name(
@@ -3516,7 +3536,8 @@ async fn protect_last_connection(
         .iter()
         .filter(|agent| agent.disconnected_at.is_none())
         .collect::<Vec<_>>();
-    if active.len() != 1 {
+    // Nothing connects through a run that still waits, so ending it strands no agent.
+    if is_waiting_run(target) || active.len() != 1 {
         return Ok(());
     }
     let links = AgentSignInAgentRepository::builder()
@@ -3527,7 +3548,7 @@ async fn protect_last_connection(
     let alternative = rows.iter().any(|row| {
         row.id != target.id
             && row.ended_at.is_none()
-            && wire_time(row.refresh_expires_at) > now
+            && holds_current_refresh(row, now)
             && links
                 .iter()
                 .any(|link| link.agent_sign_in_id == row.id && link.ended_at.is_none())

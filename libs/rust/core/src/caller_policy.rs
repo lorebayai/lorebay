@@ -246,6 +246,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::MarkRequestOpened
             | WriteOperation::RecordSpaceContextDelivery
             | WriteOperation::BindAgentSession
+            | WriteOperation::AddRun
             | WriteOperation::CreateAgentSignIn
             | WriteOperation::DeclineAgent
             | WriteOperation::DeleteExpiredConsentHandOffs

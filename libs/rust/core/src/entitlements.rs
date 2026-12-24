@@ -433,6 +433,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::MarkRequestOpened
         | WriteOperation::RecordSpaceContextDelivery
         | WriteOperation::BindAgentSession
+        | WriteOperation::AddRun
         | WriteOperation::CreateAgentSignIn
         | WriteOperation::DeclineAgent
         | WriteOperation::DeleteExpiredConsentHandOffs

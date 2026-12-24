@@ -40,6 +40,7 @@ use super::access::{
     linked_caller_person, linked_person, lock_account_link, save_use, tenant_kind,
 };
 use super::account_deletion::refuse_deleted_account;
+use super::agents::{holds_current_refresh, is_unattended_run};
 use super::authorization::CLI_CLIENT_ID;
 use super::client_document::ClientDocumentReads;
 use super::mcp_resource;
@@ -492,7 +493,7 @@ impl LockedOwner {
 
     fn matches_current_hash(&self, hash: &str) -> bool {
         match self {
-            Self::AgentSignIn(row) => row.refresh_token_hash == hash,
+            Self::AgentSignIn(row) => row.refresh_token_hash.as_deref() == Some(hash),
             Self::PersonSignIn(row) => row.refresh_token_hash == hash,
             Self::Session(row) => row.refresh_token_hash.as_deref() == Some(hash),
         }
@@ -533,7 +534,9 @@ impl LockedOwner {
 
     fn history_expiry(&self) -> Result<DateTimeWithTimeZone, DbErr> {
         match self {
-            Self::AgentSignIn(row) => Ok(row.refresh_expires_at),
+            Self::AgentSignIn(row) => row
+                .refresh_expires_at
+                .ok_or_else(|| DbErr::Type("sign-in without a refresh expiry".into())),
             Self::PersonSignIn(row) => Ok(row.expires_at),
             Self::Session(row) => stored_time(wire_time(row.last_used_at) + SESSION_IDLE_MILLIS),
         }
@@ -597,7 +600,7 @@ impl LockedOwner {
     ) -> Result<(), LiveCheckError> {
         match self {
             Self::AgentSignIn(row) => {
-                if row.ended_at.is_some() || wire_time(row.refresh_expires_at) <= now {
+                if row.ended_at.is_some() || !holds_current_refresh(row, now) {
                     return Err(LoginError::Unauthorized.into());
                 }
                 linked_person(transaction, row.account_id, &row.tenant_id.to_string())
@@ -759,7 +762,7 @@ pub(crate) async fn refresh_with_transport(
         ..discovery_context
     };
     if locked.matches_current_hash(hash.expose()) {
-        let result = rotate_locked_owner(&context, locked).await;
+        let result = renew_locked_owner(&context, locked, token).await;
         return finish_live_refresh(database, transaction, result).await;
     }
     let Some(history) = RefreshTokenHistoryRepository::builder()
@@ -784,9 +787,11 @@ pub(crate) async fn refresh_with_transport(
     Err(LoginError::Unauthorized)
 }
 
-async fn rotate_locked_owner(
+/// Answers the current token: rotates it, except an unattended run's.
+async fn renew_locked_owner(
     context: &RefreshContext<'_>,
     locked: LockedOwner,
+    presented: &str,
 ) -> Result<Tokens, LiveCheckError> {
     locked
         .check_transport(context.transaction, context.transport)
@@ -795,6 +800,10 @@ async fn rotate_locked_owner(
     locked
         .require_live(context.state, context.transaction, context.now)
         .await?;
+    // Runs on separate machines share one stored credential, so it is never replaced.
+    if matches!(&locked, LockedOwner::AgentSignIn(row) if is_unattended_run(row)) {
+        return issue_and_touch(context, &locked, Secret::from(presented.to_owned())).await;
+    }
     let refresh_token = new_refresh_token().map_err(LoginError::from)?;
     let tokens = issue_tokens(
         context.state,
@@ -852,10 +861,19 @@ async fn replay_within_grace(
         .tokens
         .open_refresh_successor(&locked.successor_context(context.hash), sealed)
         .map_err(LoginError::from)?;
+    issue_and_touch(context, locked, successor).await
+}
+
+/// Issues an access token with an unrotated refresh token, and records an agent's use.
+async fn issue_and_touch(
+    context: &RefreshContext<'_>,
+    locked: &LockedOwner,
+    refresh_token: Secret<String>,
+) -> Result<Tokens, LiveCheckError> {
     let tokens = issue_tokens(
         context.state,
         locked.token_subject(context.state),
-        successor,
+        refresh_token,
         context.now,
     )?;
     if let LockedOwner::AgentSignIn(row) = locked {
@@ -919,13 +937,13 @@ async fn update_rotated_owner(
             model.first_used_at = Set(Some(first_used_at));
             model.last_used_at = Set(Some(stored_time(now)?));
             model.unused_notified_at = Set(None);
-            model.refresh_token_hash = Set(next_hash);
-            model.refresh_expires_at = Set(stored_time(
+            model.refresh_token_hash = Set(Some(next_hash));
+            model.refresh_expires_at = Set(Some(stored_time(
                 state
                     .agent_timers
                     .deadline(now)
                     .map_err(|error| DbErr::Custom(error.to_string()))?,
-            )?);
+            )?));
             AgentSignInRepository::builder()
                 .connection(transaction)
                 .build()
@@ -1754,9 +1772,7 @@ async fn missing_tenant_sign_in_account(
         .build()
         .read_by_refresh_hash(hash)
         .await?
-        .filter(|row| {
-            row.oauth_client_id == client.id && wire_time(row.refresh_expires_at) > context.now
-        })
+        .filter(|row| row.oauth_client_id == client.id && holds_current_refresh(row, context.now))
         .map(|row| (row.account_id, row.tenant_id))
         .ok_or(LoginError::Unauthorized)
 }

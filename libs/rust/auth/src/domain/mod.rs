@@ -9,6 +9,7 @@ pub(crate) mod account_change;
 pub(crate) mod account_deletion;
 pub(crate) mod agent_ending;
 pub(crate) mod agent_names;
+pub(crate) mod agent_runs;
 pub(crate) mod agents;
 pub(crate) mod authorization;
 pub(crate) mod caller;

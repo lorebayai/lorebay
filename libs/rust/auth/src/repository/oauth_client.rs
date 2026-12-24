@@ -53,6 +53,22 @@ impl<'a, C: ConnectionTrait> OAuthClientRepository<'a, C> {
         Ok(())
     }
 
+    /// Locks the client and returns it as it now is.
+    pub(crate) async fn lock_by_id(
+        &self,
+        id: Uuid,
+        lock: LockType,
+    ) -> Result<Option<Model>, DbErr> {
+        let query = Entity::find_by_id(id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock(lock)
+        } else {
+            query
+        }
+        .one(self.connection)
+        .await
+    }
+
     /// Stores a document app's latest metadata on the one row its address has.
     pub(crate) async fn upsert_document(&self, model: ActiveModel) -> Result<(), DbErr> {
         Entity::insert(model)

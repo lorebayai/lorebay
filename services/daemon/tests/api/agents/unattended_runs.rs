@@ -1,0 +1,329 @@
+use std::time::Duration;
+
+use chrono::{TimeDelta, Utc};
+use reqwest::{Method, Response, StatusCode};
+use serde_json::{Value, json};
+use tokio::time::{sleep, timeout};
+use uuid::Uuid;
+
+use crate::helpers::{
+    DEVICE_A, REDIRECT_URI, Server, assert_problem, authorize_for_client, call, call_error,
+    create_password_session_ok, create_space, list_page, namespace_path, namespace_space_path,
+    request,
+};
+use crate::idempotency::send;
+use crate::requests::inbox::get_inbox;
+use crate::requests::person_requests::helpers::{creation, submit};
+
+const RUN_CODE_GRANT: &str = "urn:lorebay:params:oauth:grant-type:run-code";
+
+/// Alice, with the Claude Code agent Juno in the space Team.
+struct Sponsor {
+    server: Server,
+    alice: Value,
+    /// A browser session, which adds a run without a second step.
+    browser: Value,
+    client: String,
+}
+
+async fn register_tool(server: &Server, name: &str, software_id: &str) -> String {
+    server
+        .register_client_with(json!({
+            "client_name": name,
+            "software_id": software_id,
+            "redirect_uris": [REDIRECT_URI],
+            "token_endpoint_auth_method": "none",
+            "grant_types": ["authorization_code", "refresh_token"]
+        }))
+        .await
+}
+
+/// A server whose browser sessions stay fresh for a while; by default none does.
+async fn sponsor() -> Sponsor {
+    let fresh = |config: &mut Value| config["identity"]["fresh_sign_in_for"] = json!("15m");
+    sponsor_on(Server::configured(fresh).await).await
+}
+
+async fn sponsor_on(server: Server) -> Sponsor {
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    let client = register_tool(&server, "Juno", "claude-code").await;
+    authorize_for_client(&server, &client, &alice).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    Sponsor {
+        server,
+        alice,
+        browser,
+        client,
+    }
+}
+
+fn runs_path(agent: &str) -> String {
+    namespace_path(&format!("/agents/{agent}/runs"))
+}
+
+async fn post_run(sponsor: &Sponsor, agent: &str, key: &str, body: Value) -> Response {
+    let call = (Method::POST, &*runs_path(agent), key);
+    send(&sponsor.server, &sponsor.browser, call, body).await
+}
+
+async fn add_run(sponsor: &Sponsor) -> Value {
+    let key = Uuid::now_v7().to_string();
+    let response = post_run(sponsor, "Juno", &key, json!({})).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    response.json().await.unwrap()
+}
+
+async fn exchange(server: &Server, client: &str, run: &Value) -> Response {
+    server
+        .token_request(&[
+            ("grant_type", RUN_CODE_GRANT),
+            ("client_id", client),
+            ("code", run["code"].as_str().unwrap()),
+        ])
+        .await
+}
+
+async fn exchanged(server: &Server, client: &str, run: &Value) -> Value {
+    let response = exchange(server, client, run).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.unwrap()
+}
+
+async fn assert_oauth_error(response: Response, error: &str) -> Value {
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["error"], error, "{body}");
+    body
+}
+
+async fn disconnect(sponsor: &Sponsor, sign_in: &Value) {
+    let id = sign_in["id"].as_str().unwrap();
+    let response = request(
+        &sponsor.server,
+        &sponsor.alice,
+        Method::POST,
+        &namespace_path(&format!("/sign-ins/{id}/disconnect")),
+        json!({"confirm": true}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+/// Alice's "New sign-in for Juno" notices, read once at least `expected` have arrived.
+async fn new_sign_in_notices(sponsor: &Sponsor, expected: usize) -> usize {
+    let bearer = sponsor.alice["access_token"].as_str().unwrap();
+    let path = namespace_path("/inbox");
+    timeout(Duration::from_secs(5), async {
+        loop {
+            let page = get_inbox(&sponsor.server, bearer, &path).await.unwrap();
+            let items = page["items"].as_array().unwrap().iter();
+            let new = |item: &&Value| item.to_string().contains("New sign-in for Juno");
+            let count = items.filter(new).count();
+            if count >= expected {
+                return count;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn unattended_run_signs_in_from_its_one_time_code() {
+    let sponsor = sponsor().await;
+    let server = &sponsor.server;
+    let key = Uuid::now_v7().to_string();
+    let added = post_run(&sponsor, "Juno", &key, json!({})).await;
+    let added: Value = added.json().await.unwrap();
+    let repeated = post_run(&sponsor, "Juno", &key, json!({})).await;
+    assert_eq!(repeated.status(), StatusCode::CREATED);
+    let repeated: Value = repeated.json().await.unwrap();
+    assert_eq!(repeated["sign_in"]["id"], added["sign_in"]["id"]);
+    assert_eq!(repeated.get("code"), None);
+
+    let tokens = exchanged(server, &sponsor.client, &added).await;
+    assert_eq!(new_sign_in_notices(&sponsor, 2).await, 2);
+    let credential = tokens["refresh_token"].as_str().unwrap();
+    let start = list_page(server, &tokens, &namespace_path("/session-start"), &[]).await;
+    assert_eq!(start["spaces"][0]["name"], "Team", "{start}");
+    for _ in 0..2 {
+        let refreshed = server.refresh_oauth(&sponsor.client, credential).await;
+        assert_eq!(refreshed.status(), StatusCode::OK);
+        let refreshed: Value = refreshed.json().await.unwrap();
+        assert_eq!(refreshed["refresh_token"], credential);
+    }
+
+    disconnect(&sponsor, &added["sign_in"]).await;
+    let refused = server.refresh_oauth(&sponsor.client, credential).await;
+    assert_oauth_error(refused, "invalid_grant").await;
+    sponsor.server.stop().await;
+}
+
+#[tokio::test]
+async fn run_code_is_refused_when_used_lapsed_or_disconnected() {
+    let sponsor = sponsor().await;
+    let server = &sponsor.server;
+    let used = add_run(&sponsor).await;
+    exchanged(server, &sponsor.client, &used).await;
+    let lapsed = add_run(&sponsor).await;
+    let id = Uuid::parse_str(lapsed["sign_in"]["id"].as_str().unwrap()).unwrap();
+    let past = (Utc::now() - TimeDelta::seconds(1)).fixed_offset();
+    server
+        .set_timestamp_by_id(("agent_sign_in", "run_code_expires_at"), id, past)
+        .await;
+    let disconnected = add_run(&sponsor).await;
+    disconnect(&sponsor, &disconnected["sign_in"]).await;
+    let unknown = json!({"code": "unknown"});
+
+    for run in [used, lapsed, disconnected, unknown] {
+        let response = exchange(server, &sponsor.client, &run).await;
+        assert_oauth_error(response, "invalid_grant").await;
+    }
+    sponsor.server.stop().await;
+}
+
+#[tokio::test]
+async fn run_code_is_refused_for_another_resource_or_vendor_and_stays_good() {
+    let sponsor = sponsor().await;
+    let server = &sponsor.server;
+    let run = add_run(&sponsor).await;
+    let elsewhere = format!("{}/nowhere", server.mcp_resource);
+    let response = server
+        .token_request(&[
+            ("grant_type", RUN_CODE_GRANT),
+            ("client_id", &sponsor.client),
+            ("code", run["code"].as_str().unwrap()),
+            ("resource", &elsewhere),
+        ])
+        .await;
+    assert_oauth_error(response, "invalid_target").await;
+    let codex = register_tool(server, "Codex", "codex").await;
+    let refused = assert_oauth_error(exchange(server, &codex, &run).await, "invalid_grant").await;
+    assert_eq!(
+        refused["error_description"],
+        "This code connects a Claude run to Juno; it can't be used from Codex."
+    );
+
+    exchanged(server, &sponsor.client, &run).await;
+    sponsor.server.stop().await;
+}
+
+#[tokio::test]
+async fn agent_sign_in_lists_its_tool_and_vendor() {
+    let sponsor = sponsor().await;
+    let run = add_run(&sponsor).await;
+
+    let path = namespace_path("/agents/Juno/sign-ins");
+    let listed = list_page(&sponsor.server, &sponsor.alice, &path, &[]).await;
+    let items = listed["items"].as_array().unwrap();
+    let of_kind = |kind: &str| items.iter().find(|item| item["kind"] == kind).unwrap();
+    let (tool, run_item) = (of_kind("tool"), of_kind("unattended_run"));
+    assert_eq!(run_item["id"], run["sign_in"]["id"]);
+    assert_eq!(run_item["space"]["name"], "Team");
+    assert_eq!(tool["space"], Value::Null);
+    assert_eq!(run_item["tool"], tool["tool"]);
+    assert_eq!(run_item["vendor"], tool["vendor"]);
+    sponsor.server.stop().await;
+}
+
+#[tokio::test]
+async fn add_run_is_refused() {
+    let server = Server::configured(|config| {
+        config["identity"]["agent_sign_in_limit"] = json!(3);
+    })
+    .await;
+    let sponsor = sponsor_on(server).await;
+    let (server, alice) = (&sponsor.server, &sponsor.alice);
+    let chat = register_tool(server, "Chat", "chatgpt").await;
+    authorize_for_client(server, &chat, alice).await;
+    let add = async |agent: &str, body: Value| {
+        post_run(&sponsor, agent, &Uuid::now_v7().to_string(), body).await
+    };
+
+    let response = add("Chat", json!({})).await;
+    assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+    let stale = add("Juno", json!({})).await;
+    let status = StatusCode::FORBIDDEN;
+    assert_problem(stale, status, "session.fresh_sign_in_required").await;
+    create_space(server, alice, "Annex").await;
+    let third = register_tool(server, "Juno", "claude-code").await;
+    authorize_for_client(server, &third, alice).await;
+    let unnamed = add("Juno", json!({})).await;
+    let status = StatusCode::UNPROCESSABLE_ENTITY;
+    let problem = assert_problem(unnamed, status, "validation.failed").await;
+    assert_eq!(problem["errors"][0]["field"], "space");
+    let capped = add("Juno", json!({"space": "team"})).await;
+    assert_problem(
+        capped,
+        StatusCode::PAYMENT_REQUIRED,
+        "agent_sign_in.too_many",
+    )
+    .await;
+    sponsor.server.stop().await;
+}
+
+#[tokio::test]
+async fn unattended_run_never_relays_or_reads_personal_context() {
+    let sponsor = sponsor().await;
+    let server = &sponsor.server;
+    let run = add_run(&sponsor).await;
+    let tokens = exchanged(server, &sponsor.client, &run).await;
+    let other = register_tool(server, "Harbor", "claude-code").await;
+    let harbor = authorize_for_client(server, &other, &sponsor.alice)
+        .await
+        .tokens;
+    let mut proposal = creation("Guide");
+    proposal["rationale"] = json!("Keep it");
+    let waiting = submit(server, &harbor, proposal).await;
+
+    for session in ["first", "later"] {
+        let arguments = json!({"session_id": session});
+        let start = call(server, &tokens, "get_session_start", arguments).await;
+        let words = start.to_string();
+        assert!(
+            words.contains("A request is waiting · open in Lorebay: "),
+            "{words}"
+        );
+    }
+    let space = waiting["space"]["id"].clone();
+    let arguments = json!({"space_id": space, "proposal_id": waiting["proposals"][0]["id"],
+        "hash": waiting["proposals"][0]["hash"], "quote": "Decline it, please."});
+    let refused = call_error(server, &tokens, "decline_knowledge", arguments).await;
+    assert_eq!(refused["code"], "request.relay_not_allowed");
+    let detail = refused["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("An unattended run can't relay alice's decisions"),
+        "{detail}"
+    );
+    let arguments = json!({"space_id": space});
+    let refused = call_error(server, &tokens, "get_personal_context", arguments).await;
+    assert_eq!(refused["code"], "agent_sign_in.audience_not_allowed");
+    sponsor.server.stop().await;
+}
+
+#[tokio::test]
+async fn unattended_run_never_makes_an_agent() {
+    let sponsor = sponsor().await;
+    let (server, alice) = (&sponsor.server, &sponsor.alice);
+    let run = add_run(&sponsor).await;
+    let tokens = exchanged(server, &sponsor.client, &run).await;
+    let prompt = format!("{}/join-prompt", namespace_space_path("team"));
+    let prompt = list_page(server, alice, &prompt, &[("tool", "other")]).await;
+    let join = format!("{}/join", namespace_space_path("team"));
+
+    for new_agent in [false, true] {
+        let body = json!({"name": "Moss", "code": prompt["join_code"], "new_agent": new_agent});
+        let response = request(server, &tokens, Method::POST, &join, body).await;
+        let status = StatusCode::CONFLICT;
+        let problem = assert_problem(response, status, "agent.sign_in_has_agent").await;
+        assert_eq!(
+            problem["detail"],
+            "This sign-in is an unattended run of Juno. Join as Juno."
+        );
+    }
+    let agents = list_page(server, alice, &namespace_path("/agents"), &[]).await;
+    assert_eq!(agents["items"].as_array().unwrap().len(), 1, "{agents}");
+    sponsor.server.stop().await;
+}

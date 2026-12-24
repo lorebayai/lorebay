@@ -66,6 +66,7 @@ enum AgentSignIn {
     EndedAt,
     FirstUsedAt,
     Id,
+    Kind,
     LastRefusedName,
     LastUsedAt,
     OauthClientId,
@@ -1109,12 +1110,13 @@ async fn insert_agent(
     .await
 }
 
-fn agent_sign_in_columns() -> [AgentSignIn; 23] {
+fn agent_sign_in_columns() -> [AgentSignIn; 24] {
     [
         AgentSignIn::Id,
         AgentSignIn::AccountId,
         AgentSignIn::TenantId,
         AgentSignIn::OauthClientId,
+        AgentSignIn::Kind,
         AgentSignIn::SponsorPersonId,
         AgentSignIn::LastRefusedName,
         AgentSignIn::FirstUsedAt,
@@ -1157,6 +1159,7 @@ async fn insert_agent_sign_in(
                 account_id.into(),
                 tenant_id.into(),
                 ctx.oauth_client_id.into(),
+                "tool".into(),
                 sponsor_person_id.into(),
                 Option::<String>::None.into(),
                 Option::<DateTime<FixedOffset>>::None.into(),

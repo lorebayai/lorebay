@@ -1,8 +1,8 @@
 use lorebay_database::one_unless_held;
-use sea_orm::sea_query::LockType;
+use sea_orm::sea_query::{Expr, LockType, Query};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, DeriveActiveEnum,
-    EntityTrait, EnumIter, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
+    EntityTrait, EnumIter, ExprTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::agent_sign_in::{ActiveModel, Column, Entity, Model};
 use crate::entity::oauth_client;
+use crate::migration::identifiers::Space;
 
 #[derive(Clone, Copy, Debug, DeriveActiveEnum, EnumIter, Eq, PartialEq)]
 #[sea_orm(rs_type = "String", db_type = "Text")]
@@ -18,6 +19,15 @@ pub(crate) enum PostsSetBy {
     Person,
     #[sea_orm(string_value = "tool")]
     Tool,
+}
+
+#[derive(Clone, Copy, Debug, DeriveActiveEnum, EnumIter, Eq, PartialEq)]
+#[sea_orm(rs_type = "String", db_type = "Text")]
+pub(crate) enum SignInKind {
+    #[sea_orm(string_value = "tool")]
+    Tool,
+    #[sea_orm(string_value = "unattended_run")]
+    UnattendedRun,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -115,6 +125,76 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
             .await
     }
 
+    /// The sign-in still waiting for this code to be exchanged.
+    pub async fn read_waiting_by_code_hash(
+        &self,
+        hash: &str,
+        now: i64,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::RunCodeHash.eq(hash))
+            .filter(Column::EndedAt.is_null())
+            .filter(Column::RunCodeExpiresAt.gt(stored_time(now)?))
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn lapsed_code_page(
+        &self,
+        now: i64,
+        after: Option<Uuid>,
+        limit: u64,
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut query = lapsed_codes(now)?;
+        if let Some(after) = after {
+            query = query.filter(Column::Id.gt(after));
+        }
+        query
+            .order_by_asc(Column::Id)
+            .limit(limit)
+            .all(self.connection)
+            .await
+    }
+
+    /// Those of `ids` whose code is still lapsed, locked for deletion.
+    pub async fn lock_lapsed_codes(&self, ids: &[Uuid], now: i64) -> Result<Vec<Uuid>, DbErr> {
+        let query = lapsed_codes(now)?
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock_exclusive()
+        } else {
+            query
+        }
+        .into_tuple::<Uuid>()
+        .all(self.connection)
+        .await
+    }
+
+    /// Unbinds at most `limit` of a space's runs.
+    pub async fn clear_space(&self, space: Uuid, limit: u64) -> Result<u64, DbErr> {
+        let tenant = Query::select()
+            .column(Space::TenantId)
+            .from(Space::Table)
+            .and_where(Expr::col(Space::Id).eq(space))
+            .to_owned();
+        let bound = Query::select()
+            .column(Column::Id)
+            .from(Entity)
+            .and_where(Column::TenantId.in_subquery(tenant))
+            .and_where(Column::SpaceId.eq(space))
+            .limit(limit)
+            .to_owned();
+        Ok(Entity::update_many()
+            .col_expr(Column::SpaceId, Expr::value(None::<Uuid>))
+            .filter(Column::Id.in_subquery(bound))
+            .exec(self.connection)
+            .await?
+            .rows_affected)
+    }
+
     pub async fn read_by_renewal_hash(&self, hash: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::RenewalTokenHash.eq(hash))
@@ -152,7 +232,7 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
         if newer {
             model.unused_notified_at = Set(None);
             model.last_used_at = Set(Some(now));
-            model.refresh_expires_at = Set(stored_time(expires_at)?);
+            model.refresh_expires_at = Set(Some(stored_time(expires_at)?));
         }
         model.update(self.connection).await?;
         Ok(())
@@ -163,7 +243,6 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
         ids: &[Uuid],
         ending: super::super::domain::agent_ending::AgentEnding,
     ) -> Result<u64, DbErr> {
-        use sea_orm::sea_query::Expr;
         Ok(Entity::update_many()
             .col_expr(Column::EndedAt, Expr::value(stored_time(ending.at)?))
             .col_expr(Column::EndReason, Expr::value(ending.reason))
@@ -195,7 +274,11 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
                     .add(Column::CreatedAt.lte(before)),
             )
         };
-        let mut query = Entity::find().filter(Column::EndedAt.is_null()).filter(
+        // A waiting run has nothing to use yet; its code's expiry removes it instead.
+        let credentialed = Entity::find()
+            .filter(Column::EndedAt.is_null())
+            .filter(Column::RefreshTokenHash.is_not_null());
+        let mut query = credentialed.filter(
             Condition::any()
                 .add(
                     Condition::all()
@@ -372,4 +455,10 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
         }
         Ok(deleted)
     }
+}
+
+fn lapsed_codes(now: i64) -> Result<Select<Entity>, DbErr> {
+    Ok(Entity::find()
+        .filter(Column::EndedAt.is_null())
+        .filter(Column::RunCodeExpiresAt.lte(stored_time(now)?)))
 }

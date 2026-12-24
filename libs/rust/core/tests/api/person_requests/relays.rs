@@ -33,6 +33,7 @@ pub(super) fn relay_state(fixture: &Fixture, mut gates: Gates) -> (LibraryState,
         &id,
         RelaySignIn {
             posts: false,
+            unattended: false,
             tool_name: "Juno".into(),
             tool_version: None,
             vendor: RelayVendor {

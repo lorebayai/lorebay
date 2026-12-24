@@ -242,6 +242,22 @@ where
         .await
 }
 
+/// The slug and name of each space in `ids` that is live and that the person can find.
+pub async fn findable_space_names(
+    transaction: &DatabaseTransaction,
+    (tenant, person): (&str, Uuid),
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, (String, String)>, DbErr> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut catalog = load_space_catalog(transaction, tenant, person).await?;
+    catalog
+        .meta
+        .retain(|id, _| ids.contains(id) && catalog.findable_ids.contains(id));
+    Ok(catalog.meta)
+}
+
 pub(super) async fn load_facts_in_tx(
     (handle, state): (OperationHandle<'_>, &LibraryState),
     caller: &Caller,
@@ -251,7 +267,7 @@ pub(super) async fn load_facts_in_tx(
     let tx = handle.transaction();
     let db_now = snapshot.1;
     let reader_person_id = require_stored_id(caller.person_id())?;
-    let catalog = load_space_catalog(tx, caller, reader_person_id).await?;
+    let catalog = load_space_catalog(tx, &caller.tenant_id, reader_person_id).await?;
     let resolved_sponsor =
         resolve_sponsor_filter(tx, &caller.tenant_id, request.sponsor_filter.as_deref()).await?;
     let resolved_space_ids = resolve_space_filters(
@@ -301,13 +317,13 @@ pub(super) async fn load_facts_in_tx(
 
 async fn load_space_catalog(
     tx: &DatabaseTransaction,
-    caller: &Caller,
+    tenant: &str,
     reader_id: Uuid,
-) -> Result<SpaceCatalog, AgentListError> {
+) -> Result<SpaceCatalog, DbErr> {
     let spaces = SpaceRepository::builder()
         .connection(tx)
         .build()
-        .in_tenant(&caller.tenant_id)
+        .in_tenant(tenant)
         .await?;
     let ids: Vec<Uuid> = spaces.iter().map(|space| space.id).collect();
     let slugs = SpaceSlugRepository::builder()
@@ -334,10 +350,10 @@ async fn load_space_catalog(
     let reader_members = MemberRepository::builder()
         .connection(tx)
         .build()
-        .by_spaces_and_account(&ids, caller.person_id())
+        .by_spaces_and_account(&ids, &reader_id.to_string())
         .await?;
     let reader_ids: HashSet<Uuid> = reader_members.into_iter().map(|row| row.space_id).collect();
-    let findable_ids = load_findable_ids(tx, caller, (reader_id, &reader_ids), open_ids).await?;
+    let findable_ids = load_findable_ids(tx, tenant, (reader_id, &reader_ids), open_ids).await?;
     Ok(SpaceCatalog {
         ids,
         meta,
@@ -349,14 +365,14 @@ async fn load_space_catalog(
 
 async fn load_findable_ids(
     tx: &DatabaseTransaction,
-    caller: &Caller,
+    tenant: &str,
     (reader_id, reader_ids): (Uuid, &HashSet<Uuid>),
     open_ids: HashSet<Uuid>,
-) -> Result<HashSet<Uuid>, AgentListError> {
+) -> Result<HashSet<Uuid>, DbErr> {
     let reader = PersonRepository::builder()
         .connection(tx)
         .build()
-        .by_id(&caller.tenant_id, caller.person_id())
+        .by_id(tenant, &reader_id.to_string())
         .await?;
     // Reach finds every Open space, and never a Private one the reader isn't in.
     let mut findable = if reader.is_some_and(|person| person.reach) {
@@ -365,7 +381,7 @@ async fn load_findable_ids(
         SpaceRepository::builder()
             .connection(tx)
             .build()
-            .joinable_ids(&caller.tenant_id, reader_id)
+            .joinable_ids(tenant, reader_id)
             .await?
             .into_iter()
             .collect()

@@ -47,7 +47,7 @@ async fn get_authorization_server_metadata_returns_endpoints_under_bases() {
             "device_authorization_endpoint": format!("https://lorebay.test:8443{}", oauth("/device")),
             "jwks_uri": "https://lorebay.test:8443/api/oauth/jwks",
             "response_types_supported": ["code"],
-            "grant_types_supported": ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"],
+            "grant_types_supported": ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code", "urn:lorebay:params:oauth:grant-type:run-code"],
             "code_challenge_methods_supported": ["S256"],
             "token_endpoint_auth_methods_supported": ["none"],
             "authorization_response_iss_parameter_supported": true,

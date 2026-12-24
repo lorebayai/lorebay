@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::access::{AccessError, linked_person};
 use super::account_deletion::refuse_deleted_account;
-use super::agents::is_live_connection;
+use super::agents::{is_live_connection, is_unattended_run};
 use super::named_agents::{NamedAgentError, live_agent_in_connection};
 use super::person_sign_in::cli_sign_in_is_live;
 use super::session::session_idle_cutoff;
@@ -15,9 +15,9 @@ use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::session::SessionRepository;
 
-// TODO(#436): Count only `kind = tool` once unattended runs have sign-ins of their own.
+/// A tool a person chats with alone: neither one that posts nor an unattended run.
 pub(super) fn is_personal_tool(sign_in: &agent_sign_in::Model) -> bool {
-    !sign_in.posts
+    !is_unattended_run(sign_in) && !sign_in.posts
 }
 
 pub(crate) async fn personal_context_access_in_transaction(

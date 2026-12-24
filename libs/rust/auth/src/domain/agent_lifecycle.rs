@@ -6,7 +6,9 @@ use lorebay_types::{Clock, unix_millis};
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use uuid::Uuid;
 
-use super::access::{AccessError, active_linked_person, lock_account_link};
+use super::access::{
+    AccessError, AgentTenantLock, active_linked_person, lock_account_link, lock_agent_graph,
+};
 use super::account::scoped_record;
 use super::agent_ending::{AgentEnding, end_connections};
 use super::agent_notices::{append_connection_notice, append_unused_notice};
@@ -16,6 +18,7 @@ use super::stored::stored_time;
 use crate::AgentSignInTimers;
 use crate::entity::agent_sign_in;
 use crate::repository::agent_sign_in::AgentSignInRepository;
+use crate::repository::agent_sign_in_agent::AgentSignInAgentRepository;
 
 const BATCH: u64 = 100;
 
@@ -26,7 +29,7 @@ pub(super) async fn clean_agent_connections(
     timers: &AgentSignInTimers,
 ) -> Result<u64, CredentialCleanupError> {
     let mut after = None;
-    let mut ended = 0;
+    let mut ended = remove_lapsed_runs(database, library, clock).await?;
     loop {
         let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
         let unused = now
@@ -41,14 +44,7 @@ pub(super) async fn clean_agent_connections(
             .await?;
         let full = rows.len() as u64 == BATCH;
         after = rows.last().map(|row| row.id);
-        let mut owners = BTreeMap::<(Uuid, Uuid), Vec<Uuid>>::new();
-        for row in rows {
-            owners
-                .entry((row.account_id, row.tenant_id))
-                .or_default()
-                .push(row.id);
-        }
-        for (owner, ids) in owners {
+        for (owner, ids) in by_owner(rows) {
             // Every owner starts a fresh transaction before the account-to-parent lock chain.
             ended += clean_owner(database, library, clock, (timers, owner, &ids)).await?;
         }
@@ -56,6 +52,88 @@ pub(super) async fn clean_agent_connections(
             return Ok(ended);
         }
     }
+}
+
+fn by_owner(rows: Vec<agent_sign_in::Model>) -> BTreeMap<(Uuid, Uuid), Vec<Uuid>> {
+    let mut owners = BTreeMap::<_, Vec<_>>::new();
+    for row in rows {
+        owners
+            .entry((row.account_id, row.tenant_id))
+            .or_default()
+            .push(row.id);
+    }
+    owners
+}
+
+/// Removes runs whose code lapsed before anything exchanged it.
+async fn remove_lapsed_runs(
+    database: &Database,
+    library: &LibraryState,
+    clock: &dyn Clock,
+) -> Result<u64, CredentialCleanupError> {
+    let mut after = None;
+    let mut removed = 0;
+    loop {
+        let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
+        let rows = AgentSignInRepository::builder()
+            .connection(database.connection())
+            .build()
+            .lapsed_code_page(now, after, BATCH)
+            .await?;
+        let full = rows.len() as u64 == BATCH;
+        after = rows.last().map(|row| row.id);
+        for (owner, ids) in by_owner(rows) {
+            removed += remove_lapsed_owner(database, library, clock, (owner, &ids)).await?;
+        }
+        if !full {
+            return Ok(removed);
+        }
+    }
+}
+
+/// Deletes under the exchange's locks, so a run is never deleted as it gets its credential.
+async fn remove_lapsed_owner(
+    database: &Database,
+    library: &LibraryState,
+    clock: &dyn Clock,
+    ((account, tenant), ids): ((Uuid, Uuid), &[Uuid]),
+) -> Result<u64, CredentialCleanupError> {
+    let transaction = database.begin_write().await?;
+    let scope = tenant.to_string();
+    let write = AgentTenantLock::Write;
+    match lock_agent_graph(&transaction, account, &scope, write).await {
+        Ok(_) => {}
+        Err(
+            AccessError::AccountDeleted
+            | AccessError::Unauthorized
+            | AccessError::Tenant(TenantError::NotFound),
+        ) => return Ok(0),
+        Err(error) => return Err(anyhow::Error::from(error).into()),
+    }
+    let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
+    let repository = AgentSignInRepository::builder()
+        .connection(&transaction)
+        .build();
+    let lapsed = repository.lock_lapsed_codes(ids, now).await?;
+    AgentSignInAgentRepository::builder()
+        .connection(&transaction)
+        .build()
+        .delete_by_sign_in_ids(&lapsed)
+        .await?;
+    let removed = repository.delete_by_ids(&lapsed).await?;
+    let records = lapsed
+        .into_iter()
+        .map(|id| {
+            scoped_record(
+                WriteOperation::DeleteExpiredSignIns,
+                WriteScope::Tenant(scope.clone()),
+                "agent_sign_in",
+                id,
+            )
+        })
+        .collect::<Vec<_>>();
+    library.finish_write(transaction, &records, None).await?;
+    Ok(removed)
 }
 
 async fn clean_owner(

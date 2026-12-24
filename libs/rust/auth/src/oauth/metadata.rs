@@ -20,7 +20,7 @@ pub(super) struct AuthorizationServerResponse {
     device_authorization_endpoint: String,
     jwks_uri: String,
     response_types_supported: [&'static str; 1],
-    grant_types_supported: [&'static str; 3],
+    grant_types_supported: [&'static str; 4],
     code_challenge_methods_supported: [&'static str; 1],
     token_endpoint_auth_methods_supported: [&'static str; 1],
     authorization_response_iss_parameter_supported: bool,
@@ -42,6 +42,7 @@ impl From<&AuthState> for AuthorizationServerResponse {
                 AUTHORIZATION_CODE_GRANT,
                 REFRESH_TOKEN_GRANT,
                 super::DEVICE_CODE_GRANT,
+                super::RUN_CODE_GRANT,
             ])
             .code_challenge_methods_supported([PKCE_METHOD])
             .token_endpoint_auth_methods_supported([PUBLIC_CLIENT_AUTH_METHOD])

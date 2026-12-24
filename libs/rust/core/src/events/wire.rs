@@ -577,6 +577,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ClaimTask => "ClaimTask",
         WriteOperation::CompleteAgentFile => "CompleteAgentFile",
         WriteOperation::CreateAccount => "CreateAccount",
+        WriteOperation::AddRun => "AddRun",
         WriteOperation::CreateAgentSignIn => "CreateAgentSignIn",
         WriteOperation::CreateCliSignIn => "CreateCliSignIn",
         WriteOperation::DeleteCliSignIn => "DeleteCliSignIn",
@@ -709,6 +710,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ClaimTask => Some(TASK_CLAIMED),
         WriteOperation::CompleteAgentFile => Some(FILE_UPLOADED),
         WriteOperation::CreateAccount => Some(ACCOUNT_CREATED),
+        WriteOperation::AddRun => None,
         WriteOperation::CreateAgentSignIn => None,
         WriteOperation::CreateCliSignIn => None,
         WriteOperation::DeleteCliSignIn => None,
@@ -908,6 +910,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ClaimTask
         | WriteOperation::CompleteAgentFile
         | WriteOperation::CreateAccount
+        | WriteOperation::AddRun
         | WriteOperation::CreateAgentSignIn
         | WriteOperation::CreateCliSignIn
         | WriteOperation::DeleteCliSignIn

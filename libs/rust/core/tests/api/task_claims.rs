@@ -1000,6 +1000,7 @@ fn relay_state(f: &Fixture) -> (lorebay_core::LibraryState, Caller) {
         &id,
         RelaySignIn {
             posts: false,
+            unattended: false,
             tool_name: "Juno".into(),
             tool_version: None,
             vendor: RelayVendor {

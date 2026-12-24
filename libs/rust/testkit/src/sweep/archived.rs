@@ -768,6 +768,7 @@ macro_rules! __archived_write_cases {
             ClaimTask => Refused(Case("archived_claim_task")),
             CompleteAgentFile => Refused(Library("agent_file_stores archive scenario")),
             CreateAccount => Unscoped("operates outside a single space"),
+            AddRun => Unscoped("operates outside a single space"),
             CreateAgentSignIn => Unscoped("operates outside a single space"),
             CreateCliSignIn => Unscoped("operates outside a single space"),
             DeleteCliSignIn => Unscoped("operates outside a single space"),

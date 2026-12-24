@@ -178,18 +178,23 @@ pub(super) async fn relay_gate(
         .relay_sign_in(write.transaction(), caller)
         .await?
         .ok_or(CallerError::AgentNotFound)?;
-    if sign_in.posts {
-        let words = refusal_words(write, caller, target, act).await?;
-        let action = act.does();
-        return Err(PersonRequestError::RelayNotAllowed(format!(
-            "{} {} posts in a shared channel, so {} {action}{}.",
-            words.prefix,
-            words.agent,
-            words.person,
-            words.at()
-        )));
+    if !sign_in.unattended && !sign_in.posts {
+        return Ok(Some(sign_in));
     }
-    Ok(Some(sign_in))
+    let words = refusal_words(write, caller, target, act).await?;
+    let why = if sign_in.unattended {
+        let person = &words.person;
+        format!("An unattended run can't relay {person}'s decisions")
+    } else {
+        format!("{} posts in a shared channel", words.agent)
+    };
+    Err(PersonRequestError::RelayNotAllowed(format!(
+        "{} {why}, so {} {}{}.",
+        words.prefix,
+        words.person,
+        act.does(),
+        words.at()
+    )))
 }
 
 pub(super) async fn relay_words(

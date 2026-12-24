@@ -6,7 +6,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::{TenantError, namespace_name, tenants_by_id};
 use lorebay_database::Database;
 use lorebay_types::{Clock, Secret, sha256_hex, unix_millis};
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set, TransactionTrait};
+use sea_orm::{ActiveEnum, ConnectionTrait, DatabaseTransaction, DbErr, Set, TransactionTrait};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -15,6 +15,7 @@ use super::access::{
     AccessError, AgentTenantLock, account_has_active_person, linked_person, lock_account_link,
     lock_agent_graph, tenant_kind,
 };
+use super::agent_runs::exchange_run_code;
 use super::authorization::lists_redirect;
 use super::client_document::require_current_document;
 use super::device_sign_in::{DeviceError, exchange_device_code};
@@ -33,7 +34,7 @@ use crate::entity::oauth_code::Model as Code;
 use crate::entity::{oauth_client, oauth_code};
 use crate::problem::too_many_sign_ins_sentence;
 use crate::repository::OAuthClientRepository;
-use crate::repository::agent_sign_in::AgentSignInRepository;
+use crate::repository::agent_sign_in::{AgentSignInRepository, SignInKind};
 use crate::repository::oauth_code::OauthCodeRepository;
 
 #[derive(Clone, Debug)]
@@ -45,6 +46,7 @@ pub(crate) enum TokenGrant {
         target_tenant: Option<String>,
     },
     RefreshToken(TokenRefresh),
+    RunCode(RunCodeExchange),
 }
 
 impl TokenGrant {
@@ -53,6 +55,7 @@ impl TokenGrant {
             Self::AuthorizationCode(exchange) => exchange.target_tenant = Some(tenant),
             Self::DeviceCode { target_tenant, .. } => *target_tenant = Some(tenant),
             Self::RefreshToken(refresh) => refresh.target_tenant = Some(tenant),
+            Self::RunCode(exchange) => exchange.target_tenant = Some(tenant),
         }
     }
 }
@@ -75,6 +78,8 @@ pub(crate) enum TokenError {
     Tenant(#[from] TenantError),
     #[error("{0}")]
     TooManySignIns(String),
+    #[error("{0}")]
+    WrongVendor(String),
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -92,6 +97,14 @@ pub(crate) struct CodeExchange {
 pub(crate) struct TokenRefresh {
     pub client_id: String,
     pub refresh_token: Secret<String>,
+    pub target_tenant: Option<String>,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct RunCodeExchange {
+    pub client_id: String,
+    pub code: Secret<String>,
     pub target_tenant: Option<String>,
 }
 
@@ -151,6 +164,9 @@ pub(crate) async fn grant_tokens(
         .await
         .map(|(tokens, namespace)| (tokens, Some(namespace)))?),
         TokenGrant::RefreshToken(input) => refresh_tokens(state, database, input)
+            .await
+            .map(|tokens| (tokens, None)),
+        TokenGrant::RunCode(input) => exchange_run_code(state, database, input)
             .await
             .map(|tokens| (tokens, None)),
     }
@@ -364,7 +380,7 @@ async fn create_agent(
     let model = agent_sign_in_model(
         state,
         code,
-        client,
+        &client,
         &refresh_token,
         (id, sponsor_person_id, now),
     )?;
@@ -382,19 +398,17 @@ async fn create_agent(
 fn agent_sign_in_model(
     state: &AuthState,
     code: &Code,
-    client: oauth_client::Model,
+    client: &oauth_client::Model,
     refresh_token: &Secret<String>,
     (id, sponsor_person_id, now): (Uuid, Uuid, i64),
 ) -> Result<ActiveModel, TokenError> {
-    let metadata =
-        RegisteredClientMetadata::parse(&client.metadata).map_err(anyhow::Error::from)?;
-    let vendor = metadata.vendor_mark(&client);
-    Ok(ActiveModel {
+    let mut model = ActiveModel {
         id: Set(id),
         account_id: Set(code.account_id),
         tenant_id: Set(code.tenant_id),
-        oauth_client_id: Set(code.oauth_client_id),
         sponsor_person_id: Set(sponsor_person_id),
+        kind: Set(SignInKind::Tool.to_value()),
+        space_id: Set(None),
         last_refused_name: Set(None),
         first_used_at: Set(None),
         last_used_at: Set(None),
@@ -402,20 +416,37 @@ fn agent_sign_in_model(
         ended_at: Set(None),
         end_reason: Set(None),
         end_actor_id: Set(None),
-        tool_name: Set(client.client_name),
-        tool_code: Set(metadata.software_id),
-        software_version: Set(metadata.software_version),
-        vendor_code: Set(vendor.code.map(str::to_owned)),
-        vendor_name: Set(vendor.name),
-        vendor_strength: Set(vendor.strength.as_str().to_owned()),
         posts: Set(code.posts.ok_or(TokenError::InvalidGrant)?),
         posts_source: Set(code.posts_source.clone()),
-        refresh_token_hash: Set(sha256_hex(refresh_token.expose())),
-        refresh_expires_at: Set(stored_time(state.agent_timers.deadline(now)?)?),
+        refresh_token_hash: Set(Some(sha256_hex(refresh_token.expose()))),
+        refresh_expires_at: Set(Some(stored_time(state.agent_timers.deadline(now)?)?)),
+        run_code_hash: Set(None),
+        run_code_expires_at: Set(None),
         renewal_token_hash: Set(None),
         renewal_token_generation: Set(0),
         created_at: Set(stored_time(now)?),
-    })
+        ..Default::default()
+    };
+    set_client(&mut model, client)?;
+    Ok(model)
+}
+
+/// Sets the client, tool and vendor that a sign-in's row records.
+pub(super) fn set_client(
+    model: &mut ActiveModel,
+    client: &oauth_client::Model,
+) -> Result<(), TokenError> {
+    let metadata =
+        RegisteredClientMetadata::parse(&client.metadata).map_err(anyhow::Error::from)?;
+    let vendor = metadata.vendor_mark(client);
+    model.oauth_client_id = Set(client.id);
+    model.tool_name = Set(client.client_name.clone());
+    model.tool_code = Set(metadata.software_id);
+    model.software_version = Set(metadata.software_version);
+    model.vendor_code = Set(vendor.code.map(str::to_owned));
+    model.vendor_name = Set(vendor.name);
+    model.vendor_strength = Set(vendor.strength.as_str().to_owned());
+    Ok(())
 }
 
 async fn refresh_tokens(
@@ -436,7 +467,7 @@ async fn refresh_tokens(
     .map_err(TokenError::from)
 }
 
-fn check_target_tenant(bound: Uuid, target: Option<&str>) -> Result<(), TokenError> {
+pub(super) fn check_target_tenant(bound: Uuid, target: Option<&str>) -> Result<(), TokenError> {
     if let Some(target) = target
         && bound.to_string() != target
     {

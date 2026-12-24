@@ -246,6 +246,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | ChangeSpaceHold
         | ChangeTenant
         | CreateAccount
+        | AddRun
         | CreateAgentSignIn
         | CreateCliSignIn
         | DeleteCliSignIn
@@ -404,6 +405,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | ChangeSpaceHold
         | ChangeTenant
         | CreateAccount
+        | AddRun
         | CreateAgentSignIn
         | CreateCliSignIn
         | DeleteCliSignIn

@@ -8,6 +8,7 @@ use lorebay_core::{
 };
 use lorebay_http::ApiTime;
 use lorebay_storage::{Scope, ScopeKind};
+use sea_orm::DatabaseTransaction;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -44,16 +45,47 @@ pub(super) async fn new_connection(
         .read_by_id(require_stored_id(&caller.agent_sign_in_id)?)
         .await?
         .ok_or(NamedAgentError::NotFound)?;
-    let person = person_by_id(write.transaction(), &caller.tenant_id, &caller.person_id)
+    let channel = caller.channel.unwrap_or(ActorChannel::Mcp);
+    let (event, names) =
+        created_moment(write.transaction(), (&connection, agent), channel, now).await?;
+    write.append_event(&event, &names).await?;
+    Ok(())
+}
+
+/// The notice for a run, sent when its code is exchanged.
+pub(super) async fn append_run_notice(
+    library: &lorebay_core::LibraryState,
+    transaction: &DatabaseTransaction,
+    (run, agent): (&agent_sign_in::Model, &agent::Model),
+    now: i64,
+) -> Result<(), NamedAgentError> {
+    let (event, names) = created_moment(transaction, (run, agent), ActorChannel::Mcp, now).await?;
+    lorebay_core::keep_moment_facts(transaction, &event, &names).await?;
+    library
+        .events()
+        .append(transaction, &[event])
+        .await
+        .map_err(anyhow::Error::from)?;
+    Ok(())
+}
+
+async fn created_moment(
+    transaction: &DatabaseTransaction,
+    (connection, agent): (&agent_sign_in::Model, &agent::Model),
+    channel: ActorChannel,
+    now: i64,
+) -> Result<(Event, BTreeMap<Uuid, FactName>), NamedAgentError> {
+    let person_id = connection.sponsor_person_id;
+    let tenant_id = connection.tenant_id.to_string();
+    let person = person_by_id(transaction, &tenant_id, &person_id.to_string())
         .await
         .map_err(anyhow::Error::from)?
         .ok_or(NamedAgentError::NotFound)?;
-    let tenant = tenants_by_id(write.transaction(), from_ref(&caller.tenant_id))
+    let tenant = tenants_by_id(transaction, from_ref(&tenant_id))
         .await
         .map_err(anyhow::Error::from)?
-        .remove(&caller.tenant_id)
+        .remove(&tenant_id)
         .ok_or(NamedAgentError::NotFound)?;
-    let person_id = require_stored_id(&caller.person_id)?;
     let event = Event::builder()
         .id(Uuid::now_v7())
         .kind("agent_sign_in.created")
@@ -68,7 +100,7 @@ pub(super) async fn new_connection(
         .actor(Some(
             Actor::builder()
                 .kind(ActorKind::Agent)
-                .channel(caller.channel.unwrap_or(ActorChannel::Mcp))
+                .channel(channel)
                 .person_id(person_id)
                 .agent_id(Some(agent.id))
                 .sign_in_id(Some(connection.id))
@@ -84,12 +116,9 @@ pub(super) async fn new_connection(
         (agent.id, agent.name.clone()),
         (person_id, person.name),
         (connection.tenant_id, tenant.name),
-        (connection.id, connection.tool_name),
+        (connection.id, connection.tool_name.clone()),
     ]);
-    write
-        .append_event(&event, &notice_names(Some(connection.tenant_id), names))
-        .await?;
-    Ok(())
+    Ok((event, notice_names(Some(connection.tenant_id), names)))
 }
 
 pub(super) async fn connection_ended(

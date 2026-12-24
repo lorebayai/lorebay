@@ -2023,6 +2023,25 @@ async fn delete_cli_sign_in_fails_when_sign_in_is_not_the_callers() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn list_tokens_gives_next_page_from_its_cursor() {
+    let server = Server::start().await;
+    let first = login(&server, TEST_USERNAME).await;
+    let second = login(&server, TEST_USERNAME).await;
+    let path = namespace_path("/tokens");
+
+    let page = api_helpers::list_page(&server, &second, &path, &[("limit", "1")]).await;
+    let cursor = page["next_cursor"].as_str().unwrap();
+    let query = [("limit", "1"), ("cursor", cursor)];
+    let next = api_helpers::list_page(&server, &second, &path, &query).await;
+
+    let mut listed = [&page, &next].map(|page| page["items"][0]["id"].clone());
+    listed.sort_by_key(Value::to_string);
+    assert_eq!(listed, [session_id(&first), session_id(&second)]);
+    assert_eq!(next["next_cursor"], Value::Null);
+    server.stop().await;
+}
+
 async fn settings_read(server: &Server, person: &Value, path: &str) -> Value {
     let response = idempotency::send(
         server,

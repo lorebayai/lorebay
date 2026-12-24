@@ -261,6 +261,7 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v1/namespaces/{namespace}/agents/{agent}/disconnect",
     ),
+    ("POST", "/v1/namespaces/{namespace}/agents/{agent}/runs"),
     ("POST", "/v1/namespaces/{namespace}/agents/{agent}/ok"),
     ("POST", "/v1/namespaces/{namespace}/agents/{agent}/decline"),
     (

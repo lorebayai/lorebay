@@ -59,6 +59,8 @@ pub(super) enum OAuthError {
     TooManySignIns(String),
     #[error("unsupported grant type")]
     UnsupportedGrantType,
+    #[error("{0}")]
+    WrongVendor(String),
 }
 
 impl From<DeviceError> for OAuthError {
@@ -111,6 +113,7 @@ impl From<TokenError> for OAuthError {
             TokenError::InvalidGrant => Self::InvalidGrant,
             TokenError::InvalidTarget => Self::InvalidTarget,
             TokenError::TooManySignIns(detail) => Self::TooManySignIns(detail),
+            TokenError::WrongVendor(detail) => Self::WrongVendor(detail),
             error => Self::internal(&error, "OAuth token operation failed"),
         }
     }
@@ -176,7 +179,9 @@ impl OAuthError {
             Self::RateLimited(seconds) | Self::RefusedRateLimited(seconds) => {
                 Cow::Owned(try_again(description, *seconds))
             }
-            Self::TooManySignIns(detail) => Cow::Borrowed(detail.as_str()),
+            Self::TooManySignIns(detail) | Self::WrongVendor(detail) => {
+                Cow::Borrowed(detail.as_str())
+            }
             _ => Cow::Borrowed(description),
         };
         (status, code, description)
@@ -233,7 +238,7 @@ impl OAuthError {
             Self::RateLimited(_) => registration_rate_limit_details(STORED_LIMIT_CAUSE),
             Self::RefusedRateLimited(_) => registration_rate_limit_details(REFUSED_LIMIT_CAUSE),
             Self::Timeout => timeout_details(),
-            Self::TooManySignIns(_) => invalid_grant_details(),
+            Self::TooManySignIns(_) | Self::WrongVendor(_) => invalid_grant_details(),
             Self::UnsupportedGrantType => (
                 StatusCode::BAD_REQUEST,
                 "unsupported_grant_type",

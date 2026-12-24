@@ -458,6 +458,56 @@ async fn agent_sign_in_retention_sweeps_children_clients_and_audit() -> Result<(
     Ok(())
 }
 
+#[tokio::test]
+async fn lapsed_run_code_frees_its_place() -> Result<()> {
+    let mut fixture = Fixture::new().await;
+    fixture.config.identity.agent_sign_in_limit = 2;
+    fixture.config.identity.fresh_sign_in_for = Duration::from_secs(900);
+    with_auth(&fixture, async |auth, _| {
+        let bearer = log_in(&auth).await?;
+        join_claude_tool(&auth, &bearer, "Moss").await?;
+        let browser = browser_for(&auth, &bearer).await?;
+        let path = "/namespaces/team/agents/Moss/runs";
+        let run = team_post(&auth, &browser, path, json!({})).await?;
+        let request = (Method::POST, path, json!({}), Some(browser.as_str()));
+        let capped = credential_request(&auth, request).await?;
+        assert_eq!(capped.status(), StatusCode::PAYMENT_REQUIRED);
+
+        let id = Uuid::parse_str(run["sign_in"]["id"].as_str().context("run id")?)?;
+        let lapses = ("agent_sign_in", "run_code_expires_at");
+        set_table_time(&auth, lapses, id, epoch_time()?).await?;
+        assert_eq!(run_cleanup(&auth).await?.agent_sign_ins, 1);
+
+        team_post(&auth, &browser, path, json!({})).await?;
+        Ok(())
+    })
+    .await?;
+    fixture.close().await;
+    Ok(())
+}
+
+/// Connects a tool that names itself Claude Code, and joins its agent to a new space Team.
+async fn join_claude_tool(auth: &AuthState, bearer: &str, agent: &str) -> Result<()> {
+    let team = auth.org_tenant.get().context("missing team")?.to_owned();
+    let alice = people_in_tenant(auth.database.connection(), &team)
+        .await?
+        .into_iter()
+        .find(|person| person.username == "alice")
+        .context("missing alice person")?;
+    let prompt = create_team_space_prompt(auth, &team, &alice.id, "Team", "team").await?;
+    let body = json!({"client_name": agent, "software_id": "claude-code",
+        "redirect_uris": [CREDENTIAL_REDIRECT], "token_endpoint_auth_method": "none"});
+    let request = (Method::POST, "/oauth/register", body, None);
+    let registered = credential_request(auth, request).await?;
+    let client = credential_body(registered, StatusCode::CREATED).await?;
+    let client = client["client_id"].as_str().context("client id")?;
+    let code = approve_code(auth, client, bearer).await?;
+    let tokens = exchange_code(auth, client, &code).await?;
+    let access = tokens["access_token"].as_str().context("access token")?;
+    join_team_space(auth, access, &prompt, agent, StatusCode::OK).await?;
+    Ok(())
+}
+
 async fn team_get(auth: &AuthState, bearer: &str, path: &str) -> Result<Value> {
     credential_body(
         credential_request(auth, (Method::GET, path, Value::Null, Some(bearer))).await?,

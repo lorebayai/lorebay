@@ -26,6 +26,7 @@ use crate::domain::access::{
     AccessError, PersonSignIn, read_caller_in_transaction, refresh_caller_in_transaction,
     request_audience_in_transaction, verified_agent_sign_in,
 };
+use crate::domain::agents::{holds_current_refresh, is_unattended_run};
 use crate::domain::caller::load_verified_caller;
 use crate::domain::named_agents;
 use crate::domain::person_sign_in::LoginError;
@@ -596,6 +597,7 @@ impl CallerResolver for SignInResolver {
             {
                 Ok(row) => Ok(Some(lorebay_core::RelaySignIn {
                     posts: row.posts,
+                    unattended: is_unattended_run(&row),
                     tool_name: row.tool_name,
                     tool_version: row.software_version,
                     vendor: lorebay_core::RelayVendor {
@@ -873,7 +875,6 @@ async fn weakest_live_strengths(
     agent_ids: &[Uuid],
     now: DateTime<Utc>,
 ) -> Result<HashMap<Uuid, VendorStrength>> {
-    use crate::domain::stored::wire_time;
     use crate::repository::{
         agent_sign_in::AgentSignInRepository, agent_sign_in_agent::AgentSignInAgentRepository,
     };
@@ -894,7 +895,7 @@ async fn weakest_live_strengths(
         .by_ids_with_client(tenant_id, &sign_in_ids)
         .await?
         .into_iter()
-        .filter(|(row, _)| row.ended_at.is_none() && wire_time(row.refresh_expires_at) > now_ms)
+        .filter(|(row, _)| row.ended_at.is_none() && holds_current_refresh(row, now_ms))
         .filter_map(|(row, _)| {
             parse_vendor_strength(&row.vendor_strength).map(|ranked| (row.id, ranked))
         })

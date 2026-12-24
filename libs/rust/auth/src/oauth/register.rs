@@ -14,7 +14,7 @@ use crate::domain::{self, NewOAuthClient, is_readable_name, valid_redirect_uri};
 use crate::oauth::error::{OAuthError, no_store_headers};
 use crate::oauth::{
     AUTHORIZATION_CODE_GRANT, CODE_RESPONSE_TYPE, OAUTH_TIMEOUT, PUBLIC_CLIENT_AUTH_METHOD,
-    REFRESH_TOKEN_GRANT, RegistrationLimits,
+    REFRESH_TOKEN_GRANT, RUN_CODE_GRANT, RegistrationLimits,
 };
 use crate::rate_limit::{
     REGISTRATION_PREFIX, REGISTRATION_REFUSED_PREFIX, RateLimitError, check_rate_limit,
@@ -103,7 +103,7 @@ impl RegistrationRequest {
             || self.grant_types.iter().any(|grant| {
                 !matches!(
                     grant.as_str(),
-                    AUTHORIZATION_CODE_GRANT | REFRESH_TOKEN_GRANT
+                    AUTHORIZATION_CODE_GRANT | REFRESH_TOKEN_GRANT | RUN_CODE_GRANT
                 )
             })
         {

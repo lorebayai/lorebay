@@ -66,6 +66,8 @@ pub enum RequestAudience {
 #[derive(Clone, Debug)]
 pub struct RelaySignIn {
     pub posts: bool,
+    /// An unattended run relays no decision, whatever its `posts`.
+    pub unattended: bool,
     pub tool_name: String,
     pub tool_version: Option<String>,
     pub vendor: RelayVendor,
@@ -531,13 +533,20 @@ enum ReadFailure<E> {
     Operation(E),
 }
 
-/// Owns an agent write debit until the transaction commits; dropping it releases the debit.
+/// Owns a rate-limit debit until `finish_write` commits it; dropping it releases the debit.
 pub struct AgentWriteReservation {
     store: Arc<dyn RateLimitStore>,
     reservation: Option<RateLimitReservation>,
 }
 
 impl AgentWriteReservation {
+    pub fn new(store: Arc<dyn RateLimitStore>, reservation: RateLimitReservation) -> Self {
+        Self {
+            store,
+            reservation: Some(reservation),
+        }
+    }
+
     fn commit(mut self) {
         self.reservation = None;
     }
@@ -2982,6 +2991,7 @@ pub enum WriteOperation {
     AddPin,
     AddRenditions,
     AddRequestReminders,
+    AddRun,
     AnswerRequest,
     ApprovePersonRequest,
     ApprovePersonalContextProposal,

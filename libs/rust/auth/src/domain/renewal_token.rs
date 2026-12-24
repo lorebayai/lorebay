@@ -11,9 +11,10 @@ use super::access::{
     AccessError, AgentCaller, AgentVerifyContext, account_has_active_person, departed_sponsor,
     ended_sign_in_error, lock_account_link, verify_renewal_token,
 };
+use super::agents::holds_current_refresh;
 use super::named_agents::NamedAgentError;
 use super::person_sign_in::new_refresh_token;
-use super::stored::{stored_id, wire_time};
+use super::stored::stored_id;
 use crate::AuthState;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 
@@ -110,7 +111,7 @@ pub(crate) async fn mint_renewal_token(
         .await?
         .into());
     }
-    if wire_time(sign_in.refresh_expires_at) <= now {
+    if !holds_current_refresh(&sign_in, now) {
         return Err(AccessError::Unauthorized.into());
     }
     if !account_has_active_person(&transaction, sign_in.account_id, sign_in.tenant_id).await? {

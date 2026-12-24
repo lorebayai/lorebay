@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use sea_orm::sea_query::{Expr, Func, Query, SelectStatement};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, PaginatorTrait,
+    ActiveEnum, ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, PaginatorTrait,
     QueryFilter, QueryOrder, QuerySelect, Select,
 };
 use typed_builder::TypedBuilder;
@@ -13,6 +13,7 @@ use crate::domain::stored::stored_time;
 use crate::entity::agent::{ActiveModel, Column, Entity, Model};
 use crate::entity::{agent_sign_in as sign_in, agent_sign_in_agent as link};
 use crate::repository::account_person::live_member_ids;
+use crate::repository::agent_sign_in::SignInKind;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -53,6 +54,7 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
         if let Some(now) = relay_now {
             connections
                 .and_where(sign_in::Column::RefreshExpiresAt.gt(stored_time(now)?))
+                .and_where(sign_in::Column::Kind.eq(SignInKind::Tool.to_value()))
                 .and_where(sign_in::Column::Posts.eq(false));
         }
         connected_agents(tenant, connections)
@@ -214,6 +216,8 @@ fn live_connections() -> SelectStatement {
         .column(sign_in::Column::Id)
         .from(sign_in::Entity)
         .and_where(sign_in::Column::EndedAt.is_null())
+        // A waiting run holds no credential, so it connects no agent.
+        .and_where(sign_in::Column::RefreshTokenHash.is_not_null())
         .to_owned()
 }
 
