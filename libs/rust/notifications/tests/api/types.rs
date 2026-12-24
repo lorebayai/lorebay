@@ -302,8 +302,9 @@ async fn tasks_canceled_writes_update_naming_canceler() -> Result<()> {
 #[tokio::test]
 async fn verdict_writes_no_update_when_recipient_gave_it() -> Result<()> {
     with_database(async |db| {
-        let mut event = task_event("task.declined", "DeclineTask", None)?;
+        let mut event = task_event("task.declined", "DeclineTask", Some("declined"))?;
         event.actor = Some(person_actor(LARK));
+        event.refs.version = Some(1);
         raise(db, &directory(), &event).await?;
 
         let query = inbox_query(LARK_ACCOUNT, TENANT, 10);
