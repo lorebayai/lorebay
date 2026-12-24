@@ -37,6 +37,7 @@ import {
 import { routeIsVisible } from "../../shell/route-navigation";
 import { AgentPanel, agentPanelRecord } from "./agent-panel";
 import { useRecordSearch } from "./record-search";
+import { holdMove } from "./moved-address";
 import { DropMovedNotice } from "./space-moved";
 import type { AppFrameProps } from "../../shell/app-frame";
 import { PageRoutesContext } from "../../shell/page-routes";
@@ -479,7 +480,11 @@ export default function FrameRoute({
         if (withinNamespace && target.pathname !== window.location.pathname) {
           return new Promise<void>((finish) => {
             pendingNavigation.current?.();
-            pendingNavigation.current = finish;
+            holdMove(true);
+            pendingNavigation.current = () => {
+              holdMove(false);
+              finish();
+            };
             router.push(target.href, pushOptions);
           });
         }
