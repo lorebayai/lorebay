@@ -114,8 +114,9 @@ async function readTaskPage(
     focusedRaw && knowledgeProposal && focusedRaw.status === "pending"
       ? await readKnowledgeBatch(
           page.namespace.slug,
-          task.space.slug,
-          focusedRaw.id,
+          page.space,
+          focusedRaw,
+          page.namespace.person_id,
         ).catch((error: unknown) => {
           if (error instanceof WebApiError)
             return {

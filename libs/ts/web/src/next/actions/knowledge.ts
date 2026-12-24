@@ -7,6 +7,7 @@ import {
   approveKnowledge,
   declineKnowledge,
   dismissKnowledge,
+  withdrawKnowledgeProposal,
   editKnowledge,
   moveKnowledge,
   proposeKnowledge,
@@ -83,6 +84,7 @@ const restoreSchema = z.strictObject({ ...entryVersionTarget, from: positive });
 const removeSchema = z.strictObject(entryVersionTarget);
 const approveSchema = z.strictObject(proposalTarget);
 const dismissSchema = z.strictObject({ ...scopeFields, proposal: z.uuidv7() });
+const withdrawSchema = dismissSchema.extend({ request: z.uuidv7() });
 const declineSchema = z.strictObject({
   ...proposalTarget,
   // The request page declines without one.
@@ -503,6 +505,20 @@ export async function dismissProposalAction(
     "Lorebay couldn’t dismiss this proposal. Try again.",
     async ({ idempotencyKey, ...body }): Promise<KnowledgeProposalOutcome> => {
       await call(dismissKnowledge, body, { idempotencyKey });
+      return { kind: "done" };
+    },
+  );
+}
+
+export async function withdrawProposalAction(
+  input: z.input<typeof withdrawSchema>,
+) {
+  return runWritableAction(
+    withdrawSchema,
+    input,
+    "Lorebay couldn’t take this change back. Try again.",
+    async ({ idempotencyKey, ...body }): Promise<KnowledgeProposalOutcome> => {
+      await call(withdrawKnowledgeProposal, body, { idempotencyKey });
       return { kind: "done" };
     },
   );

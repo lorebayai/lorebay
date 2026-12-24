@@ -479,11 +479,17 @@ function servedResultReview(
 export async function readInboxReview(
   namespace: string,
   row: InboxRequest,
+  viewerPersonId?: string,
 ): Promise<DecisionReview | undefined> {
   const { space, target, words } = row;
   if (!space || row.state !== "open") return;
   if (isKnowledgeProposal(row))
-    return readKnowledgeBatch(namespace, space.slug, row.id);
+    return readKnowledgeBatch(
+      namespace,
+      await readSpace(namespace, space.slug),
+      row,
+      viewerPersonId,
+    );
   if (!target) return;
   const scope = { namespace, space: space.slug };
   if (

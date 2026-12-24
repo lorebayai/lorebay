@@ -15,6 +15,12 @@ import {
 } from "./model";
 import styles from "./knowledge-view.module.css";
 
+export interface ChangeLink {
+  label: string;
+  href: string;
+  open: () => void;
+}
+
 export function KnowledgeReading({
   entry,
   root,
@@ -33,6 +39,7 @@ export function KnowledgeReading({
   asOf,
   spaceName,
   provenanceOpen,
+  changeLink,
 }: {
   entry: Entry;
   root: Folder;
@@ -51,6 +58,7 @@ export function KnowledgeReading({
   asOf?: string;
   spaceName?: string;
   provenanceOpen?: boolean;
+  changeLink?: ChangeLink;
 }) {
   const locale = useLocale();
   if (entry.removed) {
@@ -174,6 +182,9 @@ export function KnowledgeReading({
         !entry.proposed &&
         (entry.changeWaiting ?? Boolean(entry.waitingChanges))
       }
+      changeLink={
+        changeLink && { label: changeLink.label, href: changeLink.href }
+      }
       fix={fix}
       outgoing={outgoing}
       backlinks={backlinks}
@@ -181,6 +192,10 @@ export function KnowledgeReading({
       next={index >= 0 ? neighbor(siblings[index + 1]) : undefined}
       onEntry={onEntry}
       onAddress={(href) => {
+        if (changeLink && href === changeLink.href) {
+          changeLink.open();
+          return true;
+        }
         const id = byHref.get(href);
         if (!id) return false;
         onEntry(id);

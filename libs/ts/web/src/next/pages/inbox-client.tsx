@@ -55,6 +55,7 @@ import type {
   focusInbox,
   olderInbox,
   refreshInbox,
+  takeBackKnowledge,
   InboxDetail,
   InboxFocus,
   InboxIntent,
@@ -63,6 +64,8 @@ import type {
   InboxSubmission,
   PrepareInboxSubmission,
 } from "../actions/inbox";
+import type { KnowledgeReview } from "../../api/decision-review";
+import type { GoalDecisionResult } from "../../views/spaces/goals/confirm-achieved/confirm-achieved-view";
 import type {
   InboxCursor,
   InboxData,
@@ -391,12 +394,14 @@ export function InboxClient({
     focusInbox: typeof focusInbox;
     olderInbox: typeof olderInbox;
     refreshInbox: typeof refreshInbox;
+    takeBackKnowledge: typeof takeBackKnowledge;
     prepare: PrepareInboxSubmission;
   };
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const { focusInbox, olderInbox, refreshInbox, prepare } = actions;
+  const { focusInbox, olderInbox, refreshInbox, takeBackKnowledge, prepare } =
+    actions;
   const refreshPage = useAppRefresh();
   const navigate = useAppNavigate();
   const pageRoutes = usePageRoutes();
@@ -1943,7 +1948,39 @@ export function InboxClient({
     () => ({ [frame.namespace.name]: orgActor }),
     [frame.namespace.name, orgActor],
   );
-  return (
+  // A repeat of one take back is the same write.
+  const takeBackKeys = useRef(new Map<string, string>());
+  async function takeBack(
+    change: KnowledgeReview,
+  ): Promise<GoalDecisionResult> {
+    if (!selectedSpace) return;
+    const attempt = `${change.request.id}|${change.id}`;
+    const idempotencyKey =
+      takeBackKeys.current.get(attempt) ?? newIdempotencyKey();
+    takeBackKeys.current.set(attempt, idempotencyKey);
+    const result = await takeBackKnowledge(scope, {
+      space: selectedSpace.id,
+      request: change.request.id,
+      proposal: change.id,
+      idempotencyKey,
+    });
+    if (!result.ok && result.code === "unavailable")
+      return { kind: "unknown", message: result.detail };
+    takeBackKeys.current.delete(attempt);
+    // A withdrawn request answers only as a link, so the record closes and the list says what happened.
+    changeFilters(latest.current.filters);
+    setReceipt({
+      row: change.request.id,
+      message: result.ok
+        ? "You took this change back."
+        : (result.detail ?? "Lorebay couldn’t take this change back."),
+      refused: !result.ok,
+      closed: true,
+    });
+    return undefined;
+  }
+
+  const view = (
     <InboxView
       namespaceId={scope.namespaceId}
       navigation={nav}
@@ -2111,15 +2148,17 @@ export function InboxClient({
         const source = rows.find((item) => itemId(item) === next.id);
         if (!source) return;
         select({ position: next, source });
+        // A record that closed with a message may be picked again.
+        if (selectedId !== next.id || receipt?.closed) setReceipt(undefined);
         if (selectedId !== next.id) {
           focusSequence.current++;
           setFocus(undefined);
           setFocusError(undefined);
-          setReceipt(undefined);
         }
       }}
       onDecision={decide}
       onUndo={undo}
+      onWithdrawChange={takeBack}
       onTakeBack={async (subject, binding) => {
         await reversal(subject, binding, false);
       }}
@@ -2150,4 +2189,5 @@ export function InboxClient({
       }}
     />
   );
+  return view;
 }
