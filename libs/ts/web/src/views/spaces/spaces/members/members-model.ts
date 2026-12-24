@@ -17,9 +17,9 @@ export function spaceRoleName(t: Translate, role: string) {
   return name ? t(name) : role;
 }
 export const roleDescriptions: Readonly<Record<SpaceRole, string>> = {
-  Owner: "Runs the space: settings, people, archive",
-  Admin: "Manages people, settings and any content",
-  Contributor: "Adds work; accepts others' results, not own",
+  Owner: "Runs the space, and can archive or delete it",
+  Admin: "Also adds people and changes settings",
+  Contributor: "Reads, writes and uses their agents",
   Viewer: "Reads only",
 };
 interface MemberTask {

@@ -1,4 +1,5 @@
 import { host } from "@host";
+import { getLocale } from "next-intl/server";
 
 import { listInbox } from "../../api/notifications";
 import { listSpaceMembers } from "../../api/objects";
@@ -6,9 +7,11 @@ import { listTasks, readTask, type TaskSummary } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
+import { readDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import { endSessionOnRefusal } from "../../server/session";
 import { viewStateKey } from "../../shell/route-navigation";
+import { slotContext } from "../../slots";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
@@ -85,7 +88,7 @@ async function readUnopened(
 
 async function readTasks(scope: Params, search: TasksSearch, address: string) {
   const query = tasksQuery(search);
-  const [page, answer, members] = await Promise.all([
+  const [page, answer, members, discovery] = await Promise.all([
     readSpacePage(scope),
     call(listTasks, { ...scope, ...apiInput(query) }),
     call(listSpaceMembers, { ...scope, kind: "person", limit: 100 }).catch(
@@ -94,6 +97,7 @@ async function readTasks(scope: Params, search: TasksSearch, address: string) {
         return undefined;
       },
     ),
+    host.slots.spaceBanner ? readDiscovery() : undefined,
   ]);
   const finished = isReleased("inbox", page.navigation.released)
     ? await readUnopened(
@@ -111,6 +115,7 @@ async function readTasks(scope: Params, search: TasksSearch, address: string) {
     query,
     answer,
     members,
+    discovery,
     readAt: Date.now(),
   } as const;
 }
@@ -134,7 +139,8 @@ async function TasksPage({
   if (result.value.kind === "notice") return <LinkNoticePage />;
   const { namespace, space, query, answer, members, navigation, readAt } =
     result.value;
-  const { unopened, moreUnopened } = result.value;
+  const { unopened, moreUnopened, discovery } = result.value;
+  const locale = await getLocale();
   redirectToCurrentSpace(address, "tasks", await params, space);
   return (
     <>
@@ -161,6 +167,17 @@ async function TasksPage({
           })) ?? []
         }
         webBase={host.bases.web}
+        spaceBanner={
+          discovery &&
+          host.slots.spaceBanner?.(
+            slotContext(
+              discovery,
+              namespace,
+              { id: space.id, slug: space.slug },
+              locale,
+            ),
+          )
+        }
         canConnect={
           namespace.permissions.has("write_content") &&
           space.role !== "viewer" &&

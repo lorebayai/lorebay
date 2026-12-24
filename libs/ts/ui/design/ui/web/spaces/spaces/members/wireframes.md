@@ -41,7 +41,8 @@ Stories in Storybook
 When the name typed matches nobody in Rowanfield, the form adds no one and
 gives Core's line, "Lee Park is not in Rowanfield." Below it sits its
 `addPeopleOutside` place, where a server may offer its own way to bring the
-person in.
+person in, with its own button where Add sits. A server's own rows below a
+space's members sit in `spaceMembersEnd`.
 
 Stories in Storybook
 

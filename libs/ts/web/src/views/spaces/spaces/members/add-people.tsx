@@ -15,8 +15,15 @@ import {
 } from "@lorebay/ui/select";
 import { Face, Modal } from "@lorebay/ui/space-list";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { useId, useState, type ReactNode, type SubmitEvent } from "react";
-import type { AddPeopleForm } from "../../../../slots";
+import {
+  useCallback,
+  useId,
+  useState,
+  type ReactNode,
+  type SubmitEvent,
+} from "react";
+import { filled, type AddPeopleForm } from "../../../../slots";
+import { AddPeopleHostContext } from "./add-people-form";
 import {
   roleDescriptions,
   type AddPersonCandidate,
@@ -24,6 +31,9 @@ import {
   type SpaceRole,
 } from "./members-model";
 import css from "./members-view.module.css";
+
+/** A host's step for someone outside the organization. */
+export type AddPeopleFill = ReactNode | ((form: AddPeopleForm) => ReactNode);
 
 const firstName = (name: string) => name.split(" ")[0] ?? name;
 
@@ -130,7 +140,7 @@ export function AddPeople({
   defaultRole?: SpaceRole;
   space: string;
   spaceId: string;
-  addPeopleOutside?: (form: AddPeopleForm) => ReactNode;
+  addPeopleOutside?: AddPeopleFill;
   org: string;
   onClose: () => void;
   onAdd: (person: AddPersonCandidate, role?: SpaceRole) => void;
@@ -139,6 +149,14 @@ export function AddPeople({
   const [name, setName] = useState(initialName ?? "");
   const [id, setId] = useState(initialId ?? "");
   const [role, setRole] = useState<SpaceRole>();
+  const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
+  const [actionsTaken, setActionsTaken] = useState(0);
+  const takeAction = useCallback(() => {
+    setActionsTaken((count) => count + 1);
+    return () => {
+      setActionsTaken((count) => count - 1);
+    };
+  }, []);
   const normalized = name.toLocaleLowerCase().trim();
   const matched = candidates.filter(
     (person) =>
@@ -147,7 +165,7 @@ export function AddPeople({
         person.email.toLocaleLowerCase() === normalized),
   );
   const selected =
-    matched.find((person) => person.id === id) ??
+    candidates.find((person) => person.id === id) ??
     (matched.length === 1 ? matched[0] : undefined);
   const already =
     selected && current.some((person) => person.id === selected.id);
@@ -157,8 +175,20 @@ export function AddPeople({
   const effectiveRole =
     available.find((option) => option === (role ?? defaultRole)) ??
     available[0];
-  const outside = normalized && matched.length === 0;
+  const outside = normalized && matched.length === 0 && !selected;
+  const hasFill =
+    typeof addPeopleOutside === "function" || filled(addPeopleOutside);
   const canAdd = Boolean(selected && !already && effectiveRole);
+
+  const hostForm: AddPeopleForm = {
+    text: name.trim(),
+    space: spaceId,
+    spaceRole: effectiveRole ?? defaultRole,
+    availableRoles,
+    phone,
+    pick: setId,
+    close: onClose,
+  };
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -182,15 +212,18 @@ export function AddPeople({
           >
             Cancel
           </Button>
-          <Button
-            variant="primary"
-            size={phone ? "touch" : "lg"}
-            type="submit"
-            form={form}
-            disabled={!canAdd}
-          >
-            Add
-          </Button>
+          {actionsTaken === 0 && (
+            <Button
+              variant="primary"
+              size={phone ? "touch" : "lg"}
+              type="submit"
+              form={form}
+              disabled={!canAdd}
+            >
+              Add
+            </Button>
+          )}
+          <span ref={setActionSlot} className={css.actionSlot} />
         </>
       }
     >
@@ -204,7 +237,7 @@ export function AddPeople({
               setName(event.target.value);
               setId("");
             }}
-            placeholder={searchLabel ?? "Name or email address"}
+            placeholder={(!hasFill && searchLabel) || "Name or email address"}
           />
         </Field>
         {matched.length > 1 && (
@@ -237,11 +270,15 @@ export function AddPeople({
             <Notice>
               <bdi>{name.trim()}</bdi> is not in <bdi>{org}</bdi>.
             </Notice>
-            {addPeopleOutside?.({
-              text: name.trim(),
-              space: spaceId,
-              spaceRole: effectiveRole ?? defaultRole,
-            })}
+            {hasFill && (
+              <AddPeopleHostContext.Provider
+                value={{ form: hostForm, actionSlot, takeAction }}
+              >
+                {typeof addPeopleOutside === "function"
+                  ? addPeopleOutside(hostForm)
+                  : addPeopleOutside}
+              </AddPeopleHostContext.Provider>
+            )}
           </>
         )}
         {!already && selected && effectiveRole && (

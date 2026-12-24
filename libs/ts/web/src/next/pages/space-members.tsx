@@ -177,6 +177,8 @@ async function SpaceMembersPage({
             : undefined
         }
         spaceBanner={host.slots.spaceBanner?.(ctx)}
+        addPeopleOutside={host.slots.addPeopleOutside?.(ctx)}
+        spaceMembersEnd={host.slots.spaceMembersEnd?.(ctx)}
         personalSpaceLineEnd={host.slots.personalSpaceLineEnd?.(ctx)}
       />
     </>
