@@ -34,6 +34,9 @@ const initial = (extraProblem?: string) => ({
   botCheck: false,
   oidc: true,
   signUpMode: "hosted" as "hosted" | "run",
+  recoveryMode: "hosted" as "hosted" | "run",
+  usernameConfirmed: true,
+  password: undefined as string | undefined,
   secondStep: "off" as SecondStep,
 });
 type SecondStepCall = Parameters<typeof answerSecondStep>[1];
@@ -42,14 +45,19 @@ async function answerSignIn(
   request: IncomingMessage,
   response: ServerResponse,
   login: string,
+  password: string | undefined,
 ): Promise<void> {
   const body = (await readBody(request)) as {
     method?: string;
     login?: string;
+    password?: string;
     recovery_expires_at?: string;
   };
   const recovery = body.method === "hosted";
-  if (!recovery && body.login !== login) {
+  const wrong =
+    body.login !== login ||
+    (password !== undefined && body.password !== password);
+  if (!recovery && wrong) {
     response.writeHead(401, { "Content-Type": "application/problem+json" });
     response.end(JSON.stringify({ code: "sign_in.failed" }));
     return;
@@ -157,10 +165,10 @@ export async function startBackend(
             sign_up: variant === "hosted" ? "open" : null,
             flow_modes: {
               sign_up: variant === "hosted" ? state.signUpMode : "run",
-              recovery: variant === "hosted" ? "hosted" : "run",
+              recovery: variant === "hosted" ? state.recoveryMode : "run",
               email_change: "run",
               social_sign_in: "run",
-              session_token: "run",
+              session_token: variant === "hosted" ? "hosted" : "run",
             },
             account:
               variant === "second-step"
@@ -198,13 +206,17 @@ export async function startBackend(
         id: "viewer",
         name: "Elena Ortiz",
         username: "elena",
-        username_confirmed: true,
+        username_confirmed: state.usernameConfirmed,
         email: "elena@rowanfield.example",
         email_change: null,
         time_zone: "Europe/Lisbon",
         photo: null,
         updated_at: "2026-12-16T00:00:00Z",
       });
+    if (path === "/v1/me/sessions/refresh") {
+      response.writeHead(401, { "Content-Type": "application/problem+json" });
+      return response.end(JSON.stringify({ code: "session.ended" }));
+    }
     if (path === "/v1/me/appearance")
       return json({
         theme: "device",
@@ -216,7 +228,7 @@ export async function startBackend(
         revision: 1,
       });
     if (path === "/v1/me/sessions" && request.method === "POST") {
-      void answerSignIn(request, response, login);
+      void answerSignIn(request, response, login, state.password);
       return;
     }
     if (path === "/v1/me/sessions")
@@ -249,7 +261,7 @@ export async function startBackend(
         const repeated = calls.some(
           (call) => (call as { key?: unknown }).key === key,
         );
-        const { password } = body as { password?: string };
+        const { password: next } = body as { password?: string };
         const lost = calls.some(
           (call) =>
             (call as { body?: { password?: string } }).body?.password ===
@@ -257,25 +269,27 @@ export async function startBackend(
         );
         calls.push({ call: "changePassword", body, key });
         const refusal =
-          password === "used-already"
+          next === "used-already"
             ? {
                 status: 422,
                 code: "password.unchanged",
                 detail: "Choose a password you don't use here already.",
               }
-            : password === "held-at-second-step"
+            : next === "held-at-second-step"
               ? { status: 403, code: "session.second_step_required" }
-              : password === "answer-lost" && !repeated
+              : next === "answer-lost" && !repeated
                 ? // The lost save went through, so a new key finds the proof spent.
                   lost
                   ? { status: 403, code: "session.fresh_sign_in_required" }
                   : { status: 500, code: "server.internal" }
                 : undefined;
-        if (!refusal)
+        if (!refusal) {
+          state.password = next;
           return json({
             outcome: "done",
             ended: { browsers: 1, cli_sign_ins: 1, tokens: 0 },
           });
+        }
         response.writeHead(refusal.status, {
           "Content-Type": "application/problem+json",
         });
@@ -286,6 +300,12 @@ export async function startBackend(
     if (path === "/v1/fixture/account") {
       void readBody(request).then((call) => {
         calls.push(call);
+        // The account store keeps the password a confirmed sign-up chose.
+        const { form } = call as {
+          form?: { step?: string; password?: string };
+        };
+        if (form?.step === "confirm_link" && form.password)
+          state.password = form.password;
         json({});
       });
       return;

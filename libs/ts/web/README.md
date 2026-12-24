@@ -63,11 +63,11 @@ Hosts alias `next-intl/config` to `@lorebay/web/next/request-config` under `turb
 
 ## Invariants
 
-`/auth/confirm` accepts four values for `kind`: `sign_up`, `sign_in`, `recovery` and `email_change`. Issuers, including host adapters that normalize links from an account store, supply both `code` and its purpose as `kind`. Only the Confirm action sends the code to the adapter. The account store validates the code for the stated purpose.
+`/auth/confirm` accepts four values for `kind`: `sign_up`, `sign_in`, `recovery` and `email_change`. Issuers, including host adapters that normalize links from an account store, supply both `code` and its purpose as `kind`. Only the page's own press sends the code to the adapter: Confirm, or Save password where recovery is `hosted`. The account store validates the code for the stated purpose.
 
 Where discovery names a `bot_check`, every sign-up sends the challenge's token as `botCheck`: on `handOffSignUp`, and on `signIn` for an email link or a provider. The page checks only that a token is there. The adapter verifies it before it sends a link or starts the provider's sign-in. An email link or a provider on the sign-in page carries no token.
 
-Where sign-up is `hosted`, the form sends the email address alone, and the confirm page takes the name and password, printing `Host.passwordRule`. Where recovery is `hosted`, Forgot password sends the address to the adapter, and the new password page prints and checks the same rule. What an adapter must do is on the members of `WebAuth` in [src/server/auth.ts](src/server/auth.ts).
+Where sign-up is `hosted`, the form sends the email address alone, and the confirm page takes the name and password, printing `Host.passwordRule`. Where recovery is `hosted`, Forgot password sends the address to the adapter, and the link opens the new password form, which prints and checks the same rule. What an adapter must do is on the members of `WebAuth` in [src/server/auth.ts](src/server/auth.ts).
 
 When account creation returns a session, `handOffSignUp` sets its cookies and continues to the return path. When it sends a link, it answers `check_email` at the form's own address with an opaque `signUp` receipt. `run` returns Core's `sign_up`, kept out of addresses, logs and cookies. Change it passes the receipt back as `replaces`; both account pages' Send it again calls `resendConfirmation`, whose `email` is unverified: the adapter matches it to the receipt or the sign-in proof, and paces it. It bounds its calls in time.
 

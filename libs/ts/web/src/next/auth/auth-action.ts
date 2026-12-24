@@ -62,7 +62,7 @@ export type AuthForm<Value = undefined, Draft = undefined> = (
 export type AuthFlow =
   | { kind: "document"; href: string }
   | { kind: "email_sent" }
-  | { kind: "password_saved" };
+  | { kind: "password_saved"; continueHref: string };
 
 export function formText(form: FormData, name: string) {
   const values = form.getAll(name);
@@ -146,11 +146,11 @@ export async function signedInAddress(
   const target = returnAddress(next);
   // The second-step page can send the username page's own address round again.
   if (target.pathname === usernameAddress(next).pathname) return target;
-  const held = new Map(
-    (await cookies()).getAll().map(({ name, value }) => [name, value]),
-  );
+  // A reset sets its password first; saving it then asks for a missing username.
+  const reset = webAddress(host.bases, routePath("new_password"));
+  if (target.pathname === reset.pathname) return target;
+  const held = new Map(Object.entries(await readCookies()));
   for (const { name, value } of written) held.set(name, value);
-  // An expired cookie stays in the store with an empty value.
   const session = await host.session.read(
     Object.fromEntries([...held].filter(([, value]) => value !== "")),
   );
@@ -319,8 +319,12 @@ export async function resendConfirmationEmail(
 
 export async function readCookies(): Promise<SessionCookies> {
   const store = await cookies();
+  // A cookie expired earlier in the request stays in the store with an empty value.
   return Object.fromEntries(
-    store.getAll().map(({ name, value }) => [name, value]),
+    store
+      .getAll()
+      .filter(({ value }) => value !== "")
+      .map(({ name, value }) => [name, value]),
   );
 }
 
@@ -384,8 +388,13 @@ export async function localAuthAction(
       (await signedInAddress(options.signedInNext ?? answer.next)).href,
       RedirectType.replace,
     );
-  if (answer.kind === "password_saved")
-    return { ok: true, value: { kind: "password_saved" } };
+  if (answer.kind === "password_saved") {
+    const next = await signedInAddress(routePath("start"));
+    return {
+      ok: true,
+      value: { kind: "password_saved", continueHref: next.href },
+    };
+  }
   if (answer.page === "oidc" || answer.page === "hosted") {
     const href = documentAddress(answer.address);
     return href

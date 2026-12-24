@@ -186,24 +186,23 @@ test("web/account/accounts: Open a sign-up link that can't finish", async ({
   await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
 
   hostRun.backend.set({ recovery: true });
-  for (const kind of ["recovery", "email_change"]) {
-    await page.goto(confirmAddress(web, "good", kind));
-    await expect(page.getByLabel("Name", { exact: true })).toHaveCount(0);
-    await page.getByRole("button", { name: "Confirm" }).click();
-    await expect
-      .poll(() => (hostRun.backend.calls.at(-1) as { form: object }).form)
-      .toEqual({ step: "confirm_link", code: "good", kind });
-    // Nothing stands between the title and the button where there is nothing to add.
-    await expect(
-      page
-        .getByRole("heading", {
-          name: "This link expired, or was used already",
-        })
-        .locator(
-          "xpath=ancestor-or-self::*[following-sibling::*][1]/following-sibling::*[1]",
-        ),
-    ).toContainText("Send a new link");
-  }
+  const kind = "email_change";
+  await page.goto(confirmAddress(web, "good", kind));
+  await expect(page.getByLabel("Name", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect
+    .poll(() => (hostRun.backend.calls.at(-1) as { form: object }).form)
+    .toEqual({ step: "confirm_link", code: "good", kind });
+  // Nothing stands between the title and the button where there is nothing to add.
+  await expect(
+    page
+      .getByRole("heading", {
+        name: "This link expired, or was used already",
+      })
+      .locator(
+        "xpath=ancestor-or-self::*[following-sibling::*][1]/following-sibling::*[1]",
+      ),
+  ).toContainText("Send a new link");
 });
 
 test("web/account/accounts: Keep sign-up as it is where the server runs it", async ({
@@ -243,7 +242,7 @@ test("web/account/accounts: Send the confirmation again from Sign in", async ({
   hostRun,
 }) => {
   await page.goto(discovery.bases.web + "/sign-in");
-  await page.getByLabel("Username or email", { exact: true }).fill(email);
+  await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill("eight888");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.getByRole("button", { name: "Send it again" }).click();
@@ -255,7 +254,7 @@ test("web/account/accounts: Send the confirmation again from Sign in", async ({
   });
 
   await page.goto(discovery.bases.web + "/sign-in");
-  await page.getByLabel("Username or email", { exact: true }).fill(limited);
+  await page.getByLabel("Email", { exact: true }).fill(limited);
   await page.getByLabel("Password", { exact: true }).fill("eight888");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.getByRole("button", { name: "Send it again" }).click();
