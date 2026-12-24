@@ -86,6 +86,19 @@
   margin-inline: calc(-1 * var(--space-2xs));
 }
 
+/* `hidden` would make the fold the scroller its sticky actions hold to. */
+.proposal > .panel {
+  overflow: clip;
+}
+
+/* The shadow hides text in the pane's padding, which sticking does not cover. */
+.proposal [data-sticky] {
+  margin-block-end: var(--space-xs);
+  padding-block-start: var(--space-xs);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  box-shadow: 0 var(--space-lg) var(--color-surface-raised);
+}
+
 .body {
   display: grid;
   gap: var(--space-sm);

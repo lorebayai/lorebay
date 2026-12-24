@@ -504,40 +504,44 @@ export function InboxRecord({
           )
         }
         afterActions={
-          <>
-            {focusRetry}
-            {view.history?.[id]?.map((entry, index) => {
-              const facts = entry.receipt;
-              if (!facts) return null;
-              const reverse = takeBack(entry);
-              return (
-                <OutcomeLine
-                  key={entry.receiptKey ?? `${entry.id}:${String(index)}`}
-                  words={[entry.actor, facts.verb, facts.text]
-                    .filter(Boolean)
-                    .join(" · ")}
-                  detail={[
-                    facts.channel,
-                    entry.after,
-                    facts.reply && `you said “${facts.reply}”`,
-                    readTime(entry.minutes).label,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                  action={reverse && { label: "Not me", run: reverse }}
-                />
-              );
-            })}
-            {readAction && (
-              <Button
-                variant="ghost"
-                disabled={readAction.disabled}
-                onClick={readAction.toggle}
-              >
-                {readAction.unread ? "Mark as read" : "Mark as unread"}
-              </Button>
-            )}
-          </>
+          (focusRetry ||
+            readAction ||
+            view.history?.[id]?.some((entry) => entry.receipt)) && (
+            <>
+              {focusRetry}
+              {view.history?.[id]?.map((entry, index) => {
+                const facts = entry.receipt;
+                if (!facts) return null;
+                const reverse = takeBack(entry);
+                return (
+                  <OutcomeLine
+                    key={entry.receiptKey ?? `${entry.id}:${String(index)}`}
+                    words={[entry.actor, facts.verb, facts.text]
+                      .filter(Boolean)
+                      .join(" · ")}
+                    detail={[
+                      facts.channel,
+                      entry.after,
+                      facts.reply && `you said “${facts.reply}”`,
+                      readTime(entry.minutes).label,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                    action={reverse && { label: "Not me", run: reverse }}
+                  />
+                );
+              })}
+              {readAction && (
+                <Button
+                  variant="ghost"
+                  disabled={readAction.disabled}
+                  onClick={readAction.toggle}
+                >
+                  {readAction.unread ? "Mark as read" : "Mark as unread"}
+                </Button>
+              )}
+            </>
+          )
         }
         settled={view.settledChanges[id] ?? {}}
         navigation={navigation}

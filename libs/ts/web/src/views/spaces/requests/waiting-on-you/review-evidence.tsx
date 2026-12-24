@@ -874,6 +874,7 @@ export function KnowledgeProposal({
           <div
             className={decisionCss.actions}
             data-stacked={phone || undefined}
+            data-sticky={around ? true : undefined}
           >
             {approve && (
               <Button size={actionSize} onClick={approve} disabled={suspended}>

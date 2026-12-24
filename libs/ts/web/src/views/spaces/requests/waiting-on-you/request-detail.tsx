@@ -325,8 +325,9 @@ export function RequestDetail({
         </div>
       )
     ));
-  const footer = (!declining || actionOverride || currentReceipt || outcome) &&
-    (error || actions || afterActions) && (
+  const footer =
+    (!declining || actionOverride || currentReceipt || outcome) &&
+    (error || actions || afterActions) ? (
       <>
         {error && (
           <Notice tone="danger" role="alert">
@@ -339,7 +340,7 @@ export function RequestDetail({
         )}
         {afterActions}
       </>
-    );
+    ) : undefined;
   return (
     <RequestPane
       footer={
