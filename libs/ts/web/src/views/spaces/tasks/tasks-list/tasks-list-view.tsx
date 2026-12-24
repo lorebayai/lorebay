@@ -1194,13 +1194,14 @@ function ScopedTasksList(props: TasksListViewProps) {
     address.filters,
   ]);
   const groups = order.map((key) => {
-    const items = ordered.filter(
+    const loaded = ordered.filter(
       (task) =>
         task.group === key &&
-        !nested.has(task) &&
         (!foldedGroup || !foldedResults.includes(task.key)),
     );
-    const [first] = items;
+    const items = loaded.filter((task) => !nested.has(task));
+    // Every loaded row can sit under a parent elsewhere while the group has pages left.
+    const first = items[0] ?? (served?.more.has(key) ? loaded[0] : undefined);
     if (!first && !(key === "review" && foldedGroup)) return null;
     const inGroup = served?.counts[key];
     // The group's heading counts the rows under it, not those drawn under a parent elsewhere.

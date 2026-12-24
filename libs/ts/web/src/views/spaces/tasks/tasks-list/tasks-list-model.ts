@@ -97,16 +97,16 @@ export type Task = {
   parentId?: string;
 };
 
-/** How folded away a group is, from rows shown to hidden. */
+/** How folded away a group is, from rows shown to hidden; To review shows only its first two. */
 const folding: Record<TaskGroup, number> = {
   waiting: 0,
-  review: 0,
   failed: 0,
   returned: 0,
   working: 0,
-  planned: 1,
-  done: 2,
-  canceled: 3,
+  review: 1,
+  planned: 2,
+  done: 3,
+  canceled: 4,
 };
 
 // A sub-task that needs a person stays in its own group, as does a result nobody has opened.
