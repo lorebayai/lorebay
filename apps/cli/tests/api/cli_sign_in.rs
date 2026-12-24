@@ -54,6 +54,19 @@ async fn cli_keeps_its_sign_in_while_the_account_is_stopped() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn logout_says_the_sign_in_was_not_ended_while_the_account_is_stopped() {
+    let mut server = Server::signed_in().await;
+    server.add_users(&["anna"]).await;
+    cli_login_in(&server, "anna", "anna").await;
+    server.enable_username_changes().await;
+    assert_success(&server.run(&["person", "remove", "anna", "--yes"]).await);
+
+    let output = server.run_as("anna", &["logout", "--json"]).await;
+
+    assert_stopped_cli_error(&output, "caller.account_stopped", "not ended on the server");
+}
+
 async fn cli_login_in(server: &Server, username: &str, namespace: &str) {
     let login = server.device_signing_in_as(username).await;
     server

@@ -683,6 +683,10 @@ pub(crate) async fn logout(store: &Store) -> Result<()> {
 }
 
 fn already_ended(error: &Failure) -> bool {
+    // A stopped account's refusals ask for a sign-in too, but leave this one live on the server.
+    if error.is_stopped() || error.body()[CODE] == ACCESS_DENIED {
+        return false;
+    }
     error.exit_code() == LOGIN_REQUIRED_EXIT
         || error.is_ended()
         || error.body()[CODE] == INVALID_GRANT
