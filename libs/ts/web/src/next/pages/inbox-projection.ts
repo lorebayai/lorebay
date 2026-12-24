@@ -35,6 +35,7 @@ import {
   type Request,
   type Target,
 } from "../../views/spaces/requests/request";
+import { goalOutcome } from "../../views/spaces/requests/goal-outcome";
 import type { InboxDetail, InboxFocus, InboxScope } from "../actions/inbox";
 import type {
   InboxFilters,
@@ -334,9 +335,21 @@ export function requestView(
   };
 }
 
-export function resolutionOutcome(row: InboxRequest): Outcome | undefined {
+export function resolutionOutcome(
+  t: Translate,
+  row: InboxRequest,
+  reader: string | undefined,
+): Outcome | undefined {
   const resolution = row.resolution;
   if (!resolution) return;
+  const { decision, by, channel, outcome } = resolution;
+  if (decision === "confirm_goal" || decision === "not_yet_goal")
+    return goalOutcome(t, decision, {
+      you: Boolean(reader) && by?.id === reader,
+      name: by?.name,
+      channel,
+      reason: outcome,
+    });
   return {
     verb: operationVerb(resolution.decision) ?? "Resolved",
     actor: resolution.by?.name,
@@ -413,8 +426,8 @@ export function requestRowActivity(
   request: Request,
   now: number,
   canReverse: boolean,
+  outcome: Outcome | undefined,
 ): Activity {
-  const outcome = resolutionOutcome(row);
   const item = requestActivity(request, outcome);
   if (!row.resolution || !item.receipt) return item;
   const target = row.resolution.not_me;

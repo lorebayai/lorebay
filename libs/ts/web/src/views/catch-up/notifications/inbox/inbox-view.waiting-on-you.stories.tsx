@@ -525,9 +525,17 @@ export const GoalConfirmedPhone = {
   name: "Goal confirmed achieved · phone",
 };
 
-export const GoalNotYet = {
+export const GoalNotYet: Story = {
   ...scenario("goal-not-yet"),
   name: "Goal left open",
+  play: async ({ canvas }) => {
+    // The row and the pane both give the whole sentence.
+    await expect(
+      canvas.getAllByText(
+        "You said not yet: “Northlight still needs a release.” · on the web",
+      ),
+    ).toHaveLength(2);
+  },
 };
 
 export const GoalNotYetPhone = {

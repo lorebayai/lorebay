@@ -37,6 +37,8 @@
     "decidedBy": "Nothing new was recorded. {keyed, select, yes {{key}} other {This request}} was already {decision, select, answered {answered} approved {approved} declined {declined} accepted {accepted} requestedChanges {requested changes} dismissed {dismissed} confirmed {confirmed} notYet {not yet} provided {provided} acknowledged {acknowledged} handedOff {handed off} reassigned {reassigned} other {resolved}} by {actor, select, named {{name}} other {Someone}} {channel, select, cli {via CLI} cliDevice {via CLI ({device})} web {on the web} other {{custom}}}{timed, select, yes { at {when}} other {}}{reasoned, select, yes {: “{reason}”} other {}}."
   },
   "resolved": {
+    "goalConfirmed": "{actor, select, you {You} someone {Someone} other {{name}}} confirmed it achieved · {channel, select, cli {via CLI} cliDevice {via CLI ({device})} web {on the web} other {{custom}}}",
+    "goalNotYet": "{actor, select, you {You} someone {Someone} other {{name}}} said not yet: “{reason}” · {channel, select, cli {via CLI} cliDevice {via CLI ({device})} web {on the web} other {{custom}}}",
     "answered": "{actor, select, you {You} someone {Someone} other {{name}}} answered “{outcome}”",
     "declinedWith": "{actor, select, you {You} someone {Someone} other {{name}}} declined: “{outcome}”",
     "declined": "{actor, select, you {You} someone {Someone} other {{name}}} declined",
