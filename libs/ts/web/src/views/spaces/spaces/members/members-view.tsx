@@ -1163,6 +1163,7 @@ function Roster({
                 <WaitingCard
                   action={{
                     id: join.id,
+                    heading: "Waiting on you",
                     lead: (
                       <Agent
                         {...selectedAgent}
@@ -1214,7 +1215,7 @@ function Roster({
                           id: waiting.id,
                           heading: selectedAgent.waitingFor
                             ? `Waiting on ${selectedAgent.waitingFor}`
-                            : undefined,
+                            : "Waiting on you",
                           lead: (
                             <Agent
                               {...selectedAgent}

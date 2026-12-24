@@ -10,7 +10,9 @@ export interface WaitingAction {
   actor?: ReactNode;
   lead?: ReactNode;
   title: ReactNode;
-  heading?: string;
+  heading: string;
+  /** Offered rather than asked: the card draws no icon. */
+  offer?: boolean;
   settled?: boolean;
   short: ReactNode;
   openLabel: string;
@@ -151,7 +153,7 @@ export function WaitingCard({
       {action && (
         <section
           className={styles.card}
-          aria-label={action.heading ?? "Waiting on you"}
+          aria-label={action.heading}
           data-waiting-card=""
           data-variant={variant}
         >
@@ -160,15 +162,19 @@ export function WaitingCard({
               {action.actor}
               <p className={styles.summary}>
                 <strong>{action.short}</strong>
-                <small>{action.subtitle ?? "Waiting on you"}</small>
+                <small>{action.subtitle ?? action.heading}</small>
               </p>
               {action.actions}
             </>
           ) : (
             <>
               <p className={styles.heading}>
-                <Icon icon={action.settled ? Check : Hand} />{" "}
-                {action.heading ?? "Waiting on you"}
+                {!action.offer && (
+                  <>
+                    <Icon icon={action.settled ? Check : Hand} />{" "}
+                  </>
+                )}
+                {action.heading}
               </p>
               <WaitingBody
                 key={action.id}

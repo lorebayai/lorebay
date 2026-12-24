@@ -18,6 +18,7 @@ export function KnowledgeWaiting({
   const subtitle = `Waiting on you · ${waiting.age}`;
   const action: WaitingAction = {
     id: waiting.title,
+    heading: "Waiting on you",
     actor: (
       <span aria-hidden="true">
         <Agent name={waiting.actor} harness={waiting.harness} />

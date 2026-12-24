@@ -91,6 +91,7 @@ export function AskSponsor({
               ? undefined
               : {
                   id: "ask-to-retry",
+                  heading: "Waiting on you",
                   title: label,
                   actor: <Mark name={view.scene.agent} size="md" />,
                   short:
@@ -339,6 +340,7 @@ export function currentAction(view: TaskView): WaitingAction | undefined {
   if (prompt)
     return {
       id: "quiet-prompt",
+      heading: "Waiting on you",
       title: view.scene.title,
       short: view.scene.agent,
       actor: <Mark name={view.scene.agent} size="md" />,
@@ -368,8 +370,7 @@ export function currentAction(view: TaskView): WaitingAction | undefined {
       ? ask.kind === "approval"
         ? "Decision recorded"
         : "Answered"
-      : (waitingOnReviewer ??
-        (ask.kind === "prompt" ? undefined : "Waiting on you"));
+      : (waitingOnReviewer ?? "Waiting on you");
   return {
     id: ask.id,
     actor: view.embedded ? (

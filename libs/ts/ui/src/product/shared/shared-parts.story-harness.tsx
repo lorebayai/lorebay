@@ -160,7 +160,11 @@ export function WaitingExample({
             ) : (
               request.short
             ),
-          heading: settled ? "Answered" : undefined,
+          heading: settled
+            ? "Answered"
+            : copy
+              ? "Continue in chat"
+              : "Waiting on you",
           settled,
           openLabel: settled
             ? "View decision"

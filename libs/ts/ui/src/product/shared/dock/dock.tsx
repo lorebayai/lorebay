@@ -89,7 +89,6 @@ function WaitingDock({
   if (localOpen && !action) setLocalOpen(false);
   if (!action && !receipt) return null;
 
-  const label = count ? `${count} waiting on you` : "Waiting on you";
   const context =
     sheetContext ??
     (action && (action.lead || pager) && (
@@ -119,7 +118,7 @@ function WaitingDock({
       {receipt && <Receipt receipt={receipt} />}
       {action && (
         <PhoneSheet open={open && !modalOpen} onOpenChange={setOpen}>
-          <section className={styles.row} aria-label={action.heading ?? label}>
+          <section className={styles.row} aria-label={action.heading}>
             <div
               className={styles.summary}
               key={action.id}
@@ -128,7 +127,10 @@ function WaitingDock({
               {action.actor}
               <div>
                 <strong>{action.short}</strong>
-                <small>{action.subtitle ?? label}</small>
+                <small>
+                  {action.subtitle ??
+                    (count ? `${count} waiting on you` : action.heading)}
+                </small>
               </div>
             </div>
             {action.copyText !== undefined ? (

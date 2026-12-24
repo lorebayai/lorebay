@@ -1147,6 +1147,7 @@ export function MyAgentsView({
             ) : (
               "Join from chat"
             ),
+            heading: waiting ? "Waiting on you" : "Join from chat",
             subtitle: waiting ? "Waiting on you" : "",
             openLabel: waiting ? "Review" : "Copy the join prompt",
             openDirect: () => {
