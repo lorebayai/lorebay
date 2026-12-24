@@ -23,6 +23,10 @@
   font: var(--type-headline-sm);
 }
 
+.preview > .previewTitle {
+  font: var(--type-label-button);
+}
+
 .muted,
 .lines {
   color: var(--color-on-surface-muted);

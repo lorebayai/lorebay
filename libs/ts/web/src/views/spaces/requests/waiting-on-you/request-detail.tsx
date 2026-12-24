@@ -431,6 +431,7 @@ export function RequestDetail({
           phone={phone}
           knowledge={waiting && !actionOverride ? knowledgeReview : undefined}
           knowledgeSuspended={actionsSuspended}
+          headShown
         />
       ) : changes ? (
         <div ref={evidence}>

@@ -257,6 +257,7 @@ export function ChangeEvidence({
             markdown={after}
             entries={links}
             headingLevel={titleLevel === 2 ? 3 : 4}
+            topDepth="first"
             variant="compact"
           />
         ) : (

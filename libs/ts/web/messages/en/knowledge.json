@@ -18,5 +18,6 @@
   "removes": "Removes this entry.",
   "details": "Details",
   "writtenFor": "Written for version {version}.",
+  "topLevel": "Top level",
   "position": "{position} of {total}"
 }

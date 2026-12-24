@@ -233,6 +233,12 @@ function ordinaryChange(
     rationale: null,
     id,
     title,
+    before: {
+      name: planEntry.name,
+      path: planEntry.path,
+      summary: planEntry.summary,
+      rule: false,
+    },
     ...fields,
     change: {
       ...ruleChange.change,
@@ -253,6 +259,12 @@ const severalChanges: Review<"knowledge"> = {
         rationale: "Support asked twice this week.",
         effects: ["2 entries link here."],
         viewed: true,
+        before: {
+          name: "Refunds",
+          path: "pricing/refunds",
+          summary: "Who approves a refund.",
+          rule: false,
+        },
       },
       {
         difference: [
@@ -281,6 +293,12 @@ const severalChanges: Review<"knowledge"> = {
         state: "approved",
         placement: "Leaves Pricing.",
         effects: ["Breaks 1 link in Brand voice."],
+        before: {
+          name: "Old Crew limits",
+          path: "pricing/old-crew-limits",
+          summary: "The limits before the new plan sheet.",
+          rule: false,
+        },
       },
       {
         folder: ["Discounts", "Enterprise"],

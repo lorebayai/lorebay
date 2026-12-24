@@ -42,6 +42,12 @@ import {
 } from "../../../../shell/route-navigation";
 import type { DecisionDetails, Request } from "../request";
 import { goalDate, money } from "../../goals/goal-page/goal-model";
+import { deriveFolderName } from "../../knowledge/library/model";
+import {
+  ChangeToDecide,
+  type ChangeAct,
+  type ChangeFacts,
+} from "../../knowledge/review/change-to-decide";
 import { declineKnowledge, ReasonForm } from "./decision-reason";
 
 import { keepTogether } from "../../space-words";
@@ -570,19 +576,19 @@ function LargeText({
 
 const oneSpace = (text: string) => text.replace(/\s+/gu, " ").trim();
 
-/** The body's marked rows as one comparison, and every other row as a line of its own. */
-function knowledgeChange(difference: readonly string[]) {
-  const lines: string[] = [];
+/** The body's marked rows as one comparison, and a change of spacing alone as the server's marks. */
+function textChange(difference: readonly string[]) {
+  const spacing: string[] = [];
   const body: { before: string; after: string }[] = [];
   for (const row of difference) {
     const { before, after, marked } = markedRevision(row);
-    if (!marked) lines.push(before);
+    if (!marked) continue;
     // DiffView drops line breaks, so a change of spacing alone keeps the server's marks.
-    else if (oneSpace(before) === oneSpace(after)) lines.push(row);
+    if (oneSpace(before) === oneSpace(after)) spacing.push(row);
     else body.push({ before, after });
   }
   return {
-    lines,
+    spacing,
     body: body.length
       ? {
           before: body.map(({ before }) => before).join("\n\n"),
@@ -592,17 +598,72 @@ function knowledgeChange(difference: readonly string[]) {
   };
 }
 
+type Proposal = Extract<
+  DecisionReview,
+  { kind: "knowledge" }
+>["proposals"][number];
+
+const segments = (path: string) => path.split("/").filter(Boolean);
+const parentPath = (path: string) => segments(path).slice(0, -1).join("/");
+const leaf = (path: string) => segments(path).at(-1) ?? "";
+
+/** What approving does besides changing the text, read from the entry before and after. */
+function proposalFacts(
+  { before, change: { entry }, effects, rule_change }: Proposal,
+  { around, topLevel }: { around?: { named?: boolean }; topLevel: string },
+): ChangeFacts {
+  const facts: ChangeFacts = {
+    effects,
+    removes: !entry,
+    rule:
+      entry?.rule && !before?.rule
+        ? "becomes"
+        : before?.rule && !entry?.rule
+          ? "stops"
+          : around && rule_change
+            ? "changes"
+            : undefined,
+  };
+  if (!entry) return facts;
+  const parent = segments(entry.path).at(-2);
+  const folder = parent ? deriveFolderName(parent) : topLevel;
+  if (!before)
+    return {
+      ...facts,
+      goesIn: folder,
+      // A request's question names a new entry by its path, which can differ from its title.
+      title:
+        around?.named && entry.name !== deriveFolderName(leaf(entry.path))
+          ? entry.name
+          : undefined,
+    };
+  return {
+    ...facts,
+    movesTo:
+      parentPath(before.path) === parentPath(entry.path) ? undefined : folder,
+    address: leaf(before.path) === leaf(entry.path) ? undefined : entry.path,
+    title: before.name === entry.name ? undefined : entry.name,
+    summary:
+      before.summary === entry.summary
+        ? undefined
+        : { before: before.summary, after: entry.summary },
+  };
+}
+
 export function KnowledgeProposal({
   proposal,
   phone,
   approve,
   decline,
   suspended,
+  around,
   headingLevel = 3,
   ...context
 }: ReviewNavigation & {
+  /** Set where the page already gives the space and the asker: its why, and whether it names this proposal. */
+  around?: { why?: string; named?: boolean };
   headingLevel?: EvidenceHeadingLevel;
-  proposal: Extract<DecisionReview, { kind: "knowledge" }>["proposals"][number];
+  proposal: Proposal;
   phone: boolean;
   approve?: () => void;
   decline?: ReturnType<KnowledgeReviewActions["decline"]>;
@@ -612,82 +673,95 @@ export function KnowledgeProposal({
   const [declining, setDeclining] = useState(false);
   const heading = useRef<HTMLButtonElement>(null);
   const declineButton = useRef<HTMLButtonElement>(null);
-  const { change, proposed_by: proposer } = proposal;
+  const { change, proposed_by: proposer, before } = proposal;
   const { entry } = change;
   const Title = headingTags[headingLevel];
-  const sub = headingLevel === 2 ? 3 : 4;
-  const section = { heading: headingLevel === 2 ? "h3" : "h4" } as const;
+  // Without a title of its own, the evidence's headings sit where the title would.
+  const sub = around?.named ? headingLevel : headingLevel === 2 ? 3 : 4;
+  const Sub = headingTags[sub];
+  const section = { heading: sub === 4 ? "h4" : "h3" } as const;
   const actionSize = phone ? "touch" : "sm";
   const tooLarge = Array.isArray(change.difference)
     ? undefined
     : change.difference.too_large;
-  const { lines, body } = knowledgeChange(
+  const { spacing, body } = textChange(
     Array.isArray(change.difference) ? change.difference : [],
   );
+  const showsNewText =
+    !before || (change.text_changed && !body && !spacing.length);
+  const act: ChangeAct = !before
+    ? "new"
+    : !entry
+      ? "removal"
+      : proposal.rule_change
+        ? "rule"
+        : parentPath(before.path) === parentPath(entry.path)
+          ? "change"
+          : "move";
   function close(next: RefObject<HTMLButtonElement | null>) {
     setDeclining(false);
     requestAnimationFrame(() => next.current?.focus());
   }
-  return (
-    <Disclosure defaultOpen className={css.proposal}>
-      <Title className={css.title}>
-        <DisclosureTrigger ref={heading} className={css.trigger}>
-          <span className={css.sectionHead}>
-            <span>{proposal.title}</span>
-            <span className={css.sectionMeta}>
-              {proposalStates[proposal.state] ??
-                (proposal.viewed ? "Viewed" : "Not viewed")}
-            </span>
-          </span>
-        </DisclosureTrigger>
-      </Title>
-      <DisclosurePanel keepMounted className={css.panel}>
-        <div className={css.body}>
-          <ProposedBy
-            author={proposalAuthor(proposer)}
-            person={proposer.for.name}
-            at={proposer.at}
-          />
-          {proposal.rationale && <q>{proposal.rationale}</q>}
-          {proposal.out_of_date && (
+  const evidence = (
+    <div className={css.body}>
+      <ChangeToDecide
+        context={
+          !around && (
+            <>
+              {t("web.knowledge.act", { act })}
+              {keepTogether(" · ")}
+              {proposalAuthor(proposer)}
+              {proposer.kind !== "person" && ` for ${proposer.for.name}`}
+              {keepTogether(" · ")}
+              <RelativeTime dateTime={proposer.at} />
+            </>
+          )
+        }
+        notices={
+          proposal.out_of_date && (
             <Notice tone="warning">
               Written for version {proposal.written_for}. The entry has changed.
             </Notice>
-          )}
-          <p className={css.muted}>
-            {proposal.rule_change && keepTogether("Rule change · ")}
-            <ReviewLink {...context} url={proposal.entry.short_link}>
-              {proposal.entry.key}
-            </ReviewLink>
-            {keepTogether(` · ${proposal.entry.path} · ${proposal.placement}`)}
-          </p>
-          {!!lines.length && <TextLines lines={lines} />}
-          {body && (
-            <DiffView
-              path=""
-              title=""
-              changes={[{ byline: null, body }]}
-              surface="embedded"
-              context="full"
-              header="legend"
-              headingLevel={headingLevel}
-            />
-          )}
-          {tooLarge && <LargeText what="The difference" {...tooLarge} />}
-          {!!proposal.effects.length && <TextLines lines={proposal.effects} />}
-          {proposal.similar && (
+          )
+        }
+        summary={before ? undefined : entry?.summary}
+        why={
+          proposal.rationale === around?.why
+            ? undefined
+            : (proposal.rationale ?? undefined)
+        }
+        facts={proposalFacts(proposal, {
+          around,
+          topLevel: t("web.knowledge.topLevel"),
+        })}
+        details={
+          <>
             <p className={css.muted}>
+              <ReviewLink {...context} url={proposal.entry.short_link}>
+                {proposal.entry.key}
+              </ReviewLink>
               {keepTogether(
-                `Similar entries · ${proposal.similar.join(" · ") || noneStated}`,
+                ` · ${proposal.entry.path} · ${proposal.placement}`,
               )}
             </p>
-          )}
-          <div className={css.sections}>
+            {proposal.written_for !== null && !proposal.out_of_date && (
+              <p className={css.muted}>
+                {t("web.knowledge.writtenFor", {
+                  version: proposal.written_for,
+                })}
+              </p>
+            )}
+            {proposal.similar && (
+              <p className={css.muted}>
+                {keepTogether(
+                  `Similar entries · ${proposal.similar.join(" · ") || noneStated}`,
+                )}
+              </p>
+            )}
             {tooLarge && !!proposal.previousBody && (
               <EvidenceSection
                 {...section}
                 label="Version in force when proposed"
-                defaultOpen
               >
                 <MarkdownView
                   markdown={proposal.previousBody}
@@ -696,17 +770,10 @@ export function KnowledgeProposal({
                 />
               </EvidenceSection>
             )}
-            <EvidenceSection
-              {...section}
-              label="Preview as approved"
-              holds={entry ? undefined : "Removed"}
-              defaultOpen={!body}
-            >
+            <section aria-label="Entry after approval" className={css.preview}>
+              <Sub className={css.previewTitle}>Preview as approved</Sub>
               {entry ? (
-                <section
-                  aria-label="Entry after approval"
-                  className={css.preview}
-                >
+                <>
                   <p className={css.muted}>
                     {keepTogether(
                       `${entry.path} · ${entry.rule ? "Rule" : "Reference"}`,
@@ -737,7 +804,7 @@ export function KnowledgeProposal({
                       ))}
                     </ul>
                   )}
-                </section>
+                </>
               ) : (
                 <p>Approval removes this entry.</p>
               )}
@@ -747,67 +814,107 @@ export function KnowledgeProposal({
                   <TextLines lines={change.folder} />
                 </>
               )}
-            </EvidenceSection>
-          </div>
-          {declining && decline ? (
-            <div inert={suspended}>
-              <ReasonForm
-                form={{
-                  label: "Why decline?",
-                  variant: "optional",
-                  options: declineKnowledge(t),
-                  duplicatePlaceholder: "Enter the entry key",
-                  submit: "Decline change",
-                }}
-                phone={phone}
-                stacked={phone}
-                size="compact"
-                send={(reason, choice) => {
-                  decline(reason, {
-                    reasonChoice: choice.selectedId,
-                    reasonText: choice.text,
-                  });
-                  close(heading);
-                }}
-                cancel={() => {
-                  close(declineButton);
-                }}
-              />
-            </div>
+            </section>
+          </>
+        }
+      >
+        {tooLarge && <LargeText what="The difference" {...tooLarge} />}
+        {showsNewText &&
+          entry &&
+          (typeof entry.body === "string" ? (
+            <MarkdownView
+              markdown={entry.body}
+              headingLevel={sub}
+              topDepth="first"
+              variant="compact"
+            />
           ) : (
-            (approve || decline) && (
-              <div
-                className={decisionCss.actions}
-                data-stacked={phone || undefined}
-              >
-                {approve && (
-                  <Button
-                    size={actionSize}
-                    onClick={approve}
-                    disabled={suspended}
-                  >
-                    Approve change
-                  </Button>
-                )}
-                {decline && (
-                  <Button
-                    ref={declineButton}
-                    size={actionSize}
-                    disabled={suspended}
-                    onClick={() => {
-                      if (proposer.kind === "lorebay") decline("");
-                      else setDeclining(true);
-                    }}
-                  >
-                    {proposer.kind === "lorebay"
-                      ? "Dismiss proposal"
-                      : "Decline…"}
-                  </Button>
-                )}
-              </div>
-            )
-          )}
+            <LargeText what="This text" {...entry.body.too_large} />
+          ))}
+        {!!spacing.length && <TextLines lines={spacing} />}
+        {before && body && (
+          <DiffView
+            path=""
+            title=""
+            changes={[{ byline: null, body }]}
+            surface="embedded"
+            context={proposal.rule_change ? "full" : "folded"}
+            header="legend"
+            headingLevel={sub === 4 ? 3 : 2}
+          />
+        )}
+      </ChangeToDecide>
+      {declining && decline ? (
+        <div inert={suspended}>
+          <ReasonForm
+            form={{
+              label: "Why decline?",
+              variant: "optional",
+              options: declineKnowledge(t),
+              duplicatePlaceholder: "Enter the entry key",
+              submit: "Decline change",
+            }}
+            phone={phone}
+            stacked={phone}
+            size="compact"
+            send={(reason, choice) => {
+              decline(reason, {
+                reasonChoice: choice.selectedId,
+                reasonText: choice.text,
+              });
+              close(around?.named ? declineButton : heading);
+            }}
+            cancel={() => {
+              close(declineButton);
+            }}
+          />
         </div>
+      ) : (
+        (approve || decline) && (
+          <div
+            className={decisionCss.actions}
+            data-stacked={phone || undefined}
+          >
+            {approve && (
+              <Button size={actionSize} onClick={approve} disabled={suspended}>
+                Approve change
+              </Button>
+            )}
+            {decline && (
+              <Button
+                ref={declineButton}
+                size={actionSize}
+                disabled={suspended}
+                onClick={() => {
+                  if (proposer.kind === "lorebay") decline("");
+                  else setDeclining(true);
+                }}
+              >
+                {proposer.kind === "lorebay" ? "Dismiss proposal" : "Decline…"}
+              </Button>
+            )}
+          </div>
+        )
+      )}
+    </div>
+  );
+  if (around?.named) return <div className={css.proposal}>{evidence}</div>;
+  return (
+    <Disclosure defaultOpen className={css.proposal}>
+      <Title className={css.title}>
+        <DisclosureTrigger ref={heading} className={css.trigger}>
+          <span className={css.sectionHead}>
+            <span>{proposal.title}</span>
+            {proposalStates[proposal.state] && (
+              <span className={css.sectionMeta}>
+                {proposalStates[proposal.state]}
+              </span>
+            )}
+          </span>
+        </DisclosureTrigger>
+      </Title>
+      <DisclosurePanel keepMounted className={css.panel}>
+        {evidence}
       </DisclosurePanel>
     </Disclosure>
   );
@@ -1128,12 +1235,15 @@ export function SelectedReview({
   phone,
   knowledge,
   knowledgeSuspended,
+  headShown,
 }: {
   request: Request;
   navigation: RouteNavigation;
   phone: boolean;
   knowledge?: KnowledgeReviewActions;
   knowledgeSuspended?: boolean;
+  /** The pane above already gives the request's space, asker, question and why. */
+  headShown?: boolean;
 }) {
   const review = request.review;
   const context = { navigation, spaceId: request.target.spaceId };
@@ -1153,6 +1263,11 @@ export function SelectedReview({
           {...context}
           phone={phone}
           proposal={proposal}
+          around={
+            headShown
+              ? { why: request.why, named: review.proposals.length === 1 }
+              : undefined
+          }
           approve={knowledge?.approve(proposal.id)}
           decline={knowledge?.decline(proposal.id)}
           suspended={knowledgeSuspended}
