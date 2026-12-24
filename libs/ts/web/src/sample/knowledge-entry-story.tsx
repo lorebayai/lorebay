@@ -174,6 +174,7 @@ const ruleStates = new Set([
   "rule-confirm",
   "rule-viewer",
   "rule-own",
+  "rule-sent",
   "erase-proposal",
 ]);
 const historyRelayed = new Set([
@@ -675,6 +676,7 @@ function KnowledgeRecordStory({
     "proposal",
     "contributor-restore",
     "contributor-up-to-date",
+    "rule-sent",
   ].includes(state);
   const viewerFixture = state === "viewer" || state === "rule-viewer";
   const spaceArchived = state === "erase-archived";
@@ -1031,6 +1033,7 @@ function KnowledgeRecordStory({
           "Keep the words in customer materials aligned with the approved plan sheet.",
         group: "you",
         condition: state === "rule-own" ? "own-party" : undefined,
+        leftToAdmin: state === "rule-own",
         changes: [
           {
             id: "entry-rule-change",
@@ -1389,7 +1392,8 @@ function KnowledgeRecordStory({
     addressedProposal &&
     addressedProposal.group !== "agents" &&
     pendingCount > 0 &&
-    !viewer
+    !viewer &&
+    state !== "rule-sent"
       ? {
           actor: addressedProposal.agent,
           harness: addressedProposal.harness,
@@ -2793,6 +2797,18 @@ function KnowledgeRecordStory({
             asOf={knowledgeDate}
             spaceName={spaceName}
             waiting={waiting}
+            changeLink={
+              viewer
+                ? undefined
+                : {
+                    label:
+                      contributor || addressedProposal?.group === "agents"
+                        ? "See your change"
+                        : "Review",
+                    href: "#change",
+                    open: openReview,
+                  }
+            }
             onHealth={() => {
               setInfo({
                 title: "Knowledge health",

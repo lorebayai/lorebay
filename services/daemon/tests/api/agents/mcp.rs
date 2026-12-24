@@ -707,7 +707,7 @@ fn assert_tool_entry(tool: &Value, name: &str, read_only: bool) {
 fn assert_member_tool_schema(tool: &Value, name: &str) {
     let properties = &tool["inputSchema"]["properties"];
     if matches!(name, "get_space" | "list_members") {
-        assert_eq!(tool["inputSchema"]["required"], json!(["space_id"]));
+        assert_eq!(tool["inputSchema"]["required"], json!([]));
     }
     if name == "list_members" {
         assert_eq!(
@@ -722,8 +722,8 @@ fn assert_member_tool_schema(tool: &Value, name: &str) {
 
 fn assert_task_tool_schema(tool: &Value, name: &str) {
     let required = match name {
-        "start_task" => json!(["space_id", "title"]),
-        "create_task" => json!(["space_id", "title", "parent"]),
+        "start_task" => json!(["title"]),
+        "create_task" => json!(["title", "parent"]),
         "change_task" => json!(["task_id"]),
         "finish_task" => json!(["task_id", "state"]),
         "cancel_task" => json!(["task_id", "reason"]),
@@ -772,7 +772,7 @@ fn assert_paged_tool(tool: &Value, name: &str) {
     if name == "list_tasks" {
         assert_eq!(properties["own"], json!({"type":"boolean","default":false}));
         assert!(properties.get("own_open").is_none());
-        assert_eq!(tool["inputSchema"]["required"], json!(["space_id"]));
+        assert_eq!(tool["inputSchema"]["required"], json!([]));
         assert_eq!(
             properties["group"]["enum"],
             json!([

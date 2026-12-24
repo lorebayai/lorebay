@@ -43,11 +43,15 @@ person's `space_role_cap`, `reach` and `takes_ownerless`. Any other agent gets
 `space_role_cap` alone, and only when it names, in `space_id`, a space it has
 joined where its person may add people.
 
-`list_spaces` and `get_space(space_id)` read only spaces the agent has joined
-with an active sponsor membership. The list takes `q`, `view`, and
-`visibility` filters. Both operations return `caller_person` (the name) and
-`caller_person_id` (the UUID) of the person the agent acts for. Use that UUID
-as `to` for `ask_question` and `ask_approval`. A Question with `task_id` and
+`list_spaces` and `get_space` (optional `space_id` when the agent has one
+space) read only spaces the agent has joined with an active sponsor
+membership. The list takes `q`, `view`, and `visibility` filters. Both
+operations return `caller_person` (the name) and `caller_person_id` (the UUID)
+of the person the agent acts for. Leave `to` out on `ask_question` and
+`ask_approval` to ask that person; pass `space_id` only when the agent has
+more than one space (active or waiting) and no task, proposal, entry or goal
+in the call names one (Personal context tools and `list_goals` have their own
+`space_id` rules). A Question with `task_id` and
 `wait: true`, or an Approval with `task_id`, holds the task Waiting when
 raised by its holder. Task reads list `waiting_requests`; resolving the last
 resumes it. `change_task` cannot set or clear Waiting; `finish_task` and
