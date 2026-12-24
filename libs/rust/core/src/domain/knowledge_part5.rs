@@ -9,6 +9,7 @@ use crate::operation::OperationAccess;
 use crate::repository::KnowledgeRepository;
 use crate::{CallTarget, Caller, LibraryState};
 
+use super::agent_session_tasks::OtherAgentTasks;
 use super::agent_waiting::SESSION_START_OPERATION;
 use super::key::{KeyKind, format_key};
 use super::knowledge::display_name_or_derived;
@@ -70,6 +71,9 @@ pub struct SpacePart5 {
     pub personal_context: Option<PersonalContextDelivery>,
     pub map: KnowledgeMap,
     pub text: Secret<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub other_agent_tasks: Option<OtherAgentTasks>,
 }
 
 /// Reads part 5 (live Rules in path order and the 200-line collapsed Knowledge map) for a space.
@@ -98,6 +102,7 @@ pub async fn read_space_knowledge_part5(
                     personal_context: None,
                     map,
                     text,
+                    other_agent_tasks: None,
                 })
             },
         )
@@ -128,6 +133,7 @@ pub(super) async fn build_space_part5_in_transaction(
         personal_context,
         map,
         text,
+        other_agent_tasks: None,
     })
 }
 

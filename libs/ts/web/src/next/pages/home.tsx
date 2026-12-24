@@ -219,6 +219,7 @@ export default withAreas(
     "files",
     "goals",
     "home",
+    "knowledge",
     "requests",
     "widgets",
   ],
