@@ -201,12 +201,17 @@ pub(super) async fn require_state(
     let key = goal_key(row);
     let pursue = write.current_operation() == Some(WriteOperation::PursueGoal);
     let finding = write.current_operation() == Some(WriteOperation::AddFinding);
+    let join = write.current_operation() == Some(WriteOperation::JoinGoal);
     let detail = match row.state.as_str() {
         "dropped" if finding => format!("{key} is dropped, so its checks take no findings."),
         "achieved" | "dropped" if pursue => {
             format!("{key} is {}, so no agent can work on it.", row.state)
         }
         "declined" if pursue => format!("{key} was declined, so no agent can work on it."),
+        "achieved" | "dropped" if join => {
+            format!("{key} is {}, so no agent can verify it.", row.state)
+        }
+        "declined" if join => format!("{key} was declined, so no agent can verify it."),
         "active" => format!("{key} is already active."),
         "achieved" | "dropped" => format!("{key} is {}. Reopen it to change it.", row.state),
         "declined" => format!(

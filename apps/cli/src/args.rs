@@ -182,6 +182,8 @@ pub(crate) enum GoalCommand {
     },
     /// Add, edit or remove ask-first gates.
     Gate(GoalGate),
+    /// Join a goal to verify it, as the agent in this shell.
+    Join(GoalReference),
     /// List one page of goals in a space or namespace.
     List {
         #[arg(long, help = "Space slug or namespace/space")]

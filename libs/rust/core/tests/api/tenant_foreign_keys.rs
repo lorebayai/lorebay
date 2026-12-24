@@ -45,6 +45,17 @@ enum SpaceGoalPursuit {
 }
 
 #[derive(DeriveIden)]
+enum SpaceGoalVerifier {
+    AgentId,
+    CreatedAt,
+    GoalId,
+    SpaceId,
+    SponsorPersonId,
+    Table,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
 enum SpaceGoalFinding {
     CheckId,
     CreatedAt,
@@ -1110,6 +1121,7 @@ async fn verify_task_and_file_inserts(fixture: &Fixture, refs: &TaskFileRefs) {
     verify_deliverable_inserts(fixture, refs).await;
     verify_pursuit_inserts(fixture, refs).await;
     verify_finding_inserts(fixture, refs).await;
+    verify_verifier_inserts(fixture, refs).await;
 }
 
 async fn verify_finding_inserts(fixture: &Fixture, refs: &TaskFileRefs) {
@@ -1162,6 +1174,43 @@ async fn verify_finding_inserts(fixture: &Fixture, refs: &TaskFileRefs) {
             result.unwrap();
         } else {
             assert_fk_error(result, &format!("space_goal_finding {label} insert"));
+        }
+    }
+}
+
+async fn verify_verifier_inserts(fixture: &Fixture, refs: &TaskFileRefs) {
+    use SpaceGoalVerifier::*;
+    let own = (refs.goal_a, refs.person_a);
+    for (label, (goal_id, sponsor)) in [
+        ("cross-tenant goal_id", (refs.goal_b, own.1)),
+        ("same-tenant cross-space goal_id", (refs.goal_a2, own.1)),
+        ("cross-tenant sponsor_person_id", (own.0, refs.person_b)),
+        ("own goal and sponsor", own),
+    ] {
+        let statement = Query::insert()
+            .into_table(Table)
+            .columns([
+                GoalId,
+                AgentId,
+                TenantId,
+                SpaceId,
+                SponsorPersonId,
+                CreatedAt,
+            ])
+            .values_panic([
+                goal_id.into(),
+                refs.agent_a.into(),
+                refs.tenant_a.into(),
+                refs.space_a.into(),
+                sponsor.into(),
+                refs.now.into(),
+            ])
+            .to_owned();
+        let result = fixture.database.execute(&statement).await;
+        if (goal_id, sponsor) == own {
+            result.unwrap();
+        } else {
+            assert_fk_error(result, &format!("space_goal_verifier {label} insert"));
         }
     }
 }

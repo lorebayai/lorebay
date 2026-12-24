@@ -571,6 +571,40 @@ async fn agent_shell_pursues_goal_and_records_its_claim() {
 }
 
 #[tokio::test]
+async fn agent_shell_joins_goal_as_verifying() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Ops").await;
+    let set = [
+        "goal",
+        "set",
+        "--space",
+        &space,
+        "--outcome",
+        "Ship the export",
+    ];
+    let terms = ["--check", "The export opens", "--due", "2099-12-05"];
+    assert_success(&server.run(&[&set[..], &terms[..]].concat()).await);
+    let tokens = server.agent("Harbor").await;
+    let agent_id = find_agent_id(&server, "Harbor").await;
+    let choice = (Some(agent_id.as_str()), Some(space.as_str()));
+    let env = agent_shell(&server, Some(&tokens), choice, "s1").await;
+
+    let joined = run_shell(&server, &env, &["goal", "join", "G-1"]).await;
+    assert_success(&joined);
+    let text = String::from_utf8_lossy(&joined.stdout);
+    assert!(text.contains("Harbor"), "{text}");
+    assert!(text.contains("verifying G-1 since "), "{text}");
+
+    let person = server
+        .run(&["goal", "join", "G-1", "--space", &space])
+        .await;
+    assert_eq!(person.status.code(), Some(1));
+    let refusal = String::from_utf8_lossy(&person.stderr);
+    let sentence = "Only agents join a goal as verifying. Ask your agent to verify G-1.";
+    assert!(refusal.contains(sentence), "{refusal}");
+}
+
+#[tokio::test]
 async fn agent_shell_names_its_agent_and_session_on_shared_sign_in() {
     let server = Server::signed_in().await;
     let space = create(&server, "Shared").await;
