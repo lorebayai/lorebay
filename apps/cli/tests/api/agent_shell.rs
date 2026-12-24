@@ -146,18 +146,22 @@ fn write_choice(file: &Path, mcp_url: &str, work_dir: &Path, choice: (Option<&st
 }
 
 async fn run_session_start(vars: &[(&str, &Path)], work_dir: &Path, session_id: &str) {
-    let run_sh = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../skill/hooks/run.sh")
-        .canonicalize()
-        .unwrap();
-    let skill_root = run_sh.parent().unwrap().parent().unwrap();
     let payload = json!({
         "session_id": session_id,
         "cwd": work_dir,
         "source": "startup",
     });
+    run_hook(&["session-start"], vars, &payload).await;
+}
+
+async fn run_hook(arguments: &[&str], vars: &[(&str, &Path)], payload: &Value) {
+    let run_sh = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../skill/hooks/run.sh")
+        .canonicalize()
+        .unwrap();
+    let skill_root = run_sh.parent().unwrap().parent().unwrap();
     let mut child = TokioCommand::new(&run_sh)
-        .arg("session-start")
+        .args(arguments)
         .env_clear()
         .env("PATH", search_path())
         .env("CLAUDE_PLUGIN_ROOT", skill_root)
@@ -225,6 +229,45 @@ async fn start_codex_session(
     let session = Uuid::now_v7().to_string();
     run_session_start(&vars, &root, &session).await;
     codex_shell(&session)
+}
+
+// Runs the real hook as Antigravity for a new conversation, and gives a subagent's shell of it.
+async fn start_antigravity_session(
+    server: &Server,
+    token: &str,
+    choice: (&str, &str),
+) -> Vec<(String, String)> {
+    let mcp_url = mcp_team_url(server).await;
+    let root = fs::canonicalize(server.directory.path()).unwrap();
+    let home = root.join("home");
+    let (config, app) = (
+        home.join(".gemini/config"),
+        home.join(".gemini/antigravity-cli"),
+    );
+    let data_dir = app.join("plugin_data/lorebay");
+    fs::create_dir_all(&config).unwrap();
+    fs::create_dir_all(&data_dir).unwrap();
+    let connections = json!({"mcpServers": {"lorebay": {"serverUrl": mcp_url}}});
+    fs::write(config.join("mcp_config.json"), connections.to_string()).unwrap();
+    let mut sign_ins = Map::new();
+    sign_ins.insert(mcp_url.clone(), json!({"token": {"access_token": token}}));
+    let sign_ins = Value::Object(sign_ins).to_string();
+    fs::write(app.join("mcp_oauth_tokens.json"), sign_ins).unwrap();
+    let choices = data_dir.join("choices.json");
+    write_choice(&choices, &mcp_url, &root, (Some(choice.0), Some(choice.1)));
+    let session = Uuid::now_v7().to_string();
+    let payload = json!({"conversationId": session, "rootConversationId": session,
+        "cwd": root, "workspacePaths": [root]});
+    let vars = [("HOME", home.as_path()), ("PLUGIN_DATA", &data_dir)];
+    run_hook(&["session-start", "antigravity"], &vars, &payload).await;
+    vec![
+        ("ANTIGRAVITY_ROOT_CONVERSATION_ID".to_owned(), session),
+        (
+            "ANTIGRAVITY_CONVERSATION_ID".to_owned(),
+            Uuid::now_v7().to_string(),
+        ),
+        ("PATH".to_owned(), search_path()),
+    ]
 }
 
 fn codex_shell(session_id: &str) -> Vec<(String, String)> {
@@ -975,6 +1018,9 @@ async fn agent_shell_refuses_broken_pointer() {
         "--json",
     ];
     let base_cmd = json!(["true"]);
+    // A command that answers, so only the second tool's session can refuse its row.
+    let answer = json!({"session": "s", "access_token": "t", "agent_id": Uuid::now_v7()});
+    let answering = json!(["echo", answer.to_string()]);
     let rows: Vec<Vec<(String, String)>> = vec![
         vec![("LOREBAY_AGENT_SHELL".into(), String::new()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into())],
         vec![("LOREBAY_AGENT_SHELL".into(), "{bad".into()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into())],
@@ -983,6 +1029,7 @@ async fn agent_shell_refuses_broken_pointer() {
         vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":format!("{}/mcp/team", server.url),"session":"s","command":base_cmd}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "other".into())],
         vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":format!("{}/mcp/team", server.url),"session":"s","command":base_cmd}).to_string())],
         vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":format!("{}/mcp/team", server.url),"session":"s","command":base_cmd}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into()), ("CODEX_SESSION_ID".into(), "c".into())],
+        vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":format!("{}/mcp/team", server.url),"session":"s","command":answering}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into()), ("ANTIGRAVITY_ROOT_CONVERSATION_ID".into(), "a".into())],
     ];
     for mut env in rows {
         env.push(("PATH".into(), search_path()));
@@ -1229,6 +1276,30 @@ async fn agent_shell_runs_as_agent_in_codex_shell() {
 }
 
 #[tokio::test]
+async fn agent_shell_runs_as_agent_in_antigravity_shell() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Ops").await;
+    let tokens = server.agent("Quill").await;
+    let agent_id = find_agent_id(&server, "Quill").await;
+    let token = tokens["access_token"].as_str().unwrap();
+    let env = start_antigravity_session(&server, token, (&agent_id, &space)).await;
+
+    let status = run_shell(&server, &env, &["status"]).await;
+
+    assert_success(&status);
+    let line = String::from_utf8_lossy(&status.stdout);
+    let signed_in = format!(
+        "Signed in as Quill (Antigravity) for {} in ",
+        server.username
+    );
+    assert!(line.contains(&signed_in), "{line}");
+    assert!(
+        line.ends_with(" · through Antigravity's connection\n"),
+        "{line}"
+    );
+}
+
+#[tokio::test]
 async fn agent_shell_uses_person_sign_in_when_codex_session_has_no_pointer() {
     let server = Server::signed_in().await;
     write_codex_pointer(&server, &Uuid::now_v7().to_string(), "{}");
@@ -1242,6 +1313,7 @@ async fn agent_shell_uses_person_sign_in_when_codex_session_has_no_pointer() {
 
 #[derive(Clone, Copy, Debug)]
 enum Broken {
+    AntigravitySessionToo,
     ClaudeSessionToo,
     ClaudeTool,
     EmptyHome,
@@ -1270,6 +1342,9 @@ fn break_codex_pointer(
     fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
     let mut env = codex_shell(session);
     match row {
+        Broken::AntigravitySessionToo => {
+            env.push(("ANTIGRAVITY_ROOT_CONVERSATION_ID".into(), session.into()));
+        }
         Broken::ClaudeSessionToo => env.push(("CLAUDE_CODE_SESSION_ID".into(), session.into())),
         Broken::ClaudeTool => {
             let mut claude = pointer.clone();
@@ -1335,6 +1410,7 @@ async fn agent_shell_refuses_broken_codex_pointer() {
     let cmd = ["request", "create", "p.md", "--space", &space];
     let cmd = [&cmd[..], &["--summary", "S", "--content", "C", "--json"]].concat();
     for row in [
+        Broken::AntigravitySessionToo,
         Broken::ClaudeSessionToo,
         Broken::ClaudeTool,
         Broken::EmptyHome,

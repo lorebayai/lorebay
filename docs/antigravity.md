@@ -71,11 +71,15 @@ SSL_CERT_FILE=/path/to/bundle.pem agy
   task every 30 minutes.
 - A hook waits for Lorebay for less than 3 seconds. After a timeout it makes no
   call for 60 seconds, and the agent works on.
+- A `lorebay` command the agent runs in a shell acts as the agent, a subagent's
+  included. In a new conversation with no `lorebay` connection, it refuses
+  rather than running as you.
 
 `agy` runs no session start when a conversation is resumed or compacted. If the
 agent doesn't fetch it then, ask it to call `get_session_start`.
 
-The plugin doesn't give the `lorebay` command line the agent's sign-in.
+In `agy`'s sandbox on macOS, `lorebay` can't use the agent's sign-in; the agent
+uses Lorebay's tools instead.
 
 ## Commands
 
@@ -110,6 +114,7 @@ means no sign-in.
 | `sessions.json`, beside it | Each conversation's agent, space and tasks |
 | `renewal.json`, beside it | A token that can only renew claims |
 | `discovery.json` and `circuit.json`, beside it | The server's API address and any pause after a timeout |
+| `~/.lorebay/agent-shells/<conversation ID>.json` | How `lorebay` in that conversation's shells gets the agent's sign-in; no token |
 
 ## Update and remove
 

@@ -498,6 +498,9 @@ def _read_mac_keychain_json(service: str) -> dict[str, Any] | None:
 
 
 def _read_antigravity_token(mcp_url: str) -> str | None:
+    # A shell's pointer or an earlier worker can still name an organization agy has left.
+    if _read_antigravity_mcp_url() != mcp_url:
+        return None
     sign_ins = read_json(_antigravity_plugin_data().parents[1] / ANTIGRAVITY_SIGN_INS)
     for address, entry in sign_ins.items():
         token = entry.get("token") if isinstance(entry, dict) else None
@@ -1376,8 +1379,8 @@ def _write_agent_shell_pointer(mcp_url: str, session_id: str) -> None:
         return
 
 
-def _write_codex_agent_shell_pointer(mcp_url: str, session_id: str) -> None:
-    # Codex hooks can't set a shell variable, so the CLI finds this file by the shell's CODEX_SESSION_ID.
+def _write_agent_shell_file(harness: str, mcp_url: str, session_id: str) -> None:
+    # Codex and Antigravity hooks can't set a shell variable, so the CLI finds this file by the shell's session ID.
     try:
         # The ID becomes a file name.
         if str(uuid.UUID(session_id)) != session_id:
@@ -1394,11 +1397,17 @@ def _write_codex_agent_shell_pointer(mcp_url: str, session_id: str) -> None:
             os.fchmod(fd, 0o700)
         finally:
             os.close(fd)
-        codex = os.environ.get("CODEX_HOME", "").strip()
-        env = [f"CODEX_HOME={os.path.abspath(codex) if codex else ''}"]
-        pointer = _agent_shell_pointer("codex", "codex", env, mcp_url, session_id)
+        if harness == "codex":
+            codex = os.environ.get("CODEX_HOME", "").strip()
+            env = [f"CODEX_HOME={os.path.abspath(codex) if codex else ''}"]
+        else:
+            # agy's shells don't get the variable its hooks find their data by.
+            env = [f"PLUGIN_DATA={_antigravity_plugin_data()}"]
+        pointer = _agent_shell_pointer(harness, harness, env, mcp_url, session_id)
         _replace_json_file(shells / f"{session_id}.json", pointer)
     except (OSError, ValueError):
+        return
+    if harness != "codex":
         return
     folders = [root / "agents"]
     if _nonempty_str(os.environ.get("LOREBAY_HOME")):
@@ -1413,7 +1422,7 @@ def _write_codex_agent_shell_pointer(mcp_url: str, session_id: str) -> None:
 
 
 def handle_agent_sign_in(harness: str, server: str, session_id: str) -> int:
-    if harness not in {"claude", "codex"} or not _nonempty_str(session_id):
+    if not _runs_workers(harness) or not _nonempty_str(session_id):
         return 0
     mcp_url = _normalize_url(server)
     if not mcp_url:
@@ -1477,8 +1486,8 @@ def _no_server_line(harness: str) -> str:
 def _write_shell_pointer(harness: str, mcp_url: str, session_id: str) -> None:
     if harness == "claude":
         _write_agent_shell_pointer(mcp_url, session_id)
-    elif harness == "codex":
-        _write_codex_agent_shell_pointer(mcp_url, session_id)
+    else:
+        _write_agent_shell_file(harness, mcp_url, session_id)
 
 
 def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) -> int:
@@ -2346,6 +2355,9 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
         paused = _paused_chat(payload)
         return _say_paused_once("UserPromptSubmit", *paused) if paused else 0
     harness, mcp_url, namespace, session_id = ctx
+    if harness == "antigravity":
+        # Connecting and joining mid-conversation starts no session, so only a turn can write the file.
+        _write_shell_pointer(harness, mcp_url, session_id)
     paths = state_paths(harness)
 
     sessions_doc = read_json(paths["sessions"])
