@@ -22,7 +22,9 @@ use super::person_requests::{
     is_asking_agent, person_request_result, project_request_result, unknown_request,
 };
 use super::request_arrivals::queue_withdrawal;
-use super::request_ask::{approval_page, clean_optional, invalid};
+use super::request_ask::{
+    approval_page, clean_optional, invalid, person_in_cli, request_name, unapprovable,
+};
 use super::request_not_me::{record_hold, settle_void};
 use super::request_relays::{
     RelayAct, RelayContext, RelayTarget, kept_for_web, needs_click, refusal_words, relay_channel,
@@ -1277,7 +1279,7 @@ async fn decision_words(
         relay_context(write, caller, RelayTarget::Request(row), act).await?
     };
     let mut cleaner = TextSanitizer::new();
-    clean_decision(row, operation, input, &mut cleaner)?;
+    clean_decision(caller, row, operation, input, &mut cleaner)?;
     let mut removed = cleaner.into_removals();
     removed.extend(relay.iter().flat_map(|relay| relay.removed.clone()));
     Ok((relay, removed))
@@ -1290,9 +1292,16 @@ async fn answered_approval(
 ) -> Result<PersonRequestError, PersonRequestError> {
     let page = approval_page((write.transaction(), write.state()), &caller.tenant_id, row).await?;
     let detail = match page {
+        Some(link) if person_in_cli(caller) => {
+            let named = request_name(row, "This request");
+            format!(
+                "{named} is an Approval. Only a click in your browser approves it: {link}. To decline it, use lorebay request decline."
+            )
+        }
         Some(link) => format!(
             "This is an Approval. Its person approves it at {link}; decline_request records a no."
         ),
+        None if person_in_cli(caller) => unapprovable(row),
         None => "This is an Approval; decline_request records a no.".to_owned(),
     };
     Ok(invalid("request", &detail))
@@ -1329,7 +1338,7 @@ async fn refuse_before_settle(
             validate_decider(write, caller, row, operation).await?;
         }
         open_request_spaces(write, row, entry, Some(caller)).await?;
-        return Err(kind_refusal(row));
+        return Err(kind_refusal(caller, row));
     }
     // The asker of another person's server kind hears only the web rule, not that it isn't theirs.
     let asks_another =
@@ -1439,6 +1448,7 @@ async fn validate_decider(
 }
 
 fn clean_decision(
+    caller: &Caller,
     row: &space_person_request::Model,
     operation: WriteOperation,
     input: &mut RequestAnswer,
@@ -1446,7 +1456,7 @@ fn clean_decision(
 ) -> Result<(), PersonRequestError> {
     let answer = operation == WriteOperation::AnswerRequest;
     if (answer && row.kind != "question") || (!answer && row.kind != "approval") {
-        return Err(kind_refusal(row));
+        return Err(kind_refusal(caller, row));
     }
     let key = request_label(row);
     let (location, field, limit) = if answer {
@@ -1467,18 +1477,32 @@ fn clean_decision(
     Ok(())
 }
 
-fn kind_refusal(row: &space_person_request::Model) -> PersonRequestError {
-    invalid(
-        "request",
-        match row.kind.as_str() {
-            "question" => "Use answer_request to decide a Question.",
-            "knowledge" => {
-                "Use approve_knowledge or decline_knowledge to decide a Knowledge proposal."
-            }
-            "result" => "Use accept_task, return_task or decline_task to decide a Result request.",
-            _ => "Use approve_request or decline_request to decide an Approval.",
-        },
-    )
+fn kind_refusal(caller: &Caller, row: &space_person_request::Model) -> PersonRequestError {
+    let named = request_name(row, "This request");
+    let detail = match (row.kind.as_str(), person_in_cli(caller)) {
+        ("agent_join", false) => {
+            "Use approve_request or decline_request to decide an agent's request to join."
+        }
+        ("agent_join", true) => &format!(
+            "{named} is an agent's request to join. Use lorebay request approve or lorebay request decline."
+        ),
+        ("knowledge", false) => {
+            "Use approve_knowledge or decline_knowledge to decide a Knowledge proposal."
+        }
+        ("knowledge", true) => &format!(
+            "{named} is a Knowledge proposal. Use lorebay knowledge approve or lorebay knowledge decline."
+        ),
+        ("question", false) => "Use answer_request to decide a Question.",
+        ("question", true) => &format!("{named} is a question. Use lorebay request answer."),
+        ("result", false) => {
+            "Use accept_task, return_task or decline_task to decide a Result request."
+        }
+        ("result", true) => &format!(
+            "{named} is a result to review. Use lorebay task accept, lorebay task return or lorebay task decline."
+        ),
+        _ => "Use approve_request or decline_request to decide an Approval.",
+    };
+    invalid("request", detail)
 }
 
 async fn check_version(

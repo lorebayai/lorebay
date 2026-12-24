@@ -971,10 +971,10 @@ async fn request_approve_refuses_request_that_isnt_approval_or_single_proposal()
         2
     );
     for (request, sentence) in [
-        (&question, "Use answer_request to decide a Question."),
+        (&question, "is a question. Use lorebay request answer."),
         (
             &batch["requests"][0],
-            "Use approve_knowledge or decline_knowledge to decide a Knowledge proposal.",
+            "is a Knowledge proposal. Use lorebay knowledge approve or lorebay knowledge decline.",
         ),
     ] {
         let key = request["key"].as_str().unwrap();
@@ -982,7 +982,7 @@ async fn request_approve_refuses_request_that_isnt_approval_or_single_proposal()
             let problem =
                 assert_request_decision_failure(&server, &space, key, action, "validation.failed")
                     .await;
-            assert_eq!(problem["errors"][0]["detail"], sentence);
+            assert_eq!(problem["errors"][0]["detail"], format!("{key} {sentence}"));
         }
         assert_eq!(
             show_person_request(&server, &space, key).await["status"],
@@ -1206,15 +1206,16 @@ async fn request_answer_refuses_wrong_kind() {
     let proposal = create_person_request(&server, &space, "answer.md", "Draft", "Draft").await;
     let key = approval["key"].as_str().unwrap();
     let answered_approval = format!(
-        "This is an Approval. Its person approves it at {}/team/{space}/requests/{key}; decline_request records a no.",
+        "{key} is an Approval. Only a click in your browser approves it: {}/team/{space}/requests/{key}. To decline it, use lorebay request decline.",
         server.url
+    );
+    let answered_proposal = format!(
+        "{} is a Knowledge proposal. Use lorebay knowledge approve or lorebay knowledge decline.",
+        proposal["key"].as_str().unwrap()
     );
     for (request, sentence) in [
         (&approval, answered_approval.as_str()),
-        (
-            &proposal,
-            "Use approve_knowledge or decline_knowledge to decide a Knowledge proposal.",
-        ),
+        (&proposal, answered_proposal.as_str()),
     ] {
         let key = request["key"].as_str().unwrap();
         let problem = assert_request_command_failure(

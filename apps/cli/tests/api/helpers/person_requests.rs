@@ -74,12 +74,10 @@ pub async fn person_request_json(server: &Server, arguments: &[&str]) -> Value {
     assert!(output.stderr.is_empty());
     if arguments[0] == "list" {
         json!(list_items(&output))
+    } else if arguments[0] == "show" {
+        body(&output)
     } else {
-        let result = if arguments[0] == "show" {
-            body(&output)
-        } else {
-            done_body(&output)
-        };
+        let result = done_body(&output);
         if matches!(arguments[0], "create" | "change" | "delete") {
             assert_eq!(result["requests"].as_array().unwrap().len(), 1);
         }

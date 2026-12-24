@@ -12,6 +12,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::agent_waiting_list::audience_refusal;
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
 use super::person_request_list::effective_requests;
@@ -32,9 +33,9 @@ use crate::repository::{
     MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
-    CallTarget, Caller, HostRequestKind, HostTarget, LibraryState, RequestForm, RequestWordClass,
-    ServerWordPlace, ServerWordsInput, TargetKind, TextSanitizer, Write, WriteOperation,
-    lock_tenant_for_write,
+    ActorChannel, CallTarget, Caller, HostRequestKind, HostTarget, LibraryState, RequestAudience,
+    RequestForm, RequestWordClass, ServerWordPlace, ServerWordsInput, TargetKind, TextSanitizer,
+    Write, WriteOperation, lock_tenant_for_write,
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder, ToSchema)]
@@ -367,23 +368,40 @@ pub(super) async fn approval_page(
 
 /// Said of a waiting Approval where this server shows no page to approve it on.
 pub(super) fn unapprovable(row: &space_person_request::Model) -> String {
-    let named = row.number.map_or_else(
-        || "this request".to_owned(),
-        |number| format_key(KeyKind::Request, number),
-    );
+    let named = request_name(row, "this request");
     format!(
         "Nobody can approve {named} now: this Lorebay server shows no page for it. It can still be declined."
     )
 }
 
-/// What an agent tells its person about a request it reads: where a waiting Approval is clicked.
+/// The request's key, or `unkeyed` where a sentence names one that has none.
+pub(super) fn request_name(row: &space_person_request::Model, unkeyed: &str) -> String {
+    row.number.map_or_else(
+        || unkeyed.to_owned(),
+        |number| format_key(KeyKind::Request, number),
+    )
+}
+
+/// Where the person who reads this clicks, since no other call of theirs approves.
+pub(super) fn browser_click_words(row: &space_person_request::Model, link: &str) -> String {
+    let named = request_name(row, "this request");
+    format!("Only a click in your browser approves {named}: {link}.")
+}
+
+/// A person's CLI sign-in is told commands and links, never agent tools.
+pub(super) fn person_in_cli(caller: &Caller) -> bool {
+    !caller.is_agent() && caller.channel == Some(ActorChannel::Cli)
+}
+
+/// Where a waiting Approval is clicked, for an agent or a person in the CLI who reads it.
 pub async fn approval_words(
     state: &LibraryState,
     caller: &Caller,
     request: &PersonRequest,
 ) -> Result<Option<String>, PersonRequestError> {
     let id = request.details.id.as_str();
-    if !caller.is_agent() || request.details.kind != "approval" {
+    let told = caller.is_agent() || person_in_cli(caller);
+    if !told || request.details.kind != "approval" {
         return Ok(None);
     }
     state
@@ -392,6 +410,14 @@ pub async fn approval_words(
             "get_request",
             CallTarget::Object(TargetKind::Request, id),
             async |handle| {
+                // A team bot's answer carries no key, person or link.
+                let audience = state
+                    .request_audience(handle.transaction(), caller)
+                    .await
+                    .map_err(audience_refusal)?;
+                if audience == RequestAudience::SharedChannel {
+                    return Ok(None);
+                }
                 let row = PersonRequestRepository::builder()
                     .connection(handle.transaction())
                     .build()
@@ -546,7 +572,8 @@ async fn waiting_approval_words(
     caller: &Caller,
     row: &space_person_request::Model,
 ) -> Result<Option<String>, PersonRequestError> {
-    let waiting = caller.is_agent() && row.kind == "approval" && row.status == "pending";
+    let told = caller.is_agent() || person_in_cli(caller);
+    let waiting = told && row.kind == "approval" && row.status == "pending";
     let Some(to) = row.waits_on.filter(|_| waiting) else {
         return Ok(None);
     };
@@ -554,23 +581,29 @@ async fn waiting_approval_words(
         return Ok(Some(unapprovable(row)));
     };
     let person = approver_name(transaction, caller, to).await?;
+    let mine = Some(to) == stored_id(caller.person_id());
+    if !caller.is_agent() {
+        return Ok(Some(if mine {
+            browser_click_words(row, &link)
+        } else {
+            format!("Only {person}'s click on Approve at {link} counts.")
+        }));
+    }
     let key = row
         .number
         .map(|number| format_key(KeyKind::Request, number));
-    Ok(Some(
-        match (Some(to) == stored_id(caller.person_id()), key) {
-            (true, Some(key)) => format!(
-                "{key} waits for {person}. Give {person} this link and ask for a click on Approve: {link}. A yes in chat doesn't approve it. Don't do it until Lorebay says {key} was approved."
-            ),
-            (true, None) => format!(
-                "This request waits for {person}. Give {person} this link and ask for a click on Approve: {link}. A yes in chat doesn't approve it."
-            ),
-            (false, Some(key)) => format!(
-                "Only {person}'s click on Approve at {link} counts. Don't do it until Lorebay says {key} was approved."
-            ),
-            (false, None) => format!("Only {person}'s click on Approve at {link} counts."),
-        },
-    ))
+    Ok(Some(match (mine, key) {
+        (true, Some(key)) => format!(
+            "{key} waits for {person}. Give {person} this link and ask for a click on Approve: {link}. A yes in chat doesn't approve it. Don't do it until Lorebay says {key} was approved."
+        ),
+        (true, None) => format!(
+            "This request waits for {person}. Give {person} this link and ask for a click on Approve: {link}. A yes in chat doesn't approve it."
+        ),
+        (false, Some(key)) => format!(
+            "Only {person}'s click on Approve at {link} counts. Don't do it until Lorebay says {key} was approved."
+        ),
+        (false, None) => format!("Only {person}'s click on Approve at {link} counts."),
+    }))
 }
 
 async fn approver_name(
