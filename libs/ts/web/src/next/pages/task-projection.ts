@@ -9,7 +9,6 @@ import type {
   TaskResultVersion,
   TaskSummary,
 } from "../../api/tasks";
-import { ageText } from "../../views/spaces/requests/request";
 import {
   fileNameKind,
   fileWarning,
@@ -26,10 +25,7 @@ import type {
 import type { TaskPageViewProps } from "../../views/spaces/tasks/task-page/task-page-view";
 import type { AnswerRecord } from "../../views/spaces/tasks/task-page/use-task";
 import type { NowContent } from "../../views/spaces/tasks/task-page/views";
-import {
-  longAge,
-  stylesFor,
-} from "../../views/spaces/tasks/tasks-list/task-appearance";
+import { stylesFor } from "../../views/spaces/tasks/tasks-list/task-appearance";
 import { duplicateStoredFileNames, spaceFileTargetPath } from "./files-data";
 import {
   latestAgent,
@@ -107,9 +103,9 @@ function stateActor(task: TaskDetail) {
       };
 }
 
-export function age(at: string, { t, now }: TaskReading) {
+export function age(at: string, { locale, now }: TaskReading) {
   const minutes = Math.max(0, Math.floor((now - Date.parse(at)) / 60_000));
-  return longAge(ageText(t, minutes)) ?? "";
+  return formats(locale).age(minutes, "words");
 }
 
 function day(at: string, { locale, now, timeZone }: TaskClock) {

@@ -3,6 +3,7 @@ import type { LatestResult } from "@lorebay/ui/latest-results";
 import type { Translate } from "@lorebay/ui/messages";
 import type { PinnedRecord } from "@lorebay/ui/pinned";
 import type { SinceYouLookedCounts } from "@lorebay/ui/since-you-looked";
+import { formats } from "@lorebay/ui/format";
 import "server-only";
 
 import { getSpaceUnseenCounts, listFeed } from "../../api/catch-up";
@@ -15,7 +16,6 @@ import { call } from "../../server/caller";
 import { readFrameTimeZone } from "../../server/frame";
 import { walkMembers } from "../../server/people-data";
 import { basedRouteHref } from "../../shell/route-navigation";
-import { ageText } from "../../views/spaces/requests/request";
 import {
   fileKindName,
   fileNameKind,
@@ -55,9 +55,9 @@ function page(
   return basedRouteHref(webBase, route, scope) ?? "";
 }
 
-function age({ t, nowMs }: OverviewContext, iso: string) {
+function age({ locale, nowMs }: OverviewContext, iso: string) {
   const minutes = agePast(iso, nowMs);
-  return { minutes, label: ageText(t, minutes) };
+  return { minutes, label: formats(locale).age(minutes) };
 }
 
 function agentMark(id: string, name: string) {
@@ -105,7 +105,7 @@ async function readWaiting(context: OverviewContext) {
     }),
   );
   return rows.map((row) => {
-    const view = requestView(t, row, scope, context.nowMs);
+    const view = requestView(t, context.locale, row, scope, context.nowMs);
     // A row names its target beside these words, so they must not repeat it.
     const question =
       view.question && view.question !== view.target.title

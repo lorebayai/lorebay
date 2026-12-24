@@ -1,9 +1,9 @@
 import { englishTranslator } from "./translator";
 import type { DecisionDetails } from "../views/spaces/requests/request";
-import { ageText } from "../views/spaces/requests/request";
 import { routePath } from "../routes";
 import { requiredFixture } from "./required-fixture";
 import { agent, world } from "@lorebay/ui/story-data";
+import { formats } from "@lorebay/ui/format";
 import type { Ask, Scene, Tested } from "../views/spaces/tasks/task-page/model";
 import { validTaskVerdictReason } from "../views/spaces/tasks/task-page/task-verdict-reason";
 import type {
@@ -748,7 +748,7 @@ function scaledReviewTasks(): Task[] {
       waiter,
       waiterId,
       ask: reason,
-      age: ageText(englishTranslator, minutes),
+      age: formats("en").age(minutes),
       minutes,
     };
   });

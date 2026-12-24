@@ -3,6 +3,7 @@ import "server-only";
 
 import { host } from "@host";
 import type { ConnectedToolRecord } from "@lorebay/ui/connected-tools";
+import { formats } from "@lorebay/ui/format";
 import { unstable_rethrow } from "next/navigation";
 
 import type { ListedAgent } from "../../api/agents";
@@ -26,7 +27,6 @@ import type {
 import type { HomeTool } from "../../views/home/home-page/widget-order";
 import type { Request } from "../../views/spaces/requests/request";
 import {
-  ageText,
   requestHref,
   spaceOnlyTarget,
 } from "../../views/spaces/requests/request";
@@ -51,6 +51,7 @@ export type HomeContext = {
   webBase: string;
   nowMs: number;
   t: Translate;
+  locale: string;
   /** Done lately counts every goal, not only the reader's. */
   allGoals?: boolean;
 };
@@ -68,7 +69,10 @@ type ProjectedRow = HomeFeedRow &
 export function homeContext({
   namespace,
   ...read
-}: Pick<HomeContext, "userId" | "released" | "timeZone" | "t" | "allGoals"> & {
+}: Pick<
+  HomeContext,
+  "userId" | "released" | "timeZone" | "t" | "locale" | "allGoals"
+> & {
   namespace: Pick<PageNamespace, "id" | "slug" | "person_id">;
 }): HomeContext {
   return {
@@ -131,6 +135,7 @@ export function requestPage(
 function waitingRequest(row: InboxRequest, context: HomeContext): Request {
   const view = requestView(
     context.t,
+    context.locale,
     row,
     {
       namespace: context.namespace,
@@ -450,7 +455,7 @@ function resultCard(
     cover: covers[file.kind] ?? "page",
     state: resultState(result),
     ageMinutes: minutes,
-    age: ageText(context.t, minutes),
+    age: formats(context.locale).age(minutes),
     reviewer: result.waits_on_you,
     deliveredOn: dayIn(context.timeZone, Date.parse(result.delivered_at)),
     file: file.title,

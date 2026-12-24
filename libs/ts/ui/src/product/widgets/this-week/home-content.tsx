@@ -7,7 +7,6 @@ import {
   healthWords,
   inScope,
   minute,
-  relativeAge,
   requestAddress,
   spacePath,
   weekday,
@@ -15,6 +14,7 @@ import {
   type WidgetContentProps,
   type WidgetRequest,
 } from "@lorebay/ui/widget-content";
+import { useFormats } from "../../../format";
 import css from "../widget-content/widget-content.module.css";
 type Deadline = {
   id: string;
@@ -52,6 +52,7 @@ export function HomeThisWeek({
 }) {
   const words = healthWords(useTranslations());
   const dayFormat = date(useLocale());
+  const format = useFormats();
   const asOfDay = Date.parse(data.today);
   const subjectGoals = followAlong
     ? [
@@ -134,7 +135,7 @@ export function HomeThisWeek({
       deadline.at < asOfDay
         ? `${dayFormat.format(deadline.at)} · overdue`
         : deadline.kind === "request" && deadline.at < asOfDay + day
-          ? `in ${relativeAge((deadline.at - data.asOf) / minute)}`
+          ? `in ${format.age((deadline.at - data.asOf) / minute)}`
           : dayFormat.format(deadline.at);
     const body = (
       <>

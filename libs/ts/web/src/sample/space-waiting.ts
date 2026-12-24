@@ -1,7 +1,8 @@
 import { englishTranslator } from "./translator";
 import { routePath } from "../routes";
 import { world } from "@lorebay/ui/story-data";
-import { ageText, type Request } from "../views/spaces/requests/request";
+import { formats } from "@lorebay/ui/format";
+import type { Request } from "../views/spaces/requests/request";
 import type { Task } from "../views/spaces/tasks/tasks-list/tasks-list-model";
 import { crewPricingWait, goalTarget, requests, stateRequests } from "./inbox";
 import { requiredFixture } from "./required-fixture";
@@ -150,7 +151,7 @@ export function requestInventory(
           asker: original?.who ?? (review ? taskReviewAsker(task) : task.agent),
           askerSponsor: task.sponsor,
           assignedTo: ask.answerer,
-          age: age ?? ageText(englishTranslator, minutes),
+          age: age ?? formats("en").age(minutes),
           minutes,
           question: ask.title,
           ...(fromPerson && { person: true }),

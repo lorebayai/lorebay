@@ -1510,6 +1510,7 @@ export function InboxClient({
   const viewRow = (raw: InboxRequest) =>
     requestView(
       t,
+      locale,
       focusedRequest?.row.id === raw.id ? focusedRequest.row : raw,
       scope,
       time,

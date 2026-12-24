@@ -9,14 +9,12 @@ import type {
   TaskReviewState,
   TaskVerdictResponse,
 } from "../../api/tasks";
-import { ageText } from "../../views/spaces/requests/request";
 import type {
   Ask,
   LiveTaskResultBinding,
   Scene,
 } from "../../views/spaces/tasks/task-page/model";
 import type { EarlierVerdict } from "../../views/spaces/tasks/task-page/use-task";
-import { longAge } from "../../views/spaces/tasks/tasks-list/task-appearance";
 import {
   canActInSpace,
   type TaskClock,
@@ -40,9 +38,9 @@ function day(at: string, { locale, now, timeZone }: TaskClock) {
   return formats(locale, timeZone).date(at, now);
 }
 
-function age(at: string, { t, now }: TaskReading) {
+function age(at: string, { locale, now }: TaskReading) {
   const minutes = Math.max(0, Math.floor((now - Date.parse(at)) / 60_000));
-  return longAge(ageText(t, minutes)) ?? "";
+  return formats(locale).age(minutes, "words");
 }
 
 function firstName(name: string) {

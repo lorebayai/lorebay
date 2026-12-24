@@ -29,7 +29,6 @@ import type {
   ReviewProposal,
   RuleLimit,
 } from "../views/spaces/knowledge/review/review-model";
-import { ageText } from "../views/spaces/requests/request";
 import { call, WebApiError } from "./caller";
 import { collectPages, mergeEntry, projectEntry } from "./knowledge";
 import {
@@ -150,13 +149,13 @@ const entryRefOf = (item: KnowledgeProposalItem) =>
 const baseKeyOf = (item: KnowledgeProposalItem) =>
   `${entryRefOf(item)}:${String(item.base_version ?? "")}`;
 
-function ageAndHours(t: Translate, createdAt: string, nowMs: number) {
+function ageAndHours(locale: string, createdAt: string, nowMs: number) {
   const minutes = Math.max(
     0,
     Math.floor((nowMs - Date.parse(createdAt)) / 60_000),
   );
   return {
-    age: ageText(t, minutes),
+    age: formats(locale).age(minutes),
     hours: minutes / 60,
   };
 }
@@ -309,7 +308,7 @@ function proposalTitle(req: SpaceRequest): string {
 }
 
 function waitingBar(
-  t: Translate,
+  locale: string,
   rows: readonly SpaceRequest[],
   viewerPersonId: string | undefined,
   nowMs: number,
@@ -341,7 +340,7 @@ function waitingBar(
   return {
     group,
     count,
-    age: ageAndHours(t, oldest, nowMs).age,
+    age: ageAndHours(locale, oldest, nowMs).age,
     ...(count === 1 && last
       ? {
           entry:
@@ -481,7 +480,7 @@ export async function readKnowledgeReviewData({
   const [t, locale] = await Promise.all([getTranslations(), getLocale()]);
   const proposalRows = await readPendingChanges(namespace, space);
   const nowMs = Date.now();
-  const waiting = waitingBar(t, proposalRows, viewerPersonId, nowMs);
+  const waiting = waitingBar(locale, proposalRows, viewerPersonId, nowMs);
   const theirs = proposalRows.filter(
     (row) => !whoseChange(row, viewerPersonId),
   );
@@ -495,7 +494,7 @@ export async function readKnowledgeReviewData({
           row.proposals.some((p) => canDeclineProposal(p))
         ),
     )
-    .map((row) => ageAndHours(t, row.created_at, nowMs).hours);
+    .map((row) => ageAndHours(locale, row.created_at, nowMs).hours);
 
   const readDetail = (request: string) =>
     safeGet(async () => {
@@ -596,7 +595,7 @@ export async function readKnowledgeReviewData({
   const bindings: Record<string, ProposalChangeBinding> = {};
   const proposals: ReviewProposal[] = detailed.map((req) => {
     const requestKey = req.key ?? req.id;
-    const { age, hours } = ageAndHours(t, req.created_at, nowMs);
+    const { age, hours } = ageAndHours(locale, req.created_at, nowMs);
     const canApprove = canApproveRequest(req);
     const canDeclineOwn =
       hasOp(req.decisions, "decline_knowledge", "dismiss_knowledge") ||

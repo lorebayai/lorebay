@@ -4,6 +4,7 @@ import { useLocale, useTranslations } from "#translator";
 import type { FilterField, FilterSelections } from "@lorebay/ui/filter-bar";
 import type { LatestResult } from "@lorebay/ui/latest-results";
 import { Tag } from "@lorebay/ui/tag";
+import { useFormats } from "@lorebay/ui/format";
 import {
   Archive,
   AudioLines,
@@ -34,7 +35,6 @@ import { useAppRefresh } from "../../shell/navigation";
 import type { SpaceLayout } from "../../views/spaces/spaces/space-layout-editor";
 import { workState } from "../../views/spaces/files/file-view/work-state";
 import { FilesPageView } from "../../views/spaces/files/files-page/files-page-view";
-import { ageText } from "../../views/spaces/requests/request";
 import {
   fileNameKind,
   sizeText,
@@ -205,6 +205,7 @@ export function FilesClient({
 }) {
   const t = useTranslations();
   const locale = useLocale();
+  const format = useFormats();
   const router = useRouter();
   const refresh = useAppRefresh();
   const { panelOpen } = useSpacePanelKept();
@@ -368,7 +369,7 @@ export function FilesClient({
         },
         review: resultState(result),
         waitsOnId: result.waits_on_you ? reader : undefined,
-        age: ageText(t, minutes),
+        age: format.age(minutes),
         ageMinutes: minutes,
         deliveredOn: calendarDayInZone(result.delivered_at, timeZone),
       },
