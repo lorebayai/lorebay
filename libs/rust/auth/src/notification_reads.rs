@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::{self, Debug, Formatter};
 
 use lorebay_core::{OrgRole, PersonIdentities, TenantError, require_live_tenant};
+use lorebay_messages::{AccountLanguage, Locale};
 use lorebay_types::Secret;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QuerySelect,
@@ -246,6 +247,25 @@ pub async fn account_time_zones_in(
         zones.extend(accounts.time_zones_by_ids(batch).await?);
     }
     Ok(zones)
+}
+
+/// Reads each existing account's chosen and detected language.
+pub async fn account_languages_in(
+    connection: &impl ConnectionTrait,
+    account_ids: &[Uuid],
+) -> Result<HashMap<Uuid, AccountLanguage>, DbErr> {
+    let accounts = AccountRepository::builder().connection(connection).build();
+    let mut languages = HashMap::new();
+    for batch in unique_ids(account_ids).chunks(READ_BATCH) {
+        for (account_id, chosen, detected) in accounts.languages_by_ids(batch).await? {
+            let language = AccountLanguage {
+                language: chosen.as_deref().and_then(Locale::from_tag),
+                language_detected: detected.as_deref().and_then(Locale::from_tag),
+            };
+            languages.insert(account_id, language);
+        }
+    }
+    Ok(languages)
 }
 
 /// Reads each account's Personal `(tenant_id, person_id)` namespace link.

@@ -876,7 +876,7 @@ impl RoleFixture {
         let problem = error.problem().document(ExitCodes::Include);
         assert_eq!((problem.status, problem.exit_code), (409, Some(1)));
         assert_eq!(problem.code, refusal.code);
-        assert_eq!(problem.detail, refusal.sentence);
+        assert_eq!(problem.detail, refusal.sentence.english());
         assert_eq!(host_row_count(&self.state).await?, 0);
         Ok(())
     }

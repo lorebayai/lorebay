@@ -11,16 +11,20 @@ use super::previews::browser_only_refusal;
 use super::space_access::AuthorizedSpace;
 use crate::{
     ActorChannel, Caller, CallerError, HomeFilters, LibraryState, OVERVIEW_SURFACE,
-    SpaceAccessError, SpaceRole,
+    SUGGESTIONS_SURFACE, SpaceAccessError, SpaceRole,
 };
 
 pub use purge::space_layout_purge_functions;
 pub use read::get_space_layout;
+pub use setup_card::{
+    SetupAgent, SetupCard, SetupCardAnswer, SetupCardChange, SetupCardDismissal, hide_setup_card,
+};
 pub(crate) use write::ago;
 pub use write::{LayoutSave, change_space_layout, change_space_template, restore_space_layout};
 
 mod purge;
 mod read;
+mod setup_card;
 mod templates;
 mod write;
 
@@ -40,9 +44,9 @@ pub struct SpaceLayout {
     pub saved_by: Option<PersonRef>,
     #[schema(value_type = Option<String>, format = "date-time", required = true)]
     pub saved_at: Option<ApiTime>,
-    /// The reader's Get started card; null where they have none.
-    #[schema(value_type = Option<Object>, required = true)]
-    pub setup_card: Option<()>,
+    /// The reader's Get started card; null for a Viewer and in an archived or held space.
+    #[schema(required = true)]
+    pub setup_card: Option<SetupCard>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -82,6 +86,8 @@ pub enum SpaceLayoutError {
         ago: String,
         revision: i64,
     },
+    #[error("Suggestions are unavailable.")]
+    SuggestionsUnsupported,
     #[error("Space layouts are unavailable.")]
     Unsupported,
 }
@@ -94,6 +100,14 @@ pub(super) fn require_lead(space: &AuthorizedSpace) -> Result<(), SpaceAccessErr
     Err(SpaceAccessError::LayoutRoleRequired {
         space: space.space.name.clone(),
     })
+}
+
+/// Dismiss for everyone is offered only where `suggestions` is released.
+pub fn require_suggestions(state: &LibraryState) -> Result<(), SpaceLayoutError> {
+    if !state.settings().released.contains(SUGGESTIONS_SURFACE) {
+        return Err(SpaceLayoutError::SuggestionsUnsupported);
+    }
+    Ok(())
 }
 
 fn invalid(field: &'static str, message: &'static str) -> SpaceLayoutError {

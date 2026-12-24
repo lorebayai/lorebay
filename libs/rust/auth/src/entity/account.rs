@@ -22,6 +22,10 @@ pub struct Model {
     pub username_confirmed_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text")]
     pub time_zone: String,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub language: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub language_detected: Option<String>,
     pub photo_object_id: Option<Uuid>,
     pub signed_in_before: bool,
     pub signed_out_before: Option<DateTimeWithTimeZone>,

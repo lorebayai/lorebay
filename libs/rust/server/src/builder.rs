@@ -548,7 +548,8 @@ impl ServerBuilder {
             self.openapi.as_ref(),
         )));
         self.parts.insert(released);
-        self.parts.insert(Arc::new(catalogs(self.host_catalogs)));
+        let catalogs = catalogs(self.host_catalogs).with_default(&self.config.default_language);
+        self.parts.insert(Arc::new(catalogs));
         if self.config.bases.web.is_none() {
             tracing::info!("bases.web is not set; using the default http://127.0.0.1:8080");
         }

@@ -57,6 +57,17 @@ export const OneGroupPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const Subtasks: Story = {
+  name: "Sub-tasks",
+  args: { state: "subtasks" },
+};
+
+export const SubtasksPhone: Story = {
+  name: "Sub-tasks on a phone",
+  args: { state: "subtasks", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const Burst: Story = { name: "Burst line", args: { state: "burst" } };
 
 export const BurstPhone: Story = {

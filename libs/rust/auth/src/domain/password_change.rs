@@ -459,7 +459,7 @@ fn password_refusal(error: PasswordError) -> PasswordChangeError {
     match error {
         PasswordError::TooLong | PasswordError::TooShort => {
             PasswordChangeError::Store(AccountChangeError::PasswordRule {
-                sentence: error.to_string(),
+                sentence: error.to_string().into(),
             })
         }
         PasswordError::Database(error) => error.into(),
