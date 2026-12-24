@@ -48,7 +48,7 @@ export default async function RootLayout({
             const released = await readReleasedSurfaces();
             return Promise.all([
               isReleased("appearance", released)
-                ? call(getAppearance, {})
+                ? call(getAppearance, {}).catch(() => null)
                 : null,
               readFrameTimeZone().catch(() => undefined),
             ]);

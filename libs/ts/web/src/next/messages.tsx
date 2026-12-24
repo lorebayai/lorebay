@@ -18,7 +18,7 @@ function pick(
 
 /** Sends the browser the base areas and the Host's own messages; the root layout draws it. */
 export async function BaseMessages({
-  timeZone,
+  timeZone = "UTC",
   children,
 }: {
   timeZone?: string;
