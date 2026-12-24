@@ -28,8 +28,10 @@ type PaneProps = {
   identity?: { face: ReactNode; meta: ReactNode };
   focusReturn?: AgentPaneFocusReturn;
   phone?: boolean;
+  /** On a computer, a dialog where the page has no column for the pane. */
+  overlay?: boolean;
   variant?: "record" | "request" | "join" | "connect";
-  /** Drives the phone dialog; the desktop pane ignores it. */
+  /** Drives the dialog; the desktop pane ignores it. */
   open?: boolean;
   onOpenChangeComplete?: (open: boolean) => void;
 };
@@ -42,12 +44,13 @@ function returnTarget({ trigger, fallbackId }: AgentPaneFocusReturn) {
   return fallback;
 }
 
-export function AgentPane({ phone, ...props }: PaneProps) {
-  if (phone) return <PhonePane {...props} />;
+export function AgentPane({ phone, overlay, ...props }: PaneProps) {
+  if (phone || overlay) return <DialogPane {...props} phone={phone} />;
   return <DesktopPane {...props} />;
 }
 
-function PhonePane({
+function DialogPane({
+  phone,
   title,
   children,
   onClose,
@@ -58,9 +61,8 @@ function PhonePane({
   open = true,
   onOpenChangeComplete,
 }: PaneProps) {
-  const presentation =
-    variant === "record" || variant === "request" ? "dialog" : "sheet";
-  const full = presentation === "dialog";
+  const full = variant === "record" || variant === "request";
+  const presentation = full || !phone ? "dialog" : "sheet";
   return (
     <Dialog
       open={open}
