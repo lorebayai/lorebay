@@ -1210,6 +1210,11 @@ async fn knowledge_dismiss_settles_reversing_proposal() {
     let person = creds["access_token"].as_str();
     let key = reversal["request"]["key"].as_str().unwrap();
     let address = format!("{}/team/{space}/requests/{key}", server.url);
+    let shown = server
+        .run(&["request", "show", key, "--space", &space])
+        .await;
+    let text = String::from_utf8_lossy(&shown.stdout);
+    assert!(text.contains(" (Not me); review it.\n"), "{text}");
     let output = server
         .run(&["knowledge", "dismiss", &address, "--json"])
         .await;
