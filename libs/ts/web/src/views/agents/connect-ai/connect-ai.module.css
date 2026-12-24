@@ -6,6 +6,8 @@
 }
 
 .card.card {
+  /* A Card grows to fill a flex column, which spreads these rows down the page. */
+  flex: none;
   display: grid;
   gap: var(--space-sm);
   min-inline-size: 0;

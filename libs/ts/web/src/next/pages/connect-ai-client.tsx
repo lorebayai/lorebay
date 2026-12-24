@@ -51,7 +51,7 @@ export type ConnectAiProps = {
   released: ReadonlySet<string>;
   phone: boolean;
   /** The page a phone's person opens on their computer. */
-  route: Extract<RouteId, "inbox" | "my_agents">;
+  route: Extract<RouteId, "home" | "inbox" | "my_agents">;
   line?: ReactNode;
 };
 
