@@ -48,6 +48,7 @@ use super::task_results::{delete_results_for_task, hydrate_task_results, result_
 use super::task_review::{TaskReviewContext, TaskReviewState, apply_task_review};
 use super::task_state::change_state;
 use super::task_verdicts::{TaskReturnTag, TaskVerdict, VerdictResultMeta, build_task_verdicts};
+use super::turned_down::TurnedDown;
 use super::{
     AgentCheckpointPreview, AgentFile, CHECKPOINT_MAX_CHARACTERS, CallerError, CheckpointBody,
     CheckpointHeadline, CheckpointSize, CheckpointSteps, NewCheckpoint, TaskCancelCode,
@@ -2237,15 +2238,19 @@ async fn completed_agent_files(
     let names = agent_names(transaction, from_ref(&task.space_id)).await?;
     let people = link_person_names(transaction, tenant, &rows).await?;
     let versions = FileVisibility::load(transaction, &rows).await?;
+    let turned_down = TurnedDown::load(transaction, &rows).await?;
     rows.into_iter()
         .filter(|row| versions.visible(row))
         .map(|row| {
-            let version = versions.version(row.id);
+            let id = row.id;
+            let version = versions.version(id);
             let name = agent_name(
                 &names,
                 file_agent(version.map_or(row.agent_id, |row| row.agent_id))?,
             )?;
-            AgentFile::from_row(row, version, name, &people)
+            let mut file = AgentFile::from_row(row, version, name, &people)?;
+            turned_down.mark(id, &mut file);
+            Ok(file)
         })
         .collect()
 }
