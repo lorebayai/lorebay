@@ -659,14 +659,18 @@ async fn rounds_answer_the_same_through_web_api_and_mcp() {
     .await
     .unwrap();
     assert_eq!(web_after["checks"][1], mcp_round["findings"][1]["check"]);
-    let refused = call_error(
-        &server,
-        &agent,
-        "add_round",
-        json!({"goal_id": goal_id, "headline": "Bad key", "findings": [{"check_id": "C-1", "verdict": "fail"}]}),
-    )
-    .await;
-    assert_eq!(refused["code"], "validation.failed", "{refused}");
+    assert_mcp_round_key_refusals(&server, &agent, goal_id).await;
+    server.stop().await;
+}
+
+async fn assert_mcp_round_key_refusals(server: &Server, agent: &Value, goal_id: &str) {
+    for args in [
+        json!({"goal_id": goal_id, "headline": "Bad check", "findings": [{"check_id": "C-1", "verdict": "fail"}]}),
+        json!({"goal_id": goal_id, "headline": "Bad task", "used": [{"task_id": "T-1", "version": 1}]}),
+    ] {
+        let refused = call_error(server, agent, "add_round", args).await;
+        assert_eq!(refused["code"], "validation.failed", "{refused}");
+    }
 }
 
 async fn assert_web_round_parity(server: &Server, person: &Value, agent: &Value, goal_id: &str) {

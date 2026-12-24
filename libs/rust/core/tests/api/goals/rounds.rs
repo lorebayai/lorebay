@@ -426,8 +426,31 @@ async fn used_results_show_used_by_agent_and_keep_review_request_open() {
         send_round(&t.state, &t.quill, "G-1", round).await.unwrap();
         let req_key = asked.request.unwrap().details.key.unwrap();
         assert_used_task_views(&t, &plain.key, &req_task.key, &req_key).await;
+        assert_first_use_preserved(f, &t, &plain.key).await;
     })
     .await;
+}
+
+async fn assert_first_use_preserved(f: &Fixture, t: &Team, plain_key: &str) {
+    release(&t.state, &t.quill, "G-1", "Handover")
+        .await
+        .unwrap();
+    let ledger = f.agent_named(&t.ana, "Ledger").await;
+    pursue(&t.state, &ledger, "G-1").await.unwrap();
+    let reuse = NewRound {
+        headline: "Re-use".into(),
+        used: vec![NewRoundUsed {
+            task: plain_key.to_owned(),
+            version: 1,
+        }],
+        ..NewRound::default()
+    };
+    send_round(&t.state, &ledger, "G-1", reuse).await.unwrap();
+    let after = read_task(&t.state, &t.sam, SPACE, plain_key, None)
+        .await
+        .unwrap();
+    assert_eq!(after.task.used_by.unwrap().name, "Quill");
+    assert_eq!(after.task.review_words.as_deref(), Some("used by Quill"));
 }
 
 async fn assert_used_task_views(t: &Team, plain_key: &str, req_key: &str, req_ref: &str) {
