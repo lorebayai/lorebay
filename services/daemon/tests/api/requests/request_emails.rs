@@ -70,6 +70,8 @@ async fn request_email_goes_to_the_new_waiter_after_reassignment() -> Result<()>
     .await?;
     let link = format!("{WEB_BASE}/team/{slug}/requests/{request_key}");
     assert!(mail_contains(&passed, &link));
+    let why = "It was waiting on bob, who is no longer in Annual plans.";
+    assert!(mail_contains(&passed, why));
     wait_for_deliveries(&server, bob_account, |rows| {
         rows.iter()
             .any(|row| row.purpose == "request" && row.state == DeliveryState::Skipped)
