@@ -325,7 +325,7 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
           .locator('a[aria-current="page"]')
           .filter({ hasText: /^(Overview|Goals|Tasks|Knowledge)$/u });
         if (beside) {
-          await expect(currentSection).toHaveText("Overview");
+          await expect(currentSection.first()).toHaveText("Overview");
         } else {
           await expect(currentSection).toHaveCount(0);
         }
