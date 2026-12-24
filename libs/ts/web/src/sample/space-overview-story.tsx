@@ -1579,7 +1579,7 @@ function OverviewStory({
               ...current,
               [setupSpaceId]: true,
             }));
-            setReceipt("Get started dismissed for everyone.");
+            setReceipt(`Get started is gone for everyone in ${title}.`);
           }
         : undefined,
     setup: setupVisible
