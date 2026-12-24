@@ -16,7 +16,7 @@ pub(super) async fn get(
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<CallToolResult, ToolError> {
-    let space_id = arguments.id("space_id")?;
+    let space_id = arguments.space_id()?;
     let selectors = arguments.personal_context_selectors();
     let result = get_personal_context_with_selectors(state, caller, &space_id, &selectors).await?;
     let body = result.text.as_deref().map_or_else(
@@ -35,7 +35,7 @@ pub(super) async fn set(
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<CallToolResult, ToolError> {
-    let space_id = arguments.id("space_id")?;
+    let space_id = arguments.space_id()?;
     let input = arguments.set_personal_context_input()?;
     let call = arguments.write_call(
         caller,
@@ -68,7 +68,7 @@ pub(super) async fn propose(
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<CallToolResult, ToolError> {
-    let space_id = arguments.id("space_id")?;
+    let space_id = arguments.space_id()?;
     let input = arguments.propose_personal_context_input()?;
     let call = arguments.write_call(
         caller,

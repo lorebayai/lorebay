@@ -107,8 +107,8 @@ mod step_ups;
 mod storage_events;
 pub use short_links::*;
 pub use space_access::{
-    Namespace, SpaceAccessError, SpaceReference, SpaceRole, SpaceRoleError, read_namespace,
-    resolve_caller_namespace, resolve_space,
+    AgentSpace, AgentSpaceChoice, Namespace, SpaceAccessError, SpaceReference, SpaceRole,
+    SpaceRoleError, read_namespace, resolve_agent_space, resolve_caller_namespace, resolve_space,
 };
 pub(crate) use space_access::{check_active_person, role_in_space, tenant_space};
 pub use space_archive::*;

@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     ACCEPT_TYPES, NEWEST_VERSION, Server, VERSION_HEADER, authorize_for, call, call_error,
-    knowledge_key, list_page, login, mcp_path, namespace_path, namespace_space_path, request,
-    request_body, request_key, task_key, with_millis,
+    create_space, join_agent_in_space, knowledge_key, list_page, login, mcp_path, namespace_path,
+    namespace_space_path, request, request_body, request_key, task_key, with_millis,
 };
 use crate::knowledge::helpers::{
     CONTENT_LIMIT, body as knowledge_body, create as create_knowledge, knowledge_path, padded_body,
@@ -948,4 +948,103 @@ async fn assert_mcp_rationale_and_name(server: &Server, agent: &Value, task: &Va
         assert_eq!(error["code"], "validation.failed");
         assert_eq!(error["errors"][0]["field"], "rationale");
     }
+}
+
+#[tokio::test]
+async fn ask_without_to_reaches_agents_person() {
+    let (server, _, agent) = tasks::setup().await;
+    let spaces = call(&server, &agent, "list_spaces", json!({})).await;
+    let sponsor_id = &spaces["items"][0]["caller_person_id"];
+    let question = call(
+        &server,
+        &agent,
+        "ask_question",
+        json!({"question": "Which option?"}),
+    )
+    .await;
+    assert_eq!(&question["waits_on"]["id"], sponsor_id);
+    assert_eq!(question["waits_on"]["name"], "alice");
+    let approval = call(
+        &server,
+        &agent,
+        "ask_approval",
+        json!({"action": "Publish draft"}),
+    )
+    .await;
+    assert_eq!(&approval["waits_on"]["id"], sponsor_id);
+    assert!(approval["say"].as_str().unwrap().contains("alice"));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn ask_to_viewer_names_eligible_people() {
+    let (server, person, agent) = tasks::setup().await;
+    login(&server, "bob").await;
+    tasks::space_member(&server, &person, Method::POST, "viewer").await;
+    let people = list_page(&server, &person, &namespace_path("/people"), &[]).await;
+    let bob_id = &people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["username"] == "bob")
+        .unwrap()["id"];
+    let alice_id = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["username"] == "alice")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    let error = call_error(
+        &server,
+        &agent,
+        "ask_question",
+        json!({"to": bob_id, "question": "Proceed?"}),
+    )
+    .await;
+    assert_eq!(error["code"], "validation.failed");
+    assert_eq!(error["errors"][0]["field"], "to");
+    let detail = error["errors"][0]["detail"].as_str().unwrap();
+    assert!(
+        detail.contains(&format!("alice ({alice_id})")) && !detail.contains("bob"),
+        "{detail}"
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn approve_knowledge_without_space_id_uses_proposal_space() {
+    let (server, person, agent) = tasks::setup().await;
+    let other = create_space(&server, &person, "Ops").await;
+    join_agent_in_space(
+        &server,
+        &person,
+        &agent,
+        other["slug"].as_str().unwrap(),
+        "Research agent",
+    )
+    .await;
+    let bob = login(&server, "bob").await;
+    tasks::space_member(&server, &person, Method::POST, "contributor").await;
+    let bob_agent = authorize_for(&server, &bob, "Bob agent").await;
+    join_agent_in_space(&server, &bob, &bob_agent, SPACE, "Bob agent").await;
+    let bob_task = tasks::create(&server, &bob_agent, SPACE, "Propose note").await;
+    let mut args = person_requests::creation("Shared note");
+    args["task_id"] = bob_task["task_id"].clone();
+    args["rationale"] = json!("Share note");
+    let proposed = call(&server, &bob_agent, "propose_knowledge", args).await;
+    let approved = call(
+        &server,
+        &agent,
+        "approve_knowledge",
+        json!({
+            "proposal_id": proposed["proposals"][0]["id"],
+            "hash": proposed["proposals"][0]["hash"],
+            "quote": "Approved."
+        }),
+    )
+    .await;
+    assert_eq!(approved["state"], "resolved");
+    server.stop().await;
 }

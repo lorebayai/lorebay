@@ -738,16 +738,25 @@ function HomeScenario({
             onChoose={() => undefined}
             secondary
           />
-        ) : ["connect-ai", "connect-ai-org", "invited-personal"].includes(
-            state,
-          ) ? (
+        ) : [
+            "connect-ai",
+            "connect-ai-org",
+            "connect-ai-space",
+            "invited-personal",
+          ].includes(state) ? (
           <ConnectAiCard
             organization={
-              state === "connect-ai-org" ? world.org.name : undefined
+              ["connect-ai-org", "connect-ai-space"].includes(state)
+                ? world.org.name
+                : undefined
             }
             tools={joinTools(agentServer)}
             phone={phone}
-            address={`https://${agentServer}${routePath("home")}?namespace=01981c3e-7b10-7cc2-9f0e-4a7d2b6c8e15`}
+            address={
+              ["connect-ai-org", "connect-ai-space"].includes(state)
+                ? `${agentServer}${routePath("home")}?namespace=${world.org.slug}`
+                : agentServer
+            }
             onChoose={() => undefined}
             line={<SlotPlaceholder name="inboxEmpty" layout="block" />}
           />

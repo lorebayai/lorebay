@@ -131,11 +131,13 @@ Stories in Storybook
 ## Connect your AI
 
 Where Home isn't released, a person with nothing to decide and no tool signed
-in gets the Connect your AI card in place of "Nothing is waiting on you". Where
-Home is released, a person in no space gets it on
-[Home](../../../catch-up/catch-up/home/wireframes.md#in-no-space-yet). It
-shows with no filter set, nothing waiting and nothing resolved today, to
-someone who may write in a space or create one. A banner the server shows
+in gets the Connect your AI card in place of "Nothing is waiting on you". In the
+Inbox it shows with no filter set, nothing waiting and nothing resolved today, to
+someone who may write in a space or create one. Where Home is released, the card
+stands on Home instead, for a person
+[in no space](../../../catch-up/catch-up/home/wireframes.md#in-no-space-yet) and
+for one
+[with a space and no tool](../../../catch-up/catch-up/home/wireframes.md#with-a-space-and-no-tool). A banner the server shows
 above the Inbox, such as an invitation, stands above the card, and the card's
 main button is secondary while it shows. The Inbox then never says "Nothing is
 waiting on you": with no card or next step, nothing stands under the banner.
@@ -145,7 +147,8 @@ one line under the card, in its `inboxEmpty` place.
 The card offers Claude, Claude Code and Codex, with the rest under More. A
 choice opens that tool's [connect steps](../../../agents/join-prompt/wireframes.md)
 over the page. On a phone the card first says to set this up on the computer,
-with this page's address to copy.
+with an address short enough to type there, and to copy. It shows no
+`https://` and holds no ID.
 
 The card reads the connection again when the page is focused and when the
 steps close. With a tool signed in and no agent in a space it says the next

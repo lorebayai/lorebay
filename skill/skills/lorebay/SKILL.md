@@ -72,8 +72,9 @@ changes or clears a saved choice with the plugin's own command.
   to Lorebay until the person has you make a space with `create_space` or join
   one.
 
-The tools take IDs, not slugs: pass the `id` of the space's `list_spaces` row as
-`space_id`.
+The tools take IDs, not slugs: pass a space's `id` from `list_spaces` as
+`space_id` only when you have more than one space (active or waiting) and
+nothing in the call names one.
 
 ### 2. Create the task
 
@@ -402,8 +403,7 @@ undone work in `open`, or gives a short account when none was written yet (in
 
 When work cannot continue without the person, ask a Question with
 `ask_question`, `task_id` and `wait: true`, or ask for approval before an action
-with `ask_approval` and `task_id`. Ask the person you act for: pass
-`caller_person_id` from `list_spaces` as `to`. The task reads Waiting until
+with `ask_approval` and `task_id`. Leave `to` out to ask the person you act for. The task reads Waiting until
 every holding Question and Approval is answered, approved, declined or
 withdrawn, then resumes Working under the same holder.
 

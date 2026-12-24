@@ -31,14 +31,20 @@ impl Arguments {
             self.refuse_fields(&["space_id", "path"])?;
             return Ok(Some(entry_id));
         }
-        if !self.contains("space_id") && !self.contains("path") {
+        if !self.contains("path") {
+            if self.contains("space_id") {
+                return Err(ToolError::validation_field(
+                    "path",
+                    "required",
+                    "`path` is required.",
+                ));
+            }
             return Err(ToolError::validation_field(
                 "entry_id",
                 "required",
-                "Provide `entry_id`, or `space_id` with `path`.",
+                "Provide `entry_id`, or `path` (with `space_id` if you have more than one space).",
             ));
         }
-        self.require_fields(&["space_id", "path"])?;
         Ok(None)
     }
 
