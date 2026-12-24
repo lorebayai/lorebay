@@ -15,20 +15,6 @@ use super::authorization::validate_agent_name;
 use super::is_readable_name;
 use crate::repository::agent::AgentRepository;
 
-const FALLBACK_NAME: &str = "Agent";
-const HIDDEN_CHARACTERS: &str =
-    "An agent's name can't hold hidden characters or line breaks. Send it again without them.";
-const ID_SHAPE: &str = "An agent's name can't look like an ID. Choose another name.";
-const PRODUCT_KEY: &str = "lorebay";
-// Marks and fillers that show nothing, yet count as parts of a word.
-const UNSEEN: [RangeInclusive<char>; 5] = [
-    '\u{34f}'..='\u{34f}',
-    '\u{115f}'..='\u{1160}',
-    '\u{17b4}'..='\u{17b5}',
-    '\u{180b}'..='\u{180f}',
-    '\u{e0100}'..='\u{e01ef}',
-];
-
 /// The sentence refusing `name` for a sponsor's agent, or `None` if the agent can take it.
 pub(crate) async fn check_new_agent_name<C: ConnectionTrait>(
     connection: &C,
@@ -39,6 +25,10 @@ pub(crate) async fn check_new_agent_name<C: ConnectionTrait>(
     if let Some(sentence) = refused_name_text(name) {
         return Ok(Some(sentence.to_owned()));
     }
+    let key = compare_key(name);
+    if key.is_empty() {
+        return Ok(None);
+    }
     let reserved: HashSet<String> = active_person_names(connection, &tenant.to_string())
         .await?
         .into_iter()
@@ -46,7 +36,7 @@ pub(crate) async fn check_new_agent_name<C: ConnectionTrait>(
         .chain([PRODUCT_KEY.to_owned()])
         .filter(|key| !key.is_empty())
         .collect();
-    if !reserved.contains(&compare_key(name)) {
+    if !reserved.contains(&key) {
         return Ok(None);
     }
     let taken = AgentRepository::builder()
@@ -73,6 +63,20 @@ pub(crate) fn refused_name_text(name: &str) -> Option<&'static str> {
         None
     }
 }
+
+const FALLBACK_NAME: &str = "Agent";
+const HIDDEN_CHARACTERS: &str =
+    "An agent's name can't hold hidden characters or line breaks. Send it again without them.";
+const ID_SHAPE: &str = "An agent's name can't look like an ID. Choose another name.";
+const PRODUCT_KEY: &str = "lorebay";
+// Marks and fillers that show nothing, yet count as parts of a word.
+const UNSEEN: [RangeInclusive<char>; 5] = [
+    '\u{34f}'..='\u{34f}',
+    '\u{115f}'..='\u{1160}',
+    '\u{17b4}'..='\u{17b5}',
+    '\u{180b}'..='\u{180f}',
+    '\u{e0100}'..='\u{e01ef}',
+];
 
 // Two names with one key read as the same name. Symbols go first, so `™` never becomes letters.
 fn compare_key(name: &str) -> String {

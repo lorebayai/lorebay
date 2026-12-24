@@ -1099,7 +1099,7 @@ async fn name_people(
     Ok(())
 }
 
-// No call stores a refused name any more, so an older one is written directly.
+// No call stores a refused name, so one is written directly.
 async fn store_agent_name(harness: &AuthHarness, agent: &str, name: &str) -> Result<()> {
     let tx = harness.state.database.begin_write().await?;
     tx.execute(

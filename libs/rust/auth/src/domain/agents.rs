@@ -10,9 +10,9 @@ use lorebay_core::{
     AgentDetailFacts, AgentListError, AgentListFacts, AgentListFactsRequest, AgentListItemFacts,
     AgentPromptError, AgentPromptInput, CallerError, Page, PageOptions, PromptKind, Refusal,
     RefusalKind, ResolvedAgentRequest, ResolvedAgentRequestsFacts, ServerWordPlace,
-    ServerWordsInput, SpaceRole, TenantError, VENDORS, WaitingProposal, load_agent_list_facts,
-    person_by_id, person_by_username, read_agent_after_write, read_agent_prompt_transaction,
-    read_agent_transaction,
+    ServerWordsInput, SpaceRole, TenantError, VENDORS, WaitingProposal, agent_has_space,
+    load_agent_list_facts, person_by_id, person_by_username, read_agent_after_write,
+    read_agent_prompt_transaction, read_agent_transaction,
 };
 use lorebay_database::cursor_timestamp;
 use lorebay_http::ApiTime;
@@ -1449,7 +1449,9 @@ async fn check_prompt_name(
     new_name: &str,
 ) -> Result<bool, AgentError> {
     let owner = (row.tenant_id, row.sponsor_person_id);
+    // An agent in no space is told that before its new name is compared with anyone's.
     if new_name != row.name
+        && agent_has_space(tx, owner, row.id).await?
         && let Some(detail) = check_new_agent_name(tx, owner, new_name, &row.vendor_name).await?
     {
         return Err(AgentError::InvalidInput {

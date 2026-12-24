@@ -1,4 +1,5 @@
-use sea_orm::DatabaseTransaction;
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
+use uuid::Uuid;
 
 use crate::caller_policy::target_space_row;
 use crate::domain::stored::require_stored_id;
@@ -20,6 +21,17 @@ pub async fn is_admitted_agent(
 ) -> anyhow::Result<bool> {
     let memberships = agent_memberships_in_tenant(transaction, tenant_id, agent_id).await?;
     Ok(memberships.iter().any(|row| row.admitted_at.is_some()))
+}
+
+/// Whether the sponsor's agent is in a space, as its rename prompt requires.
+pub async fn agent_has_space<C: ConnectionTrait>(
+    connection: &C,
+    (tenant, sponsor): (Uuid, Uuid),
+    agent: Uuid,
+) -> Result<bool, DbErr> {
+    let members = MemberRepository::builder().connection(connection).build();
+    let space = members.latest_agent_space(tenant, sponsor, agent).await?;
+    Ok(space.is_some())
 }
 
 /// Checks a named agent's explicit space access before admission fallbacks run.

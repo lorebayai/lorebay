@@ -3603,7 +3603,7 @@ async fn web_prompt_request(server: &Server, web: &Value, agent: &str, query: &s
 
 async fn assert_zero_space_prompts(server: &Server, (web, cli): (&Value, &Value), agent_id: &str) {
     let rename_err = assert_problem(
-        web_prompt_request(server, web, agent_id, "?kind=rename&name=NewName").await,
+        web_prompt_request(server, web, agent_id, "?kind=rename&name=Bob").await,
         StatusCode::UNPROCESSABLE_ENTITY,
         "validation.failed",
     )
