@@ -1,5 +1,6 @@
 "use server";
 
+import { getTranslations } from "next-intl/server";
 import { z } from "zod";
 
 import type { Surface } from "../../api/discovery";
@@ -16,6 +17,7 @@ import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { requireViewer } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
+import { dismissFailed } from "../../views/spaces/spaces/space-overview/model";
 import { answerAction } from "./answer-action";
 
 const ids = {
@@ -104,15 +106,18 @@ export async function hideSetupCardAction(
   const checked = setupCardSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
   const { idempotencyKey, ...change } = checked.data;
+  const t = await getTranslations();
   return actionAnswer(
     async () => {
       await ensureReleased("overview");
       const answer = await call(hideSetupCard, change, { idempotencyKey });
       return answer.setup_card;
     },
-    change.hidden
-      ? "Couldn't hide Get started. Try again."
-      : "Couldn't show Get started. Try again.",
+    !change.hidden
+      ? "Couldn't show Get started. Try again."
+      : change.for_everyone
+        ? dismissFailed(t)
+        : "Couldn't hide Get started. Try again.",
   );
 }
 

@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useTranslations } from "#translator";
 
 import type { SpaceLayoutAnswer } from "../../api/layouts";
 import { newIdempotencyKey } from "../../shell/action-result";
@@ -15,6 +16,7 @@ import { useAppRefresh } from "../../shell/navigation";
 import { OverlayPresence } from "../../shell/overlay-presence";
 import type { RouteNavigation } from "../../shell/route-navigation";
 import { JoinFlow } from "../../views/agents/join-prompt/join-view";
+import { dismissFailed } from "../../views/spaces/spaces/space-overview/model";
 import type { SpaceOverviewViewProps } from "../../views/spaces/spaces/space-overview/space-overview-view";
 import { hideSetupCardAction } from "../actions/space-layout";
 import { joinToolLabel } from "./join-tools";
@@ -40,7 +42,17 @@ export function useSetupCard(
   navigation: RouteNavigation,
   phone: boolean,
 ) {
+  const t = useTranslations();
   const [toaster] = useState(() => createToaster({ duration: 10_000 }));
+  // A write can answer after the reader has left, when its message and reread would hit the next page.
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+      toaster.dismiss();
+    };
+  }, [toaster]);
   // The last write's answer stands only until the page reads a newer layout.
   const [written, setWritten] = useState<{
     over: SpaceLayoutAnswer;
@@ -59,6 +71,7 @@ export function useSetupCard(
 
   const say = useCallback(
     (message: ReactNode, undo?: () => void) => {
+      if (left.current) return;
       toaster.dismiss();
       toaster(message, undo && { action: { label: "Undo", onAction: undo } });
     },
@@ -69,9 +82,11 @@ export function useSetupCard(
     if (inFlight.current) return;
     inFlight.current = true;
     const undo = () => void write(forEveryone, false);
-    const unanswered = hidden
-      ? "Couldn't hide Get started. Try again."
-      : "Couldn't show Get started. Try again.";
+    const unanswered = !hidden
+      ? "Couldn't show Get started. Try again."
+      : forEveryone
+        ? dismissFailed(t)
+        : "Couldn't hide Get started. Try again.";
     setWriting(true);
     let result;
     try {
@@ -91,6 +106,7 @@ export function useSetupCard(
       inFlight.current = false;
       setWriting(false);
     }
+    if (left.current) return;
     if (!result.ok) {
       say(result.detail ?? unanswered, hidden ? undefined : undo);
       return;
