@@ -1036,7 +1036,7 @@ pub async fn sole_carried_caller(
     let carried = read_carried_agents(state, &connection).await?;
     match carried_creator(&carried, None) {
         Some(agent) => Ok(acting_as(caller, agent)),
-        None => Err(no_creator(&carried, None).into()),
+        None => Err(no_creator(&carried, None)),
     }
 }
 
