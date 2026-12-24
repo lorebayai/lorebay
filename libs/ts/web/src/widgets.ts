@@ -46,6 +46,77 @@ export interface HomeWidgetDefinition {
   readonly source?: HomeSource;
 }
 
+export const overviewSourceNames = [
+  "waiting",
+  "tasks",
+  "members",
+  "results",
+  "seen",
+  "feed",
+  "pins",
+] as const;
+
+/** A read that fills Overview widgets; each is made at most once per page. */
+export type OverviewSource = (typeof overviewSourceNames)[number];
+
+export interface OverviewWidgetDefinition {
+  readonly view: string;
+  readonly surface: Surface;
+  readonly sources: readonly OverviewSource[];
+  /** A widget saved at another size is drawn at the last of these. */
+  readonly sizes: readonly ("s" | "m" | "l")[];
+}
+
+const everySize = ["s", "m", "l"] as const;
+
+/** The layout's widget codes the Overview can draw; it leaves out any other. */
+export const overviewWidgets: Readonly<
+  Record<string, OverviewWidgetDefinition>
+> = {
+  waiting_on_people: {
+    view: "waiting",
+    surface: "space_pages",
+    sources: ["waiting"],
+    sizes: everySize,
+  },
+  at_work_now: {
+    view: "agents",
+    surface: "space_pages",
+    sources: ["tasks", "members"],
+    sizes: everySize,
+  },
+  latest_results: {
+    view: "results",
+    surface: "files_page",
+    sources: ["results"],
+    sizes: everySize,
+  },
+  since_you_looked: {
+    view: "changes",
+    surface: "seen_state",
+    sources: ["seen"],
+    sizes: ["s"],
+  },
+  feed: {
+    view: "feed",
+    surface: "feed",
+    sources: ["feed"],
+    sizes: everySize,
+  },
+  deadlines: {
+    view: "deadlines",
+    surface: "space_pages",
+    sources: ["waiting"],
+    sizes: ["s", "m"],
+  },
+  pinned: {
+    view: "pinned",
+    surface: "pins",
+    sources: ["pins"],
+    sizes: everySize,
+  },
+};
+
 // The counts read's kinds, in the order Since you looked draws them.
 export const changeKinds = [
   "goal_updates",
