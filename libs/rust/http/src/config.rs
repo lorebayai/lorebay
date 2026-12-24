@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 use std::str::FromStr;
 
 use ipnet::{AddrParseError, IpNet};
-use lorebay_config::{SectionsError, comma_list};
+use lorebay_config::{Group, comma_list};
 use serde::{Deserialize, Deserializer};
 use typed_builder::TypedBuilder;
 
@@ -22,15 +22,14 @@ pub struct Config {
 }
 
 impl Config {
-    /// Refuses a value out of its range, naming its key.
-    pub fn validate(&self) -> Result<(), SectionsError> {
-        if !ACCEPT_LANGUAGE_ENTRIES_RANGE.contains(&self.accept_language_entries) {
-            return Err(SectionsError::Invalid {
-                key: "http.accept_language_entries".into(),
-                reason: "expected a whole number from 1 to 100".into(),
-            });
-        }
-        Ok(())
+    /// Reports a number out of its range through `group`.
+    pub fn check(&self, group: &mut Group<'_>) {
+        group.count(
+            "accept_language_entries",
+            Some(self.accept_language_entries),
+            DEFAULT_ACCEPT_LANGUAGE_ENTRIES,
+            ACCEPT_LANGUAGE_ENTRIES_RANGE,
+        );
     }
 }
 

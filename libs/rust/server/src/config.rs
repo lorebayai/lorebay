@@ -10,6 +10,7 @@ use lorebay_core::{TENANT_NAME_MAX_CHARS, TENANT_SLUG_MAX_BYTES, TenantSlug};
 use lorebay_database::{Backend, DatabaseOptions};
 use lorebay_jobs::{LeaseBackend, ProcessRole};
 use lorebay_live::{LiveBusBackend, Replay};
+use lorebay_messages::{Catalogs, Locale};
 use lorebay_types::{Bases, HashKey, Secret, parse_http_origin};
 use serde::de::IntoDeserializer;
 use serde::{Deserialize, Deserializer};
@@ -17,7 +18,7 @@ use serde_json::Value;
 use typed_builder::TypedBuilder;
 use url::Url;
 
-use crate::{Timers, bases};
+use crate::{Timers, bases, catalogs};
 
 /// Persistence, public surface bases, upload settings and each crate's config section.
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -147,14 +148,15 @@ impl ServerConfig {
 
     /// Checks startup settings through `group`, reporting every problem without revealing secrets.
     pub fn check(&self, group: &mut Group<'_>) {
-        self.check_parts(group);
+        self.check_parts(group, &catalogs(None));
     }
 
-    pub(crate) fn check_parts(&self, group: &mut Group<'_>) -> Replay {
+    pub(crate) fn check_parts(&self, group: &mut Group<'_>, catalogs: &Catalogs) -> Replay {
         let database = DatabaseOptions::check(self.database_url.as_ref(), group);
         self.identity.check(&mut group.group("identity"));
         let replay = self.live.check(&mut group.group("live"));
         self.core.check(&mut group.group("core"));
+        self.http.check(&mut group.group("http"));
         self.timers.check(&mut group.group("timers"));
         self.telemetry.check(&mut group.group("telemetry"));
         self.check_org(&mut group.group("org"));
@@ -167,6 +169,7 @@ impl ServerConfig {
         self.check_host_paths_and_admins(group);
         self.check_bases_and_origins(group);
         self.check_previews(&mut group.group("previews"));
+        self.check_default_language(catalogs, group);
         replay
     }
 
@@ -232,6 +235,19 @@ impl ServerConfig {
             address.trim() != address || normalized_address(address).is_none()
         }) {
             group.refuse("help_email", "an email address");
+        }
+    }
+
+    fn check_default_language(&self, catalogs: &Catalogs, group: &mut Group<'_>) {
+        let offered: Vec<&str> = catalogs
+            .offered()
+            .iter()
+            .copied()
+            .map(Locale::as_str)
+            .collect();
+        if !offered.contains(&self.default_language.as_str()) {
+            let allowed = format!("an offered language ({})", offered.join(", "));
+            group.refuse("default_language", allowed);
         }
     }
 

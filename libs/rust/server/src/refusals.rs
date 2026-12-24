@@ -20,8 +20,6 @@ use crate::{HostRoute, Listener, catalogs};
 /// The item that prevents a server from starting.
 #[derive(Debug, Error)]
 pub enum ServerError {
-    #[error("default_language {language:?} is not a language this server offers: {offered}")]
-    DefaultLanguage { language: String, offered: String },
     #[error("duplicate job {key}")]
     DuplicateJob { key: String },
     #[error("duplicate lease key {key} in class {class}")]
@@ -191,26 +189,11 @@ pub(crate) fn check_problem_codes(codes: &[ErrorCode]) -> Result<(), ServerError
     Ok(())
 }
 
-pub(crate) fn check_catalogs(
-    catalogs: &Catalogs,
-    default_language: &str,
-) -> Result<(), ServerError> {
+pub(crate) fn check_catalogs(catalogs: &Catalogs) -> Result<(), ServerError> {
     let faults = catalogs.conflicts();
     if !faults.is_empty() {
         let faults = faults.join("; ");
         return Err(ServerError::MessageCatalog { faults });
-    }
-    let offered: Vec<&str> = catalogs
-        .offered()
-        .iter()
-        .copied()
-        .map(Locale::as_str)
-        .collect();
-    if !offered.contains(&default_language) {
-        return Err(ServerError::DefaultLanguage {
-            language: default_language.into(),
-            offered: offered.join(", "),
-        });
     }
     Ok(())
 }

@@ -1,5 +1,6 @@
 use axum::Router;
 use axum::routing::get;
+use lorebay_config::Checks;
 use lorebay_http::ProblemResponse;
 use lorebay_messages::{HostCatalogs, message};
 use lorebay_problem::{ErrorCode, Problem};
@@ -126,10 +127,8 @@ async fn discovery_gives_default_language() {
 }
 
 #[tokio::test]
-async fn startup_refuses_bad_catalogs_and_default() {
+async fn startup_refuses_bad_catalogs() {
     let fixture = Fixture::new().await;
-    let mut unoffered = fixture.config.clone();
-    unoffered.default_language = "fr".into();
     let codes = ["ref.shared_id", "ref.shared.id"].map(|code| ErrorCode {
         code,
         status: 409,
@@ -137,7 +136,6 @@ async fn startup_refuses_bad_catalogs_and_default() {
         exit_code: 5,
     });
     let cases = [
-        (Server::builder(unoffered), "default_language"),
         (
             Server::builder(fixture.config.clone()).catalogs(REPEATING_HOST),
             "ref-twice",
@@ -153,6 +151,28 @@ async fn startup_refuses_bad_catalogs_and_default() {
 
         assert!(error.downcast_ref::<ServerError>().is_some(), "{error}");
         assert!(error.to_string().contains(named), "{error}");
+    }
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn startup_reports_language_settings_together() {
+    let fixture = Fixture::new().await;
+    let mut wrong = fixture.config.clone();
+    wrong.default_language = "fr".into();
+    wrong.http.accept_language_entries = 0;
+    let mut checks = Checks::new(Vec::new());
+    wrong.check(&mut checks.root());
+    let loaded = checks.finish().unwrap_err().to_string();
+    let built = Server::builder(wrong).build().await.unwrap_err();
+
+    for message in [loaded, built.to_string()] {
+        for line in [
+            "http.accept_language_entries is 0. Allowed: 1 to 100.",
+            "default_language isn't valid. Allowed: an offered language (en",
+        ] {
+            assert!(message.contains(line), "{message}");
+        }
     }
     fixture.close().await;
 }

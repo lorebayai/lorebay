@@ -18,7 +18,7 @@ use lorebay_auth::{
     default_account_store, default_bot_check, default_sign_in_methods, default_sign_up_policy,
     rotate_signing_key, space_purge_functions, token_verifier,
 };
-use lorebay_config::{Checks, DiagnosticLevel};
+use lorebay_config::{Checks, DiagnosticLevel, SectionsError};
 use lorebay_core::{
     AllowAll, AuditLog, CallerPolicy, ChangeConsumer, DecisionPages, Entitlements, EventLog,
     EventWake, EventWakeJob, FileStreams, HostRequestKind, INBOX_SURFACE, LibraryState, LiveBus,
@@ -193,9 +193,7 @@ impl ServerBuilder {
     /// Bootstraps or renames the org and synchronizes users-file people,
     /// removing absent people's credentials and memberships.
     pub async fn build(mut self) -> Result<Router> {
-        let mut checks = Checks::new(Vec::new());
-        let replay = self.config.check_parts(&mut checks.root());
-        checks.finish()?;
+        let replay = self.check_config()?;
         self.parts.insert(replay);
         let bases = self.validate_static()?;
         let (routers, ready, _, _) = self.assemble(bases).await?;
@@ -371,9 +369,7 @@ impl ServerBuilder {
     }
 
     async fn run_command(mut self, command: ServerCommand) -> Result<()> {
-        let mut checks = Checks::new(Vec::new());
-        self.config.check_parts(&mut checks.root());
-        checks.finish()?;
+        self.check_config()?;
         create_data_directory(&self.config.data_directory).with_context(|| {
             format!(
                 "could not create data_directory {}",
@@ -435,9 +431,7 @@ impl ServerBuilder {
     }
 
     async fn run_server(self) -> Result<()> {
-        let mut checks = Checks::new(Vec::new());
-        self.config.check_parts(&mut checks.root());
-        checks.finish()?;
+        self.check_config()?;
         self.validate_static()?;
         let mut listener_checks = Checks::new(Vec::new());
         self.config.check_listeners(&mut listener_checks.root());
@@ -465,9 +459,7 @@ impl ServerBuilder {
         listeners: ServerListeners,
         shutdown: impl Future<Output = ()> + Send,
     ) -> Result<()> {
-        let mut checks = Checks::new(Vec::new());
-        let replay = self.config.check_parts(&mut checks.root());
-        checks.finish()?;
+        let replay = self.check_config()?;
         self.parts.insert(replay);
         listeners.validate(&self.config.roles)?;
         let addresses = listeners.addresses()?;
@@ -514,13 +506,22 @@ impl ServerBuilder {
         }
     }
 
+    // A Host may offer fewer languages than Core, so its catalogs decide `default_language`.
+    fn check_config(&self) -> Result<Replay, SectionsError> {
+        let mut checks = Checks::new(Vec::new());
+        let catalogs = catalogs(self.host_catalogs);
+        let replay = self.config.check_parts(&mut checks.root(), &catalogs);
+        checks.finish()?;
+        Ok(replay)
+    }
+
     fn validate_static(&self) -> Result<Bases> {
         check_routes(&self.routes)?;
         openapi::check_openapi(&self.routes, self.openapi.as_ref())?;
         let bases = resolve_bases(&self.config.bases)?;
         check_public_routes(&self.routes, &bases)?;
         check_problem_codes(&self.problem_codes)?;
-        check_catalogs(&catalogs(self.host_catalogs), &self.config.default_language)?;
+        check_catalogs(&catalogs(self.host_catalogs))?;
         check_request_kinds(&self.request_kinds)?;
         check_widget_kinds(&self.widget_kinds)?;
         Ok(bases)
