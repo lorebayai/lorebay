@@ -572,6 +572,8 @@ export function FeedClient({
   }>();
   // Counts each time a filter opens.
   const [opened, setOpened] = useState(0);
+  // Restarts reconcile when Show changes view mid-refresh, since an active run cannot see it.
+  const [restarts, restart] = useState(0);
   const loadRequest = useRef<AbortController>(undefined);
   const refreshRequest = useRef<AbortController>(undefined);
   const reading = view.source !== data || Boolean(view.awaitingBulkRead);
@@ -902,7 +904,7 @@ export function FeedClient({
     return () => {
       controller.abort();
     };
-  }, [data]);
+  }, [data, restarts]);
 
   useLayoutEffect(
     () => () => {
@@ -948,7 +950,13 @@ export function FeedClient({
   async function markAll() {
     const position = view.bulk;
     const sender = marks.current;
-    if (!sender || !position || !applied || reading || optimistic.has("all"))
+    if (
+      !sender ||
+      !position ||
+      !applied ||
+      view.awaitingBulkRead ||
+      optimistic.has("all")
+    )
       return;
     cancelLoad();
     setOptimistic((before) => new Set([...before, "all"]));
@@ -1324,7 +1332,8 @@ export function FeedClient({
             void markAll();
           }
         : undefined,
-    markAllDisabled: !applied || reading || optimistic.has("all"),
+    markAllDisabled:
+      !applied || Boolean(view.awaitingBulkRead) || optimistic.has("all"),
     pending:
       pending.length ||
       (view.recoverBulk && view.nextBulk && shown.some(unseen))
@@ -1333,14 +1342,19 @@ export function FeedClient({
               ? `${pending.length.toString()} new · Show`
               : "Show",
             recovery: Boolean(view.recoverBulk),
-            disabled: !applied || reading || optimistic.has("all"),
+            disabled:
+              !applied ||
+              Boolean(view.awaitingBulkRead) ||
+              optimistic.has("all"),
             show: () => {
-              if (!applied || reading || optimistic.has("all")) return;
+              if (!applied || view.awaitingBulkRead || optimistic.has("all"))
+                return;
               cancelLoad();
               let unseenCount = 0;
               const next = combine(pending, shown).filter(
                 (row) => space || !row.unseen || ++unseenCount <= 50,
               );
+              const refreshing = view.source !== data;
               draw({
                 ...view,
                 shown: next,
@@ -1348,9 +1362,16 @@ export function FeedClient({
                 head: next[0]?.card,
                 bulk: view.nextBulk,
                 recoverBulk: false,
-                relatedIds: data.relatedIds.filter((id) => access.has(id)),
+                relatedIds: view.source.relatedIds.filter((id) =>
+                  access.has(id),
+                ),
               });
-              if (data.asOf && !view.nextBulk) refresh();
+              if (refreshing) {
+                refreshRequest.current?.abort();
+                restart((n) => n + 1);
+              } else if (data.asOf && !view.nextBulk) {
+                refresh();
+              }
             },
           }
         : undefined,
