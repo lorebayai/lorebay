@@ -1,15 +1,15 @@
 use lorebay_core::{
     Caller, ConfirmGoalOutcome, Goal, GoalConfirm, GoalConfirmation, GoalError, GoalNotYetAnswer,
-    GoalQuery, GoalState, PersonRequestStatus, PersonRequestTarget, TaskState,
-    WaitingRequestFilters, archive_space, confirm_goal, deliver_ordinary_arrivals, list_arrivals,
-    list_goals, list_waiting_requests, not_yet_goal, read_person_request, reopen_goal,
-    restore_space, set_goal, withdraw_person_request,
+    GoalQuery, GoalState, NewRound, NewRoundFinding, PersonRequestStatus, PersonRequestTarget,
+    TaskState, WaitingRequestFilters, add_round, archive_space, confirm_goal,
+    deliver_ordinary_arrivals, list_arrivals, list_goals, list_waiting_requests, not_yet_goal,
+    read_person_request, reopen_goal, restore_space, set_goal, withdraw_person_request,
 };
 use serde_json::{Value, json};
 
 use super::findings::{Team, goal, pass, pass_fail, record, start, team, try_record};
 use super::health::tick;
-use super::pursuit::{arrivals, assert_refused, disconnect, read, release};
+use super::pursuit::{arrivals, assert_refused, at, disconnect, read, release};
 use super::tasks::{start as start_task, try_plan};
 use super::*;
 use crate::isolation::other_tenant;
@@ -277,6 +277,28 @@ async fn lost_pass_turns_achievement_stale() {
             "request.already_stale",
             &format!("Nothing was recorded. {key} went stale: G-1's C-1 lost its pass."),
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn round_finding_opens_achievement_for_goal_owner() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("The release is usable")]).await;
+        let round = NewRound {
+            headline: "Checked the release".into(),
+            findings: vec![NewRoundFinding {
+                check: "C-1".into(),
+                finding: pass(),
+            }],
+            ..NewRound::default()
+        };
+        t.state
+            .run_write(async |write| add_round(write, &t.quill, at("G-1"), round.clone()).await)
+            .await
+            .unwrap();
+        assert_eq!(goal(f, &t).await.waiting[0].kind, "achievement");
     })
     .await;
 }
