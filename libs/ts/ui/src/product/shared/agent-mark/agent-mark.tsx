@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -7,6 +8,7 @@ import { Tile, type TileProps } from "../../../primitives/tile";
 import { partClassName } from "../../../styles/part-class-name";
 import { InlineOverflow } from "../../../styles/inline-overflow";
 import { HarnessLogo, type HarnessProvenance } from "../../agents/harness-logo";
+import { agentNameForReader } from "../agent-name";
 import { StatusLabel, type StatusState } from "../status-label";
 import styles from "./agent-mark.module.css";
 
@@ -22,9 +24,11 @@ export type AgentMarkProps = Omit<PartProps<"span">, "children"> & {
   stacked?: boolean;
   harness?: string;
   provenance?: HarnessProvenance;
-  /** The sponsor's full name. The mark shows the first name or “you.” */
+  /** The sponsor's full name. Shown before the agent's name for other readers. */
   sponsor?: string;
+  sponsorId?: string;
   viewer?: string;
+  viewerId?: string;
   status?: {
     state: StatusState<"agent">;
     who?: string;
@@ -46,18 +50,27 @@ export function AgentMark({
   harness,
   provenance,
   sponsor,
+  sponsorId,
   viewer,
+  viewerId,
   status,
   nested = false,
   className,
   render,
   ...props
 }: AgentMarkProps) {
+  const t = useTranslations();
   const header = variant === "header";
   const picker = variant === "picker";
   const sponsorName = sponsor?.trim();
-  const sponsorLabel =
-    sponsorName === viewer ? "you" : sponsorName?.split(/\s+/u)[0];
+  const displayName = sponsorName
+    ? agentNameForReader(
+        t,
+        name,
+        { id: sponsorId, name: sponsorName },
+        viewerId || viewer ? { id: viewerId, name: viewer } : undefined,
+      )
+    : name;
   const showHarness =
     provenance !== "missing" &&
     (harness !== undefined || provenance !== undefined);
@@ -85,7 +98,7 @@ export function AgentMark({
                   className={styles.name}
                   scrollFromControl
                 >
-                  {name}
+                  {displayName}
                 </InlineOverflow>
                 {showHarness && (
                   <HarnessLogo
@@ -97,9 +110,6 @@ export function AgentMark({
                     size={header ? "header" : "row"}
                     className={styles.harness}
                   />
-                )}
-                {sponsorName && (
-                  <span className={styles.sponsor}>for {sponsorLabel}</span>
                 )}
                 {status && (
                   <StatusLabel

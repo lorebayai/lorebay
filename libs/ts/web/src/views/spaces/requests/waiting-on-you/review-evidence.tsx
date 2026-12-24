@@ -1,5 +1,6 @@
 "use client";
 
+import { agentNameForReader } from "@lorebay/ui/agent-name";
 import { useLocale, useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import {
@@ -557,12 +558,13 @@ function ProposedBy({
   at,
 }: {
   author: ReactNode;
-  person: string;
+  person?: string;
   at: string;
 }) {
   return (
     <p className={css.muted}>
-      Proposed by {author} for {person}
+      Proposed by {author}
+      {person ? ` for ${person}` : ""}
       {keepTogether(" · ")}
       <RelativeTime dateTime={at} />
     </p>
@@ -796,8 +798,17 @@ export function KnowledgeProposal({
             <>
               {actText(t, act)}
               {keepTogether(" · ")}
-              {proposalAuthor(proposer)}
-              {proposer.kind !== "person" && ` for ${proposer.for.name}`}
+              {proposer.kind === "agent" && proposer.vendor ? (
+                <AgentAuthor
+                  name={agentNameForReader(t, proposer.name, proposer.for)}
+                  tool={proposer.vendor.name}
+                />
+              ) : proposer.kind === "agent" ? (
+                agentNameForReader(t, proposer.name, proposer.for)
+              ) : (
+                proposalAuthor(proposer)
+              )}
+              {proposer.kind === "lorebay" && ` for ${proposer.for.name}`}
               {keepTogether(" · ")}
               <RelativeTime dateTime={proposer.at} />
             </>
@@ -1277,6 +1288,7 @@ export function GoalProposal({
       </section>
     );
   }
+  const t = useTranslations();
   const { change } = review;
   const { agent, for: person, at } = change.proposed_by;
   return (
@@ -1285,8 +1297,12 @@ export function GoalProposal({
         {keepTogether(`${change.title} · version ${String(change.version)}`)}
       </Title>
       <ProposedBy
-        author={<AgentAuthor name={agent.name} tool={agent.vendor.name} />}
-        person={person.name}
+        author={
+          <AgentAuthor
+            name={agentNameForReader(t, agent.name, person)}
+            tool={agent.vendor.name}
+          />
+        }
         at={at}
       />
       <p>

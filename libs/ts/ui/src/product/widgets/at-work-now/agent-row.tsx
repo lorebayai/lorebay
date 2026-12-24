@@ -10,6 +10,7 @@ import styles from "./agent-row.module.css";
 
 export interface AgentIdentity {
   name: string;
+  letter?: string;
   harness?: string;
   tone?: Exclude<TileProps["tone"], "inverse">;
 }
@@ -34,7 +35,7 @@ export function AgentFace({
         className={styles.tile}
         size={size === "roster" ? "md" : size === "home" ? "lg" : "sm"}
         tone={agent.tone}
-        letter={Array.from(agent.name)[0] ?? "?"}
+        letter={agent.letter ?? Array.from(agent.name)[0] ?? "?"}
       />
       {agent.harness && size !== "compact" && (
         <span className={styles.harness}>

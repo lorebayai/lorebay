@@ -1,3 +1,4 @@
+import { agentNameForReader } from "@lorebay/ui/agent-name";
 import type { Translate } from "@lorebay/ui/messages";
 import type { z } from "zod";
 
@@ -145,14 +146,30 @@ function reviewRowFields(
   };
 }
 
-function rowAgent(summary: TaskSummary): Pick<Task, "agent" | "agentInfo"> {
-  const [name, vendor] =
-    summary.agent_name === null
-      ? [summary.planner_agent_name, summary.planner_agent_vendor]
-      : [summary.agent_name, summary.agent_vendor];
+function rowAgent(
+  t: Translate,
+  summary: TaskSummary,
+  readerId?: string,
+): Pick<Task, "agent" | "agentInfo"> {
+  const isHolder = summary.agent_name !== null;
+  const bare = isHolder ? summary.agent_name : summary.planner_agent_name;
+  const vendor = isHolder ? summary.agent_vendor : summary.planner_agent_vendor;
+  const sponsor = isHolder
+    ? (summary.agent_sponsor ?? {
+        id: summary.person_id,
+        name: summary.person,
+      })
+    : (summary.planner_agent_sponsor ??
+      (summary.planner ? { name: summary.planner } : undefined));
+  const agent = bare
+    ? agentNameForReader(t, bare, sponsor, readerId ? { id: readerId } : undefined)
+    : summary.person;
   return {
-    agent: name ?? summary.person,
-    agentInfo: { harness: name === null ? undefined : vendor?.name },
+    agent,
+    agentInfo: {
+      harness: bare === null ? undefined : vendor?.name,
+      letter: bare ? Array.from(bare.trim())[0] : undefined,
+    },
   };
 }
 
@@ -161,6 +178,7 @@ export function taskRow(
   summary: TaskSummary,
   spaceId: string,
   now: number,
+  readerId?: string,
 ): Task {
   const group = viewGroup(summary.group);
   const latest = summary.latest_checkpoint;
@@ -174,7 +192,7 @@ export function taskRow(
     title: summary.title,
     spaceId,
     group,
-    ...rowAgent(summary),
+    ...rowAgent(t, summary, readerId),
     sponsor: summary.person,
     parentId: summary.parent?.task_id,
     version: summary.attempt,

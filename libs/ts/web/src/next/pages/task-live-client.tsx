@@ -416,7 +416,12 @@ export function TaskLiveClient({
             ? {
                 id: request.id,
                 title: requestWording(request),
-                asker: requester(request, { name: live.agent }).name,
+                asker: requester(
+                  request,
+                  { name: live.agent },
+                  t,
+                  reader,
+                ).name,
                 outcome:
                   settledBy &&
                   [

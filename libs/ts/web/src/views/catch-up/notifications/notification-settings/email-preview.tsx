@@ -1,3 +1,5 @@
+import { useTranslations } from "#translator";
+import { agentNameForReader } from "@lorebay/ui/agent-name";
 import { isReleased } from "../../../../capabilities";
 import {
   allowedRouteHref,
@@ -238,6 +240,11 @@ export function EmailPreview({
     mode === "request" &&
     !preferences.requestEmails &&
     preferences.digest.enabled;
+  const t = useTranslations();
+  const agentLabel =
+    agent.sponsor && agent.sponsor !== "you"
+      ? agentNameForReader(t, agent.name, agent.sponsor, recipient)
+      : agent.name;
   const showsMail = sends || showDigestFallback;
   const asksQuestion = request.kind === "Question";
   const needsAnswer =
@@ -275,7 +282,8 @@ export function EmailPreview({
               {sends && mode === "request" ? (
                 <>
                   <p className={styles.provenance}>
-                    {agent.name} ({agent.vendor}) for {agent.sponsor} ·{" "}
+                    {agentLabel} ({agent.vendor})
+                    {agent.sponsor === "you" ? " for you" : ""} ·{" "}
                     {space ?? organization} ·{" "}
                     {[request.target.objectKey, request.target.title]
                       .filter(Boolean)

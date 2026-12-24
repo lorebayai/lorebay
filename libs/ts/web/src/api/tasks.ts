@@ -90,6 +90,8 @@ export const taskVerdict = z.object({
 
 export type TaskVerdictResponse = z.output<typeof taskVerdict>;
 
+const agentPerson = z.object({ id: z.string(), name: z.string() });
+
 const taskSummaryFields = {
   parent: parentTask.nullable().optional(),
   task_id: z.string(),
@@ -110,11 +112,13 @@ const taskSummaryFields = {
   holder_id: z.string().nullable().optional(),
   agent_name: z.string().nullable(),
   agent_vendor: vendor.optional(),
+  agent_sponsor: agentPerson.optional(),
   holder: z.string().nullable().optional(),
   planner: z.string().nullable(),
   planner_agent_id: z.string().nullable().optional(),
   planner_agent_name: z.string().nullable(),
   planner_agent_vendor: vendor.optional(),
+  planner_agent_sponsor: agentPerson.optional(),
   last_activity_at: z.string(),
   review_request: taskWaitingRequest.nullable(),
   flags: taskFlags,
@@ -161,6 +165,7 @@ export const taskCheckpoint = z.object({
   at: z.string(),
   agent: z.object({ id: z.string(), name: z.string() }),
   agent_vendor: vendor.optional(),
+  agent_sponsor: agentPerson.optional(),
   headline: z.string(),
   body: z.string().nullable(),
   steps: z.object({ done: z.number().int(), of: z.number().int() }).nullable(),
@@ -192,6 +197,7 @@ const resultDeliverableFile = z.object({
   text: z.string().optional(),
   agent_id: z.string(),
   agent_name: z.string(),
+  agent_sponsor: agentPerson.optional(),
   size: z.number().int().optional(),
   version: z.number().int().positive().optional(),
   hash: z.string().optional(),
@@ -225,6 +231,7 @@ export const verifiedOutcome = z.object({
     id: z.string(),
     name: z.string(),
     vendor: vendor.optional(),
+    sponsor: agentPerson.optional(),
   }),
   evidence: z.string().nullable(),
   note: z.string().nullable(),
@@ -302,6 +309,7 @@ export const taskResultVersion = z.object({
   agent_id: z.string(),
   agent_name: z.string(),
   agent_vendor: vendor.optional(),
+  agent_sponsor: agentPerson.optional(),
   created_at: z.string(),
   review: z.enum(taskReviewStates),
   review_words: z.string(),
@@ -317,6 +325,7 @@ const storedTaskFile = z.object({
   key: z.string(),
   agent_id: z.string(),
   agent_name: z.string(),
+  agent_sponsor: agentPerson.optional(),
   file_name: z.string(),
   summary: z.string(),
   role: z.enum(["requested", "supporting"]),
@@ -350,6 +359,7 @@ const taskLink = z.object({
   state: z.enum(taskStates),
   agent_name: z.string().nullable(),
   agent_vendor: vendor.optional(),
+  agent_sponsor: agentPerson.optional(),
 });
 
 const taskDetail = z.object({
@@ -366,6 +376,7 @@ const taskDetail = z.object({
   state_changed_agent_id: z.string().nullable(),
   state_changed_agent_name: z.string().nullable(),
   state_changed_agent_vendor: vendor.optional(),
+  state_changed_agent_sponsor: agentPerson.optional(),
   result: taskResult.nullable(),
   result_version: z.number().int(),
   verdicts: z.array(taskVerdict),

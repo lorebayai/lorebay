@@ -1,6 +1,9 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import { agentNameForReader } from "@lorebay/ui/agent-name";
 import { AgentMark } from "@lorebay/ui/agent-mark";
+import type { Translate } from "@lorebay/ui/messages";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { FileShelf } from "@lorebay/ui/file-shelf";
 import { ProvenanceLine } from "@lorebay/ui/provenance-line";
@@ -219,17 +222,32 @@ function unanswered(ids: readonly string[], answers: readonly unknown[]) {
 }
 
 function actorOptions(
+  t: Translate,
   source: ActorSource,
   kind: "person" | "agent",
   spaceId?: string,
   keep?: string,
+  readerId?: string,
 ) {
-  // The second part tells apart people, or agents, who share a name.
-  const found = new Map<string, { name: string; detail?: string }>();
+  // People who share a name keep their username; agents always carry their person for others.
+  const found = new Map<
+    string,
+    { name: string; detail?: string; sponsor?: { id: string; name: string } }
+  >();
   for (const group of source) {
-    const add = (id: string, name: string, detail?: string) => {
+    const add = (
+      id: string,
+      name: string,
+      detail?: string,
+      sponsor?: { id: string; name: string },
+    ) => {
       if (spaceId && group.spaceId !== spaceId && id !== keep) return;
-      found.set(id, { name, detail: detail ?? found.get(id)?.detail });
+      const prev = found.get(id);
+      found.set(id, {
+        name,
+        detail: detail ?? prev?.detail,
+        sponsor: sponsor ?? prev?.sponsor,
+      });
     };
     for (const actor of group.actors) {
       if (actor.kind === kind)
@@ -237,19 +255,23 @@ function actorOptions(
           actor.id,
           actor.name,
           kind === "agent" ? actor.sponsor?.name : actor.username,
+          kind === "agent" ? (actor.sponsor ?? undefined) : undefined,
         );
       if (kind === "person" && actor.sponsor)
         add(actor.sponsor.id, actor.sponsor.name);
     }
   }
   const names = [...found.values()].map(({ name }) => name);
+  const reader = readerId ? { id: readerId } : undefined;
   return [...found]
-    .map(([value, { name, detail }]) => ({
+    .map(([value, { name, detail, sponsor }]) => ({
       value,
       label:
-        detail && names.indexOf(name) !== names.lastIndexOf(name)
-          ? `${name} · ${detail}`
-          : name,
+        kind === "agent"
+          ? agentNameForReader(t, name, sponsor ?? detail, reader)
+          : detail && names.indexOf(name) !== names.lastIndexOf(name)
+            ? `${name} · ${detail}`
+            : name,
     }))
     .sort((a, b) => a.label.localeCompare(b.label));
 }
@@ -262,6 +284,7 @@ function project(
   base: string,
   navigation: RouteNavigation,
   timeZone: string,
+  readerId?: string,
 ) {
   const scope = {
     namespace: navigation.namespace ?? "",
@@ -339,6 +362,8 @@ function project(
                       name: actor.name,
                       harness: actor.vendor && { harness: actor.vendor.name },
                       forName: actor.sponsor?.name,
+                      forId: actor.sponsor?.id,
+                      viewerId: readerId,
                     },
                   ]
                 : [
@@ -501,6 +526,7 @@ export function FeedClient({
   webBase,
   timeZone,
   viewerId,
+  readerId,
 }: {
   data: FeedData;
   scope: FeedScope;
@@ -511,7 +537,9 @@ export function FeedClient({
   webBase: string;
   timeZone: string;
   viewerId: string;
+  readerId?: string;
 }) {
+  const t = useTranslations();
   const router = useRouter();
   const refresh = useAppRefresh();
   const narrow = usePhone();
@@ -1135,7 +1163,7 @@ export function FeedClient({
   };
   const unread = new Set(shown.filter(unseen).map(({ card }) => card.id));
   const item = (card: FeedCard) =>
-    project(card, unread.has(card.id), webBase, nav, timeZone);
+    project(card, unread.has(card.id), webBase, nav, timeZone, readerId);
   const selected = [...shown.map(({ card }) => card), ...history].find(
     ({ id }) => id === selectedId,
   );
@@ -1189,15 +1217,24 @@ export function FeedClient({
     id,
     label: id === "person" ? "Person" : "Agent",
     single: true,
-    options: actorOptions(allActors, id, spaceId(query.space), query[id]),
+    options: actorOptions(
+      t,
+      allActors,
+      id,
+      spaceId(query.space),
+      query[id],
+      readerId,
+    ),
     optionsFor: space
       ? undefined
       : (value: Readonly<Record<string, readonly string[]>>) =>
           actorOptions(
+            t,
             allActors,
             id,
             spaceId(value.space?.[0]),
             value[id]?.[0],
+            readerId,
           ),
   }));
 

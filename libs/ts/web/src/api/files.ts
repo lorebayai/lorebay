@@ -87,6 +87,7 @@ export const spaceFileSummarySchema = z.object({
   agent_id: z.string(),
   agent_name: z.string(),
   agent_vendor: vendor.optional(),
+  agent_sponsor: z.object({ id: z.string(), name: z.string() }).optional(),
   size: z.number().int().nonnegative().optional(),
   scanned: z.boolean().optional(),
   version: z.number().int().positive().optional(),
@@ -227,6 +228,7 @@ const latestResultSchema = z.object({
     id: z.string(),
     name: z.string(),
     vendor: vendor.optional(),
+    sponsor: z.object({ id: z.string(), name: z.string() }).optional(),
   }),
   files: z.array(spaceFileSummarySchema).readonly(),
 });

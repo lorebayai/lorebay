@@ -1,4 +1,5 @@
 import { getLocale, getTranslations } from "next-intl/server";
+import { agentNameForReader } from "@lorebay/ui/agent-name";
 import type { Translate } from "@lorebay/ui/messages";
 import "server-only";
 
@@ -352,7 +353,15 @@ function waitingBar(
       : {}),
     ...(oneAsker
       ? {
-          actor: req.requester_agent_name ?? req.requested_by,
+          actor:
+            req.requester_agent_name && req.asker.kind === "agent"
+              ? agentNameForReader(
+                  t,
+                  req.requester_agent_name,
+                  { id: req.asker.sponsor, name: req.requested_by },
+                  viewerPersonId ? { id: viewerPersonId } : undefined,
+                )
+              : (req.requester_agent_name ?? req.requested_by),
           agent: Boolean(req.requester_agent_name),
           harness: harnessOf(req),
         }
@@ -769,7 +778,15 @@ export async function readKnowledgeReviewData({
         ).at(0) ?? "knowledge",
       age,
       hours,
-      agent: req.requester_agent_name ?? req.requested_by,
+      agent:
+        req.requester_agent_name && req.asker.kind === "agent"
+          ? agentNameForReader(
+              t,
+              req.requester_agent_name,
+              { id: req.asker.sponsor, name: req.requested_by },
+              viewerPersonId ? { id: viewerPersonId } : undefined,
+            )
+          : (req.requester_agent_name ?? req.requested_by),
       harness: harnessOf(req),
       sponsor: req.requested_by,
       ...(person ? { person } : {}),

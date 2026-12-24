@@ -1,5 +1,6 @@
 "use client";
 
+import { agentNameForReader } from "@lorebay/ui/agent-name";
 import { useLocale, useTranslations } from "#translator";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import type { KindActor } from "@lorebay/ui/kind-mark";
@@ -596,17 +597,37 @@ export function InboxClient({
   if (agentsFrom !== current) {
     setAgentsFrom(current);
     const next = new Map<string, string>();
-    function rememberAgent({ id, name }: { id: string; name: string }) {
-      next.set(id, name);
+    function rememberAgent(
+      { id, name }: { id: string; name: string },
+      sponsor?: { id: string; name: string },
+    ) {
+      next.set(
+        id,
+        sponsor
+          ? agentNameForReader(
+              t,
+              name,
+              sponsor,
+              reader ? { id: reader } : undefined,
+            )
+          : name,
+      );
     }
     for (const item of current.items) {
       if ("row" in item && item.row.asker.kind === "agent")
-        rememberAgent(item.row.asker);
+        rememberAgent(item.row.asker, {
+          id: item.row.asker.sponsor,
+          name: item.row.requested_by,
+        });
       if ("update" in item && item.update.agent)
         rememberAgent(item.update.agent);
     }
     for (const row of current.waiting?.items ?? [])
-      if (row.asker.kind === "agent") rememberAgent(row.asker);
+      if (row.asker.kind === "agent")
+        rememberAgent(row.asker, {
+          id: row.asker.sponsor,
+          name: row.requested_by,
+        });
     if (next.size) setAgentChoices(new Map([...agentChoices, ...next]));
   }
 
@@ -1514,6 +1535,7 @@ export function InboxClient({
       scope,
       time,
       focusedRequest?.row.id === raw.id ? focusedRequest : undefined,
+      reader,
     );
   const outcomeOf = (row: InboxRequest) => resolutionOutcome(t, row, reader);
   const actualRow = (raw: InboxRequest) =>

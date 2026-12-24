@@ -96,6 +96,7 @@ export function Face({
 
 export function Agent({
   name,
+  letter,
   label = false,
   small = false,
   prefix,
@@ -104,6 +105,7 @@ export function Agent({
   tint,
 }: {
   name: string;
+  letter?: string;
   label?: boolean;
   small?: boolean;
   prefix?: ReactNode;
@@ -124,7 +126,7 @@ export function Agent({
         <Tile
           tone={tone}
           size={small ? "sm" : "md"}
-          letter={(Array.from(name.trim())[0] ?? "?").toUpperCase()}
+          letter={(letter ?? Array.from(name.trim())[0] ?? "?").toUpperCase()}
           aria-hidden="true"
         />
         {!small && harness && (

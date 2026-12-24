@@ -1,3 +1,4 @@
+import { agentNameForReader } from "@lorebay/ui/agent-name";
 import type { Translate } from "@lorebay/ui/messages";
 import "server-only";
 
@@ -135,7 +136,7 @@ function waitingRequest(row: InboxRequest, context: HomeContext): Request {
     {
       namespace: context.namespace,
       namespaceId: context.namespaceId,
-      viewer: context.userId,
+      viewer: context.personId,
     },
     context.nowMs,
   );
@@ -442,7 +443,12 @@ function resultCard(
   return {
     id: result.task.task_id,
     title: result.task.title,
-    agent: result.agent.name,
+    agent: agentNameForReader(
+      context.t,
+      result.agent.name,
+      result.agent.sponsor,
+      { id: context.personId },
+    ),
     agentId: result.agent.id,
     harness: result.agent.vendor?.name,
     spaceId: result.space.id,

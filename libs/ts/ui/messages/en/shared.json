@@ -56,5 +56,6 @@
   "joinNames": {
     "separator": ", ",
     "pair": "{first} and {last}"
-  }
+  },
+  "agentOf": "{person}'s {agent}"
 }

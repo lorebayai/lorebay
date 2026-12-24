@@ -24,6 +24,7 @@ import { Button } from "../../../primitives/button";
 import { Tile } from "../../../primitives/tile";
 import { HarnessLogo } from "../../agents/harness-logo";
 import type { ActorIdentity } from "../../shared/actor-mark";
+import { agentNameForReader } from "../../shared/agent-name";
 import { StatusLabel } from "../../shared/status-label";
 import styles from "./knowledge-to-review.module.css";
 
@@ -97,10 +98,6 @@ function changes(count: number) {
   return `${number.format(count)} ${count === 1 ? "change" : "changes"}`;
 }
 
-function firstName(name: string) {
-  return name.trim().split(/\s+/u)[0];
-}
-
 function ProposerMark({ proposer }: { proposer: Person | Agent }) {
   const initial = Array.from(proposer.name.trim())[0] ?? "";
   if (proposer.kind === "agent") {
@@ -136,6 +133,7 @@ function BatchRow({
   readerId: string;
   onReview?: KnowledgeToReviewProps["onReview"];
 }) {
+  const t = useTranslations();
   const {
     proposer,
     space,
@@ -148,6 +146,12 @@ function BatchRow({
   const yours = waitingOn.id === readerId;
   const entries = entryTitles.join(", ");
   const sponsor = proposer.kind === "agent" ? proposer.sponsor : undefined;
+  const proposerName =
+    proposer.id === readerId && proposer.kind === "person"
+      ? "You"
+      : proposer.kind === "agent" && sponsor
+        ? agentNameForReader(t, proposer.name, sponsor, { id: readerId })
+        : proposer.name;
 
   return (
     <li className={styles.row}>
@@ -155,21 +159,11 @@ function BatchRow({
       <div className={styles.rowBody}>
         <p className={styles.meta}>
           <span>
-            <b>
-              {proposer.id === readerId && proposer.kind === "person"
-                ? "You"
-                : proposer.name}
-            </b>
+            <b>{proposerName}</b>
             {proposer.kind === "agent" && proposer.harness && (
               <>
                 {" "}
                 <HarnessLogo harness={proposer.harness} presentation="nested" />
-              </>
-            )}
-            {sponsor && (
-              <>
-                {" "}
-                for {sponsor.id === readerId ? "you" : firstName(sponsor.name)}
               </>
             )}
           </span>
@@ -195,7 +189,7 @@ function BatchRow({
         <Button
           className={styles.review}
           size="sm"
-          aria-label={`Review ${changes(changeCount)} in ${space.name} from ${proposer.name}`}
+          aria-label={`Review ${changes(changeCount)} in ${space.name} from ${proposerName}`}
           onClick={() => {
             onReview(batch);
           }}

@@ -33,6 +33,9 @@ export function requestActor(
 ) {
   return {
     ...actors[request.asker],
+    initial: request.who
+      ? actors[request.asker]?.initial
+      : (request.askerInitial ?? actors[request.asker]?.initial),
     name: request.who ?? actors[request.asker]?.name ?? request.asker,
   };
 }

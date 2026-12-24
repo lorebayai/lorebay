@@ -1,3 +1,4 @@
+import { agentNameForReader } from "@lorebay/ui/agent-name";
 import type { AvatarStackPerson } from "@lorebay/ui/avatar";
 
 import type { TaskDetail, TaskSummary } from "../../api/tasks";
@@ -45,7 +46,9 @@ export function liveTask(
     // A summary leaves out an unknown tool, so the first read's must not outlive it.
     ...(header.summary && {
       agent_vendor: header.summary.agent_vendor,
+      agent_sponsor: header.summary.agent_sponsor,
       planner_agent_vendor: header.summary.planner_agent_vendor,
+      planner_agent_sponsor: header.summary.planner_agent_sponsor,
     }),
     parent: header.summary?.parent ?? detail.parent,
     started_at: header.started_at ?? detail.started_at,
@@ -213,16 +216,21 @@ interface Named {
   harness?: string;
 }
 
-function liveAgent(task: TaskSummary): Named {
-  const { name, harness } = taskAgent(task);
+function liveAgent(
+  task: TaskSummary,
+  clock?: TaskReading,
+  reader?: string,
+): Named {
+  const { name, harness } = taskAgent(task, clock?.t, reader);
   return name ? { name, harness } : { name: task.person };
 }
 
 function record(
   row: OutlineObject,
   agent: Named,
-  clock: TaskClock,
+  clock: TaskReading,
   checks: ReadonlyMap<string, string>,
+  reader?: string,
 ): TaskLiveRecord | undefined {
   const base = {
     id: recordKey(row),
@@ -236,7 +244,7 @@ function record(
       return {
         ...base,
         kind: "event",
-        ...actorOf(requester(row.record, agent)),
+        ...actorOf(requester(row.record, agent, clock.t, reader)),
         title: requestWording(row.record),
         mark: isReview(row.record)
           ? "Review asked"
@@ -308,7 +316,12 @@ function record(
         ...base,
         kind: "event",
         ...actorOf({
-          name: row.record.agent_name,
+          name: agentNameForReader(
+            clock.t,
+            row.record.agent_name,
+            row.record.agent_sponsor ?? { name: row.record.person },
+            reader ? { id: reader } : undefined,
+          ),
           harness: row.record.agent_vendor?.name,
         }),
         title:
@@ -332,7 +345,12 @@ function record(
         // A file record opens the version it saved, not the result's.
         revision: row.record.version ?? 1,
         ...actorOf({
-          name: row.record.agent_name,
+          name: agentNameForReader(
+            clock.t,
+            row.record.agent_name,
+            row.record.agent_sponsor,
+            reader ? { id: reader } : undefined,
+          ),
           harness: row.record.agent_vendor?.name,
         }),
         title: row.record.title,
@@ -387,9 +405,10 @@ function sceneChapters(
   index: Outline | null,
   open: OpenChapter,
   agent: Named,
-  clock: TaskClock,
+  clock: TaskReading,
   chapterHref: (chapter: number) => string | undefined,
   task: TaskDetail,
+  reader?: string,
 ): TaskLiveChapter[] {
   const body = open.body;
   const headings = new Map(
@@ -424,7 +443,9 @@ function sceneChapters(
           checkpoint?.kind === "checkpoint"
             ? (checkpoint.record.body ?? undefined)
             : undefined,
-        records: own.flatMap((row) => record(row, agent, clock, checks) ?? []),
+        records: own.flatMap(
+          (row) => record(row, agent, clock, checks, reader) ?? [],
+        ),
         notes: own.flatMap((row) =>
           row.kind === "open_note" ? [row.record.text] : [],
         ),
@@ -455,9 +476,10 @@ function questions(
   agent: Named,
   clock: TaskReading,
   taskHref: string,
+  reader?: string,
 ): TaskLiveQuestion[] {
   return requests.map((request) => {
-    const asker = requester(request, agent);
+    const asker = requester(request, agent, clock.t, reader);
     const words = request.words;
     const title = requestWording(request);
     return {
@@ -623,8 +645,16 @@ export function projectLiveScene({
   fileHref: FileSource["fileHref"];
 }): TaskLiveScene {
   const task = liveTask(detail, index);
-  const agent = liveAgent(task);
-  const chapters = sceneChapters(index, open, agent, clock, chapterHref, task);
+  const agent = liveAgent(task, clock, reader);
+  const chapters = sceneChapters(
+    index,
+    open,
+    agent,
+    clock,
+    chapterHref,
+    task,
+    reader,
+  );
   const waits = index?.header?.waits ?? [];
   const terminal =
     task.state === "done" ||
@@ -668,7 +698,13 @@ export function projectLiveScene({
     version: task.result_version || undefined,
     steps: steps ? { done: steps.done, total: steps.of } : undefined,
     tested: task.result
-      ? projectTested(task.result.verified, agent.name, clock, agent.harness)
+      ? projectTested(
+          task.result.verified,
+          agent.name,
+          clock,
+          agent.harness,
+          reader,
+        )
       : [],
     chapters,
     files: shelfFiles(
@@ -676,7 +712,7 @@ export function projectLiveScene({
       [...(index?.objects ?? []), ...(open.body?.objects ?? [])],
       { task, clock, download, fileHref },
     ),
-    requests: questions(task, waits, agent, clock, taskHref),
+    requests: questions(task, waits, agent, clock, taskHref, reader),
     children: children(task, index, open, childHref),
     canSuggest: false,
     canReview: false,

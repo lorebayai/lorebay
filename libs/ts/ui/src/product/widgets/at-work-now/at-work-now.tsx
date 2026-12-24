@@ -3,15 +3,16 @@
 import { useTranslations } from "#translator";
 import { Activity, FileText } from "lucide-react";
 import { useState } from "react";
+import type { Translate } from "../../../../messages";
 import { CountStrip } from "../../../patterns/count-strip";
 import {
   WidgetFrame,
   type WidgetFrameProps,
 } from "../../../patterns/widget-frame";
-import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Tag } from "../../../primitives/tag";
 import { Tile, type TileProps } from "../../../primitives/tile";
 import { HarnessLogo } from "../../agents/harness-logo";
+import { agentNameForReader } from "../../shared/agent-name";
 import { StatusLabel } from "../../shared/status-label";
 import { TasksEnded, type AtWorkNowDay } from "./tasks-ended";
 import styles from "./at-work-now.module.css";
@@ -31,6 +32,7 @@ type Age = { minutes: number; label: string };
 export interface AtWorkNowAgent {
   id: string;
   name: string;
+  letter?: string;
   harness?: string;
   tone?: Exclude<TileProps["tone"], "inverse">;
   sponsor?: Person;
@@ -120,11 +122,14 @@ function compareAgents(a: AtWorkNowRecord, b: AtWorkNowRecord) {
   );
 }
 
-function sponsorOf(agent: AtWorkNowAgent, viewer?: Person) {
-  if (!agent.sponsor) return null;
-  return agent.sponsor.id === viewer?.id
-    ? "you"
-    : agent.sponsor.name.split(/\s+/u)[0];
+function agentDisplayName(
+  t: Translate,
+  agent: AtWorkNowAgent,
+  viewer?: Person,
+) {
+  return agent.sponsor
+    ? agentNameForReader(t, agent.name, agent.sponsor, viewer)
+    : agent.name;
 }
 
 const emptyState = {
@@ -183,7 +188,9 @@ function WorkRow({
   viewer: AtWorkNowProps["viewer"];
   onOpen: AtWorkNowProps["onOpen"];
 }) {
+  const t = useTranslations();
   const { agent } = record;
+  const displayName = agentDisplayName(t, agent, viewer);
   const status = <WorkStatus record={record} viewer={viewer} />;
   const update =
     record.state === "review" && record.file ? (
@@ -199,32 +206,19 @@ function WorkRow({
     <>
       <Tile
         aria-hidden="true"
-        letter={Array.from(agent.name)[0] ?? ""}
+        letter={agent.letter ?? Array.from(agent.name)[0] ?? ""}
         tone={agent.tone}
         size="sm"
       />
       <span className={styles.rowText}>
         <span className={styles.byline}>
           <span className={styles.agent}>
-            <strong>{agent.name}</strong>
+            <strong>{displayName}</strong>
             {agent.harness && (
               <HarnessLogo
                 harness={agent.harness}
                 presentation={onOpen ? "nested" : undefined}
               />
-            )}
-            {!compact && agent.sponsor && (
-              <Avatar
-                size="xs"
-                className={styles.sponsor}
-                role="img"
-                aria-label={`Sponsored by ${agent.sponsor.name}`}
-                title={agent.sponsor.name}
-              >
-                <AvatarFallback>
-                  {Array.from(agent.sponsor.name)[0]}
-                </AvatarFallback>
-              </Avatar>
             )}
           </span>
           {!compact && namesGoal && (
@@ -271,22 +265,22 @@ function JoinedRow({
   entry: Extract<AtWorkNowPresence, { state: "joined" }>;
   viewer?: Person;
 }) {
+  const t = useTranslations();
   const { agent } = entry;
-  const sponsor = sponsorOf(agent, viewer);
+  const displayName = agentDisplayName(t, agent, viewer);
   return (
     <li className={styles.row} data-compact>
       <Tile
         aria-hidden="true"
-        letter={Array.from(agent.name)[0] ?? ""}
+        letter={agent.letter ?? Array.from(agent.name)[0] ?? ""}
         tone={agent.tone}
         size="sm"
       />
       <div className={styles.rowText}>
-        <p className={styles.update}>{agent.name} joined · no task yet</p>
-        {(agent.harness || sponsor) && (
+        <p className={styles.update}>{displayName} joined · no task yet</p>
+        {agent.harness && (
           <div className={styles.byline}>
-            {agent.harness && <HarnessLogo harness={agent.harness} />}
-            {sponsor && <span className={styles.goal}>for {sponsor}</span>}
+            <HarnessLogo harness={agent.harness} />
           </div>
         )}
       </div>
@@ -382,7 +376,10 @@ export function AtWorkNow({
   );
   const quiet = [
     ...new Map(
-      scopedPresence.map(({ agent }) => [agent.id, agent.name]),
+      scopedPresence.map(({ agent }) => [
+        agent.id,
+        agentDisplayName(t, agent, viewer),
+      ]),
     ).values(),
   ];
   const history =

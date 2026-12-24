@@ -1,3 +1,4 @@
+import { agentNameForReader } from "@lorebay/ui/agent-name";
 import type { AtWorkNowRecord } from "@lorebay/ui/at-work-now";
 import type { LatestResult } from "@lorebay/ui/latest-results";
 import type { Translate } from "@lorebay/ui/messages";
@@ -87,7 +88,7 @@ async function readWaiting(context: OverviewContext) {
   const scope = {
     namespace: context.namespace,
     namespaceId: context.namespaceId,
-    viewer: context.userId,
+    viewer: context.personId,
   };
   const clock = new Intl.DateTimeFormat("en-GB", {
     hour: "2-digit",
@@ -136,13 +137,17 @@ function atWork(
 ): AtWorkNowRecord | undefined {
   const { id, name, harness } = taskAgent(task);
   if (!id || !name) return undefined;
+  const sponsor =
+    task.state === "planned" && task.planner_agent_name !== null
+      ? task.planner_agent_sponsor
+      : (task.agent_sponsor ?? { id: task.person_id, name: task.person });
   const record = {
     id: task.key,
     space: context.space,
     agent: {
       ...agentMark(id, name),
       harness,
-      sponsor: { id: task.person_id, name: task.person },
+      sponsor,
     },
     age: age(context, task.last_activity_at),
     headline: task.latest_checkpoint?.headline ?? task.title,
@@ -238,6 +243,12 @@ async function readResults(context: OverviewContext) {
       space,
       agent: {
         ...agentMark(result.agent.id, result.agent.name),
+        name: agentNameForReader(
+          context.t,
+          result.agent.name,
+          result.agent.sponsor,
+          { id: context.personId },
+        ),
         harness: result.agent.vendor?.name,
       },
       file: {

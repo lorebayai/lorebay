@@ -26,6 +26,9 @@ export type RequestRowAsker = {
   harness?: HarnessLogoProps["harness"];
   provenance?: HarnessLogoProps["provenance"];
   forName?: string;
+  forId?: string;
+  viewerId?: string;
+  viewer?: string;
 };
 
 export type RequestRowData = {
@@ -144,6 +147,9 @@ export function RequestRow({
             kind: "agent",
             name: asker.name,
             forName: asker.forName,
+            forId: asker.forId,
+            viewerId: asker.viewerId,
+            viewer: asker.viewer,
             harness:
               asker.harness || asker.provenance
                 ? { harness: asker.harness, provenance: asker.provenance }
