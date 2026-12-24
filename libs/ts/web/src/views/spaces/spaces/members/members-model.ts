@@ -4,6 +4,8 @@ import type { Request } from "../../requests/request";
 
 export const roles = ["Owner", "Admin", "Contributor", "Viewer"] as const;
 export type SpaceRole = (typeof roles)[number];
+export const withinCap = (role: SpaceRole, cap: SpaceRole) =>
+  roles.indexOf(role) >= roles.indexOf(cap);
 const roleNames: Readonly<Record<string, Parameters<Translate>[0]>> = {
   owner: "web.spaces.role.owner",
   admin: "web.spaces.role.admin",
@@ -78,7 +80,8 @@ export interface AddPersonCandidate {
   id: string;
   name: string;
   email: string;
-  capped?: boolean;
+  /** The highest role the server allows this person. */
+  cap?: { role: SpaceRole; setBy: string };
 }
 export type MemberChange = { kind: "remove" | "viewer" | "leave"; id: string };
 export type MemberDialog = MemberChange | { kind: "add" | "roles" };

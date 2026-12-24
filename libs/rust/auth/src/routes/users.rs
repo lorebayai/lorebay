@@ -6,7 +6,7 @@ use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
 use lorebay_core::{
     ListedDirectoryPerson, MAX_PEOPLE_FILTER_IDS, OrgRole, PageOptions, PeopleListOptions,
-    PeopleSort, read_namespace,
+    PeopleSort, SpaceRoleCap, SpaceRoleCaps, read_namespace,
 };
 use lorebay_http::{
     ApiTime, PageQuery, ProblemResponse, malformed, server_internal, validation_failed,
@@ -76,6 +76,9 @@ pub(crate) struct PeopleListParams {
     #[param(inline)]
     #[builder(default = None)]
     sort: Option<PeopleSortParam>,
+    /// A space's slug or ID: a caller who may add people to it also gets their caps.
+    #[builder(default = None)]
+    space: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -86,6 +89,7 @@ pub(crate) struct PeopleListQuery {
     person_ids: Option<BTreeSet<Uuid>>,
     role: Option<OrgRole>,
     sort: PeopleSort,
+    space: Option<String>,
 }
 
 impl PeopleListQuery {
@@ -96,6 +100,7 @@ impl PeopleListQuery {
             .role(self.role)
             .person_ids(self.person_ids)
             .sort(self.sort)
+            .space(self.space)
             .page(
                 PageOptions::builder()
                     .page_size(u64::from(self.page.limit()))
@@ -123,6 +128,8 @@ struct PeopleQueryBuilder {
     role: Option<OrgRole>,
     #[builder(default = None)]
     sort: Option<PeopleSort>,
+    #[builder(default = None)]
+    space: Option<String>,
     #[builder(default = false)]
     too_many_ids: bool,
 }
@@ -135,6 +142,8 @@ impl PeopleQueryBuilder {
             "find" => self.find = Some(value),
             "role" => self.push_role(&value),
             "sort" => self.push_sort(&value),
+            "space" if self.space.is_some() => self.push_duplicate("space"),
+            "space" => self.space = Some(value),
             "person_id" => self.push_person_id(&value),
             _ => {}
         }
@@ -226,6 +235,7 @@ impl PeopleQueryBuilder {
             person_ids: (self.person_id_count > 0).then_some(self.person_ids),
             role: self.role,
             sort: self.sort.unwrap_or_default(),
+            space: self.space,
         })
     }
 }
@@ -248,6 +258,22 @@ impl<S: Send + Sync> FromRequestParts<S> for PeopleListQuery {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct PersonRoleCap {
+    role: &'static str,
+    set_by: String,
+}
+
+impl From<SpaceRoleCap> for PersonRoleCap {
+    fn from(cap: SpaceRoleCap) -> Self {
+        Self::builder()
+            .role(cap.role.as_str())
+            .set_by(cap.set_by)
+            .build()
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct PersonListItem {
     id: String,
     username: String,
@@ -262,6 +288,10 @@ pub(crate) struct PersonListItem {
     agents: u64,
     #[schema(required = true)]
     photo: Option<String>,
+    /// The highest Space role the server allows this person, null without a cap; left out unless
+    /// the caller is an org admin or may add people to the named space.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    space_role_cap: Option<Option<PersonRoleCap>>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -312,7 +342,7 @@ pub(crate) async fn list(
     let items = users
         .items
         .into_iter()
-        .map(person_list_item)
+        .map(|item| person_list_item(item, users.space_role_caps))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Json(
         PeoplePage::builder()
@@ -323,7 +353,10 @@ pub(crate) async fn list(
     ))
 }
 
-fn person_list_item(item: ListedDirectoryPerson) -> Result<PersonListItem, ProblemResponse> {
+fn person_list_item(
+    item: ListedDirectoryPerson,
+    caps: SpaceRoleCaps,
+) -> Result<PersonListItem, ProblemResponse> {
     let role = item
         .role
         .as_deref()
@@ -347,5 +380,6 @@ fn person_list_item(item: ListedDirectoryPerson) -> Result<PersonListItem, Probl
         .left(left)
         .agents(item.agents)
         .photo(None)
+        .space_role_cap(caps.field(item.person.space_role_cap.map(PersonRoleCap::from)))
         .build())
 }

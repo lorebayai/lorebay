@@ -356,7 +356,7 @@ fn claim_task() -> (ToolName, Tool) {
 fn list_members() -> (ToolName, Tool) {
     tool(
         ToolName::ListMembers,
-        "List people by name with their agents, pending state and whole-space role counts. Filter by stored role, kind, words in names with q, or former membership. Pages count people; follow next_cursor with the same filters.",
+        "List people by name with their agents, pending state and whole-space role counts. A space_role_cap below a person's role is the role they have, and the counts and role filter go by it. Filter by role, kind, words in names with q, or former membership. Pages count people; follow next_cursor with the same filters.",
         paged(json!({
             "space_id": space_id(), "role":{"type":"string","enum":["owner","admin","contributor","viewer"]},
             "kind":{"type":"string","enum":["person","agent"]}, "q":{"type":"string","minLength":1,"maxLength":KEYWORD_MAX_CHARACTERS},
@@ -400,13 +400,14 @@ fn tool(
 fn list_people() -> (ToolName, Tool) {
     tool(
         ToolName::ListPeople,
-        "List people in this namespace with display names, usernames, org roles, join and departure times, and live sponsored-agent counts. Find by display name, never email. Filter by role or person_id, include former people with former, and order by name or role. Follow next_cursor with cursor and the same filters and sort to read the next page; total counts all matches.",
+        "List people in this namespace with display names, usernames, org roles, join and departure times, and live sponsored-agent counts. A space_role_cap is the highest space role a person can have; it is given to org admins' agents, and to others who send space_id for a space their person may add people to. Find by display name, never email. Filter by role or person_id, include former people with former, and order by name or role. Follow next_cursor with cursor and the same filters and sort to read the next page; total counts all matches.",
         paged(json!({
             "former": {"type":"boolean", "default":false},
             "find": {"type":"string", "description":"Find people by display name, never email address."},
             "role": {"type":"string", "enum":["admin", "member"]},
             "person_id": {"type":"array", "items":{"type":"string", "format":"uuid"}, "minItems":1, "maxItems":MAX_PEOPLE_FILTER_IDS, "description":"Filter to 1 to 100 canonical lowercase hyphenated person UUIDs."},
-            "sort": {"type":"string", "enum":["name", "role"], "default":"name"}
+            "sort": {"type":"string", "enum":["name", "role"], "default":"name"},
+            "space_id": {"type":"string", "description":"A space ID from list_spaces, to get space_role_cap where your person may add people to it."}
         })),
         &[],
         true,
