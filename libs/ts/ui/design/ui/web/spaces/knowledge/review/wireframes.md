@@ -40,6 +40,9 @@ asking for a redo. An out-of-date change keeps its text readable. Someone else's
 stands under You can also decide, never under Waiting on you, and its request
 stays in the Inbox with the same line.
 
+Taking a change back in the Inbox closes its record, says "You took this change
+back." above the list and moves focus to the Inbox heading.
+
 Stories in Storybook
 
 - Review · your own change
