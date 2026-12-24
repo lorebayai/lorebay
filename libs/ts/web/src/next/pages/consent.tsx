@@ -49,10 +49,11 @@ function safeTerms(
 
 function consentTool({ tool, data_terms }: SignInRequest): ConsentTool {
   const uri = tool.redirect_uri ? URL.parse(tool.redirect_uri) : null;
+  const host = uri?.hostname.replace(/\.+$/, "") ?? "";
   const local =
     uri &&
     (!["https:", "http:"].includes(uri.protocol) ||
-      ["127.0.0.1", "[::1]", "localhost"].includes(uri.hostname));
+      /^((.*\.)?localhost|127(\.\d+){3}|\[::1\])$/.test(host));
   return {
     name: tool.name,
     mark: tool.vendor.code ?? undefined,
@@ -60,7 +61,7 @@ function consentTool({ tool, data_terms }: SignInRequest): ConsentTool {
     returnsTo: uri
       ? local
         ? { kind: "computer" }
-        : { kind: "web", domain: uri.host }
+        : { kind: "web", domain: uri.port ? `${host}:${uri.port}` : host }
       : undefined,
     terms: safeTerms(data_terms, tool.vendor.name),
     documentHost: tool.document_host,
