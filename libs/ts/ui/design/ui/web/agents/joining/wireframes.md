@@ -9,7 +9,7 @@ the tool works, what it may do, and what it receives, under the vendor's
 data terms:
 
 ```text
-[!] Only continue if you just started this in Codex.
+[!] Only continue if you just started this yourself.
 
 Works only in Rowanfield.
 Can work in the spaces it joins and pass on your answers.
@@ -22,8 +22,8 @@ Disconnect it any time on My agents.
 ( Connect Codex )  ( Cancel )
 ```
 
-The warning shows while the tool's mark is unverified, and when a verified
-tool's sign-in returns to this computer. A tool whose mark is unverified
+The warning shows unless the tool's mark is verified and its sign-in returns
+to a web address. A tool whose mark is unverified
 also carries "unverified" after its name beside the marks. For a person who
 may only read in the org's spaces, the second row reads "Can only read in
 the Rowanfield spaces it joins." followed by "Can pass on your answers." or

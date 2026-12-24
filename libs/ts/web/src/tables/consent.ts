@@ -21,7 +21,7 @@ type ConsentWords = {
     review: string;
     verified: (tool: string) => string;
     unverifiedName: (tool: string) => string;
-    startedIt: (tool: string) => string;
+    startedIt: string;
     detailsFrom: (host: string) => string;
     signInReturnsTo: (domain: string) => string;
     signInReturnsHere: string;
@@ -76,8 +76,7 @@ type ConsentWords = {
     nothing: string;
   };
   connected: {
-    connect: (tool: string) => string;
-    addTool: (tool: string, agent: string) => string;
+    connect: (tool: string, namespace?: string) => string;
     addAgent: (agent: string) => string;
     lead: (tool: string) => string;
   };
@@ -118,7 +117,7 @@ export const consentWords = {
     review: "Review permissions",
     verified: (tool) => `${tool}, verified`,
     unverifiedName: (tool) => `${tool} · unverified`,
-    startedIt: (tool) => `Only continue if you just started this in ${tool}.`,
+    startedIt: "Only continue if you just started this yourself.",
     detailsFrom: (host) => `App details come from ${host}.`,
     signInReturnsTo: (domain) => `Sign-in returns to ${domain}.`,
     signInReturnsHere: "Sign-in returns to this computer.",
@@ -197,8 +196,10 @@ export const consentWords = {
     nothing: "Nothing was connected.",
   },
   connected: {
-    connect: (tool) => `${tool} is connected`,
-    addTool: (tool, agent) => `${tool} is on ${agent}'s connected tools`,
+    connect: (tool, namespace) =>
+      namespace
+        ? `${tool} is connected to ${namespace}`
+        : `${tool} is connected`,
     addAgent: (agent) => `${agent} is added`,
     lead: returnToTool,
   },

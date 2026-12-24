@@ -131,6 +131,8 @@ export type ConsentViewProps =
       state: "connected" | "canceled";
       tool: string;
       request: ConsentRequest;
+      /** The namespace's name, where the page still knows it. */
+      org?: string;
       continueHref?: string;
     }
   | {
@@ -223,10 +225,10 @@ function ConsentParties({
 }
 
 function ToolWarning({ tool }: { tool: ConsentTool }) {
-  if (tool.verified && tool.returnsTo?.kind !== "computer") return null;
+  if (tool.verified && tool.returnsTo?.kind === "web") return null;
   return (
     <Notice variant="tinted" tone="warning">
-      {words.startedIt(tool.name)}
+      {words.startedIt}
     </Notice>
   );
 }
@@ -674,20 +676,19 @@ function WrongAccount({
   );
 }
 
-function outcomeTitle(
-  state: "connected" | "canceled",
-  request: ConsentRequest,
-  tool: string,
-) {
+function outcomeTitle({
+  state,
+  request,
+  tool,
+  org,
+}: Extract<ConsentViewProps, { state: "connected" | "canceled" }>) {
   if (state === "canceled")
     return request.kind === "connect"
       ? consentWords.canceled.connect(tool)
       : consentWords.canceled.add;
-  if (request.kind === "add-tool")
-    return consentWords.connected.addTool(tool, request.agent.name);
   if (request.kind === "add-agent")
     return consentWords.connected.addAgent(request.agent.name);
-  return consentWords.connected.connect(tool);
+  return consentWords.connected.connect(tool, org);
 }
 
 function Stopped({ title, lead }: { title: string; lead: readonly string[] }) {
@@ -729,11 +730,7 @@ export function ConsentView(props: ConsentViewProps) {
           titleSize={success ? "headline" : "section"}
           brand={<Logo />}
           trust={success ? <Seal pose="approved" size="moment" /> : undefined}
-          title={
-            <h1 tabIndex={-1}>
-              {outcomeTitle(props.state, props.request, props.tool)}
-            </h1>
-          }
+          title={<h1 tabIndex={-1}>{outcomeTitle(props)}</h1>}
           primaryAction={
             props.continueHref && (
               <Button

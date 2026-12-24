@@ -159,16 +159,17 @@ function ConsentFlow({ state, outcome }: ConsentStoryProps) {
   const choosingNamespace = state === "choose-org";
   const options = waysInNamespaces(waysInFixture.demo);
   const selectedOrg = options.find(({ id }) => id === namespace);
+  const shownOrg = choosingNamespace
+    ? selectedOrg && {
+        name: selectedOrg.name,
+        initial: selectedOrg.letter,
+        tone: selectedOrg.tone,
+      }
+    : org;
   const prompt = {
     state: "prompt",
     tool,
-    org: choosingNamespace
-      ? selectedOrg && {
-          name: selectedOrg.name,
-          initial: selectedOrg.letter,
-          tone: selectedOrg.tone,
-        }
-      : org,
+    org: shownOrg,
     namespacePick: choosingNamespace
       ? { options, value: namespace, onChange: setNamespace }
       : undefined,
@@ -197,7 +198,12 @@ function ConsentFlow({ state, outcome }: ConsentStoryProps) {
       break;
     case "connected":
     case "canceled":
-      view = { state: screen, tool: tool.name, request };
+      view = {
+        state: screen,
+        tool: tool.name,
+        request,
+        org: shownOrg?.name,
+      };
       break;
     case "lapsed":
     case "loading":
