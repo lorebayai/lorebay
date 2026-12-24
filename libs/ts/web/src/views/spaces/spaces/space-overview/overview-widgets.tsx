@@ -124,8 +124,6 @@ type Waiting = {
     who: string;
     age: string;
     minutes?: number;
-    /** The asking agent's ID, which then keys its mark in `actors`. */
-    agentId?: string;
     /** The recipient's ID. */
     whoId?: string;
     /** The request behind the row, which makes the row a link to it. */
@@ -801,6 +799,8 @@ function WaitingOnPeople({
   } = data;
   const isReader = ({ who, whoId }: Waiting["others"][number]) =>
     readerId === undefined ? who === reader : whoId === readerId;
+  const actorOf = (askerId: string | undefined, asker: string) =>
+    (askerId === undefined ? undefined : actors[askerId]) ?? actors[asker];
   const people = new Map<string, { who: string; count: number }>();
   for (const other of others) {
     if (isReader(other)) continue;
@@ -867,7 +867,10 @@ function WaitingOnPeople({
         <>
           <p className={css.spread}>
             <span className={css.actor}>
-              <Identity actor={actors[question.asker]} name={question.asker} />{" "}
+              <Identity
+                actor={actorOf(question.askerId, question.asker)}
+                name={question.asker}
+              />{" "}
               asks
             </span>
             <span>
@@ -927,7 +930,7 @@ function WaitingOnPeople({
           }}
         >
           <Identity
-            actor={actors[reviewRequest.asker]}
+            actor={actorOf(reviewRequest.askerId, reviewRequest.asker)}
             name={reviewRequest.asker}
           />{" "}
           Review · <bdi>{reviewRequest.target.title}</bdi> ·{" "}
@@ -936,12 +939,15 @@ function WaitingOnPeople({
       )}
       {!phone &&
         size !== "S" &&
-        visible.map(({ id, agentId, agent, q, who, age, href }) => {
+        visible.map(({ id, agent, q, who, age, request, href }) => {
           const row = (
             <>
               <span className={css.actor}>
-                <Identity actor={actors[agentId ?? agent]} name={agent} /> {q} ·
-                for {who}
+                <Identity
+                  actor={actorOf(request?.askerId, agent)}
+                  name={agent}
+                />{" "}
+                {q} · for {who}
               </span>
               <span>
                 <bdi>{age}</bdi>

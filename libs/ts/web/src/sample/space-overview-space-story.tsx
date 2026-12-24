@@ -100,6 +100,8 @@ function waitingRecords(people: SpaceDataStoryProps["people"]) {
         id: `R-${String(60 + index)}`,
         kind: source.kind,
         asker: by.name,
+        askerId: by.id,
+        askerHarness: asker.harness,
         question: source.q,
         minutes,
         age: ageText(englishTranslator, minutes),
@@ -206,7 +208,6 @@ export function SpaceDataStory({
           id: request.id,
           preview: false,
           agent: agent.name,
-          agentId: agent.id,
           q: request.question,
           who: recipient.name,
           whoId: recipient.id,
@@ -434,11 +435,10 @@ export function SpaceDataStory({
                 title: "Waiting on people",
                 widgetKind: "waiting",
                 people: {
-                  records: records.map(({ request, recipient, agent }) => ({
+                  records: records.map(({ request, recipient }) => ({
                     request,
                     person: recipient.id === elena.id ? "You" : recipient.name,
                     personId: recipient.id,
-                    agent,
                     canDecide: recipient.id !== elena.id,
                     href: request.target.href,
                   })),

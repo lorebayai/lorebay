@@ -36,8 +36,6 @@ export type PeopleRequest = {
   person: string;
   /** The recipient's ID. It decides who is who, and `person` is only shown. */
   personId?: string;
-  /** The asking agent, or null where a person asks. Without it, `request.asker` names the agent. */
-  agent?: { id: string; name: string } | null;
   goal?: string;
   canDecide?: boolean;
   href?: string;
@@ -160,6 +158,8 @@ export function PeoplePanel({
   const filters = view?.filters ?? localFilters;
   const setGroupBy = view?.onGroup ?? setLocalGroup;
   const setFilters = view?.onFilters ?? setLocalFilters;
+  // Only an agent's request has an `askerId`, so where records have them a record without one is a person's.
+  const agentsById = source.some(({ request }) => request.askerId);
   const fields = [
     ...(isSpace
       ? hasGoals
@@ -182,12 +182,12 @@ export function PeoplePanel({
     {
       id: "agent",
       label: "Agent",
-      read: ({ agent, request }: PeopleRequest) =>
-        agent === undefined
-          ? named(request.asker)
-          : agent
-            ? { value: agent.id, label: agent.name }
-            : undefined,
+      read: ({ request: { asker, askerId } }: PeopleRequest) =>
+        askerId
+          ? { value: askerId, label: asker }
+          : agentsById
+            ? undefined
+            : named(asker),
     },
     {
       id: "kind",
