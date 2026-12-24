@@ -3150,6 +3150,7 @@ pub enum WriteOperation {
     ReturnTask,
     ReviewTask,
     RevisePersonRequest,
+    RevisePlan,
     RevokeExports,
     RollBackKnowledgeEntry,
     RotateJoinCode,

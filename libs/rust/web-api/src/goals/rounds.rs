@@ -42,6 +42,10 @@ pub(crate) struct RoundRequest {
     #[serde(default)]
     #[builder(default = Vec::new())]
     used: Vec<RoundUsedRequest>,
+    /// Optional one-line handover read-back of the goal's current plan.
+    #[serde(default)]
+    #[builder(default = None)]
+    plan_read_back: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -104,6 +108,7 @@ impl From<RoundRequest> for NewRound {
             found: value.found.into_iter().map(Into::into).collect(),
             findings: value.findings.into_iter().map(Into::into).collect(),
             used: value.used.into_iter().map(Into::into).collect(),
+            plan_read_back: value.plan_read_back,
         }
     }
 }

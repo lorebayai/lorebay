@@ -9,12 +9,14 @@ use uuid::Uuid;
 
 use super::change::{goal_key, require_state};
 use super::confirmation::waiting_goals;
+use super::findings::readable_goal;
 use super::health;
 use super::input::invalid;
+use super::plan::pursuit_plan_and_say;
 use super::read::render;
 use super::verifying::verifies;
 use super::words::api_time;
-use super::{GoalAgent, GoalError, GoalPursuer, GoalReleased, GoalWrite};
+use super::{GoalAgent, GoalError, GoalPursuer, GoalReleased, GoalWrite, PursuedGoal};
 use crate::domain::agent_members::AgentMembershipError;
 use crate::domain::agent_names::{agent_name, agent_names};
 use crate::domain::id::primary_key;
@@ -208,7 +210,7 @@ pub async fn pursue_goal(
     write: &mut Write<'_>,
     caller: &Caller,
     target: PursuitTarget<'_>,
-) -> Result<GoalWrite, GoalError> {
+) -> Result<PursuedGoal, GoalError> {
     let (space, row) = enter(write, caller, target, WriteOperation::PursueGoal).await?;
     require_state(write, &row).await?;
     let agent = require_stored_id(caller.agent()?)?;
@@ -224,13 +226,7 @@ pub async fn pursue_goal(
             return Err(already_pursued(write, caller, &row).await?);
         }
         write.finish_without_record();
-        return render(
-            (write.transaction(), write.state(), caller),
-            row,
-            &space,
-            None,
-        )
-        .await;
+        return render_pursued(write, caller, row, &space).await;
     }
     let now = health::now(write)?;
     let started = insert_pursuit(write, caller, &row, (agent, now)).await?;
@@ -245,13 +241,99 @@ pub async fn pursue_goal(
         vec![object_refs("goal", row.id, Some(row.space_id))],
         metadata,
     );
-    render(
-        (write.transaction(), write.state(), caller),
-        updated,
-        &space,
-        None,
-    )
-    .await
+    render_pursued(write, caller, updated, &space).await
+}
+
+/// Reads the goal with its plan and handover instruction, as a repeated `pursue_goal` answers.
+pub async fn read_pursuit(
+    state: &LibraryState,
+    caller: &Caller,
+    goal: &str,
+) -> Result<PursuedGoal, GoalError> {
+    state
+        .run_read(
+            caller,
+            "get_goal",
+            CallTarget::Object(TargetKind::Goal, goal),
+            async |handle| {
+                let tx = handle.transaction();
+                let (row, space) = readable_goal(handle, caller, goal).await?;
+                build_pursued_goal((tx, state, caller), row, &space).await
+            },
+        )
+        .await
+}
+
+async fn render_pursued(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: space_goal::Model,
+    space: &AuthorizedSpace,
+) -> Result<PursuedGoal, GoalError> {
+    build_pursued_goal((write.transaction(), write.state(), caller), row, space).await
+}
+
+async fn build_pursued_goal(
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    row: space_goal::Model,
+    space: &AuthorizedSpace,
+) -> Result<PursuedGoal, GoalError> {
+    let goal = render((tx, state, caller), row.clone(), space, None).await?;
+    let (current, previous) = latest_two_pursuits((tx, state), &caller.tenant_id, row.id).await?;
+    let (plan, say) = match current.filter(|c| c.row.ended_at.is_none()) {
+        Some(current) => {
+            pursuit_plan_and_say(tx, state, &row, (&current, previous.as_ref())).await?
+        }
+        None => (None, None),
+    };
+    Ok(PursuedGoal { goal, plan, say })
+}
+
+async fn latest_two_pursuits(
+    (tx, state): (&DatabaseTransaction, &LibraryState),
+    tenant: &str,
+    goal_id: Uuid,
+) -> Result<(Option<Pursuit>, Option<Pursuit>), GoalError> {
+    let mut rows = GoalPursuitRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goal(goal_id)
+        .await?;
+    if rows.is_empty() {
+        return Ok((None, None));
+    }
+    rows.sort_by(|a, b| {
+        (b.ended_at.is_none(), b.started_at, b.id).cmp(&(a.ended_at.is_none(), a.started_at, a.id))
+    });
+    rows.truncate(2);
+    let spaces: Vec<_> = rows.iter().map(|r| r.space_id).collect();
+    let agent_ids = unique_uuids(&rows.iter().map(|r| r.agent_id).collect::<Vec<_>>());
+    let agents = named_agents((tx, state), tenant, &unique_uuids(&spaces), &agent_ids).await?;
+    let sponsor_ids: Vec<_> = rows
+        .iter()
+        .map(|r| r.sponsor_person_id.to_string())
+        .collect();
+    let sponsors = people_names(tx, tenant, &sponsor_ids).await?;
+    let mut built = rows
+        .into_iter()
+        .map(|row| {
+            let agent = agents
+                .get(&row.agent_id)
+                .ok_or_else(|| anyhow::anyhow!("Missing pursuit agent"))?
+                .clone();
+            let sponsor = sponsors
+                .get(&row.sponsor_person_id.to_string())
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("Missing pursuit sponsor"))?;
+            Ok(Pursuit {
+                row,
+                agent,
+                sponsor,
+            })
+        })
+        .collect::<Result<Vec<_>, GoalError>>()?;
+    let mut iter = built.drain(..);
+    Ok((iter.next(), iter.next()))
 }
 
 /// Ends a goal's pursuit, for its pursuing agent, the goal's owner or the agent's sponsor.

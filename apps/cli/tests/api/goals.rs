@@ -917,3 +917,104 @@ async fn assert_cli_doing_now(server: &Server, space: &str) {
     assert_success(&shown_json);
     assert_eq!(body(&shown_json)["doing_now"], web_goal["doing_now"]);
 }
+
+#[tokio::test]
+async fn goal_plan_and_pursue_from_the_terminal() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Ops").await;
+    assert_success(&set(&server, &space, &["--check", "The export opens"]).await);
+    let quill_tok = server.agent("Quill").await;
+    let quill_id = find_agent_id(&server, "Quill").await;
+    let env_q = agent_shell(
+        &server,
+        Some(&quill_tok),
+        (Some(quill_id.as_str()), Some(space.as_str())),
+        "p1",
+    )
+    .await;
+    assert_success(&run_shell(&server, &env_q, &["goal", "pursue", "G-1"]).await);
+    let file = server.directory.path().join("plan.json");
+    let payload = json!({
+        "base": 0,
+        "items": [{"title": "Draft", "brief": "Draft copy.", "verifies": ["C-1"]}]
+    });
+    assert!(fs::write(&file, payload.to_string()).is_ok());
+    let file_path = file.to_string_lossy();
+    let planned = run_shell(
+        &server,
+        &env_q,
+        &[
+            "goal",
+            "plan",
+            "G-1",
+            "--reason",
+            "Initial CLI plan",
+            "--body-file",
+            file_path.as_ref(),
+        ],
+    )
+    .await;
+    assert_success(&planned);
+    let out = String::from_utf8_lossy(&planned.stdout);
+    assert!(
+        out.contains("Plan rev 1 recorded · no round cap stated."),
+        "{out}"
+    );
+    assert!(out.contains("Plan rev 1 · 0 of 1 items done"), "{out}");
+    assert_cli_handover(&server, &space, &env_q).await;
+}
+
+async fn assert_cli_handover(server: &Server, space: &str, env_q: &[(String, String)]) {
+    assert_success(
+        &run_shell(
+            server,
+            env_q,
+            &["goal", "release", "G-1", "--reason", "Hand off"],
+        )
+        .await,
+    );
+    let ledger_tok = server.agent("Ledger").await;
+    let ledger_id = find_agent_id(server, "Ledger").await;
+    let env_l = agent_shell(
+        server,
+        Some(&ledger_tok),
+        (Some(ledger_id.as_str()), Some(space)),
+        "p2",
+    )
+    .await;
+    let pursued = run_shell(server, &env_l, &["goal", "pursue", "G-1"]).await;
+    assert_success(&pursued);
+    let out = String::from_utf8_lossy(&pursued.stdout);
+    assert!(out.contains("Plan rev 1 · 0 of 1 items done"), "{out}");
+    assert!(
+        out.contains(
+            "You took over G-1 from Quill. Read back its plan in one line in your next round."
+        ),
+        "{out}"
+    );
+    let round_file = server.directory.path().join("round-readback.json");
+    assert!(
+        fs::write(
+            &round_file,
+            json!({"plan_read_back": "Continuing G-1 draft."}).to_string(),
+        )
+        .is_ok()
+    );
+    let round_path = round_file.to_string_lossy();
+    assert_success(
+        &run_shell(
+            server,
+            &env_l,
+            &[
+                "goal",
+                "round",
+                "G-1",
+                "--headline",
+                "Read back",
+                "--body-file",
+                round_path.as_ref(),
+            ],
+        )
+        .await,
+    );
+}

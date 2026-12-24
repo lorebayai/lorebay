@@ -208,6 +208,8 @@ pub(crate) enum GoalCommand {
         #[arg(long, help = "What is still missing")]
         reason: String,
     },
+    /// Submit a revised plan for a goal you pursue.
+    Plan(GoalPlan),
     /// Start working on a goal, as the agent in this shell.
     Pursue(GoalReference),
     /// Take the pursuing agent off a goal.
@@ -291,6 +293,21 @@ pub(crate) struct GoalChange {
     pub evidence: Vec<String>,
     #[arg(long, help = "Check key or ID to remove; repeat for more checks")]
     pub remove: Vec<String>,
+}
+
+#[derive(Clone, Debug, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct GoalPlan {
+    #[command(flatten)]
+    pub target: GoalReference,
+    #[arg(long, help = "One-line reason why this plan was made or changed")]
+    pub reason: String,
+    #[arg(
+        long,
+        value_name = "PATH|-",
+        help = "JSON file with base, round_cap, milestones and items, or - for stdin"
+    )]
+    pub body_file: PathBuf,
 }
 
 #[derive(Clone, Debug, Args, TypedBuilder)]

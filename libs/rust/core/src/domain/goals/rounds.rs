@@ -28,14 +28,15 @@ use crate::entity::{
 };
 use crate::operation::object_refs;
 use crate::repository::{
-    GoalCheckRepository, GoalFindingRepository, GoalRoundDecisionRepository,
-    GoalRoundFoundRepository, GoalRoundRepository, TaskRepository, TaskResultRepository,
-    unique_uuids,
+    GoalCheckRepository, GoalFindingRepository, GoalPlanItemRepository,
+    GoalRoundDecisionRepository, GoalRoundFoundRepository, GoalRoundRepository, TaskRepository,
+    TaskResultRepository, unique_uuids,
 };
 use crate::{CallTarget, Caller, LibraryState, TargetKind, TextSanitizer, Write, WriteOperation};
 
 struct CleanedRound {
     headline: String,
+    plan_read_back: Option<String>,
     decisions: Vec<DecisionInput>,
     found: Vec<NewRoundFound>,
 }
@@ -56,7 +57,13 @@ pub async fn add_round(
         .latest_number(row.id)
         .await?
         + 1;
-    let cleaned = clean_round(&row, number, input.headline, input.decisions, input.found)?;
+    let cleaned = clean_round(
+        &row,
+        number,
+        (input.headline, input.plan_read_back),
+        input.decisions,
+        input.found,
+    )?;
     let used_results = resolve_used(write, (&row, &space.space), &input.used).await?;
     let now = health::now(write)?;
     let round = insert_round(write, caller, (&row, &pursuit.row, number), cleaned, now).await?;
@@ -118,7 +125,7 @@ pub async fn read_round(
         .await
 }
 
-async fn require_pursuer(
+pub(super) async fn require_pursuer(
     write: &Write<'_>,
     caller: &Caller,
     row: &space_goal::Model,
@@ -141,13 +148,14 @@ async fn require_pursuer(
 fn clean_round(
     row: &space_goal::Model,
     number: i64,
-    headline: String,
+    (headline, plan_read_back): (String, Option<String>),
     decisions: Vec<DecisionInput>,
     found: Vec<NewRoundFound>,
 ) -> Result<CleanedRound, GoalError> {
     let mut sanitizer = TextSanitizer::new();
     let headline = clean_headline(headline, &mut sanitizer)?;
-    let mut total_chars = headline.chars().count();
+    let plan_read_back = clean_read_back(plan_read_back, &mut sanitizer)?;
+    let mut total_chars = headline.chars().count() + char_len(plan_read_back.as_deref());
     let decisions = clean_decisions(decisions, &mut total_chars, &mut sanitizer)?;
     let found = clean_found(found, &mut total_chars, &mut sanitizer)?;
     if total_chars > RESULT_SECTION_MAX_CHARACTERS {
@@ -163,9 +171,26 @@ fn clean_round(
     }
     Ok(CleanedRound {
         headline,
+        plan_read_back,
         decisions,
         found,
     })
+}
+
+fn clean_read_back(
+    read_back: Option<String>,
+    sanitizer: &mut TextSanitizer,
+) -> Result<Option<String>, GoalError> {
+    let Some(mut text) = read_back else {
+        return Ok(None);
+    };
+    if text.contains('\0') {
+        return Err(invalid("plan_read_back", "Must not contain NUL bytes."));
+    }
+    sanitizer.clean(&mut text, "plan_read_back");
+    validate_one_line(&text, RESULT_SECTION_MAX_CHARACTERS)
+        .map_err(|_| invalid("plan_read_back", "Give a one-line plan read-back."))?;
+    Ok(Some(text))
 }
 
 fn clean_headline(
@@ -301,11 +326,18 @@ async fn resolve_used(
         .into_iter()
         .map(|result| ((result.task_id, result.version), result.id))
         .collect();
+    let held_in_plan = GoalPlanItemRepository::builder()
+        .connection(tx)
+        .build()
+        .tasks_held_in_goal(row.id, &resolved)
+        .await?;
     let mut result_ids = Vec::with_capacity(used.len());
     for (idx, (item, task_id)) in used.iter().zip(resolved).enumerate() {
         let task = locked.get(&task_id).ok_or(GoalError::NotFound)?;
         let task_key = format_key(KeyKind::Task, task.number);
-        if task.goal_id != Some(row.id) || task.planner_person_id.is_none() {
+        if task.goal_id != Some(row.id)
+            || (task.planner_person_id.is_none() && !held_in_plan.contains(&task.id))
+        {
             return Err(invalid(
                 format!("used.{idx}.task"),
                 format!("{task_key} isn't a planned task of {goal}."),
@@ -405,6 +437,7 @@ async fn insert_round(
             agent_id: Set(pursuit.agent_id),
             person_id: Set(require_stored_id(caller.person_id())?),
             headline: Set(cleaned.headline),
+            plan_read_back: Set(cleaned.plan_read_back),
             created_at: Set(now.fixed_offset()),
         })
         .await?;

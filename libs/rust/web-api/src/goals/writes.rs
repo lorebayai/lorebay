@@ -4,7 +4,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     CallTarget, Caller, ConfirmGoalOutcome, Goal, GoalChanges, GoalCheckChange, GoalCheckKind,
-    GoalConfirm, GoalDrop, GoalError, GoalGateChanges, GoalGateEdit, GoalNotYetAnswer,
+    GoalConfirm, GoalDrop, GoalError, GoalGateChanges, GoalGateEdit, GoalNotYetAnswer, PursuedGoal,
     PursuitTarget, StepUpWait, TargetKind, Write, WriteCall, WriteOperation, Written, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
@@ -209,7 +209,6 @@ enum GoalAction {
     Gates(GoalGateChanges),
     Join,
     NotYet(GoalNotYetAnswer),
-    Pursue,
     Release(ReleaseRequest),
     Reopen,
 }
@@ -217,7 +216,7 @@ enum GoalAction {
 impl GoalAction {
     /// What a keyed write remembers as sent; some routes take no body.
     fn body(&self) -> Result<Option<Value>, ApiProblem> {
-        if matches!(self, Self::Join | Self::Pursue | Self::Reopen) {
+        if matches!(self, Self::Join | Self::Reopen) {
             return Ok(None);
         }
         Ok(Some(
@@ -233,7 +232,6 @@ impl GoalAction {
             Self::Gates(_) => WriteOperation::ChangeGoalGates,
             Self::Join => WriteOperation::JoinGoal,
             Self::NotYet(_) => WriteOperation::NotYetGoal,
-            Self::Pursue => WriteOperation::PursueGoal,
             Self::Release(_) => WriteOperation::ReleaseGoal,
             Self::Reopen => WriteOperation::ReopenGoal,
         }
@@ -246,7 +244,6 @@ impl GoalAction {
             Self::Gates(_) => ("PATCH", GATES_ROUTE),
             Self::Join => ("POST", JOIN_ROUTE),
             Self::NotYet(_) => ("POST", NOT_YET_ROUTE),
-            Self::Pursue => ("POST", PURSUE_ROUTE),
             Self::Release(_) => ("POST", RELEASE_ROUTE),
             Self::Reopen => ("POST", REOPEN_ROUTE),
         }
@@ -406,7 +403,7 @@ pub(crate) async fn join<S: WebApiState>(
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/pursue", operation_id = "pursue_goal",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
     responses(
-        (status = 200, body = WriteResult<Goal>),
+        (status = 200, body = WriteResult<PursuedGoal>),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
@@ -424,8 +421,47 @@ pub(crate) async fn pursue<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<GoalPath>,
     key: Option<IdempotencyKey>,
-) -> Result<Response, ApiProblem> {
-    write_goal(&state, caller, path, key, GoalAction::Pursue).await
+) -> Result<Json<WriteResult<PursuedGoal>>, ApiProblem> {
+    let (space, goal, ids) = goal_write_target(&state, &caller, &path, key).await?;
+    let keyed = keyed_write(&caller, key, ("POST", PURSUE_ROUTE, ids), None::<&Value>)?;
+    let target = if key.is_some() {
+        CallTarget::Object(TargetKind::Goal, &goal)
+    } else {
+        CallTarget::Space(&space)
+    };
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::PursueGoal,
+        target,
+    };
+    if key.is_some() {
+        lorebay_core::authorize_repeat(state.library(), &caller, call.operation, target).await?;
+    }
+    let result = write_once(state.library(), call, async |write| {
+        let pursuit = PursuitTarget {
+            path_space: Some(&space),
+            goal_id: &goal,
+        };
+        let pursued = lorebay_core::pursue_goal(write, &caller, pursuit).await?;
+        let outcome = RecordedOutcome::builder()
+            .status(StatusCode::OK.as_u16())
+            .result_ids(vec![pursued.goal.id])
+            .build();
+        Ok::<_, ApiProblem>((pursued, outcome))
+    })
+    .await?;
+    let pursued = match result {
+        Written::First(pursued) => pursued,
+        Written::Repeated(outcome) => {
+            let id = outcome
+                .result_ids
+                .first()
+                .ok_or_else(|| anyhow::anyhow!("Missing recorded goal ID"))?;
+            lorebay_core::read_pursuit(state.library(), &caller, &id.to_string()).await?
+        }
+    };
+    Ok(Json(WriteResult::done(pursued)))
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/release", operation_id = "release_goal", request_body = ReleaseRequest,
@@ -542,7 +578,7 @@ impl IntoResponse for Applied {
     }
 }
 
-async fn goal_write_target<S: WebApiState>(
+pub(super) async fn goal_write_target<S: WebApiState>(
     state: &S,
     caller: &Caller,
     path: &GoalPath,
@@ -669,7 +705,6 @@ async fn apply_action(
             lorebay_core::change_goal_gates(write, caller, space, goal, input).await
         }
         GoalAction::Join => lorebay_core::join_goal(write, caller, pursuit).await,
-        GoalAction::Pursue => lorebay_core::pursue_goal(write, caller, pursuit).await,
         GoalAction::Release(input) => {
             lorebay_core::release_goal(write, caller, pursuit, &input.reason).await
         }

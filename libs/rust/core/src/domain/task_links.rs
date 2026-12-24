@@ -241,7 +241,7 @@ pub(super) async fn blocked_flags(
 }
 
 /// Refuses more links than one plan may name, before any is looked up.
-pub(super) fn check_link_counts(
+pub(in crate::domain) fn check_link_counts(
     blocked_by: &[String],
     knowledge: &[String],
 ) -> Result<(), TaskError> {
@@ -260,7 +260,7 @@ pub(super) fn check_link_counts(
     Ok(())
 }
 
-pub(super) fn clean_brief(
+pub(in crate::domain) fn clean_brief(
     mut brief: String,
     number: i64,
     sanitizer: &mut TextSanitizer,

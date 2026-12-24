@@ -107,6 +107,74 @@ enum SpaceGoalRoundFound {
 }
 
 #[derive(DeriveIden)]
+enum SpaceGoalPlan {
+    AgentId,
+    Base,
+    CreatedAt,
+    GoalId,
+    Id,
+    Number,
+    PersonId,
+    Reason,
+    RoundCap,
+    SpaceId,
+    Table,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
+enum SpaceGoalPlanMilestone {
+    Name,
+    Number,
+    PlanId,
+    Position,
+    Table,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
+enum SpaceGoalPlanMilestoneCheck {
+    CheckId,
+    Number,
+    PlanId,
+    Table,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
+enum SpaceGoalPlanItem {
+    Brief,
+    Created,
+    FollowsUpId,
+    ForPersonId,
+    MilestoneNumber,
+    PlanId,
+    Position,
+    Table,
+    TaskId,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
+enum SpaceGoalPlanItemCheck {
+    CheckId,
+    PlanId,
+    Table,
+    TaskId,
+    TenantId,
+    Verifies,
+}
+
+#[derive(DeriveIden)]
+enum SpaceGoalPlanDrop {
+    Outcome,
+    PlanId,
+    Table,
+    TaskId,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
 enum AgentDepartureNotice {
     ActorName,
     AgentId,
@@ -1160,6 +1228,7 @@ async fn verify_task_and_file_inserts(fixture: &Fixture, refs: &TaskFileRefs) {
     verify_round_found_inserts(fixture, refs, (round_a, round_b)).await;
     verify_finding_inserts(fixture, refs, (round_a, round_b)).await;
     verify_verifier_inserts(fixture, refs).await;
+    verify_goal_plan_tables(fixture, refs).await;
 }
 
 fn round_insert_statement(
@@ -1405,6 +1474,287 @@ async fn verify_verifier_inserts(fixture: &Fixture, refs: &TaskFileRefs) {
             result.unwrap();
         } else {
             assert_fk_error(result, &format!("space_goal_verifier {label} insert"));
+        }
+    }
+}
+
+async fn verify_goal_plan_tables(fixture: &Fixture, refs: &TaskFileRefs) {
+    let (plan_a, plan_b) = verify_goal_plan_inserts(fixture, refs).await;
+    verify_plan_milestone_inserts(fixture, refs, (plan_a, plan_b)).await;
+    verify_plan_milestone_check_inserts(fixture, refs, (plan_a, plan_b)).await;
+    verify_plan_item_inserts(fixture, refs, (plan_a, plan_b)).await;
+    verify_plan_item_check_inserts(fixture, refs, (plan_a, plan_b)).await;
+    verify_plan_drop_inserts(fixture, refs, (plan_a, plan_b)).await;
+}
+
+async fn verify_goal_plan_inserts(fixture: &Fixture, refs: &TaskFileRefs) -> (Uuid, Uuid) {
+    let mut plan_a = Uuid::nil();
+    let own = (refs.goal_a, refs.agent_a, refs.person_a);
+    for (number, (label, row)) in [
+        ("cross-tenant goal_id", (refs.goal_b, own.1, own.2)),
+        (
+            "same-tenant cross-space goal_id",
+            (refs.goal_a2, own.1, own.2),
+        ),
+        ("cross-tenant person_id", (own.0, own.1, refs.person_b)),
+        ("own goal, agent and person", own),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (id, statement) = plan_insert_statement(
+            (refs.tenant_a, refs.space_a),
+            row,
+            i64::try_from(number + 1).unwrap(),
+            refs.now,
+        );
+        let result = fixture.database.execute(&statement).await;
+        if row == own {
+            result.unwrap();
+            plan_a = id;
+        } else {
+            assert_fk_error(result, &format!("space_goal_plan {label} insert"));
+        }
+    }
+    let (plan_b, stmt_b) = plan_insert_statement(
+        (refs.tenant_b, refs.space_b),
+        (refs.goal_b, refs.agent_b, refs.person_b),
+        1,
+        refs.now,
+    );
+    fixture.database.execute(&stmt_b).await.unwrap();
+    (plan_a, plan_b)
+}
+
+fn plan_insert_statement(
+    (tenant_id, space_id): (Uuid, Uuid),
+    (goal_id, agent_id, person_id): (Uuid, Uuid, Uuid),
+    number: i64,
+    now: DateTime<FixedOffset>,
+) -> (Uuid, InsertStatement) {
+    use SpaceGoalPlan::*;
+    let id = Uuid::now_v7();
+    let statement = Query::insert()
+        .into_table(Table)
+        .columns([
+            Id, TenantId, SpaceId, GoalId, Number, Base, Reason, RoundCap, AgentId, PersonId,
+            CreatedAt,
+        ])
+        .values_panic([
+            id.into(),
+            tenant_id.into(),
+            space_id.into(),
+            goal_id.into(),
+            number.into(),
+            0_i64.into(),
+            "FK plan".into(),
+            Option::<i64>::None.into(),
+            agent_id.into(),
+            person_id.into(),
+            now.into(),
+        ])
+        .to_owned();
+    (id, statement)
+}
+
+async fn verify_plan_milestone_inserts(
+    fixture: &Fixture,
+    refs: &TaskFileRefs,
+    (plan_a, plan_b): (Uuid, Uuid),
+) {
+    use SpaceGoalPlanMilestone::*;
+    for (label, plan_id) in [("cross-tenant plan_id", plan_b), ("own plan_id", plan_a)] {
+        let statement = Query::insert()
+            .into_table(Table)
+            .columns([PlanId, Number, TenantId, Position, Name])
+            .values_panic([
+                plan_id.into(),
+                1_i64.into(),
+                refs.tenant_a.into(),
+                0_i32.into(),
+                "M1".into(),
+            ])
+            .to_owned();
+        let result = fixture.database.execute(&statement).await;
+        if plan_id == plan_a {
+            result.unwrap();
+        } else {
+            assert_fk_error(result, &format!("space_goal_plan_milestone {label} insert"));
+        }
+    }
+}
+
+async fn verify_plan_milestone_check_inserts(
+    fixture: &Fixture,
+    refs: &TaskFileRefs,
+    (plan_a, plan_b): (Uuid, Uuid),
+) {
+    use SpaceGoalPlanMilestoneCheck::*;
+    let own = (plan_a, refs.check_a);
+    for (label, row) in [
+        ("cross-tenant plan_id", (plan_b, own.1)),
+        ("cross-tenant check_id", (own.0, refs.check_b)),
+        ("own milestone check", own),
+    ] {
+        let statement = Query::insert()
+            .into_table(Table)
+            .columns([PlanId, Number, CheckId, TenantId])
+            .values_panic([
+                row.0.into(),
+                1_i64.into(),
+                row.1.into(),
+                refs.tenant_a.into(),
+            ])
+            .to_owned();
+        let result = fixture.database.execute(&statement).await;
+        if row == own {
+            result.unwrap();
+        } else {
+            assert_fk_error(
+                result,
+                &format!("space_goal_plan_milestone_check {label} insert"),
+            );
+        }
+    }
+}
+
+async fn verify_plan_item_inserts(
+    fixture: &Fixture,
+    refs: &TaskFileRefs,
+    (plan_a, plan_b): (Uuid, Uuid),
+) {
+    use SpaceGoalPlanItem::*;
+    let task_a = task_id_expr(refs.space_a, 1);
+    let task_b = task_id_expr(refs.space_b, 1);
+    for (label, plan_id, task_id, for_person, ok) in [
+        (
+            "cross-tenant plan_id",
+            plan_b,
+            task_a.clone(),
+            refs.person_a,
+            false,
+        ),
+        ("cross-tenant task_id", plan_a, task_b, refs.person_a, false),
+        (
+            "cross-tenant for_person_id",
+            plan_a,
+            task_a.clone(),
+            refs.person_b,
+            false,
+        ),
+        ("own plan item", plan_a, task_a, refs.person_a, true),
+    ] {
+        let statement = Query::insert()
+            .into_table(Table)
+            .columns([
+                PlanId,
+                TaskId,
+                TenantId,
+                Position,
+                MilestoneNumber,
+                ForPersonId,
+                FollowsUpId,
+                Brief,
+                Created,
+            ])
+            .values_panic([
+                Expr::val(plan_id),
+                task_id,
+                Expr::val(refs.tenant_a),
+                Expr::val(0_i32),
+                Expr::val(Some(1_i64)),
+                Expr::val(for_person),
+                Expr::val(Option::<Uuid>::None),
+                Expr::val(Option::<String>::None),
+                Expr::val(true),
+            ])
+            .to_owned();
+        let result = fixture.database.execute(&statement).await;
+        if ok {
+            result.unwrap();
+        } else {
+            assert_fk_error(result, &format!("space_goal_plan_item {label} insert"));
+        }
+    }
+}
+
+async fn verify_plan_item_check_inserts(
+    fixture: &Fixture,
+    refs: &TaskFileRefs,
+    (plan_a, plan_b): (Uuid, Uuid),
+) {
+    use SpaceGoalPlanItemCheck::*;
+    let task_a = task_id_expr(refs.space_a, 1);
+    let task_b = task_id_expr(refs.space_b, 1);
+    for (label, plan_id, task_id, check_id, ok) in [
+        (
+            "cross-tenant plan_id",
+            plan_b,
+            task_a.clone(),
+            refs.check_a,
+            false,
+        ),
+        ("cross-tenant task_id", plan_a, task_b, refs.check_a, false),
+        (
+            "cross-tenant check_id",
+            plan_a,
+            task_a.clone(),
+            refs.check_b,
+            false,
+        ),
+        ("own plan item check", plan_a, task_a, refs.check_a, true),
+    ] {
+        let statement = Query::insert()
+            .into_table(Table)
+            .columns([PlanId, TaskId, CheckId, TenantId, Verifies])
+            .values_panic([
+                Expr::val(plan_id),
+                task_id,
+                Expr::val(check_id),
+                Expr::val(refs.tenant_a),
+                Expr::val(false),
+            ])
+            .to_owned();
+        let result = fixture.database.execute(&statement).await;
+        if ok {
+            result.unwrap();
+        } else {
+            assert_fk_error(
+                result,
+                &format!("space_goal_plan_item_check {label} insert"),
+            );
+        }
+    }
+}
+
+async fn verify_plan_drop_inserts(
+    fixture: &Fixture,
+    refs: &TaskFileRefs,
+    (plan_a, plan_b): (Uuid, Uuid),
+) {
+    use SpaceGoalPlanDrop::*;
+    let task_a = task_id_expr(refs.space_a, 1);
+    let task_b = task_id_expr(refs.space_b, 1);
+    for (label, plan_id, task_id, ok) in [
+        ("cross-tenant plan_id", plan_b, task_a.clone(), false),
+        ("cross-tenant task_id", plan_a, task_b, false),
+        ("own plan drop", plan_a, task_a, true),
+    ] {
+        let statement = Query::insert()
+            .into_table(Table)
+            .columns([PlanId, TaskId, TenantId, Outcome])
+            .values_panic([
+                Expr::val(plan_id),
+                task_id,
+                Expr::val(refs.tenant_a),
+                Expr::val("canceled"),
+            ])
+            .to_owned();
+        let result = fixture.database.execute(&statement).await;
+        if ok {
+            result.unwrap();
+        } else {
+            assert_fk_error(result, &format!("space_goal_plan_drop {label} insert"));
         }
     }
 }

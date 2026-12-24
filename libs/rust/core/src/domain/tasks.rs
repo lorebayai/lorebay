@@ -1401,6 +1401,7 @@ impl<'a> From<TaskTarget<'a>> for CallTarget<'a> {
 
 #[derive(Clone, Copy)]
 enum TaskCreation<'a> {
+    GoalPlan(&'a space_goal::Model),
     Planned(&'a task::Model, Option<&'a space_goal::Model>),
     Started(Option<&'a str>),
 }
@@ -1409,8 +1410,12 @@ impl<'a> TaskCreation<'a> {
     const fn parent(self) -> Option<&'a task::Model> {
         match self {
             Self::Planned(parent, _) => Some(parent),
-            Self::Started(_) => None,
+            Self::GoalPlan(_) | Self::Started(_) => None,
         }
+    }
+
+    const fn is_planned(self) -> bool {
+        matches!(self, Self::GoalPlan(_) | Self::Planned(..))
     }
 
     fn model(
@@ -1420,7 +1425,7 @@ impl<'a> TaskCreation<'a> {
         (number, title): (i64, TaskTitle),
         now: i64,
     ) -> Result<task::ActiveModel, TaskError> {
-        let planned = self.parent().is_some();
+        let planned = self.is_planned();
         let agent = if planned {
             None
         } else {
@@ -1481,6 +1486,7 @@ impl<'a> TaskCreation<'a> {
 
     const fn operation(self) -> WriteOperation {
         match self {
+            Self::GoalPlan(_) => WriteOperation::RevisePlan,
             Self::Planned(_, _) => WriteOperation::CreateTask,
             Self::Started(_) => WriteOperation::StartTask,
         }
@@ -1577,6 +1583,24 @@ struct PlannedContent {
     knowledge: Vec<String>,
 }
 
+pub(in crate::domain) async fn create_goal_planned_task(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    goal: &space_goal::Model,
+    (title, brief, blockers): (TaskTitle, String, Vec<Option<Uuid>>),
+) -> Result<task::Model, TaskError> {
+    let content = PlannedContent {
+        title,
+        brief: Some(brief),
+        blockers,
+        knowledge: Vec::new(),
+    };
+    let (task, _) =
+        insert_new_task(write, caller, space, content, TaskCreation::GoalPlan(goal)).await?;
+    Ok(task)
+}
+
 async fn create_new_task(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -1584,24 +1608,45 @@ async fn create_new_task(
     content: PlannedContent,
     creation: TaskCreation<'_>,
 ) -> Result<CreatedTask, TaskError> {
+    let (task, (parent, goal, removed)) =
+        insert_new_task(write, caller, space, content, creation).await?;
+    let mut created = CreatedTask::from((task, parent, goal.as_ref().map(TaskGoal::from)));
+    created.removed = removed;
+    Ok(created)
+}
+
+async fn resolve_creation_goal(
+    write: &Write<'_>,
+    tenant: &str,
+    space: &space::Model,
+    creation: TaskCreation<'_>,
+) -> Result<Option<space_goal::Model>, TaskError> {
+    match creation {
+        TaskCreation::GoalPlan(goal) => Ok(Some(goal.clone())),
+        TaskCreation::Planned(_, goal) => Ok(goal.cloned()),
+        TaskCreation::Started(Some(reference)) => Ok(Some(
+            resolve_start_goal(write.transaction(), tenant, space, reference).await?,
+        )),
+        TaskCreation::Started(None) => Ok(None),
+    }
+}
+
+async fn insert_new_task(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    content: PlannedContent,
+    creation: TaskCreation<'_>,
+) -> Result<
+    (
+        task::Model,
+        (Option<ParentTask>, Option<space_goal::Model>, Vec<String>),
+    ),
+    TaskError,
+> {
     let authorized = check_space(write.access(), caller, space, WRITE_ROLES).await?;
     let space_id = authorized.space.id;
-    let started_goal = match creation {
-        TaskCreation::Started(Some(reference)) => Some(
-            resolve_start_goal(
-                write.transaction(),
-                &caller.tenant_id,
-                &authorized.space,
-                reference,
-            )
-            .await?,
-        ),
-        _ => None,
-    };
-    let goal = match creation {
-        TaskCreation::Planned(_, goal) => goal,
-        TaskCreation::Started(_) => started_goal.as_ref(),
-    };
+    let goal = resolve_creation_goal(write, &caller.tenant_id, &authorized.space, creation).await?;
     let reader = (write.state(), caller);
     let links = (&content.blockers[..], &content.knowledge[..]);
     let (blockers, entries) = checked_links(reader, write.transaction(), space_id, links).await?;
@@ -1615,7 +1660,7 @@ async fn create_new_task(
     let now = write.now_millis()?;
     let mut model = creation.model(
         caller,
-        (space_id, goal.map(|row| row.id)),
+        (space_id, goal.as_ref().map(|row| row.id)),
         (number, title),
         now,
     )?;
@@ -1633,15 +1678,19 @@ async fn create_new_task(
         .insert(model)
         .await?;
     insert_links(write, &task, (&blockers, &entries)).await?;
-    write.record(
-        creation.operation(),
-        &caller.tenant_id,
-        vec![object_refs("task", task.id, Some(space_id))],
-    );
+    let refs = vec![object_refs("task", task.id, Some(space_id))];
+    if matches!(creation, TaskCreation::GoalPlan(_)) {
+        write.record_kind(
+            WriteOperation::RevisePlan,
+            crate::TASK_PLANNED,
+            &caller.tenant_id,
+            refs,
+        );
+    } else {
+        write.record(creation.operation(), &caller.tenant_id, refs);
+    }
     let parent = visible_created_parent(write, caller, creation.parent()).await?;
-    let mut created = CreatedTask::from((task, parent, goal.map(TaskGoal::from)));
-    created.removed = sanitizer.into_removals();
-    Ok(created)
+    Ok((task, (parent, goal, sanitizer.into_removals())))
 }
 
 fn clean_text(
@@ -1896,6 +1945,20 @@ pub(super) enum ToolMarks {
     Skip,
 }
 
+async fn open_result_for_done(
+    tx: &DatabaseTransaction,
+    task: &task::Model,
+) -> Result<Option<space_person_request::Model>, TaskError> {
+    if task.state != "done" {
+        return Ok(None);
+    }
+    Ok(PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .open_result_for_task(task.id)
+        .await?)
+}
+
 pub(super) async fn full_task(
     (state, caller, marks): (&LibraryState, &Caller, ToolMarks),
     handle: OperationHandle<'_>,
@@ -1916,19 +1979,11 @@ pub(super) async fn full_task(
     let parents = parents_for((state, Some(caller)), handle, from_ref(&task)).await?;
     let goals = goals_for(handle, from_ref(&task)).await?;
     let holding = PersonRequestRepository::builder()
-        .connection(handle.transaction())
+        .connection(tx)
         .build()
         .effective_holding(&[task.id], db_now)
         .await?;
-    let open_result = if task.state == "done" {
-        PersonRequestRepository::builder()
-            .connection(handle.transaction())
-            .build()
-            .open_result_for_task(task.id)
-            .await?
-    } else {
-        None
-    };
+    let open_result = open_result_for_done(tx, &task).await?;
     let names = full_task_names(tenant, handle, &task, &holding, open_result.as_ref()).await?;
     let space = space_identity(handle.transaction(), &task.space_id.to_string()).await?;
     let files = completed_agent_files(handle.transaction(), tenant, &task).await?;
@@ -1936,6 +1991,8 @@ pub(super) async fn full_task(
         super::task_leases::waiting_silent_flag(handle.transaction(), tenant, &task, now).await?;
     let result = load_single_task_result(handle.transaction(), tenant, &task).await?;
     let task_id = task.id;
+    let task_space_id = task.space_id;
+    let task_goal_id = task.goal_id;
     let episodes = task_episodes(tx, from_ref(&task))
         .await?
         .remove(&task.space_id)
@@ -1951,6 +2008,7 @@ pub(super) async fn full_task(
     task.flags.extend(silent_flag);
     let timing = (db_now, timers.claim_lease);
     add_task_links((state, caller), tx, (task_id, &mut task), timing).await?;
+    add_plan_flag(tx, &mut task, (task_space_id, task_id, task_goal_id)).await?;
     populate_full_task_review(
         ((state, caller), task_id),
         handle,
@@ -1961,6 +2019,22 @@ pub(super) async fn full_task(
     let mut read = task_record(task, &names, space, checkpoints, files)?;
     complete_read((state, caller, marks), tx, &mut read, (holding, &names)).await?;
     Ok(read)
+}
+
+async fn add_plan_flag(
+    tx: &DatabaseTransaction,
+    task: &mut Task,
+    (space_id, task_id, goal_id): (Uuid, Uuid, Option<Uuid>),
+) -> Result<(), TaskError> {
+    if matches!(task.state, TaskState::Working | TaskState::Waiting)
+        && let Some(goal_id) = goal_id
+    {
+        let not_in_plan = super::goals::not_in_plan_flag(tx, space_id, task_id, goal_id)
+            .await
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
+        task.flags.extend(not_in_plan);
+    }
+    Ok(())
 }
 
 async fn complete_read(

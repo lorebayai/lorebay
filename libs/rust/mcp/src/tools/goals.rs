@@ -1,8 +1,9 @@
 use lorebay_core::{
     CallTarget, Caller, DecisionInput, Goal, GoalError, GoalQuery, LibraryState, NewFinding,
-    NewRound, NewRoundFinding, NewRoundFound, NewRoundUsed, PursuitTarget, TargetKind, Write,
-    WriteOperation, get_goal_by_id, join_goal, list_goals, list_namespace_goals, pursue_goal,
-    read_finding, read_round, release_goal,
+    NewPlanItem, NewPlanMilestone, NewPlanRevision, NewRound, NewRoundFinding, NewRoundFound,
+    NewRoundUsed, PursuitTarget, TargetKind, Write, WriteOperation, get_goal_by_id, join_goal,
+    list_goals, list_namespace_goals, pursue_goal, read_finding, read_plan_revision, read_pursuit,
+    read_round, release_goal,
 };
 use lorebay_http::WriteResult;
 use serde::Deserialize;
@@ -44,11 +45,24 @@ pub(super) async fn pursue(
     caller: &Caller,
     args: &Arguments,
 ) -> Result<Value, ToolError> {
-    let operation = WriteOperation::PursueGoal;
-    write_goal(state, caller, (args, operation), async |write, target| {
-        pursue_goal(write, caller, target).await
+    let goal_id = args.id("goal_id")?;
+    let target = CallTarget::Object(TargetKind::Goal, &goal_id);
+    let call = args.write_call(caller, WriteOperation::PursueGoal, target);
+    let written = write_once(state, call, async |write| {
+        let goal = PursuitTarget {
+            path_space: None,
+            goal_id: &goal_id,
+        };
+        let pursued = pursue_goal(write, caller, goal).await?;
+        let outcome = recorded(pursued.goal.id);
+        Ok::<_, ToolError>((pursued, outcome))
     })
-    .await
+    .await?;
+    let pursued = match written {
+        Written::First(pursued) => pursued,
+        Written::Repeated(_) => read_pursuit(state, caller, &goal_id).await?,
+    };
+    value(WriteResult::done(pursued))
 }
 
 pub(super) async fn join(
@@ -117,6 +131,8 @@ struct RoundArguments {
     findings: Vec<RoundFindingArguments>,
     #[serde(default)]
     used: Vec<RoundUsedArguments>,
+    #[serde(default)]
+    plan_read_back: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -159,6 +175,7 @@ pub(super) async fn add_round(
                 version: item.version,
             })
             .collect(),
+        plan_read_back: parsed.plan_read_back,
     };
     let target = CallTarget::Object(TargetKind::Goal, &goal_id);
     let call = args.write_call(caller, WriteOperation::AddRound, target);
@@ -179,6 +196,126 @@ pub(super) async fn add_round(
         }
     };
     value(WriteResult::done(round))
+}
+
+#[derive(Deserialize)]
+struct PlanRevisionArguments {
+    base: i64,
+    reason: String,
+    #[serde(default)]
+    round_cap: Option<i64>,
+    #[serde(default)]
+    milestones: Vec<PlanMilestoneArguments>,
+    #[serde(default)]
+    items: Vec<PlanItemArguments>,
+}
+
+#[derive(Deserialize)]
+struct PlanMilestoneArguments {
+    #[serde(default)]
+    key: Option<String>,
+    name: String,
+    #[serde(default)]
+    serves: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct PlanItemArguments {
+    #[serde(default)]
+    task_id: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    brief: Option<String>,
+    #[serde(default)]
+    blocked_by: Vec<String>,
+    #[serde(default)]
+    serves: Vec<String>,
+    #[serde(default)]
+    verifies: Vec<String>,
+    #[serde(default)]
+    follows_up: Option<String>,
+    #[serde(default, rename = "for")]
+    for_person: Option<String>,
+    #[serde(default)]
+    milestone: Option<String>,
+}
+
+fn plan_input(args: &Arguments) -> Result<NewPlanRevision, ToolError> {
+    let parsed = args.ask_input::<PlanRevisionArguments>()?;
+    Ok(NewPlanRevision {
+        base: parsed.base,
+        reason: parsed.reason,
+        round_cap: parsed.round_cap,
+        milestones: parsed
+            .milestones
+            .into_iter()
+            .map(|milestone| NewPlanMilestone {
+                key: milestone.key,
+                name: milestone.name,
+                serves: milestone.serves.into_iter().map(id_only).collect(),
+            })
+            .collect(),
+        items: parsed
+            .items
+            .into_iter()
+            .map(|item| NewPlanItem {
+                task: item.task_id.map(task_id_only),
+                title: item.title,
+                brief: item.brief,
+                blocked_by: item
+                    .blocked_by
+                    .into_iter()
+                    .map(|value| {
+                        if value.starts_with('#') {
+                            value
+                        } else {
+                            task_id_only(value)
+                        }
+                    })
+                    .collect(),
+                serves: item.serves.into_iter().map(id_only).collect(),
+                verifies: item.verifies.into_iter().map(id_only).collect(),
+                follows_up: item.follows_up.map(task_id_only),
+                for_person: item.for_person.map(id_only),
+                milestone: item.milestone,
+            })
+            .collect(),
+    })
+}
+
+pub(super) async fn revise_plan(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let goal_id = args.id("goal_id")?;
+    let input = plan_input(args)?;
+    let target = CallTarget::Object(TargetKind::Goal, &goal_id);
+    let call = args.write_call(caller, WriteOperation::RevisePlan, target);
+    let written = write_once(state, call, async |write| {
+        let goal = PursuitTarget {
+            path_space: None,
+            goal_id: &goal_id,
+        };
+        let revision = Box::pin(lorebay_core::revise_plan(
+            write,
+            caller,
+            goal,
+            input.clone(),
+        ))
+        .await?;
+        let outcome = recorded(revision.plan.id);
+        Ok::<_, ToolError>((revision, outcome))
+    })
+    .await?;
+    let revision = match written {
+        Written::First(revision) => revision,
+        Written::Repeated(outcome) => {
+            read_plan_revision(state, caller, &goal_id, first_id(&outcome)?).await?
+        }
+    };
+    value(WriteResult::done(revision))
 }
 
 async fn write_goal(

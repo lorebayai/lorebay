@@ -78,7 +78,7 @@ pub struct TaskClaim {
 }
 /// Derived warning or status flag kind on a task.
 ///
-/// `not_started`, `agent_silent` and `upstream_canceled` appear only on single-task reads, never in lists.
+/// `not_started`, `agent_silent`, `not_in_plan` and `upstream_canceled` appear only on single-task reads, never in lists.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskFlagKind {
@@ -88,6 +88,8 @@ pub enum TaskFlagKind {
     Blocked,
     /// Working task whose claim lease has lapsed.
     ClaimLapsed,
+    /// Working or waiting task left out of its goal's current plan.
+    NotInPlan,
     /// Planned task unstarted for at least 24 hours.
     NotStarted,
     /// Working task with no recent writes beyond its quiet threshold.
@@ -100,7 +102,9 @@ impl TaskFlagKind {
     /// Returns whether this flag kind is included in task list summaries.
     pub const fn shown_in_list(self) -> bool {
         match self {
-            Self::AgentSilent | Self::NotStarted | Self::UpstreamCanceled => false,
+            Self::AgentSilent | Self::NotInPlan | Self::NotStarted | Self::UpstreamCanceled => {
+                false
+            }
             Self::Blocked | Self::ClaimLapsed | Self::Quiet => true,
         }
     }
@@ -252,7 +256,9 @@ async fn ensure_locked_children(
 }
 
 /// The agent a cancellation is told to, and the session that held the task.
-pub(super) fn cancel_target(row: &task::Model) -> (Option<Uuid>, Option<(Uuid, String)>) {
+pub(in crate::domain) fn cancel_target(
+    row: &task::Model,
+) -> (Option<Uuid>, Option<(Uuid, String)>) {
     let agent = row.holder.or(row.agent_id);
     let session = row
         .holder
@@ -348,7 +354,7 @@ fn task_claim_at(
     )))
 }
 
-pub(super) async fn current_flags(
+pub(in crate::domain) async fn current_flags(
     write: &Write<'_>,
     row: &task::Model,
     now: i64,
@@ -718,7 +724,10 @@ pub async fn change_lapsed_claims(
             let observed = stored_time(now)?.to_utc();
             let may_lapse_cancel = row.planner_person_id.is_some()
                 && (parent.as_ref().is_some_and(|p| p.state == "canceled")
-                    || goal.as_ref().is_some_and(|g| g.state != "active"));
+                    || goal.as_ref().is_some_and(|g| g.state != "active")
+                    || super::goals::left_out_drop_agent(write.transaction(), &row)
+                        .await?
+                        .is_some());
             let descendants = if may_lapse_cancel {
                 lock_open_descendants(write.transaction(), row.id).await?
             } else {
@@ -845,8 +854,7 @@ async fn apply_lapse(
             .update(write.transaction())
             .await?;
         if kind == TASK_CANCELED {
-            finish_canceled_task(write, &tenant, None, (&row, descendants), (end_ms, end_tz))
-                .await?;
+            cancel_lapsed_task(write, &tenant, (&row, descendants), (end_ms, end_tz)).await?;
         } else if kind == TASK_FINISHED {
             withdraw_task_requests(write, (&tenant, None), &row).await?;
         }
@@ -866,6 +874,23 @@ async fn apply_lapse(
             .await?;
     }
     Ok(())
+}
+
+async fn cancel_lapsed_task(
+    write: &mut Write<'_>,
+    tenant: &str,
+    (row, descendants): (&task::Model, Vec<task::Model>),
+    (end_ms, end_tz): (i64, DateTimeWithTimeZone),
+) -> anyhow::Result<()> {
+    if let Some(goal_id) = row.goal_id
+        && let Some(pursuit) =
+            super::goals::current_plan_pursuer(write.transaction(), goal_id, row.id).await?
+    {
+        let arrival =
+            NewArrival::cancellation((row.space_id, pursuit.agent_id), row.id, None, None, end_tz);
+        write.queue_arrival(require_stored_id(tenant)?, arrival);
+    }
+    finish_canceled_task(write, tenant, None, (row, descendants), (end_ms, end_tz)).await
 }
 
 pub async fn change_quiet_flags(
@@ -984,7 +1009,7 @@ pub(super) enum TaskFinishDelivery {
     WithoutReview,
 }
 
-pub(super) fn task_event(
+pub(in crate::domain) fn task_event(
     write: &mut Write<'_>,
     tenant: &str,
     row: &task::Model,
@@ -1071,7 +1096,7 @@ pub(super) async fn flag_event(
     )
 }
 
-pub(super) fn record_flag_change(
+pub(in crate::domain) fn record_flag_change(
     write: &mut Write<'_>,
     tenant: &str,
     row: &task::Model,
@@ -1294,8 +1319,14 @@ async fn lapse_outcome(
         if let Some(planner) = row.planner_person_id {
             let reason = if let Some(parent) = parent.filter(|parent| parent.state == "canceled") {
                 Some(super::agent_departure::cascade_reason(parent.number))
-            } else {
+            } else if let Some(reason) =
                 inactive_goal_cancel_reason(write.transaction(), tenant, goal).await?
+            {
+                Some(reason)
+            } else {
+                super::goals::left_out_drop_agent(write.transaction(), row)
+                    .await?
+                    .map(|agent| format!("dropped from {agent}'s plan"))
             };
             if let Some(reason) = reason {
                 row.state = "canceled".into();
@@ -1363,7 +1394,7 @@ pub(super) async fn inactive_goal_cancel_reason(
     Ok(inactive_goal_reason(goal, &names))
 }
 
-async fn finish_canceled_task(
+pub(in crate::domain) async fn finish_canceled_task(
     write: &mut Write<'_>,
     tenant: &str,
     caller: Option<&Caller>,
@@ -1391,6 +1422,26 @@ async fn finish_canceled_task(
         .collect();
     queue_upstream_canceled(write, tenant, &ended_ids, &told).await?;
     let stored_tenant = require_stored_id(tenant)?;
+    let pursuers = super::goals::current_plan_pursuers(write.transaction(), &planned).await?;
+    let caller_agent = caller.and_then(Caller::agent_id);
+    let actor = caller.and_then(|c| stored_id(c.person_id()));
+    for child in &planned {
+        if let Some(pursuit) = pursuers
+            .get(&child.id)
+            .filter(|p| caller_agent != Some(p.agent_id))
+        {
+            write.queue_arrival(
+                stored_tenant,
+                NewArrival::cancellation(
+                    (child.space_id, pursuit.agent_id),
+                    child.id,
+                    actor,
+                    None,
+                    ended_at,
+                ),
+            );
+        }
+    }
     for child in held {
         if let (Some(parent_id), (Some(agent_id), session)) =
             (child.parent_id, cancel_target(&child))
@@ -1461,7 +1512,7 @@ async fn cancel_cascaded_planned(
     Ok(())
 }
 
-pub(super) async fn open_descendant_ids(
+pub(in crate::domain) async fn open_descendant_ids(
     tx: &DatabaseTransaction,
     root_id: Uuid,
 ) -> Result<Vec<Uuid>, sea_orm::DbErr> {

@@ -966,6 +966,11 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .build()
             .delete_for_task(id)
             .await?;
+        super::GoalPlanRepository::builder()
+            .connection(self.connection)
+            .build()
+            .delete_task_references(id)
+            .await?;
         let rows = Entity::delete_many()
             .filter(Column::Id.eq(id))
             .exec_with_returning(self.connection)

@@ -975,7 +975,7 @@ async fn persist_verdict(
             .map_err(task_relay_error)?;
     }
     let decided = (inserted.id, payload.verdict);
-    queue_verdict_arrival(write, caller, (task, result_row), decided, now_db)?;
+    queue_verdict_arrival(write, caller, (task, result_row), decided, now_db).await?;
     TaskResultRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1038,13 +1038,22 @@ fn verdict_active_model(
     })
 }
 
-fn queue_verdict_arrival(
+async fn queue_verdict_arrival(
     write: &mut Write<'_>,
     caller: &Caller,
     (task, result_row): (&space_task::Model, &space_task_result::Model),
     (verdict_id, verdict): (Uuid, TaskReviewState),
     now: DateTimeWithTimeZone,
 ) -> Result<(), TaskError> {
+    let actor = require_stored_id(caller.person_id())?;
+    queue_pursuer_verdict_arrival(
+        write,
+        caller,
+        (task, result_row),
+        (verdict_id, verdict, actor),
+        now,
+    )
+    .await?;
     let kind = match verdict {
         TaskReviewState::Accepted => "acceptance",
         // An agent that relayed a return or decline of its own result already knows of it.
@@ -1061,7 +1070,7 @@ fn queue_verdict_arrival(
         (task.space_id, result_row.agent_id),
         task.id,
         result_row.version,
-        require_stored_id(caller.person_id())?,
+        actor,
         now,
     );
     write.queue_arrival(
@@ -1072,6 +1081,47 @@ fn queue_verdict_arrival(
             ..arrival
         },
     );
+    Ok(())
+}
+
+async fn queue_pursuer_verdict_arrival(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (task, result_row): (&space_task::Model, &space_task_result::Model),
+    (verdict_id, verdict, actor): (Uuid, TaskReviewState, Uuid),
+    now: DateTimeWithTimeZone,
+) -> Result<(), TaskError> {
+    if matches!(
+        verdict,
+        TaskReviewState::Accepted | TaskReviewState::ChangesRequested
+    ) && let Some(goal_id) = task.goal_id
+        && let Some(pursuit) =
+            super::goals::current_plan_pursuer(write.transaction(), goal_id, task.id).await?
+        && pursuit.agent_id != result_row.agent_id
+        && !(verdict == TaskReviewState::ChangesRequested
+            && caller.agent_id() == Some(pursuit.agent_id))
+    {
+        let kind = if verdict == TaskReviewState::Accepted {
+            "acceptance"
+        } else {
+            "return"
+        };
+        let arrival = NewArrival::acceptance(
+            (task.space_id, pursuit.agent_id),
+            task.id,
+            result_row.version,
+            actor,
+            now,
+        );
+        write.queue_arrival(
+            task.tenant_id,
+            NewArrival {
+                kind,
+                source_id: Some(verdict_id),
+                ..arrival
+            },
+        );
+    }
     Ok(())
 }
 
