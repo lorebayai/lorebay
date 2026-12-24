@@ -42,11 +42,17 @@ Stories in Storybook
 ## Review, one task's batch
 
 Elena Ortiz reviews Quill's proposed changes to Crew plan limits.
-The difference and proposed result are within the pane. Approve all
-unlocks when the applicable changes are viewed. A Contributor's own
-party's changes offer Decline. A Rule approval shows the whole
-difference of the revision at the step-up confirmation. Comments under
-the rationale opens the proposal's
+The header says where the changes go, who proposed them and when. Each
+change shows what deciding it needs: why, what approving does besides
+changing the text, and the text. A new entry reads as plain text, a change
+folds its unchanged parts and a Rule change is shown whole. Details, closed
+at first, holds the key and path, the version the change was written for,
+similar entries, the full placement and the preview as approved. Where the
+page offers Approve all, it unlocks when the applicable changes are viewed.
+A Contributor's own party's changes offer Decline. A Rule change that can't
+be approved says so beside Decline. A Rule approval shows the whole
+difference of the revision at the step-up confirmation. Comments in the
+header opens the proposal's
 [Comments](../../../shell/comments/wireframes.md#comments-on-a-proposal).
 
 Stories in Storybook
@@ -61,9 +67,9 @@ Stories in Storybook
 
 ## Phone, one proposal
 
-Review shows one change at a time. The foot keeps the
-available decisions and the next change in reach. The last change
-opens the end of the batch.
+Review shows one change at a time, with its place in a batch, such as
+"1 of 3". The foot keeps the available decisions and the next change in
+reach. The last change opens the end of the batch.
 
 Stories in Storybook
 
@@ -73,9 +79,10 @@ Stories in Storybook
 
 ## Phone, the end of a batch
 
-The screen after the last change gives the viewed state of
-each change and opens an unviewed one. Approve all unlocks once every
-applicable change is viewed.
+The screen after the last change lists each change with its outcome and
+opens any of them. Where the page offers Approve all, it also gives each
+change's viewed state, and Approve all unlocks once every applicable change
+is viewed.
 
 Stories in Storybook
 

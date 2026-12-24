@@ -44,11 +44,18 @@ accept, above its actions.
   Each tested item names who checked it, then what the task's agent says, with
   the agent's evidence. A failed item says who reported the failure, with their
   note and evidence, before the agent's.
-- A Knowledge change starts open and shows its difference as marked text. The
-  entry and its folder after approval sit in Preview as approved, which starts
-  closed. A difference too large to show gives its size and the most one read
-  shows, then the version in force and the preview, each open and whole.
-  A new entry names the entries like it, or says “None stated”.
+- A Knowledge change shows why, what approving does besides changing the
+  text, and the text. A new entry also shows its summary and reads as plain
+  text, a change marks what it removes and adds and folds its unchanged parts,
+  and a Rule change is shown whole. Details, closed at first, holds the key and
+  path, the version the change was written for, similar entries or “None
+  stated”, and the preview as approved. A difference too large to show gives
+  its size, the most one read shows and the new text, with the version in force
+  in Details.
+- One Knowledge change doesn't repeat the space, title, asker or why the pane
+  already gives. Several each fold under their title, with their own actions.
+  A long change keeps its actions in reach: at the foot of the pane, or of the
+  screen on a phone.
 - A goal's terms are all in view. The owner's words are quoted with their
   author, and each part an agent inferred has a dotted underline and the tag
   “inferred”. A goal without a budget says “No budget”.
