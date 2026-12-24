@@ -166,7 +166,7 @@ impl AuthProblem {
     pub(crate) fn slug_taken(detail: impl Into<Message>, suggestion: String) -> Self {
         #[expect(
             clippy::disallowed_methods,
-            reason = "the suggestion is a username or slug, not a sentence"
+            reason = "the suggestion is a name, not a sentence"
         )]
         let suggestion = Message::verbatim(suggestion);
         Problem::builder()

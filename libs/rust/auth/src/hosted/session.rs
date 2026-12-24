@@ -10,7 +10,6 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::AuthState;
 use crate::domain::account::account_scoped_record;
 use crate::domain::account_deletion::{refuse_deleted_account, refuse_deleted_identity};
 use crate::domain::primary_key;

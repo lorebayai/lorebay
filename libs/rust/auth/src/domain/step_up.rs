@@ -29,7 +29,6 @@ use super::person_sign_in::{PasswordAge, PasswordAttemptError, check_password_at
 use super::session::{SessionError, require_same_password, retry_at};
 use super::stored::stored_time;
 use super::write::{PreparedWrite, finish_write};
-use crate::AuthState;
 use crate::caller::SignedInAccount;
 use crate::inbound::InboundError;
 use crate::problem::{

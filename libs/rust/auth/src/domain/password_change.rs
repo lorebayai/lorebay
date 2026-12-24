@@ -23,7 +23,6 @@ use super::recovery_proof::holds_proof;
 use super::session::SessionError;
 use super::stored::stored_time;
 use super::write::{PreparedWrite, finish_write};
-use crate::AuthState;
 use crate::account_store::{AccountChangeError, EndedCounts, FlowMode, PasswordChangeReason};
 use crate::database_accounts::{PasswordError, PasswordSet, PreparedPassword};
 use crate::database_accounts::{prepare_password, set_password_in};
