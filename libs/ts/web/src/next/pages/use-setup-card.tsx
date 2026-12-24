@@ -65,10 +65,10 @@ export function useSetupCard(
     [toaster],
   );
 
-  async function write(hidden: boolean) {
+  async function write(forEveryone: boolean, hidden: boolean) {
     if (inFlight.current) return;
     inFlight.current = true;
-    const undo = () => void write(false);
+    const undo = () => void write(forEveryone, false);
     const unanswered = hidden
       ? "Couldn't hide Get started. Try again."
       : "Couldn't show Get started. Try again.";
@@ -79,7 +79,7 @@ export function useSetupCard(
         hideSetupCardAction({
           namespace: namespaceId,
           space: space.id,
-          for_everyone: false,
+          for_everyone: forEveryone,
           hidden,
           idempotencyKey: newIdempotencyKey(),
         }),
@@ -98,10 +98,21 @@ export function useSetupCard(
     // A read may have landed during the write, so the answer stands over the newest one.
     setWritten({ over: latest.current, card: result.value });
     refresh();
-    // A Viewer's write answers no card, and news of a joined agent outranks this.
+    // A Viewer's write answers no card.
+    if (!hidden || !result.value) return;
+    if (forEveryone) {
+      if (result.value.dismissed)
+        say(
+          <>
+            Get started is gone for everyone in <bdi>{space.name}</bdi>.
+          </>,
+          undo,
+        );
+      return;
+    }
+    // News of a joined agent outranks this.
     if (
-      hidden &&
-      result.value?.hidden &&
+      result.value.hidden &&
       !result.value.dismissed &&
       !latest.current.setup_card?.agent?.here
     )
@@ -177,7 +188,7 @@ export function useSetupCard(
       open("connect");
       setStepsOpen(true);
     },
-    onHide: () => void write(true),
+    onHide: () => void write(false, true),
     hiding: writing,
   };
 
@@ -215,5 +226,5 @@ export function useSetupCard(
     </>
   );
 
-  return { setup, aside };
+  return { setup, dismiss: () => void write(true, true), aside };
 }

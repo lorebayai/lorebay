@@ -410,28 +410,25 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     </div>
   );
   const setupMenu = setup &&
+    !editing &&
     lead &&
     isReleased("suggestions", navigation.released) &&
     props.onDismissSetup && (
-      <Menu presentation={props.phone ? "sheet" : undefined}>
-        <MenuTrigger
-          render={
-            <IconButton icon={Ellipsis} label="Space menu" size="touch" />
-          }
-        />
-        <MenuContent aria-label="Space menu">
-          <MenuItem
-            onSelect={() => {
-              props.onDismissSetup?.();
-              requestAnimationFrame(() =>
-                next.current?.focus({ preventScroll: true }),
-              );
-            }}
-          >
-            Dismiss for everyone
-          </MenuItem>
-        </MenuContent>
-      </Menu>
+      // The menu leaves with the card, once the server has answered.
+      <span className={css.menuFocus} ref={keepFocus}>
+        <Menu presentation={props.phone ? "sheet" : undefined}>
+          <MenuTrigger
+            render={
+              <IconButton icon={Ellipsis} label="Space menu" size="touch" />
+            }
+          />
+          <MenuContent aria-label="Space menu">
+            <MenuItem onSelect={props.onDismissSetup}>
+              Dismiss for everyone
+            </MenuItem>
+          </MenuContent>
+        </Menu>
+      </span>
     );
   const line = props.waitingLine;
   const lineHref = line?.href;

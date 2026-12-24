@@ -508,6 +508,7 @@ export function OverviewClient(props: OverviewClientProps) {
       <SpaceOverviewView
         navigation={navigation}
         setup={getStarted.setup}
+        onDismissSetup={getStarted.dismiss}
         webBase={webBase}
         namespace={namespace}
         spaceId={space.id}
