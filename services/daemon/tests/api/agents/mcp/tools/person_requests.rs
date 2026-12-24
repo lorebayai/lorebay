@@ -833,6 +833,7 @@ async fn assert_mcp_rule_proposals(server: &Server, person: &Value, agent: &Valu
     assert_eq!(revised_proposal["rule_change"], true);
     assert_eq!(revised_proposal["new_rule"], false);
     assert_ne!(revised_proposal["hash"], old_hash);
+    assert_rule_words(server, agent, &revised).await;
 
     assert_mcp_rule_limit_and_refusals(
         server,
@@ -842,6 +843,15 @@ async fn assert_mcp_rule_proposals(server: &Server, person: &Value, agent: &Valu
         (&opened, target["key"].as_str().unwrap()),
     )
     .await;
+}
+
+async fn assert_rule_words(server: &Server, agent: &Value, revised: &Value) {
+    let arguments = json!({"request_id":revised["id"]});
+    let read = call(server, agent, "get_request", arguments).await;
+    for answer in [revised, &read] {
+        let say = answer["say"].as_str().unwrap();
+        assert!(say.contains("Nobody can approve a Rule change"), "{say}");
+    }
 }
 
 async fn assert_mcp_rule_limit_and_refusals(

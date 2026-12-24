@@ -429,6 +429,15 @@ async fn read_request_in_tenant(
     Ok((request, None))
 }
 
+/// Said of a request with a waiting Rule change, which this server offers no way to approve.
+pub fn rule_words(request: &PersonRequest) -> Option<&'static str> {
+    let waiting =
+        request.details.proposals.iter().any(|proposal| {
+            proposal.status == PersonRequestStatus::Pending && proposal.rule_change
+        });
+    waiting.then_some(super::knowledge_rules::RULE_STEP_UP_UNAVAILABLE_DETAIL)
+}
+
 pub async fn submit_person_requests(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -543,24 +552,15 @@ async fn pass_reopened_rule_parents(
 }
 
 fn append_rule_step_up_note(submitted: &mut SubmittedPersonRequest) {
-    if !submitted
-        .person_request
-        .details
-        .proposals
-        .iter()
-        .any(|proposal| proposal.status == PersonRequestStatus::Pending && proposal.rule_change)
-    {
+    let Some(note) = rule_words(&submitted.person_request) else {
         return;
-    }
+    };
     match &mut submitted.say {
         Some(say) => {
             say.push(' ');
-            say.push_str(super::knowledge_rules::RULE_STEP_UP_UNAVAILABLE_DETAIL);
+            say.push_str(note);
         }
-        None => {
-            submitted.say =
-                Some(super::knowledge_rules::RULE_STEP_UP_UNAVAILABLE_DETAIL.to_owned());
-        }
+        None => submitted.say = Some(note.to_owned()),
     }
 }
 

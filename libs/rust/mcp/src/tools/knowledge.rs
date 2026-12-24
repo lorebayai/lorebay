@@ -5,7 +5,8 @@ use lorebay_core::{
     approval_words, decline_request_in_namespace, list_knowledge, list_person_requests,
     read_knowledge_entry, read_knowledge_entry_by_id, read_person_request_after_withdrawal,
     read_person_request_by_id, read_person_request_by_proposal_id, read_task_by_id,
-    revise_person_request_by_id, submit_person_request_with_space, withdraw_person_request,
+    revise_person_request_by_id, rule_words, submit_person_request_with_space,
+    withdraw_person_request,
 };
 use lorebay_http::WriteResult;
 use rmcp::model::CallToolResult;
@@ -135,7 +136,7 @@ pub(super) async fn propose(
                 read_person_request_by_proposal_id(state, caller, &id.to_string()).await?;
             (
                 SubmittedPersonRequest {
-                    say: None,
+                    say: rule_words(&request).map(str::to_owned),
                     removed: Vec::new(),
                     person_request: request,
                     task_title: Some(read.task.title),
@@ -173,12 +174,10 @@ pub(super) async fn person_request(
     let (mut request, space) =
         read_person_request_by_id(state, caller, &arguments.string("request_id")?).await?;
     lorebay_core::record_pickup_if_needed(state, caller, &mut request).await?;
-    let say = approval_words(state, caller, &request).await?;
-    let mut body = value(request)?;
-    if let Some(say) = say {
-        body["say"] = json!(say);
-    }
-    request_result(body, space)
+    let say = approval_words(state, caller, &request)
+        .await?
+        .or_else(|| rule_words(&request).map(str::to_owned));
+    request_result(with_say(value(request)?, say.as_deref()), space)
 }
 
 pub(super) async fn revise(
@@ -224,15 +223,19 @@ pub(super) async fn revise(
     })
     .await?;
     match written {
-        Written::First((request, space)) => request_result(request, Some(space)),
+        Written::First((request, space)) => {
+            let say = rule_words(&request.person_request);
+            request_result(with_say(value(request)?, say), Some(space))
+        }
         // No earlier revision is kept, so a repeat can't say whether the request was outdated.
         Written::Repeated(outcome) => {
             let id = first_id(&outcome)?;
             let (request, space) =
                 read_person_request_by_proposal_id(state, caller, &id.to_string()).await?;
+            let say = rule_words(&request);
             let mut request = value(request)?;
             request["proposal_id"] = json!(id.to_string());
-            request_result(request, Some(space))
+            request_result(with_say(request, say), Some(space))
         }
     }
 }
@@ -267,6 +270,13 @@ pub(super) async fn withdraw(
     let mut result = value(request)?;
     result["outcome"] = json!("done");
     Ok(CallToolResult::structured(result))
+}
+
+fn with_say(mut request: Value, say: Option<&str>) -> Value {
+    if let Some(say) = say {
+        request["say"] = json!(say);
+    }
+    request
 }
 
 fn request_result(

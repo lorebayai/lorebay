@@ -167,9 +167,11 @@ fn assert_change_review(review: &Value) {
     assert_eq!(review["rule_change"], true);
     assert_eq!(review["placement"], "Updates Guides (2), before Beta");
     assert_eq!(
-        review["effects"],
-        json!(["every agent reads this at session start · Rules limit 0% → 1%"])
+        review["effects"][0],
+        "every agent reads this at session start · Rules limit 0% → 1%"
     );
+    let unapprovable = review["effects"][1].as_str().unwrap();
+    assert!(unapprovable.starts_with("Nobody can approve a Rule change"));
     assert_eq!(
         review["change"]["difference"],
         json!(["Becomes a Rule", "[-Content-]{+Updated alpha.+}"])
