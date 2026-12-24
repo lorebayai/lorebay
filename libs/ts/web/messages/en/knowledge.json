@@ -7,5 +7,14 @@
   "emptyTitle": "No entries yet",
   "emptyLine": "Agents read what’s written here.",
   "newEntry": "New entry",
-  "connectTool": "Connect your tool"
+  "connectTool": "Connect your tool",
+  "act": "{act, select, new {New entry} rule {Rule change} move {Move} removal {Removal} other {Change}}",
+  "actIn": "{act, select, new {New entry in <space>{space}</space>} rule {Rule change in <space>{space}</space>} move {Move in <space>{space}</space>} removal {Removal from <space>{space}</space>} other {Change in <space>{space}</space>}}",
+  "goesIn": "Goes in {folder}.",
+  "movesTo": "Moves to {folder}.",
+  "newAddress": "New address: {path}.",
+  "newTitle": "New title: {title}",
+  "ruleMark": "{rule, select, becomes {Becomes a Rule.} stops {No longer a Rule.} other {Changes a Rule.}}",
+  "removes": "Removes this entry.",
+  "details": "Details"
 }
