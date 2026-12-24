@@ -73,7 +73,8 @@ changes or clears a saved choice with the plugin's own command.
 
 The tools take IDs, not slugs: pass a space's `id` from `list_spaces` as
 `space_id` only when you have more than one space (active or waiting) and
-nothing in the call names one.
+nothing in the call names one, or when you call `ask_approval` with
+`operation`.
 
 ### 2. Create the task
 

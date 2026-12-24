@@ -51,7 +51,7 @@ of the person the agent acts for. Leave `to` out on `ask_question` and
 `ask_approval` to ask that person; pass `space_id` only when the agent has
 more than one space (active or waiting) and no task, proposal, entry or goal
 in the call names one (Personal context tools and `list_goals` have their own
-`space_id` rules). A Question with `task_id` and
+`space_id` rules, and `ask_approval` with `operation` needs it). A Question with `task_id` and
 `wait: true`, or an Approval with `task_id`, holds the task Waiting when
 raised by its holder. Task reads list `waiting_requests`; resolving the last
 resumes it. `change_task` cannot set or clear Waiting; `finish_task` and
