@@ -33,13 +33,14 @@ import {
   agentRow,
   agentsQuery,
   queryFromUiFilters,
-  sampleAgentsRow,
   toSearch,
   uiFilters,
   type AgentMemberSpace,
   type AgentPageFacts,
   type AgentsQuery,
 } from "./agents-data";
+import { ConnectAi } from "./connect-ai-client";
+import type { Connect } from "./connect-ai-data";
 import { networkResult } from "./network-result";
 import {
   clientHold,
@@ -86,6 +87,7 @@ export type MyAgentsClientProps = {
   preservedNamespace?: string;
   memberSpaces: readonly AgentMemberSpace[];
   initialJoin?: InitialJoin;
+  connect?: Connect;
   /** Opens the connect steps on arrival, for the space `initialJoin` holds. */
   openConnect?: boolean;
   otherNamespaces: readonly { slug: string; name: string; count: number }[];
@@ -129,6 +131,7 @@ function MyAgentsClientInNamespace({
   preservedNamespace,
   memberSpaces,
   initialJoin,
+  connect,
   openConnect = false,
   otherNamespaces,
   permissions,
@@ -446,9 +449,6 @@ function MyAgentsClientInNamespace({
     permissions.includes("write_content") &&
     (namespace.kind !== "personal" ||
       isReleased("personal_spaces", frameContext.frame.released));
-  const setupSpaceName =
-    memberSpaces.find(({ role }) => role !== "viewer")?.name ??
-    memberSpaces[0]?.name;
 
   const personalAgents =
     otherNamespaces.find(({ slug }) => slug === username)?.count ?? 0;
@@ -723,8 +723,15 @@ function MyAgentsClientInNamespace({
         createSpaceHref: canCreateSpace
           ? basedRouteHref(webBase, "namespace", { namespace: namespace.slug })
           : undefined,
-        sample:
-          memberSpaces.length > 0 ? sampleAgentsRow(setupSpaceName) : undefined,
+        connect: connect && (
+          <ConnectAi
+            data={connect}
+            webBase={webBase}
+            released={frameContext.frame.released}
+            phone={phone}
+            route="my_agents"
+          />
+        ),
       }}
       history={historyRecords}
       onDisconnectAll={

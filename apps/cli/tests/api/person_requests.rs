@@ -18,7 +18,7 @@ use crate::helpers::{
     knowledge_context, knowledge_json, knowledge_key, list_items, next_command, output_args,
     parent_submission, person_request_json, propose_rollback, read_entry_version, request_key,
     request_proposal_id, run_list_hint, show_entry, show_person_request, space_path,
-    submit_agent_person_request, team,
+    submit_agent_person_request, team, while_waiting,
 };
 use crate::network::{Proxy, SPACE_LESS_REQUEST};
 use tokio::time::timeout;
@@ -122,8 +122,8 @@ async fn person_request_delete_submits_person_request_without_confirmation() {
             json!({"kind":"entry","id":expected["id"],"key":expected["key"],"path":expected["path"],"title":expected["name"],"version":expected["version"]})
         );
         assert_eq!(
-            &show_entry(&server, &space, expected["key"].as_str().unwrap()).await,
-            expected
+            show_entry(&server, &space, expected["key"].as_str().unwrap()).await,
+            while_waiting(expected)
         );
         if mode == "json" {
             assert_eq!(parent_submission(done_body(&output)), person_request);
@@ -185,7 +185,7 @@ async fn person_request_change_proposes_prior_version_as_rollback() {
         assert_proposal_snapshot(&person_request, &prior, &current);
         assert_eq!(
             show_entry(&server, &space, &knowledge_key(1)).await,
-            current
+            while_waiting(&current)
         );
         person_request_json(&server, &["approve", &request_key(1), "--space", &space]).await;
         let restored = show_entry(&server, &space, &knowledge_key(1)).await;
@@ -240,7 +240,7 @@ async fn knowledge_rule_prints_that_nobody_can_approve_rule_change() {
     let output = server.run_as(SECOND_USERNAME, &rule).await;
     assert_success(&output);
     let printed = String::from_utf8_lossy(&output.stdout);
-    let note = "Note: Nobody can approve a Rule change";
+    let note = "Note: Rule changes can't be approved here yet";
     assert!(printed.contains(note), "{printed}");
 }
 
@@ -568,7 +568,9 @@ async fn assert_rule_proposal_waiting_and_decline(server: &Server, space: &str) 
     let shown_text = String::from_utf8_lossy(&shown.stdout);
     assert!(shown_text.contains("Rule change: true\n"));
     assert!(shown_text.contains("Proposed rule: true\n"));
-    assert!(shown_text.contains("Decisions: Approve (requires step-up · step_up_page), Decline\n"));
+    assert!(shown_text.contains(
+        "Decisions: Decline. Rule changes can't be approved here yet. You can still decline this one.\n"
+    ));
 
     assert_cli_waiting_approval(server, space, req_key, proposal_id, hash).await;
 
@@ -619,7 +621,7 @@ async fn assert_cli_waiting_approval(
         assert!(
             parsed["detail"]
                 .as_str()
-                .is_some_and(|d| d.contains("step-up"))
+                .is_some_and(|d| d.contains("can't be approved here"))
         );
         assert!(parsed.get("destination").is_none());
     }

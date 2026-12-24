@@ -8,7 +8,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::join_prompt_connect::{self, ConnectMessage};
+use super::join_prompt_connect::{self, ConnectGoal, ConnectMessage};
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
 use super::request_arrivals::NewArrival;
@@ -232,10 +232,12 @@ pub async fn get_space_join_prompt_for_tool(
         state,
         tool,
         &ConnectMessage {
-            space_slug: &prompt.space.slug,
+            goal: ConnectGoal::JoinSpace {
+                slug: &prompt.space.slug,
+                code: &prompt.join_code,
+            },
             namespace_slug: &namespace_slug,
             address: &prompt.mcp_address,
-            code: &prompt.join_code,
         },
     );
     if !live || request.connect_step == ConnectStep::Always {

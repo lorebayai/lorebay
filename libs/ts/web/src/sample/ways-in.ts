@@ -36,6 +36,7 @@ export type WaysInState =
   | "sign-in:default"
   | "sign-in:errors"
   | "sign-in:wrong"
+  | "sign-in:ended"
   | "sign-in:uses-google"
   | "sign-in:unconfirmed"
   | "sign-in:unconfirmed-sent"

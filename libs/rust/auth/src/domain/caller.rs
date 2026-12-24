@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::access::{
     AccessError, AgentCaller, PersonCaller, PersonSignIn, ended_sign_in_error,
-    linked_caller_person, linked_person, tenant_kind,
+    linked_caller_person, linked_person, missing_sign_in_error, tenant_kind,
 };
 use super::person_sign_in::cli_host;
 use super::stored::stored_id;
@@ -224,13 +224,20 @@ async fn check_agent_connection(
     tenant_id: &str,
 ) -> Result<(), AccessError> {
     if method == AGENT_SIGN_IN_METHOD {
-        let sign_in = AgentSignInRepository::builder()
+        let Some(sign_in) = AgentSignInRepository::builder()
             .connection(transaction)
             .build()
             .read_by_id(session_id)
             .await?
-            .filter(|row| row.account_id == account_id && row.tenant_id.to_string() == tenant_id)
-            .ok_or(AccessError::Unauthorized)?;
+        else {
+            let (tenant, timers) = (Some(tenant_id), access.agent_timers);
+            let refusal =
+                missing_sign_in_error(transaction, account_id, tenant, timers, access.clock);
+            return Err(refusal.await?);
+        };
+        if sign_in.account_id != account_id || sign_in.tenant_id.to_string() != tenant_id {
+            return Err(AccessError::Unauthorized);
+        }
         if sign_in.ended_at.is_some() {
             let timers = access.agent_timers;
             let words = access.server_words;

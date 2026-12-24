@@ -1,6 +1,10 @@
 language: "rust"
 layer: "library"
 
+dependsOn:
+  - "lorebay-config"
+  - "lorebay-types"
+
 tasks:
   integration:
     env:

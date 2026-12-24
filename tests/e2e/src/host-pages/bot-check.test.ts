@@ -33,7 +33,7 @@ async function openSignIn(page: Page, web: string) {
   );
   await page.goto(web + "/sign-in");
   await page
-    .getByLabel("Username or email", { exact: true })
+    .getByLabel("Email", { exact: true })
     .fill("elena@rowanfield.example");
   await page.getByLabel("Password", { exact: true }).fill("eight888");
 }

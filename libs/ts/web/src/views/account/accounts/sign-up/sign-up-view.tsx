@@ -15,6 +15,7 @@ import {
   ChallengeStatus,
   AccountLink,
   AccountPasswordField,
+  useRefusablePassword,
   AccountProviders,
   AccountTextField,
   holdForChallenge,
@@ -50,6 +51,8 @@ export type SignUpViewProps = {
   passwordRule?: string;
   /** Asks for the address alone, where the account is named when the address is confirmed. */
   emailOnly?: boolean;
+  /** A new object for each answer that refused the password. */
+  refused?: object;
   initialDraft?: Partial<SignUpDraft>;
   errors?: Partial<SignUpDraft>;
   refusal?: ProviderRefusal;
@@ -100,6 +103,7 @@ export function SignUpView({
   setupLink,
   passwordRule,
   emailOnly = false,
+  refused,
   initialDraft,
   errors,
   refusal,
@@ -124,7 +128,10 @@ export function SignUpView({
   const [email, setEmail] = useState(
     initialDraft?.email ?? setupLink?.addressFor ?? entry?.email ?? "",
   );
-  const [password, setPassword] = useState(initialDraft?.password ?? "");
+  const [password, setPassword] = useRefusablePassword(
+    initialDraft?.password ?? "",
+    refused,
+  );
   const [username, setUsername] = useState(
     initialDraft?.username ??
       (usernameChoice ? usernameFromName(initialDraft?.name ?? "") : ""),

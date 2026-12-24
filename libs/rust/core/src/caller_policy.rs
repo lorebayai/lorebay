@@ -22,7 +22,7 @@ use crate::{
 };
 
 /// Allows or refuses each call before Core locks a row. An agent's join first locks its sponsor's account, tenant and link.
-/// An agent's create asks its join too, before it writes the space.
+/// An agent's create asks its join too, after its own locks and any naming of the agent, before it writes the space.
 /// It answers from rows only: it locks and writes nothing and makes no outside call.
 /// Namespace All marks have an early policy check. Each `MarkSeen` space check runs under the caller, space and member locks.
 pub trait CallerPolicy: Send + Sync {

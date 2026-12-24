@@ -733,6 +733,8 @@ export function agentRow(
         : "never used",
       personalContext: signIn.receives_personal_context,
     })),
+    pluginRequest: item.sign_ins.find((signIn) => signIn.plugin_request)
+      ?.plugin_request,
     refusal: item.refusal ?? undefined,
   };
 
@@ -846,25 +848,6 @@ export function agentFilters(
       ],
     },
   ];
-}
-
-export function sampleAgentsRow(spaceName?: string): AgentRecord {
-  return {
-    id: "sample-agent",
-    name: "Your agent",
-    harness: "claude-code",
-    vendor: "Claude Code",
-    tone: "tint-2",
-    status: "Working",
-    statusLabel: "Working",
-    line: "Checking the launch links",
-    connection: "live",
-    connectionLabel: "Connected",
-    spaces: spaceName
-      ? [{ id: "sample-space", name: spaceName, role: "Contributor" }]
-      : [],
-    signsIn: [],
-  };
 }
 
 const waitingKinds: Readonly<Record<string, string>> = {
@@ -1035,6 +1018,7 @@ export function agentDetail(
       summary: used,
       detail: posts,
       personalContext: signIn.receives_personal_context,
+      pluginRequest: signIn.plugin_request,
       unverified: signIn.vendor.strength !== "verified",
       strength: signIn.vendor.strength,
       ...(sharedWith.length > 0

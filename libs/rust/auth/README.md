@@ -80,8 +80,8 @@ of Core membership. Connections keep first/last use, saved after the check at mo
 every `agent_use_saved_every`; a failed save never fails a call. `AgentSignInTimers`
 defaults unused, disconnect and retention to 45/90/30 days. Activity resets
 inactivity; endings keep first reason/actor/time. Orgs retain departed sponsors'
-history; tenant deletion purges it. Past `retention`, reads and fresh
-disconnects answer 404, unexpired tokens 401, and lists omit rows.
+history; tenant deletion purges it, yet tokens answer `agent_sign_in.ended`.
+Past `retention`: reads/disconnects 404, unexpired tokens 401, lists omit rows.
 `retention_rules(&Config, sign_in_retention)` deletes ended `agent_sign_in` rows
 with dependents, sessions unused 430d or ended 30d with history, devices 400d,
 attempt keys after 1h, and setup links and their confirms 30d past expiry.

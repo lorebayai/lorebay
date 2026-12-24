@@ -84,7 +84,8 @@ const hidesRule = (req: SpaceRequest) =>
     (p) =>
       p.status === "pending" &&
       (p.rule_change || p.new_rule === true) &&
-      !canApproveProposal(p),
+      !canApproveProposal(p) &&
+      !canDeclineProposal(p),
   );
 
 const harnessOf = (req: SpaceRequest) =>
@@ -96,11 +97,12 @@ function readerGroup(
   viewerPersonId: string | undefined,
 ): ReviewProposal["group"] {
   if (viewerPersonId && req.waits_on?.id === viewerPersonId) return "you";
-  // As in Core, what reverses an approval is never the reader's own party.
+  // As in Core, whoever may dismiss a reversal also decides it, whoever asked.
+  if (req.proposals.some((p) => hasOp(p.decisions, "dismiss_knowledge")))
+    return "also";
   const own =
     (req.asker.kind === "agent" ? req.asker.sponsor : req.asker.id) ===
-      viewerPersonId &&
-    !req.proposals.some((p) => hasOp(p.decisions, "dismiss_knowledge"));
+    viewerPersonId;
   return canApproveRequest(req) && !own ? "also" : "agents";
 }
 

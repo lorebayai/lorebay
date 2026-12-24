@@ -1,3 +1,4 @@
+use crate::claim_renewals::setup_two_agents_in_sign_in;
 use crate::helpers::Server;
 use reqwest::{Method, StatusCode, header};
 use serde_json::{Value, json};
@@ -11,7 +12,8 @@ use crate::helpers::{
     assert_problem, authorize_for, call, call_error, call_version, confirm_agent_join,
     create_password_session_ok, create_space, create_space_with_slug, exchange_client_with,
     initialize, invoke, invoke_at, list_page, list_response, login, millis, namespace_path,
-    namespace_space_path, request, task_key, two_people, with_millis,
+    namespace_space_path, request, task_key, two_people, two_people_with_personal_spaces,
+    with_millis,
 };
 use crate::spaces::create_with_visibility;
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
@@ -432,6 +434,95 @@ async fn assert_space_cursor_isolation(server: &Server, person: &Value, agent: &
     }
 }
 
+async fn unnamed_connection(server: &Server) -> Value {
+    let client = server.register_client("Research agent").await;
+    let code = server.approve_code(&client).await;
+    let response = server.exchange_code(&client, &code).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.unwrap()
+}
+
+#[tokio::test]
+async fn call_create_space_names_new_agent_that_starts_task_at_once() {
+    let server = two_people().await;
+    let agent = unnamed_connection(&server).await;
+    let arguments = json!({"name":"Spring campaign","agent_name":"Research"});
+    let created = call(&server, &agent, "create_space", arguments).await;
+    let space = &created["space"];
+    let link = space["short_link"].as_str().or(space["address"].as_str());
+    let (link, org) = (
+        link.unwrap(),
+        created["namespace"]["name"].as_str().unwrap(),
+    );
+    assert_eq!(
+        created["message"],
+        format!(
+            "Spring campaign is ready in {org}: {link}. alice owns it, and anyone in {org} can find and join it."
+        )
+    );
+    let task = json!({"space_id":space["id"],"title":"Draft the plan"});
+    let task = call(&server, &agent, "start_task", task).await;
+    assert_eq!(task["holder"], "Research");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn call_create_space_refuses_every_namespace_but_its_own() {
+    let server = two_people_with_personal_spaces().await;
+    let agent = unnamed_connection(&server).await;
+    let bob = login(&server, "bob").await;
+    let listed = list_page(&server, &bob, "/v1/namespaces", &[]).await;
+    let mut theirs = listed["items"].as_array().unwrap().iter();
+    let theirs = theirs.find(|namespace| namespace["slug"] == "bob").unwrap();
+    let key = Uuid::now_v7().to_string();
+    let mut arguments = json!({"name":"Elsewhere","agent_name":"Research","idempotency_key":key});
+    let nowhere = json!("0199f0a0-0000-7000-8000-000000000000");
+    let mut details = Vec::new();
+    let nul = json!("no\u{0}where");
+    for other in [&theirs["id"], &json!("bob"), &nowhere, &nul] {
+        arguments["namespace"] = other.clone();
+        let refused = call_error(&server, &agent, "create_space", arguments.clone()).await;
+        assert_eq!(refused["errors"][0]["code"], "other_namespace", "{other}");
+        details.push(refused["errors"][0]["detail"].clone());
+    }
+    details.dedup();
+    assert_eq!(details.len(), 1, "{details:?}");
+    // The namespace is checked before the agent the call names is looked up.
+    let unknown = json!({"name":"Elsewhere","namespace":"bob","agent_id":nowhere});
+    let refused = call_error(&server, &agent, "create_space", unknown).await;
+    assert_eq!(refused["errors"][0]["code"], "other_namespace");
+    let start = call(&server, &agent, "get_session_start", json!({})).await;
+    assert!(start.get("agent").is_none(), "{start}");
+    arguments.as_object_mut().unwrap().remove("namespace");
+    let created = call(&server, &agent, "create_space", arguments).await;
+    assert_eq!(created["existing"], false);
+    let own = [&created["namespace"]["id"], &json!("team")];
+    for (own, name) in own.into_iter().zip(["By ID", "By slug"]) {
+        let arguments = json!({"name":name,"namespace":own});
+        let named = call(&server, &agent, "create_space", arguments).await;
+        assert_eq!(named["existing"], false, "{name}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn call_create_space_keeps_slug_suggestion_beside_departure_notice() {
+    let server = Server::start().await;
+    let (person, space_id, _, (tern, _), _, _, tokens) = setup_two_agents_in_sign_in(&server).await;
+    let path = namespace_space_path(&space_id);
+    let slug = list_page(&server, &person, &path, &[]).await["slug"].clone();
+    let remove = format!("{path}/agents/{tern}");
+    let confirm = json!({"confirm":true});
+    let removed = request(&server, &person, Method::DELETE, &remove, confirm).await;
+    assert_eq!(removed.status(), StatusCode::OK);
+    let arguments = json!({"name":"Other","slug":slug,"agent_name":"Tern"});
+    let refused = call_error(&server, &tokens, "create_space", arguments).await;
+    assert_eq!(refused["code"], "space.slug_taken", "{refused}");
+    assert!(refused["notice"].is_string(), "{refused}");
+    assert!(refused["suggestion"].is_string(), "{refused}");
+    server.stop().await;
+}
+
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
@@ -449,9 +540,11 @@ async fn call_create_task_returns_task_id_and_key() {
     let empty = call(&server, &agent, "get_session_start", json!({})).await;
     assert!(empty["connection"].is_string());
     assert!(empty.get("agent").is_none());
+    let nameless = call_error(&server, &agent, "create_space", json!({"name":"Unjoined"})).await;
+    assert_eq!(nameless["code"], "agent.not_named");
     assert_eq!(
-        call_error(&server, &agent, "create_space", json!({"name":"Unjoined"})).await["code"],
-        "agent.not_named"
+        nameless["detail"],
+        "Choose a name for yourself, such as the name your person calls you, and create the space again with it as agent_name."
     );
     let refused = call_error(
         &server,

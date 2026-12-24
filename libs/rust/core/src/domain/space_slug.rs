@@ -58,6 +58,29 @@ pub(super) async fn claim_space_slug(
     Ok(())
 }
 
+/// Claims `slug`; with none, `space` or the next free one, such as `space-2`.
+pub(super) async fn claim_new_space_slug(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    space_id: &str,
+    slug: Option<String>,
+    now: i64,
+) -> Result<String, SpaceError> {
+    if let Some(slug) = slug {
+        claim_space_slug(transaction, tenant, space_id, &slug, now).await?;
+        return Ok(slug);
+    }
+    let repository = SpaceSlugRepository::builder()
+        .connection(transaction)
+        .build();
+    let mut candidate = FALLBACK_SLUG.to_owned();
+    // A rename can take the free one first, so look again until the claim holds.
+    while repository.claim(tenant, &candidate, space_id, now).await? == 0 {
+        candidate = suggest_slug(transaction, tenant, FALLBACK_SLUG).await?;
+    }
+    Ok(candidate)
+}
+
 pub(super) async fn rename_space_slug(
     transaction: &DatabaseTransaction,
     tenant: &str,
@@ -75,6 +98,7 @@ pub(super) async fn rename_space_slug(
 }
 
 pub(super) const SETTINGS_SLUG: &str = "settings";
+const FALLBACK_SLUG: &str = "space";
 const SUGGESTION_BATCH: u64 = 32;
 
 async fn suggest_slug(

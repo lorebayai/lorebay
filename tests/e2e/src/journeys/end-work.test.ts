@@ -55,8 +55,14 @@ test("core/spaces/tasks: Cancel an abandoned task from its page", async ({
   const old = `${org.slug}/${space.slug}`;
   const now = `${org.slug}/${renamed}`;
   const moved = session.page.getByText("This space moved.", { exact: true });
-  await view.openAt(old, `${now}/tasks`);
-  await expect(moved).toBeVisible();
+  if (test.needs("surface.overview")) {
+    await view.openAt(old, now);
+    await expect(moved).toBeVisible();
+    await view.openAt(`${now}/tasks`);
+  } else {
+    await view.openAt(old, `${now}/tasks`);
+    await expect(moved).toBeVisible();
+  }
   await expect(
     session.page.getByRole("link", { name: new RegExp(title) }),
   ).toBeVisible();

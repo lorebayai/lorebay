@@ -1,4 +1,5 @@
-use lorebay_types::Secret;
+use lorebay_config::Group;
+use lorebay_types::{Secret, parse_http_origin};
 use serde::Deserialize;
 use typed_builder::TypedBuilder;
 use url::Url;
@@ -21,6 +22,25 @@ pub struct Config {
     pub render_source_url: Option<Url>,
 }
 
+impl Config {
+    /// Checks `renderer_url` and `render_source_url` through `group`.
+    pub fn check(&self, group: &mut Group<'_>) {
+        for (key, url) in [
+            ("renderer_url", &self.renderer_url),
+            ("render_source_url", &self.render_source_url),
+        ] {
+            if let Some(url) = url
+                && parse_http_origin(url.as_str()).is_none()
+            {
+                group.refuse(
+                    key,
+                    "an HTTP(S) origin without credentials, path, query or fragment",
+                );
+            }
+        }
+    }
+}
+
 #[cfg(feature = "sidecar")]
 mod sidecar {
     use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
@@ -31,7 +51,7 @@ mod sidecar {
 
     /// Configuration for the renderer sidecar.
     #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
-    #[serde(default, deny_unknown_fields)]
+    #[serde(default)]
     #[builder(field_defaults(setter(into)))]
     pub struct SidecarConfig {
         /// Defaults to `0.0.0.0:8080`.
@@ -43,7 +63,7 @@ mod sidecar {
 
     /// The sidecar's `sandbox` section.
     #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
-    #[serde(default, deny_unknown_fields)]
+    #[serde(default)]
     #[builder(field_defaults(setter(into)))]
     pub struct SandboxConfig {
         #[builder(default = SandboxRuntime::Runsc)]

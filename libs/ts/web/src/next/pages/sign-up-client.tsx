@@ -19,6 +19,7 @@ import {
   HiddenFields,
   openAuthEntry,
   refusalNotice,
+  refusedPassword,
   refusalOutdated,
   useEntryDraft,
   usePressedAction,
@@ -177,6 +178,7 @@ export function SignUpClient({
             emailOnly={hosted}
             entry={{ ...props.entry, email: entryEmail }}
             initialDraft={result?.draft}
+            refused={refusedPassword(result)}
             usernameChoice={
               !hosted && props.methods.password ? { suggestion } : undefined
             }

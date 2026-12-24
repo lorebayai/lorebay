@@ -78,9 +78,9 @@ import {
   newGoalHref,
   renamePrompt,
   rosterSample,
-  sampleAgent,
   stopPrompt,
   namespaceTarget,
+  pluginRequest,
   tern,
 } from "./people";
 
@@ -92,6 +92,8 @@ type DisconnectPick = {
 
 type StoryProps = {
   mode: string;
+  /** The card a person in no space gets in place of the setup card. */
+  connect?: ReactNode;
 
   phone?: boolean;
   linked?: {
@@ -132,6 +134,13 @@ const historyItem = (record: AgentRecord): History => ({
   ...record,
   historyLine: "by you · Nov\u00a025",
 });
+
+/** States that are another state with the plugin suggested on it. */
+const pluginStates: Readonly<Record<string, string>> = {
+  "plugin-join": "join-prompt",
+  "plugin-connected": "connected",
+  "plugin-row": "list",
+};
 
 function startingSelection(
   mode: string,
@@ -408,7 +417,8 @@ function acceptedAgentSubject(
 }
 
 export function PeopleAgentsStory({
-  mode,
+  mode: named,
+  connect,
 
   phone: forcePhone = false,
   linked,
@@ -419,6 +429,9 @@ export function PeopleAgentsStory({
   widgets,
   paged,
 }: StoryProps) {
+  const mode = pluginStates[named] ?? named;
+  const suggestsPlugin = mode !== named;
+  const [pluginDismissed, setPluginDismissed] = useState(false);
   const webBase = useContext(FrameWebBase);
   const routedFrame = useRoutedSpaceFrame();
   const storySession = useSpaceStorySession();
@@ -430,7 +443,11 @@ export function PeopleAgentsStory({
   const answerStore =
     requestSession && linked ? storySession : standaloneAnswers;
   const phone = useStoryPhone(forcePhone);
-  const initial = rosterSample(mode).map((record) => {
+  const initial = rosterSample(mode).map((sample) => {
+    const record =
+      suggestsPlugin && sample.id === moss.id
+        ? { ...sample, pluginRequest }
+        : sample;
     const refusal = refusals?.[record.id];
     return refusal ? { ...record, refusal } : record;
   });
@@ -1110,6 +1127,17 @@ export function PeopleAgentsStory({
               connectedTool: joinConnected
                 ? tools.find(({ id }) => id === connectedToolId)?.label
                 : undefined,
+              plugin:
+                suggestsPlugin &&
+                !pluginDismissed &&
+                connectedToolId === "claude-code"
+                  ? {
+                      request: pluginRequest,
+                      onDismiss: () => {
+                        setPluginDismissed(true);
+                      },
+                    }
+                  : undefined,
               onTargetChange: setSpaceId,
               onConnect: () => {
                 openJoin("connect");
@@ -1150,27 +1178,27 @@ export function PeopleAgentsStory({
           : undefined
       }
       empty={
-        ownsOrganization
-          ? {
-              createSpaceHref:
-                signedIn && !canWrite ? undefined : createSpaceHref,
-              connectHref: routePath("my_agents"),
-              goalHref: newGoalHref,
-              sample: sampleAgent,
-            }
-          : personalOnly
+        connect
+          ? { connect, createSpaceHref }
+          : ownsOrganization
             ? {
-                createSpaceHref: personalScope.listed
-                  ? undefined
-                  : personalSpaceNamespace.href,
-                connectHref: personalSettingsLinks.agents,
-                goalHref: routePath("goals", {
-                  namespace: world.me.personal,
-                  space: personalScope.record.slug,
-                }),
-                sample: sampleAgent,
+                createSpaceHref:
+                  signedIn && !canWrite ? undefined : createSpaceHref,
+                connectHref: routePath("my_agents"),
+                goalHref: newGoalHref,
               }
-            : undefined
+            : personalOnly
+              ? {
+                  createSpaceHref: personalScope.listed
+                    ? undefined
+                    : personalSpaceNamespace.href,
+                  connectHref: personalSettingsLinks.agents,
+                  goalHref: routePath("goals", {
+                    namespace: world.me.personal,
+                    space: personalScope.record.slug,
+                  }),
+                }
+              : undefined
       }
       history={
         ownsOrganization

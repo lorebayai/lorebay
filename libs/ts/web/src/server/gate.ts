@@ -1,6 +1,7 @@
 import "server-only";
 
 import { host } from "@host";
+import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 import { getLocale } from "next-intl/server";
@@ -12,7 +13,7 @@ import { isReleased } from "../capabilities";
 import { isRouteId, pageRoute, type PageRouteEntry } from "../routes";
 import { modeRedirect } from "../routes/page-navigation";
 import type { ConfirmationKind } from "./auth";
-import { requestAddress, returnAddress } from "./address";
+import { requestAddress, returnAddress, signInEndedHeader } from "./address";
 import { call, WebApiError } from "./caller";
 import { readDiscovery, readReleasedSurfaces } from "./discovery";
 import { personalFrameMode } from "./frame-counts";
@@ -22,6 +23,7 @@ import {
   getViewer,
   refusesSignIn,
   requireViewer,
+  sayEnded,
   sessionRefusalAddress,
   type Viewer,
 } from "./session";
@@ -48,14 +50,23 @@ export const getAcceptedViewer = cache(async (): Promise<Viewer | null> => {
   return viewer && (await acceptsSignIn(readSignIn)) ? viewer : null;
 });
 
-/** Whether the server refuses the cookie's sign-in because its account is deleted. */
-export async function isDeletedSignIn(): Promise<boolean> {
+async function refusesCookieAs(code: string): Promise<boolean> {
   if (!(await getViewer())) return false;
   return readSignIn().then(
     () => false,
-    (error: unknown) =>
-      error instanceof WebApiError && error.code === "caller.account_deleted",
+    (error: unknown) => error instanceof WebApiError && error.code === code,
   );
+}
+
+/** Whether the server refuses the cookie's sign-in because its account is deleted. */
+export const isDeletedSignIn = () => refusesCookieAs("caller.account_deleted");
+
+/** `signIn`, saying so where the server ended the browser's sign-in. */
+export async function withEndedNotice(signIn: URL): Promise<URL> {
+  const ended =
+    (await headers()).has(signInEndedHeader) ||
+    (await refusesCookieAs("session.ended"));
+  return ended ? sayEnded(signIn) : signIn;
 }
 
 // Only a refusal redirects: an outage is left to the page's own reads and their failed states.

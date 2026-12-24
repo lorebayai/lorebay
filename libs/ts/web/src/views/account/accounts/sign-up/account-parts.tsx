@@ -456,6 +456,17 @@ export function AccountTextField({
   );
 }
 
+/** A typed password, emptied by each new `refused` so it is typed again. */
+export function useRefusablePassword(initial: string, refused?: object) {
+  const [password, setPassword] = useState(initial);
+  const [seen, setSeen] = useState(refused);
+  if (refused !== seen) {
+    setSeen(refused);
+    if (refused) setPassword("");
+  }
+  return [password, setPassword] as const;
+}
+
 export function AccountPasswordField({
   label,
   name = "password",

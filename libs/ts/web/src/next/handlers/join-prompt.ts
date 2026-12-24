@@ -1,24 +1,32 @@
 import { z } from "zod";
 
-import { getJoinPrompt, joinPromptTool } from "../../api/space-settings";
+import {
+  getAccountJoinPrompt,
+  getJoinPrompt,
+  joinPromptTool,
+} from "../../api/space-settings";
 import { liveSlug } from "../../live/scope";
 import { call } from "../../server/caller";
 import { browserRead } from "./browser-read";
 
 const joinPromptQuery = z.object({
   namespace: liveSlug,
-  space: liveSlug,
+  space: liveSlug.optional(),
   tool: joinPromptTool,
   connect_step: z.literal("true").optional(),
 });
 
-/** Serves one space join-prompt lookup for the signed-in browser session. */
+/** Serves one join-prompt lookup, for a space or for a person with none. */
 export async function GET(request: Request): Promise<Response> {
   return browserRead(
     request,
     joinPromptQuery,
-    ({ connect_step: step, ...query }) =>
-      call(getJoinPrompt, { ...query, connect_step: step ? true : undefined }),
-    ["space_settings", "my_agents"],
+    ({ space, connect_step: step, ...query }) => {
+      const input = { ...query, connect_step: step ? true : undefined };
+      return space
+        ? call(getJoinPrompt, { ...input, space })
+        : call(getAccountJoinPrompt, input);
+    },
+    ["space_settings", "my_agents", "inbox"],
   );
 }

@@ -17,7 +17,7 @@ use self::worker::{Worker, wait_until};
 use crate::DisplayRevisions;
 use crate::revisions::poll;
 use crate::stream::{Mailbox, SWITCHER_LIMIT};
-use crate::{Config, EndReason, LiveStream, PageScope, ScopeCheck, StreamPresence, StreamScopes};
+use crate::{EndReason, LiveStream, PageScope, Replay, ScopeCheck, StreamPresence, StreamScopes};
 
 mod heard;
 mod presence;
@@ -38,14 +38,14 @@ impl Hub {
         wake: EventWake,
         stop: CancellationToken,
     ) -> Result<Self> {
-        Self::subscribe(bus, wake, stop, &Config::default()).await
+        Self::subscribe(bus, wake, stop, Replay::default()).await
     }
 
     async fn subscribe(
         bus: Arc<dyn LiveBus>,
         wake: EventWake,
         stop: CancellationToken,
-        config: &Config,
+        replay: Replay,
     ) -> Result<Self> {
         let messages = tokio::select! {
             biased;
@@ -54,7 +54,7 @@ impl Hub {
         };
         let state = Arc::new(State {
             bus,
-            registry: Mutex::new(Registry::new(Heard::new(config, Instant::now()))),
+            registry: Mutex::new(Registry::new(Heard::new(replay, Instant::now()))),
             stop: stop.child_token(),
         });
         tokio::spawn(listen(
@@ -67,16 +67,14 @@ impl Hub {
     }
 
     /// Starts a hub that checks its streams' account revisions every five seconds.
-    /// Refuses the replay settings `Config::validate` refuses.
     pub async fn start_with_revisions(
         bus: Arc<dyn LiveBus>,
         wake: EventWake,
         stop: CancellationToken,
         revisions: Arc<dyn DisplayRevisions>,
-        config: &Config,
+        replay: Replay,
     ) -> Result<Self> {
-        config.validate()?;
-        let hub = Self::subscribe(bus, wake, stop, config).await?;
+        let hub = Self::subscribe(bus, wake, stop, replay).await?;
         tokio::spawn(poll(
             Arc::downgrade(&hub.state),
             hub.state.stop.clone(),

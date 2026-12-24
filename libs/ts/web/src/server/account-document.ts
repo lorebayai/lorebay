@@ -26,7 +26,11 @@ const authDiscovery = z.object({
         email_link: true,
         oidc: true,
       }),
-      flow_modes: z.object({ sign_up: mode, recovery: mode }),
+      flow_modes: z.object({
+        sign_up: mode,
+        recovery: mode,
+        session_token: mode,
+      }),
     }),
 });
 export type AccountDiscovery = z.output<typeof authDiscovery>;
@@ -49,6 +53,7 @@ const context = {
   signup: "x-lorebay-auth-signup",
   signupMode: "x-lorebay-auth-signup-mode",
   recoveryMode: "x-lorebay-auth-recovery-mode",
+  sessionMode: "x-lorebay-auth-session-mode",
   password: "x-lorebay-auth-password",
   emailLink: "x-lorebay-auth-email-link",
   oidc: "x-lorebay-auth-oidc",
@@ -138,6 +143,8 @@ export function writeAccountDocument(
   if (signup) headers.set(context.signup, signup);
   if (modes.sign_up) headers.set(context.signupMode, modes.sign_up);
   if (modes.recovery) headers.set(context.recoveryMode, modes.recovery);
+  if (modes.session_token)
+    headers.set(context.sessionMode, modes.session_token);
   headers.set(context.password, flag(methods.password));
   headers.set(context.emailLink, flag(methods.email_link));
   headers.set(
@@ -181,6 +188,7 @@ export const readAccountDocument = cache(
         flow_modes: {
           sign_up: incoming.get(context.signupMode),
           recovery: incoming.get(context.recoveryMode),
+          session_token: incoming.get(context.sessionMode),
         },
         sign_in_methods: {
           password: readFlag.parse(incoming.get(context.password)),

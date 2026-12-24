@@ -16,11 +16,13 @@ import type { NewPasswordResult } from "../actions/new-password";
 import {
   DocumentContinuation,
   refusalNotice,
+  refusedPassword,
   useHydrated,
 } from "../auth/auth-forms";
-import { endedRecovery } from "../auth/recovery-refusals";
+import { deadLink, endedRecovery } from "../auth/recovery-refusals";
 import { submissionKey } from "../auth/setup-link-submission";
 import { useAuthSubmission, useStripCode } from "../auth/use-auth-submission";
+import { InvalidAuthLink } from "./auth-confirm-client";
 import { networkResult } from "./network-result";
 
 export const endedSetupLink =
@@ -43,7 +45,8 @@ export function NewPasswordClient({
   /** A recovery asks twice and ends on this page; a setup link does neither. */
   recovery?: {
     forgotPasswordHref: string;
-    startHref: string;
+    /** A newer mail may hold a link that works. */
+    newerEmail?: boolean;
   };
 }) {
   const t = useTranslations();
@@ -97,13 +100,21 @@ export function NewPasswordClient({
       <PasswordSavedView
         action={{
           label: t("web.account.newPassword.continue"),
-          href: recovery.startHref,
+          href: result.value.continueHref,
           onOpen: () => {},
         }}
       />
     );
-  if (recovery && result?.ok === false && endedRecovery.has(result.code))
-    return <ExpiredEmailLinkView href={recovery.forgotPasswordHref} />;
+  if (recovery && result?.ok === false) {
+    if (result.code === "link.invalid") return <InvalidAuthLink />;
+    if (endedRecovery.has(result.code) || deadLink.has(result.code))
+      return (
+        <ExpiredEmailLinkView
+          href={recovery.forgotPasswordHref}
+          newerEmail={recovery.newerEmail}
+        />
+      );
+  }
   return (
     <>
       <DocumentContinuation
@@ -117,6 +128,7 @@ export function NewPasswordClient({
         passwordRule={passwordRule}
         error={result?.fields?.password}
         confirm={recovery && { error: result?.fields?.confirm }}
+        refused={refusedPassword(result)}
         notice={refusalNotice(result)}
         busy={pending}
         controls={{ action: formAction, onSubmit }}

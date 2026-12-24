@@ -6,6 +6,7 @@ import {
   AccountAuthPanel,
   AccountLink,
   AccountPasswordField,
+  useRefusablePassword,
   AccountProviders,
   AccountTextField,
   NoticeLink,
@@ -31,6 +32,7 @@ export type SignInRefusal =
   | ProviderRefusal
   | { kind: "wrong-credentials"; login?: string }
   | { kind: "unconfirmed-email" }
+  | { kind: "ended" }
   | { kind: "locked"; retryTime: string };
 
 export function signInNotice(
@@ -41,6 +43,11 @@ export function signInNotice(
   resendSentence?: string,
 ): AccountNotice {
   switch (refusal.kind) {
+    case "ended":
+      return {
+        tone: "info",
+        message: "This browser's sign-in ended. Sign in again.",
+      };
     case "wrong-credentials": {
       const identifier = refusal.login?.includes("@") ? "email" : "username";
       return { message: `That ${identifier} and password don't match.` };
@@ -77,8 +84,14 @@ export function signInNotice(
 
 export type SignInViewProps = {
   entry?: AccountEntry;
+  /** An export asked for this sign-in: a fresh one, or one to download it. */
+  forExport?: "again" | "download";
   providers: readonly AccountProvider[];
   methods: AccountMethods;
+  /** The account store takes no username with a password. */
+  emailOnly?: boolean;
+  /** A new object for each answer that refused the password. */
+  refused?: object;
   initialDraft?: Partial<SignInDraft>;
   errors?: Partial<SignInDraft>;
   refusal?: SignInRefusal;
@@ -104,10 +117,22 @@ export type SignInViewProps = {
   challengeField?: ReactNode;
 };
 
+function signInTitle(
+  entry: AccountEntry | undefined,
+  forExport: SignInViewProps["forExport"],
+): string {
+  if (forExport === "again") return "Sign in again to export";
+  if (forExport === "download") return "Sign in to download this export";
+  return entry?.returnTo ? "Sign in to open this link" : "Sign in to Lorebay";
+}
+
 export function SignInView({
   entry,
+  forExport,
   providers,
   methods,
+  emailOnly,
+  refused,
   initialDraft,
   errors,
   refusal,
@@ -133,12 +158,16 @@ export function SignInView({
 }: SignInViewProps) {
   const id = useId();
   const [login, setLogin] = useState(initialDraft?.login ?? entry?.email ?? "");
-  const [password, setPassword] = useState(initialDraft?.password ?? "");
+  const [password, setPassword] = useRefusablePassword(
+    initialDraft?.password ?? "",
+    refused,
+  );
   const [attemptedLogin, setAttemptedLogin] = useState(login);
   const currentEntry = {
     ...entry,
     email: login.includes("@") ? login : undefined,
   };
+  const takesUsername = methods.password && !emailOnly;
   const cannotSubmit = offline || busy !== undefined;
   const refusalNotice =
     refusal &&
@@ -185,11 +214,11 @@ export function SignInView({
 
   return (
     <AccountAuthPanel
-      title={
-        entry?.returnTo ? "Sign in to open this link" : "Sign in to Lorebay"
-      }
+      title={signInTitle(entry, forExport)}
       notice={refusalNotice ?? notice}
-      noticeBeforeProviders={!offline && refusal?.kind === "allowlist"}
+      noticeBeforeProviders={
+        !offline && (refusal?.kind === "allowlist" || refusal?.kind === "ended")
+      }
       errors={errors}
       offline={offline}
       busy={busy}
@@ -262,9 +291,9 @@ export function SignInView({
       }
     >
       <AccountTextField
-        label={methods.password ? "Username or email" : "Email"}
+        label={takesUsername ? "Username or email" : "Email"}
         name="login"
-        type={methods.password ? "text" : "email"}
+        type={takesUsername ? "text" : "email"}
         autoComplete="username"
         value={login}
         onChange={setLogin}

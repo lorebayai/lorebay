@@ -18,7 +18,7 @@ use lorebay_auth::{
     default_account_store, default_bot_check, default_sign_in_methods, default_sign_up_policy,
     rotate_signing_key, space_purge_functions, token_verifier,
 };
-use lorebay_config::DiagnosticLevel;
+use lorebay_config::{Checks, DiagnosticLevel, SectionsError};
 use lorebay_core::{
     AllowAll, AuditLog, CallerPolicy, ChangeConsumer, DecisionPages, Entitlements, EventLog,
     EventWake, EventWakeJob, FileStreams, HostRequestKind, INBOX_SURFACE, LibraryState, LiveBus,
@@ -36,8 +36,9 @@ use lorebay_jobs::{
     InProcessLeases, Job, JobLeases, JobRunner, LeaseBackend, PostgresLeases, ProcessRole,
     RunnerSettings, RunningJobs,
 };
-use lorebay_live::{Hub, LiveOutboxJob, default_live_bus};
+use lorebay_live::{Hub, LiveOutboxJob, Replay, default_live_bus};
 use lorebay_mcp::McpTool;
+use lorebay_messages::HostCatalogs;
 use lorebay_notifications::{
     EmailClass, NotificationType, Notifier, RecipientDirectory, TypeRegistry, UnsubscribeKeys,
     confirm_link_type, core_types, default_notifier, notification_instances,
@@ -72,14 +73,14 @@ use crate::notification_directory::ServerNotificationDirectory;
 use crate::openapi;
 use crate::preview_grants::{PreviewGrantKeys, preview_grant_purge_functions};
 use crate::refusals::{
-    check_problem_codes, check_public_routes, check_request_kinds, check_routes, check_server_jobs,
-    check_widget_kinds,
+    check_catalogs, check_problem_codes, check_public_routes, check_request_kinds, check_routes,
+    check_server_jobs, check_widget_kinds,
 };
 use crate::release_gates::released;
 use crate::router::Routers;
 use crate::{
     AllowlistAction, AppState, HostRoute, MigrationRefusal, OrgDirectory, OssMigrator,
-    ServerCommand, ServerConfig, ServerError, ServerListeners, default_org_directory,
+    ServerCommand, ServerConfig, ServerError, ServerListeners, catalogs, default_org_directory,
 };
 use crate::{discovery, server_setting};
 
@@ -91,6 +92,7 @@ pub struct ServerBuilder {
     config: ServerConfig,
     command: Option<ServerCommand>,
     parts: Parts,
+    host_catalogs: Option<HostCatalogs>,
     custom_account_store: bool,
     users_file_accounts: Option<Arc<dyn UsersFileAccountMap>>,
     consumers: Vec<Arc<dyn ChangeConsumer>>,
@@ -140,6 +142,7 @@ impl Server {
             config,
             command: None,
             parts,
+            host_catalogs: None,
             custom_account_store: false,
             users_file_accounts: None,
             consumers: Vec::new(),
@@ -190,7 +193,8 @@ impl ServerBuilder {
     /// Bootstraps or renames the org and synchronizes users-file people,
     /// removing absent people's credentials and memberships.
     pub async fn build(mut self) -> Result<Router> {
-        self.config.validate()?;
+        let replay = self.check_config()?;
+        self.parts.insert(replay);
         let bases = self.validate_static()?;
         let (routers, ready, _, _) = self.assemble(bases).await?;
         ready.store(true, Ordering::Release);
@@ -200,6 +204,12 @@ impl ServerBuilder {
     /// Replaces `AllowAll`, which allows every call.
     pub fn caller_policy(mut self, caller_policy: Arc<dyn CallerPolicy>) -> Self {
         self.parts.insert(caller_policy);
+        self
+    }
+
+    /// Adds a Host's catalogs; answers then use only the languages the Host also offers.
+    pub fn catalogs(mut self, catalogs: HostCatalogs) -> Self {
+        self.host_catalogs = Some(catalogs);
         self
     }
 
@@ -359,7 +369,7 @@ impl ServerBuilder {
     }
 
     async fn run_command(mut self, command: ServerCommand) -> Result<()> {
-        self.config.validate()?;
+        self.check_config()?;
         create_data_directory(&self.config.data_directory).with_context(|| {
             format!(
                 "could not create data_directory {}",
@@ -421,8 +431,11 @@ impl ServerBuilder {
     }
 
     async fn run_server(self) -> Result<()> {
-        self.config.validate()?;
+        self.check_config()?;
         self.validate_static()?;
+        let mut listener_checks = Checks::new(Vec::new());
+        self.config.check_listeners(&mut listener_checks.root());
+        listener_checks.finish()?;
         let listeners = ServerListeners::bind(&self.config).await?;
         let mut interrupt = signal(SignalKind::interrupt()).context("cannot watch SIGINT")?;
         let mut terminate = signal(SignalKind::terminate()).context("cannot watch SIGTERM")?;
@@ -446,7 +459,8 @@ impl ServerBuilder {
         listeners: ServerListeners,
         shutdown: impl Future<Output = ()> + Send,
     ) -> Result<()> {
-        self.config.validate()?;
+        let replay = self.check_config()?;
+        self.parts.insert(replay);
         listeners.validate(&self.config.roles)?;
         let addresses = listeners.addresses()?;
         if let Some(render) = addresses.render {
@@ -492,12 +506,22 @@ impl ServerBuilder {
         }
     }
 
+    // A Host may offer fewer languages than Core, so its catalogs decide `default_language`.
+    fn check_config(&self) -> Result<Replay, SectionsError> {
+        let mut checks = Checks::new(Vec::new());
+        let catalogs = catalogs(self.host_catalogs);
+        let replay = self.config.check_parts(&mut checks.root(), &catalogs);
+        checks.finish()?;
+        Ok(replay)
+    }
+
     fn validate_static(&self) -> Result<Bases> {
         check_routes(&self.routes)?;
         openapi::check_openapi(&self.routes, self.openapi.as_ref())?;
         let bases = resolve_bases(&self.config.bases)?;
         check_public_routes(&self.routes, &bases)?;
         check_problem_codes(&self.problem_codes)?;
+        check_catalogs(&catalogs(self.host_catalogs))?;
         check_request_kinds(&self.request_kinds)?;
         check_widget_kinds(&self.widget_kinds)?;
         Ok(bases)
@@ -522,6 +546,7 @@ impl ServerBuilder {
             self.openapi.as_ref(),
         )));
         self.parts.insert(released);
+        self.parts.insert(Arc::new(catalogs(self.host_catalogs)));
         if self.config.bases.web.is_none() {
             tracing::info!("bases.web is not set; using the default http://127.0.0.1:8080");
         }
@@ -608,7 +633,7 @@ impl ServerBuilder {
             &self.routes,
             surfaces,
             &self.edition,
-            self.config.help_email.as_deref(),
+            &self.config,
         )?;
         self.parts.insert(answer);
         Ok(())
@@ -774,12 +799,12 @@ impl ServerBuilder {
             .parts
             .get::<ErasureRegistry>()
             .context("missing ErasureRegistry")?;
-        self.build_jobs(blobs, &erasure, root.clone(), (&bus, &directory))?;
+        self.build_jobs(blobs, &erasure, root.clone())?;
         let wake = self.parts.get::<EventWake>().context("missing EventWake")?;
+        let replay = self.parts.get::<Replay>().context("missing Replay")?;
         let revisions = Arc::new(database.clone());
         self.parts.insert(
-            Hub::start_with_revisions(bus, wake, hub_stop.clone(), revisions, &self.config.live)
-                .await?,
+            Hub::start_with_revisions(bus, wake, hub_stop.clone(), revisions, replay).await?,
         );
         Ok(erasure)
     }
@@ -864,6 +889,7 @@ impl ServerBuilder {
         let org_tenant = OrgTenant::default();
         self.parts.insert(org_tenant.clone());
         self.open_library(database).await?;
+        self.build_notification_jobs()?;
         let directory = self
             .parts
             .get::<Arc<dyn OrgDirectory>>()
@@ -934,7 +960,6 @@ impl ServerBuilder {
         blobs: &Arc<dyn BlobStore>,
         erasure: &ErasureRegistry,
         root: Root,
-        (bus, directory): (&Arc<dyn LiveBus>, &Arc<dyn RecipientDirectory>),
     ) -> Result<()> {
         let clock = self
             .parts
@@ -946,11 +971,24 @@ impl ServerBuilder {
             root,
             clock,
         ));
+        check_server_jobs(&self.jobs)
+    }
+
+    /// Waits for the library, which the digest reads its requests from.
+    fn build_notification_jobs(&mut self) -> Result<()> {
+        let bus = self
+            .parts
+            .get::<Arc<dyn LiveBus>>()
+            .context("missing LiveBus")?;
+        let directory = self
+            .parts
+            .get::<Arc<dyn RecipientDirectory>>()
+            .context("missing RecipientDirectory")?;
         self.jobs.extend(notification_jobs(
             &self.parts,
             &self.config,
-            bus,
-            directory,
+            &bus,
+            &directory,
         )?);
         check_server_jobs(&self.jobs)
     }

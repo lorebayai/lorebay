@@ -1,14 +1,13 @@
 "use client";
 
 import { Button } from "@lorebay/ui/button";
-import { FocusedPageFacts } from "@lorebay/ui/focused-page";
 import { Seal } from "@lorebay/ui/seal";
-import { useState } from "react";
 import { useTranslations } from "#translator";
 import {
   AccountAuthPanel,
   AccountFocused,
   AccountPasswordField,
+  useRefusablePassword,
   type AccountFormAction,
   type AccountFormControls,
   type AccountNotice,
@@ -21,6 +20,8 @@ export type NewPasswordViewProps = {
   error?: string;
   /** Asks for the password a second time, with that field's error. */
   confirm?: { error?: string };
+  /** A new object for each answer that refused the password. */
+  refused?: object;
   offline?: boolean;
   busy?: boolean;
   onSubmit: (password: string) => void;
@@ -35,6 +36,7 @@ export function NewPasswordView({
   notice,
   error,
   confirm,
+  refused,
   offline,
   busy,
   onSubmit,
@@ -43,8 +45,11 @@ export function NewPasswordView({
   controls,
 }: NewPasswordViewProps) {
   const t = useTranslations();
-  const [password, setPassword] = useState(initialPassword);
-  const [repeated, setRepeated] = useState("");
+  const [password, setPassword] = useRefusablePassword(
+    initialPassword,
+    refused,
+  );
+  const [repeated, setRepeated] = useRefusablePassword("", refused);
 
   return (
     <AccountAuthPanel
@@ -93,19 +98,15 @@ export function NewPasswordView({
 
 export type PasswordSavedViewProps = {
   action: { label: string; href?: string; onOpen: () => void };
-  cliSignedOut?: boolean;
 };
 
-export function PasswordSavedView({
-  action,
-  cliSignedOut = true,
-}: PasswordSavedViewProps) {
+export function PasswordSavedView({ action }: PasswordSavedViewProps) {
   return (
     <AccountFocused
       title="Your password is saved"
       trust={<Seal pose="approved" size="moment" />}
       actionLayout="stack"
-      description="Every other browser signed in to your account is signed out."
+      description="Your other devices are signed out. Your connected tools still work."
       primaryAction={
         <Button
           size="lg"
@@ -116,13 +117,6 @@ export function PasswordSavedView({
           {action.label}
         </Button>
       }
-    >
-      <FocusedPageFacts
-        rows={[
-          ...(cliSignedOut ? ([["The CLI", "signed out"]] as const) : []),
-          ["Your agents", "still connected"],
-        ]}
-      />
-    </AccountFocused>
+    />
   );
 }

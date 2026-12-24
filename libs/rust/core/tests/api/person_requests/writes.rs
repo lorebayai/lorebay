@@ -396,7 +396,7 @@ async fn assert_proposed_visibility(
             .await?;
     assert_eq!(proposed.state, KnowledgeEntryState::Proposed);
     assert!(
-        proposed.version.is_none() && proposed.content.is_none() && proposed.applied_by.is_none()
+        proposed.version.is_none() && proposed.content.is_none() && proposed.provenance.is_none()
     );
     assert_eq!(
         lorebay_core::read_knowledge_entry(&fixture.state, &fixture.agent, SPACE, lookup.clone())
@@ -1483,7 +1483,7 @@ pub(super) async fn proposal(
         })
         .await
 }
-async fn decide(
+pub(super) async fn decide(
     fixture: &Fixture,
     caller: &Caller,
     proposal: &str,
@@ -3058,10 +3058,9 @@ async fn contributor_vs_owner_knowledge(fixture: &Fixture) -> anyhow::Result<()>
         KnowledgeTarget::new(None, Some(restored.key.clone()))?,
     )
     .await?;
-    assert_eq!(
-        serde_json::to_value(current)?,
-        serde_json::to_value(&restored)?
-    );
+    let mut waiting = serde_json::to_value(&restored)?;
+    waiting["state"] = json!("change_waiting");
+    assert_eq!(serde_json::to_value(current)?, waiting);
     let current_deleted = read_knowledge_entry(
         &fixture.state,
         &fixture.person,

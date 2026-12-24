@@ -2,6 +2,7 @@ import { host } from "@host";
 import { notFound } from "next/navigation";
 import { getLocale } from "next-intl/server";
 
+import { isReleased, releasedSurfaces } from "../../capabilities";
 import { routePath } from "../../routes";
 import {
   readInboxDocumentRestriction,
@@ -17,7 +18,7 @@ import {
   AccountStoreUnreachable,
   endSessionOnRefusal,
 } from "../../server/session";
-import { slotContext } from "../../slots";
+import { filled, slotContext } from "../../slots";
 import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import {
@@ -31,6 +32,8 @@ import {
 import { DrawnNamespace } from "../layouts/current-namespace";
 import ShellNotFoundPage from "../shell-not-found";
 import { withAreas } from "../messages";
+import { readConnect } from "./connect-ai-data";
+import { attempt } from "./home-data";
 import { InboxClient } from "./inbox-client";
 import { type InboxFilters, readInbox, readLinkedRequest } from "./inbox-data";
 import { noticeWayBack } from "./notice-namespace";
@@ -154,12 +157,24 @@ async function InboxPage({ searchParams }: { searchParams: Promise<Search> }) {
     return { ok: true, value: { execute } };
   };
 
-  const ctx = slotContext(
-    await readDiscovery(),
-    await pageNamespace(),
-    null,
-    await getLocale(),
+  const discovery = await readDiscovery();
+  const namespace = await pageNamespace();
+  const ctx = slotContext(discovery, namespace, null, await getLocale());
+  // A Host's banner may be async and resolve to nothing: only the resolved value says whether one shows.
+  const banner = await attempt(address, true, async () =>
+    host.slots.inboxBanner?.(ctx),
   );
+  const inboxBanner =
+    banner.ok && filled(banner.value) ? banner.value : undefined;
+  // Home starts a new person where it is released; the Inbox does it elsewhere.
+  // An unread banner may hold an invitation, which the card alone would pass over.
+  const connect =
+    banner.ok && !isReleased("home", releasedSurfaces(discovery))
+      ? await readConnect(address, namespace)
+      : undefined;
+  // The states after the card and its next step say nothing waits, which a banner denies.
+  const agentsAtWork =
+    connect?.state.kind !== "card" && connect?.state.kind !== "next";
 
   return (
     <>
@@ -169,7 +184,13 @@ async function InboxPage({ searchParams }: { searchParams: Promise<Search> }) {
         {...result}
         actions={{ focusInbox, olderInbox, refreshInbox, prepare }}
         webBase={host.bases.web}
-        inboxBanner={host.slots.inboxBanner?.(ctx)}
+        inboxBanner={inboxBanner}
+        inboxEmpty={
+          connect?.state.kind === "card"
+            ? host.slots.inboxEmpty?.(ctx)
+            : undefined
+        }
+        connect={inboxBanner && agentsAtWork ? undefined : connect}
         notificationGroups={host.slots.notificationGroups?.(ctx) ?? null}
       />
     </>

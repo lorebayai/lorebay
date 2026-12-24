@@ -54,6 +54,7 @@ export const joinPromptAnswer = z.object({
   connect_message: z.string().nullable(),
   connect_step: z.string().nullable(),
   connected_tool: z.string().nullable(),
+  plugin_request: z.string().nullable(),
 });
 
 export type JoinPromptAnswer = z.infer<typeof joinPromptAnswer>;
@@ -109,6 +110,36 @@ export const getJoinPrompt = endpoint({
     connect_step: z.boolean().optional(),
   }),
   answer: joinPromptAnswer,
+  surface: "web_api",
+  caller: "web_session",
+});
+
+/** What connects one tool; a person with no space has no join code. */
+export const toolConnectAnswer = z.object({
+  mcp_address: z.string(),
+  prompt: z.string().nullable(),
+  connect_message: z.string().nullable(),
+  connect_step: z.string().nullable(),
+  connected_tool: z.string().nullable(),
+  plugin_request: z.string().nullable(),
+  // A lookup names the one it answered for: the space, or the namespace where none was asked.
+  namespace: z.object({ id: z.string() }).optional(),
+  space: z.object({ id: z.string() }).optional(),
+});
+export type ToolConnectAnswer = z.output<typeof toolConnectAnswer>;
+
+export const getAccountJoinPrompt = endpoint({
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/join-prompt",
+  input: z.object({
+    namespace: z.string().min(1),
+    tool: joinPromptTool.optional(),
+    connect_step: z.boolean().optional(),
+  }),
+  answer: toolConnectAnswer.extend({
+    namespace: z.object({ id: z.string(), slug: z.string(), name: z.string() }),
+    in_space: z.boolean(),
+  }),
   surface: "web_api",
   caller: "web_session",
 });

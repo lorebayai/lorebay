@@ -7,6 +7,8 @@ import { safeNext } from "./safe-next";
 
 export const addressHeader = "x-lorebay-address";
 export const namespaceHeader = "x-lorebay-namespace";
+/** Set by the proxy on the request whose sign-in the account store would no longer renew. */
+export const signInEndedHeader = "x-lorebay-sign-in-ended";
 export const inboxDocumentHeader = "x-lorebay-inbox-document";
 export const languageHeader = "x-lorebay-language";
 

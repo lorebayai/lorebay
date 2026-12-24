@@ -20,8 +20,8 @@ use uuid::Uuid;
 use super::helpers::{
     AuthHarness, RecordingAccountStore, TestDatabase, aligned_now, approved_device_code,
     assert_verifies_without_waiting, auth_json, auth_request_with_headers, before_next_hour,
-    past_org_id, response_json, token, token_sid, token_sub, verify_token, wait_for_events,
-    with_database,
+    past_org_id, pending_device_code, response_json, token, token_sid, token_sub, verify_token,
+    wait_for_events, with_database,
 };
 
 lorebay_testkit::identity_fixture!();
@@ -195,6 +195,23 @@ async fn end_others_records_one_signed_out_elsewhere() -> Result<()> {
             json!(events[0].metadata),
             json!({"browser":"chrome","system":"linux","ended":["browsers"]})
         );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn read_device_request_finds_code_when_typed_with_spaces() -> Result<()> {
+    with_database(async |db| {
+        let (_harness, auth) = profile_account(db).await?;
+        let browser = browser_device(&auth, 2).await?;
+        let (path, _) = pending_device_code(&auth).await?;
+        let (base, code) = path.rsplit_once('/').context("missing user code")?;
+        let typed = format!("{base}/%20{}%20", code.replace('-', "%20"));
+        let target = (Method::GET, typed.as_str());
+        let bearer = Some(token(&browser)?);
+        let details = auth_json(&auth, target, Value::Null, bearer, StatusCode::OK).await?;
+        assert_eq!(details["user_code"], code);
         Ok(())
     })
     .await

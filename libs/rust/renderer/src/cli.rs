@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use lorebay_config::{SectionSources, SectionsError, load_sections};
+use lorebay_config::{Checks, SectionSources, SectionsError, load_sections};
 use lorebay_telemetry::{Config as TelemetryConfig, ServiceInfo, init};
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
@@ -59,7 +59,9 @@ async fn serve() -> Result<()> {
         .dotenv_file(dotenv.exists().then_some(dotenv))
         .environment(configuration_environment()?)
         .build();
-    let config: SidecarConfig = load_sections(&sources)?;
+    let loaded = load_sections::<SidecarConfig>(&sources)?;
+    Checks::new(loaded.unknown).finish()?;
+    let config = loaded.settings;
     config.check()?;
     let _telemetry = init(
         &ServiceInfo::builder()

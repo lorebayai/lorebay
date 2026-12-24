@@ -641,9 +641,11 @@ async fn assert_proposal_tree_refused(server: &Server, alice: &Value, source: &V
         "knowledge.path_taken",
     )
     .await;
+    let mut waiting = source.clone();
+    waiting["state"] = json!("change_waiting");
     assert_eq!(
         read(server, alice, &format!("{root}/source")).await,
-        *source
+        waiting
     );
 }
 

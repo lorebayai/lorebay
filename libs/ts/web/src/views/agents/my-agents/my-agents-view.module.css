@@ -202,19 +202,21 @@
 }
 
 .answers,
-.failedRecovery {
+.failedRecovery,
+.pluginHint {
   /* Matches where a name starts in agent-row.module.css: padding, tile and gap. */
   --row-text-inset: 64px;
 }
 
 @container (width <= 26rem) {
   .answers,
-  .failedRecovery {
+  .failedRecovery,
+  .pluginHint {
     --row-text-inset: 60px;
   }
 }
 
-.workspace[data-phone] :is(.answers, .failedRecovery) {
+.workspace[data-phone] :is(.answers, .failedRecovery, .pluginHint) {
   --row-text-inset: 58px;
 }
 
@@ -237,6 +239,13 @@
 
 .failedRecovery > :nth-child(n + 3) {
   grid-column: 1 / -1;
+}
+
+.pluginHint {
+  display: grid;
+  justify-items: start;
+  padding-block-end: var(--space-xs);
+  padding-inline-start: var(--row-text-inset);
 }
 
 .inlineQuestion {
@@ -280,24 +289,6 @@
 
 .setupCard h2 {
   font: var(--type-headline-sm);
-}
-
-.sampleSection {
-  display: grid;
-  gap: var(--space-xs);
-  min-inline-size: 0;
-}
-
-.sampleHeading {
-  padding-inline: var(--space-sm);
-  color: var(--color-on-surface-muted);
-  font: var(--type-label-md);
-}
-
-.sampleCard {
-  border-style: dashed;
-  border-color: var(--color-outline-strong);
-  background: var(--color-surface);
 }
 
 .loadingRow {

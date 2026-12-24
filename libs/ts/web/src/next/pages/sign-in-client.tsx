@@ -4,6 +4,7 @@ import { useId, useState } from "react";
 import {
   SignInView,
   type SignInRefusal,
+  type SignInViewProps,
 } from "../../views/account/accounts/sign-in/sign-in-view";
 import type {
   AccountMethods,
@@ -18,6 +19,7 @@ import {
   HiddenFields,
   openAuthEntry,
   refusalNotice,
+  refusedPassword,
   useEntryDraft,
   usePressedAction,
 } from "../auth/auth-forms";
@@ -42,6 +44,8 @@ function signInRefusal(
       return { kind: "allowlist" };
     case "sign_in.not_finished":
       return { kind: "unfinished" };
+    case "session.ended":
+      return { kind: "ended" };
     default:
       return callback && !code ? { kind: "unfinished" } : undefined;
   }
@@ -50,7 +54,9 @@ function signInRefusal(
 export function SignInClient({
   action,
   entry,
+  forExport,
   methods,
+  emailOnly,
   providers,
   notice,
   botCheck,
@@ -63,7 +69,9 @@ export function SignInClient({
     form: FormData,
   ) => Promise<SignInResult>;
   entry: AccountEntry;
+  forExport?: SignInViewProps["forExport"];
   methods: AccountMethods;
+  emailOnly: boolean;
   providers: readonly AccountProvider[];
   notice?: string;
   botCheck: BotCheckConfig | null;
@@ -141,6 +149,7 @@ export function SignInClient({
           <SignInView
             key={entryEmail}
             entry={{ ...entry, email: entryEmail }}
+            forExport={forExport}
             initialDraft={{ login }}
             busy={busy}
             challenge={challenge}
@@ -158,6 +167,8 @@ export function SignInClient({
             resendSentence={result?.ok === false ? result.detail : undefined}
             notice={refusalNotice(result, outdated)}
             methods={methods}
+            emailOnly={emailOnly}
+            refused={refusedPassword(result)}
             providers={providers}
             controls={{ action: formAction, onSubmit }}
             providerForm={providerForm}

@@ -3,3 +3,6 @@ export const endedRecovery = new Set([
   "session.fresh_sign_in_required",
   "session.provider_sign_in_required",
 ]);
+
+/** The refusals of a recovery or sign-up link that expired or was used already. */
+export const deadLink = new Set(["not_found.generic", "sign_in.failed"]);

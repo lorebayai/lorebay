@@ -10,6 +10,7 @@ import { addressHeader, webAddress } from "../../server/address";
 import { WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { freshChallengeCookie } from "../../server/fresh-challenge";
+import { withEndedNotice } from "../../server/gate";
 import {
   getViewer,
   sessionRefusalAddress,
@@ -38,7 +39,7 @@ export async function GET(
   try {
     if (!(await getViewer())) {
       return NextResponse.redirect(
-        signInAddress(host.bases, address, "sign_in"),
+        await withEndedNotice(signInAddress(host.bases, address, "sign_in")),
         { status: 303, headers: privateHeaders },
       );
     }

@@ -2,30 +2,44 @@
 
 import { host } from "@host";
 import { cookies } from "next/headers";
-import { redirect, RedirectType } from "next/navigation";
+import { redirect, RedirectType, unstable_rethrow } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import { z } from "zod";
 
+import { routePath } from "../../routes";
 import { requestAddress } from "../../server/address";
+import type { RecoveryForm } from "../../server/auth";
 import { WebApiError } from "../../server/caller";
-import { readDiscovery } from "../../server/discovery";
+import { startDevice } from "../../server/device";
+import { readAccountDiscovery, readDiscovery } from "../../server/discovery";
+import { clearFreshChallenge } from "../../server/fresh-challenge";
+import { gateConfirmation } from "../../server/gate";
+import { heldRecovery, holdRecovery } from "../../server/held-recovery";
 import { sessionRefusalAddress } from "../../server/session";
-import { cookieChange, recoveryCookie } from "../../server/session-cookie";
+import {
+  cookieChange,
+  recoveryCookie,
+  type CookieChange,
+} from "../../server/session-cookie";
 import {
   hostedPassword,
   newPasswordInput,
 } from "../../views/account/accounts/sign-up/account-validation";
 import {
   authAccess,
+  endReplacedSession,
   formText,
   localAuthAction,
+  mergeCookieChanges,
+  opaqueCode,
   readAuthPreamble,
   readCookies,
+  refused,
   validationFailure,
   type AuthFlow,
   type AuthState,
 } from "../auth/auth-action";
-import { endedRecovery } from "../auth/recovery-refusals";
+import { deadLink, endedRecovery } from "../auth/recovery-refusals";
 import { submissionKey } from "../auth/setup-link-submission";
 
 /** A save's answer, with the key to send again while its outcome is unknown. */
@@ -40,8 +54,122 @@ export async function newPasswordAction(
       return (await readDiscovery()).capabilities.flow_modes.recovery;
   });
   if (!mode) return { ok: false, code: "unavailable", key: previous?.key };
+  const input = await passwordPair(form, mode);
+  if (!input.success)
+    return { ...validationFailure(input.error), key: previous?.key };
+  return savePassword(form, input.data.password, await requestAddress());
+}
+
+/** Saves a password from a hosted recovery link's page, using the link only then. */
+export async function recoveryLinkAction(
+  code: string,
+  previous: NewPasswordResult | null,
+  form: FormData,
+): Promise<NewPasswordResult> {
+  const link = opaqueCode.safeParse(code);
+  if (!link.success) return { ok: false, code: "link.invalid" };
+  const mode = await readAuthPreamble(async () => {
+    const access = await gateConfirmation("recovery");
+    if (access.kind === "open")
+      return (await readAccountDiscovery()).capabilities.flow_modes.recovery;
+  });
+  if (mode !== "hosted")
+    return { ok: false, code: "unavailable", key: previous?.key };
+  const input = await passwordPair(form, mode);
+  if (!input.success)
+    return { ...validationFailure(input.error), key: previous?.key };
+
+  // A refused password leaves the link used, so an earlier press's session serves again.
+  let opened: readonly CookieChange[] | undefined = heldRecovery(
+    await readCookies(),
+    link.data,
+  );
+  if (!opened) {
+    const used = await openRecoveryLink(link.data);
+    if ("failure" in used) return used.failure;
+    opened = used.opened;
+  }
+  // Dated before the save: dating it afterwards would outlast the proof's own end.
+  const held = holdRecovery(link.data, opened);
+  const store = await cookies();
+  // A held session sits under names no sign-out reads, so only another sign-in ends here.
+  const replaced = await endReplacedSession(await readCookies());
+  for (const cookie of mergeCookieChanges(
+    replaced,
+    { cookies: opened, headers: {} },
+    null,
+  ))
+    store.set(cookie);
+  store.set(clearFreshChallenge());
+
+  let result: NewPasswordResult;
+  try {
+    result = await savePassword(
+      form,
+      input.data.password,
+      // A second step goes on to the page that saves with the session it has.
+      routePath("new_password"),
+    );
+  } catch (error) {
+    // A redirect has already settled which session stays.
+    unstable_rethrow(error);
+    await leaveSignedOut(opened);
+    throw error;
+  }
+  // Until the password is saved, the link leaves nobody signed in.
+  if (!result.ok) {
+    const spent = endedRecovery.has(result.code) || deadLink.has(result.code);
+    await leaveSignedOut(opened, spent ? [] : held);
+  }
+  return result;
+}
+
+/** Takes back what a link signed in, keeping `held` for its next press. */
+async function leaveSignedOut(
+  opened: readonly CookieChange[],
+  held: readonly CookieChange[] = [],
+) {
+  const store = await cookies();
+  for (const cookie of [
+    ...host.session.clear(await readCookies()).cookies,
+    ...opened.map(({ name }) => cookieChange(name, "", 0)),
+    ...held,
+  ])
+    store.set(cookie);
+}
+
+/** Uses the link, giving the cookies it wrote or the answer the form shows. */
+async function openRecoveryLink(
+  code: string,
+): Promise<
+  { opened: readonly CookieChange[] } | { failure: NewPasswordResult }
+> {
+  const confirm: RecoveryForm = {
+    step: "confirm_link",
+    code,
+    kind: "recovery",
+  };
+  try {
+    const { result, change } = await startDevice(() =>
+      host.auth.recover(confirm),
+    );
+    if (result.kind !== "signed_in")
+      return {
+        failure:
+          result.kind === "refused"
+            ? { ok: false, code: result.code, detail: result.sentence }
+            : { ok: false, code: "unavailable" },
+      };
+    if (change) (await cookies()).set(change);
+    return { opened: result.changes.cookies };
+  } catch (error) {
+    return { failure: refused(error) };
+  }
+}
+
+async function passwordPair(form: FormData, mode: "run" | "hosted") {
   const t = await getTranslations();
-  const input = z
+  return z
     .object({
       password:
         mode === "run" ? newPasswordInput : hostedPassword(host.passwordRule),
@@ -55,8 +183,14 @@ export async function newPasswordAction(
       password: formText(form, "password") ?? "",
       confirm: formText(form, "confirm") ?? "",
     });
-  if (!input.success)
-    return { ...validationFailure(input.error), key: previous?.key };
+}
+
+/** Saves through the sign-in the request holds, with the proof its recovery link left. */
+async function savePassword(
+  form: FormData,
+  password: string,
+  returnTo: string,
+): Promise<NewPasswordResult> {
   const recoveryReference = await host.auth.readRecoveryReference(
     await readCookies(),
   );
@@ -64,7 +198,6 @@ export async function newPasswordAction(
     await expireRecovery();
     return { ok: false, code: "session.fresh_sign_in_required" };
   }
-  const { password } = input.data;
   // Only the client knows whether the state's key went with this password.
   const key = submissionKey(form);
   const result = await localAuthAction(
@@ -82,12 +215,14 @@ export async function newPasswordAction(
   if (
     result.code === "unavailable" ||
     result.code === "idempotency.in_progress"
-  )
+  ) {
+    const t = await getTranslations();
     return {
       ...result,
       detail: t("web.account.newPassword.unconfirmed"),
       key,
     };
+  }
   if (endedRecovery.has(result.code)) {
     await expireRecovery();
     return result;
@@ -95,7 +230,7 @@ export async function newPasswordAction(
   const address = sessionRefusalAddress(
     host.bases,
     new WebApiError(401, result.code, "problem"),
-    await requestAddress(),
+    returnTo,
   );
   if (!address) return result;
   // The second step comes back here, with the same session and reference.

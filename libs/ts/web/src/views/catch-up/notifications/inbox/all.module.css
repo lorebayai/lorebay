@@ -239,6 +239,31 @@
   background: var(--color-surface-hover);
 }
 
+[data-phone] .activityList .activityRow {
+  block-size: auto;
+  min-block-size: max(60px, 2.5rem);
+  padding-block: var(--space-sm);
+}
+
+[data-phone]
+  .activityList
+  .activityRow
+  > :is(.activityDot, .activityMark, .activitySentence, .activityWhen) {
+  align-self: start;
+}
+
+[data-phone] .activityList .activityDot {
+  margin-block-start: calc((1lh - 6px) / 2);
+}
+
+[data-phone] .activityList .activityRow > .activitySentence {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .activityKind,
 .activityIdentity {
   display: flex;
@@ -349,8 +374,8 @@
   min-block-size: var(--space-target-touch);
 }
 
-.activityRow:has(.allUndo) .activityContext {
-  padding-inline-end: 48px;
+.activityRow:has(.allUndo) {
+  padding-inline-end: calc(3rem + var(--space-xs));
 }
 
 .activityMark {

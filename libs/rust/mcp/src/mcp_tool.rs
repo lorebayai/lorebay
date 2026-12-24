@@ -57,21 +57,25 @@ pub struct McpToolFailure {
     pub code: String,
     pub detail: String,
     #[builder(default = Vec::new())]
-    pub errors: Vec<lorebay_problem::InvalidField>,
+    pub errors: Vec<lorebay_problem::InvalidFieldDocument>,
     #[builder(default = None)]
     pub notice: Option<String>,
     #[builder(default = None)]
     pub reason: Option<String>,
+    /// A value the refused call can be made again with, such as a free slug.
+    #[builder(default = None)]
+    pub suggestion: Option<String>,
 }
 
 impl From<lorebay_problem::Problem> for McpToolFailure {
     fn from(problem: lorebay_problem::Problem) -> Self {
         Self {
             code: problem.code.code.into(),
-            detail: problem.detail,
-            errors: problem.errors,
+            detail: problem.detail.english(),
+            errors: problem.errors.iter().map(|error| error.english()).collect(),
             notice: None,
             reason: problem.reason.map(Into::into),
+            suggestion: problem.suggestion.map(|suggestion| suggestion.english()),
         }
     }
 }

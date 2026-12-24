@@ -53,6 +53,12 @@ pub async fn show_entry(server: &Server, space: &str, entry: &str) -> Value {
     body(&output).clone()
 }
 
+pub fn while_waiting(entry: &Value) -> Value {
+    let mut entry = entry.clone();
+    entry["state"] = json!("change_waiting");
+    entry
+}
+
 pub async fn content_input(server: &Server, arguments: &[&str], bytes: &[u8]) -> Output {
     let mut child = server.cli(arguments).stdin(Stdio::piped()).spawn().unwrap();
     child.stdin.take().unwrap().write_all(bytes).await.unwrap();
@@ -295,7 +301,10 @@ pub async fn confirm_deletion(server: &Server, space: &str, mode: &str, entry: &
     assert_eq!(latest["version"], 2);
     assert_eq!(latest["content"], json!(null));
     assert_eq!(latest["summary"], json!(null));
-    assert_eq!(latest["applied_by"], server.username);
+    assert_eq!(
+        latest["provenance"]["written_by"]["person"]["name"],
+        server.username
+    );
     if mode == "json" {
         assert_eq!(done_body(&deleted), latest);
     } else {

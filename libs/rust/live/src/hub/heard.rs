@@ -4,7 +4,7 @@ use std::time::Duration;
 use lorebay_core::{Hint, RESYNC_KIND, Resync, Scope};
 use tokio::time::Instant;
 
-use crate::Config;
+use crate::Replay;
 use crate::stream::ACCESS_KIND;
 
 /// What the process heard lately, for a stream that opens after its page's read.
@@ -18,13 +18,13 @@ pub(super) struct Heard {
 }
 
 impl Heard {
-    pub(super) fn new(config: &Config, now: Instant) -> Self {
+    pub(super) fn new(replay: Replay, now: Instant) -> Self {
         Self {
             complete_since: now,
             kinds: HashMap::new(),
-            margin: Duration::from_millis(config.replay_margin_ms),
+            margin: replay.margin,
             pruned: now,
-            window: Duration::from_secs(config.replay_seconds),
+            window: replay.window,
         }
     }
 

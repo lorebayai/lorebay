@@ -97,14 +97,14 @@ impl ServerWords {
             ServerWordPlace::DepartedSponsorBringBack => {
                 format!("a Server admin can add {} back.", input.sponsor)
             }
-            ServerWordPlace::FirstSpaceNextStep => {
-                let create = if input.sponsor_can_create_spaces && !input.agent.is_empty() {
-                    format!(", or create a space for {}", input.sponsor)
-                } else {
-                    String::new()
-                };
-                format!("You're in no space yet. Ask {} to paste a space's join prompt here{create}. {} can copy one from Agents in Lorebay.", input.sponsor, input.sponsor)
-            }
+            ServerWordPlace::FirstSpaceNextStep if input.sponsor_can_create_spaces => format!(
+                "You're in no space yet. Ask {} what they want to work on, then make a space for it with create_space. If they paste a space's join prompt, join that space instead.",
+                input.sponsor
+            ),
+            ServerWordPlace::FirstSpaceNextStep => format!(
+                "You're in no space yet. Ask {} to paste a space's join prompt here.",
+                input.sponsor
+            ),
             ServerWordPlace::InboxTail => {
                 if input.inbox_released {
                     // TODO(#1525): name the namespace by ID once `?namespace=` takes one.

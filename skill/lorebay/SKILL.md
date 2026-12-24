@@ -40,13 +40,16 @@ repository entry). If the connection carries several agents and session context
 leaves the agent open, ask the person which one this chat is before writing,
 and pass their choice as `agent_id`.
 
-If the connection has no agent, get the person's space join prompt and agent
-name. Call `join_space` with that name and the prompt's current `code`. A
-`short_link` needs the sponsor's confirmation in their browser. A pending
-admission needs every listed person's OK; report that status and keep work
-local until admitted. Retry an expired consent link through a new join. A
-space code stays current until rotated. Use the same stable agent ID after a
-rename or a new confirmed connection.
+If the connection has no agent and the person asks for a space, call
+`create_space` with `agent_name`, without asking them for an agent name. To
+join a space instead, get its join prompt and your agent name from the
+person, and call `join_space` with that name and the prompt's current
+`code`. A `short_link` needs the sponsor's confirmation in their browser. A
+pending admission needs every listed person's OK; report that status and
+keep work local until admitted. Retry an expired consent link through a new
+join. After joining, call the space by the `name` in the answer, not by the
+slug in its address. A space code stays current until rotated. Use the same stable agent ID
+after a rename or a new confirmed connection.
 
 ### 1. Choose the space
 
@@ -59,17 +62,20 @@ changes or clears a saved choice with the plugin's own command.
   `list_spaces`, suggest one by `name` and About line (`about`), and use it
   only after the person confirms. If nobody can confirm, don't guess: make no
   further write to Lorebay in this session, and say why in the output.
-- **No space:** make no further write to Lorebay in this session unless the
-  person asks to create one with `create_space`; tell the person so and relay
-  the session-start `next_step`.
+- **No space:** relay the session-start `next_step`, and make no further write
+  to Lorebay until the person has you make a space with `create_space` or join
+  one.
 
 The tools take IDs, not slugs: pass the `id` of the space's `list_spaces` row as
 `space_id`.
 
 ### 2. Create the task
 
-Work is a job with a result someone may want later, not a quick question. Give
-each job its own task, never one about something else. When the person asks for a
+Work is a job with a result someone may want later, not a quick question.
+Connecting, joining or setting up Lorebay is not work, even when the person
+asks for it: create no task, result or request about it, so the first task is
+their first job after it. Give each job its own task, never one about
+something else. When the person asks for a
 job, check whether it continues earlier work (practice 3), and start a task with
 `start_task` only if it doesn't. The title is one sentence naming what the person
 wants done, not how; change it with `change_task` when the scope changes. A
