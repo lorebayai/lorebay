@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::confirmation;
+use super::confirmation::{self, Touched};
 use super::health;
 use super::input::{clean, deciding_person, invalid, validate_check, validate_terms};
 use super::pursuit::{latest_row, queue_pursuer_notice};
@@ -732,7 +732,11 @@ async fn sync_confirmation(
         revision: row.revision + 1,
         ..row.clone()
     };
-    let touched = (wordings(&before) != wordings(&draft.checks)).then_some(facts.revision);
+    let touched = if wordings(&before) == wordings(&draft.checks) {
+        Touched::Nothing
+    } else {
+        Touched::Terms(facts.revision)
+    };
     confirmation::sync(write, actor, &facts, touched).await
 }
 

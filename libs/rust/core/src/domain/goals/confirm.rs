@@ -9,7 +9,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::change::goal_key;
-use super::confirmation::{self, ConfirmEvidence, StandingCheck};
+use super::confirmation::{self, ConfirmEvidence, StandingCheck, Touched};
 use super::finish::{Ending, end_goal, ending_preview_lines};
 use super::health;
 use super::input::invalid;
@@ -393,7 +393,7 @@ async fn open_achievement(
         return Ok((row, false));
     }
     // Checks can pass with no request open: an archive withdrew it, or none was released yet.
-    if confirmation::sync(write, (caller, space), goal, None).await?
+    if confirmation::sync(write, (caller, space), goal, Touched::Nothing).await?
         && let Some(row) = pending_achievement(write, goal).await?
     {
         return Ok((row, true));

@@ -4,7 +4,7 @@ use sea_orm::{IntoActiveModel, Set};
 use serde_json::json;
 
 use super::change::{draft, goal_key, lock_owned_goal, next_version, require_state};
-use super::confirmation;
+use super::confirmation::{self, Touched};
 use super::health;
 use super::input::invalid;
 use super::pursuit::{end_pursuits, pursuer_name, queue_pursuer_notice};
@@ -96,7 +96,8 @@ pub async fn drop_goal(
         .await?;
     let ending = Ending::Dropped(input.reason);
     let updated = end_goal(write, caller, &row, (ending, open)).await?;
-    confirmation::sync(write, (caller, &authorized), &updated, None).await?;
+    let actor = (caller, &authorized);
+    confirmation::sync(write, actor, &updated, Touched::Nothing).await?;
     render(
         (write.transaction(), write.state(), caller),
         updated,
@@ -315,7 +316,7 @@ pub async fn reopen_goal(
     facts.terms_version = draft.terms.version;
     facts.revision = row.revision + 1;
     let actor = (caller, &authorized);
-    let waiting = confirmation::sync(write, actor, &facts, Some(facts.revision)).await?;
+    let waiting = confirmation::sync(write, actor, &facts, Touched::Terms(facts.revision)).await?;
     let standings = GoalFindingRepository::builder()
         .connection(write.transaction())
         .build()

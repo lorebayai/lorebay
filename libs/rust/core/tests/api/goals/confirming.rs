@@ -283,7 +283,6 @@ async fn not_yet_goal_waits_for_new_finding() {
         let t = waiting(f).await;
         arrivals(f, &t.quill).await;
         let first = request_key(&goal(f, &t).await).to_owned();
-        t.clock.advance(1);
         let answered = not_yet(&t, &f.person).await.unwrap();
         let Some(GoalConfirmation::NotYet { not_yet }) = answered.confirmation else {
             panic!("no Not yet");
@@ -296,7 +295,6 @@ async fn not_yet_goal_waits_for_new_finding() {
             "goal.not_ready",
             "G-1 isn't ready to confirm: no finding came since the Not yet.",
         );
-        t.clock.advance(1);
         record(&t, &t.dana, "C-1", pass()).await;
         assert_ne!(request_key(&goal(f, &t).await), first);
     })

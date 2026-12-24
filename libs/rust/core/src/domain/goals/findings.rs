@@ -11,7 +11,7 @@ use super::change::{
 use super::check_state::{
     Board, FAILED, NOT_CHECKED, PASSED, absent_deciders, advance, deciding, has_evidence,
 };
-use super::confirmation;
+use super::confirmation::{self, Touched};
 use super::health;
 use super::input::{TEXT_LIMIT, UNIT_LIMIT, clean, invalid};
 use super::pursuit::{PursuitTarget, enter, latest_row, named_agents, update_goal};
@@ -57,7 +57,7 @@ pub async fn add_finding(
     require_wording(write, caller, &row, (number, worded), input.wording_version).await?;
     let finding = new_finding(write, caller, &row, (number, worded), input).await?;
     let (finding, before) = insert_finding(write, finding).await?;
-    let touched = Some(row.revision + 1);
+    let touched = Touched::Finding(row.revision + 1);
     confirmation::sync(write, (caller, &space), &row, touched).await?;
     let updated = update_goal(write, &row, pursuit.as_ref(), health::now(write)?).await?;
     record(write, caller, &row, (&finding, worded, &before));

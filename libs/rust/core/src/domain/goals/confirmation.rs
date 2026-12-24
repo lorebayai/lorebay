@@ -74,6 +74,23 @@ pub(super) struct ConfirmEvidence {
     pub attached: Option<String>,
 }
 
+/// What the write calling [`sync`] did to the goal's checks, with the goal's revision after it.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Touched {
+    Finding(i64),
+    Nothing,
+    Terms(i64),
+}
+
+impl Touched {
+    fn revision(self) -> Option<i64> {
+        match self {
+            Self::Finding(revision) | Self::Terms(revision) => Some(revision),
+            Self::Nothing => None,
+        }
+    }
+}
+
 /// A check as its findings stand, for the request and the confirmation preview.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -311,13 +328,11 @@ pub(super) async fn waiting_goals(
 }
 
 /// Brings the goal's Achievement request up to date with its checks, and says whether it waits.
-///
-/// `touched` is the goal's revision after this write, when the write touched its checks.
 pub(super) async fn sync(
     write: &mut Write<'_>,
     (caller, space): (&Caller, &AuthorizedSpace),
     goal: &space_goal::Model,
-    touched: Option<i64>,
+    touched: Touched,
 ) -> Result<bool, GoalError> {
     let latest = PersonRequestRepository::builder()
         .connection(write.transaction())
@@ -350,16 +365,17 @@ pub(super) async fn sync(
         return Ok(false);
     }
     if let Some(open) = open {
-        refresh(write, caller, open, &checks, touched).await?;
+        refresh(write, caller, open, &checks, touched.revision()).await?;
         return Ok(true);
     }
     let released = &write.state().settings().released;
     if !released.contains(ACHIEVEMENT_REQUESTS_SURFACE)
-        || not_yet_stands(write, answered.as_ref()).await?
+        || !matches!(touched, Touched::Finding(_))
+            && not_yet_stands(write, answered.as_ref()).await?
     {
         return Ok(false);
     }
-    let revision = touched.unwrap_or(goal.revision);
+    let revision = touched.revision().unwrap_or(goal.revision);
     open_request(write, caller, goal, (&checks, revision)).await?;
     Ok(true)
 }
@@ -380,7 +396,7 @@ pub(super) async fn not_yet_stands(
         .build()
         .latest_by_wording(goal)
         .await?;
-    Ok(!findings.iter().any(|finding| finding.created_at >= at))
+    Ok(!findings.iter().any(|finding| finding.created_at > at))
 }
 
 fn values(checks: &[StandingCheck]) -> AchievementValues {
