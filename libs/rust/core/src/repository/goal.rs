@@ -198,6 +198,18 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
             .await
     }
 
+    pub async fn any_in_space(&self, space: Uuid) -> Result<bool, DbErr> {
+        let goal = Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::SpaceId.eq(space))
+            .limit(1)
+            .into_tuple::<Uuid>()
+            .one(self.connection)
+            .await?;
+        Ok(goal.is_some())
+    }
+
     pub async fn namespace_spaces(&self, tenant: Uuid, person: Uuid) -> Result<Vec<Uuid>, DbErr> {
         Entity::find()
             .select_only()
