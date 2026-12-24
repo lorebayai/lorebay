@@ -508,6 +508,7 @@ function Evidence({
         <p className={css.outcomeMeta}>
           <Who
             name={item.who}
+            harness={item.harness}
             words={
               item.when ? (
                 <>
