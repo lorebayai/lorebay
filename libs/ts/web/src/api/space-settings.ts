@@ -120,6 +120,9 @@ export const toolConnectAnswer = z.object({
   connect_message: z.string().nullable(),
   connect_step: z.string().nullable(),
   connected_tool: z.string().nullable(),
+  // A lookup names the one it answered for: the space, or the namespace where none was asked.
+  namespace: z.object({ id: z.string() }).optional(),
+  space: z.object({ id: z.string() }).optional(),
 });
 export type ToolConnectAnswer = z.output<typeof toolConnectAnswer>;
 

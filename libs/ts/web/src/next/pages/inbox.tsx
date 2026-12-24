@@ -18,7 +18,7 @@ import {
   AccountStoreUnreachable,
   endSessionOnRefusal,
 } from "../../server/session";
-import { slotContext } from "../../slots";
+import { filled, slotContext } from "../../slots";
 import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import {
@@ -161,11 +161,9 @@ async function InboxPage({ searchParams }: { searchParams: Promise<Search> }) {
   const ctx = slotContext(discovery, namespace, null, await getLocale());
   // A Host's banner may be async and resolve to nothing: only the resolved value says whether one shows.
   const banner = await host.slots.inboxBanner?.(ctx);
-  const bannerShows =
-    banner !== undefined && banner !== null && banner !== false;
   // Home starts a new person where it is released; the Inbox does it elsewhere.
   const connect =
-    bannerShows || isReleased("home", releasedSurfaces(discovery))
+    filled(banner) || isReleased("home", releasedSurfaces(discovery))
       ? undefined
       : await readConnect(address, namespace);
 
@@ -178,7 +176,11 @@ async function InboxPage({ searchParams }: { searchParams: Promise<Search> }) {
         actions={{ focusInbox, olderInbox, refreshInbox, prepare }}
         webBase={host.bases.web}
         inboxBanner={banner}
-        inboxEmpty={host.slots.inboxEmpty?.(ctx)}
+        inboxEmpty={
+          connect?.state.kind === "card"
+            ? host.slots.inboxEmpty?.(ctx)
+            : undefined
+        }
         connect={connect}
         notificationGroups={host.slots.notificationGroups?.(ctx) ?? null}
       />

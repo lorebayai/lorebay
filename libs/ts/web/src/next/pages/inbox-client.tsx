@@ -1606,6 +1606,14 @@ export function InboxClient({
           })
         : undefined,
   }));
+  // The offer to connect gives way to a request resolved today; what follows a connection stays.
+  const offer = connect?.state.kind === "card";
+  const dayOf = (at: number) =>
+    activityTime(locale, time, (time - at) / 60_000, displayTimeZone).day;
+  const resolvedToday = resolved.some(
+    ({ resolution }) =>
+      resolution && dayOf(Date.parse(resolution.resolved_at)) === dayOf(time),
+  );
   const resolvedRows = resolved.map((row) => {
     const actual = actualRow(row);
     outcomes[row.id] = resolutionOutcome(actual);
@@ -1930,8 +1938,10 @@ export function InboxClient({
         notificationGroups,
       )}
       inboxBanner={inboxBanner}
+      emptyCardIsOffer={offer}
       emptyCard={
-        connect && (
+        connect &&
+        !(offer && resolvedToday) && (
           <ConnectAi
             data={connect}
             webBase={webBase}

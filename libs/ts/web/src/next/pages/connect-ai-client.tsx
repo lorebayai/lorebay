@@ -8,6 +8,7 @@ import {
   type JoinPromptTool,
   type ToolConnectAnswer,
 } from "../../api/space-settings";
+import { isReleased } from "../../capabilities";
 import type { RouteId } from "../../routes";
 import { useAppRefresh } from "../../shell/navigation";
 import { basedRouteHref } from "../../shell/route-navigation";
@@ -83,13 +84,15 @@ export function ConnectAi({
   const [admin, setAdmin] = useState(false);
   const connecting = state.kind === "card" || state.kind === "next";
   useReadOnReturn(connecting, refresh);
+  // The steps close themselves when the card goes; a later card must not reopen them.
+  if (!connecting && chosen) setChosen(undefined);
   const space = state.kind === "card" ? state.space : undefined;
 
   async function read(tool: JoinPromptTool) {
     setChosen({ tool });
     setAdmin(false);
     const url = new URL(webBase.replace(/\/+$/u, "") + "/web/join-prompt");
-    url.searchParams.set("namespace", namespace.slug);
+    url.searchParams.set("namespace", namespace.id);
     if (space) url.searchParams.set("space", space.id);
     url.searchParams.set("tool", tool);
     url.searchParams.set("connect_step", "true");
@@ -99,7 +102,24 @@ export function ConnectAi({
         window.location.reload();
         return;
       }
+      if (!response.ok) {
+        settle({ tool, failed: true });
+        return;
+      }
       const answer = toolConnectAnswer.parse(await response.json());
+      const answered = space
+        ? answer.space?.id === space.id
+        : answer.namespace?.id === namespace.id;
+      // The right to create a space can end after the card is drawn, which leaves no words to give.
+      const empty =
+        tool === "claude-code" || tool === "codex"
+          ? !answer.connect_message
+          : tool === "claude-app" && !answer.prompt;
+      if (!answered || empty) {
+        settle({ tool, failed: true });
+        refresh();
+        return;
+      }
       settle({ tool, answer });
       if (answer.connected_tool === tool) refresh();
     } catch {
@@ -193,21 +213,29 @@ export function ConnectAi({
           agent={state.agent}
           space={state.space.name}
           href={
-            basedRouteHref(webBase, "space", {
-              namespace: namespace.slug,
-              space: state.space.slug,
-            }) ?? webBase
+            isReleased("space_pages", released)
+              ? basedRouteHref(webBase, "space", {
+                  namespace: namespace.slug,
+                  space: state.space.slug,
+                })
+              : undefined
           }
         />
       )}
       {state.kind === "agents" && (
-        <AgentsAtWork href={basedRouteHref(webBase, "my_agents") ?? webBase} />
+        <AgentsAtWork
+          href={
+            isReleased("my_agents", released)
+              ? basedRouteHref(webBase, "my_agents")
+              : undefined
+          }
+        />
       )}
       {chosen && (
         <ConnectAiSteps
           label={joinToolLabel(chosen.tool)}
           phone={phone}
-          open={connecting}
+          open
           onClose={close}
         >
           {steps(chosen)}

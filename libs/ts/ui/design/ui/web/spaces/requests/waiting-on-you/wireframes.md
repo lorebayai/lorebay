@@ -134,7 +134,9 @@ steps close. With a tool signed in and no agent in a space it says the next
 step: go back to Claude Code and say you're signed in, paste the message again
 in a new Codex chat, or paste the prompt into any other tool. Once an agent
 works in a space, "Nothing is waiting on you" says which agent and space, or,
-with several, where their questions show.
+with several, where their questions show. What follows a connection shows
+whenever nothing waits and no filter is set, above the resolved requests; only
+a request resolved today keeps the card itself away.
 
 Stories in Storybook
 

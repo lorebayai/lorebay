@@ -49,8 +49,9 @@ async function readConnectState(
     .filter(({ role }) => role !== "viewer")
     .sort((a, b) => a.name.localeCompare(b.name))[0];
   const mayConnect = space !== undefined || account.prompt !== null;
-  if (account.connected_tool === null)
-    return mayConnect ? { kind: "card", space } : undefined;
+  // A Viewer's agent only reads, so nothing of it ever waits on them.
+  if (!mayConnect) return undefined;
+  if (account.connected_tool === null) return { kind: "card", space };
 
   const { items } = await call(listAgents, { namespace, limit: 100 });
   const working = items.filter(
@@ -65,7 +66,6 @@ async function readConnectState(
       ? { kind: "works", agent: first.name, space: first.spaces[0] }
       : { kind: "agents" };
   }
-  if (!mayConnect) return undefined;
   const tool = joinPromptTool.catch("other").parse(account.connected_tool);
   const answer = space
     ? await call(getJoinPrompt, { namespace, space: space.id, tool })
@@ -84,7 +84,8 @@ export async function readConnect(
   namespace: PageNamespace,
 ): Promise<Connect | undefined> {
   try {
-    const state = await readConnectState(namespace.slug);
+    // A renamed org's slug can pass to another; the ID stays this one.
+    const state = await readConnectState(namespace.id);
     const { id, slug, name, kind } = namespace;
     return state && { namespace: { id, slug, name, kind }, state };
   } catch (error) {

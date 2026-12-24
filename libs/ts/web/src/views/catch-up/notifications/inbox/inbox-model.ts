@@ -86,8 +86,10 @@ export type InboxViewProps = InboxContentProps & (FramedInbox | UnframedInbox);
 interface InboxContentProps {
   namespaceId: string;
   inboxBanner?: ReactNode;
-  /** In place of the empty Waiting on you, while nothing was resolved today either. */
+  /** In place of the empty Waiting on you, above the resolved requests. */
   emptyCard?: ReactNode;
+  /** An offer also gives way while "You can also decide" holds a request. */
+  emptyCardIsOffer?: boolean;
   inboxPaneDetails?: Readonly<Record<string, ReactNode>>;
   navigation: RouteNavigation;
   webBase?: string;

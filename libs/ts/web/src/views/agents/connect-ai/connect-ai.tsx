@@ -230,7 +230,8 @@ export function AgentsAtWork({
   /** Absent where several agents or spaces share the line. */
   agent?: string;
   space?: string;
-  href: string;
+  /** Absent where the page it would open isn't released. */
+  href?: string;
 }) {
   const one = agent !== undefined && space !== undefined;
   return (
@@ -246,7 +247,9 @@ export function AgentsAtWork({
           "Your agents’ questions and approvals will show here."
         )
       }
-      action={{ label: one ? `Open ${space}` : "My agents", href }}
+      action={
+        href ? { label: one ? `Open ${space}` : "My agents", href } : undefined
+      }
     />
   );
 }

@@ -1372,8 +1372,7 @@ function InboxContent(projection: InboxViewProps) {
                           }}
                         />
                       ) : view.count ? null : view.emptyCard &&
-                        !resolvedToday.length &&
-                        !also.length ? (
+                        !(view.emptyCardIsOffer && also.length) ? (
                         view.emptyCard
                       ) : resolvedToday.length ||
                         view.newWork?.some(({ id }) => view.unread.has(id)) ? (
