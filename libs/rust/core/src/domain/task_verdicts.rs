@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::slice::from_ref;
 
-use lorebay_messages::{Value, message};
+use lorebay_messages::{Message, Value, message};
 use lorebay_types::Secret;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, DatabaseTransaction, DbErr, IntoActiveModel};
@@ -740,14 +740,23 @@ async fn check_accept_party(
     } else {
         None
     };
-    let task_key = Value::Text(key);
-    let person = Value::Text(person);
-    let space = Value::Text(space.name);
-    let detail = match link {
+    Err(TaskError::OwnPartyAccept(own_party_accept_message(
+        key, person, space.name, link,
+    )))
+}
+
+fn own_party_accept_message(
+    key: String,
+    person: String,
+    space: String,
+    link: Option<String>,
+) -> Message {
+    let (task, person, space) = (Value::Text(key), Value::Text(person), Value::Text(space));
+    match link {
         Some(link) => message!(
             messages,
             "task-own-party-accept-at",
-            task = task_key,
+            task = task,
             person = person,
             space = space,
             link = Value::Text(link)
@@ -755,12 +764,11 @@ async fn check_accept_party(
         None => message!(
             messages,
             "task-own-party-accept",
-            task = task_key,
+            task = task,
             person = person,
             space = space
         ),
-    };
-    Err(TaskError::OwnPartyAccept(detail))
+    }
 }
 
 async fn check_making_agent_accept(
@@ -956,11 +964,9 @@ pub(super) async fn already_decided_error(
         )));
     };
     let mut names = people_names(transaction, tenant, &[standing.decided_by.to_string()]).await?;
-    let decider = Value::Text(
-        names
-            .remove(&standing.decided_by.to_string())
-            .unwrap_or_else(|| "Someone".to_owned()),
-    );
+    let decider = names
+        .remove(&standing.decided_by.to_string())
+        .map(Value::Text);
     let verdict = Value::Text(match standing.verdict.as_str() {
         "accepted" => "accepted".to_owned(),
         "changes_requested" => "returned".to_owned(),
@@ -976,21 +982,34 @@ pub(super) async fn already_decided_error(
                 .await?
         }
     };
-    let detail = match request_row.and_then(|row| row.number) {
-        Some(number) => message!(
+    let detail = match (request_row.and_then(|row| row.number), decider) {
+        (Some(number), Some(decider)) => message!(
             messages,
             "task-already-decided-request",
             request = Value::Text(format_key(KeyKind::Request, number)),
             verdict = verdict,
             decider = decider
         ),
-        None => message!(
+        (Some(number), None) => message!(
+            messages,
+            "task-already-decided-request-former",
+            request = Value::Text(format_key(KeyKind::Request, number)),
+            verdict = verdict
+        ),
+        (None, Some(decider)) => message!(
             messages,
             "task-already-decided-result",
             task = Value::Text(format_key(KeyKind::Task, task.number)),
             version = Value::Count(result_row.version),
             verdict = verdict,
             decider = decider
+        ),
+        (None, None) => message!(
+            messages,
+            "task-already-decided-result-former",
+            task = Value::Text(format_key(KeyKind::Task, task.number)),
+            version = Value::Count(result_row.version),
+            verdict = verdict
         ),
     };
     Ok(TaskError::AlreadyDecided(detail))

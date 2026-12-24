@@ -1248,20 +1248,13 @@ async fn confirm_abandoned(
         }
         _ => false,
     };
-    let task = Value::Text(format_key(KeyKind::Task, row.number));
-    if !abandoned {
-        return Err(TaskError::NotAbandoned(message!(
-            messages,
-            "task-not-abandoned",
-            task = task
-        )));
-    }
-    if !confirm {
-        return Err(TaskError::CancelPreview(message!(
-            messages,
-            "task-cancel-preview",
-            task = task
-        )));
+    if !abandoned || !confirm {
+        let task = Value::Text(format_key(KeyKind::Task, row.number));
+        return Err(if !abandoned {
+            TaskError::NotAbandoned(message!(messages, "task-not-abandoned", task = task))
+        } else {
+            TaskError::CancelPreview(message!(messages, "task-cancel-preview", task = task))
+        });
     }
     Ok(())
 }

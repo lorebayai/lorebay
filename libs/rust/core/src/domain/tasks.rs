@@ -1580,43 +1580,90 @@ async fn check_active_goal(
     let key = Value::Text(format_key(KeyKind::Goal, goal.number));
     let action = Value::Text(if planned { "planned" } else { "started" }.to_owned());
     let sentence = if goal.state == "dropped" {
-        let dropper = Value::Text(goal_actor_name(transaction, tenant, goal.finished_by_person_id).await?);
-        match goal.drop_reason.as_deref().filter(|reason| !reason.is_empty()) {
-            Some(reason) => message!(
-                messages,
-                "task-goal-dropped-reason",
-                action = action,
-                goal = key,
-                dropper = dropper,
-                reason = Value::Text(reason.to_owned())
-            ),
-            None => message!(
-                messages,
-                "task-goal-dropped",
-                action = action,
-                goal = key,
-                dropper = dropper
-            ),
-        }
+        let dropper = goal_actor_name(transaction, tenant, goal.finished_by_person_id).await?;
+        let reason = goal
+            .drop_reason
+            .as_deref()
+            .filter(|reason| !reason.is_empty())
+            .map(|reason| Value::Text(reason.to_owned()));
+        goal_dropped_message(action, key, dropper, reason)
     } else {
-        message!(messages, "task-goal-not-in-force", action = action, goal = key)
+        message!(
+            messages,
+            "task-goal-not-in-force",
+            action = action,
+            goal = key
+        )
     };
     Err(TaskError::GoalNotInForce(sentence))
+}
+
+enum GoalDropper {
+    FormerMember,
+    Named(String),
+    Unknown,
+}
+
+fn goal_dropped_message(
+    action: Value,
+    goal: Value,
+    dropper: GoalDropper,
+    reason: Option<Value>,
+) -> Message {
+    match (dropper, reason) {
+        (GoalDropper::Named(name), Some(reason)) => message!(
+            messages,
+            "task-goal-dropped-reason",
+            action = action,
+            goal = goal,
+            dropper = Value::Text(name),
+            reason = reason
+        ),
+        (GoalDropper::Named(name), None) => message!(
+            messages,
+            "task-goal-dropped",
+            action = action,
+            goal = goal,
+            dropper = Value::Text(name)
+        ),
+        (who, Some(reason)) => message!(
+            messages,
+            "task-goal-dropped-unknown-reason",
+            action = action,
+            goal = goal,
+            who = Value::Text(unknown_dropper(who).to_owned()),
+            reason = reason
+        ),
+        (who, None) => message!(
+            messages,
+            "task-goal-dropped-unknown",
+            action = action,
+            goal = goal,
+            who = Value::Text(unknown_dropper(who).to_owned())
+        ),
+    }
+}
+
+fn unknown_dropper(dropper: GoalDropper) -> &'static str {
+    match dropper {
+        GoalDropper::FormerMember => "former",
+        GoalDropper::Unknown | GoalDropper::Named(_) => "person",
+    }
 }
 
 async fn goal_actor_name(
     tx: &DatabaseTransaction,
     tenant: &str,
     person_id: Option<Uuid>,
-) -> Result<String, DbErr> {
+) -> Result<GoalDropper, DbErr> {
     let Some(person_id) = person_id else {
-        return Ok("Someone".into());
+        return Ok(GoalDropper::Unknown);
     };
     let names = people_names(tx, tenant, &[person_id.to_string()]).await?;
     Ok(names
         .get(&person_id.to_string())
         .cloned()
-        .unwrap_or_else(|| "Someone".into()))
+        .map_or(GoalDropper::FormerMember, GoalDropper::Named))
 }
 
 fn check_started_task(task: &NewTask) -> Result<(), TaskError> {

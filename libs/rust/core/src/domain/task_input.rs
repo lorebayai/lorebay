@@ -3,12 +3,12 @@ use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
-use crate::messages;
 use super::{
     DecisionInput, DecisionItem, OpenNote, OpenNoteInput, OpenNoteKind, ResultConfidence,
     ResultDeliverable, ResultSection, TaskError, VerifiedItem, VerifiedItemInput,
     empty_sections_for, validate_nonempty_no_nul,
 };
+use crate::messages;
 
 pub const KEYWORD_MAX_CHARACTERS: usize = 200;
 pub const CHECKPOINT_HEADLINE_MAX_CHARACTERS: usize = 200;

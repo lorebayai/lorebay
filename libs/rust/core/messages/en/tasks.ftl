@@ -6,11 +6,21 @@ task-already-decided-request = Nothing new was recorded. { $request } was alread
     [returned] returned
    *[declined] declined
 } by { $decider }.
+task-already-decided-request-former = Nothing new was recorded. { $request } was already { $verdict ->
+    [accepted] accepted
+    [returned] returned
+   *[declined] declined
+} by a former member.
 task-already-decided-result = Nothing new was recorded. { $task }'s result v{ $version } was already { $verdict ->
     [accepted] accepted
     [returned] returned
    *[declined] declined
 } by { $decider }.
+task-already-decided-result-former = Nothing new was recorded. { $task }'s result v{ $version } was already { $verdict ->
+    [accepted] accepted
+    [returned] returned
+   *[declined] declined
+} by a former member.
 task-cancel-preview = Cancel { $task }? This closes its record but cannot stop its agent. The person it acts for is told why.
 task-canceled = { $task } was canceled by { $who } at { $at }. Record follow-up work by starting a new task.
     .title = Task canceled
@@ -31,6 +41,20 @@ task-goal-dropped-reason = No task was { $action ->
     [planned] planned
    *[started] started
 }. { $goal } was dropped by { $dropper }: '{ $reason }'. Start it unfiled, or ask { $dropper } to reopen { $goal }.
+task-goal-dropped-unknown = No task was { $action ->
+    [planned] planned
+   *[started] started
+}. { $goal } was dropped by { $who ->
+    [former] a former member
+   *[person] a person
+}. Start it unfiled.
+task-goal-dropped-unknown-reason = No task was { $action ->
+    [planned] planned
+   *[started] started
+}. { $goal } was dropped by { $who ->
+    [former] a former member
+   *[person] a person
+}: '{ $reason }'. Start it unfiled.
 task-goal-not-in-force = No task was { $action ->
     [planned] planned
    *[started] started

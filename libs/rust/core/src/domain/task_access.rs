@@ -645,7 +645,12 @@ pub(super) fn invalid_state_hint(state: &str) -> &'static str {
     }
 }
 
-fn held_message(error: &TaskAccessError, key: String, name: String, since: Option<Value>) -> Message {
+fn held_message(
+    error: &TaskAccessError,
+    key: String,
+    name: String,
+    since: Option<Value>,
+) -> Message {
     let task = Value::Text(key);
     let name = Value::Text(name);
     match (error, since) {
@@ -676,13 +681,21 @@ fn invalid_state_message(state: &str, hint: &str) -> Message {
         "claim it first" => message!(messages, "task-state-invalid-planned", state = state),
         "create a new task" => message!(messages, "task-state-invalid-other", state = state),
         "Waiting is derived from open Questions and Approvals" => {
-            message!(messages, "task-state-invalid-waiting-derived", state = state)
+            message!(
+                messages,
+                "task-state-invalid-waiting-derived",
+                state = state
+            )
         }
         "a finished task cannot be canceled" => {
             message!(messages, "task-state-invalid-done-cancel", state = state)
         }
         "end the task instead" => {
-            message!(messages, "task-state-invalid-working-planned", state = state)
+            message!(
+                messages,
+                "task-state-invalid-working-planned",
+                state = state
+            )
         }
         _ => message!(
             messages,
