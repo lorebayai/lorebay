@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use lorebay_core::{CORE_REQUEST_KINDS, HostRequestKind, WidgetKindEntry};
 use lorebay_jobs::{Job, ProcessRole, RunnerError, check_jobs};
+use lorebay_messages::{Catalogs, Locale};
 use lorebay_notifications::TypeRegistryError;
 use lorebay_problem::ErrorCode;
 use lorebay_storage::{ErasureCause, ScopeKind};
@@ -19,6 +20,8 @@ use crate::{HostRoute, Listener};
 /// The item that prevents a server from starting.
 #[derive(Debug, Error)]
 pub enum ServerError {
+    #[error("default_language {language:?} is not a language this server offers: {offered}")]
+    DefaultLanguage { language: String, offered: String },
     #[error("duplicate job {key}")]
     DuplicateJob { key: String },
     #[error("duplicate lease key {key} in class {class}")]
@@ -53,6 +56,8 @@ pub enum ServerError {
         "widget kind {kind} needs at most 100 letters, digits, `.`, `_` or `-`, and sizes among s, m and l"
     )]
     InvalidWidgetKind { kind: String },
+    #[error("invalid message catalogs: {faults}")]
+    MessageCatalog { faults: String },
     #[error("missing {listener} listener for role {role:?}")]
     MissingListener {
         listener: &'static str,
@@ -169,8 +174,45 @@ pub(crate) fn check_problem_codes(codes: &[ErrorCode]) -> Result<(), ServerError
         if codes[..index].iter().any(|earlier| earlier.code == code) {
             return Err(ServerError::DuplicateProblemCode { code: code.into() });
         }
+        if let Some(earlier) = codes[..index]
+            .iter()
+            .find(|earlier| message_id(earlier.code) == message_id(code))
+        {
+            let (earlier, id) = (earlier.code, message_id(code));
+            let faults = format!("problem codes {earlier} and {code} share the message ID {id}");
+            return Err(ServerError::MessageCatalog { faults });
+        }
     }
     Ok(())
+}
+
+pub(crate) fn check_catalogs(
+    catalogs: &Catalogs,
+    default_language: &str,
+) -> Result<(), ServerError> {
+    let faults = catalogs.conflicts();
+    if !faults.is_empty() {
+        let faults = faults.join("; ");
+        return Err(ServerError::MessageCatalog { faults });
+    }
+    let offered: Vec<&str> = catalogs
+        .offered()
+        .iter()
+        .copied()
+        .map(Locale::as_str)
+        .collect();
+    if !offered.contains(&default_language) {
+        return Err(ServerError::DefaultLanguage {
+            language: default_language.into(),
+            offered: offered.join(", "),
+        });
+    }
+    Ok(())
+}
+
+// Must match the ID lorebay-problem looks a code's title up by.
+fn message_id(code: &str) -> String {
+    code.replace(['.', '_'], "-")
 }
 
 // Core answers every code under these categories, so a Host's codes carry its own prefix.

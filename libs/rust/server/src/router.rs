@@ -15,13 +15,13 @@ use lorebay_core::{
     SEARCH_BY_KEY_SURFACE, SEARCH_BY_NAME_SURFACE, SEEN_STATE_SURFACE,
 };
 use lorebay_http::{
-    Config, ListenerKind, NOT_FOUND_GENERIC, ProblemResponse, ProblemSettings, apply_limits,
-    apply_listener, apply_problems, omit_exit_codes, openapi_route, without_exit_codes,
+    Config, ListenerKind, NOT_FOUND_GENERIC, ProblemResponse, apply_limits, apply_listener,
+    apply_problems, omit_exit_codes, openapi_route, without_exit_codes,
 };
 use lorebay_jobs::ProcessRole;
 use lorebay_problem::{ExitCodes, Problem};
 use lorebay_types::Surface;
-use lorebay_web_api::{WebApiState, file_routes};
+use lorebay_web_api::file_routes;
 use tower::{ServiceExt, service_fn};
 use url::Url;
 
@@ -53,9 +53,9 @@ impl Routers {
         let public = public_routes(&state, host_routes.clone(), http);
         let internal = internal_routes(&state, host_routes);
         Self {
-            public: private_headers(finish(problems(public, &state), ready.clone())),
-            internal: private_headers(finish(
-                problems(
+            public: private_headers(problems(finish(public, ready.clone()), &state)),
+            internal: private_headers(problems(
+                finish(
                     listener(
                         application(if roles.contains(&ProcessRole::Serve) {
                             internal
@@ -66,9 +66,9 @@ impl Routers {
                         http,
                         None,
                     ),
-                    &state,
+                    ready,
                 ),
-                ready,
+                &state,
             )),
             render: problems(
                 listener(
@@ -639,13 +639,7 @@ fn listener(router: Router, kind: ListenerKind, http: &Config, proxy: Option<Web
 }
 
 fn problems(router: Router, state: &AppState) -> Router {
-    apply_problems(
-        router,
-        ProblemSettings::builder()
-            .exit_codes(ExitCodes::Include)
-            .host(state.library().settings().server_name.clone())
-            .build(),
-    )
+    apply_problems(router, state.problem_settings(ExitCodes::Include))
 }
 
 fn application(router: Router) -> Router {

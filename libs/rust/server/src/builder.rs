@@ -38,6 +38,7 @@ use lorebay_jobs::{
 };
 use lorebay_live::{Hub, LiveOutboxJob, default_live_bus};
 use lorebay_mcp::McpTool;
+use lorebay_messages::HostCatalogs;
 use lorebay_notifications::{
     EmailClass, NotificationType, Notifier, RecipientDirectory, TypeRegistry, UnsubscribeKeys,
     confirm_link_type, core_types, default_notifier, notification_instances,
@@ -72,14 +73,14 @@ use crate::notification_directory::ServerNotificationDirectory;
 use crate::openapi;
 use crate::preview_grants::{PreviewGrantKeys, preview_grant_purge_functions};
 use crate::refusals::{
-    check_problem_codes, check_public_routes, check_request_kinds, check_routes, check_server_jobs,
-    check_widget_kinds,
+    check_catalogs, check_problem_codes, check_public_routes, check_request_kinds, check_routes,
+    check_server_jobs, check_widget_kinds,
 };
 use crate::release_gates::released;
 use crate::router::Routers;
 use crate::{
     AllowlistAction, AppState, HostRoute, MigrationRefusal, OrgDirectory, OssMigrator,
-    ServerCommand, ServerConfig, ServerError, ServerListeners, default_org_directory,
+    ServerCommand, ServerConfig, ServerError, ServerListeners, catalogs, default_org_directory,
 };
 use crate::{discovery, server_setting};
 
@@ -91,6 +92,7 @@ pub struct ServerBuilder {
     config: ServerConfig,
     command: Option<ServerCommand>,
     parts: Parts,
+    host_catalogs: Option<HostCatalogs>,
     custom_account_store: bool,
     users_file_accounts: Option<Arc<dyn UsersFileAccountMap>>,
     consumers: Vec<Arc<dyn ChangeConsumer>>,
@@ -140,6 +142,7 @@ impl Server {
             config,
             command: None,
             parts,
+            host_catalogs: None,
             custom_account_store: false,
             users_file_accounts: None,
             consumers: Vec::new(),
@@ -200,6 +203,12 @@ impl ServerBuilder {
     /// Replaces `AllowAll`, which allows every call.
     pub fn caller_policy(mut self, caller_policy: Arc<dyn CallerPolicy>) -> Self {
         self.parts.insert(caller_policy);
+        self
+    }
+
+    /// Adds a Host's catalogs; answers then use only the languages the Host also offers.
+    pub fn catalogs(mut self, catalogs: HostCatalogs) -> Self {
+        self.host_catalogs = Some(catalogs);
         self
     }
 
@@ -498,6 +507,7 @@ impl ServerBuilder {
         let bases = resolve_bases(&self.config.bases)?;
         check_public_routes(&self.routes, &bases)?;
         check_problem_codes(&self.problem_codes)?;
+        check_catalogs(&catalogs(self.host_catalogs), &self.config.default_language)?;
         check_request_kinds(&self.request_kinds)?;
         check_widget_kinds(&self.widget_kinds)?;
         Ok(bases)
@@ -522,6 +532,7 @@ impl ServerBuilder {
             self.openapi.as_ref(),
         )));
         self.parts.insert(released);
+        self.parts.insert(Arc::new(catalogs(self.host_catalogs)));
         if self.config.bases.web.is_none() {
             tracing::info!("bases.web is not set; using the default http://127.0.0.1:8080");
         }
@@ -608,7 +619,7 @@ impl ServerBuilder {
             &self.routes,
             surfaces,
             &self.edition,
-            self.config.help_email.as_deref(),
+            &self.config,
         )?;
         self.parts.insert(answer);
         Ok(())

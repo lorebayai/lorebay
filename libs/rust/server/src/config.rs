@@ -46,6 +46,9 @@ pub struct ServerConfig {
     pub web_process_url: Option<String>,
     /// Address "Email us" writes to; discovery gives it to anyone who reaches the server.
     pub help_email: Option<String>,
+    /// An offered language; discovery gives it to the pages of someone whose browser asks for none.
+    #[builder(default = DEFAULT_LANGUAGE.to_owned())]
+    pub default_language: String,
     /// None uses an empty user list; a path loads a nonempty YAML or JSON users file.
     pub users_file: Option<PathBuf>,
     /// Users-file people each start joins or promotes as org admins.
@@ -147,6 +150,7 @@ impl ServerConfig {
         self.identity.validate()?;
         self.live.validate()?;
         self.core.validate()?;
+        self.http.validate()?;
         self.validate_org()?;
         if self.roles.is_empty() {
             return Err(invalid("roles", "must contain serve, work, or both"));
@@ -476,6 +480,7 @@ impl ServerConfig {
 
 const DEFAULT_BIND: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080);
 const DEFAULT_DATA_DIRECTORY: &str = "data";
+const DEFAULT_LANGUAGE: &str = "en";
 const DEFAULT_ORG_NAME: &str = "Our organization";
 const DEFAULT_ORG_SLUG: &str = "team";
 

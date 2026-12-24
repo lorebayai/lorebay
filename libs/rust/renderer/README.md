@@ -29,7 +29,8 @@ stdin and writes a head line and the rendition on stdout: a rendition pack, or
 an extract's bare JSON. The HTTP response streams the pack and finishes with
 its facts in the `Lorebay-Facts` trailer. An `extract` answers
 `application/json` with the text, its hidden runs and each page's, slide's or
-sheet's start offset, and no trailer.
+sheet's start offset, and no trailer. A refusal is worded in the request's
+`Accept-Language`, in English without one.
 
 The sidecar image offers these kinds; each converter runs only in the sandbox.
 

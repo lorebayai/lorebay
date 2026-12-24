@@ -1,4 +1,4 @@
-use lorebay_messages::{Catalog, File};
+use lorebay_messages::{Catalog, Catalogs, File, HostCatalogs};
 
 pub const FILES: &[File] = &[
     File::new("en", "mail", include_str!("../messages/en/mail.ftl")),
@@ -15,3 +15,23 @@ pub const FILES: &[File] = &[
     ),
 ];
 pub static MESSAGES: Catalog = Catalog::new(FILES);
+
+/// The catalogs of every crate a server runs, then the Host's.
+pub fn catalogs(host: Option<HostCatalogs>) -> Catalogs {
+    let catalogs = Catalogs::new(&[
+        &lorebay_audit::MESSAGES,
+        &lorebay_auth::MESSAGES,
+        &lorebay_core::MESSAGES,
+        &lorebay_http::MESSAGES,
+        &lorebay_live::MESSAGES,
+        &lorebay_mcp::MESSAGES,
+        &lorebay_notifications::MESSAGES,
+        &lorebay_problem::MESSAGES,
+        &lorebay_web_api::MESSAGES,
+        &MESSAGES,
+    ]);
+    match host {
+        Some(host) => catalogs.with_host(host),
+        None => catalogs,
+    }
+}

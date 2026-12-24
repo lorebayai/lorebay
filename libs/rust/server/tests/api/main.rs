@@ -28,6 +28,7 @@ mod discovery;
 mod helpers;
 mod home;
 mod host_accounts;
+mod languages;
 mod namespaces;
 mod notifications;
 mod org_directory;
