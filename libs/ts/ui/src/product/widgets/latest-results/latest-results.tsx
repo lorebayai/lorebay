@@ -503,11 +503,13 @@ export function LatestResults({
       )}
       {ready && variant !== "cover-shelf" && (
         <>
-          <p className={styles.lead} dir="auto">
-            {atLeast && "At least "}
-            {number.format(reviewCount)} to review.{" "}
-            <span>{waitingOnYou(myCount, atLeast)}</span>
-          </p>
+          {!(atLeast && reviewCount === 0) && (
+            <p className={styles.lead} dir="auto">
+              {atLeast && "At least "}
+              {number.format(reviewCount)} to review.{" "}
+              <span>{waitingOnYou(myCount, atLeast)}</span>
+            </p>
+          )}
           <div className={isLarge ? styles.large : undefined}>
             {hasCards && (
               <ul

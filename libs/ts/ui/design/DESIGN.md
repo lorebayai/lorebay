@@ -1277,7 +1277,8 @@ here.
   Order by newest delivery, what waits on the reader first, or Space name.
   Declined and canceled work is left out. When the results are only part of
   what was delivered, say "At least" that many to review and that many on the
-  reader, and never that nothing waits on them.
+  reader, and never that nothing waits on them. With none to review among
+  them, leave the line out.
   The empty sheet shows a dashed Deck, Sheet and Link marked “Sample” beside
   “No results yet.”
 - **To review.** S shows up to three previews in a keyboard-scrollable
