@@ -247,7 +247,6 @@ export async function connectTool(
   )) as Metadata;
   const callback = await listenForAnswer();
   try {
-    // TODO(#436): Cover consent when the tool has already declared where it posts.
     const { client_id } = (await readJson(
       await fetch(metadata.registration_endpoint, {
         method: "POST",
@@ -258,6 +257,7 @@ export async function connectTool(
           grant_types: ["authorization_code", "refresh_token"],
           response_types: ["code"],
           token_endpoint_auth_method: "none",
+          ...(posting === "declared_team" && { posts: true }),
         }),
       }),
       "Client registration",
