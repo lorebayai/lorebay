@@ -411,6 +411,15 @@ function ruleLength(root: Folder) {
 
 const initialPublishedVersion = 2;
 
+function writerOf({ writtenBy }: Entry): EntryVersion["writer"] {
+  return (
+    writtenBy && {
+      name: writtenBy.name,
+      forWhom: writtenBy.forWhom?.name,
+    }
+  );
+}
+
 function versionsFor(
   entry: Entry,
   folder: string,
@@ -456,6 +465,8 @@ function versionsFor(
       facts,
       relayApproval,
       kind: relayed ? "relayed" : "approved",
+      writer: writerOf(entry),
+      channel: "on the web",
       relayedBy: relayApproval?.name,
       reply: relayed ? "Yes, approve this change." : undefined,
       person: relayApproval?.forWhom.name ?? entry.approver?.name ?? who,
@@ -1319,6 +1330,8 @@ function KnowledgeRecordStory({
           draft: seedDraft(approved, folder),
           facts: versionFacts(approved),
           kind: approved.removed ? "removed" : "approved",
+          writer: writerOf(approved),
+          channel: "on the web",
           person: approved.approver.name,
           date: approved.approver.date,
         },

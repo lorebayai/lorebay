@@ -379,26 +379,30 @@ function mapHistoryVersion(
   deletionFallback?: { draft?: Draft; from?: number },
 ): EntryVersion {
   const fetched = reads.get(item.version);
-  if (fetched?.status === "erased") {
-    return {
-      n: item.version,
-      person: item.applied_by,
-      date: noticeDate(locale, item.applied_at, timeZone),
-      kind: "erased",
-    };
-  }
+  const { at, approved_by, written_by, channel } = item.provenance;
+  const applied = {
+    n: item.version,
+    person: actedBy(item.provenance),
+    date: noticeDate(locale, at, timeZone),
+  };
+  if (fetched?.status === "erased") return { ...applied, kind: "erased" };
   const isDeletion = item.kind === "deletion";
   return {
-    n: item.version,
+    ...applied,
     draft: isDeletion
       ? deletionFallback?.draft
       : fetched?.status === "ok"
         ? draftFromEntry(fetched.value, folderLabel)
         : undefined,
     from: isDeletion ? deletionFallback?.from : undefined,
-    person: item.applied_by,
-    date: noticeDate(locale, item.applied_at, timeZone),
-    kind: isDeletion ? "removed" : item.request_key ? "approved" : "written",
+    writer: written_by
+      ? {
+          name: written_by.agent?.name ?? written_by.person.name,
+          forWhom: written_by.agent ? written_by.person.name : undefined,
+        }
+      : undefined,
+    channel: channel ?? undefined,
+    kind: isDeletion ? "removed" : approved_by ? "approved" : "written",
   };
 }
 

@@ -37,6 +37,7 @@ import { requestAddress, webAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
+import { actedBy } from "../../server/knowledge";
 import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
 import { requireViewer } from "../../server/session";
@@ -209,12 +210,12 @@ async function knowledgeNotice(
   const opened = entry.version ?? r;
   const t = await getTranslations();
   const change =
-    current.kind === "deletion" && current.applied_by && current.applied_at
+    current.kind === "deletion" && current.provenance
       ? removedChange(
           t,
           await getLocale(),
-          current.applied_by,
-          current.applied_at,
+          actedBy(current.provenance),
+          current.provenance.at,
           await readFrameTimeZone(),
         )
       : opened !== undefined &&

@@ -99,7 +99,8 @@ export type KnowledgeConflict = {
     summary: string;
     body: string;
     rule: boolean;
-    who: string;
+    /** Unset when no one is known to have written the latest version. */
+    who?: string;
     date: string;
   };
 };
@@ -205,6 +206,7 @@ async function readConflict(
     readFrameTimeZone(),
     getLocale(),
   ]);
+  const writer = latest.provenance?.written_by;
   return {
     version: latest.version ?? fallbackVersion,
     conflict: {
@@ -213,9 +215,9 @@ async function readConflict(
       summary: latest.summary ?? "",
       body: latest.content ?? "",
       rule: latest.rule,
-      who: latest.applied_by ?? "A teammate",
-      date: latest.applied_at
-        ? noticeDate(locale, latest.applied_at, timeZone)
+      who: writer?.agent?.name ?? writer?.person.name,
+      date: latest.provenance
+        ? noticeDate(locale, latest.provenance.at, timeZone)
         : "",
     },
   };

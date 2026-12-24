@@ -80,6 +80,10 @@ export interface EntryVersion {
     | "voided"
     | "erased";
   from?: number;
+  /** Who wrote an approved version; unset when no one did. */
+  writer?: { name: string; forWhom?: string };
+  /** How an approval was given, such as "on the web"; unset when unknown. */
+  channel?: string;
   ownParty?: string;
   relayedBy?: string;
   reply?: string;
@@ -115,10 +119,17 @@ function versionWords(revision: EntryVersion) {
     case "erased":
       return `Erased by ${revision.person}`;
     case "written":
-      return "Written on the web";
+      return "Written";
     default:
-      return "Approved on the web";
+      return approvedWords(revision);
   }
+}
+
+function approvedWords({ channel, writer }: EntryVersion) {
+  const approval = channel ? `Approved ${channel}` : "Approved";
+  if (!writer) return approval;
+  const forWhom = writer.forWhom ? ` for ${writer.forWhom}` : "";
+  return `${approval} · Written by ${writer.name}${forWhom}`;
 }
 
 function EntryFold({
@@ -462,7 +473,7 @@ export type EntryEditorPageProps = SceneNavigation & {
   impact: ReturnType<typeof ruleImpact>;
   today: string;
   removedSecrets?: number;
-  conflict?: { latest: EntryParts; who: string; date: string };
+  conflict?: { latest: EntryParts; who?: string; date: string };
   onResolveConflict?: (keep: boolean) => void;
   onUpdate: (draft: Draft) => void;
   folderOf: (id: string) => string;
