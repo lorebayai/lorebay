@@ -7,5 +7,18 @@
   "emptyTitle": "No entries yet",
   "emptyLine": "Agents read what’s written here.",
   "newEntry": "New entry",
-  "connectTool": "Connect your tool"
+  "connectTool": "Connect your tool",
+  "act": "{act, select, new {New entry} rule {Rule change} move {Move} removal {Removal} other {Change}}",
+  "actIn": "{act, select, new {New entry in <link>{space}</link>} rule {Rule change in <link>{space}</link>} move {Move in <link>{space}</link>} removal {Removal from <link>{space}</link>} other {Change in <link>{space}</link>}}",
+  "goesIn": "Goes in {folder}.",
+  "movesTo": "Moves to {folder}.",
+  "newAddress": "New address: <value>{path}</value>.",
+  "newTitle": "New title: {title}",
+  "ruleMark": "{rule, select, becomes {Becomes a Rule.} stops {No longer a Rule.} other {Changes a Rule.}}",
+  "removes": "Removes this entry.",
+  "details": "Details",
+  "writtenFor": "Written for version {version}.",
+  "topLevel": "Top level",
+  "position": "{position} of {total}",
+  "ruleUnapprovable": "Rule changes can't be approved here yet. You can still decline this one."
 }

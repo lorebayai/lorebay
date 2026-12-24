@@ -29,6 +29,9 @@ pub struct Config {
     /// The sub-tasks an agent's read of a task names before it counts the rest: 1 to 100, 10 by default.
     #[builder(default = None)]
     pub subtasks_named: Option<usize>,
+    /// The tasks of a person's other agents a session start names before it counts the rest: 1 to 100, 5 by default.
+    #[builder(default = None)]
+    pub other_agent_tasks_named: Option<usize>,
 }
 
 /// Core's checked numbers, each unset one at its default.
@@ -40,6 +43,7 @@ pub struct Settings {
     pub exports_at_once: NonZeroUsize,
     pub kept_slugs_max: NonZeroU32,
     pub subtasks_named: NonZeroUsize,
+    pub other_agent_tasks_named: NonZeroUsize,
     /// From `timers`: `TimersConfig::check` sets it.
     pub request_reminder: Duration,
     /// From `timers`: `TimersConfig::check` sets it.
@@ -96,6 +100,12 @@ impl Config {
             defaults.subtasks_named.get(),
             1..=TASK_LINKS_MAX,
         );
+        let named = group.count(
+            "other_agent_tasks_named",
+            self.other_agent_tasks_named,
+            defaults.other_agent_tasks_named.get(),
+            1..=OTHER_AGENT_TASKS_NAMED_MAX,
+        );
         Settings {
             agent_activity_saved_every: every.value,
             check_findings_shown: NonZeroU32::new(findings.value)
@@ -103,6 +113,8 @@ impl Config {
             exports_at_once: NonZeroUsize::new(exports.value).unwrap_or(defaults.exports_at_once),
             kept_slugs_max: NonZeroU32::new(slugs.value).unwrap_or(defaults.kept_slugs_max),
             subtasks_named: NonZeroUsize::new(subtasks.value).unwrap_or(defaults.subtasks_named),
+            other_agent_tasks_named: NonZeroUsize::new(named.value)
+                .unwrap_or(defaults.other_agent_tasks_named),
             ..defaults
         }
     }
@@ -116,6 +128,7 @@ impl Default for Settings {
             exports_at_once: DEFAULT_EXPORTS_AT_ONCE,
             kept_slugs_max: DEFAULT_KEPT_SLUGS_MAX,
             subtasks_named: DEFAULT_SUBTASKS_NAMED,
+            other_agent_tasks_named: DEFAULT_OTHER_AGENT_TASKS_NAMED,
             request_reminder: DEFAULT_REQUEST_REMINDER,
             task_timers: TaskTimers::default(),
         }
@@ -164,4 +177,6 @@ const DEFAULT_EXPORTS_AT_ONCE: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1
 const EXPORTS_AT_ONCE_MAX: usize = 16;
 const DEFAULT_KEPT_SLUGS_MAX: NonZeroU32 = NonZeroU32::MIN.saturating_add(9);
 const DEFAULT_SUBTASKS_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(9);
+const DEFAULT_OTHER_AGENT_TASKS_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(4);
+const OTHER_AGENT_TASKS_NAMED_MAX: usize = 100;
 const DEFAULT_REQUEST_REMINDER: Duration = Duration::from_secs(4 * 3600);
