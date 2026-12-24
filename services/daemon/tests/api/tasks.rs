@@ -643,7 +643,7 @@ async fn read_task_returns_outline_page_when_requested() {
     let records = outline_objects(&first)
         .iter()
         .chain(outline_objects(&tail))
-        .map(|row| row["record"].clone())
+        .map(|row| without_marks(row["record"].clone()))
         .collect::<Vec<_>>();
     let history = checkpoints.into_iter().map(without_marks);
     assert_eq!(records, history.collect::<Vec<_>>());

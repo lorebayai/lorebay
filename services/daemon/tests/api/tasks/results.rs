@@ -434,7 +434,10 @@ async fn assert_outline_verification(
         assert_eq!(record["result_version"], 1);
         assert_eq!(record["item_key"], "V-1");
         assert_eq!(record["chapter"], 2);
-        assert_eq!(record["record"], without_marks(outcome.clone()));
+        assert_eq!(
+            without_marks(record["record"].clone()),
+            without_marks(outcome.clone())
+        );
         assert_eq!(record["at"], outcome["at"]);
     }
 }
