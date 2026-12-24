@@ -5,6 +5,7 @@ import { getInboxRequest, listInboxRequests } from "../api/requests";
 // eslint-disable-next-line no-restricted-imports -- Story fixture runs the page's projection over sample data.
 import {
   requestRowActivity,
+  resolutionOutcome,
   requestView,
 } from "../next/pages/inbox-projection";
 
@@ -110,5 +111,11 @@ export function relayedAnswerActivity() {
   const view = requestView(englishTranslator, row, scope, now);
   // The story frame keys its spaces by slug.
   const target = { ...view.target, spaceId: "crew" };
-  return requestRowActivity(row, { ...view, target }, now, true);
+  return requestRowActivity(
+    row,
+    { ...view, target },
+    now,
+    true,
+    resolutionOutcome(englishTranslator, row, reader.id),
+  );
 }

@@ -58,6 +58,7 @@ export function receiptOf(
   const actor = outcome?.actor ?? item.actor;
   return {
     words:
+      outcome?.rich ??
       outcome?.message ??
       (actor
         ? [actor, receipt.verb.toLowerCase(), receipt.text]
@@ -303,7 +304,10 @@ export function InboxRecord({
   const notice =
     view.remoteOutcome === id
       ? {
-          words: outcome?.message ?? "This request was answered elsewhere",
+          words:
+            outcome?.rich ??
+            outcome?.message ??
+            "This request was answered elsewhere",
           detail: outcome?.answer,
           when: current.age,
           action: {

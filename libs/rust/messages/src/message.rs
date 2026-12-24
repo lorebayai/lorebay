@@ -3,6 +3,7 @@ use std::fmt;
 
 use chrono::{DateTime, Utc};
 use jiff::tz::TimeZone;
+use serde_json::{Map, Value as JsonValue};
 
 use crate::{Catalog, Locale, TimeStyle};
 
@@ -48,6 +49,24 @@ impl Message {
         }
     }
 
+    /// The message's values as JSON strings and whole numbers, or `None` for verbatim words or
+    /// any other kind of value.
+    pub fn values(&self) -> Option<Map<String, JsonValue>> {
+        let Words::Catalog { values, .. } = self.0.as_ref() else {
+            return None;
+        };
+        let mut stored = Map::with_capacity(values.len());
+        for (name, value) in values {
+            let value = match value {
+                Value::Text(text) => JsonValue::String(text.clone()),
+                Value::Count(count) => JsonValue::from(*count),
+                _ => return None,
+            };
+            stored.insert(name.as_ref().to_owned(), value);
+        }
+        Some(stored)
+    }
+
     /// The words in `locale`, in English where that language can't give them; `None`, with an
     /// error logged, where English can't either.
     pub fn render(&self, locale: &Locale) -> Option<String> {
@@ -90,6 +109,18 @@ impl Message {
             catalog,
             id: Cow::Borrowed(id),
             values: Vec::new(),
+        })
+    }
+
+    pub(crate) fn stored(
+        catalog: &'static Catalog,
+        id: String,
+        values: Vec<(Cow<'static, str>, Value)>,
+    ) -> Self {
+        Self::words(Words::Catalog {
+            catalog,
+            id: Cow::Owned(id),
+            values,
         })
     }
 

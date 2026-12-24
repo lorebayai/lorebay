@@ -39,7 +39,7 @@ use lorebay_jobs::{
 };
 use lorebay_live::{Hub, LiveOutboxJob, Replay, default_live_bus};
 use lorebay_mcp::McpTool;
-use lorebay_messages::HostCatalogs;
+use lorebay_messages::{Catalogs, HostCatalogs};
 use lorebay_notifications::{
     DigestTimer, EmailClass, NotificationType, Notifier, RecipientDirectory, TypeRegistry,
     UnsubscribeKeys, confirm_link_type, core_types, default_notifier, notification_instances,
@@ -1102,7 +1102,11 @@ impl ServerBuilder {
         self.parts.insert(identity);
         self.parts.insert(token_verifier(&self.parts)?);
         let bases = self.parts.get::<Bases>().context("missing Bases")?;
-        let mut settings = library_settings(&bases, &self.mcp_server_name);
+        let catalogs = self
+            .parts
+            .get::<Arc<Catalogs>>()
+            .context("missing message catalogs")?;
+        let mut settings = library_settings(&bases, &self.mcp_server_name, catalogs);
         settings.preview_kinds = self
             .parts
             .get::<Arc<dyn PreviewRenderer>>()

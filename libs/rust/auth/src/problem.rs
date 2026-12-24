@@ -198,11 +198,13 @@ impl From<AccessError> for AuthProblem {
     fn from(error: AccessError) -> Self {
         match error {
             AccessError::AgentSponsorDeparted(sentence) => {
-                CallerError::AgentSponsorDeparted(sentence).into()
+                CallerError::AgentSponsorDeparted(sentence.into()).into()
             }
-            AccessError::AgentEnded { reason, sentence } => {
-                CallerError::AgentSignInEnded { reason, sentence }.into()
+            AccessError::AgentEnded { reason, sentence } => CallerError::AgentSignInEnded {
+                reason,
+                sentence: sentence.into(),
             }
+            .into(),
             AccessError::AccountDeleted => account_deleted().into(),
             AccessError::AccountStopped => account_stopped().into(),
             AccessError::Tenant(error) => error.into(),
@@ -336,11 +338,13 @@ impl From<LoginError> for AuthProblem {
     fn from(error: LoginError) -> Self {
         match error {
             LoginError::AgentSponsorDeparted(sentence) => {
-                CallerError::AgentSponsorDeparted(sentence).into()
+                CallerError::AgentSponsorDeparted(sentence.into()).into()
             }
-            LoginError::AgentSignInEnded { reason, sentence } => {
-                CallerError::AgentSignInEnded { reason, sentence }.into()
+            LoginError::AgentSignInEnded { reason, sentence } => CallerError::AgentSignInEnded {
+                reason,
+                sentence: sentence.into(),
             }
+            .into(),
             LoginError::Idempotency(error) => idempotency_problem(error),
             LoginError::AccountDeleted => account_deleted().into(),
             LoginError::AccountStopped => account_stopped().into(),

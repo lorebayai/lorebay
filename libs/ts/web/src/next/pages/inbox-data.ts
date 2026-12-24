@@ -1,7 +1,6 @@
 import { z } from "zod";
 
-import type { DecisionReview } from "../../api/decision-review";
-import type { ReviewEvidence } from "../../api/goal-confirmation";
+import type { DecisionReview, ReviewEvidence } from "../../api/decision-review";
 
 import { getInboxCounts, listInbox } from "../../api/notifications";
 import { getGoal, getKnowledge, getTask } from "../../api/objects";

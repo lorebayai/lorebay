@@ -175,11 +175,13 @@ pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn Caller
 pub(crate) fn map_verification_refusal<T>(error: impl Into<LoginError>) -> Result<Option<T>> {
     match error.into() {
         LoginError::AgentSponsorDeparted(sentence) => {
-            Err(CallerError::AgentSponsorDeparted(sentence).into())
+            Err(CallerError::AgentSponsorDeparted(sentence.into()).into())
         }
-        LoginError::AgentSignInEnded { reason, sentence } => {
-            Err(CallerError::AgentSignInEnded { reason, sentence }.into())
+        LoginError::AgentSignInEnded { reason, sentence } => Err(CallerError::AgentSignInEnded {
+            reason,
+            sentence: sentence.into(),
         }
+        .into()),
         LoginError::AccountDeleted => Err(CallerError::AccountDeleted.into()),
         LoginError::AccountStopped => Err(CallerError::AccountStopped.into()),
         LoginError::CliSignInEnded {
