@@ -126,7 +126,13 @@ function create(tag: string, zone: string) {
     age,
     ago,
     number,
-    percent: (ratio: number) => number(ratio, { style: "percent" }),
+    // Matches `${Math.round(ratio * 100)}%`: Intl alone rounds 0.145 up, prints
+    // "-0%" for a small negative and groups "1,000%".
+    percent: (ratio: number) =>
+      number((Math.round(ratio * 100) || 0) / 100, {
+        style: "percent",
+        useGrouping: false,
+      }),
     money: (amount: number, options?: NumberFormatOptions) =>
       number(amount, { style: "currency", currency: "USD", ...options }),
     size,
@@ -146,7 +152,7 @@ export function formats(locale: string, timeZone = "UTC"): Formats {
   let made = kept.get(key);
   if (!made) {
     // A server meets many zones, and each holds about ten formatters of 26 KB.
-    if (kept.size >= 50) kept.clear();
+    if (kept.size >= 50) kept.delete(kept.keys().next().value ?? "");
     kept.set(key, (made = create(locale, timeZone)));
   }
   return made;
