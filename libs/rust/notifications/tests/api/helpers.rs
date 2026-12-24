@@ -21,6 +21,7 @@ use lorebay_auth::{
     account_time_zones_in, agent_names_in, default_account_store, default_sign_up_policy,
     hash_password, notification_tenant_links_in, sign_in_names_in,
 };
+use lorebay_config::Checks;
 use lorebay_core::{
     AllowAll, Caller, CallerResolver, ChangeConsumer, DatabaseTransactions, Event, EventLog,
     EventWake, FactName, FactsReader, Hint, LibraryInterfaces, LibrarySettings, LibraryState,
@@ -831,7 +832,7 @@ pub(super) async fn open_auth_state(
         .hash_key(Secret::from("0".repeat(64)))
         .sign_up(SignUpMode::Open)
         .build();
-    let store = default_account_store(&config);
+    let store = default_account_store();
     let mut parts = auth_parts(
         &db.database,
         library,
@@ -902,6 +903,10 @@ async fn auth_parts(
         retention: Duration::from_secs(30 * 86_400),
     });
     parts.insert(config.clone());
+    let mut checks = Checks::new(Vec::new());
+    let settings = config.check(&mut checks.root().group("identity"));
+    checks.finish()?;
+    parts.insert(settings);
     parts.insert(default_sign_up_policy(&config));
     parts.insert(org.clone());
     parts.insert(database.clone());
@@ -921,7 +926,7 @@ async fn auth_parts(
     parts.insert(Arc::new(LocalKeyFile::new(Some(path.join("keys")))) as Arc<dyn KeyProvider>);
     parts.insert(bases.clone());
     parts.insert(store);
-    parts.insert(default_rate_limit_store(&lorebay_http::Config::default()));
+    parts.insert(default_rate_limit_store());
     parts.insert(Arc::new(
         Identity::new(&config, bases.api.as_str(), &parts, org).await?,
     ));

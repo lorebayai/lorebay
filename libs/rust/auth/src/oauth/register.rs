@@ -125,10 +125,10 @@ pub(super) async fn register(
     timeout(OAUTH_TIMEOUT, precheck_limits(&state, &stored, &refused))
         .await
         .map_err(|_| OAuthError::Timeout)??;
-    DefaultBodyLimit::max(state.config.registration_body_limit_bytes).apply(&mut request);
+    DefaultBodyLimit::max(state.settings.registration_body_limit_bytes).apply(&mut request);
     let read = match Json::<RegistrationRequest>::from_request(request, &state).await {
         Ok(Json(metadata)) => metadata
-            .validate(&RegistrationLimits::from(&state.config))
+            .validate(&RegistrationLimits::from(&state.settings))
             .map(|()| metadata),
         Err(error @ (JsonRejection::JsonSyntaxError(_) | JsonRejection::JsonDataError(_))) => {
             Err(json_error(error))

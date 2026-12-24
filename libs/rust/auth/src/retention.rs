@@ -2,8 +2,6 @@ use std::time::Duration;
 
 use lorebay_database::{RetentionChild, RetentionRule};
 
-use crate::Config;
-
 const DAY: Duration = Duration::from_secs(86_400);
 const HOUR: Duration = Duration::from_secs(3_600);
 const AGENT_SIGN_IN_CHILDREN: &[RetentionChild] = &[
@@ -49,7 +47,7 @@ const SETUP_LINK_CONFIRMS: &[RetentionChild] = &[RetentionChild {
     parent_key: "id",
 }];
 
-pub fn retention_rules(_config: &Config, sign_in_retention: Duration) -> Vec<RetentionRule> {
+pub fn retention_rules(sign_in_retention: Duration) -> Vec<RetentionRule> {
     vec![
         RetentionRule::builder()
             .table("agent_sign_in")

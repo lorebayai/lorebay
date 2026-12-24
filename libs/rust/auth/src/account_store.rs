@@ -10,7 +10,7 @@ use lorebay_types::{Secret, Unsupported};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
-use crate::{Config, DatabaseAccounts};
+use crate::DatabaseAccounts;
 
 pub const SETUP_LINK_NOT_OFFERED: ErrorCode = ErrorCode {
     code: "setup_link.not_offered",
@@ -267,7 +267,7 @@ impl From<AccountStoreError> for Problem {
     }
 }
 
-pub fn default_account_store(_config: &Config) -> Arc<dyn AccountStore> {
+pub fn default_account_store() -> Arc<dyn AccountStore> {
     Arc::new(DatabaseAccounts::default())
 }
 

@@ -1,20 +1,17 @@
 use std::fmt::{Debug, Formatter, Result as FmtResult};
-use std::num::NonZeroU32;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use lorebay_config::SectionsError;
 use lorebay_core::LibraryState;
 use lorebay_database::Database;
 use lorebay_storage::{BlobStore, ErasureRegistry};
 use lorebay_types::{Bases, Clock, Parts, retention_cutoff_millis};
 use typed_builder::TypedBuilder;
 
-use crate::rate_limit::FixedRateLimit;
 use crate::{
-    AccountStore, BotCheck, ClientDocumentSource, Config, Identity, NoBotCheck, SignInMethod,
-    SignUpPolicy, TokenVerifier, default_client_document_source,
+    AccountStore, BotCheck, ClientDocumentSource, Config, Identity, NoBotCheck, Settings,
+    SignInMethod, SignUpPolicy, TokenVerifier, default_client_document_source,
 };
 
 /// Holds the bootstrap org's ID once startup has made or found it.
@@ -46,7 +43,7 @@ pub enum PeopleSource {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ConfirmLinkEmail(pub bool);
 
-const DEFAULT_SIGN_IN_RETENTION: Duration = Duration::from_secs(30 * 86_400);
+pub(crate) const DEFAULT_SIGN_IN_RETENTION: Duration = Duration::from_secs(30 * 86_400);
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -91,6 +88,7 @@ pub struct AuthState {
     pub clock: Arc<dyn Clock>,
     pub agent_timers: AgentSignInTimers,
     pub config: Config,
+    pub settings: Settings,
     /// Canonical surface addresses supplied as [`Bases`] in Parts.
     pub bases: Bases,
     #[builder(default = PeopleSource::Accounts)]
@@ -170,15 +168,8 @@ pub fn state(parts: &Parts) -> Result<AuthState> {
         .people_source(parts.get::<PeopleSource>().unwrap_or_default())
         .confirm_link_email(parts.get::<ConfirmLinkEmail>().unwrap_or_default())
         .config(config)
+        .settings(parts.get::<Settings>().context("missing auth Settings")?)
         .build())
-}
-
-pub(crate) fn rate_window(limit: u32, seconds: u64, key: &'static str) -> Result<FixedRateLimit> {
-    let limit = NonZeroU32::new(limit).ok_or_else(|| SectionsError::Invalid {
-        key: key.into(),
-        reason: "must be positive".into(),
-    })?;
-    Ok(FixedRateLimit::new(Duration::from_secs(seconds), limit))
 }
 
 fn client_document_source(parts: &Parts) -> Result<Arc<dyn ClientDocumentSource>> {

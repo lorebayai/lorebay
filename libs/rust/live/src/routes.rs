@@ -398,6 +398,6 @@ fn internal(error: &(dyn Error + 'static), operation: &'static str) -> AuthProbl
 fn stream_expiry(auth: &AuthState, expires_at: Option<DateTime<Utc>>) -> DateTime<Utc> {
     let now = DateTime::<Utc>::from(auth.clock.now());
     let expires_at = expires_at
-        .unwrap_or(now + TimeDelta::seconds(auth.config.access_token_lifetime_seconds as i64));
+        .unwrap_or(now + TimeDelta::seconds(auth.settings.access_token_lifetime.as_secs() as i64));
     Utc::now() + (expires_at - now)
 }

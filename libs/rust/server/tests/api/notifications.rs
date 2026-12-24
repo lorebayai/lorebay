@@ -310,7 +310,7 @@ async fn verify_berlin_slot_and_mixed_batch(
     cfg.notifier.activity_key = Some(Secret::from("act-key".to_owned()));
     let uk = Secret::from("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc".to_owned());
     cfg.notifications.unsubscribe_keys = BTreeMap::from([(1_u8, uk)]);
-    cfg.timers.digest = Duration::from_secs(3);
+    cfg.timers.digest = Some("3s".into());
     let request_id = seed_short_digest_and_mixed_batch(&cfg, account).await?;
     sleep(Duration::from_millis(3100)).await;
 
@@ -395,7 +395,8 @@ async fn seed_short_digest_and_mixed_batch(cfg: &ServerConfig, account: Uuid) ->
         .quiet_days(QuietDays::Send)
         .zone(TimeZone::get("Europe/Berlin")?)
         .build();
-    set_digest_setting(&auth.database, &ds, auth.clock.as_ref(), cfg.timers.digest).await?;
+    let digest = Duration::from_secs(3);
+    set_digest_setting(&auth.database, &ds, auth.clock.as_ref(), digest).await?;
     AccountInbound::new(auth.clone())
         .change_account_email(account, "alice-d@example.com", Utc::now())
         .await?;

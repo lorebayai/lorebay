@@ -25,7 +25,7 @@ use zeroize::Zeroizing;
 
 use super::stored::{stored_id, stored_time, wire_time};
 use super::{primary_key, random_id};
-use crate::Config;
+use crate::Settings;
 use crate::entity::token_signing_key::{ActiveModel, Model};
 use crate::repository::token_signing_key::TokenSigningKeyRepository;
 
@@ -315,7 +315,7 @@ impl LocalTokens {
 pub async fn rotate_signing_key(
     database: &Database,
     keys: &dyn KeyProvider,
-    config: &Config,
+    settings: &Settings,
     clock: &dyn Clock,
 ) -> Result<()> {
     let now = unix_millis(clock.now()).context("invalid clock time for token-signing key")?;
@@ -331,9 +331,7 @@ pub async fn rotate_signing_key(
         .await
         .context("could not open the current token-signing key with this key provider")?;
     let wrapped = generate_wrapped_key(keys).await?;
-    let lifetime = PUBLISH_BEFORE_SIGNING
-        + Duration::from_secs(config.access_token_lifetime_seconds)
-        + KEY_CACHE;
+    let lifetime = PUBLISH_BEFORE_SIGNING + settings.access_token_lifetime + KEY_CACHE;
     let expires_at = now
         .checked_add(i64::try_from(lifetime.as_millis())?)
         .context("signing key expiry overflow")?;

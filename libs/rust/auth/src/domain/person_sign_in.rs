@@ -69,9 +69,8 @@ use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::person_sign_in::{PersonSignInRepository, decode_end_reason};
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 use crate::repository::session::SessionRepository;
-use crate::state::rate_window;
 use crate::{
-    AccountStore, AuthState, CLI_INACTIVITY_SECONDS, Config, OrgTenant, OutsideTokens,
+    AccountStore, AuthState, CLI_INACTIVITY_SECONDS, Config, OrgTenant, OutsideTokens, Settings,
     SetupLinkUsedCallback,
 };
 
@@ -200,7 +199,7 @@ impl Identity {
             .map_or_else(password_check_slots, |store| {
                 Arc::clone(&store.password_checks)
             });
-        let [registration, sign_up, device, device_verification] = rate_windows(config)?;
+        let settings = parts.get::<Settings>().context("missing auth Settings")?;
         Ok(Self::builder()
             .hash_key(hash_key)
             .org_tenant(org_tenant)
@@ -212,17 +211,20 @@ impl Identity {
             .database_accounts(database_accounts)
             .password_checks(password_checks)
             .tokens(tokens)
-            .outside_tokens(Arc::new(OutsideTokens::new(config)?))
+            .outside_tokens(Arc::new(OutsideTokens::new(
+                config,
+                settings.access_token_lifetime,
+            )?))
             .rate_limits(
                 parts
                     .get::<Arc<dyn RateLimitStore>>()
                     .context("missing RateLimitStore")?,
             )
-            .registration_window(registration)
-            .sign_up_window(sign_up)
-            .device_window(device)
-            .device_verification_window(device_verification)
-            .agent_use_saved_every(config.agent_use_saved_every)
+            .registration_window(settings.registration_window)
+            .sign_up_window(settings.sign_up_window)
+            .device_window(settings.device_window)
+            .device_verification_window(settings.device_verification_window)
+            .agent_use_saved_every(settings.agent_use_saved_every)
             .setup_link_used(parts.get::<Arc<dyn SetupLinkUsedCallback>>())
             .build())
     }
@@ -333,32 +335,6 @@ const fn non_zero(value: u32) -> NonZeroU32 {
         Some(value) => value,
         None => NonZeroU32::MIN,
     }
-}
-
-/// The registration, sign-up, device and device-verification windows, in that order.
-fn rate_windows(config: &Config) -> anyhow::Result<[FixedRateLimit; 4]> {
-    Ok([
-        rate_window(
-            config.registration_rate_limit,
-            config.registration_rate_window_seconds,
-            "registration_rate_limit",
-        )?,
-        rate_window(
-            config.sign_up_rate_limit,
-            config.sign_up_rate_window_seconds,
-            "sign_up_rate_limit",
-        )?,
-        rate_window(
-            config.device_rate_limit,
-            config.device_rate_window_seconds,
-            "device_rate_limit",
-        )?,
-        rate_window(
-            config.device_verification_rate_limit,
-            config.device_verification_rate_window_seconds,
-            "device_verification_rate_limit",
-        )?,
-    ])
 }
 
 pub(super) fn password_address_limit() -> FixedRateLimit {
@@ -1523,7 +1499,7 @@ pub(crate) fn issue_tokens(
     now: i64,
 ) -> Result<Tokens, LoginError> {
     let now_secs = u64::try_from((now / 1000).max(0)).map_err(anyhow::Error::from)?;
-    let expires_in = state.config.access_token_lifetime_seconds;
+    let expires_in = state.settings.access_token_lifetime.as_secs();
     Ok(Tokens::builder()
         .access_token(
             state
@@ -1541,7 +1517,7 @@ pub(crate) fn new_refresh_token() -> anyhow::Result<Secret<String>> {
 }
 
 pub(crate) fn sign_in_expiry(state: &AuthState, now: i64) -> i64 {
-    now + Duration::from_secs(state.config.refresh_token_lifetime_seconds).as_millis() as i64
+    now + state.settings.refresh_token_lifetime.as_millis() as i64
 }
 
 async fn require_active_sign_in(

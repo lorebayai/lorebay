@@ -3,7 +3,7 @@ use std::sync::Arc;
 use axum::Router;
 use typed_builder::TypedBuilder;
 
-use crate::{AuthState, Config};
+use crate::AuthState;
 
 /// One way a person proves who they are.
 pub trait SignInMethod: Send + Sync {
@@ -39,7 +39,7 @@ pub struct OidcProvider {
     pub name: String,
 }
 
-pub fn default_sign_in_methods(_config: &Config) -> Vec<Arc<dyn SignInMethod>> {
+pub fn default_sign_in_methods() -> Vec<Arc<dyn SignInMethod>> {
     vec![
         Arc::new(BuiltInSignIn::Password),
         Arc::new(BuiltInSignIn::DeviceCode),

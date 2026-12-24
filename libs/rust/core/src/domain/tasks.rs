@@ -1263,7 +1263,7 @@ pub async fn list_namespace_tasks(
                 &query,
                 &spaces,
                 db_now,
-                state.settings().task_timers.claim_lease,
+                state.settings().core.task_timers.claim_lease,
             )
             .await?;
             let mut records = TaskRepository::builder()
@@ -1285,7 +1285,7 @@ pub async fn list_namespace_tasks(
                 handle,
                 (state, caller),
                 records,
-                (now, db_now, &state.settings().task_timers),
+                (now, db_now, &state.settings().core.task_timers),
             )
             .await?;
             let slots = summary_slots(items.iter_mut().map(|item| &mut item.summary));
@@ -2499,7 +2499,11 @@ async fn task_with(
         handle,
         task,
         outline,
-        (state.now_millis()?, db_now, &state.settings().task_timers),
+        (
+            state.now_millis()?,
+            db_now,
+            &state.settings().core.task_timers,
+        ),
     )
     .await?;
     read.preview = preview;

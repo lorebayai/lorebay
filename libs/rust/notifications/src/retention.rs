@@ -16,6 +16,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::INBOX_KIND;
 use crate::code_allocation::lock_counted_accounts;
 use crate::generation::{GenerationState, remove_retired, retired_generation};
 use crate::pipeline::{BusPublish, publish};
@@ -25,7 +26,6 @@ use crate::repository::notification_code_length::NotificationCodeLengthRows;
 use crate::repository::notification_delivery::DeliveryRows;
 use crate::repository::notification_generation::NotificationGenerationRows;
 use crate::repository::notification_read::NotificationReadRows;
-use crate::{Config, INBOX_KIND};
 
 /// The library lease for notification retention.
 pub const NOTIFICATIONS_RETENTION_LEASE: LeaseKey = LeaseKey::new(9);
@@ -79,7 +79,7 @@ impl Job for NotificationRetentionJob {
 }
 
 /// Age-only rules for batch windows and assigned relay items.
-pub fn retention_rules(_config: &Config) -> Vec<RetentionRule> {
+pub fn retention_rules() -> Vec<RetentionRule> {
     vec![
         RetentionRule::builder()
             .table("notification_batch_window")

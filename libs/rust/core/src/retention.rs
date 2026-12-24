@@ -10,14 +10,13 @@ use sea_orm::sea_query::{Expr, ExprTrait, LockBehavior, LockType, Order, Query};
 use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr};
 use uuid::Uuid;
 
-use crate::Config;
 use crate::domain::live_database_now;
 use crate::entity::{export, export_contents as contents};
 
 const EXPORT_RETENTION_LEASE: LeaseKey = LeaseKey::new(20);
 
 /// Seen-state and Home-open retention rules use precise timestamps for their cutoff.
-pub fn retention_rules(_config: &Config) -> Vec<RetentionRule> {
+pub fn retention_rules() -> Vec<RetentionRule> {
     vec![
         RetentionRule::builder()
             .table("seen_change")

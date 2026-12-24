@@ -68,8 +68,8 @@ use super::helpers::{
     auth_request_with_headers, before_next_hour, cli_sign_in, create_browser_session,
     decode_claims_payload, default_bases, future_org_id, hold_row, join_agent_setup,
     load_users_into, past_org_id, pending_device_code, person_id_in, read_sign_in_request,
-    register_and_authorize, resolve_agent, response_json, timers_with_retention, token, token_sid,
-    token_sub, until, verify_token, wait_for_database_lock_waiters, with_database,
+    register_and_authorize, resolve_agent, response_json, settings, timers_with_retention, token,
+    token_sid, token_sub, until, verify_token, wait_for_database_lock_waiters, with_database,
     with_observed_sqlite,
 };
 
@@ -1234,7 +1234,7 @@ async fn cli_code_page_takes_only_a_recent_browser_sign_in() -> Result<()> {
         let org = past_org_id(1);
         harness.create_org(org, "org-a").await?;
         let (mut auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
-        auth.config.cli_code_sign_in_within = Duration::from_secs(300);
+        auth.settings.cli_code_sign_in_within = Duration::from_secs(300);
 
         let session = create_browser_session(&auth, "alice").await?;
         harness
@@ -5977,7 +5977,7 @@ async fn rotate_harness_key(harness: &AuthHarness) -> Result<()> {
     rotate_signing_key(
         &harness.state.database,
         keys.as_ref(),
-        &harness.state.config,
+        &harness.state.settings,
         harness.clock.as_ref(),
     )
     .await
@@ -6068,7 +6068,7 @@ async fn rotate_signing_key_succeeds_when_write_lock_outlasts_one_attempt() -> R
             rotate_signing_key(
                 &db.database,
                 &keys,
-                &harness.state.config,
+                &harness.state.settings,
                 harness.clock.as_ref(),
             ),
             async {
@@ -6136,9 +6136,10 @@ async fn rotate_signing_key_refuses_without_a_current_key_it_can_open() -> Resul
         let config = Config::builder()
             .hash_key(Secret::from("0".repeat(64)))
             .build();
+        let settings = settings(&config)?;
         let clock = SettableClock::default();
         assert!(
-            rotate_signing_key(&db.database, &unused_keys, &config, &clock)
+            rotate_signing_key(&db.database, &unused_keys, &settings, &clock)
                 .await
                 .is_err()
         );
@@ -6150,7 +6151,7 @@ async fn rotate_signing_key_refuses_without_a_current_key_it_can_open() -> Resul
 
         let wrong_keys = LocalKeyFile::new(Some(dir.path().join("wrong-keys")));
         assert!(
-            rotate_signing_key(&db.database, &wrong_keys, &config, &clock)
+            rotate_signing_key(&db.database, &wrong_keys, &settings, &clock)
                 .await
                 .is_err()
         );

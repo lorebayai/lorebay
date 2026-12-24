@@ -27,7 +27,7 @@ async fn claim_fresh_write_runs_refused_action_once_when_window_is_zero() -> Res
         let auth = &auth;
         let now = harness.clock.now();
         harness.clock.set(now);
-        assert!(auth.config.fresh_sign_in_for.is_zero());
+        assert!(auth.settings.fresh_sign_in_for.is_zero());
         let first = create_browser_session(auth, "alice").await?;
         let first = browser(auth, token(&first)?).await?;
         let write = fresh_write()?;
@@ -81,8 +81,8 @@ async fn claim_fresh_write_runs_cli_command_once_when_browser_confirms() -> Resu
         let org = past_org_id(1);
         harness.create_org(org, "team").await?;
         let (mut auth, _) = harness.apply_org(org, "team", &["alice", "bob"]).await?;
-        auth.config.device_request_lifetime_seconds = 900;
-        auth.config.device_poll_interval_seconds = 600;
+        auth.settings.device_request_lifetime = Duration::from_secs(900);
+        auth.settings.device_poll_interval = Duration::from_secs(600);
         let cli = cli_sign_in(&auth, "alice").await?;
         let other = cli_sign_in(&auth, "alice").await?;
         let alice = create_browser_session(&auth, "alice").await?;
@@ -235,7 +235,7 @@ async fn cli_step_uses_web_window(db: &TestDatabase) -> Result<()> {
     let org = past_org_id(1);
     harness.create_org(org, "team").await?;
     let (mut auth, _) = harness.apply_org(org, "team", &["alice"]).await?;
-    auth.config.fresh_sign_in_for = Duration::from_secs(600);
+    auth.settings.fresh_sign_in_for = Duration::from_secs(600);
     let cli = cli_sign_in(&auth, "alice").await?;
     let bearer = token(&cli)?;
     let caller = fresh_caller(&auth, bearer, true).await?;
@@ -290,7 +290,8 @@ async fn assert_step_issuance_limit(
     challenge: &str,
     issued: u32,
 ) -> Result<()> {
-    for _ in issued..auth.config.device_rate_limit {
+    // `identity.device_rate_limit`'s default.
+    for _ in issued..10 {
         start_step(auth, bearer, challenge, StatusCode::OK).await?;
     }
     let response = auth_request_on_listener(

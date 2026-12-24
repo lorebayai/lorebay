@@ -2,7 +2,7 @@ use crate::{StorageOrigin, StorageTotals};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::mem::take;
-use std::num::{NonZeroU32, NonZeroUsize};
+use std::num::NonZeroU32;
 use std::result::Result;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -465,18 +465,8 @@ pub struct LibrarySettings {
     /// The origin the renderer sidecar reads files from.
     #[builder(default = None)]
     pub render_source_url: Option<Url>,
-    #[builder(default = crate::TaskTimers::default())]
-    pub task_timers: crate::TaskTimers,
-    #[builder(default = Duration::from_secs(14_400))]
-    pub request_reminder: Duration,
-    #[builder(default = crate::Config::default().check_findings_shown)]
-    pub check_findings_shown: NonZeroU32,
-    #[builder(default = crate::Config::default().agent_activity_saved_every)]
-    pub agent_activity_saved_every: Duration,
-    #[builder(default = crate::Config::default().kept_slugs_max)]
-    pub kept_slugs_max: NonZeroU32,
-    #[builder(default = crate::Config::default().exports_at_once)]
-    pub exports_at_once: NonZeroUsize,
+    #[builder(default = crate::Settings::default())]
+    pub core: crate::Settings,
     #[builder(default = ServerWords::default())]
     pub server_words: ServerWords,
     #[builder(default = RequestKinds::default())]
@@ -1637,10 +1627,10 @@ impl<'a> Write<'a> {
         Ok(self.pick_clock().await?.0)
     }
     pub(crate) fn task_timers(&self) -> &crate::TaskTimers {
-        &self.state.settings.task_timers
+        &self.state.settings.core.task_timers
     }
     pub(crate) fn request_reminder_floor(&self) -> Duration {
-        self.state.settings.request_reminder
+        self.state.settings.core.request_reminder
     }
     pub(crate) fn task_operation(&self) -> InterfaceResult<WriteOperation> {
         self.task_operation

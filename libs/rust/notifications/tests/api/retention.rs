@@ -16,7 +16,7 @@ use lorebay_database::{Database, RetentionRule};
 use lorebay_jobs::{Job, JobContext, JobRunner, ProcessRole, RetentionJob, RunMode};
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
-    Config, EmailClass, EmailPace, EmailRule, InboxQuery, InboxUpdate, NotificationClass,
+    EmailClass, EmailPace, EmailRule, InboxQuery, InboxUpdate, NotificationClass,
     NotificationConsumer, NotificationRetentionJob, core_types, find_update, list_deliveries,
     list_inbox, mark_read, parse_update_code, retention_rules,
 };
@@ -81,7 +81,7 @@ pub(super) async fn sweep_ages(db: &TestDatabase) -> Result<()> {
     append(&db.database, from_ref(&marker)).await?;
     until(async || Ok(source_exists(db, marker.id).await?.then_some(()))).await?;
 
-    let mut rules = retention_rules(&Config::default());
+    let mut rules = retention_rules();
     // The marker is the only event in this fixture older than the final rule's cutoff.
     rules.push(
         RetentionRule::builder()

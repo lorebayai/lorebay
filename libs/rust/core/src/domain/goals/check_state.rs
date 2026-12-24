@@ -58,7 +58,7 @@ impl Board {
     ) -> Result<Self, GoalError> {
         let repository = GoalFindingRepository::builder().connection(tx).build();
         let latest = repository.latest_by_wording(row.id).await?;
-        let shown = state.settings().check_findings_shown;
+        let shown = state.settings().core.check_findings_shown;
         let recent = repository.recent(row.id, version, shown).await?;
         let ids: Vec<_> = latest
             .iter()

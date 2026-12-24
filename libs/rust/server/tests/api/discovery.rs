@@ -63,7 +63,7 @@ async fn get_discovery_publishes_the_wired_adapters_capabilities() {
             .build();
         let mut builder = Server::builder(fixture.config.clone())
             .account_store(Arc::new(Accounts(sign_up.map(|_| FlowMode::Run))))
-            .sign_in_methods(default_sign_in_methods(&fixture.config.identity))
+            .sign_in_methods(default_sign_in_methods())
             .edition("example")
             .entitlements(Arc::new(ShownLimits::default()))
             .release(&[Surface("host_orgs")])

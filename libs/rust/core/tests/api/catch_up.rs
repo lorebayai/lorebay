@@ -2848,9 +2848,7 @@ async fn check_mark_retention(fixture: &Fixture) {
 
 async fn assert_display_retention(fixture: &Fixture, now: DateTime<Utc>, at_cutoff: DateTime<Utc>) {
     let retention = RetentionJob::new(Vec::new(), Arc::new(FixedClock(now.into())))
-        .with_precise_rules(lorebay_core::retention_rules(
-            &lorebay_core::Config::default(),
-        ));
+        .with_precise_rules(lorebay_core::retention_rules());
     let settings = RunnerSettings::builder()
         .parts(Arc::default())
         .database(fixture.runtime.clone())

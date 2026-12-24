@@ -11,7 +11,7 @@ use http::header::{CONTENT_TYPE, RETRY_AFTER};
 use http::{HeaderMap, HeaderValue, Method, Request, StatusCode};
 use lorebay_database::{Backend, Database, WriteError};
 use lorebay_http::{
-    AttemptLimit, Claim, Config, DatabaseRateLimitStore, IdempotencyCaller, IdempotencyError,
+    AttemptLimit, Claim, DatabaseRateLimitStore, IdempotencyCaller, IdempotencyError,
     IdempotencyItem, IdempotencyKey, KeyedWrite, RateLimitStore, RecordedOutcome, RequestDigest,
     RouteCall, claim_write, find_outcome, idempotency_layer, retention_rules,
 };
@@ -445,11 +445,7 @@ async fn retention_deletes_expired_records_and_counters() -> Result<()> {
         .leases(leases)
         .roles(vec![ProcessRole::Work])
         .build();
-    let runner = JobRunner::start(
-        settings,
-        jobs(retention_rules(&Config::default()), Arc::new(SystemClock)),
-    )
-    .await?;
+    let runner = JobRunner::start(settings, jobs(retention_rules(), Arc::new(SystemClock))).await?;
     let swept = timeout(Duration::from_secs(20), async {
         while retention_row_count(database, "idempotency_run").await? > 1
             || retention_row_count(database, "rate_limit").await? > 1

@@ -14,7 +14,7 @@ use crate::domain::{
     AUTHORIZATION_CODE_GRANT, CODE_RESPONSE_TYPE, DEVICE_AUTHORIZATION_PATH, JWKS_PATH,
     PUBLIC_CLIENT_AUTH_METHOD, REGISTRATION_PATH, TOKEN_PATH,
 };
-use crate::{AuthState, Config};
+use crate::{AuthState, Settings};
 
 pub use error::no_store_headers;
 
@@ -75,12 +75,12 @@ struct RegistrationLimits {
     redirect_uri_max_bytes: usize,
 }
 
-impl From<&Config> for RegistrationLimits {
-    fn from(config: &Config) -> Self {
+impl From<&Settings> for RegistrationLimits {
+    fn from(settings: &Settings) -> Self {
         Self::builder()
-            .client_name_max_bytes(config.registration_client_name_max_bytes)
-            .redirect_uri_limit(config.registration_redirect_uri_limit)
-            .redirect_uri_max_bytes(config.registration_redirect_uri_max_bytes)
+            .client_name_max_bytes(settings.registration_client_name_max_bytes)
+            .redirect_uri_limit(settings.registration_redirect_uri_limit)
+            .redirect_uri_max_bytes(settings.registration_redirect_uri_max_bytes)
             .build()
     }
 }

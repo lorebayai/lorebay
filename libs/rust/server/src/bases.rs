@@ -168,7 +168,8 @@ fn check_native_paths(
                 format!("a path not overlapping origin discovery route {DISCOVERY_PATH}"),
             );
         }
-        if *key == "web" || base.origin() != web.origin() {
+        // `check_overlaps` already refuses previews on the web origin.
+        if matches!(*key, "web" | "previews") || base.origin() != web.origin() {
             continue;
         }
         for native in ["/oauth/authorize", "/sign-in/code"]

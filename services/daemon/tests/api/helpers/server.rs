@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::fs;
 use std::net::{SocketAddr, TcpListener as BoundListener};
 use std::path::{Path, PathBuf};
@@ -208,29 +208,12 @@ impl Server {
         Self::configured_with_users(&[(TEST_USERNAME, TEST_PASSWORD)], configure).await
     }
 
-    pub async fn configured_with_env(
-        env: &[(&str, &str)],
-        configure: impl FnOnce(&mut Value),
-    ) -> Self {
-        let extra = env
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect();
-        Self::start_with_env(
-            TempDir::new().unwrap(),
-            &[(TEST_USERNAME, TEST_PASSWORD)],
-            configure,
-            (None, extra),
-        )
-        .await
-    }
-
     pub async fn start_shared_postgres(&self, configure: impl FnOnce(&mut Value)) -> Option<Self> {
         let url = self.directory.database_url()?;
         let base_web = self.public_url.clone();
         let key_file = self.directory.path().join("data/keys");
         let peer_dir = Directory::from(TempDir::new().unwrap());
-        let peer = Self::start_with_env(
+        let peer = Self::start_with(
             peer_dir,
             &[(TEST_USERNAME, TEST_PASSWORD)],
             |config| {
@@ -242,7 +225,7 @@ impl Server {
                 config["live"]["bus"] = json!("postgres");
                 configure(config);
             },
-            (None, BTreeMap::new()),
+            None,
         )
         .await;
         Some(peer)
@@ -325,16 +308,6 @@ impl Server {
             .collect()
     }
 
-    pub async fn startup_diagnostics(&mut self) -> Vec<WorkerEvent> {
-        self.task.wait_for_worker_event("listening").await;
-        self.task
-            .buffered
-            .iter()
-            .filter(|event| event.contains_key("key"))
-            .cloned()
-            .collect()
-    }
-
     pub async fn open_database(&self) -> DatabaseConnection {
         self.directory.open_database().await
     }
@@ -395,22 +368,11 @@ impl Server {
         configure: impl FnOnce(&mut Value),
         command: Option<ServerCommand>,
     ) -> Self {
-        Self::start_with_env(directory, users, configure, (command, BTreeMap::new())).await
-    }
-
-    async fn start_with_env(
-        directory: impl Into<Directory>,
-        users: &[(&str, &str)],
-        configure: impl FnOnce(&mut Value),
-        (command, env): (Option<ServerCommand>, BTreeMap<String, String>),
-    ) -> Self {
         let directory = directory.into().prepare_migrated().await;
         let mut config = start_config(&directory, users).await;
         let public_url_file = directory.path().join("bases-web");
         configure(&mut config);
-        if env.is_empty() {
-            seed_sqlite(&directory, &config).await;
-        }
+        seed_sqlite(&directory, &config).await;
         fs::write(public_url_file, config["bases"]["web"].as_str().unwrap()).unwrap();
         let public_url = config["bases"]["web"].as_str().unwrap().to_owned();
         let api_issuer = Url::parse(config["bases"]["api"].as_str().unwrap_or(
@@ -429,13 +391,8 @@ impl Server {
         .to_owned();
         let config_file = directory.path().join("server.json");
         fs::write(&config_file, serde_json::to_vec(&config).unwrap()).unwrap();
-        let (task, listener_addresses) = ServerTask::executable_with_env(
-            &config_file,
-            directory.listener(),
-            None,
-            (command, env),
-        )
-        .await;
+        let (task, listener_addresses) =
+            ServerTask::executable(&config_file, directory.listener(), None, command).await;
         let address = directory.address();
         let mut server = Self {
             client: Client::builder()
@@ -657,15 +614,6 @@ impl ServerTask {
         umask: Option<u32>,
         command: Option<ServerCommand>,
     ) -> (Self, [SocketAddr; 3]) {
-        Self::executable_with_env(config, listener, umask, (command, BTreeMap::new())).await
-    }
-
-    async fn executable_with_env(
-        config: &Path,
-        listener: BoundListener,
-        umask: Option<u32>,
-        (command, extra_env): (Option<ServerCommand>, BTreeMap<String, String>),
-    ) -> (Self, [SocketAddr; 3]) {
         let config = config.to_owned();
         let (shutdown, stopped) = oneshot::channel();
         let (abort, aborted) = oneshot::channel();
@@ -683,13 +631,7 @@ impl ServerTask {
             Builder::new_current_thread()
                 .enable_all()
                 .build()?
-                .block_on(serve(
-                    config,
-                    listener,
-                    umask,
-                    (command, extra_env),
-                    control,
-                ))
+                .block_on(serve(config, listener, umask, command, control))
         });
         let mut task = Self {
             abort: Some(abort),
@@ -830,7 +772,7 @@ async fn serve(
     config: PathBuf,
     listener: BoundListener,
     umask: Option<u32>,
-    (shared_command, extra_env): (Option<ServerCommand>, BTreeMap<String, String>),
+    shared_command: Option<ServerCommand>,
     mut control: Control,
 ) -> Result<()> {
     let mut executable = command(&config, umask);
@@ -839,9 +781,6 @@ async fn serve(
     }
     let builder = executable.env_clear();
     builder.env("TOKIO_WORKER_THREADS", "2");
-    for (key, value) in &extra_env {
-        builder.env(key, value);
-    }
     let mut child = builder
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())

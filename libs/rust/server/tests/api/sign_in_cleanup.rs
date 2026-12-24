@@ -439,17 +439,17 @@ struct AgentRetentionSeed {
 async fn agent_sign_in_retention_sweeps_children_clients_and_audit() -> Result<()> {
     let mut fixture = Fixture::new().await;
     fixture.config.audit = true;
-    fixture.config.identity.agent_sign_in_rate_limit = 50;
+    fixture.config.identity.agent_sign_in_rate_limit = Some(50);
     let seed = seed_agent_retention_case(&fixture).await?;
 
-    fixture.config.timers.sign_in_retention = Duration::from_secs(3_600);
-    fixture.config.timers.oauth_client_unused = UNUSED_CLIENT_LIFETIME;
+    fixture.config.timers.sign_in_retention = Some("1h".into());
+    fixture.config.timers.oauth_client_unused = Some("7d".into());
     with_auth(&fixture, async |auth, _| {
         verify_after_sweep(&auth, &seed).await
     })
     .await?;
 
-    fixture.config.timers.sign_in_retention = Duration::from_secs(3_650 * 86_400);
+    fixture.config.timers.sign_in_retention = Some("3650d".into());
     with_auth(&fixture, async |auth, _| {
         verify_widened_retention_readback(&auth, &seed).await
     })

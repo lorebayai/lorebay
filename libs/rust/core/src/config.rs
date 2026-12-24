@@ -2,67 +2,152 @@ use std::num::{NonZeroU32, NonZeroUsize};
 use std::ops::RangeInclusive;
 use std::time::Duration;
 
-use lorebay_config::{Group, parse_whole_duration};
-use serde::de::Error as _;
-use serde::{Deserialize, Deserializer};
+use lorebay_config::{DurationText, Group};
+use serde::Deserialize;
 use typed_builder::TypedBuilder;
 
-/// The server config's `core` section.
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+use crate::TaskTimers;
+
+/// The server config's `core` section, as written; `check` builds the numbers.
+#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[serde(default)]
 pub struct Config {
-    /// Least time between saves of an agent's last call: whole seconds, `1s` to `1h`.
-    #[builder(default = DEFAULT_AGENT_ACTIVITY_SAVED_EVERY)]
-    #[serde(deserialize_with = "whole_duration")]
+    /// Least time between saves of an agent's last call, `1s` to `1h`; `1m` by default.
+    #[builder(default = None)]
+    pub agent_activity_saved_every: Option<DurationText>,
+    /// The finding entries a goal check shows, a run of failures counting as one; positive, 20 by default.
+    #[builder(default = None)]
+    pub check_findings_shown: Option<u32>,
+    /// Exports one process builds side by side, each of a different namespace: 1 to 16, 2 by default.
+    #[builder(default = None)]
+    pub exports_at_once: Option<usize>,
+    /// The old slugs a namespace keeps, positive, 10 by default. Lowering it frees none; a namespace at or past it adds none.
+    #[builder(default = None)]
+    pub kept_slugs_max: Option<u32>,
+}
+
+/// Core's checked numbers, each unset one at its default.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct Settings {
     pub agent_activity_saved_every: Duration,
-    /// The finding entries a goal check shows; a run of failures counts as one.
-    #[builder(default = DEFAULT_CHECK_FINDINGS_SHOWN)]
     pub check_findings_shown: NonZeroU32,
-    /// Exports one process builds side by side, each of a different namespace: 1 to 16.
-    #[builder(default = DEFAULT_EXPORTS_AT_ONCE)]
     pub exports_at_once: NonZeroUsize,
-    /// The old slugs a namespace keeps. Lowering it frees none; a namespace at or past it adds none.
-    #[builder(default = DEFAULT_KEPT_SLUGS_MAX)]
     pub kept_slugs_max: NonZeroU32,
+    /// From `timers`: `TimersConfig::check` sets it.
+    pub request_reminder: Duration,
+    /// From `timers`: `TimersConfig::check` sets it.
+    pub task_timers: TaskTimers,
+}
+
+/// The `timers` keys Core reads, as written; each `1s` to `3650d`.
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TimersConfig {
+    #[builder(default = None)]
+    pub claim_lease: Option<DurationText>,
+    #[builder(default = None)]
+    pub lapse: Option<DurationText>,
+    #[builder(default = None)]
+    pub quiet: Option<DurationText>,
+    #[builder(default = None)]
+    pub quiet_early: Option<DurationText>,
+    #[builder(default = None)]
+    pub request_reminder: Option<DurationText>,
 }
 
 impl Config {
-    /// Checks core settings through `group`, reporting any out-of-range value.
-    pub fn check(&self, group: &mut Group<'_>) {
-        let every = self.agent_activity_saved_every;
-        if every.subsec_nanos() != 0 || !AGENT_ACTIVITY_SAVED_EVERY_RANGE.contains(&every) {
-            group.refuse(
-                "agent_activity_saved_every",
-                "a whole duration from 1s to 1h",
-            );
-        }
-        group.count(
+    /// Checks core settings through `group` and builds the numbers, with the default timers.
+    pub fn check(&self, group: &mut Group<'_>) -> Settings {
+        let defaults = Settings::default();
+        let every = group.duration(
+            "agent_activity_saved_every",
+            self.agent_activity_saved_every.as_ref(),
+            defaults.agent_activity_saved_every,
+            AGENT_ACTIVITY_SAVED_EVERY_RANGE,
+        );
+        let findings = group.count(
+            "check_findings_shown",
+            self.check_findings_shown,
+            defaults.check_findings_shown.get(),
+            1..,
+        );
+        let exports = group.count(
             "exports_at_once",
-            Some(self.exports_at_once.get()),
-            DEFAULT_EXPORTS_AT_ONCE.get(),
+            self.exports_at_once,
+            defaults.exports_at_once.get(),
             1..=EXPORTS_AT_ONCE_MAX,
         );
+        let slugs = group.count(
+            "kept_slugs_max",
+            self.kept_slugs_max,
+            defaults.kept_slugs_max.get(),
+            1..,
+        );
+        Settings {
+            agent_activity_saved_every: every.value,
+            check_findings_shown: NonZeroU32::new(findings.value)
+                .unwrap_or(defaults.check_findings_shown),
+            exports_at_once: NonZeroUsize::new(exports.value).unwrap_or(defaults.exports_at_once),
+            kept_slugs_max: NonZeroU32::new(slugs.value).unwrap_or(defaults.kept_slugs_max),
+            ..defaults
+        }
     }
 }
 
-impl Default for Config {
+impl Default for Settings {
     fn default() -> Self {
-        Self::builder().build()
+        Self {
+            agent_activity_saved_every: DEFAULT_AGENT_ACTIVITY_SAVED_EVERY,
+            check_findings_shown: DEFAULT_CHECK_FINDINGS_SHOWN,
+            exports_at_once: DEFAULT_EXPORTS_AT_ONCE,
+            kept_slugs_max: DEFAULT_KEPT_SLUGS_MAX,
+            request_reminder: DEFAULT_REQUEST_REMINDER,
+            task_timers: TaskTimers::default(),
+        }
+    }
+}
+
+impl TimersConfig {
+    /// Checks Core's timers through the `timers` group and sets them in `settings`.
+    pub fn check(&self, group: &mut Group<'_>, settings: &mut Settings) {
+        let defaults = TaskTimers::default();
+        let [claim_lease, quiet, quiet_early, request_reminder, lapse] = [
+            ("claim_lease", &self.claim_lease, defaults.claim_lease),
+            ("quiet", &self.quiet, defaults.quiet),
+            ("quiet_early", &self.quiet_early, defaults.quiet_early),
+            (
+                "request_reminder",
+                &self.request_reminder,
+                DEFAULT_REQUEST_REMINDER,
+            ),
+            ("lapse", &self.lapse, defaults.lapse),
+        ]
+        .map(|(key, written, default)| {
+            group
+                .duration(key, written.as_ref(), default, TIMER_RANGE)
+                .value
+        });
+        settings.request_reminder = request_reminder;
+        settings.task_timers = TaskTimers {
+            claim_lease,
+            lapse,
+            quiet,
+            quiet_early,
+        };
     }
 }
 
 // Readers of the saved time only ask about 24 h of silence, which an hour stays far inside.
 const AGENT_ACTIVITY_SAVED_EVERY_RANGE: RangeInclusive<Duration> =
     Duration::from_secs(1)..=Duration::from_secs(3600);
+const TIMER_RANGE: RangeInclusive<Duration> =
+    Duration::from_secs(1)..=Duration::from_secs(3650 * 86_400);
 const DEFAULT_AGENT_ACTIVITY_SAVED_EVERY: Duration = Duration::from_secs(60);
 const DEFAULT_CHECK_FINDINGS_SHOWN: NonZeroU32 = NonZeroU32::MIN.saturating_add(19);
 const DEFAULT_EXPORTS_AT_ONCE: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1);
 // A build holds about 25 MiB, so more would crowd out the rest of the server.
 const EXPORTS_AT_ONCE_MAX: usize = 16;
 const DEFAULT_KEPT_SLUGS_MAX: NonZeroU32 = NonZeroU32::MIN.saturating_add(9);
-
-fn whole_duration<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Duration, D::Error> {
-    let value = String::deserialize(deserializer)?;
-    parse_whole_duration(&value).ok_or_else(|| D::Error::custom("expected a whole duration"))
-}
+const DEFAULT_REQUEST_REMINDER: Duration = Duration::from_secs(4 * 3600);

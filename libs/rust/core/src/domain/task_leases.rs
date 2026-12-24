@@ -1113,7 +1113,7 @@ async fn save_agent_call(
     last_call: Option<DateTimeWithTimeZone>,
 ) -> anyhow::Result<()> {
     let now = state.now_millis()?;
-    let due_at = now - millis(state.settings().agent_activity_saved_every)?;
+    let due_at = now - millis(state.settings().core.agent_activity_saved_every)?;
     let due = |last: DateTimeWithTimeZone| wire_time(last) <= due_at;
     if !last_call.is_none_or(due) {
         return Ok(());

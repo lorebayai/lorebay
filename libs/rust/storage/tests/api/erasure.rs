@@ -9,11 +9,11 @@ use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_database::{Database, WriteError, is_database_timeout};
 use lorebay_jobs::{Job, JobContext, ProcessRole, RetentionJob, RunMode};
 use lorebay_storage::{
-    BlobStore, Config, Erasure, ErasureCause, ErasureParts, ErasureRegistry, Location,
-    LocationOwner, ObjectKind, OrphanScan, PurgeClass, PurgeJob, Root, Scope, ScopeKeys, ScopeKind,
-    StorageError, TombstoneWindow, advance_tombstone_cutoff, covering_tombstones, erase,
-    lock_scope_for_publish, next_tombstone_before, open, purge_functions, read_tombstone_window,
-    retention_rules, seal, take_bytes, write,
+    BlobStore, Erasure, ErasureCause, ErasureParts, ErasureRegistry, Location, LocationOwner,
+    ObjectKind, OrphanScan, PurgeClass, PurgeJob, Root, Scope, ScopeKeys, ScopeKind, StorageError,
+    TombstoneWindow, advance_tombstone_cutoff, covering_tombstones, erase, lock_scope_for_publish,
+    next_tombstone_before, open, purge_functions, read_tombstone_window, retention_rules, seal,
+    take_bytes, write,
 };
 use lorebay_testkit::object_store::object_store;
 use lorebay_types::{Clock, SystemClock};
@@ -523,7 +523,7 @@ async fn done_purge_rows_leave_with_retention() {
     until(async || pending(&fixture.db.database).await == 1).await;
     assert!(fixture.done(&done).await);
     runner.stop().await;
-    let rules = retention_rules(&Config::default());
+    let rules = retention_rules();
     sleep(Duration::from_secs(1)).await;
     let observed = ObservedStore::new(store(&service).await, None);
     let scan = OrphanScan::new(
@@ -1048,7 +1048,7 @@ async fn retain_done_child(fixture: &Fixture, scope: Scope) {
     sleep(Duration::from_secs(1)).await;
     let runner = fixture
         .start(vec![Arc::new(RetentionJob::new(
-            retention_rules(&Config::default()),
+            retention_rules(),
             Arc::new(SystemClock),
         ))])
         .await;

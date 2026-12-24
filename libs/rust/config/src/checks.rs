@@ -14,6 +14,7 @@ pub trait CheckedValue: sealed::CheckedMeta {}
 pub struct Checks {
     problems: Vec<Problem>,
     unknown: Vec<String>,
+    set: Vec<(String, String)>,
 }
 
 /// One problem found while checking configuration.
@@ -29,6 +30,7 @@ pub struct Checked<T> {
     pub value: T,
     path: String,
     text: String,
+    quoted: bool,
     failed: bool,
 }
 
@@ -50,6 +52,7 @@ impl Checks {
         Self {
             problems: Vec::new(),
             unknown,
+            set: Vec::new(),
         }
     }
 
@@ -61,15 +64,15 @@ impl Checks {
         }
     }
 
-    /// Returns `SectionsError::Problems` when any setting or unknown key failed.
-    pub fn finish(mut self) -> Result<(), SectionsError> {
+    /// Returns each number the configuration sets as its path and value, or `SectionsError::Problems` when any setting or unknown key failed.
+    pub fn finish(mut self) -> Result<Vec<(String, String)>, SectionsError> {
         self.problems
             .extend(self.unknown.into_iter().map(|key| Problem {
                 key,
                 kind: ProblemKind::Unknown,
             }));
         if self.problems.is_empty() {
-            Ok(())
+            Ok(self.set)
         } else {
             Err(SectionsError::Problems(self.problems))
         }
@@ -128,38 +131,12 @@ impl Group<'_> {
         default: T,
         allowed: impl RangeBounds<T>,
     ) -> Checked<T> {
-        let path = self.child_path(key);
-        let Some(value) = written else {
-            return Checked {
-                value: default,
-                path,
-                text: default.to_string(),
-                failed: false,
-            };
-        };
-        let text = value.to_string();
-        if allowed.contains(&value) {
-            return Checked {
-                value,
-                path,
-                text,
-                failed: false,
-            };
-        }
-        self.checks.problems.push(Problem {
-            key: path.clone(),
-            kind: ProblemKind::Number {
-                text: text.clone(),
-                allowed: format_range(&allowed),
-                because: Vec::new(),
-            },
+        let written = written.map(|value| Written {
+            value: Some(value),
+            text: value.to_string(),
+            quoted: false,
         });
-        Checked {
-            value: default,
-            path,
-            text,
-            failed: true,
-        }
+        self.number(key, written, default, allowed)
     }
 
     /// Reports `number` against other numbers; does nothing if any of them already failed.
@@ -175,7 +152,7 @@ impl Group<'_> {
         self.checks.problems.push(Problem {
             key: number.path.clone(),
             kind: ProblemKind::Number {
-                text: number.text.clone(),
+                text: number.shown(),
                 allowed: allowed.to_string(),
                 because: because
                     .iter()
@@ -198,6 +175,50 @@ impl Group<'_> {
         });
     }
 
+    pub(crate) fn number<T: Count>(
+        &mut self,
+        key: &str,
+        written: Option<Written<T>>,
+        default: T,
+        allowed: impl RangeBounds<T>,
+    ) -> Checked<T> {
+        let path = self.child_path(key);
+        let Some(Written {
+            value,
+            text,
+            quoted,
+        }) = written
+        else {
+            return Checked {
+                value: default,
+                path,
+                text: default.to_string(),
+                quoted: false,
+                failed: false,
+            };
+        };
+        self.checks.set.push((path.clone(), text.clone()));
+        let value = value.filter(|value| allowed.contains(value));
+        let checked = Checked {
+            value: value.unwrap_or(default),
+            path,
+            text,
+            quoted,
+            failed: value.is_none(),
+        };
+        if checked.failed {
+            self.checks.problems.push(Problem {
+                key: checked.path.clone(),
+                kind: ProblemKind::Number {
+                    text: checked.shown(),
+                    allowed: format_range(&allowed),
+                    because: Vec::new(),
+                },
+            });
+        }
+        checked
+    }
+
     fn child_path(&self, key: &str) -> String {
         if self.path.is_empty() {
             key.to_owned()
@@ -205,6 +226,34 @@ impl Group<'_> {
             format!("{}.{key}", self.path)
         }
     }
+}
+
+impl<T> Checked<T> {
+    pub(crate) fn map<U>(self, value: impl FnOnce(T) -> U) -> Checked<U> {
+        Checked {
+            value: value(self.value),
+            path: self.path,
+            text: self.text,
+            quoted: self.quoted,
+            failed: self.failed,
+        }
+    }
+
+    // Quoting keeps a written text apart from the sentence around it.
+    fn shown(&self) -> String {
+        if self.quoted {
+            format!("{:?}", self.text)
+        } else {
+            self.text.clone()
+        }
+    }
+}
+
+/// A number as the configuration wrote it; `value` is `None` when the text can't be read.
+pub(crate) struct Written<T> {
+    pub(crate) value: Option<T>,
+    pub(crate) text: String,
+    pub(crate) quoted: bool,
 }
 
 pub(crate) fn format_problems(problems: &[Problem]) -> String {
@@ -286,7 +335,7 @@ fn format_closed<T: Count>(lo: T, hi: T) -> String {
     }
 }
 
-mod sealed {
+pub(crate) mod sealed {
     use std::fmt::Display;
 
     use super::Checked;

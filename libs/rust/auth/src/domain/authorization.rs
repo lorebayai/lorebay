@@ -1,6 +1,5 @@
 use chrono::{DateTime, Utc};
 use std::net::IpAddr;
-use std::num::NonZeroU32;
 use std::slice;
 use std::sync::Arc;
 use std::time::Duration;
@@ -451,7 +450,7 @@ async fn approve_target(
         .build()
         .count_non_ended_for_account_tenant(account_id, tenant_uuid)
         .await?;
-    if live_count >= u64::from(state.config.agent_sign_in_limit) {
+    if live_count >= u64::from(state.settings.agent_sign_in_limit) {
         let tenant = tenants_by_id(transaction, slice::from_ref(&tenant_id.to_owned()))
             .await?
             .remove(tenant_id)
@@ -459,7 +458,7 @@ async fn approve_target(
         let kind = tenant_kind(transaction, tenant_id).await?;
         let namespace = namespace_name(kind, tenant.name).name;
         return Err(AuthorizationError::TooManySignIns {
-            limit: state.config.agent_sign_in_limit,
+            limit: state.settings.agent_sign_in_limit,
             namespace,
         });
     }
@@ -478,13 +477,13 @@ async fn charge_sign_in_start(
     transaction: &DatabaseTransaction,
     account: &str,
 ) -> Result<Option<RateLimitReservation>, AuthorizationError> {
-    let attempts = NonZeroU32::new(state.config.agent_sign_in_rate_limit)
-        .ok_or_else(|| anyhow::anyhow!("identity.agent_sign_in_rate_limit must be positive"))?;
     let key = state
         .identity
         .hash_key
         .limiter_key(AGENT_SIGN_IN_START_PREFIX, account);
-    let limit = AttemptLimit::builder().attempts(attempts).build();
+    let limit = AttemptLimit::builder()
+        .attempts(state.settings.agent_sign_in_rate_limit)
+        .build();
     let hit = match state.identity.rate_limits.hit_in_transaction(
         transaction,
         key.as_str(),
@@ -512,7 +511,7 @@ async fn charge_sign_in_start(
         }
         let retry_at = ApiTime(DateTime::<Utc>::from(state.clock.now() + retry_after));
         return Err(AuthorizationError::TooManyConnects {
-            limit: state.config.agent_sign_in_rate_limit,
+            limit: state.settings.agent_sign_in_rate_limit.get(),
             retry_after,
             retry_at,
         });

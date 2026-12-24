@@ -6,7 +6,6 @@ use std::time::Duration;
 use anyhow::{Result, ensure};
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
-use lorebay_config::FieldPresence;
 use lorebay_types::Secret;
 use reqwest::{Client, ClientBuilder, StatusCode, redirect::Policy};
 use serde::de::{
@@ -100,6 +99,21 @@ pub enum BotCheckProvider {
     #[default]
     None,
     Turnstile,
+}
+
+/// Distinguishes an omitted key from an explicit value, including JSON `null`.
+#[derive(Default)]
+enum FieldPresence {
+    #[default]
+    Absent,
+    Present(Value),
+}
+
+impl<'de> Deserialize<'de> for FieldPresence {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Option::<Value>::deserialize(deserializer)
+            .map(|value| Self::Present(value.unwrap_or(Value::Null)))
+    }
 }
 
 #[derive(Default, Deserialize)]

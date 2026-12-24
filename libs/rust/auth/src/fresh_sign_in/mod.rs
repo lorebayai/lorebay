@@ -186,8 +186,8 @@ impl AuthState {
     pub(crate) fn fresh_parts(&self) -> FreshParts<'_> {
         FreshParts {
             hash_key: &self.identity.hash_key,
-            window: self.config.fresh_sign_in_for,
-            cli_code_window: self.config.cli_code_sign_in_within,
+            window: self.settings.fresh_sign_in_for,
+            cli_code_window: self.settings.cli_code_sign_in_within,
             clock: self.clock.as_ref(),
         }
     }
@@ -207,7 +207,7 @@ impl FreshCaller {
         if !session_is_live(&row, now.timestamp_millis())? {
             return Ok(Freshness::stale(None));
         }
-        let window = state.config.fresh_sign_in_for;
+        let window = state.settings.fresh_sign_in_for;
         if window.is_zero() {
             return Ok(if row.fresh_challenge.as_deref() == Some(challenge) {
                 Freshness::Fresh

@@ -20,6 +20,7 @@ getrandom.workspace = true
 httpdate.workspace = true
 jiff.workspace = true
 lorebay-auth.workspace = true
+lorebay-config.workspace = true
 lorebay-core.workspace = true
 lorebay-database.workspace = true
 lorebay-http.workspace = true

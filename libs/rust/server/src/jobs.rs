@@ -2,38 +2,40 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use lorebay_auth::AgentSignInTimers;
 use lorebay_core::LiveBus;
 use lorebay_database::RetentionRule;
 use lorebay_jobs::{Job, RetentionJob};
 use lorebay_notifications::{
-    DeliverySettings, DigestSections, NoDigestSections, Notifier, RecipientDirectory, TypeRegistry,
-    UnsubscribeKeys, jobs as build_notification_jobs,
+    DeliverySettings, DigestSections, DigestTimer, NoDigestSections, Notifier, RecipientDirectory,
+    TypeRegistry, UnsubscribeKeys, jobs as build_notification_jobs,
 };
 use lorebay_types::{Bases, Clock, Parts, Released, Surface};
 
-use crate::ServerConfig;
 use crate::previews;
 
 const CREDENTIAL_CLEANUP_INTERVAL: Duration = Duration::from_secs(300);
 
-pub(crate) fn oss_jobs(config: &ServerConfig, clock: Arc<dyn Clock>) -> Vec<Arc<dyn Job>> {
-    [
+pub(crate) fn oss_jobs(parts: &Parts, clock: Arc<dyn Clock>) -> Result<Vec<Arc<dyn Job>>> {
+    let agent_timers = parts
+        .get::<AgentSignInTimers>()
+        .context("missing AgentSignInTimers")?;
+    let identity = parts
+        .get::<lorebay_auth::Settings>()
+        .context("missing auth Settings")?;
+    Ok([
         lorebay_core::jobs(),
         vec![Arc::new(
-            RetentionJob::new(oss_retention_rules(config), clock)
-                .with_precise_rules(lorebay_core::retention_rules(&config.core)),
+            RetentionJob::new(oss_retention_rules(agent_timers.retention), clock)
+                .with_precise_rules(lorebay_core::retention_rules()),
         )],
-        lorebay_auth::jobs(
-            CREDENTIAL_CLEANUP_INTERVAL,
-            config.timers.oauth_client_unused,
-        ),
+        lorebay_auth::jobs(CREDENTIAL_CLEANUP_INTERVAL, identity.oauth_client_unused),
     ]
-    .concat()
+    .concat())
 }
 
 pub(crate) fn notification_jobs(
     parts: &Parts,
-    config: &ServerConfig,
     bus: &Arc<dyn LiveBus>,
     directory: &Arc<dyn RecipientDirectory>,
 ) -> Result<Vec<Arc<dyn Job>>> {
@@ -64,17 +66,17 @@ pub(crate) fn notification_jobs(
         registry,
         settings,
         bus.clone(),
-        config.timers.digest,
+        parts.get::<DigestTimer>().context("missing DigestTimer")?.0,
     ))
 }
 
-fn oss_retention_rules(config: &ServerConfig) -> Vec<RetentionRule> {
+fn oss_retention_rules(sign_in_retention: Duration) -> Vec<RetentionRule> {
     [
-        lorebay_http::retention_rules(&config.http),
-        lorebay_auth::retention_rules(&config.identity, config.timers.sign_in_retention),
-        lorebay_notifications::retention_rules(&config.notifications),
+        lorebay_http::retention_rules(),
+        lorebay_auth::retention_rules(sign_in_retention),
+        lorebay_notifications::retention_rules(),
         lorebay_audit::retention_rules(),
-        lorebay_storage::retention_rules(&config.storage),
+        lorebay_storage::retention_rules(),
         previews::retention_rules(),
     ]
     .concat()

@@ -758,7 +758,7 @@ async fn start_refuses_users_file_without_its_account_map() {
     );
     assert!(!fixture.directory.path().join("refused").exists());
 
-    let account_store = default_account_store(&config.identity);
+    let account_store = default_account_store();
     let custom_store = Server::builder(config)
         .account_store(account_store)
         .build()
@@ -946,6 +946,40 @@ async fn load_reports_a_wrong_number_of_three_crates_in_one_error() {
         "server.telemetry.export_interval_ms is 0. Allowed: 1 or more.",
     ] {
         assert!(prefixed.contains(line), "{prefixed}");
+    }
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn load_refuses_a_wrong_agent_sign_in_limit() {
+    let fixture = Fixture::new().await;
+    let file = fixture.directory.path().join("config.json");
+    let database_url = fixture.config.database_url.as_ref().unwrap().expose();
+    fs::write(
+        &file,
+        json!({
+            "database_url": database_url,
+            "identity": {
+                "hash_key": TEST_HASH_KEY,
+                "agent_sign_in_limit": 0,
+                "agent_sign_in_rate_limit": 0,
+            },
+            "timers": {"sign_in_retention": "0s"},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let sources = SectionSources::builder()
+        .env_prefix("LOREBAY")
+        .json_file(Some(file))
+        .build();
+    let message = ServerConfig::load(&sources).unwrap_err().to_string();
+    for line in [
+        "identity.agent_sign_in_limit is 0. Allowed: 1 or more.",
+        "identity.agent_sign_in_rate_limit is 0. Allowed: 1 or more.",
+        "timers.sign_in_retention is \"0s\". Allowed: 1s to 3650d.",
+    ] {
+        assert!(message.contains(line), "{message}");
     }
     fixture.close().await;
 }

@@ -1,0 +1,213 @@
+use std::fmt::{self, Display, Formatter};
+use std::ops::RangeBounds;
+use std::time::Duration;
+
+use serde::Deserialize;
+
+use crate::checks::{Checked, Group, Written, sealed};
+
+/// A duration as written: a whole number with `ms`, `s`, `m`, `h` or `d`; `Group::duration` reads it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(transparent)]
+pub struct DurationText(String);
+
+/// A size as written: a whole number with `B`, `KB`, `KiB`, `MB`, `MiB`, `GB` or `GiB`; `Group::size` reads it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(transparent)]
+pub struct SizeText(String);
+
+impl From<&str> for DurationText {
+    fn from(text: &str) -> Self {
+        Self(text.to_owned())
+    }
+}
+
+impl From<&str> for SizeText {
+    fn from(text: &str) -> Self {
+        Self(text.to_owned())
+    }
+}
+
+impl Group<'_> {
+    /// Checks a written duration against `allowed`, returning `default` when unset, unreadable or out of range.
+    pub fn duration(
+        &mut self,
+        key: &str,
+        written: Option<&DurationText>,
+        default: Duration,
+        allowed: impl RangeBounds<Duration>,
+    ) -> Checked<Duration> {
+        let written = written.map(|DurationText(text)| Written {
+            value: parse(text, &DURATION_UNITS).map(|millis| Span(Duration::from_millis(millis))),
+            text: text.clone(),
+            quoted: true,
+        });
+        let allowed = (
+            allowed.start_bound().cloned().map(Span),
+            allowed.end_bound().cloned().map(Span),
+        );
+        self.number(key, written, Span(default), allowed)
+            .map(|span| span.0)
+    }
+
+    /// Checks a written size against `allowed` in bytes, returning `default` when unset, unreadable or out of range.
+    pub fn size(
+        &mut self,
+        key: &str,
+        written: Option<&SizeText>,
+        default: u64,
+        allowed: impl RangeBounds<u64>,
+    ) -> Checked<u64> {
+        let written = written.map(|SizeText(text)| Written {
+            value: parse(text, &SIZE_UNITS).map(Bytes),
+            text: text.clone(),
+            quoted: true,
+        });
+        let allowed = (
+            allowed.start_bound().cloned().map(Bytes),
+            allowed.end_bound().cloned().map(Bytes),
+        );
+        self.number(key, written, Bytes(default), allowed)
+            .map(|bytes| bytes.0)
+    }
+}
+
+const DAY_MILLIS: u64 = 86_400_000;
+// Largest first, so formatting picks the largest unit that divides a value.
+const DURATION_UNITS: [(&str, u64); 5] = [
+    ("d", DAY_MILLIS),
+    ("h", 3_600_000),
+    ("m", 60_000),
+    ("s", 1_000),
+    ("ms", 1),
+];
+const SIZE_UNITS: [(&str, u64); 7] = [
+    ("GiB", 1 << 30),
+    ("GB", 1_000_000_000),
+    ("MiB", 1 << 20),
+    ("MB", 1_000_000),
+    ("KiB", 1 << 10),
+    ("KB", 1_000),
+    ("B", 1),
+];
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct Span(Duration);
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct Bytes(u64);
+
+impl Display for Span {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&format_duration(self.0))
+    }
+}
+
+impl sealed::Count for Span {
+    fn one_less(self) -> Option<Self> {
+        self.0.checked_sub(Duration::from_millis(1)).map(Self)
+    }
+
+    fn one_more(self) -> Option<Self> {
+        self.0.checked_add(Duration::from_millis(1)).map(Self)
+    }
+}
+
+impl Display for Bytes {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&format_size(self.0))
+    }
+}
+
+impl sealed::Count for Bytes {
+    fn one_less(self) -> Option<Self> {
+        self.0.checked_sub(1).map(Self)
+    }
+
+    fn one_more(self) -> Option<Self> {
+        self.0.checked_add(1).map(Self)
+    }
+}
+
+fn parse(text: &str, units: &[(&str, u64)]) -> Option<u64> {
+    let (number, unit) = text.split_at(text.find(|c: char| !c.is_ascii_digit())?);
+    let (_, size) = units.iter().find(|(name, _)| *name == unit)?;
+    number.parse::<u64>().ok()?.checked_mul(*size)
+}
+
+fn format_duration(duration: Duration) -> String {
+    let millis = duration.as_millis();
+    if millis == 0 {
+        return "0s".to_owned();
+    }
+    DURATION_UNITS
+        .iter()
+        .map(|(unit, size)| (unit, u128::from(*size)))
+        // A single day reads as `24h`.
+        .find(|(unit, size)| millis.is_multiple_of(*size) && (**unit != "d" || millis > *size))
+        .map_or_else(
+            || format!("{millis}ms"),
+            |(unit, size)| format!("{}{unit}", millis / size),
+        )
+}
+
+fn format_size(bytes: u64) -> String {
+    SIZE_UNITS
+        .iter()
+        .find(|(_, size)| bytes != 0 && bytes.is_multiple_of(*size))
+        .map_or_else(
+            || format!("{bytes}B"),
+            |(unit, size)| format!("{}{unit}", bytes / size),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_reads_each_unit_and_formats_it_back() {
+        for (text, millis) in [
+            ("500ms", Some(500)),
+            ("30s", Some(30_000)),
+            ("15m", Some(900_000)),
+            ("24h", Some(DAY_MILLIS)),
+            ("90d", Some(90 * DAY_MILLIS)),
+            ("0s", Some(0)),
+            ("30", None),
+            ("s", None),
+            ("1.5s", None),
+            ("-1s", None),
+            ("1 s", None),
+            ("1w", None),
+            ("18446744073709551615d", None),
+        ] {
+            assert_eq!(parse(text, &DURATION_UNITS), millis, "{text}");
+            if let Some(millis) = millis {
+                assert_eq!(format_duration(Duration::from_millis(millis)), text);
+            }
+        }
+    }
+
+    #[test]
+    fn parse_reads_each_size_unit_and_formats_it_back() {
+        for (text, bytes) in [
+            ("0B", Some(0)),
+            ("999B", Some(999)),
+            ("5KB", Some(5_000)),
+            ("5KiB", Some(5 << 10)),
+            ("100MB", Some(100_000_000)),
+            ("8MiB", Some(8 << 20)),
+            ("2GB", Some(2_000_000_000)),
+            ("2GiB", Some(2 << 30)),
+            ("8", None),
+            ("8mib", None),
+            ("18446744073709551615GiB", None),
+        ] {
+            assert_eq!(parse(text, &SIZE_UNITS), bytes, "{text}");
+            if let Some(bytes) = bytes {
+                assert_eq!(format_size(bytes), text);
+            }
+        }
+    }
+}
