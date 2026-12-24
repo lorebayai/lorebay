@@ -1874,7 +1874,12 @@ pub(super) fn tool_base_name(name: &str) -> &str {
     let name = name.trim();
     name.strip_suffix(')')
         .and_then(|rest| rest.rsplit_once(" ("))
-        .map_or(name, |(base, _)| base.trim_end())
+        .map(|(base, part)| (base.trim_end(), part))
+        // A name that is nothing but brackets would be cut down to another such name.
+        .filter(|(base, part)| {
+            !part.contains(['(', ')']) && !(base.starts_with('(') && base.ends_with(')'))
+        })
+        .map_or(name, |(base, _)| base)
 }
 
 fn is_unused_connection(row: &agent_sign_in::Model, time: ProjectionTime<'_>) -> bool {
@@ -2216,4 +2221,25 @@ fn disconnect_time(
         .deadline(last_use(row))
         .map_err(|error| DbErr::Custom(error.to_string()))?;
     Ok(ApiTime(stored_time(deadline)?.with_timezone(&chrono::Utc)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tool_base_name;
+
+    #[test]
+    fn tool_base_name_ignores_one_bracketed_part_at_end() {
+        for (name, base) in [
+            ("Claude Code", "Claude Code"),
+            (" Claude Code (lorebay-acme) ", "Claude Code"),
+            ("Claude Code (one) (two)", "Claude Code (one)"),
+            ("Claude Code (a (b))", "Claude Code (a (b))"),
+            ("(foo)", "(foo)"),
+            ("(foo) (bar)", "(foo) (bar)"),
+            ("() (x)", "() (x)"),
+            ("(beta) Tool (x)", "(beta) Tool"),
+        ] {
+            assert_eq!(tool_base_name(name), base, "{name}");
+        }
+    }
 }

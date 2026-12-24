@@ -149,8 +149,9 @@ fn request_waiting(input: &ServerWordsInput) -> String {
     if *inbox_released {
         let sent = format!("{key} is in {person}'s Inbox; you don't need to send anything.");
         return match request_kind.as_str() {
-            // The Approval's own sentence follows, with who approves it and where.
-            "approval" => sent,
+            "approval" => format!(
+                "{sent} Only {person} can decide it. Share its address only if your person asks."
+            ),
             "question" => format!(
                 "{sent} Only {person}'s own words answer it. Share its address only if your person asks."
             ),

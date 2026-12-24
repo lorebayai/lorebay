@@ -567,6 +567,48 @@ async fn get_session_start_answer_carries_arrived_news() {
 }
 
 #[tokio::test]
+async fn get_session_start_gives_waiting_join_its_status_without_news() {
+    let (server, owner, _) = fixture().await;
+    space_member(&server, &owner, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let gate = json!({"name":"Gate","agent_ok":true});
+    let gated = request(
+        &server,
+        &owner,
+        Method::POST,
+        &namespace_path("/spaces"),
+        gate,
+    )
+    .await;
+    body(gated, StatusCode::CREATED).await;
+    let prompt = format!("{}/join-prompt?tool=other", namespace_space_path("gate"));
+    let code = list_page(&server, &owner, &prompt, &[]).await["join_code"].clone();
+    let client = server.register_client("Waiting tool").await;
+    let granted = server.approve_code(&client).await;
+    let exchanged = server.exchange_code(&client, &granted).await;
+    let conn: Value = exchanged.json().await.unwrap();
+    let input = json!({"name":"Waiting worker","code":code});
+    let joined = call(&server, &conn, "join_space", input).await;
+    assert_eq!(joined["join"], "pending");
+    let asker = authorize_for(&server, &bob, "Bob agent").await;
+    ask_question(&server, &asker, "sess-bob", None, "alice").await;
+
+    let start = invoke(
+        &server,
+        &conn,
+        "get_session_start",
+        json!({}),
+        NEWEST_VERSION,
+    )
+    .await;
+    let content = &start["structuredContent"];
+    assert_eq!(content["joins"][0]["state"], "pending");
+    assert!(content.get("arrived").is_none(), "{start}");
+    assert!(content.get("next_calls").is_none(), "{start}");
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn list_arrivals_skips_item_acknowledged_by_ordinary_call() {
     let (server, owner, agent) = fixture().await;
     list_arrivals_mcp(&server, &agent, "sess-a", None).await;

@@ -10,9 +10,9 @@ use lorebay_core::{
     Caller, DecidedRequest, IfNoAnswer, NotMeRequestInput, PersonRequest, PersonRequestError,
     PersonRequestTarget, RequestAnswer, RequestApproval, RequestDecline, TargetKind, Write,
     WriteCall, WriteOperation, Written, answer_request, answer_request_in_namespace,
-    approval_words, approve_request, approve_request_in_namespace, ask_question, decline_request,
+    approve_request, approve_request_in_namespace, ask_question, decline_request,
     decline_request_in_namespace, read_person_request, read_person_request_by_id,
-    read_person_request_in_namespace, write_once,
+    read_person_request_in_namespace, resent_approval_words, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
 use lorebay_problem::ProblemDocument;
@@ -714,7 +714,7 @@ async fn finish_action<S: WebApiState>(
             .await?;
             // Only an ask says where to click the first time, so only its repeat does.
             let say = if operation == WriteOperation::AskApproval {
-                approval_words(state.library(), caller, &request).await?
+                resent_approval_words(state.library(), caller, &request).await?
             } else {
                 None
             };

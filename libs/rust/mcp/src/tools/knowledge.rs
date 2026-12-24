@@ -5,8 +5,9 @@ use lorebay_core::{
     WriteOperation, answer_request_in_namespace, approval_words, decline_request_in_namespace,
     list_knowledge, list_person_requests, read_knowledge_entry, read_knowledge_entry_by_id,
     read_person_request_after_withdrawal, read_person_request_by_id,
-    read_person_request_by_proposal_id, read_task_by_id, revise_person_request_by_id, rule_words,
-    submit_person_request_with_space, withdraw_person_request,
+    read_person_request_by_proposal_id, read_task_by_id, resent_approval_words,
+    revise_person_request_by_id, rule_words, submit_person_request_with_space,
+    withdraw_person_request,
 };
 use lorebay_http::WriteResult;
 use rmcp::model::CallToolResult;
@@ -50,7 +51,7 @@ pub(super) async fn ask(
         Written::Repeated(outcome) => {
             let (request, _) =
                 read_person_request_by_id(state, caller, &first_id(&outcome)?.to_string()).await?;
-            let say = approval_words(state, caller, &request).await?;
+            let say = resent_approval_words(state, caller, &request).await?;
             lorebay_core::AskedRequest {
                 request,
                 say,

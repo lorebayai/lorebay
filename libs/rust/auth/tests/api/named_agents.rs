@@ -435,6 +435,19 @@ async fn join_waits_for_click_when_unattached_agent_has_another_bracket_in_tool_
         )
         .await?;
         assert_eq!(held["code"], "agent.name_taken");
+        let waiting = join(
+            &auth,
+            token(&second)?,
+            target,
+            "Claude Code",
+            StatusCode::ACCEPTED,
+        )
+        .await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let (_, _, details) = read_hand_off(&auth, token(&browser)?, &waiting).await?;
+        assert_eq!(details["kind"], "second_sign_in");
+        assert_eq!(details["sign_in"], Value::Null, "{details}");
+        confirm(&auth, token(&browser)?, &waiting, "connect").await?;
         Ok(())
     })
     .await

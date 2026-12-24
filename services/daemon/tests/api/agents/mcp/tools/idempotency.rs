@@ -5,6 +5,7 @@ use crate::helpers::{
     NEWEST_VERSION, REDIRECT_URI, Server, authorize_for, call, call_error, create_space,
     exchange_client_with, invoke, join_agent_in_space, two_people, upload_ok,
 };
+use crate::idempotency::strip_notices;
 use crate::requests::person_requests::helpers as person_requests;
 use crate::tasks::helpers as tasks;
 
@@ -367,9 +368,7 @@ async fn resend(server: &Server, agent: &Value, tool: &str, mut arguments: Value
             "[secret removed by Lorebay]"
         );
     }
-    first.as_object_mut().unwrap().remove("was_outdated");
-    first.as_object_mut().unwrap().remove("say");
-    first.as_object_mut().unwrap().remove("address");
+    strip_notices(&mut first, &["was_outdated", "say", "address"]);
     let repeated = call(server, agent, tool, arguments).await;
     assert!(repeated.get("removed").is_none());
     assert!(repeated.get("say").is_none());

@@ -78,6 +78,10 @@ pub(crate) async fn replay(
     let repeated = repeated.json::<Value>().await.unwrap();
     assert_eq!(observed, status, "{path}: {repeated}");
     let mut expected = first.clone();
+    // A request's `address` comes with its sentence and is said once; a space's own stays.
+    if first.get("say").is_some() {
+        strip_notices(&mut expected, &["address"]);
+    }
     strip_notices(&mut expected, &["removed", "say", "was_outdated"]);
     if (path.ends_with("/disconnect") || (method == Method::DELETE && path.contains("/agents/")))
         && expected["outcome"] == "done"
@@ -99,7 +103,7 @@ pub(crate) async fn replay(
     (first, key)
 }
 
-fn strip_notices(value: &mut Value, notices: &[&str]) {
+pub(crate) fn strip_notices(value: &mut Value, notices: &[&str]) {
     if let Some(object) = value.as_object_mut() {
         object.retain(|name, _| !notices.contains(&name.as_str()));
     }

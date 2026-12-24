@@ -255,6 +255,7 @@ impl McpServer {
             && caller.agent.is_some()
             && result.is_error != Some(true)
             && !skip_arrivals
+            && !(tool.definition.name.as_ref() == "get_session_start" && waits_to_join(&result))
         {
             result = self.with_arrivals(caller, result).await?;
         }
@@ -561,6 +562,14 @@ fn arrival_text_line(arrival: &ArrivalItem, agent_name: &str) -> String {
     }
 }
 
+/// A start that only says where its waiting join stands.
+fn waits_to_join(result: &CallToolResult) -> bool {
+    result
+        .structured_content
+        .as_ref()
+        .is_some_and(|content| content.get("joins").is_some())
+}
+
 /// Adds `next_calls`, the agent and session to pass on later calls, to the answers that open work.
 fn say_ids(result: &mut CallToolResult, tool: &str, session: Option<&str>, caller: &Caller) {
     let bound = result
@@ -571,6 +580,7 @@ fn say_ids(result: &mut CallToolResult, tool: &str, session: Option<&str>, calle
     let agent = match tool {
         // A join that still waits for a person has no binding.
         "join_space" => bound,
+        "get_session_start" if waits_to_join(result) => None,
         _ if session.is_none() && CHAT_CALLS.contains(&tool) => {
             bound.or_else(|| caller.agent.as_ref().map(|agent| agent.id.as_str()))
         }
