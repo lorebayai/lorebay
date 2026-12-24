@@ -1,4 +1,4 @@
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate};
 use clap::ArgMatches;
 use lorebay_types::is_reserved;
 use reqwest::Method;
@@ -44,6 +44,7 @@ pub(super) async fn run(
         GoalCommand::Gate(options) => {
             change_gates(store, options, goal_matches(matches, "gate")?).await
         }
+        GoalCommand::Join(target) => pursuit_write(store, &target, "join", None).await,
         GoalCommand::Pursue(target) => pursuit_write(store, &target, "pursue", None).await,
         GoalCommand::Release { target, reason } => {
             let body = json!({"reason": reason});
@@ -476,7 +477,7 @@ async fn drop_goal(
     ))
 }
 
-/// Starts or ends an agent's work on a goal.
+/// Starts or ends an agent's work on a goal, or joins it as verifying.
 async fn pursuit_write(
     store: &Store,
     target: &GoalReference,
@@ -490,6 +491,9 @@ async fn pursuit_write(
         .await?;
     let mut lines = vec![record_line(&body)];
     lines.extend(pursuit_line(&body));
+    if verb == "join" {
+        lines.extend(verifier_lines(&body));
+    }
     Ok(Outcome::new(
         body,
         GoalLines::builder().lines(lines).build(),
@@ -529,6 +533,30 @@ fn pursuit_line(body: &Value) -> Option<String> {
         .as_str()
         .or_else(|| body["released"]["words"].as_str())
         .map(str::to_owned)
+}
+
+/// Who verifies the goal, one agent a line.
+fn verifier_lines(body: &Value) -> Vec<String> {
+    let verifiers = body["verifiers"].as_array().into_iter().flatten();
+    verifiers
+        .map(|verifier| {
+            let mut agent = display_value(&verifier["agent"]["name"]);
+            if let Some(vendor) = verifier["agent"]["vendor"]
+                .as_str()
+                .filter(|vendor| !vendor.is_empty())
+            {
+                agent = format!("{agent} ({vendor})");
+            }
+            let since = display_value(&verifier["since"]);
+            let day = DateTime::parse_from_rfc3339(&since)
+                .map_or(since, |at| at.format("%b %-d").to_string());
+            format!(
+                "{agent} for {} · verifying {} since {day}",
+                display_value(&verifier["sponsor"]["name"]),
+                display_value(&body["key"])
+            )
+        })
+        .collect()
 }
 
 fn terms_outcome(body: Value, attribution: Option<&str>) -> Outcome {
@@ -981,6 +1009,7 @@ fn goal_lines(body: &Value) -> Vec<String> {
         lines.push(health_line(fired));
     }
     lines.extend(pursuit_line(body));
+    lines.extend(verifier_lines(body));
     if !body["passed_on"].is_null() {
         lines.push(display_value(&body["passed_on"]["words"]));
     }

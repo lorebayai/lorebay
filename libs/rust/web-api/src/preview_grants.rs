@@ -56,6 +56,15 @@ pub enum GrantRefusal {
     PurposeNotOffered,
 }
 
+/// Browser hints forwarded when issuing a `frame` preview grant.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub struct ClientHints {
+    pub ua: Option<String>,
+    pub ua_platform: Option<String>,
+}
+
 /// One requested item in a preview grant issue call.
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -72,6 +81,7 @@ pub struct IssuedGrant {
     pub address: String,
     pub expires_at: DateTime<Utc>,
     pub preview: FilePreview,
+    pub scripts: Option<&'static str>,
 }
 
 impl fmt::Debug for IssuedGrant {
@@ -82,6 +92,7 @@ impl fmt::Debug for IssuedGrant {
             .field("address", &"[redacted]")
             .field("expires_at", &self.expires_at)
             .field("preview", &self.preview)
+            .field("scripts", &self.scripts)
             .finish()
     }
 }
@@ -116,6 +127,7 @@ pub(crate) const GRANT_REFUSED_DETAIL: &str =
 #[serde(deny_unknown_fields)]
 struct IssueBody {
     items: Vec<IssueRequestItem>,
+    client_hints: Option<ClientHints>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -150,6 +162,9 @@ struct IssuedGrantResponse {
     address: String,
     expires_at: ApiTime,
     preview: PreviewResponse,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    scripts: Option<&'static str>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -195,9 +210,9 @@ pub(crate) async fn issue<S: WebApiState>(
     ApiJson(body): ApiJson<Value>,
 ) -> Result<Json<IssueGrantsResponse>, ApiProblem> {
     require_preview_browser(state.library(), &caller).map_err(refusal)?;
-    let requests = parse_issue_body(body)?;
+    let (requests, hints) = parse_issue_body(body)?;
     let items = state
-        .issue_preview_grants(&caller, &namespace, &requests)
+        .issue_preview_grants(&caller, &namespace, &requests, hints.as_ref())
         .await
         .map_err(refusal)?;
     Ok(Json(IssueGrantsResponse {
@@ -257,7 +272,7 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
         )
 }
 
-fn parse_issue_body(body: Value) -> Result<Vec<GrantRequest>, ApiProblem> {
+fn parse_issue_body(body: Value) -> Result<(Vec<GrantRequest>, Option<ClientHints>), ApiProblem> {
     let body: IssueBody = serde_json::from_value(body)
         .ok()
         .filter(|body: &IssueBody| !body.items.is_empty() && body.items.len() <= MAX_GRANT_ITEMS)
@@ -293,7 +308,7 @@ fn parse_issue_body(body: Value) -> Result<Vec<GrantRequest>, ApiProblem> {
             "Request a tab preview grant on its own.",
         ));
     }
-    Ok(requests)
+    Ok((requests, body.client_hints))
 }
 
 fn render_issue_item(item: IssueItem) -> IssueGrantItemResponse {
@@ -304,6 +319,7 @@ fn render_issue_item(item: IssueItem) -> IssueGrantItemResponse {
                 address: grant.address,
                 expires_at: ApiTime(grant.expires_at),
                 preview: PreviewResponse::from(grant.preview),
+                scripts: grant.scripts,
             }),
             refusal: None,
         },

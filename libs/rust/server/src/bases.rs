@@ -42,6 +42,14 @@ pub(crate) fn resolve(config: &BasesConfig) -> Result<Bases, SectionsError> {
                     &format!("origin cannot be distinguished from bases.{second} by its authority"),
                 ));
             }
+            if *second == "previews" && left.origin() == right.origin() {
+                return Err(invalid(
+                    second,
+                    &format!(
+                        "shares bases.{first}'s origin; use a domain of its own, or leave it unset"
+                    ),
+                ));
+            }
             if left.origin() == right.origin()
                 && (contains(left.path(), right.path()) || contains(right.path(), left.path()))
                 && !(*first == "web" && left.path() == "/" && right.path() != "/")

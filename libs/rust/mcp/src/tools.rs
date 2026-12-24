@@ -41,6 +41,7 @@ pub(super) async fn call(
         ToolName::GetGoal => goals::read(state, caller, &arguments).await,
         ToolName::ListGoals => goals::list(state, caller, &arguments).await,
         ToolName::PursueGoal => goals::pursue(state, caller, &arguments).await,
+        ToolName::JoinGoal => goals::join(state, caller, &arguments).await,
         ToolName::ReleaseGoal => goals::release(state, caller, &arguments).await,
         ToolName::AddFinding => goals::add_finding(state, caller, &arguments).await,
         ToolName::ListSpaces => spaces(state, caller, &arguments).await,

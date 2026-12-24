@@ -46,6 +46,13 @@ async fn plan_task_links_blockers_and_knowledge_until_blocker_ends_done() {
     assert_eq!(claimed.status(), StatusCode::OK);
     let claimed: Value = claimed.json().await.unwrap();
     assert_eq!(claimed["blocked_by"][0]["key"], task_key(2));
+    let tool = |mark: &Value| mark["name"].clone();
+    assert_eq!(tool(&claimed["agent_vendor"]), "Helper agent");
+    assert_eq!(tool(&claimed["planner_agent_vendor"]), "Research agent");
+    assert_eq!(
+        tool(&claimed["blocked_by"][0]["agent_vendor"]),
+        "Research agent"
+    );
 
     call(
         &server,

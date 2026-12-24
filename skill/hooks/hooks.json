@@ -25,7 +25,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "mcp__.*lorebay__.*",
+        "matcher": "mcp__.*lorebay.*__.*",
         "hooks": [
           {
             "type": "command",

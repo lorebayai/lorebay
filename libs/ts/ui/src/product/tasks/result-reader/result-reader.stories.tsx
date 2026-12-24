@@ -1,7 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Tile } from "../../../primitives/tile";
-import { HarnessLogo } from "../../agents/harness-logo";
 import { rightToLeftResult } from "../../story-data/right-to-left";
 import { agent, person, world } from "../../story-data/world";
 import { type Doc } from "./document";
@@ -126,16 +125,6 @@ const meta = {
         <Avatar size="xs" aria-hidden="true">
           <AvatarFallback>{letter(name)}</AvatarFallback>
         </Avatar>
-      ),
-    renderName: (label) =>
-      label.startsWith(harbor.name) ? (
-        <>
-          {harbor.name}{" "}
-          <HarnessLogo harness={harbor.harness} presentation="nested" />
-          {label.slice(harbor.name.length)}
-        </>
-      ) : (
-        label
       ),
     reading: {
       fileId: faq.id,
