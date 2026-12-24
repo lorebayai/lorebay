@@ -279,6 +279,10 @@ macro_rules! __identity_store {
                 }
             }
 
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the sentence is a scenario's own test text"
+            )]
             fn refusal_error(value: &Value) -> Option<AccountChangeError> {
                 match value["refusal"].as_str()? {
                     "platform_failure" => Some(AccountChangeError::PlatformFailure),
