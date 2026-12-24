@@ -178,7 +178,14 @@ fn named_space(query: &FigureQuery) -> Result<NamedSpace<'_>, ApiProblem> {
     if query.goal.is_some() || query.check.is_some() {
         return Err(refused("--goal"));
     }
-    let id = query.space_id.as_deref();
+    space_names(query.space.as_deref(), query.space_id.as_deref())
+}
+
+/// A space as the `space` and `space_id` parameters name it; `space_id` takes an ID alone.
+pub(crate) fn space_names<'a>(
+    space: Option<&'a str>,
+    id: Option<&'a str>,
+) -> Result<NamedSpace<'a>, ApiProblem> {
     if id.is_some_and(|id| !matches!(Reference::parse(id), Reference::Id(_))) {
         return Err(ApiProblem::invalid(
             "space_id",
@@ -187,7 +194,7 @@ fn named_space(query: &FigureQuery) -> Result<NamedSpace<'_>, ApiProblem> {
         ));
     }
     Ok(NamedSpace {
-        slug_or_id: query.space.as_deref(),
+        slug_or_id: space,
         id,
     })
 }

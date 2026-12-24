@@ -985,6 +985,13 @@ function HomePageContent({
       ? ({ state: availability, value } as const)
       : ({ state: availability } as const);
   };
+  const waitingState = reading("waiting", null).state;
+  // After a first visit it holds the front while it loads, so arriving requests move nothing.
+  const waitingFirst =
+    hadWaiting ||
+    (!firstVisit &&
+      waitingState === "loading" &&
+      layout.items.some(({ kind }) => kind === "waiting"));
   function navigate(href: string) {
     if (navigation.onNavigate) navigation.onNavigate(href);
     else window.location.assign(href);
@@ -1078,7 +1085,12 @@ function HomePageContent({
       goals: homeRoute("home", "#my-goals"),
     },
   });
-  const [initialSentence] = useState(sentence);
+  // The heading reserves the height it has once its own source has answered.
+  const settled =
+    reading(viewer ? "changes" : "waiting", null).state !== "loading";
+  const [frozen, setFrozen] = useState(settled ? sentence : undefined);
+  if (!frozen && settled) setFrozen(sentence);
+  const initialSentence = frozen ?? sentence;
   function answer(
     request: Request,
     label: string,
@@ -1259,7 +1271,7 @@ function HomePageContent({
     queue.latestReceipt && acceptedReceipt(queue.latestReceipt);
   const items = activeEdit
     ? editing.layout.items
-    : hadWaiting && canAnswer
+    : waitingFirst && canAnswer
       ? frontWaiting(layout.items)
       : layout.items;
   const storageSpaces = canSeeStorage
@@ -1306,6 +1318,7 @@ function HomePageContent({
             !leftItems?.has(item.id) &&
             !loading &&
             widgetStates?.done?.state !== "failed" &&
+            widgetStates?.done?.state !== "loading" &&
             secondaryHidden(
               widgets,
               item.scope ?? (item.space ? [item.space] : undefined),
@@ -1317,7 +1330,7 @@ function HomePageContent({
             item.kind === "waiting" &&
             firstVisit &&
             !hadWaiting &&
-            reading("waiting", null).state === "ready"
+            (waitingState === "ready" || waitingState === "loading")
           ),
       );
   const galleryOptions = gallery.filter(
@@ -1453,7 +1466,7 @@ function HomePageContent({
       spaces,
     );
     const waiting = kind === "waiting";
-    const promoted = waiting && hadWaiting && items[0]?.id === item.id;
+    const promoted = waiting && waitingFirst && items[0]?.id === item.id;
     const waitingRequests = promoted ? open : sortedRequests;
     const waitingLead = preview ? undefined : waitingRequests[0];
     const sortedAgents = roster
@@ -1470,8 +1483,11 @@ function HomePageContent({
     const actionsUnavailable = widgetActionsUnavailable(kind);
     const leftName = leftSpace?.itemId === item.id ? leftSpace.name : undefined;
     const left = leftName !== undefined || Boolean(leftItems?.has(item.id));
-    const availability = preview ? "ready" : reading(kind, null).state;
     const status = widgetStates?.[kind];
+    // A preview shows its source's own state, so one still on its way doesn't read as empty.
+    const availability = preview
+      ? (status?.state ?? "ready")
+      : reading(kind, null).state;
     const staleAge = !preview && status?.state === "stale" ? status.age : null;
     const body = left ? (
       <div className={css.widgetMessage}>
@@ -1504,7 +1520,7 @@ function HomePageContent({
         first={waitingLead}
         receipt={waitingLead && receiptFor(waitingLead)}
         statusReceipt={
-          !preview && (promoted || !hadWaiting) ? statusReceipt : undefined
+          !preview && (promoted || !waitingFirst) ? statusReceipt : undefined
         }
         onAnswer={queue.onAnswer ? answer : undefined}
         navigation={navigation}
@@ -1658,7 +1674,7 @@ function HomePageContent({
       <div
         className={css.widgetSlot}
         id={item.id === firstGoalWidget ? "my-goals" : undefined}
-        ref={waiting && (promoted || !hadWaiting) ? receiptFocus : undefined}
+        ref={waiting && (promoted || !waitingFirst) ? receiptFocus : undefined}
       >
         <WidgetCard
           kind={kind}
@@ -1671,6 +1687,7 @@ function HomePageContent({
             activeEdit ||
             kind === "start" ||
             actionsUnavailable ||
+            availability === "loading" ||
             headerHref ||
             kind === "waiting" ||
             kind === "feed" ||
@@ -1697,7 +1714,7 @@ function HomePageContent({
             activeEdit ||
             kind === "start" ||
             actionsUnavailable ||
-            (kind === "waiting" && hadWaiting)
+            (kind === "waiting" && waitingFirst)
               ? undefined
               : (newPrefs) => {
                   changePreferences(item.id, newPrefs);
@@ -1706,7 +1723,7 @@ function HomePageContent({
           scopes={
             left ||
             subjectSpaceId ||
-            (kind === "waiting" && hadWaiting) ||
+            (kind === "waiting" && waitingFirst) ||
             activeEdit
               ? undefined
               : scopes
@@ -2108,7 +2125,12 @@ function HomePageContent({
               <PageHeader title="Home" />
             ) : (
               <header className={css.pageHead}>
-                <h1 className={css.sentence} data-home-heading dir="auto">
+                <h1
+                  className={css.sentence}
+                  data-home-heading
+                  data-settling={settled ? undefined : ""}
+                  dir="auto"
+                >
                   <span className={css.sentenceMeasure} aria-hidden="true">
                     <span className={css.sentenceGreeting}>
                       <Greeting
@@ -2362,7 +2384,7 @@ function HomePageContent({
                     widgetLanes(
                       ordered,
                       editing.layout.trackTemplate ?? editing.layout.id,
-                      !hadWaiting,
+                      !waitingFirst,
                       viewer,
                     ).columns
                   }
@@ -2372,7 +2394,7 @@ function HomePageContent({
                       value,
                       render,
                       editing.layout.trackTemplate ?? editing.layout.id,
-                      !hadWaiting,
+                      !waitingFirst,
                       viewer,
                     )
                   }
@@ -2394,7 +2416,7 @@ function HomePageContent({
                 renderItems,
                 renderWidget,
                 layout.trackTemplate ?? layout.id,
-                !hadWaiting,
+                !waitingFirst,
                 viewer,
               )
             )}

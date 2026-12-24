@@ -11,6 +11,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_names::{agent_name, agent_names};
+use super::done_lately::{NamedSpace, asked_spaces};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::request_decide::live_database_now;
 use super::space_access::check_active_person;
@@ -48,19 +49,29 @@ pub struct LatestResult {
     pub files: Vec<ResultDeliverable>,
 }
 
-/// Lists, newest first, the latest result of each task in the unarchived spaces a person has joined.
+/// Lists, newest first, the latest result of each task in the space named, or with none named in
+/// the unarchived spaces the person has joined.
+///
+/// A space the caller may not read, and two names for different spaces, are refused.
 pub async fn list_latest_results(
     state: &LibraryState,
     caller: &Caller,
+    named: NamedSpace<'_>,
     options: PageOptions,
 ) -> Result<Page<LatestResult>, AgentFileError> {
     caller.person()?;
     options.validate()?;
-    let binding = cursor_binding("latest-results".to_owned(), 1, caller);
-    let after = after(&binding, options.cursor.as_deref())?;
     state
         .run_read(caller, "list_files", CallTarget::None, async |handle| {
-            let spaces = open_spaces(state, handle, caller, "list_files").await?;
+            let (space, spaces) =
+                asked_spaces(state, handle, caller, (named, "list_files")).await?;
+            // The ID, so a slug and an ID share a cursor and no cursor crosses spaces.
+            let list = space.map_or_else(
+                || "latest-results".to_owned(),
+                |space| format!("latest-results:{}", space.id),
+            );
+            let binding = cursor_binding(list, 1, caller);
+            let after = after(&binding, options.cursor.as_deref())?;
             let mut rows = result_rows(
                 handle.transaction(),
                 require_stored_id(&caller.tenant_id)?,

@@ -51,7 +51,7 @@ pub struct DoneLatelyWeek {
     pub accepted: u64,
 }
 
-/// The space a figure is asked for, by each name the caller sent; empty for the reader's own.
+/// The space a figure or list is asked for, by each name the caller sent; empty for none.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NamedSpace<'a> {
     /// A space's slug or ID.
@@ -86,20 +86,29 @@ pub async fn read_done_lately(
         .unwrap_or(("UTC", TimeZone::UTC));
     state
         .run_read(caller, "get_figure", CallTarget::None, async |handle| {
-            let (identity, spaces) = if named.slug_or_id.is_none() && named.id.is_none() {
-                let spaces = open_spaces(state, handle, caller, "get_figure").await?;
-                (None, spaces)
-            } else {
-                check_active_person(handle, caller).await?;
-                let identity = one_space(state, handle, caller, named).await?;
-                let id = require_stored_id(&identity.id)?;
-                let spaces = HashMap::from([(id, identity.clone())]);
-                (Some(identity), spaces)
-            };
+            let (identity, spaces) =
+                asked_spaces(state, handle, caller, (named, "get_figure")).await?;
             let now = state.now_millis()?;
             count(handle, caller, (identity, spaces, goals), (now, &zone)).await
         })
         .await
+}
+
+/// The space named and that one alone; with none named, every open space the reader joined.
+pub(super) async fn asked_spaces(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    (named, operation): (NamedSpace<'_>, &'static str),
+) -> Result<(Option<SpaceIdentity>, HashMap<Uuid, SpaceIdentity>), AgentFileError> {
+    if named.slug_or_id.is_none() && named.id.is_none() {
+        let spaces = open_spaces(state, handle, caller, operation).await?;
+        return Ok((None, spaces));
+    }
+    check_active_person(handle, caller).await?;
+    let identity = one_space(state, handle, caller, (named, operation)).await?;
+    let spaces = HashMap::from([(require_stored_id(&identity.id)?, identity.clone())]);
+    Ok((Some(identity), spaces))
 }
 
 /// The one space the names agree on, each one allowed before any two are compared.
@@ -107,10 +116,10 @@ async fn one_space(
     state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
-    named: NamedSpace<'_>,
+    (named, operation): (NamedSpace<'_>, &'static str),
 ) -> Result<SpaceIdentity, AgentFileError> {
     let by_name = match named.slug_or_id {
-        Some(space) => Some(allowed_space(state, handle, caller, space).await?),
+        Some(space) => Some(allowed_space(state, handle, caller, (space, operation)).await?),
         None => None,
     };
     let by_id = match named.id {
@@ -124,7 +133,7 @@ async fn one_space(
                 .await?
                 .filter(|space| Some(space.tenant_id) == stored_id(&caller.tenant_id))
                 .ok_or(SpaceAccessError::NotFound)?;
-            Some(allowed_space(state, handle, caller, id).await?)
+            Some(allowed_space(state, handle, caller, (id, operation)).await?)
         }
         None => None,
     };
@@ -141,13 +150,13 @@ async fn allowed_space(
     state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
-    space: &str,
+    (space, operation): (&str, &'static str),
 ) -> Result<SpaceIdentity, AgentFileError> {
     let tx = handle.transaction();
     let found = check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
     let id = found.space.id.to_string();
     let target = CallTarget::Space(&id);
-    if !read_operation_allowed(tx, state, caller, target, "get_figure").await? {
+    if !read_operation_allowed(tx, state, caller, target, operation).await? {
         return Err(SpaceAccessError::NotFound.into());
     }
     Ok(found.identity(tx).await?)

@@ -17,6 +17,7 @@ pub use previews::preview_routes;
 pub use routes::*;
 pub use search::search_routes;
 pub use seen_state::seen_state_routes;
+pub use space_layouts::space_layout_routes;
 pub use web_api_state::*;
 
 mod caller;
@@ -45,6 +46,7 @@ mod problems;
 mod routes;
 mod search;
 mod seen_state;
+mod space_layouts;
 mod space_members;
 mod spaces;
 mod task_outline;
