@@ -9,7 +9,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::read::{answer, check_page, find, saver};
+use super::read::{answer, check_page, find, person_ref};
 use super::templates::{self, BALANCED};
 use super::{
     LayoutWidget, OVERVIEW_PAGE, SpaceLayout, SpaceLayoutError, invalid, require_lead,
@@ -97,7 +97,8 @@ pub async fn restore_space_layout(
             .collect()
     };
     if drawn(&open.widgets()?) == drawn(&own) {
-        let layout = answer(write.transaction(), caller, open.row.as_ref()).await?;
+        let card = Some(&open.space);
+        let layout = answer(write.transaction(), caller, open.row.as_ref(), card).await?;
         write.finish_without_record();
         return Ok(layout);
     }
@@ -185,7 +186,7 @@ impl Open {
             let winner = Self { row, ..self };
             return Err(winner.stale(write, caller).await?);
         }
-        let layout = answer(tx, caller, row.as_ref()).await?;
+        let layout = answer(tx, caller, row.as_ref(), Some(&self.space)).await?;
         if let Some(bus) = &write.state().live_bus {
             let hint = Hint {
                 scope: Scope::Space {
@@ -270,7 +271,7 @@ impl Open {
         };
         let now = stored_time(write.now_millis()?)?;
         Ok(SpaceLayoutError::LayoutChanged {
-            saved_by: saver(write.transaction(), caller, row).await?,
+            saved_by: person_ref(write.transaction(), caller, row.saved_by).await?,
             saved_at: ApiTime(row.saved_at.with_timezone(&Utc)),
             ago: ago(now - row.saved_at),
             revision: row.revision,

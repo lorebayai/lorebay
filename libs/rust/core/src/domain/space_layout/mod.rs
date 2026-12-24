@@ -16,10 +16,12 @@ use crate::{
 
 pub use purge::space_layout_purge_functions;
 pub use read::get_space_layout;
+pub use setup_card::{SetupAgent, SetupCard, SetupCardDismissal};
 pub use write::{LayoutSave, change_space_layout, change_space_template, restore_space_layout};
 
 mod purge;
 mod read;
+mod setup_card;
 mod templates;
 mod write;
 
@@ -39,9 +41,9 @@ pub struct SpaceLayout {
     pub saved_by: Option<PersonRef>,
     #[schema(value_type = Option<String>, format = "date-time", required = true)]
     pub saved_at: Option<ApiTime>,
-    /// The reader's Get started card; null where they have none.
-    #[schema(value_type = Option<Object>, required = true)]
-    pub setup_card: Option<()>,
+    /// The reader's Get started card; null for a Viewer and in an archived or held space.
+    #[schema(required = true)]
+    pub setup_card: Option<SetupCard>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
