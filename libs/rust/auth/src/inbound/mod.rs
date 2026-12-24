@@ -1,4 +1,5 @@
 use lorebay_http::{CALLER_ACCOUNT_DELETED, NOT_FOUND_GENERIC, SERVER_INTERNAL};
+use lorebay_messages::Message;
 use lorebay_types::Secret;
 use sea_orm::{DbErr, TransactionTrait};
 use thiserror::Error;
@@ -8,6 +9,8 @@ use crate::AuthState;
 use crate::domain::access::AccessError;
 use crate::problem::{
     PROFILE_EMAIL_UNAVAILABLE, SIGN_UP_NOT_ALLOWED, SIGN_UP_PROVIDER_EMAIL_UNVERIFIED,
+    email_unavailable_message, sign_up_not_allowed_message,
+    sign_up_provider_email_unverified_message,
 };
 use crate::sign_up_policy::{SignUpError, check_sign_up};
 
@@ -54,18 +57,15 @@ pub struct OutsideAccount {
 pub enum InboundError {
     #[error("This account was deleted.")]
     AccountDeleted,
-    #[error("That address can't be used. Try another one.")]
+    #[error("{}", self.message().english())]
     EmailUnavailable,
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
     #[error("not found")]
     NotFound,
-    #[error(
-        "Your sign-in provider didn't share a verified email address, \
-         so sign up with your email instead."
-    )]
+    #[error("{}", self.message().english())]
     ProviderEmailUnverified,
-    #[error("Sign-up on this server is open only to people its admins let in.")]
+    #[error("{}", self.message().english())]
     SignUpNotAllowed,
 }
 
@@ -88,6 +88,15 @@ impl AccountInbound {
 }
 
 impl InboundError {
+    pub(crate) fn message(&self) -> Message {
+        match self {
+            Self::EmailUnavailable => email_unavailable_message(),
+            Self::ProviderEmailUnverified => sign_up_provider_email_unverified_message(),
+            Self::SignUpNotAllowed => sign_up_not_allowed_message(),
+            Self::AccountDeleted | Self::Internal(_) | Self::NotFound => Message::default(),
+        }
+    }
+
     /// The stable problem code for the adapter.
     pub const fn code(&self) -> &'static str {
         match self {

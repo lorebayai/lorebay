@@ -8,6 +8,7 @@ use lorebay_core::{
     TenantKind, TenantSlug, WriteOperation, change_tenant, lock_tenant_for_rename, tenants_by_id,
 };
 use lorebay_database::begin_read;
+use lorebay_messages::{Message, message};
 use lorebay_types::unix_millis;
 use sea_orm::ActiveValue::{NotSet, Set, Unchanged};
 use sea_orm::{ActiveEnum as _, DatabaseTransaction, DbErr, IntoActiveModel};
@@ -22,12 +23,13 @@ use super::account_deletion::refuse_deleted_account;
 use super::primary_key;
 use super::stored::stored_time;
 use super::write::{PreparedWrite, finish_write};
-use crate::AuthState;
 use crate::account_store::AccountFeature;
 use crate::entity::{account, account_change, account_email_change};
+use crate::problem::time_zone_message;
 use crate::repository::account::AccountRepository;
 use crate::repository::account_change::{AccountChangeKind, AccountChangeRepository};
 use crate::repository::account_email_change::AccountEmailChangeRepository;
+use crate::{AuthState, messages};
 
 #[derive(Clone, Debug)]
 pub(crate) struct ProfileSnapshot {
@@ -58,7 +60,7 @@ pub enum ProfileError {
     Caller(#[from] CallerError),
     #[error(transparent)]
     Idempotency(#[from] IdempotencyError),
-    #[error("Give an IANA time zone.")]
+    #[error("{}", self.message().english())]
     InvalidTimeZone,
     #[error("account not found")]
     NotFound,
@@ -68,8 +70,18 @@ pub enum ProfileError {
     Tenant(#[from] TenantError),
     #[error(transparent)]
     Unavailable(#[from] anyhow::Error),
-    #[error("Usernames can't be changed on this server.")]
+    #[error("{}", self.message().english())]
     UsernameFixed,
+}
+
+impl ProfileError {
+    pub(crate) fn message(&self) -> Message {
+        match self {
+            Self::InvalidTimeZone => time_zone_message(),
+            Self::UsernameFixed => message!(messages, "profile-username-fixed"),
+            _ => Message::default(),
+        }
+    }
 }
 
 impl From<AccessError> for ProfileError {

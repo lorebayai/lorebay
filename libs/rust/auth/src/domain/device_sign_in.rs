@@ -13,6 +13,7 @@ use lorebay_core::{
 };
 use lorebay_database::{Database, begin_read};
 use lorebay_http::ApiTime;
+use lorebay_messages::{Message, message};
 use lorebay_types::{Secret, sha256_hex, unix_millis};
 use sea_orm::{DatabaseTransaction, DbErr, Set, SqlErr, TransactionTrait};
 use thiserror::Error;
@@ -39,7 +40,7 @@ use crate::rate_limit::{
 };
 use crate::repository::account::AccountRepository;
 use crate::repository::device_sign_in_request::DeviceSignInRequestRepository;
-use crate::{AuthState, FreshCaller};
+use crate::{AuthState, FreshCaller, messages};
 
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -80,9 +81,9 @@ pub(crate) enum DeviceError {
     Login(#[from] LoginError),
     #[error("Namespace was not found")]
     NamespaceNotFound,
-    #[error("Choose a namespace.")]
+    #[error("{}", self.message().english())]
     NamespaceRequired,
-    #[error("A CLI step takes no namespace.")]
+    #[error("{}", self.message().english())]
     NamespaceUnexpected,
     #[error(transparent)]
     RateLimit(#[from] RateLimitError),
@@ -92,6 +93,18 @@ pub(crate) enum DeviceError {
     Tenant(#[from] TenantError),
     #[error("Unauthorized")]
     Unauthorized,
+}
+
+impl DeviceError {
+    pub(crate) fn message(&self) -> Message {
+        match self {
+            Self::NamespaceRequired => message!(messages, "auth-validation-failed-namespace-required"),
+            Self::NamespaceUnexpected => {
+                message!(messages, "auth-validation-failed-namespace-unexpected")
+            }
+            _ => Message::default(),
+        }
+    }
 }
 
 impl From<AccessError> for DeviceError {

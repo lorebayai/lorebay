@@ -11,12 +11,12 @@ use chrono::{DateTime, Datelike, SecondsFormat};
 use lorebay_core::{CallerError, PersonError, Refusal, TenantError};
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
-    AUTH_UNAUTHORIZED, ApiTime, CALLER_BROWSER_ONLY, CLI_SIGN_IN_ENDED, DEFAULT_BODY_LIMIT,
-    IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError,
-    NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, SESSION_ENDED,
-    SESSION_FRESH_SIGN_IN_REQUIRED, feature_unsupported, invalid_cursor, invalid_limit, malformed,
-    missing_content_type, payload_too_large, prepend_problem_notice, server_internal,
-    server_timeout, unsupported_media_type, validation_failed,
+    AUTH_UNAUTHORIZED, ApiTime, CALLER_BROWSER_ONLY, DEFAULT_BODY_LIMIT, IDEMPOTENCY_IN_PROGRESS,
+    IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError, NOT_FOUND_GENERIC,
+    ProblemNotice, ProblemResponse, SESSION_FRESH_SIGN_IN_REQUIRED, browser_only_detail,
+    feature_unsupported, invalid_cursor, invalid_limit, malformed, missing_content_type,
+    payload_too_large, prepend_problem_notice, server_internal, server_timeout,
+    unsupported_media_type, validation_failed,
 };
 use lorebay_messages::{Message, TimeStyle, Value as MessageValue, message};
 use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem, ProblemMembers};
@@ -224,7 +224,7 @@ impl From<BrowserCallerError> for AuthProblem {
     fn from(error: BrowserCallerError) -> Self {
         Problem::builder()
             .code(CALLER_BROWSER_ONLY)
-            .detail(error.to_string())
+            .detail(browser_only_detail(&error.host))
             .build()
             .into()
     }
@@ -268,7 +268,7 @@ impl From<PasswordChangeError> for AuthProblem {
             PasswordChangeError::Store(error @ AccountChangeError::PasswordUnchanged) => {
                 Problem::builder()
                     .code(PASSWORD_UNCHANGED)
-                    .detail(error.to_string())
+                    .detail(error.message())
                     .build()
                     .into()
             }
@@ -280,7 +280,7 @@ impl From<PasswordChangeError> for AuthProblem {
             }
             error @ PasswordChangeError::Unproven => Problem::builder()
                 .code(SESSION_FRESH_SIGN_IN_REQUIRED)
-                .detail(error.to_string())
+                .detail(error.message())
                 .build()
                 .into(),
         }
@@ -296,7 +296,7 @@ fn account_change_problem(
         AccountChangeError::AccountDeleted => account_deleted().into(),
         AccountChangeError::EmailUnavailable => Problem::builder()
             .code(PROFILE_EMAIL_UNAVAILABLE)
-            .detail(error.to_string())
+            .detail(error.message())
             .build()
             .into(),
         AccountChangeError::KeyExpired => idempotency_problem(IdempotencyError::KeyExpired),
@@ -309,7 +309,7 @@ fn account_change_problem(
         }
         AccountChangeError::ProviderSignInRequired => Problem::builder()
             .code(SESSION_PROVIDER_SIGN_IN_REQUIRED)
-            .detail(error.to_string())
+            .detail(error.message())
             .build()
             .into(),
         AccountChangeError::Unsettled => idempotency_problem(IdempotencyError::InProgress),
@@ -323,7 +323,7 @@ impl From<InboundError> for AuthProblem {
             InboundError::AccountDeleted => account_deleted(),
             InboundError::EmailUnavailable => Problem::builder()
                 .code(PROFILE_EMAIL_UNAVAILABLE)
-                .detail(error.to_string())
+                .detail(error.message())
                 .build(),
             InboundError::Internal(error) => {
                 internal_problem(error.as_ref(), "inbound account operation")
@@ -349,19 +349,20 @@ impl From<LoginError> for AuthProblem {
             .into(),
             LoginError::Idempotency(error) => idempotency_problem(error),
             LoginError::AccountDeleted => account_deleted().into(),
-            LoginError::CliSignInEnded { .. } => Problem::builder()
-                .code(CLI_SIGN_IN_ENDED)
-                .detail(error.to_string())
-                .build()
-                .into(),
+            LoginError::CliSignInEnded {
+                device,
+                reason,
+                host,
+            } => CallerError::CliSignInEnded {
+                device,
+                reason,
+                host,
+            }
+            .into(),
             LoginError::InvalidTarget => {
                 field_problem("resource", "invalid_target", invalid_target_message()).into()
             }
-            LoginError::SessionEnded => Problem::builder()
-                .code(SESSION_ENDED)
-                .detail(error.to_string())
-                .build()
-                .into(),
+            LoginError::SessionEnded => CallerError::SessionEnded.into(),
             LoginError::Tenant(error) => error.into(),
             LoginError::Unauthorized => Self::unauthorized(),
             error => internal_problem(&error, "sign-in operation failed").into(),
@@ -384,10 +385,10 @@ impl From<DeviceError> for AuthProblem {
                 not_found_problem().into()
             }
             error @ DeviceError::NamespaceRequired => {
-                field_problem("namespace", "required", error.to_string()).into()
+                field_problem("namespace", "required", error.message()).into()
             }
             error @ DeviceError::NamespaceUnexpected => {
-                field_problem("namespace", "unexpected", error.to_string()).into()
+                field_problem("namespace", "unexpected", error.message()).into()
             }
             DeviceError::Unauthorized => Self::unauthorized(),
             error => internal_problem(&error, "device verification operation failed").into(),
@@ -617,11 +618,11 @@ pub(crate) fn person_problem(error: PersonError) -> ProblemResponse {
         PersonError::InvalidFilter { field, detail } => {
             field_problem(field, "invalid", detail).into()
         }
-        PersonError::InvalidName => field_problem("name", "invalid", error.to_string()).into(),
+        PersonError::InvalidName => field_problem("name", "invalid", error.message()).into(),
         PersonError::InvalidPageSize(_) => invalid_limit(),
         PersonError::UsernameTaken => Problem::builder()
             .code(PERSON_USERNAME_TAKEN)
-            .detail(error.to_string())
+            .detail(error.message())
             .build()
             .into(),
         error => internal(&error, "people list"),
