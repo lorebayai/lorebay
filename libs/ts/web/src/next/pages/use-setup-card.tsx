@@ -179,8 +179,8 @@ export function useSetupCard(
               ...lifecycle,
               onOpenChangeComplete: (opened) => {
                 lifecycle.onOpenChangeComplete(opened);
-                // The button that opened the steps goes with the card.
-                if (!opened && document.activeElement === document.body)
+                // With the card gone, ui-sdk returns focus to whichever control followed it.
+                if (!opened && !drawn)
                   document
                     .querySelector<HTMLElement>("[data-overview-root]")
                     ?.focus({ preventScroll: true });
