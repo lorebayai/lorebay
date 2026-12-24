@@ -904,7 +904,7 @@ pub(crate) enum PersonRequestCommand {
         #[arg(long, value_name = "ID", help = "ID of the chosen Question option")]
         option: Option<String>,
     },
-    /// Approve an Approval, single Knowledge proposal, or agent join request by its key, ID, address or short link.
+    /// Approve a Knowledge proposal or an agent's join, by key, ID, address or short link. An Approval is approved only in the browser.
     Approve {
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,

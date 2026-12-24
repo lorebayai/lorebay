@@ -1,4 +1,5 @@
 use std::fs;
+use std::sync::atomic::Ordering;
 
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -19,6 +20,7 @@ use crate::helpers::{
     request_proposal_id, run_list_hint, show_entry, show_person_request, space_path,
     submit_agent_person_request, team,
 };
+use crate::network::{Proxy, SPACE_LESS_REQUEST};
 use tokio::time::timeout;
 
 #[tokio::test]
@@ -849,40 +851,33 @@ async fn assert_sponsor_cannot_revise(server: &Server, space: &str, person_reque
 }
 
 #[tokio::test]
-async fn request_approve_decides_approval_by_key_id_and_address() {
+async fn request_approve_gives_link_and_approves_nothing_when_request_is_approval() {
     let (server, space) = knowledge_context().await;
     let agent = server.agent("Release agent").await;
     let task = create_task(&server, &space, &agent, "Release").await;
     let approval = ask_approval_request(&server, &space, &agent, Some(&task)).await;
     let key = approval["key"].as_str().unwrap();
-    let arguments = ["request", "approve", key, "--space", &space];
-    let output = server.run(&arguments).await;
-    let shown = show_person_request(&server, &space, key).await;
-    assert_decision_receipt(&output, &shown, "approved", "");
-    assert_eq!(shown["status"], "resolved");
-    assert_eq!(shown["resolution"]["decision"], "approve_request");
-    let repeated = server.run(&arguments).await;
-    assert_decision_receipt(&repeated, &shown, "approved", "");
-    let taskless = ask_approval_request(&server, &space, &agent, None).await;
-    assert!(taskless["target"].is_null());
-    let approved = server
-        .run(&[
-            "request",
-            "approve",
-            taskless["id"].as_str().unwrap(),
-            "--space",
-            &space,
-            "--json",
-        ])
-        .await;
-    assert_success(&approved);
-    assert_eq!(done_body(&approved)["resolution"]["version"], 1);
-
-    let task = create_task(&server, &space, &agent, "Publish release notes").await;
-    let approval = ask_approval_request(&server, &space, &agent, Some(&task)).await;
-    let key = approval["key"].as_str().unwrap();
+    let id = approval["id"].as_str().unwrap();
     let address = format!("{}/team/{space}/requests/{key}", server.url);
-    let output = server.run(&["request", "approve", &address]).await;
+    for name in [
+        vec![key, "--space", &space],
+        vec![id, "--space", &space],
+        vec![&address],
+    ] {
+        let mut arguments = vec!["request", "approve", "--json"];
+        arguments.extend(name);
+        let output = server.run(&arguments).await;
+        assert_eq!(output.status.code(), Some(5));
+        assert_eq!(body(&output)["outcome"], "waiting");
+        assert_eq!(body(&output)["destination"], address);
+    }
+    let shown = show_person_request(&server, &space, key).await;
+    assert_eq!(shown["status"], "pending");
+
+    server.web_approve(&space, key).await;
+    let output = server
+        .run(&["request", "approve", key, "--space", &space])
+        .await;
     let resolved = show_person_request(&server, &space, key).await;
     assert_decision_receipt(&output, &resolved, "approved", "");
     assert_eq!(resolved["resolution"]["decision"], "approve_request");
@@ -898,6 +893,23 @@ async fn request_approve_decides_approval_by_key_id_and_address() {
         assert_success(&shown);
         assert_eq!(shown.stdout, by_key.stdout);
     }
+}
+
+#[tokio::test]
+async fn request_approve_and_decline_take_id_of_request_outside_space() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let server = &proxy.server;
+    let space = create(server, "Team").await;
+    let agent = server.agent("Release agent").await;
+    let approved = ask_approval_request(server, &space, &agent, None).await;
+    let declined = ask_approval_request(server, &space, &agent, None).await;
+    proxy.fault.store(SPACE_LESS_REQUEST, Ordering::SeqCst);
+    let id = approved["id"].as_str().unwrap();
+    let output = server.run(&["request", "approve", id]).await;
+    assert_eq!(output.status.code(), Some(5));
+    let id = declined["id"].as_str().unwrap();
+    assert_success(&server.run(&["request", "decline", id]).await);
 }
 
 #[tokio::test]
@@ -965,11 +977,7 @@ async fn request_decide_reports_closed_approval_sentence() {
     let agent = server.agent("Release agent").await;
     let decided = ask_approval_request(&server, &space, &agent, None).await;
     let key = decided["key"].as_str().unwrap();
-    assert_success(
-        &server
-            .run(&["request", "approve", key, "--space", &space])
-            .await,
-    );
+    server.web_approve(&space, key).await;
     let withdrawn = ask_approval_request(&server, &space, &agent, None).await;
     let withdrawn_key = withdrawn["key"].as_str().unwrap();
     server
@@ -1176,11 +1184,13 @@ async fn request_answer_refuses_wrong_kind() {
     let agent = server.agent("Release agent").await;
     let approval = ask_approval_request(&server, &space, &agent, None).await;
     let proposal = create_person_request(&server, &space, "answer.md", "Draft", "Draft").await;
+    let key = approval["key"].as_str().unwrap();
+    let answered_approval = format!(
+        "This is an Approval. Its person approves it at {}/team/{space}/requests/{key}; decline_request records a no.",
+        server.url
+    );
     for (request, sentence) in [
-        (
-            &approval,
-            "Use approve_request or decline_request to decide an Approval.",
-        ),
+        (&approval, answered_approval.as_str()),
         (
             &proposal,
             "Use approve_knowledge or decline_knowledge to decide a Knowledge proposal.",
@@ -1333,7 +1343,6 @@ async fn request_approve_hands_off_agent_join_without_wait_and_refuses_non_lead(
     let server = team().await;
     let space = create(&server, "Approve join").await;
     contributor(&server, &space).await;
-    let writer = server.agent("Approval writer").await;
     assert_success(
         &server
             .run(&["space", "change", &space, "--agent-ok", "true"])
@@ -1375,16 +1384,6 @@ async fn request_approve_hands_off_agent_join_without_wait_and_refuses_non_lead(
     assert!(String::from_utf8_lossy(&refused.stderr).contains("access.role_not_allowed"));
     server.web_decide_agent(&agent_id, &space, "ok").await;
     assert_already_approved_join(&server, &space, &key).await;
-    let approval = ask_approval_request(&server, &space, &writer, None).await;
-    let approval_key = approval["key"].as_str().unwrap_or_default();
-    let approved = server
-        .run(&["request", "approve", approval_key, "--space", &space])
-        .await;
-    assert_success(&approved);
-    assert_eq!(
-        show_person_request(&server, &space, approval_key).await["status"],
-        "resolved"
-    );
 }
 
 #[cfg_attr(
