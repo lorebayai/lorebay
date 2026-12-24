@@ -370,6 +370,7 @@ async fn assert_finished_batch(
             "request.created",
             "knowledge.proposed",
             "knowledge.approved",
+            "knowledge.declined",
             "request.resolved",
         ],
         (
@@ -2025,6 +2026,22 @@ async fn assert_request_event_kinds(
     Ok(())
 }
 
+/// The proposer hears of each decision that was not theirs, and which agent proposed for them.
+fn proposer_facts(
+    event: &Event,
+    asker: &Caller,
+    expected: &mut Value,
+) -> anyhow::Result<Vec<Uuid>> {
+    if let Some(agent) = asker.agent_id() {
+        expected["agent"] = json!(agent);
+    }
+    let proposer = Uuid::parse_str(&asker.person_id)?;
+    let actor = event.actor.as_ref().map(|actor| actor.person_id);
+    Ok(Vec::from_iter(
+        (actor != Some(proposer)).then_some(proposer),
+    ))
+}
+
 fn assert_request_event_facts(
     events: &[Event],
     asker: &Caller,
@@ -2049,7 +2066,10 @@ fn assert_request_event_facts(
             assert_ne!(id, event.id);
             let shares_decision = event.operation == "WithdrawRequest"
                 || (event.operation == "ApprovePersonRequest" && event.kind == "request.resolved")
-                || (event.kind == "knowledge.approved" && previous.1 == "knowledge.removed");
+                || (event.kind == "knowledge.approved" && previous.1 == "knowledge.removed")
+                || (event.kind == "request.resolved"
+                    && previous.1 == "knowledge.declined"
+                    && *decision == previous.0);
             if shares_decision {
                 assert_eq!(*decision, previous.0);
             } else {
@@ -2067,6 +2087,12 @@ fn assert_request_event_facts(
         if event.operation == "RejectPersonRequest" {
             expected["request"] = json!(event.refs.record.as_ref().unwrap().id);
         }
+        let recipients = match event.kind.as_str() {
+            "knowledge.approved" | "knowledge.declined" => {
+                proposer_facts(event, asker, &mut expected)?
+            }
+            _ => recipients,
+        };
         assert_eq!(
             serde_json::to_value(&event.metadata)?,
             expected,

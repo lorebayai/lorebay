@@ -1,11 +1,6 @@
 "use client";
 
-import {
-  formatDate,
-  startOfMonth,
-  todayDate,
-  type ISODate,
-} from "@ui-sdk/core/date";
+import { startOfMonth, todayDate, type ISODate } from "@ui-sdk/core/date";
 import {
   DatePicker as UiDatePicker,
   DatePickerContent,
@@ -23,6 +18,7 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
+import { useFormats } from "../../format";
 import { cx } from "../../styles/cx";
 import { Button } from "../button";
 import { IconButton } from "../icon-button";
@@ -35,7 +31,6 @@ import {
   stopAtCalendarBoundary,
 } from "./calendar";
 import {
-  dateLocale,
   deadlineLabel,
   deadlinePresets,
   deadlineWord,
@@ -92,6 +87,7 @@ export function DatePicker({
   const [error, setError] = useState("");
   const [motion, setMotion] = useState<"instant" | "fade">();
   const [controller] = useState(createDatePickerController);
+  const { locale, firstWeekday, dateTime } = useFormats();
   const errorId = useId();
   const content = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -170,10 +166,11 @@ export function DatePicker({
     }
   }
 
-  const word = applied ? deadlineWord(applied, today) : "";
-  const label = triggerLabel?.(applied, today) ?? deadlineLabel(applied, today);
+  const word = applied ? deadlineWord(locale, applied, today) : "";
+  const label =
+    triggerLabel?.(applied, today) ?? deadlineLabel(locale, applied, today);
   const dateName = applied
-    ? formatDate(applied, dateLocale, {
+    ? dateTime(applied, {
         weekday: "long",
         month: "long",
         day: "numeric",
@@ -203,8 +200,8 @@ export function DatePicker({
       disabled={disabled}
       presentation={presentation}
       closeOnSelect={false}
-      locale={dateLocale}
-      weekStartsOn={0}
+      locale={locale}
+      weekStartsOn={firstWeekday}
       weekdayFormat="narrow"
       fixedWeeks={false}
       showOutsideDays={false}
@@ -241,7 +238,9 @@ export function DatePicker({
                 apply(applied, event.nativeEvent);
             }}
             onKeyDownCapture={(event) => {
-              stopAtCalendarBoundary(event, { min: startOfMonth(today) });
+              stopAtCalendarBoundary(event, firstWeekday, {
+                min: startOfMonth(today),
+              });
               if (
                 state.presentation === "popover" &&
                 (event.key === "Enter" || event.key === " ")
@@ -272,7 +271,7 @@ export function DatePicker({
                     data-empty={draft === null ? "" : undefined}
                     aria-live="polite"
                   >
-                    {draft ? deadlineWord(draft, today) : "No deadline"}
+                    {draft ? deadlineWord(locale, draft, today) : "No deadline"}
                   </strong>
                   {draft !== null && (
                     <IconButton

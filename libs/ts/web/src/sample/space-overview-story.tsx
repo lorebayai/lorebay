@@ -482,7 +482,6 @@ function OverviewStory({
   }>();
   const [shortcuts, setShortcuts] = useState(true);
   const [phoneFooter, setPhoneFooter] = useState<HTMLDivElement | null>(null);
-  const [setupExitScope, setSetupExitScope] = useState<string>();
   const readOnly =
     spaceContext?.archived ||
     state.startsWith("read-only") ||
@@ -686,7 +685,7 @@ function OverviewStory({
     !widgetReview &&
     mayAct &&
     !linkSession.setupDismissed[setupSpaceId];
-  const setupVisible = setupEligible && !complete;
+  const setupVisible = setupEligible && !complete && !setupHidden;
   const setupRole = inheritedReader?.access.role ?? "Owner";
   const people = worldSpace ? localPeople : fresh ? partnerPeople : crewPeople;
   const peopleFaces = people.slice(0, 3).map(({ name }) => name);
@@ -1488,18 +1487,6 @@ function OverviewStory({
           : "View members"
       : "Open " + (shownTitle ?? "");
   const overviewState = spaceContext?.deleted ? "unknown" : addressState(state);
-  const setupScope =
-    setupEligible &&
-    !destination &&
-    overviewState === "ready" &&
-    (phone || !editor)
-      ? setupReaderKey
-      : undefined;
-  const renderSetup =
-    setupVisible || (setupScope !== undefined && setupScope === setupExitScope);
-  const nextSetupExitScope = renderSetup ? setupScope : undefined;
-  if (nextSetupExitScope !== setupExitScope)
-    setSetupExitScope(nextSetupExitScope);
   const frame = sharedFrame;
   const unavailable =
     overviewState === "unknown" || overviewState === "no-access";
@@ -1585,7 +1572,6 @@ function OverviewStory({
     widgets: recordWidgets,
     onDismissSetup:
       setupVisible &&
-      !setupHidden &&
       state !== "contributor" &&
       (setupRole === "Owner" || setupRole === "Admin")
         ? () => {
@@ -1593,13 +1579,14 @@ function OverviewStory({
               ...current,
               [setupSpaceId]: true,
             }));
-            setReceipt("Get started dismissed for everyone.");
+            setReceipt(`Get started is gone for everyone in ${title}.`);
           }
         : undefined,
-    setup: renderSetup
+    setup: setupVisible
       ? {
           data: { space: title, agent: "Harbor", tool: "Claude Code" },
-          step: complete ? "complete" : step,
+          step,
+          connected,
           joinPrompt: partnerJoinPrompt,
           goalHref: routePath("goals", {
             namespace: world.org.slug,
@@ -1618,16 +1605,18 @@ function OverviewStory({
               linkSession.joinPartnerAgent(profile.name);
               joinArrival.current = undefined;
               setReceipt((current) =>
-                current === joinCopiedReceipt ? "" : current,
+                current === joinCopiedReceipt
+                  ? `Harbor joined ${title}.`
+                  : current,
               );
             }, 1_600);
           },
-          defaultHidden: setupHidden,
-          onHiddenChange: (hidden) => {
+          onHide: () => {
             linkSession.setSetupHidden((current) => ({
               ...current,
-              [setupReaderKey]: hidden,
+              [setupReaderKey]: true,
             }));
+            setReceipt("Get started is hidden.");
           },
           defaultBringYourOwnOpen:
             state === "setup-personal" || state === "setup-join",
@@ -1643,20 +1632,15 @@ function OverviewStory({
           checks: ["passed", "unchecked", "unchecked"],
         }
       : undefined,
-    footer:
-      state === "setup-personal-line" &&
-      setupVisible &&
-      !setupHidden &&
-      !answer ? (
-        <Button
-          variant="ghost"
-          onClick={() => {
-            setDecision(true);
-          }}
-        >
-          1 waiting on you · Open
-        </Button>
-      ) : undefined,
+    waitingLine:
+      requestStates.includes(state) && !answer
+        ? {
+            count: 1,
+            onOpen: () => {
+              openRecord("waiting");
+            },
+          }
+        : undefined,
     suggestion: suggestion && (
       <Notice>
         2 goals due in 4 weeks.{" "}

@@ -329,6 +329,7 @@ const spaceRequest = z.object({
   proposals: z.array(knowledgeProposal),
   decisions: opList,
   created_at: time,
+  words: z.looseObject({ note: z.string().optional() }).nullish(),
 });
 const spaceRequestDetail = spaceRequest.extend({
   from_task_key: nullableStr.optional(),
@@ -379,6 +380,14 @@ export const dismissKnowledge = {
   path: targetWrites.dismiss_knowledge.path,
   input: targetWrites.dismiss_knowledge.input,
   answer: knowledgeDecisionResult,
+  ...meta,
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const withdrawKnowledgeProposal = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/withdraw",
+  input: scope.extend({ request: z.string(), proposal: z.string() }),
+  answer: z.looseObject({}),
   ...meta,
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 

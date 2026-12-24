@@ -107,8 +107,8 @@ mod step_ups;
 mod storage_events;
 pub use short_links::*;
 pub use space_access::{
-    Namespace, SpaceAccessError, SpaceReference, SpaceRole, SpaceRoleError, read_namespace,
-    resolve_caller_namespace, resolve_space,
+    AgentSpace, AgentSpaceChoice, Namespace, SpaceAccessError, SpaceReference, SpaceRole,
+    SpaceRoleError, read_namespace, resolve_agent_space, resolve_caller_namespace, resolve_space,
 };
 pub(crate) use space_access::{check_active_person, role_in_space, tenant_space};
 pub use space_archive::*;
@@ -383,6 +383,7 @@ mod person_request_revise;
 mod person_request_revisions;
 mod person_request_withdraw;
 mod person_requests;
+mod proposal_notices;
 mod request_arrivals;
 mod request_arrivals_format;
 pub(crate) mod request_routing;
@@ -439,6 +440,7 @@ pub(crate) mod agent_space_access;
 mod agent_waiting;
 mod agent_waiting_list;
 
+pub use agent_names::qualified_agent_name;
 mod agent_names;
 
 /// Validates the optional opaque session key before a transport selects or drops it.

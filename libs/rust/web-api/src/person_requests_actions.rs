@@ -66,7 +66,9 @@ pub(crate) struct ActionResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct QuestionBody {
-    to: String,
+    /// The person to ask. An agent may leave it out to ask its own person; a person must name one.
+    #[schema(nullable = false)]
+    to: Option<String>,
     question: String,
     #[schema(nullable = false)]
     options: Option<Vec<AskQuestionOption>>,
@@ -81,7 +83,9 @@ struct QuestionBody {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct ApprovalBody {
-    to: String,
+    /// The person to ask. An agent may leave it out to ask its own person.
+    #[schema(nullable = false)]
+    to: Option<String>,
     action: String,
     #[schema(nullable = false)]
     values: Option<Vec<ApprovalValue>>,
@@ -505,17 +509,8 @@ enum Action {
 
 impl Action {
     fn parse(operation: WriteOperation, body: Value) -> Result<Self, ApiProblem> {
-        let error = |error: serde_json::Error| {
-            ApiProblem::invalid(
-                if error.to_string().contains("`to`") {
-                    "to"
-                } else {
-                    "body"
-                },
-                "invalid",
-                error.to_string(),
-            )
-        };
+        let error =
+            |error: serde_json::Error| ApiProblem::invalid("body", "invalid", error.to_string());
         Ok(match operation {
             WriteOperation::NotMeRequest => {
                 Self::NotMe(serde_json::from_value(body).map_err(error)?)

@@ -19,6 +19,7 @@ import {
 } from "../../api/inbox-decisions";
 import { getInboxUpdate, markInboxRead } from "../../api/notifications";
 import { notMe, requiresInboxHandoff, type NotMe } from "../../api/requests";
+import { withdrawKnowledgeProposal } from "../../api/knowledge";
 import { getKnowledge, getTask } from "../../api/objects";
 import { getNamespace } from "../../api/namespaces";
 import { isReleased } from "../../capabilities";
@@ -298,11 +299,11 @@ async function targetNavigation(
   };
 }
 
-async function commentDestination(
+async function updateDestination(
   namespace: string,
   update: z.output<typeof getInboxUpdate.answer>,
 ) {
-  if (update.kind !== "comment" || !update.space) return;
+  if (!["comment", "knowledge"].includes(update.kind) || !update.space) return;
   const scope = { namespace, space: update.space.slug };
   const record =
     update.records.find(({ kind }) => kind === "request") ?? update.records[0];
@@ -334,6 +335,31 @@ async function commentDestination(
   }
 }
 
+const takeBackSchema = z.strictObject({
+  space: z.uuidv7(),
+  request: z.uuidv7(),
+  proposal: z.uuidv7(),
+  idempotencyKey: z.uuidv7(),
+});
+
+// Knowledge's own action needs its pages released; the Inbox offers this without them.
+export async function takeBackKnowledge(
+  scope: InboxScope,
+  write: z.input<typeof takeBackSchema>,
+) {
+  "use server";
+
+  return answerAction(async () => {
+    await authorize(scope);
+    const { idempotencyKey, ...input } = takeBackSchema.parse(write);
+    await call(
+      withdrawKnowledgeProposal,
+      { namespace: scope.namespaceId, ...input },
+      { idempotencyKey },
+    );
+  }, "Lorebay couldn’t take this change back. Try again.");
+}
+
 export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
   "use server";
 
@@ -360,7 +386,7 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
               },
             );
       const destination = navigation
-        ? await commentDestination(scope.namespace, update)
+        ? await updateDestination(scope.namespace, update)
         : undefined;
       return { kind: "update" as const, update, navigation, destination };
     }
@@ -374,7 +400,11 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
     const [target, review] = canDecide
       ? await Promise.all([
           readInboxTarget(scope.namespace, row),
-          readInboxReview(scope.namespace, row).then(
+          readInboxReview(
+            scope.namespace,
+            row,
+            access.namespace.person_id,
+          ).then(
             (value) => ({ value }),
             async (error: unknown) => {
               if (!(error instanceof WebApiError)) throw error;

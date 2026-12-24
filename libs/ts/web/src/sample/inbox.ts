@@ -1846,10 +1846,13 @@ export function decisionActions(request: Request) {
         ? Object.fromEntries(
             request.review.proposals
               .filter(({ state }) => state === "open")
-              .map(({ id }) => [
+              .map(({ id, out_of_date }) => [
                 id,
                 {
-                  approve: action("approve_knowledge"),
+                  // The server offers no approval for an out-of-date change.
+                  approve: out_of_date
+                    ? undefined
+                    : action("approve_knowledge"),
                   decline: action("decline_knowledge"),
                 },
               ]),

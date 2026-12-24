@@ -141,7 +141,8 @@ pub async fn confirm_goal(
     }
     require_confirmable(&row)?;
     let (request, opened) = open_achievement(write, (caller, &space), &row).await?;
-    let checks = confirmation::standing_checks(write, &row, &space).await?;
+    let checks =
+        confirmation::standing_checks_for(write, &row, &space, Some(caller.person_id())).await?;
     require_revision(write, caller, (&row, &request), (input.revision, &checks)).await?;
     if let Some(wait) = claimed_wait(write, caller, (&row, &request), &checks).await? {
         // A request opened here stays, so the goal no longer wants an agent.
@@ -526,7 +527,7 @@ fn preview_check(check: &StandingCheck) -> PreviewCheck {
         wording: check.check.wording.clone(),
         state: check.check.state.clone(),
         state_line: check.check.state_line.clone(),
-        source: check.source(),
+        source: check.reader_source(),
         evidence: check.evidence(),
         corroboration: check.corroboration.clone(),
     }

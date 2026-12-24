@@ -13,6 +13,7 @@ use lorebay_http::{
     ApiTime, Claim, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
     RecordedOutcome, RequestDigest, RouteCall, claim_write, find_outcome,
 };
+use lorebay_messages::{Message, message};
 use lorebay_problem::ErrorCode;
 use lorebay_types::{LimiterKey, Secret, unix_millis};
 use sea_orm::DbErr;
@@ -28,7 +29,6 @@ use super::person_sign_in::{PasswordAge, PasswordAttemptError, check_password_at
 use super::session::{SessionError, require_same_password, retry_at};
 use super::stored::stored_time;
 use super::write::{PreparedWrite, finish_write};
-use crate::AuthState;
 use crate::caller::SignedInAccount;
 use crate::inbound::InboundError;
 use crate::problem::{
@@ -38,6 +38,7 @@ use crate::problem::{
 use crate::rate_limit::{RateLimitError, reset_rate_limit};
 use crate::repository::account::AccountRepository;
 use crate::repository::session::SessionRepository;
+use crate::{AuthState, messages};
 
 const STEP_UP_ROUTE: &str = "/v1/namespaces/{namespace}/step-ups";
 const LINK_SIGN_IN_WINDOW_MINUTES: i64 = 10;
@@ -66,7 +67,7 @@ pub(crate) struct StepUpInput {
 pub(crate) enum StepUpError {
     #[error("This account was deleted.")]
     AccountDeleted,
-    #[error("{}", CallerError::AccountStopped)]
+    #[error("{}", self.message().english())]
     AccountStopped,
     #[error(transparent)]
     Caller(#[from] CallerError),
@@ -83,14 +84,33 @@ pub(crate) enum StepUpError {
         retry_after: Duration,
         retry_at: ApiTime,
     },
-    #[error("Enter your password.")]
+    #[error("{}", self.message().english())]
     MissingPassword,
     #[error("Not found")]
     NotFound,
-    #[error("That password doesn't match. Nothing was recorded.")]
+    #[error("{}", self.message().english())]
     PasswordMismatch,
     #[error(transparent)]
     Request(#[from] PersonRequestError),
+}
+
+impl StepUpError {
+    pub(crate) fn message(&self) -> Message {
+        match self {
+            Self::AccountStopped => CallerError::AccountStopped.message(),
+            Self::Caller(error) => error.message(),
+            Self::Idempotency(error) => error.message(),
+            Self::Inbound(error) => error.message(),
+            Self::MissingPassword => message!(messages, "auth-validation-failed-password-required"),
+            Self::PasswordMismatch => message!(messages, "step-up-password-mismatch"),
+            Self::Request(error) => error.message(),
+            Self::AccountDeleted
+            | Self::Database(_)
+            | Self::Internal(_)
+            | Self::Locked { .. }
+            | Self::NotFound => Message::default(),
+        }
+    }
 }
 
 impl From<SessionError> for StepUpError {
@@ -139,12 +159,12 @@ impl From<StepUpError> for AuthProblem {
                 retry_at,
             } => Self::locked(retry_after, retry_at),
             StepUpError::MissingPassword => {
-                field_problem("password", "required", error.to_string()).into()
+                field_problem("password", "required", error.message()).into()
             }
             StepUpError::NotFound => not_found_problem().into(),
             StepUpError::PasswordMismatch => lorebay_problem::Problem::builder()
                 .code(STEP_UP_PASSWORD_MISMATCH)
-                .detail(error.to_string())
+                .detail(error.message())
                 .build()
                 .into(),
             StepUpError::Request(error) => request_problem(error),
@@ -160,20 +180,18 @@ fn request_problem(error: PersonRequestError) -> AuthProblem {
     match error {
         PersonRequestError::NotFound => not_found_problem().into(),
         PersonRequestError::AmbiguousKey => {
-            field_problem("request", "ambiguous", error.to_string()).into()
+            field_problem("request", "ambiguous", error.message()).into()
         }
         PersonRequestError::InvalidProposal => {
-            field_problem("proposal", "invalid", error.to_string()).into()
+            field_problem("proposal", "invalid", error.message()).into()
         }
-        PersonRequestError::InvalidHash => {
-            field_problem("hash", "invalid", error.to_string()).into()
-        }
+        PersonRequestError::InvalidHash => field_problem("hash", "invalid", error.message()).into(),
         PersonRequestError::Validation { field, detail } => {
             field_problem(field, "invalid", detail).into()
         }
         PersonRequestError::BrowserOnly => lorebay_problem::Problem::builder()
             .code(lorebay_http::CALLER_BROWSER_ONLY)
-            .detail(error.to_string())
+            .detail(error.message())
             .build()
             .into(),
         PersonRequestError::Caller(error) => error.into(),

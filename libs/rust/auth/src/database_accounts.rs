@@ -11,6 +11,7 @@ use futures_util::future::{BoxFuture, ready};
 use lorebay_core::{LibraryState, TenantSlug};
 use lorebay_database::{Database, begin_read};
 use lorebay_http::IdempotencyKey;
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_types::{Clock, HashKey, Secret, unix_millis};
 use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
@@ -36,8 +37,11 @@ use crate::{
     AccountChangeError, AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities,
     AuthState, Config, EmailChange, EmailChangeReason, EndedCounts, FlowMode, LinkedIdentity,
     NewAccount, OutsideIdentity, PasswordChangeReason, PasswordWay, SecondStep, WaysToSignIn,
-    normalized_address,
+    messages, normalized_address,
 };
+
+const PASSWORD_MIN_CHARS: usize = 12;
+const PASSWORD_MAX_CHARS: usize = 128;
 
 /// Keeps local account credentials in the server's database.
 pub struct DatabaseAccounts {
@@ -52,10 +56,29 @@ pub enum PasswordError {
     Database(#[from] DbErr),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("Use at most 128 characters.")]
+    #[error("{}", self.message().english())]
     TooLong,
-    #[error("Use at least 12 characters.")]
+    #[error("{}", self.message().english())]
     TooShort,
+}
+
+impl PasswordError {
+    pub(crate) fn message(&self) -> Message {
+        let count = |value: usize| MessageValue::Count(i64::try_from(value).unwrap_or(i64::MAX));
+        match self {
+            Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::TooLong => message!(
+                messages,
+                "auth-validation-failed-password-too-long",
+                max = count(PASSWORD_MAX_CHARS)
+            ),
+            Self::TooShort => message!(
+                messages,
+                "auth-validation-failed-password-too-short",
+                min = count(PASSWORD_MIN_CHARS)
+            ),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -443,7 +466,7 @@ async fn set_locked_password_in(
 fn password_change_error(error: PasswordError) -> AccountChangeError {
     match error {
         PasswordError::TooLong | PasswordError::TooShort => AccountChangeError::PasswordRule {
-            sentence: error.to_string().into(),
+            sentence: error.message(),
         },
         PasswordError::Database(error) => platform_failure(error),
         PasswordError::Internal(error) => platform_failure(error),
@@ -491,10 +514,13 @@ struct BoundDatabase {
 
 pub(crate) fn password_rule(password: &Secret<String>) -> Result<Secret<String>, PasswordError> {
     let normalized = Secret::from(password.expose().nfkc().collect::<String>());
-    match normalized.expose().chars().count() {
-        0..=11 => Err(PasswordError::TooShort),
-        12..=128 => Ok(normalized),
-        _ => Err(PasswordError::TooLong),
+    let count = normalized.expose().chars().count();
+    if count < PASSWORD_MIN_CHARS {
+        Err(PasswordError::TooShort)
+    } else if count > PASSWORD_MAX_CHARS {
+        Err(PasswordError::TooLong)
+    } else {
+        Ok(normalized)
     }
 }
 

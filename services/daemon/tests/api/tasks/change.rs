@@ -260,45 +260,78 @@ async fn task_writes_say_how_task_ended_when_it_failed_or_was_canceled() {
         let changes = json!({"state":state, "state_reason":"Stopped."});
         change(&server, &agent, &task, changes).await;
         let ended = read(&server, &person, key).await;
-        let at = DateTime::parse_from_rfc3339(ended["ended_at"].as_str().unwrap())
-            .unwrap()
-            .format("%b %-d, %H:%M UTC");
-        let expected = if state == "failed" {
+        assert_ended_write_refusals(
+            &server,
+            (&person, &agent, &bob_agent),
+            (&task, &ended),
+            state,
+        )
+        .await;
+    }
+    server.stop().await;
+}
+
+async fn assert_ended_write_refusals(
+    server: &Server,
+    (person, agent, bob_agent): (&Value, &Value, &Value),
+    (task, ended): (&Value, &Value),
+    state: &str,
+) {
+    let key = task["key"].as_str().unwrap();
+    let at = DateTime::parse_from_rfc3339(ended["ended_at"].as_str().unwrap())
+        .unwrap()
+        .format("%b %-d, %H:%M UTC");
+    let expected = |who: &str| {
+        if state == "failed" {
             format!(
                 "{key} failed at {at}: Stopped. Retry it by starting a new task linked to {key}."
             )
         } else {
             format!(
-                "{key} was canceled by Research agent at {at}: Research agent won't do this. Record follow-up work by starting a new task."
+                "{key} was canceled by {who} at {at}: Research agent won't do this. Record follow-up work by starting a new task."
             )
-        };
-        let path = format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap());
-        for (tokens, method, suffix, body) in [
-            (&agent, Method::POST, "/claim", Value::Null),
-            (
-                &agent,
-                Method::POST,
-                "/checkpoints",
-                json!({"headline":"Late"}),
-            ),
-            (&agent, Method::PATCH, "", json!({"title":"Late"})),
-            (&agent, Method::POST, "/finish", json!({"state":"done"})),
-            (
-                &bob_agent,
-                Method::POST,
-                "/checkpoints",
-                json!({"headline":"Late"}),
-            ),
-        ] {
-            let response = request(&server, tokens, method, &format!("{path}{suffix}"), body).await;
-            let code = format!("task.{state}");
-            let refusal = assert_problem(response, StatusCode::CONFLICT, &code).await;
-            assert_eq!(refusal["detail"], expected);
         }
-        assert_eq!(read(&server, &person, key).await, ended);
-        assert_eq!(outline(&server, &person, key).await, json!([]));
+    };
+    let path = format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap());
+    let cases = [
+        (agent, Method::POST, "/claim", Value::Null, "Research agent"),
+        (
+            agent,
+            Method::POST,
+            "/checkpoints",
+            json!({"headline":"Late"}),
+            "Research agent",
+        ),
+        (
+            agent,
+            Method::PATCH,
+            "",
+            json!({"title":"Late"}),
+            "Research agent",
+        ),
+        (
+            agent,
+            Method::POST,
+            "/finish",
+            json!({"state":"done"}),
+            "Research agent",
+        ),
+        (
+            bob_agent,
+            Method::POST,
+            "/checkpoints",
+            json!({"headline":"Late"}),
+            "alice's Research agent",
+        ),
+    ];
+    for (tokens, method, suffix, body, who) in cases {
+        let response = request(server, tokens, method, &format!("{path}{suffix}"), body).await;
+        let code = format!("task.{state}");
+        let refusal = assert_problem(response, StatusCode::CONFLICT, &code).await;
+        assert_eq!(refusal["detail"], expected(who));
     }
-    server.stop().await;
+    assert_eq!(read(server, person, key).await, *ended);
+    assert_eq!(outline(server, person, key).await, json!([]));
 }
 
 #[tokio::test]

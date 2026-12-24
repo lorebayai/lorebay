@@ -346,26 +346,18 @@ pub(super) async fn render(
     version: Option<i64>,
 ) -> Result<Goal, GoalError> {
     let terms = terms_at(tx, row.id, version.unwrap_or(row.terms_version)).await?;
-    let (checks, identities) = check_rows(tx, row.id, terms.version).await?;
-    let board = Board::load((tx, state), &row, space, (&checks, terms.version), &[]).await?;
-    let mut names = words::names(
-        tx,
-        &caller.tenant_id,
-        (from_ref(&row), board.findings()),
-        from_ref(&terms),
-        &checks,
-    )
-    .await?;
+    let (checks, identities, board, mut names) =
+        goal_board((tx, state, caller), (&row, space, &terms)).await?;
     let answers = confirmation::answers(tx, &caller.tenant_id, &[row.id], &mut names).await?;
     let reader = (&names, caller.person_id());
     let (confirmation, waiting) = confirmation::view(&row, answers.get(&row.id), reader)?;
     let finished = words::finished(&row, &names)?;
     let title = terms.title.clone();
-    let pursuit = latest_pursuit((tx, state), &caller.tenant_id, row.id).await?;
+    let pursuit = latest_pursuit((tx, state), caller, row.id).await?;
     let pursuer = pursuit.as_ref().and_then(|latest| latest.pursuer(&row));
     let said = (&confirmation, finished.as_ref());
     let health = render_health((tx, state), &row, &terms, (pursuer.is_some(), said)).await?;
-    let verifiers = verifiers((tx, state), &caller.tenant_id, &row).await?;
+    let verifiers = verifiers((tx, state, caller), &row).await?;
     let checks = words::checks(&identities, &checks, &names, &board)?;
     let terms = words::terms(&terms, checks, &names)?;
     let passed = terms.checks.iter().filter(|check| check.state == PASSED);
@@ -398,6 +390,42 @@ pub(super) async fn render(
         updated_at: words::api_time(row.updated_at),
         revision: row.revision,
     })
+}
+
+async fn goal_board(
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    (row, space, terms): (
+        &space_goal::Model,
+        &AuthorizedSpace,
+        &space_goal_terms::Model,
+    ),
+) -> Result<
+    (
+        Vec<space_goal_term_check::Model>,
+        Vec<space_goal_check::Model>,
+        Board,
+        words::Names,
+    ),
+    GoalError,
+> {
+    let (checks, identities) = check_rows(tx, row.id, terms.version).await?;
+    let board = Board::load(
+        (tx, state, Some(caller)),
+        row,
+        space,
+        (&checks, terms.version),
+        &[],
+    )
+    .await?;
+    let names = words::names(
+        tx,
+        &caller.tenant_id,
+        (from_ref(row), board.findings()),
+        from_ref(terms),
+        &checks,
+    )
+    .await?;
+    Ok((checks, identities, board, names))
 }
 
 async fn terms_at(
@@ -666,7 +694,7 @@ async fn summaries(
     let passed = passed_counts(tx, &pairs).await?;
     let slugs = space_slugs(tx, &rows).await?;
     let terms: HashMap<_, _> = terms.into_iter().map(|row| (row.goal_id, row)).collect();
-    let mut pursuers = current_pursuers((tx, state), &caller.tenant_id, &rows).await?;
+    let mut pursuers = current_pursuers((tx, state), caller, &rows).await?;
     rows.into_iter()
         .map(|row| {
             let terms = terms

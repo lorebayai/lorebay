@@ -9,6 +9,7 @@ use lorebay_http::{
     IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall, WriteResult,
     check_idempotency_headers, feature_unsupported,
 };
+use lorebay_messages::message;
 use lorebay_problem::ProblemDocument;
 use lorebay_types::{Secret, Surface};
 use serde::Serialize;
@@ -25,10 +26,13 @@ use crate::domain::person_sign_in::holds_passwords;
 use crate::domain::recovery_proof::{hash_reference, recovery_flow};
 use crate::domain::session_end::wait_for_next_second;
 use crate::oauth::no_store_headers;
-use crate::problem::{AuthProblem, field_problem, internal_problem, read_json};
+use crate::problem::{
+    AuthProblem, field_not_accepted_message, field_problem, internal_problem, read_json,
+    string_field_message,
+};
 use crate::repository::session::SessionRepository;
 use crate::routes::sessions::{SignedInSession, device_headers};
-use crate::{AuthState, SecondStepRoute, account_store, verify_web_api_bearer};
+use crate::{AuthState, SecondStepRoute, account_store, messages, verify_web_api_bearer};
 
 /// The documented body; the handler reads it by member to tell the branches apart.
 #[derive(Clone, Debug, ToSchema, TypedBuilder)]
@@ -102,7 +106,7 @@ pub(crate) async fn change(
             return Err(field_problem(
                 "code",
                 "invalid",
-                "Send a setup code or a recovery reference, not both.",
+                message!(messages, "auth-validation-failed-setup-code-or-recovery"),
             )
             .into());
         }
@@ -181,7 +185,7 @@ fn require_key(headers: &HeaderMap) -> Result<IdempotencyKey, AuthProblem> {
         return Err(field_problem(
             "Idempotency-Key",
             "required",
-            "Send an Idempotency-Key to do this.",
+            message!(messages, "auth-validation-failed-idempotency-key"),
         )
         .into());
     };
@@ -192,7 +196,7 @@ fn refuse_other_fields(body: &BTreeMap<String, Secret<Value>>) -> Result<(), Aut
     let Some(field) = body.keys().next() else {
         return Ok(());
     };
-    Err(field_problem(field, "invalid", format!("`{field}` is not accepted.")).into())
+    Err(field_problem(field, "invalid", field_not_accepted_message(field)).into())
 }
 
 fn ended_record(ended: account_store::EndedCounts) -> EndedCounts {
@@ -254,7 +258,7 @@ fn route_write(
 fn string_field(field: &str, value: Option<Secret<Value>>) -> Result<Secret<String>, AuthProblem> {
     match value.as_ref().map(Secret::expose) {
         Some(Value::String(value)) => Ok(Secret::from(value.clone())),
-        _ => Err(field_problem(field, "invalid", "Send a string.").into()),
+        _ => Err(field_problem(field, "invalid", string_field_message()).into()),
     }
 }
 
@@ -266,7 +270,7 @@ fn reference_field(value: Secret<Value>) -> Result<Secret<String>, AuthProblem> 
             field_problem(
                 "recovery_reference",
                 "invalid",
-                "Send the recovery reference.",
+                message!(messages, "auth-validation-failed-recovery-reference"),
             )
             .into()
         })

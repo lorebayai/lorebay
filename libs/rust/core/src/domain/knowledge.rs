@@ -492,7 +492,7 @@ pub(super) async fn named_entry(
     let source = ProvenanceSource::from(&version);
     let provenance = read_provenance(
         (state, handle),
-        &caller.tenant_id,
+        caller,
         (entry.space_id, audience),
         &[source],
     )
