@@ -1616,14 +1616,17 @@ pub(crate) enum TaskCommand {
         )]
         after: i64,
     },
-    /// Ask for review on a finished task, naming a reviewer.
+    /// Ask for review on a finished task, rotating among outside space leads unless --reviewer is given.
     Review {
         #[arg(long, help = "Space containing the task")]
         space: Option<String>,
         #[arg(help = "Task key, ID, text reference, address or short link")]
         task: String,
-        #[arg(long, help = "Reviewer username or ID")]
-        reviewer: String,
+        #[arg(
+            long,
+            help = "Reviewer username or ID (defaults to rotation among outside space leads)"
+        )]
+        reviewer: Option<String>,
     },
     /// Show task fields and the latest result, or list every result version with --results.
     Show {

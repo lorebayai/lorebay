@@ -187,12 +187,12 @@ impl TaskResultInput {
         &mut self.open
     }
 
-    /// Whether any open note carries a passage whose line numbers must be looked up.
+    /// Whether any open note carries a quote-only passage to look up.
     pub fn needs_passage_lookup(&self) -> bool {
         self.open.iter().any(|note| {
-            note.passage
-                .as_ref()
-                .is_some_and(|passage| passage.start.is_none() || passage.end.is_none())
+            note.passage.as_ref().is_some_and(|passage| {
+                passage.version.is_none() && passage.start.is_none() && passage.end.is_none()
+            })
         })
     }
 
@@ -295,6 +295,13 @@ fn validate_note_passage(
                 detail: "Send both lines.start and lines.end, or leave lines out.".into(),
             });
         }
+    }
+    if passage.version.is_some() != passage.start.is_some() {
+        return Err(TaskError::Validation {
+            field: "result.open",
+            code: "invalid",
+            detail: "Send version with lines, or leave both out.".into(),
+        });
     }
     validate_nonempty_no_nul(&passage.file, "result.open")
 }

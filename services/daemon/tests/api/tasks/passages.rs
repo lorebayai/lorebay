@@ -374,6 +374,12 @@ async fn change_task_refuses_missing_passage_quote_without_writing() {
     )
     .await;
     assert_eq!(problem["code"], "task.passage_quote_missing");
+    assert!(
+        problem["detail"]
+            .as_str()
+            .unwrap()
+            .ends_with(", or give version and lines.")
+    );
     assert_eq!(read(&server, &person, &task_key(1)).await, baseline);
     server.stop().await;
 }
@@ -416,7 +422,10 @@ async fn change_task_refuses_ambiguous_passage_quote_without_writing() {
     .await;
     assert_eq!(problem["code"], "task.passage_ambiguous");
     let detail = problem["detail"].as_str().unwrap();
-    assert!(detail.contains("1, 3"), "{detail}");
+    assert!(
+        detail.contains("1, 3") && detail.ends_with(", or give version and lines."),
+        "{detail}"
+    );
     assert_eq!(read(&server, &person, &task_key(1)).await, baseline);
     server.stop().await;
 }
@@ -668,6 +677,88 @@ async fn change_task_caps_listed_passage_lines_and_counts_remainder() {
         detail.contains("12 times")
             && detail.contains("lines 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, and 2 more"),
         "{detail}"
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn finish_task_keyed_repeat_after_file_change_returns_first_answer() {
+    let (server, person, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Keyed finish replay").await;
+    let file = upload_deliverable(
+        &server,
+        &agent,
+        &task,
+        ("requested", "faq.md", "<!--note-->\r\nUsers: 25\r\n"),
+    )
+    .await;
+    let key = Uuid::now_v7().to_string();
+    let args = json!({
+        "task_id": task["task_id"],
+        "state": "done",
+        "idempotency_key": key,
+        "result": {
+            "headline": "Quote resolved",
+            "open": [{
+                "kind": "note",
+                "text": "Check count",
+                "passage": {"file": file["id"], "quote": "Users: 25"}
+            }]
+        }
+    });
+    let first = call(&server, &agent, "finish_task", args.clone()).await;
+    let detail = list_page(
+        &server,
+        &person,
+        &format!("{}/files/F-1", namespace_space_path(SPACE)),
+        &[],
+    )
+    .await;
+    erase_version(&server, detail["versions"][0]["id"].as_str().unwrap()).await;
+    let repeat = call(&server, &agent, "finish_task", args).await;
+    // Replay returns the first write's result without re-running quote lookup against the changed file;
+    // deleting v1 still redacts the erased file's passage on read.
+    assert_eq!(repeat["outcome"], "done");
+    assert_eq!(repeat["task_id"], first["task_id"]);
+    assert_eq!(repeat["result_version"], first["result_version"]);
+    assert_eq!(repeat["state_changed_at"], first["state_changed_at"]);
+    assert_eq!(repeat["result"]["headline"], first["result"]["headline"]);
+    assert_eq!(
+        repeat["result"]["deliverables"][0]["tombstone"],
+        "File version deleted."
+    );
+    assert!(repeat["result"]["open"][0]["passage"].is_null());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn finish_task_resolves_non_latin_quote_across_line_flush_boundary() {
+    let (server, _person, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Non-Latin flush quote").await;
+    let content = format!("{}日本語{}", "あ".repeat(1364), "え".repeat(1400));
+    let file =
+        upload_deliverable(&server, &agent, &task, ("requested", "wide.txt", &content)).await;
+    let finished = call(
+        &server,
+        &agent,
+        "finish_task",
+        json!({
+            "task_id": task["task_id"],
+            "state": "done",
+            "result": {
+                "headline": "Found non-Latin quote",
+                "open": [{
+                    "kind": "note",
+                    "text": "Boundary hit",
+                    "passage": {"file": file["id"], "quote": "日本語"}
+                }]
+            }
+        }),
+    )
+    .await;
+    assert_eq!(
+        finished["result"]["open"][0]["passage"]["lines"],
+        json!({"start": 1, "end": 1})
     );
     server.stop().await;
 }

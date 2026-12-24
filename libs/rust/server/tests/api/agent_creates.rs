@@ -315,6 +315,40 @@ async fn create_space_without_agent_name_dedups_colliding_default_name() {
     fixture.close().await;
 }
 
+#[tokio::test]
+async fn create_space_without_agent_name_uses_tool_base_name() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    fixture.config.users_file = Some(users);
+    let (serving, (public, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
+    let public = public.unwrap();
+    let alice = browser_session(internal, "alice").await;
+    let spaces = "/v1/namespaces/team/spaces";
+    json_call(
+        internal,
+        ("POST", spaces),
+        &alice,
+        json!({"name":"Team"}),
+        201,
+    )
+    .await;
+    let path = format!("{spaces}/team/join-prompt?tool=other");
+    let prompt = json_call(internal, ("GET", &path), &alice, Value::Null, 200).await;
+    let client = "Claude Code (plugin:lorebay:lorebay)";
+    let first = oauth_agent_connection((public, internal), &alice, &prompt, client).await;
+    let created = mcp_tool_call(public, &first, "create_space", json!({"name": "Ops"})).await;
+    assert!(created.contains(r#""name":"Claude Code""#), "{created}");
+
+    let second = oauth_agent_connection((public, internal), &alice, &prompt, client).await;
+    let clash = mcp_tool_call(public, &second, "create_space", json!({"name": "More"})).await;
+    assert!(clash.contains("agent.name_taken"), "{clash}");
+
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
 /// Signs Planner in and asks it to join Team, answering `status`.
 async fn planner(
     (public, internal): (SocketAddr, SocketAddr),

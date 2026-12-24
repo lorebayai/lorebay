@@ -1066,19 +1066,6 @@ pub async fn create_space_for_agent(
     }
 }
 
-/// The caller as its sign-in's one agent, for a create that names none; with none or several it is refused.
-pub async fn sole_carried_caller(
-    state: &AuthState,
-    caller: &Caller,
-) -> Result<Caller, NamedAgentError> {
-    let (_, connection) = discover_agent_caller(state, caller).await?;
-    let carried = read_carried_agents(state, &connection).await?;
-    match carried_creator(&carried, None) {
-        Some(agent) => Ok(acting_as(caller, agent)),
-        None => Err(no_creator(&carried, None)),
-    }
-}
-
 /// Creates a space for a sign-in that omits `agent_name`, atomically using its selected or sole
 /// carried agent, or picking a default name when it carries none.
 pub async fn create_space_without_agent_name(
@@ -1601,7 +1588,7 @@ async fn name_default_agent(
         .collect();
     let chosen = match choose_default_agent_name(
         transaction,
-        (tenant, &sign_in.vendor_name, &fallback),
+        (tenant, tool_base_name(&sign_in.vendor_name), &fallback),
         &other_vendor_keys,
     )
     .await?

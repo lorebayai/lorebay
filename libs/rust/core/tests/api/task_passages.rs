@@ -1,7 +1,17 @@
+use std::ops::Range;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use bytes::Bytes;
+use futures_util::future::BoxFuture;
 use lorebay_core::{
-    AgentFileName, AgentFileStore, AgentFileSummary, CreatedTask, NewAgentFile, NewAgentFileStore,
-    NotePassageInput, OpenNoteInput, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput,
-    finish_task, read_task, start_agent_file_store,
+    AgentFileName, AgentFileStore, AgentFileSummary, CreatedTask, FileStreams, NewAgentFile,
+    NewAgentFileStore, NotePassageInput, OpenNoteInput, TaskEnding, TaskFinishInput,
+    TaskResultDraft, TaskResultInput, WriteOperation, finish_task, read_task,
+    resolve_result_passages, start_agent_file_store,
+};
+use lorebay_storage::{
+    BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, JournalPage, Part, StorageError, Upload,
 };
 
 use super::helpers::{self, Fixture, SPACE, target, with_sqlite};
@@ -60,6 +70,134 @@ async fn deleted_file_leaves_note_without_passage() {
         assert_eq!(note.passage, None);
     })
     .await;
+}
+
+#[tokio::test]
+async fn resolve_result_passages_reads_file_once_for_three_quotes() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let task = fixture.task("Single read for three quotes").await;
+        let file = upload_markdown(fixture, &task).await;
+        let reads = Arc::new(AtomicUsize::new(0));
+        let counting = FileStreams::new(
+            Arc::new(CountingBlobs {
+                inner: fixture.streams.blobs.clone(),
+                reads: reads.clone(),
+            }),
+            fixture.streams.keys.clone(),
+            fixture.streams.root.clone(),
+        );
+        let mut result = TaskResultInput::try_new(
+            TaskResultDraft::builder()
+                .headline(Some("Done".to_owned()))
+                .open(
+                    ["a", "b", "c"]
+                        .into_iter()
+                        .map(|quote| {
+                            OpenNoteInput::builder()
+                                .text(format!("Check {quote}"))
+                                .passage(Some(
+                                    NotePassageInput::builder()
+                                        .file(file.key.clone())
+                                        .quote(quote)
+                                        .build(),
+                                ))
+                                .build()
+                        })
+                        .collect::<Vec<_>>(),
+                )
+                .build(),
+        )
+        .unwrap();
+        resolve_result_passages(
+            (&fixture.state, &counting),
+            &fixture.agent,
+            WriteOperation::ChangeTask,
+            target(&task),
+            &mut result,
+        )
+        .await
+        .unwrap();
+        // `read_texts_stream` opens 3 ranged `content_bytes` streams (header, hidden runs, body),
+        // and each ranged read issues 2 `BlobStore::read` calls (envelope header + frames).
+        assert_eq!(reads.load(Ordering::SeqCst), 6);
+    })
+    .await;
+}
+
+struct CountingBlobs {
+    inner: Arc<dyn BlobStore>,
+    reads: Arc<AtomicUsize>,
+}
+
+impl BlobStore for CountingBlobs {
+    fn capabilities(&self) -> BlobStoreCapabilities {
+        self.inner.capabilities()
+    }
+    fn abort<'a>(&'a self, upload: &'a Upload) -> BoxFuture<'a, Result<(), StorageError>> {
+        self.inner.abort(upload)
+    }
+    fn append_journal<'a>(
+        &'a self,
+        name: &'a str,
+        entry: Bytes,
+    ) -> BoxFuture<'a, Result<(), StorageError>> {
+        self.inner.append_journal(name, entry)
+    }
+    fn complete<'a>(
+        &'a self,
+        upload: &'a Upload,
+        parts: Vec<Part>,
+    ) -> BoxFuture<'a, Result<(), StorageError>> {
+        self.inner.complete(upload, parts)
+    }
+    fn create<'a>(
+        &'a self,
+        location: &'a str,
+        bytes: Bytes,
+    ) -> BoxFuture<'a, Result<(), StorageError>> {
+        self.inner.create(location, bytes)
+    }
+    fn create_multipart<'a>(
+        &'a self,
+        location: &'a str,
+    ) -> BoxFuture<'a, Result<Upload, StorageError>> {
+        self.inner.create_multipart(location)
+    }
+    fn delete<'a>(&'a self, location: &'a str) -> BoxFuture<'a, Result<(), StorageError>> {
+        self.inner.delete(location)
+    }
+    fn list<'a>(
+        &'a self,
+        prefix: &'a str,
+        cursor: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<BlobPage, StorageError>> {
+        self.inner.list(prefix, cursor)
+    }
+    fn list_journal<'a>(
+        &'a self,
+        after: &'a str,
+        cursor: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<JournalPage, StorageError>> {
+        self.inner.list_journal(after, cursor)
+    }
+    fn put_part<'a>(
+        &'a self,
+        upload: &'a Upload,
+        number: u32,
+        bytes: Bytes,
+    ) -> BoxFuture<'a, Result<Part, StorageError>> {
+        self.inner.put_part(upload, number, bytes)
+    }
+    fn read<'a>(
+        &'a self,
+        location: &'a str,
+        range: Option<Range<u64>>,
+        max_bytes: u64,
+    ) -> BoxFuture<'a, Result<ByteStream<'static>, StorageError>> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        self.inner.read(location, range, max_bytes)
+    }
 }
 
 #[expect(

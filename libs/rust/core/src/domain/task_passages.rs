@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::slice::from_ref;
 use std::str;
 
@@ -17,6 +18,7 @@ use super::stored::stored_id;
 use super::task_access::{TaskAction, check_task_party};
 use super::task_input::validate_one_line;
 use super::task_leases::{task_claim, task_episodes};
+use super::task_result_sections::prepare_result_sections;
 use super::{
     NotePassageInput, OpenNoteInput, PASSAGE_QUOTE_MAX_CHARACTERS, TaskError, TaskResultInput,
     TaskTarget,
@@ -29,7 +31,7 @@ use crate::{AgentFileError, Caller, FileStreams, LibraryState, TextSanitizer, Wr
 #[derive(Debug, Error)]
 pub enum TaskPassageError {
     #[error(
-        "Nothing was recorded. Note {note}'s quote appears {count} times in {file} v{version} ({lines}). Quote more words to pick one, or give lines."
+        "Nothing was recorded. Note {note}'s quote appears {count} times in {file} v{version} ({lines}). Quote more words to pick one, or give version and lines."
     )]
     Ambiguous {
         note: usize,
@@ -43,7 +45,7 @@ pub enum TaskPassageError {
     )]
     NotDeliverable { note: usize, task: String },
     #[error(
-        "Nothing was recorded. Note {note}'s quote doesn't appear in {file} v{version}. Copy an exact line or phrase from the file, or give lines."
+        "Nothing was recorded. Note {note}'s quote doesn't appear in {file} v{version}. Copy an exact line or phrase from the file, or give version and lines."
     )]
     NotFound {
         note: usize,
@@ -113,17 +115,21 @@ pub async fn resolve_result_passages(
             if !can_lookup_passages(state, handle.transaction(), caller, &task).await? {
                 return Ok(Vec::new());
             }
+            let task_key = format_key(KeyKind::Task, task.number);
+            prepare_result_sections(&task_key, result.clone(), &mut TextSanitizer::new())?;
             collect_pending_quotes(handle.transaction(), &task, result.open()).await
         })
         .await?;
     let max_listed = state.settings().core.passage_lines_named.get();
     // Read blob storage after the read transaction ends so SQLite cannot deadlock in key lookup.
-    for item in pending {
-        let line = find_unique_quote_line(streams, &item, max_listed).await?;
-        if let Some(passage) = result.open_mut()[item.note_index].passage.as_mut() {
-            passage.version = Some(item.version);
-            passage.start = Some(line);
-            passage.end = Some(line);
+    for file in pending {
+        let resolved = find_unique_quote_lines(streams, &file, max_listed).await?;
+        for (note_index, line) in resolved {
+            if let Some(passage) = result.open_mut()[note_index].passage.as_mut() {
+                passage.version = Some(file.version);
+                passage.start = Some(line);
+                passage.end = Some(line);
+            }
         }
     }
     Ok(())
@@ -168,21 +174,27 @@ pub(super) async fn check_passages(
     Ok(resolved)
 }
 
-struct PendingQuote {
-    note_index: usize,
+struct PendingFile {
     file_key: String,
     version: i64,
-    quote: String,
     text_ref: FileTextRef,
+    quotes: Vec<PendingQuote>,
 }
 
-struct QuoteScan<'a> {
-    quote: &'a str,
-    max_listed: usize,
+struct PendingQuote {
+    note_index: usize,
+    quote: String,
+}
+
+struct StreamCursor {
     raw_offset: u64,
     active_end: u64,
     text_len: u64,
     line_number: i64,
+}
+
+struct QuoteMatcher<'a> {
+    quote: &'a str,
     line_buf: Vec<u8>,
     line_hits: usize,
     count: usize,
@@ -191,7 +203,7 @@ struct QuoteScan<'a> {
 }
 
 fn needs_line_lookup(passage: &NotePassageInput) -> bool {
-    passage.start.is_none() || passage.end.is_none()
+    passage.version.is_none() && passage.start.is_none() && passage.end.is_none()
 }
 
 async fn can_lookup_passages(
@@ -237,7 +249,7 @@ async fn collect_pending_quotes(
     transaction: &DatabaseTransaction,
     task: &space_task::Model,
     notes: &[OpenNoteInput],
-) -> Result<Vec<PendingQuote>, TaskError> {
+) -> Result<Vec<PendingFile>, TaskError> {
     let files = AgentFileRepository::builder()
         .connection(transaction)
         .build()
@@ -246,7 +258,8 @@ async fn collect_pending_quotes(
     let versions = FileVisibility::load(transaction, &files).await?;
     let task_key = format_key(KeyKind::Task, task.number);
     let mut sanitizer = TextSanitizer::new();
-    let mut pending = Vec::new();
+    let mut by_file: HashMap<Uuid, usize> = HashMap::new();
+    let mut pending: Vec<PendingFile> = Vec::new();
     for (index, note) in notes.iter().enumerate() {
         let Some(passage) = note.passage.as_ref().filter(|p| needs_line_lookup(p)) else {
             continue;
@@ -254,15 +267,25 @@ async fn collect_pending_quotes(
         let quote = clean_search_quote(&task_key, index + 1, &passage.quote, &mut sanitizer)?;
         let (file, version, number) =
             validate_passage_file(&files, &versions, (&task_key, index + 1), passage)?;
-        let text_ref = scanned_text_ref(version)
-            .map_err(|error| anyhow::anyhow!(error))?
-            .ok_or_else(|| anyhow::anyhow!("Missing stored text for {}", file.id))?;
-        pending.push(PendingQuote {
+        let slot = if let Some(&slot) = by_file.get(&file.id) {
+            slot
+        } else {
+            let text_ref = scanned_text_ref(version)
+                .map_err(|error| anyhow::anyhow!(error))?
+                .ok_or_else(|| anyhow::anyhow!("Missing stored text for {}", file.id))?;
+            let slot = pending.len();
+            pending.push(PendingFile {
+                file_key: format_key(KeyKind::File, file.number),
+                version: number,
+                text_ref,
+                quotes: Vec::new(),
+            });
+            by_file.insert(file.id, slot);
+            slot
+        };
+        pending[slot].quotes.push(PendingQuote {
             note_index: index,
-            file_key: format_key(KeyKind::File, file.number),
-            version: number,
             quote,
-            text_ref,
         });
     }
     Ok(pending)
@@ -284,12 +307,12 @@ fn clean_search_quote(
     Ok(quote)
 }
 
-async fn find_unique_quote_line(
+async fn find_unique_quote_lines(
     streams: &FileStreams,
-    item: &PendingQuote,
+    file: &PendingFile,
     max_listed: usize,
-) -> Result<i64, TaskError> {
-    let (location, size, chain) = &item.text_ref;
+) -> Result<Vec<(usize, i64)>, TaskError> {
+    let (location, size, chain) = &file.text_ref;
     let key = streams
         .keys
         .for_read(chain)
@@ -298,132 +321,163 @@ async fn find_unique_quote_line(
     let mut texts = read_texts_stream(streams, &key, (location, *size), None)
         .await
         .map_err(|error| anyhow::anyhow!(error))?;
-    let (count, matching_lines, lines) = scan_stream_for_quote(&mut texts, &item.quote, max_listed)
+    let matches = scan_stream_for_quotes(&mut texts, &file.quotes, max_listed)
         .await
         .map_err(|error| anyhow::anyhow!(error))?;
-    match count {
-        0 => Err(TaskPassageError::NotFound {
-            note: item.note_index + 1,
-            file: item.file_key.clone(),
-            version: item.version as u64,
-        }
-        .into()),
-        1 => Ok(lines[0]),
-        _ => Err(TaskPassageError::Ambiguous {
-            note: item.note_index + 1,
-            file: item.file_key.clone(),
-            version: item.version as u64,
-            count,
-            lines: format_line_list(&lines, matching_lines),
-        }
-        .into()),
+    let mut resolved = Vec::with_capacity(file.quotes.len());
+    for (item, matcher) in file.quotes.iter().zip(matches) {
+        let line = match matcher.count {
+            0 => {
+                return Err(TaskPassageError::NotFound {
+                    note: item.note_index + 1,
+                    file: file.file_key.clone(),
+                    version: file.version as u64,
+                }
+                .into());
+            }
+            1 => matcher.lines[0],
+            count => {
+                return Err(TaskPassageError::Ambiguous {
+                    note: item.note_index + 1,
+                    file: file.file_key.clone(),
+                    version: file.version as u64,
+                    count,
+                    lines: format_line_list(&matcher.lines, matcher.matching_lines),
+                }
+                .into());
+            }
+        };
+        resolved.push((item.note_index, line));
     }
+    Ok(resolved)
 }
 
-async fn scan_stream_for_quote(
+async fn scan_stream_for_quotes<'a>(
     texts: &mut TextsStream,
-    quote: &str,
+    quotes: &'a [PendingQuote],
     max_listed: usize,
-) -> Result<(usize, usize, Vec<i64>), AgentFileError> {
-    let mut scan = QuoteScan {
-        quote,
-        max_listed,
+) -> Result<Vec<QuoteMatcher<'a>>, AgentFileError> {
+    let mut cursor = StreamCursor {
         raw_offset: 0,
         active_end: 0,
         text_len: texts.len,
         line_number: 1,
-        line_buf: Vec::new(),
-        line_hits: 0,
-        count: 0,
-        matching_lines: 0,
-        lines: Vec::with_capacity(max_listed),
     };
+    let mut matchers: Vec<QuoteMatcher<'a>> = quotes
+        .iter()
+        .map(|item| QuoteMatcher {
+            quote: &item.quote,
+            line_buf: Vec::new(),
+            line_hits: 0,
+            count: 0,
+            matching_lines: 0,
+            lines: Vec::with_capacity(max_listed),
+        })
+        .collect();
     let mut runs = Vec::new();
     while let Some(chunk) = texts.bytes.try_next().await? {
-        let end = scan.raw_offset + chunk.len() as u64;
+        let end = cursor.raw_offset + chunk.len() as u64;
         texts.runs.read_through(&mut runs, end).await?;
         let mut run_index = 0_usize;
-        consume_chunk(&chunk, &runs, &mut run_index, &mut scan)?;
+        consume_chunk(
+            &chunk,
+            (&runs, &mut run_index),
+            (&mut cursor, &mut matchers),
+            max_listed,
+        )?;
         runs.drain(..run_index);
     }
-    if scan.raw_offset != scan.text_len {
+    if cursor.raw_offset != cursor.text_len {
         return Err(StorageError::Corrupt.into());
     }
-    if !scan.line_buf.is_empty() || scan.line_hits > 0 {
-        flush_line(&mut scan)?;
+    for matcher in &mut matchers {
+        if !matcher.line_buf.is_empty() || matcher.line_hits > 0 {
+            flush_matcher(matcher, cursor.line_number, max_listed)?;
+        }
     }
-    Ok((scan.count, scan.matching_lines, scan.lines))
+    Ok(matchers)
 }
 
 // Preserves LF bytes inside hidden runs so reported line numbers stay aligned with text_lines.
 fn consume_chunk(
     chunk: &[u8],
-    runs: &[TextHiddenRun],
-    run_index: &mut usize,
-    scan: &mut QuoteScan<'_>,
+    (runs, run_index): (&[TextHiddenRun], &mut usize),
+    (cursor, matchers): (&mut StreamCursor, &mut [QuoteMatcher<'_>]),
+    max_listed: usize,
 ) -> Result<(), StorageError> {
     for &byte in chunk {
-        let pos = scan.raw_offset;
-        scan.raw_offset += 1;
+        let pos = cursor.raw_offset;
+        cursor.raw_offset += 1;
         while let Some(run) = runs.get(*run_index)
             && run.start <= pos
         {
-            if run.end < run.start || run.end > scan.text_len {
+            if run.end < run.start || run.end > cursor.text_len {
                 return Err(StorageError::Corrupt);
             }
-            scan.active_end = scan.active_end.max(run.end);
+            cursor.active_end = cursor.active_end.max(run.end);
             *run_index += 1;
         }
         if byte == b'\n' {
-            flush_line(scan)?;
-        } else if pos >= scan.active_end {
-            scan.line_buf.push(byte);
-            if scan.line_buf.len() >= LINE_FLUSH_BYTES {
-                flush_line_prefix(scan)?;
+            for matcher in matchers.iter_mut() {
+                flush_matcher(matcher, cursor.line_number, max_listed)?;
+            }
+            cursor.line_number += 1;
+        } else if pos >= cursor.active_end {
+            for matcher in matchers.iter_mut() {
+                matcher.line_buf.push(byte);
+                if matcher.line_buf.len() >= LINE_FLUSH_BYTES {
+                    flush_matcher_prefix(matcher)?;
+                }
             }
         }
     }
     Ok(())
 }
 
-fn flush_line_prefix(scan: &mut QuoteScan<'_>) -> Result<(), StorageError> {
-    let valid_len = match str::from_utf8(&scan.line_buf) {
-        Ok(_) => scan.line_buf.len(),
+fn flush_matcher_prefix(matcher: &mut QuoteMatcher<'_>) -> Result<(), StorageError> {
+    let valid_len = match str::from_utf8(&matcher.line_buf) {
+        Ok(_) => matcher.line_buf.len(),
         Err(error) if error.error_len().is_none() => error.valid_up_to(),
         Err(_) => return Err(StorageError::Corrupt),
     };
-    let tail_keep = scan.quote.len().saturating_sub(1);
+    let tail_keep = matcher.quote.len().saturating_sub(1);
     if valid_len <= tail_keep {
         return Ok(());
     }
     let safe_end = valid_len - tail_keep;
-    let text = str::from_utf8(&scan.line_buf[..valid_len]).map_err(|_| StorageError::Corrupt)?;
+    let text = str::from_utf8(&matcher.line_buf[..valid_len]).map_err(|_| StorageError::Corrupt)?;
     let mut drain_to = text.floor_char_boundary(safe_end);
-    for (start, matched) in text.match_indices(scan.quote) {
+    for (start, matched) in text.match_indices(matcher.quote) {
         if start >= safe_end {
             break;
         }
-        scan.line_hits += 1;
+        matcher.line_hits += 1;
         drain_to = drain_to.max(start + matched.len());
     }
-    scan.line_buf.drain(..drain_to);
+    matcher.line_buf.drain(..drain_to);
     Ok(())
 }
 
-fn flush_line(scan: &mut QuoteScan<'_>) -> Result<(), StorageError> {
-    let raw = scan.line_buf.strip_suffix(b"\r").unwrap_or(&scan.line_buf);
+fn flush_matcher(
+    matcher: &mut QuoteMatcher<'_>,
+    line_number: i64,
+    max_listed: usize,
+) -> Result<(), StorageError> {
+    let raw = matcher
+        .line_buf
+        .strip_suffix(b"\r")
+        .unwrap_or(&matcher.line_buf);
     let line = str::from_utf8(raw).map_err(|_| StorageError::Corrupt)?;
-    scan.line_hits += line.match_indices(scan.quote).count();
-    if scan.line_hits > 0 {
-        scan.count += scan.line_hits;
-        scan.matching_lines += 1;
-        if scan.lines.len() < scan.max_listed {
-            scan.lines.push(scan.line_number);
+    matcher.line_hits += line.match_indices(matcher.quote).count();
+    if matcher.line_hits > 0 {
+        matcher.count += matcher.line_hits;
+        matcher.matching_lines += 1;
+        if matcher.lines.len() < max_listed {
+            matcher.lines.push(line_number);
         }
     }
-    scan.line_hits = 0;
-    scan.line_number += 1;
-    scan.line_buf.clear();
+    matcher.line_hits = 0;
+    matcher.line_buf.clear();
     Ok(())
 }
 
