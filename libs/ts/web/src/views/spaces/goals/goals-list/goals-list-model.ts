@@ -113,10 +113,7 @@ export function reviewedGoalProposal(goal: GoalListGoal, row: GoalListRequest) {
     row.kind === "proposal" &&
     review?.kind === "goal-terms" &&
     review.terms.version === version &&
-    review.owner.id === goal.ownerId &&
-    review.terms.budget?.words.parts.some(
-      ({ by }) => by.id !== goal.ownerId,
-    ) !== true
+    review.owner.id === goal.ownerId
   )
     return request;
   if (
