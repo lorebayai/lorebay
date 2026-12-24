@@ -878,7 +878,7 @@ async fn assert_cli_structured_show(server: &Server, space: &str, cp_id: &str) {
     assert!(initial_text.contains("V-1 Unit tests ("), "{initial_text}");
     assert!(
         initial_text.contains(&format!(
-            "Open: Watch for: Pool lag; if happens: Increase connections [checkpoint: {cp_id}]"
+            "Open: Pool lag. If that happens: Increase connections [checkpoint: {cp_id}]"
         )),
         "{initial_text}"
     );

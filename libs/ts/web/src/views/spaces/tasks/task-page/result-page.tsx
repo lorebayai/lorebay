@@ -189,7 +189,11 @@ function FilesRow({
 }) {
   if (phone) {
     return (
-      <ToggleChips variant="scroll" aria-label="Result files">
+      <ToggleChips
+        variant="scroll"
+        aria-label="Result files"
+        className={css.fileChips}
+      >
         {items.map((item) => (
           <ChoiceChip
             key={item.id}

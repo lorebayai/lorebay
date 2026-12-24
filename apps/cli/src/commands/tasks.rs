@@ -927,15 +927,15 @@ fn format_open(value: &Value) -> String {
         .into_iter()
         .flatten()
         .map(|item| {
-            let mut line = if item["kind"] == "watch_for" {
-                let mut text = format!("Watch for: {}", display_value(&item["text"]));
-                if let Some(if_happens) = item["if_happens"].as_str() {
-                    text.push_str(&format!("; if happens: {if_happens}"));
+            let mut line = display_value(&item["text"]);
+            if let Some(if_happens) = item["if_happens"].as_str() {
+                line.truncate(line.trim_end().len());
+                let end = line.trim_end_matches(['"', '\'', '”', '’', ')', ']']);
+                if !end.ends_with(['.', '!', '?', '…', '。', '！', '？']) {
+                    line.push('.');
                 }
-                text
-            } else {
-                display_value(&item["text"])
-            };
+                line.push_str(&format!(" If that happens: {if_happens}"));
+            }
             append_checkpoint(&mut line, item);
             line
         })

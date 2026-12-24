@@ -431,10 +431,15 @@ function formatVerified(item: TaskResult["verified"][number]): string {
   return item.evidence ? `${base} — ${item.evidence}` : base;
 }
 
-function formatOpenNote(item: TaskResult["open"][number]): string {
-  const prefix = item.kind === "watch_for" ? "Watch for: " : "";
-  const suffix = item.if_happens ? `; if happens: ${item.if_happens}` : "";
-  return `- ${prefix}${item.text}${suffix}`;
+/** A note in the agent's words, then what to do if it comes to pass, as two sentences. */
+function openNoteText({
+  text,
+  if_happens,
+}: TaskResult["open"][number]): string {
+  if (!if_happens) return text;
+  const words = text.trimEnd();
+  const stop = /[.!?…。！？]["'”’)\]]*$/u.test(words) ? "" : ".";
+  return `${words}${stop} If that happens: ${if_happens}`;
 }
 
 /** The structured result rendered as Markdown, or its headline when only that is present. */
@@ -458,7 +463,8 @@ function resultText(result: TaskResult | null) {
     );
   }
   if (result.open.length > 0) {
-    sections.push(`## Open\n\n${result.open.map(formatOpenNote).join("\n")}`);
+    const notes = result.open.map((note) => `- ${openNoteText(note)}`);
+    sections.push(`## Open\n\n${notes.join("\n")}`);
   }
   if (result.next?.trim()) {
     sections.push(`## Next\n\n${result.next.trim()}`);
@@ -1058,7 +1064,7 @@ function projectDetails(
       .filter(Boolean),
     notes: result.open
       .filter((_, index) => !placedNotes?.has(index))
-      .map(formatOpenNoteDetail),
+      .map(openNoteText),
   };
 }
 
@@ -1071,12 +1077,6 @@ function formatDecisionDetail(
     parts.push(`ruled out: ${decision.alternatives_ruled_out}`);
   }
   return parts.join("; ");
-}
-
-function formatOpenNoteDetail(note: TaskResult["open"][number]): string {
-  if (note.kind !== "watch_for") return note.text;
-  const action = note.if_happens ? `; if it happens: ${note.if_happens}` : "";
-  return `Watch for: ${note.text}${action}`;
 }
 
 function projectHistoryLocations(
