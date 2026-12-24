@@ -18,6 +18,7 @@ import { expect, waitFor, within } from "storybook/test";
 import { PeopleAgentsStory } from "../../../sample/people-agents-story";
 import { agentServer, joinTools } from "../../../sample/people";
 import { ConnectAiCard } from "../connect-ai/connect-ai";
+import { routePath } from "../../../routes";
 
 const meta = {
   title: "Agents/My agents",
@@ -249,9 +250,10 @@ export const MyAgentsInAnEmptyAccountPhone: Story = {
 };
 const connectCard = (phone: boolean) => (
   <ConnectAiCard
+    organization={world.org.name}
     tools={joinTools(agentServer)}
     phone={phone}
-    address={agentServer}
+    address={`${agentServer}${routePath("my_agents")}?namespace=${world.org.slug}`}
     onChoose={() => undefined}
   />
 );

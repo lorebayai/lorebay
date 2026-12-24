@@ -488,11 +488,14 @@ export function sampleHomeData(state: keyof typeof states) {
     knowledgeBatches,
     widgets: knowledgeBatches ? sameSpaceKnowledgeWidgets : homeWidgets,
     agents:
-      state === "worst-case"
-        ? stressAgents
-        : state === "run" || state === "agent-answer"
-          ? waitingLark
-          : myAgents,
+      // No tool is connected, so none of theirs works.
+      state === "connect-ai-space"
+        ? []
+        : state === "worst-case"
+          ? stressAgents
+          : state === "run" || state === "agent-answer"
+            ? waitingLark
+            : myAgents,
   };
 }
 
