@@ -345,10 +345,10 @@ impl Config {
             1..=MAX_DURATION_SECONDS,
         );
         if poll.value >= lifetime.value {
-            let allowed = if lifetime.value <= 1 {
-                "less than 1".to_owned()
-            } else {
-                format!("1 to {}", lifetime.value - 1)
+            let allowed = match lifetime.value {
+                ..=1 => "less than 1".to_owned(),
+                2 => "1".to_owned(),
+                max => format!("1 to {}", max - 1),
             };
             group.refuse_number(&poll, allowed, &[&lifetime]);
         }
