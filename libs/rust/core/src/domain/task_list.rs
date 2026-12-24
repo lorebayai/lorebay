@@ -15,7 +15,7 @@ use uuid::Uuid;
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::spaces::{SpaceIdentity, space_identity};
 use super::stored::{require_stored_id, stored_micros, stored_time, valid_wire_time};
-use super::task_review::{TaskReviewContext, apply_task_review};
+use super::task_review::{TaskReviewContext, apply_task_review, used_by_name};
 use super::tasks::{
     LIST_TASKS, filter_goal, filter_person_id, goals_for, listing_filter, listing_space,
     named_task, names_for, parents_for, waiting_holding_for, waiting_request_record,
@@ -132,7 +132,7 @@ async fn run_list_task_groups(
         &[space_id],
         None,
         db_now,
-        state.settings().task_timers.claim_lease,
+        state.settings().core.task_timers.claim_lease,
     )
     .await?;
     let read = GroupRead {
@@ -154,7 +154,7 @@ async fn run_list_task_groups(
             handle,
             (state, caller),
             records,
-            (now, db_now, &state.settings().task_timers),
+            (now, db_now, &state.settings().core.task_timers),
         )
         .await?,
         groups,
@@ -222,19 +222,16 @@ pub(super) async fn summaries(
             }
             let result_row = latest_results.get(&id);
             let latest_verdict = result_row.and_then(|row| latest_verdicts.get(&row.id));
-            apply_task_review(
-                &mut task,
-                TaskReviewContext {
-                    result_row,
-                    open_result: open_results.remove(&id),
-                    latest_verdict,
-                    last_accepted_version: last_accepted.get(&id).copied(),
-                    space_name: space_name.as_deref(),
-                    settings: state.settings(),
-                },
-                &names,
-                true,
-            )?;
+            let context = TaskReviewContext {
+                result_row,
+                open_result: open_results.remove(&id),
+                latest_verdict,
+                last_accepted_version: last_accepted.get(&id).copied(),
+                used_by: used_by_name(result_row.and_then(|row| row.used_by_agent_id), &names)?,
+                space_name: space_name.as_deref(),
+                settings: state.settings(),
+            };
+            apply_task_review(&mut task, context, &names, true)?;
             task.flags.extend(blocked.remove(&id).into_iter().flatten());
             Ok(TaskSummary::from(task))
         })

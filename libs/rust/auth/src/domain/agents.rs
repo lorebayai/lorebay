@@ -662,6 +662,7 @@ pub(super) fn sign_in_tool(row: &agent_sign_in::Model) -> &str {
                 "cursor" => "cursor",
                 "copilot cli" => "copilot-cli",
                 "gemini cli" => "gemini-cli",
+                "antigravity" | "google antigravity" => "antigravity",
                 _ => "other",
             },
         )

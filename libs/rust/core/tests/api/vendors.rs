@@ -2,7 +2,7 @@ use lorebay_core::{VENDORS, VendorMark, VendorStrength, derive_vendor_mark};
 
 #[test]
 fn derive_vendor_mark_returns_expected_marks_across_strengths() {
-    assert_eq!(VENDORS.len(), 7);
+    assert_eq!(VENDORS.len(), 8);
     let cases = [
         (
             "ChatGPT App",
@@ -17,6 +17,13 @@ fn derive_vendor_mark_returns_expected_marks_across_strengths() {
             vec!["http://127.0.0.1:46137/callback".to_owned()],
             expected_mark(Some("claude"), "Claude", VendorStrength::Declared),
             "declared",
+        ),
+        (
+            "Google Antigravity",
+            None,
+            vec!["https://antigravity.google.com/oauth-callback".to_owned()],
+            expected_mark(Some("antigravity"), "Antigravity", VendorStrength::Verified),
+            "verified",
         ),
         (
             "Mixed Redirect ChatGPT",

@@ -18,7 +18,7 @@ use super::spaces::space_identity;
 use super::task_leases::{TaskTimers, agent_silent_flag, task_episodes_since};
 use super::task_links::load_task_links;
 use super::task_results::{ResultVersionContext, hydrate_results_for_tasks, result_version};
-use super::task_review::{TaskReviewContext, apply_task_review};
+use super::task_review::{TaskReviewContext, apply_task_review, used_by_name};
 use super::task_verdicts::{VerdictResultMeta, build_verdicts_by_result};
 use super::tasks::{
     apply_returned_task_reason, current_result_versions, goals_for, name_task_state_changer,
@@ -62,7 +62,7 @@ pub(super) async fn read_tasks(
         &[space],
         None,
         db_now,
-        state.settings().task_timers.claim_lease,
+        state.settings().core.task_timers.claim_lease,
     )
     .await?;
     let rows = TaskRepository::builder()
@@ -112,12 +112,12 @@ async fn project_tasks(
         space_name,
         now,
         episodes,
-        timers: &state.settings().task_timers,
+        timers: &state.settings().core.task_timers,
         settings: state.settings(),
     };
     let mut checkpoints = load_checkpoints(tx, &rows, &agents).await?;
     let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
-    let lease = state.settings().task_timers.claim_lease;
+    let lease = state.settings().core.task_timers.claim_lease;
     let tenant = rows.first().map(|row| row.tenant_id).unwrap_or_default();
     let mut links = load_task_links((state, None), tx, (tenant, &ids), (db_now, lease)).await?;
     let entries = rows
@@ -391,6 +391,7 @@ impl TaskResults {
         let latest = self.latest_verdicts.get(&row.id);
         if task.state == TaskState::Done {
             task.verdicts = self.verdicts.get(&row.id).cloned().unwrap_or_default();
+            let used_by = used_by_name(row.used_by_agent_id, &context.names)?;
             apply_task_review(
                 task,
                 TaskReviewContext {
@@ -398,6 +399,7 @@ impl TaskResults {
                     open_result: open_result.cloned(),
                     latest_verdict: latest,
                     last_accepted_version: last_accepted,
+                    used_by,
                     space_name: Some(&context.space_name),
                     settings: context.settings,
                 },

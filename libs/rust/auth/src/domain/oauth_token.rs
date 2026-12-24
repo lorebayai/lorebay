@@ -180,7 +180,7 @@ async fn exchange_code(
         .build()
         .count_non_ended_for_account_tenant(code.account_id, code.tenant_id)
         .await?;
-    if live_count >= u64::from(state.config.agent_sign_in_limit) {
+    if live_count >= u64::from(state.settings.agent_sign_in_limit) {
         let tenant_id = code.tenant_id.to_string();
         let tenant = tenants_by_id(&transaction, from_ref(&tenant_id))
             .await?
@@ -188,7 +188,7 @@ async fn exchange_code(
             .ok_or(TokenError::InvalidGrant)?;
         let kind = tenant_kind(&transaction, &tenant_id).await?;
         let namespace = namespace_name(kind, tenant.name).name;
-        let detail = too_many_sign_ins_sentence(state.config.agent_sign_in_limit, &namespace);
+        let detail = too_many_sign_ins_sentence(state.settings.agent_sign_in_limit, &namespace);
         let mut model: oauth_code::ActiveModel = code.into();
         model.exchanged_at = Set(Some(stored_time(now)?));
         model.agent_sign_in_id = Set(None);

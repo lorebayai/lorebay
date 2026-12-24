@@ -581,6 +581,8 @@ pub(super) enum SpaceTaskResult {
     TaskId,
     TenantId,
     UpdatedAt,
+    UsedAt,
+    UsedByAgentId,
     Version,
 }
 
@@ -955,6 +957,7 @@ pub(super) enum SpaceGoalFinding {
     PersonId,
     ReadingUnit,
     ReadingValue,
+    RoundId,
     SetsState,
     State,
     StateFindingId,
@@ -962,6 +965,42 @@ pub(super) enum SpaceGoalFinding {
     TenantId,
     Verdict,
     WordingVersion,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
+pub(super) enum SpaceGoalRound {
+    AgentId,
+    CreatedAt,
+    GoalId,
+    Headline,
+    Id,
+    Number,
+    PersonId,
+    PursuitId,
+    Table,
+    TenantId,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
+pub(super) enum SpaceGoalRoundDecision {
+    AlternativesRuledOut,
+    Choice,
+    DeadEnds,
+    Position,
+    Reason,
+    RoundId,
+    Table,
+    TenantId,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
+pub(super) enum SpaceGoalRoundFound {
+    EvidenceLink,
+    Position,
+    RoundId,
+    Table,
+    TenantId,
+    Words,
 }
 
 #[derive(DeriveIden, Clone, Copy)]

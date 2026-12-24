@@ -17,21 +17,21 @@ use futures_util::future::{BoxFuture, ready};
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
     ActorChannel, Allowance, AuditLog, CallContext, CallOperation, CallTarget, Caller, CallerError,
-    CallerPolicy, CallerResolver, Config, CreatedTask, LibraryState, MemberAddition, NewSpace,
-    NewTenant, OrgRole, PageOptions, PeopleListOptions, PeopleSort, Person, PersonAddOffer,
-    PersonAddVia, PersonChange, PersonDetails, PersonError, Preview, Refusal, RefusalKind,
-    RemovalConfirmation, RoleChange, SetupLinkSpaceOffer, SpaceAccessError, SpaceAdders,
-    SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError, SpaceMemberError, SpaceRole,
-    SpaceRoleCapInput, SpaceVisibility, Tenant, TenantDetails, TenantError, TenantInputError,
-    TenantKind, TenantSlug, Write, WriteAsk, WriteCall, WriteOperation, WriteScope, WriteSubject,
-    active_space_count_in, add_person, add_person_from_setup_link, add_setup_link_spaces_in,
-    add_space_member, archive_space, change_person, change_person_as, change_space,
-    change_space_hold, change_space_role_cap, change_tenant, count_private_spaces,
-    create_space_as_owner, create_task, create_tenant, default_entitlements, delete_tenant,
-    list_directory_people, list_namespace_tasks, list_people, list_spaces, lock_tenant_for_rename,
-    people_in_tenant, person_by_id, plan_task, preview_add_member, read_namespace, read_role,
-    read_space, release_tenant_slug, remove_person, remove_person_as, remove_space_member,
-    resolve_space, restore_space, tenant_slug_availability, tenants_by_id, tenants_by_slug,
+    CallerPolicy, CallerResolver, CreatedTask, LibraryState, MemberAddition, NewSpace, NewTenant,
+    OrgRole, PageOptions, PeopleListOptions, PeopleSort, Person, PersonAddOffer, PersonAddVia,
+    PersonChange, PersonDetails, PersonError, Preview, Refusal, RefusalKind, RemovalConfirmation,
+    RoleChange, Settings, SetupLinkSpaceOffer, SpaceAccessError, SpaceAdders, SpaceChanges,
+    SpaceError, SpaceHoldScope, SpaceInputError, SpaceMemberError, SpaceRole, SpaceRoleCapInput,
+    SpaceVisibility, Tenant, TenantDetails, TenantError, TenantInputError, TenantKind, TenantSlug,
+    Write, WriteAsk, WriteCall, WriteOperation, WriteScope, WriteSubject, active_space_count_in,
+    add_person, add_person_from_setup_link, add_setup_link_spaces_in, add_space_member,
+    archive_space, change_person, change_person_as, change_space, change_space_hold,
+    change_space_role_cap, change_tenant, count_private_spaces, create_space_as_owner, create_task,
+    create_tenant, default_entitlements, delete_tenant, list_directory_people,
+    list_namespace_tasks, list_people, list_spaces, lock_tenant_for_rename, people_in_tenant,
+    person_by_id, plan_task, preview_add_member, read_namespace, read_role, read_space,
+    release_tenant_slug, remove_person, remove_person_as, remove_space_member, resolve_space,
+    restore_space, tenant_slug_availability, tenants_by_id, tenants_by_slug,
     tenants_without_creator, write_once,
 };
 use lorebay_http::RecordedOutcome;
@@ -414,7 +414,7 @@ async fn tenant_keeps_only_so_many_old_slugs() {
         create(fixture, FIRST_TENANT_ID, "Acme", "acme")
             .await
             .unwrap();
-        for number in 1..=Config::default().kept_slugs_max.get() {
+        for number in 1..=Settings::default().kept_slugs_max.get() {
             let slug = format!("acme-{number}");
             rename(fixture, FIRST_TENANT_ID, &slug).await.unwrap();
         }

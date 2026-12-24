@@ -137,7 +137,10 @@ function ScopedQuestion({
       view={view}
       title={`“${question.title}”`}
       context={
-        <PersonLine name={question.asker} actor={view.actor(question.asker)}>
+        <PersonLine
+          name={question.asker}
+          actor={view.actor(question.asker, question.askerHarness)}
+        >
           {" "}
           asks · <bdi>{question.age}</bdi>
         </PersonLine>

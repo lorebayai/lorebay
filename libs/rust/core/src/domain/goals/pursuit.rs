@@ -56,8 +56,8 @@ impl<'a> From<PursuitTarget<'a>> for CallTarget<'a> {
 
 /// A goal's latest pursuit with the names its words need.
 pub(super) struct Pursuit {
-    row: space_goal_pursuit::Model,
-    agent: GoalAgent,
+    pub(super) row: space_goal_pursuit::Model,
+    pub(super) agent: GoalAgent,
     sponsor: String,
 }
 

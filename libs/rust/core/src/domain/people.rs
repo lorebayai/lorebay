@@ -297,15 +297,6 @@ pub async fn add_person(
     add_person_in_tenant(write, target, input).await
 }
 
-/// Adds the caller as a person in their tenant, asking the caller policy and Entitlements.
-pub async fn add_person_as(
-    write: &mut Write<'_>,
-    caller: &Caller,
-    input: PersonDetails,
-) -> Result<Person, PersonError> {
-    add_person_for(write, caller, caller.person_id(), input).await
-}
-
 /// Adds or restores a target person in the caller's tenant, authorizing and recording the acting person.
 /// The Host checks the actor's permission to add the target before calling this entry.
 pub async fn add_person_for(
@@ -313,8 +304,19 @@ pub async fn add_person_for(
     caller: &Caller,
     id: &str,
     input: PersonDetails,
+    offer: PersonAddOffer,
 ) -> Result<Person, PersonError> {
-    add_person_with_subject(write, caller, id, input, None).await
+    if matches!(offer.via, PersonAddVia::SetupLink { .. }) {
+        return Err(anyhow::anyhow!("Use add_person_from_setup_link for setup-link joins").into());
+    }
+    add_person_with_subject(
+        write,
+        caller,
+        id,
+        input,
+        Some(WriteSubject::AddPerson(offer)),
+    )
+    .await
 }
 
 /// Adds the joiner under the verified setup-link offer supplied by the server layer.

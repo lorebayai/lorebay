@@ -49,8 +49,8 @@ pub(super) async fn request(
         .verification_uri(verification_uri)
         .device_code(codes.device_code)
         .user_code(codes.user_code)
-        .expires_in(state.config.device_request_lifetime_seconds)
-        .interval(state.config.device_poll_interval_seconds)
+        .expires_in(state.settings.device_request_lifetime.as_secs())
+        .interval(state.settings.device_poll_interval.as_secs())
         .build();
     Ok((no_store_headers(), Json(body)).into_response())
 }

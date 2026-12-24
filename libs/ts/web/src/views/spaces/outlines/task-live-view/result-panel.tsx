@@ -83,7 +83,10 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
       view={view}
       title={scene.title}
       context={
-        <PersonLine name={scene.agent} actor={view.actor(scene.agent)}>
+        <PersonLine
+          name={scene.agent}
+          actor={view.actor(scene.agent, scene.harness)}
+        >
           {(address.version ?? version) && (
             <> · Version&nbsp;{address.version ?? version}</>
           )}
@@ -193,7 +196,7 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
                           {item.who && (
                             <PersonLine
                               name={item.who}
-                              actor={view.actor(item.who)}
+                              actor={view.actor(item.who, item.harness)}
                             >
                               {item.when &&
                                 item.when !== "says it passes" &&

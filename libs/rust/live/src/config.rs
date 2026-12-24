@@ -20,12 +20,12 @@ pub enum LiveBusBackend {
 pub struct Config {
     #[builder(default = LiveBusBackend::InProcess)]
     pub bus: LiveBusBackend,
-    /// Added to a page's read age to cover the trip of its stream request; below `replay_seconds`.
-    #[builder(default = DEFAULT_REPLAY_MARGIN_MS)]
-    pub replay_margin_ms: u64,
-    /// How long a process remembers what it heard, for a stream that opens late; at least 1.
-    #[builder(default = DEFAULT_REPLAY_SECONDS)]
-    pub replay_seconds: u64,
+    /// Added to a page's read age to cover the trip of its stream request; below `replay_seconds`, 2000 by default.
+    #[builder(default = None)]
+    pub replay_margin_ms: Option<u64>,
+    /// How long a process remembers what it heard, for a stream that opens late; positive, 30 by default.
+    #[builder(default = None)]
+    pub replay_seconds: Option<u64>,
 }
 
 /// Built replay window and margin for `Hub`.
@@ -55,13 +55,13 @@ impl Config {
     pub fn check(&self, group: &mut Group<'_>) -> Replay {
         let margin = group.count(
             "replay_margin_ms",
-            Some(self.replay_margin_ms),
+            self.replay_margin_ms,
             DEFAULT_REPLAY_MARGIN_MS,
             0..,
         );
         let window = group.count(
             "replay_seconds",
-            Some(self.replay_seconds),
+            self.replay_seconds,
             DEFAULT_REPLAY_SECONDS,
             1..,
         );
