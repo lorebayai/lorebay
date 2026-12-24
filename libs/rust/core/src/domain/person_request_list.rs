@@ -599,6 +599,7 @@ pub(super) async fn project_requests_at(
     let goals = request_goals(handle, rows).await?;
     let agent_counts = request_agent_counts(handle, caller, rows, (mode, now)).await?;
     let agents = request_agents(handle, tenant, reader, rows).await?;
+    let bare_agents = bare_request_agents(handle, tenant, reader, (&relays, rows, &agents)).await?;
     let vendor_marks = asker_vendor_marks(handle, state, tenant, rows, now).await?;
     let projection = RequestProjection {
         relays: &relays,
@@ -609,6 +610,7 @@ pub(super) async fn project_requests_at(
         now,
         approvals: &approvals,
         agents: &agents,
+        bare_agents: &bare_agents,
         vendor_marks: &vendor_marks,
         children: &children,
         versions: &versions,
@@ -759,6 +761,23 @@ async fn asker_vendor_marks(
         .await?)
 }
 
+async fn bare_request_agents(
+    handle: OperationHandle<'_>,
+    tenant: &str,
+    reader: Option<&Caller>,
+    (relays, rows, agents): (
+        &HashMap<Uuid, relay::Model>,
+        &[space_person_request::Model],
+        &HashMap<Uuid, String>,
+    ),
+) -> Result<HashMap<Uuid, String>, PersonRequestError> {
+    if reader.is_some_and(Caller::is_agent) && !relays.is_empty() {
+        request_agents(handle, tenant, None, rows).await
+    } else {
+        Ok(agents.clone())
+    }
+}
+
 async fn request_agents(
     handle: OperationHandle<'_>,
     tenant: &str,
@@ -818,6 +837,7 @@ struct RequestProjection<'a> {
     now: DateTime<Utc>,
     approvals: &'a [space_agent_approval::Model],
     agents: &'a HashMap<Uuid, String>,
+    bare_agents: &'a HashMap<Uuid, String>,
     vendor_marks: &'a HashMap<Uuid, AgentVendorMark>,
     children: &'a [(proposal::Model, Option<entry::Model>)],
     versions: &'a [version::Model],
@@ -1230,7 +1250,14 @@ impl RequestProjection<'_> {
                 .relays
                 .get(&verdict.id)
                 .zip(resolution_relay.clone())
-                .map(|(row, built)| VerdictRelayContext { row, built });
+                .map(|(row, built)| {
+                    Ok::<_, PersonRequestError>(VerdictRelayContext {
+                        bare_name: agent_name(self.bare_agents, row.agent_id)?,
+                        row,
+                        built,
+                    })
+                })
+                .transpose()?;
             return Ok(verdict_from_row(
                 verdict,
                 row.target_version,
@@ -1275,7 +1302,7 @@ impl RequestProjection<'_> {
         let Some(relay) = row.decision_id.and_then(|id| self.relays.get(&id)) else {
             return Ok(decision_channel(row));
         };
-        let agent = agent_name(self.agents, relay.agent_id)?;
+        let agent = agent_name(self.bare_agents, relay.agent_id)?;
         Ok(relay_channel(relay, &agent))
     }
 
@@ -1287,6 +1314,7 @@ impl RequestProjection<'_> {
             return Ok(None);
         };
         let name = agent_name(self.agents, relay.agent_id)?;
+        let bare = agent_name(self.bare_agents, relay.agent_id)?;
         let mapped_option = relay.mapped_option_id.and_then(|id| {
             let id = id.to_string();
             option_label(row, &id).map(|label| RelayOption { id, label })
@@ -1303,7 +1331,7 @@ impl RequestProjection<'_> {
                         .and_then(|id| self.tasks.get(&id))
                         .map(|task| {
                             format!(
-                                "relayed by {name}, which made {}",
+                                "relayed by {bare}, which made {}",
                                 format_key(KeyKind::Task, task.number)
                             )
                         })
@@ -1312,7 +1340,7 @@ impl RequestProjection<'_> {
         } else {
             (row.requester_agent_id == Some(relay.agent_id)).then(|| {
                 format!(
-                    "relayed by {name}, which raised {}",
+                    "relayed by {bare}, which raised {}",
                     format_key(KeyKind::Request, row.number.unwrap_or_default())
                 )
             })
@@ -1336,7 +1364,7 @@ impl RequestProjection<'_> {
         let Some(relay) = relay.filter(|_| hold.beaten_channel.as_deref() == Some("relay")) else {
             return Ok(decision_channel(row));
         };
-        let agent = agent_name(self.agents, relay.agent_id)?;
+        let agent = agent_name(self.bare_agents, relay.agent_id)?;
         Ok(relay_channel(relay, &agent))
     }
 

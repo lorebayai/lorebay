@@ -6,7 +6,7 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_names::agent_names_for_caller;
+use super::agent_names::{agent_names, agent_names_for_caller};
 use super::people::people_names;
 use super::person_request_list::{own_party_approval_mark, person};
 use super::request_relays::relay_channel;
@@ -131,6 +131,7 @@ struct Lookups {
     relays: Vec<space_request_relay::Model>,
     people: HashMap<String, String>,
     agents: HashMap<Uuid, String>,
+    bare_agents: HashMap<Uuid, String>,
 }
 
 impl Lookups {
@@ -245,7 +246,7 @@ impl Lookups {
 
     fn channel(&self, source: &ProvenanceSource, request: &request::Model) -> Option<String> {
         if let Some(relay) = self.relay(source) {
-            let agent = self.agents.get(&relay.agent_id);
+            let agent = self.bare_agents.get(&relay.agent_id);
             return Some(relay_channel(
                 relay,
                 agent.map_or("an agent", String::as_str),
@@ -313,9 +314,15 @@ async fn read_lookups(
     } else {
         HashMap::new()
     };
+    let bare_agents = if caller.is_agent() && !relays.is_empty() {
+        agent_names(transaction, &[space]).await?
+    } else {
+        agents.clone()
+    };
     Ok(Lookups {
         people: people_names(transaction, tenant, &people).await?,
         agents,
+        bare_agents,
         requests,
         proposals,
         relays,

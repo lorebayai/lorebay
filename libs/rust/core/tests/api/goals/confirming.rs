@@ -171,7 +171,7 @@ async fn confirm_goal_achieves_goal_and_ends_its_work() {
         assert_eq!(
             preview(&t, &f.person).await["effects"],
             json!([
-                "Takes Quill off G-1",
+                "Takes sam's Quill off G-1",
                 "cancels 1 planned task",
                 format!("tells {}'s agent", work.key)
             ])

@@ -16,7 +16,7 @@ use super::verifying::verifies;
 use super::words::api_time;
 use super::{GoalAgent, GoalError, GoalPursuer, GoalReleased, GoalWrite};
 use crate::domain::agent_members::AgentMembershipError;
-use crate::domain::agent_names::{agent_name, agent_names_for, agent_names_for_reader};
+use crate::domain::agent_names::{agent_name, agent_names_for_reader, qualified_agent_name};
 use crate::domain::id::primary_key;
 use crate::domain::notification_reads::format_month_day;
 use crate::domain::people::people_names;
@@ -24,7 +24,7 @@ use crate::domain::request_arrivals::NewArrival;
 use crate::domain::space_access::{
     AuthorizedSpace, READ_ROLES, WRITE_ROLES, check_space_membership,
 };
-use crate::domain::stored::{require_stored_id, stored_time};
+use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::domain::task_input::{TASK_REASON_MAX_CHARACTERS, validate_one_line};
 use crate::entity::{space_goal, space_goal_pursuit};
 use crate::operation::object_refs;
@@ -99,7 +99,7 @@ impl Pursuit {
         (goal.state == "active" && at >= goal.active_since).then(|| GoalReleased {
             words: format!(
                 "{} stopped working on {}: '{reason}'",
-                self.agent.name,
+                self.addressed_name,
                 goal_key(goal)
             ),
             reason: reason.clone(),
@@ -142,37 +142,33 @@ async fn latest_pursuits(
     let ids = unique_uuids(&rows.iter().map(|row| row.agent_id).collect::<Vec<_>>());
     let reader = caller.is_agent().then_some(caller);
     let agents = named_agents((tx, state), tenant, &unique_spaces, &ids, reader).await?;
-    let addressed = if caller.is_agent() {
-        HashMap::new()
-    } else {
-        agent_names_for(tx, tenant, &unique_spaces, caller.person_id()).await?
-    };
     let sponsors: Vec<_> = rows.iter().map(|row| row.sponsor_person_id).collect();
     let sponsors: Vec<_> = unique_uuids(&sponsors)
         .iter()
         .map(Uuid::to_string)
         .collect();
     let sponsors = people_names(tx, tenant, &sponsors).await?;
+    let reader_person = stored_id(caller.person_id());
     rows.into_iter()
         .map(|row| {
             let agent = agents
                 .get(&row.agent_id)
                 .ok_or_else(|| anyhow::anyhow!("Missing pursuit agent"))?;
+            let sponsor = sponsors
+                .get(&row.sponsor_person_id.to_string())
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("Missing pursuit sponsor"))?;
             let addressed_name = if caller.is_agent() {
                 agent.name.clone()
             } else {
-                addressed
-                    .get(&row.agent_id)
-                    .cloned()
-                    .unwrap_or_else(|| agent.name.clone())
+                let person =
+                    (Some(row.sponsor_person_id) != reader_person).then_some(sponsor.as_str());
+                qualified_agent_name(&agent.name, person)
             };
             let pursuit = Pursuit {
                 agent: agent.clone(),
                 addressed_name,
-                sponsor: sponsors
-                    .get(&row.sponsor_person_id.to_string())
-                    .cloned()
-                    .ok_or_else(|| anyhow::anyhow!("Missing pursuit sponsor"))?,
+                sponsor,
                 row,
             };
             Ok((pursuit.row.goal_id, pursuit))
@@ -451,7 +447,7 @@ async fn require_release(
     };
     Err(GoalError::RoleNotAllowed(format!(
         "Only {people} can take {} off {key}.",
-        pursuit.agent.name
+        pursuit.addressed_name
     )))
 }
 
@@ -676,5 +672,5 @@ pub(super) async fn pursuer_name(
     Ok(latest_pursuit(at, caller, goal)
         .await?
         .filter(|pursuit| pursuit.row.ended_at.is_none())
-        .map(|pursuit| (pursuit.agent.name, pursuit.row)))
+        .map(|pursuit| (pursuit.addressed_name, pursuit.row)))
 }

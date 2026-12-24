@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use crate::helpers::{
     Server, assert_problem, authorize_for, call, call_error, create_space, grant_org_admin,
     join_agent_in_space, list_page, login, namespace_path, namespace_space_path, request, task_key,
-    upload_ok, with_millis,
+    two_people, upload_ok, with_millis,
 };
 use crate::requests::person_requests::helpers::{proposal_path, requests_path};
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
@@ -1460,7 +1460,7 @@ async fn store_verdict_file(server: &Server, agent: &Value, task_id: &str, conte
 
 #[tokio::test]
 async fn claim_task_qualifies_other_persons_agent_with_same_name() {
-    let server = crate::helpers::two_people().await;
+    let server = two_people().await;
     let alice = server.tokens().await;
     let bob = login(&server, "bob").await;
     create_space(&server, &alice, "Team").await;
@@ -1483,7 +1483,7 @@ async fn claim_task_qualifies_other_persons_agent_with_same_name() {
 
 #[tokio::test]
 async fn claim_task_keeps_holder_name_bare_for_same_persons_other_agent() {
-    let server = crate::helpers::two_people().await;
+    let server = two_people().await;
     let alice = server.tokens().await;
     create_space(&server, &alice, "Team").await;
     let first = authorize_for(&server, &alice, "Claude Code").await;

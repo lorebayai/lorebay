@@ -13,7 +13,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_members::AgentMembershipError;
-use super::agent_names::{agent_name, agent_names_for_caller};
+use super::agent_names::{agent_name, agent_names};
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
 use super::person_request_apply::StepUpWait;
@@ -1584,7 +1584,7 @@ async fn check_state(
                 _ => "declined",
             },
             decision_name(write, row).await?,
-            decided_channel_words(write, caller, row).await?,
+            decided_channel_words(write, row).await?,
             row.decided_at
                 .map(|at| at.format("%H:%M").to_string())
                 .unwrap_or_default(),
@@ -1597,7 +1597,6 @@ async fn check_state(
 /// The row's decision channel in words, naming the agent that relayed it.
 async fn decided_channel_words(
     write: &Write<'_>,
-    caller: &Caller,
     row: &space_person_request::Model,
 ) -> Result<String, PersonRequestError> {
     let Some(decision) = row
@@ -1612,7 +1611,7 @@ async fn decided_channel_words(
         .peek(row.id, decision)
         .await?
         .ok_or_else(|| anyhow::anyhow!("Missing decision relay"))?;
-    let agents = agent_names_for_caller(write.transaction(), &[relay.space_id], caller).await?;
+    let agents = agent_names(write.transaction(), &[relay.space_id]).await?;
     Ok(relay_channel(&relay, &agent_name(&agents, relay.agent_id)?))
 }
 

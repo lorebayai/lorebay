@@ -39,7 +39,7 @@ pub enum TaskAccessError {
     Internal(#[from] anyhow::Error),
     #[error("Task not found")]
     NotFound,
-    #[error("{0}. Tell your person. To help, start a task of your own for your part.")]
+    #[error("{0}. {advice}", advice = HELD_ADVICE)]
     NotHolder(String),
     #[error("The space role does not allow this operation")]
     PermissionRequired,

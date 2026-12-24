@@ -234,9 +234,13 @@ async fn read_task_results_checks_membership_and_history_queries() {
     .await;
     let web =
         list_page(&server, &bob, &path, &[("include_results", "true")]).await["results"].clone();
+    let mut expected = with_millis(web["items"].clone());
+    for item in expected.as_array_mut().unwrap() {
+        item["agent_name"] = json!("alice's Research agent");
+    }
     assert_eq!(
         (&task["results"]["items"], &task["results"]["next_cursor"]),
-        (&with_millis(web["items"].clone()), &web["next_cursor"])
+        (&expected, &web["next_cursor"])
     );
     check_history_queries(&server, &viewer).await;
     space_member(&server, &person, Method::DELETE, "").await;

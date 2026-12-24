@@ -28,7 +28,7 @@ use crate::{
     ServerWordsInput, Write,
 };
 
-use super::agent_names::agent_names_for_caller;
+use super::agent_names::agent_names;
 use super::agent_waiting::{
     allow_waiting_space_policy, readable_waiting_spaces, waiting_words_input,
 };
@@ -813,7 +813,7 @@ async fn load_lookups(
     let expired_picks = apply_due_holds(tx, (&mut requests, &mut proposals), context.now).await?;
     let relays = load_missed_relays(tx, rows, &requests, &proposals).await?;
     let relay_spaces: Vec<_> = relays.values().map(|relay| relay.space_id).collect();
-    let agents = agent_names_for_caller(tx, &relay_spaces, caller).await?;
+    let agents = agent_names(tx, &relay_spaces).await?;
     let pending_approvals = load_pending_approvals(tx, context.person_id, rows, &requests).await?;
     let space_slugs = load_space_slugs(tx, rows, &requests, &tasks).await?;
     let names = load_people_names(

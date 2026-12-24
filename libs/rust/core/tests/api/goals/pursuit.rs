@@ -344,13 +344,13 @@ async fn release_goal_takes_owner_sponsor_and_pursuer_alone() {
                 &other,
                 "No",
                 "access.role_not_allowed",
-                "Only sam or alice can take Quill off G-1.",
+                "Only sam or alice can take sam's Quill off G-1.",
             ),
             (
                 &f.agent,
                 "No",
                 "goal.not_pursuer",
-                "Quill is working on G-1; no other agent can release it.",
+                "sam's Quill is working on G-1; no other agent can release it.",
             ),
             (&f.person, "", "validation.failed", ""),
         ] {
@@ -578,7 +578,7 @@ async fn goal_changes_and_drop_tell_the_pursuing_agent() {
 
 async fn assert_drop_tells(f: &Fixture, quill: &Caller) {
     let preview = drop_preview(f).await;
-    assert_eq!(preview.first().unwrap(), "Takes Quill off G-1");
+    assert_eq!(preview.first().unwrap(), "Takes sam's Quill off G-1");
     let before = read(&f.state, &f.person, "G-1").await.revision;
     let (state, clock) = clocked(f);
     drop_key(&state, &f.person, "G-1").await;

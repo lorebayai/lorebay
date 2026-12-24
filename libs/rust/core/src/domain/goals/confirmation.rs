@@ -14,6 +14,7 @@ use super::check_state::{Board, CLAIMED_PASS, PASSED};
 use super::words::{self, Names};
 use super::{GoalConfirmation, GoalError, GoalFinding, GoalNotYet, GoalRequest, GoalWaiting};
 use crate::domain::agent_members::and_list;
+use crate::domain::agent_names::qualified_agent_name;
 use crate::domain::id::primary_key;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::notification_reads::format_month_day;
@@ -115,17 +116,17 @@ impl StandingCheck {
             .map(|finding| (finding.source.by.id, finding.source.by.name.as_str()))
     }
 
-    /// Who the setting finding came from, such as `Quill (Codex) for Sam`.
-    pub fn source(&self) -> String {
+    /// Who the setting finding came from, in `reader_person`'s form (such as `Sam's Quill`).
+    pub fn source(&self, reader_person: Option<&str>) -> String {
         let Some(source) = self.setter.as_ref().map(|finding| &finding.source) else {
             return String::new();
         };
         let Some(sponsor) = &source.sponsor else {
             return source.by.name.clone();
         };
-        let vendor = source.vendor.as_ref();
-        let vendor = vendor.map_or_else(String::new, |vendor| format!(" ({vendor})"));
-        format!("{}{vendor} for {}", source.by.name, sponsor.name)
+        let person = (reader_person != Some(sponsor.id.to_string().as_str()))
+            .then_some(sponsor.name.as_str());
+        qualified_agent_name(&source.by.name, person)
     }
 
     pub fn evidence(&self) -> Vec<ConfirmEvidence> {
@@ -150,7 +151,7 @@ impl StandingCheck {
             .collect()
     }
 
-    fn listed(&self) -> AchievementCheck {
+    fn listed(&self, owner: Option<&str>) -> AchievementCheck {
         let evidence = self.evidence().into_iter().map(|item| {
             let label = item.label.split_whitespace().collect::<Vec<_>>().join(" ");
             match item.attached {
@@ -162,7 +163,7 @@ impl StandingCheck {
             key: self.check.key.clone(),
             wording: self.check.wording.clone(),
             evidence: evidence.collect(),
-            source: self.source(),
+            source: self.source(owner),
         }
     }
 }
@@ -399,7 +400,7 @@ pub(super) async fn not_yet_stands(
     Ok(!findings.iter().any(|finding| finding.created_at > at))
 }
 
-fn values(checks: &[StandingCheck]) -> AchievementValues {
+fn values(checks: &[StandingCheck], owner: Option<&str>) -> AchievementValues {
     let claimed = checks
         .iter()
         .filter(|check| check.claimant().is_some())
@@ -411,7 +412,7 @@ fn values(checks: &[StandingCheck]) -> AchievementValues {
         (claimed, _) => format!("{} {claimed} checks pass", claimants(checks)),
     };
     AchievementValues {
-        checks: checks.iter().map(StandingCheck::listed).collect(),
+        checks: checks.iter().map(|check| check.listed(owner)).collect(),
         head,
         claimed,
     }
@@ -473,7 +474,8 @@ async fn new_request(
 ) -> Result<space_person_request::Model, GoalError> {
     let space = goal.space_id.to_string();
     let (number, link_token) = next_identifiers(write.transaction(), &space).await?;
-    let values = values(checks);
+    let owner = goal.owner_person_id.to_string();
+    let values = values(checks, Some(&owner));
     let now = stored_time(write.now_millis()?)?;
     Ok(space_person_request::Model {
         id: primary_key(),
@@ -530,7 +532,8 @@ async fn refresh(
     checks: &[StandingCheck],
     touched: Option<i64>,
 ) -> Result<(), GoalError> {
-    let values = values(checks);
+    let owner = row.waits_on.map(|id| id.to_string());
+    let values = values(checks, owner.as_deref());
     let prompt = Some(values.label(None));
     let values = Some(json!(values));
     if touched.is_none() && row.prompt == prompt && row.values == values {

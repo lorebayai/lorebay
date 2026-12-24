@@ -1276,7 +1276,7 @@ def _request_line(item: dict[str, Any]) -> str:
     if not request:
         return f"- A request is waiting · open in Lorebay: {address}"
     agent, person = request.get("requester_agent_name"), request.get("requested_by", "")
-    asker = f"{agent} for {person}" if agent else person
+    asker = agent or person
     blocking = ["blocking"] if request.get("blocking") else []
     words = [request.get("verb", ""), f"asked by {asker}", *blocking, address]
     space_name, key = (request.get("space") or {}).get("name"), request.get("key")

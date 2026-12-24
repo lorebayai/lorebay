@@ -233,10 +233,10 @@ async fn call_get_knowledge_returns_approved_content_to_another_agent() {
         json!({"space_id":server.space_id(), "path":"Team/Convention"}),
     )
     .await;
-    assert_eq!(
-        entry,
-        with_millis(person_requests::entry(&server, &charlie, &knowledge_key(1)).await)
-    );
+    let mut expected =
+        with_millis(person_requests::entry(&server, &charlie, &knowledge_key(1)).await);
+    expected["provenance"]["written_by"]["agent"]["name"] = json!("alice's Proposing agent");
+    assert_eq!(entry, expected);
     assert_eq!(entry["content"], "Content");
     assert_eq!(entry["provenance"]["approved_by"]["name"], "bob");
     assert_eq!(
