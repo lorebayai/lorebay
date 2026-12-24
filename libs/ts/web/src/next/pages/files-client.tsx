@@ -217,6 +217,7 @@ export function FilesClient({
   url.search = new URLSearchParams({
     namespace: scene.namespace,
     space: scene.spaceSlug,
+    space_id: scene.spaceId,
     ...(query.task && { task: query.task }),
     ...(query.name && { name: query.name }),
     ...(!query.all && { latest: "1" }),
@@ -336,7 +337,7 @@ export function FilesClient({
         taskKey: task.key,
         title: task.title,
         href,
-        space: { id: scene.spaceId, name: space.name },
+        space: { id: result.space.id, name: space.name },
         goal: "",
         agent: { name: actor.name, letter: actor.letter, tone: actor.tone },
         file: {

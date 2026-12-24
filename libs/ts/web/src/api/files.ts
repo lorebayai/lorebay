@@ -233,7 +233,7 @@ export const listNamespaceResults = endpoint({
   input: z.object({
     namespace: z.string(),
     view: z.literal("results"),
-    space: z.string().optional(),
+    space_id: z.string().optional(),
     limit: z.number().int().min(1).max(100).optional(),
     cursor: z.string().optional(),
   }),

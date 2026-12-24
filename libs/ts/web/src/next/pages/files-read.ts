@@ -7,17 +7,24 @@ type Params = { namespace: string; space: string };
 
 export async function readFiles({
   latest,
+  space_id,
   ...query
-}: Params & { task?: string; name?: string; cursor?: string; latest?: "1" }) {
-  const { namespace, space } = query;
+}: Params & {
+  space_id: string;
+  task?: string;
+  name?: string;
+  cursor?: string;
+  latest?: "1";
+}) {
+  const { namespace } = query;
   const [answer, results] = await Promise.all([
     call(listSpaceFiles, { ...query, limit: 50 }),
     latest
       ? call(listNamespaceResults, {
           namespace,
           view: "results",
-          space,
-          // The 30-day chart counts what this read returns.
+          space_id,
+          // The API's largest page: a result without a stored file takes a place but draws no card.
           limit: 100,
         })
       : undefined,
