@@ -13,34 +13,36 @@ import type {
 import { peopleHref } from "../../views/people/members/model";
 import { auditAction } from "./audit-words";
 
-function namedPerson(
-  { id, name }: { id: string; name: string | null },
-  people: ReadonlyMap<string, Person>,
-): AuditPerson {
+function namedPerson({
+  id,
+  name,
+  former,
+}: {
+  id: string;
+  name: string | null;
+  former?: boolean;
+}): AuditPerson {
   if (name === null) return { id, name: "", former: true };
-  return people.get(id)?.removed_at ? { id, name, former: true } : { id, name };
+  return former ? { id, name, former } : { id, name };
 }
 
-function projectActor(
-  actor: AuditItem["actor"],
-  people: ReadonlyMap<string, Person>,
-): AuditActorRecord {
+function projectActor(actor: AuditItem["actor"]): AuditActorRecord {
   switch (actor.kind) {
     case "person":
-      return { kind: "person", person: namedPerson(actor.person, people) };
+      return { kind: "person", person: namedPerson(actor.person) };
     case "agent":
       return {
         kind: "agent",
         agent: {
           id: actor.agent.id,
           name: actor.agent.name ?? "Removed agent",
-          sponsor: namedPerson(actor.sponsor, people),
+          sponsor: namedPerson(actor.sponsor),
         },
       };
     case "token":
       return {
         kind: "token",
-        person: namedPerson(actor.person, people),
+        person: namedPerson(actor.person),
         token: {
           id: actor.token.id,
           name: actor.token.name ?? "removed token",
@@ -91,7 +93,11 @@ function projectTarget(
       : undefined;
     return {
       kind: "person",
-      person: namedPerson({ id: target.id, name: target.name ?? null }, people),
+      person: namedPerson({
+        id: target.id,
+        name: target.name ?? null,
+        former: target.former,
+      }),
       ...(href ? { href } : {}),
     };
   }
@@ -129,7 +135,7 @@ export function auditEvent(
     event_id: item.event_id,
     occurred_at: item.occurred_at,
     kind: item.kind,
-    actor: projectActor(item.actor, context.people),
+    actor: projectActor(item.actor),
     action: auditAction(item.kind),
     target: projectTarget(item, context),
   };

@@ -30,8 +30,8 @@ use utoipa::{IntoParams, OpenApi, ToSchema};
 use crate::entries::is_possible_kind;
 use crate::export::{CsvFilter, csv_export_response};
 use crate::present::{
-    AuditActor, AuditEventItem, AuditEventsPage, AuditNamedId, AuditSpace, AuditTarget,
-    HiddenAuditEvents, hydrate_audit_items,
+    AuditActor, AuditEventItem, AuditEventsPage, AuditNamedId, AuditPerson, AuditSpace,
+    AuditTarget, HiddenAuditEvents, hydrate_audit_items,
 };
 use crate::{
     AuditCursor, AuditQuery, AuditUpperBound, count_hidden_audit_entries, list_audit_entries,
@@ -64,6 +64,7 @@ pub fn openapi() -> Document {
         AuditEventItem,
         AuditActor,
         AuditNamedId,
+        AuditPerson,
         AuditTarget,
         AuditSpace,
         HiddenAuditEvents,

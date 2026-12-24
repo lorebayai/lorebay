@@ -20,6 +20,7 @@ use crate::entity::{
     space_tenant,
 };
 use crate::events::{FactsReader, moment_facts, target_scope_kind};
+use crate::repository::PersonRepository;
 use crate::{
     CallContext, CallTarget, Caller, CallerError, LibraryState, Tenant, TenantError, TenantKind,
     namespace_name, person_by_id, person_by_username, resolve_tenant_slug,
@@ -81,6 +82,9 @@ pub struct AuditTargetName {
 #[builder(field_defaults(setter(into)))]
 pub struct AuditNames {
     pub people: HashMap<Uuid, String>,
+    /// People who have left or been removed, named or not.
+    #[builder(default = HashSet::new())]
+    pub former: HashSet<Uuid>,
     pub spaces: HashMap<Uuid, (String, String)>,
     pub targets: HashMap<Uuid, AuditTargetName>,
     pub tenants: HashMap<Uuid, String>,
@@ -195,7 +199,8 @@ pub async fn read_audit_names(
     connection: &impl ConnectionTrait,
     request: &AuditNamesRequest<'_>,
 ) -> Result<AuditNames, DbErr> {
-    let mut people = read_people_names(connection, request.tenant_id, request.person_ids).await?;
+    let (mut people, former) =
+        read_people(connection, request.tenant_id, request.person_ids).await?;
     let mut spaces = read_space_names(connection, request.tenant_id, request.space_ids).await?;
     let (mut targets, parents) = read_target_names(connection, request).await?;
     let mut tenants = read_tenant_names(connection, request.tenant_id, request.tenant_ids).await?;
@@ -218,6 +223,7 @@ pub async fn read_audit_names(
     }
     Ok(AuditNames {
         people,
+        former,
         spaces,
         targets,
         tenants,
@@ -409,20 +415,30 @@ async fn read_facts(
     moment_facts(connection, &FactsReader::Audit { tenant_id }, event_ids).await
 }
 
-async fn read_people_names(
+async fn read_people(
     connection: &impl ConnectionTrait,
     tenant_id: Uuid,
     ids: &[Uuid],
-) -> Result<HashMap<Uuid, String>, DbErr> {
+) -> Result<(HashMap<Uuid, String>, HashSet<Uuid>), DbErr> {
     if ids.is_empty() {
-        return Ok(HashMap::new());
+        return Ok((HashMap::new(), HashSet::new()));
     }
-    let string_ids: Vec<String> = ids.iter().map(Uuid::to_string).collect();
-    let names = people_names(connection, &tenant_id.to_string(), &string_ids).await?;
-    names
+    let ids: Vec<String> = ids.iter().map(Uuid::to_string).collect();
+    let people = PersonRepository::builder()
+        .connection(connection)
+        .build()
+        .by_ids(&tenant_id.to_string(), &ids)
+        .await?;
+    let former = people
+        .iter()
+        .filter(|person| person.removed_at.is_some())
+        .map(|person| person.id)
+        .collect();
+    let names = people
         .into_iter()
-        .map(|(id, name)| Ok((require_stored_id(&id)?, name)))
-        .collect()
+        .map(|person| (person.id, person.name))
+        .collect();
+    Ok((names, former))
 }
 
 async fn read_space_names(

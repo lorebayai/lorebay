@@ -417,7 +417,7 @@ export const getSignInRequest = {
     }),
     person: named,
     tenant: scoped.nullish(),
-    namespaces: z.array(scoped).optional(),
+    namespaces: z.array(scoped.extend({ read_only: z.boolean() })).optional(),
     read_only: z.boolean(),
     posts: z.boolean(),
     posts_set_by: z.enum(["tool", "person"]).nullish(),
