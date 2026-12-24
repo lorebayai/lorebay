@@ -1141,7 +1141,7 @@ impl TryFrom<WaitingRequestsPage> for WaitingResponse {
     path = "/v1/namespaces/{namespace}/spaces/{space}/requests",
     operation_id = "list_requests",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         PageQuery,
         ListQuery,
@@ -1185,7 +1185,7 @@ pub(crate) async fn list<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}",
     operation_id = "get_request",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("request" = String, Path, description = "The request's key or ID"),
         OpeningQuery,
@@ -1223,7 +1223,7 @@ pub(crate) async fn read<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/propose",
     operation_id = "propose_knowledge",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
     ),
     request_body = SubmitRequest,
@@ -1313,7 +1313,7 @@ pub(crate) async fn submit<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/revisions",
     operation_id = "list_request_revisions",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("request" = String, Path, description = "The request's key or ID"),
         RevisionsQuery,
@@ -1356,7 +1356,7 @@ pub(crate) async fn revisions<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/revisions",
     operation_id = "revise_request",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("request" = String, Path, description = "The request's key or ID"),
     ),
@@ -1448,7 +1448,7 @@ pub(crate) async fn revise<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/approve",
     operation_id = "approve_knowledge",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("proposal" = String, Path, description = "The proposal UUID"),
     ),
@@ -1612,7 +1612,7 @@ impl From<anyhow::Error> for ApproveExit {
     path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/decline",
     operation_id = "decline_knowledge",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("proposal" = String, Path, description = "The proposal UUID"),
     ),
@@ -1705,7 +1705,7 @@ pub(crate) async fn decline<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/dismiss",
     operation_id = "dismiss_knowledge",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("proposal" = String, Path, description = "The proposal UUID"),
     ),
@@ -1797,7 +1797,7 @@ pub(crate) async fn dismiss<S: WebApiState>(
     operation_id = "list_waiting_requests",
     description = "People read their waiting, also_decide or, from a web session while inbox is released, inbox view. The inbox lists every request that waited on them, open or resolved in 90 days, newest or oldest by its open or resolved time as of as_of, paged by after or cursor. Agents read only waiting: admitted, policy-allowed spaces provide request summaries and canonical addresses; other spaces provide one unfiltered aggregate count. Shared-channel sign-ins receive generic request text and addresses without summaries; kind and agent filters and kind ordering are refused. Default agent order is Blocking first, then soonest due, then oldest. Text includes a separate also-decide count; cursors page items.",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         PageQuery,
         WaitingQuery,
     ),
@@ -1908,7 +1908,7 @@ pub(crate) async fn list_namespace<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/requests/{request}",
     operation_id = "get_namespace_request",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("request" = String, Path, description = "The request's key or ID"),
         OpeningQuery,
     ),
@@ -1941,7 +1941,7 @@ pub(crate) async fn read_namespace<S: WebApiState>(
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/withdraw", operation_id = "withdraw_request",
-    params(("namespace" = String, Path), ("space" = String, Path), ("request" = String, Path)), request_body = WithdrawRequest,
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path), ("request" = String, Path)), request_body = WithdrawRequest,
     responses(
         (status = 200, body = WithdrawResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1983,7 +1983,7 @@ pub(crate) async fn withdraw<S: WebApiState>(
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/requests/{request}/withdraw", operation_id = "withdraw_namespace_request",
-    params(("namespace" = String, Path),  ("request" = String, Path)), request_body = WithdrawRequest,
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"),  ("request" = String, Path)), request_body = WithdrawRequest,
     responses(
         (status = 200, body = WithdrawResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),

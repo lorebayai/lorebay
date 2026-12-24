@@ -7,7 +7,7 @@ use lorebay_core::{
     PersonChange, PersonDeparturePreview, PersonDetails, PersonError, Preview, RoleChange,
     TenantError, TenantKind, Write, WriteAsk, WriteOperation, WriteSubject, change_person_as,
     lock_tenant_for_person_change, person_by_id, preview_person_departure, remove_person_as,
-    resolve_tenant_slug,
+    resolve_tenant,
 };
 use lorebay_database::begin_read;
 use lorebay_http::{
@@ -275,7 +275,7 @@ async fn preview_removal(
         .allow_write_caller_policy(&tx, caller, WriteOperation::RemovePerson)
         .await??;
     check_locked_state(&tx, context).await?;
-    let namespace = resolve_tenant_slug(&tx, &context.namespace.slug).await?;
+    let namespace = resolve_tenant(&tx, &context.namespace.id).await?;
     if namespace.id != caller.tenant_id {
         return Err(PeopleError::NotFound);
     }

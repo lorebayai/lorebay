@@ -9,7 +9,7 @@ use lorebay_auth::{
     delete_org_tenant_checked_in_write, preview_delete_tenant,
 };
 use lorebay_core::{
-    Caller, CallerError, FreshAction, FreshAsk, FreshNeed, TenantError, resolve_tenant_slug,
+    Caller, CallerError, FreshAction, FreshAsk, FreshNeed, TenantError, resolve_tenant,
 };
 use lorebay_database::begin_read;
 use lorebay_http::{
@@ -80,7 +80,7 @@ pub(super) fn routes() -> Router<AppState> {
 }
 
 #[utoipa::path(get, path = "/v1/ref/namespaces/{namespace}/deletion-preview", operation_id = "org_deletion_preview",
-    params(("namespace" = String, Path)), responses(
+    params(("namespace" = String, Path, description = "The namespace's slug or ID")), responses(
         (status = 200, description = "The counts, host lines and optional refusal", body = DeletionPreviewResponse),
         (status = 401, description = "auth.unauthorized or an ended caller", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only or ref.admin_only", body = ProblemDocument, content_type = "application/problem+json"),
@@ -98,7 +98,7 @@ pub(super) async fn deletion_preview(
     let tx = begin_read(auth.database.connection())
         .await
         .map_err(TenantError::from)?;
-    let tenant = resolve_tenant_slug(&tx, &namespace).await?;
+    let tenant = resolve_tenant(&tx, &namespace).await?;
     let preview = preview_delete_tenant(&auth, &tx, &caller.library_caller(), &tenant.id)
         .await
         .map_err(deletion_problem)?;
@@ -117,7 +117,7 @@ pub(super) async fn deletion_preview(
 }
 
 #[utoipa::path(delete, path = "/v1/ref/namespaces/{namespace}", operation_id = "delete_org", request_body = ConfirmDeletion,
-    params(("namespace" = String, Path), ("Idempotency-Key" = String, Header, description = "Required UUIDv7")), responses(
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("Idempotency-Key" = String, Header, description = "Required UUIDv7")), responses(
         (status = 200, description = "The deletion outcome and tenant ID", body = DeletionResponse),
         (status = 401, description = "auth.unauthorized or an ended caller", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only, ref.admin_only or session.fresh_sign_in_required", body = ProblemDocument, content_type = "application/problem+json"),
@@ -154,7 +154,7 @@ pub(super) async fn delete_org(
     let tx = begin_read(auth.database.connection())
         .await
         .map_err(TenantError::from)?;
-    let tenant = match resolve_tenant_slug(&tx, &request.namespace).await {
+    let tenant = match resolve_tenant(&tx, &request.namespace).await {
         Ok(tenant) => tenant,
         Err(TenantError::NotFound) => {
             let (id, receipt) = find_unresolved_outcome(&tx, holder, &call, &request, received_at)

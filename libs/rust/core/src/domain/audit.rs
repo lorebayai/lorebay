@@ -23,7 +23,7 @@ use crate::events::{FactsReader, moment_facts, target_scope_kind};
 use crate::repository::PersonRepository;
 use crate::{
     CallContext, CallTarget, Caller, CallerError, LibraryState, Tenant, TenantError, TenantKind,
-    namespace_name, person_by_id, person_by_username, resolve_tenant_slug,
+    namespace_name, person_by_id, person_by_username, resolve_tenant,
 };
 
 /// Caller authorization and tenant identity for reading or exporting the audit log.
@@ -98,11 +98,11 @@ pub async fn check_audit_read(
     state: &LibraryState,
     transaction: &DatabaseTransaction,
     caller: &Caller,
-    slug: &str,
+    namespace: &str,
     person_filter: Option<&str>,
 ) -> Result<AuditContext, SpaceAccessError> {
     caller.person()?;
-    let tenant = resolve_tenant_slug(transaction, slug).await?;
+    let tenant = resolve_tenant(transaction, namespace).await?;
     if tenant.id != caller.tenant_id {
         return Err(TenantError::NotFound.into());
     }
@@ -119,16 +119,16 @@ pub async fn check_audit_export_write(
     state: &LibraryState,
     transaction: &DatabaseTransaction,
     caller: &Caller,
-    slug: &str,
+    namespace: &str,
     person_filter: Option<&str>,
 ) -> Result<(Caller, AuditContext), SpaceAccessError> {
-    check_audit_read(state, transaction, caller, slug, person_filter).await?;
+    check_audit_read(state, transaction, caller, namespace, person_filter).await?;
     let refreshed = state
         .refresh_caller(transaction, caller)
         .await
         .map_err(caller_lookup_error)?
         .ok_or(TenantError::NotFound)?;
-    let tenant = resolve_tenant_slug(transaction, slug).await?;
+    let tenant = resolve_tenant(transaction, namespace).await?;
     if tenant.id != refreshed.tenant_id {
         return Err(TenantError::NotFound.into());
     }

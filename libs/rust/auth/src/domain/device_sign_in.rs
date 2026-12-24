@@ -9,7 +9,7 @@ use anyhow::anyhow;
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
     CallTarget, Caller, CallerError, NamespaceIdentity, RecordRef, Refs, TenantError, Write,
-    WriteOperation, tenants_by_id,
+    WriteOperation, resolve_tenant, tenants_by_id,
 };
 use lorebay_database::{Database, begin_read};
 use lorebay_http::ApiTime;
@@ -324,8 +324,17 @@ pub(crate) async fn decide_device_request(
     }
     let account_id = person.account_id;
     let caller = device_decision_caller(state, account_id, &input, decision).await?;
-    let (row_id, keyed) =
-        device_decision_claim(state, account_id, &input, (decision, idempotency_key)).await?;
+    // A key binds the namespace the request resolved to, under whichever name it arrived.
+    let bound = (input.namespace.is_some() || matches!(decision, DeviceDecision::Approve))
+        .then(|| require_stored_id(&caller.tenant_id))
+        .transpose()?;
+    let (row_id, keyed) = device_decision_claim(
+        state,
+        (account_id, bound),
+        &input,
+        (decision, idempotency_key),
+    )
+    .await?;
     let result = run_device_decision(
         state,
         &caller,
@@ -364,11 +373,19 @@ async fn device_decision_caller(
 ) -> Result<Caller, DeviceError> {
     let read = begin_read(state.database.connection()).await?;
     let namespaces = active_account_namespaces(&read, account_id).await?;
+    let named = match input.namespace.as_deref() {
+        Some(reference) => match resolve_tenant(&read, reference).await {
+            Ok(tenant) => Some(tenant.id),
+            Err(TenantError::NotFound) => return Err(DeviceError::NamespaceNotFound),
+            Err(error) => return Err(error.into()),
+        },
+        None => None,
+    };
     read.commit().await?;
-    let target = if let Some(slug) = input.namespace.as_deref() {
+    let target = if let Some(tenant_id) = named {
         namespaces
             .into_iter()
-            .find(|namespace| namespace.tenant.slug == slug)
+            .find(|namespace| namespace.tenant.id == tenant_id)
             .ok_or(DeviceError::NamespaceNotFound)?
     } else {
         if matches!(decision, DeviceDecision::Approve) && namespaces.len() > 1 {
@@ -393,7 +410,7 @@ async fn device_decision_caller(
 
 async fn device_decision_claim(
     state: &AuthState,
-    account_id: Uuid,
+    (account_id, tenant_id): (Uuid, Option<Uuid>),
     input: &DeviceVerification,
     (decision, idempotency_key): (DeviceDecision, Option<IdempotencyKey>),
 ) -> Result<(Option<Uuid>, Option<KeyedWrite>), DeviceError> {
@@ -429,9 +446,10 @@ async fn device_decision_claim(
         let call = RouteCall::builder()
             .method("POST")
             .route("/v1/me/device-requests/{user_code}")
+            .tenant_id(tenant_id)
             .object_ids([row_id])
             .build();
-        let request = serde_json::json!({ "decision": decision, "namespace": input.namespace });
+        let request = serde_json::json!({ "decision": decision });
         let digest = RequestDigest::of(&call, &request).map_err(anyhow::Error::from)?;
         Ok::<_, DeviceError>(
             KeyedWrite::builder()

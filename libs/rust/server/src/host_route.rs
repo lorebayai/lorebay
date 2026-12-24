@@ -62,9 +62,9 @@ pub trait ConfirmLinkPage: Send + Sync {
 #[builder(field_defaults(setter(into)))]
 pub struct HostRoute {
     pub listener: Listener,
-    /// For namespace paths, handlers use `lorebay_core::resolve_caller_namespace` to return not
-    /// found for a missing slug, a nonmember, or a namespace outside the CLI sign-in's binding,
-    /// even when the caller belongs to both namespaces.
+    /// For namespace paths, handlers use `lorebay_core::resolve_caller_namespace`, which takes a
+    /// slug or ID and returns not found for a missing one, a nonmember, or a namespace outside the
+    /// CLI sign-in's binding, even when the caller belongs to both namespaces.
     pub path: &'static str,
     pub router: Router<AppState>,
     #[builder(default = RouteLimits::builder().build())]

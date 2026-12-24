@@ -148,7 +148,7 @@ pub(crate) async fn get_sign_in_request(
     path = "/v1/namespaces/{namespace}/sign-ins",
     operation_id = "create_sign_in",
     description = "The resource, when given, must resolve to the namespace in the path.",
-    params(("namespace" = String, Path, description = "The namespace's slug")),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID")),
     request_body = SignInDecisionRequest,
     responses(
         (status = 200, description = "Sign-in canceled", body = SignInDecisionResponse),
@@ -668,7 +668,7 @@ fn hand_off_details(
     get,
     path = "/v1/namespaces/{namespace}/links/{token}",
     operation_id = "get_link",
-    params(("namespace" = String, Path), ("token" = String, Path)),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("token" = String, Path)),
     responses(
         (status = 200, body = Object),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
