@@ -78,8 +78,8 @@ SSL_CERT_FILE=/path/to/bundle.pem agy
 `agy` runs no session start when a conversation is resumed or compacted. If the
 agent doesn't fetch it then, ask it to call `get_session_start`.
 
-In `agy`'s sandbox on macOS, `lorebay` can't use the agent's sign-in; the agent
-uses Lorebay's tools instead.
+In `agy`'s sandbox, `lorebay` can't use the agent's sign-in; the agent uses
+Lorebay's tools instead.
 
 ## Commands
 
