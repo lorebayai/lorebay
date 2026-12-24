@@ -401,7 +401,7 @@ struct ToolResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     document_host: Option<String>,
-    /// Where a hand-off's sign-in returns to.
+    /// The redirect address the server checked for the sign-in.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     redirect_uri: Option<String>,
@@ -488,7 +488,7 @@ impl From<SignInRequestDetails> for SignInRequestResponse {
                     .version(details.authorization.software_version)
                     .vendor(VendorResponse::from(details.authorization.vendor))
                     .document_host(details.authorization.document_host)
-                    .redirect_uri(None)
+                    .redirect_uri(details.authorization.redirect_uri)
                     .build(),
             )
             .person(
