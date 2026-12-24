@@ -143,10 +143,9 @@ impl SetupLinkError {
             Self::InvalidSpaces => message!(messages, "auth-validation-failed-setup-link-spaces"),
             Self::NotOffered { org } => setup_links_not_offered_message(org),
             Self::Person(error) => error.message(),
-            Self::PersonalNamespace { name } => TenantError::PersonalNamespace {
-                name: name.clone(),
+            Self::PersonalNamespace { name } => {
+                TenantError::PersonalNamespace { name: name.clone() }.message()
             }
-            .message(),
             Self::TooManySpaces { limit } => message!(
                 messages,
                 "auth-validation-failed-setup-link-too-many-spaces",

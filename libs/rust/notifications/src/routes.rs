@@ -801,9 +801,12 @@ fn inbox_problem(error: InboxReadError, operation: &'static str) -> AuthProblem 
         InboxReadError::InvalidAfter => {
             validation_failed(vec![invalid_field("after", "invalid", update_id_message())]).into()
         }
-        InboxReadError::InvalidCode => {
-            validation_failed(vec![invalid_field("update", "invalid", update_id_message())]).into()
-        }
+        InboxReadError::InvalidCode => validation_failed(vec![invalid_field(
+            "update",
+            "invalid",
+            update_id_message(),
+        )])
+        .into(),
         InboxReadError::InvalidCursor => validation_failed(vec![invalid_field(
             "cursor",
             "invalid",

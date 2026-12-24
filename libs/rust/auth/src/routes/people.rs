@@ -380,10 +380,12 @@ fn validate_patch_body(
     kind: TenantKind,
 ) -> Result<ChangePersonBody, ProblemResponse> {
     if object.is_empty() {
-        return Err(
-            validation_failed(vec![invalid_field("body", "invalid", name_or_role_message())])
-                .into(),
-        );
+        return Err(validation_failed(vec![invalid_field(
+            "body",
+            "invalid",
+            name_or_role_message(),
+        )])
+        .into());
     }
     let mut name = None;
     let mut role = None;

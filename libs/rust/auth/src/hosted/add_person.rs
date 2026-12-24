@@ -69,10 +69,9 @@ impl AddOrgPersonError {
             Self::Caller(error) => error.message(),
             Self::Internal(_) | Self::NotFound => Message::default(),
             Self::Person(error) => error.message(),
-            Self::PersonalNamespace { name } => TenantError::PersonalNamespace {
-                name: name.clone(),
+            Self::PersonalNamespace { name } => {
+                TenantError::PersonalNamespace { name: name.clone() }.message()
             }
-            .message(),
             Self::RoleNotAllowed { tenant_name } => message!(
                 messages,
                 "auth-access-role-not-allowed-add",

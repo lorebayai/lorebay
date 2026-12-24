@@ -37,7 +37,9 @@ use crate::repository::account_change::AccountChangeRepository;
 use crate::repository::account_identity::AccountIdentityRepository;
 use crate::repository::account_password::AccountPasswordRepository;
 use crate::repository::account_person::{AccountPersonRepository, PersonLookupRow};
-use crate::{AddOrgPersonError, AuthState, PeopleSource, SetupLinkJoined, VerifiedCaller, messages};
+use crate::{
+    AddOrgPersonError, AuthState, PeopleSource, SetupLinkJoined, VerifiedCaller, messages,
+};
 
 const PEOPLE_ROUTE: &str = "/v1/namespaces/{namespace}/people";
 
@@ -119,10 +121,9 @@ impl PersonAddError {
             Self::Database(_) | Self::Internal(_) | Self::NotFound => Message::default(),
             Self::Idempotency(error) => error.message(),
             Self::Person(error) => error.message(),
-            Self::PersonalNamespace { name } => TenantError::PersonalNamespace {
-                name: name.clone(),
+            Self::PersonalNamespace { name } => {
+                TenantError::PersonalNamespace { name: name.clone() }.message()
             }
-            .message(),
             Self::RoleNotAllowed { tenant_name } => message!(
                 messages,
                 "auth-access-role-not-allowed-server-add",
