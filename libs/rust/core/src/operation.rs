@@ -532,6 +532,14 @@ pub struct LibraryState {
     rate_limits: Arc<dyn RateLimitStore>,
     hash_key: HashKey,
     pub(crate) search_slots: Arc<Semaphore>,
+    departures: Departures,
+}
+
+/// What a read does with an agent's waiting departure notice.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Departures {
+    Deliver,
+    Keep,
 }
 
 enum ReadFailure<E> {
@@ -600,6 +608,7 @@ impl LibraryState {
             rate_limits,
             hash_key,
             search_slots: Arc::new(Semaphore::new(SEARCH_SLOTS)),
+            departures: Departures::Deliver,
             settings: Arc::new(settings),
             caller: interfaces.caller,
             caller_policy: interfaces.caller_policy,
@@ -719,6 +728,14 @@ impl LibraryState {
 
     pub fn settings(&self) -> &LibrarySettings {
         &self.settings
+    }
+
+    /// This state for a request the agent may not read: no read delivers its departure notice.
+    pub fn keeping_departures(&self) -> Self {
+        Self {
+            departures: Departures::Keep,
+            ..self.clone()
+        }
     }
 
     /// Reads the Host's namespace permissions in an existing transaction, without opening another one.
@@ -1116,7 +1133,8 @@ impl LibraryState {
                 read(handle, prepared).await.map_err(ReadFailure::Operation)
             })
             .await;
-        if caller.agent.is_some()
+        if self.departures == Departures::Deliver
+            && caller.agent.is_some()
             && !no_space_exempt(operation)
             && matches!(
                 &result,

@@ -938,7 +938,7 @@ pub(super) async fn erased_version(
         .map(|tombstone| ErasedFileVersion { number, tombstone }))
 }
 
-async fn version_erasure(
+pub(super) async fn version_erasure(
     db: &impl ConnectionTrait,
     row: &version::Model,
 ) -> Result<Option<String>, StorageError> {

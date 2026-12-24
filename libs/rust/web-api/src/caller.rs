@@ -20,7 +20,15 @@ impl<S: WebApiState> FromRequestParts<S> for ApiCaller {
             .caller_resolver()
             .resolve(&parts.headers, &parts.extensions)
             .await
-            .map_err(verification_error)?
+            .map_err(|error| match error.downcast::<TenantError>() {
+                Ok(error) => WebApiError::from(error),
+                Err(error) => match error.downcast::<CallerError>() {
+                    Ok(error) => WebApiError::from(error),
+                    Err(error) => {
+                        WebApiError::internal(error.as_ref(), "caller verification failed")
+                    }
+                },
+            })?
             .ok_or(WebApiError::Unauthorized)?;
         lorebay_core::record_agent_call(state.library(), &caller)
             .await
@@ -31,15 +39,5 @@ impl<S: WebApiState> FromRequestParts<S> for ApiCaller {
             *slot.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(caller.clone());
         }
         Ok(Self(caller))
-    }
-}
-
-pub(crate) fn verification_error(error: anyhow::Error) -> WebApiError {
-    match error.downcast::<TenantError>() {
-        Ok(error) => WebApiError::from(error),
-        Err(error) => match error.downcast::<CallerError>() {
-            Ok(error) => WebApiError::from(error),
-            Err(error) => WebApiError::internal(error.as_ref(), "caller verification failed"),
-        },
     }
 }

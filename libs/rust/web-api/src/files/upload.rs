@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use axum::Json;
 use axum::extract::{FromRequestParts, Path, Query, Request, State};
 use axum::http::request::Parts;
@@ -7,12 +5,12 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::{StreamExt, TryStreamExt};
 use lorebay_core::resolve_caller_namespace as read_namespace;
-use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_core::{
-    Caller, FileAt, StartedAgentFile, StorePart, StoreReport, complete_agent_file, find_repeat,
-    prepare_agent_file_report, put_agent_file_part, read_started_agent_file, resolve_path_target,
-    upload_address_caller,
+    AgentFileError, Caller, FileAt, LibraryState, StartedAgentFile, StorePart, StoreReport,
+    TenantError, complete_agent_file, find_repeat, prepare_agent_file_report, put_agent_file_part,
+    read_started_agent_file, resolve_path_target, upload_address_caller,
 };
+use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::WriteOutcome;
 use lorebay_http::{AUTH_UNAUTHORIZED, malformed};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
@@ -25,7 +23,6 @@ use uuid::Uuid;
 
 use super::start::FileAnswer;
 use crate::WebApiState;
-use crate::caller::verification_error;
 use crate::extract::{ApiPath, ApiQuery, NamespaceCaller};
 use crate::idempotency::keyed_write;
 use crate::problems::ApiProblem;
@@ -52,8 +49,11 @@ pub(super) struct UploadQuery {
     key: Option<String>,
 }
 
-/// Who sends a part: the bearer token's agent, or else the one the address's key stands for.
-pub(super) struct UploadCaller(Caller);
+/// Who sends a part: a bearer token's caller, or else the one the address's key stands for.
+pub(super) enum UploadCaller {
+    Address(Caller),
+    Token(Caller),
+}
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -104,27 +104,28 @@ struct UploadProgress {
 )]
 pub(super) async fn upload<S: WebApiState>(
     State(state): State<S>,
-    UploadCaller(caller): UploadCaller,
+    sender: UploadCaller,
     ApiPath(path): ApiPath<FilePath>,
     ApiQuery(query): ApiQuery<UploadQuery>,
     request: Request,
 ) -> Result<Response, ApiProblem> {
+    let (UploadCaller::Address(caller) | UploadCaller::Token(caller)) = &sender;
     let at = FileAt {
         space: &path.space,
         file: &path.file,
     };
     match (query.offset, query.sent) {
         (Some(offset), None) => {
-            let _slot = state.upload_slots().take(&caller)?;
+            let _slot = state.upload_slots().take(caller)?;
             let body = request
                 .into_body()
                 .into_data_stream()
                 .map_err(|error| StorageError::Other(error.into()))
                 .boxed();
             let progress = put_agent_file_part(
-                state.library(),
+                &sender.library(state.library()),
                 state.file_streams(),
-                &caller,
+                caller,
                 StorePart {
                     at,
                     store: &query.store,
@@ -132,15 +133,38 @@ pub(super) async fn upload<S: WebApiState>(
                 },
                 body,
             )
-            .await?;
+            .await
+            .map_err(|error| sender.refusal(error))?;
             Ok(Json(UploadProgress {
                 outcome: WriteOutcome::Done,
                 received: progress.received,
             })
             .into_response())
         }
-        (None, Some(sent)) => report(&state, &caller, (&path, &query, sent), request).await,
+        (None, Some(sent)) => report(&state, caller, (&path, &query, sent), request).await,
         _ => Err(malformed().into()),
+    }
+}
+
+impl UploadCaller {
+    /// The address's request may go unread, so its reads leave the agent's departure notice.
+    fn library(&self, state: &LibraryState) -> LibraryState {
+        match self {
+            Self::Address(_) => state.keeping_departures(),
+            Self::Token(_) => state.clone(),
+        }
+    }
+
+    /// A refusal of who may act can name people, so the address answers each with one sentence.
+    fn refusal(&self, error: AgentFileError) -> ApiProblem {
+        let code = error.code();
+        let about_bytes = ["file.", "server.", "storage.", "validation."]
+            .iter()
+            .any(|kind| code.starts_with(kind));
+        match self {
+            Self::Address(_) if !about_bytes => dead_address(),
+            _ => error.into(),
+        }
     }
 }
 
@@ -149,10 +173,12 @@ impl<S: WebApiState> FromRequestParts<S> for UploadCaller {
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Response> {
         match address_key(parts) {
-            Some((store, key)) => key_caller(parts, state, (&store, &key)).await.map(Self),
+            Some((store, key)) => key_caller(parts, state, (&store, &key))
+                .await
+                .map(Self::Address),
             None => NamespaceCaller::from_request_parts(parts, state)
                 .await
-                .map(|NamespaceCaller(caller)| Self(caller)),
+                .map(|NamespaceCaller(caller)| Self::Token(caller)),
         }
     }
 }
@@ -173,25 +199,33 @@ async fn key_caller<S: WebApiState>(
     state: &S,
     (store, key): (&str, &str),
 ) -> Result<Caller, Response> {
-    let caller = upload_address_caller(state.library(), store, key)
+    let Ok(Path((namespace, space, file))) =
+        Path::<(String, String, String)>::from_request_parts(parts, state).await
+    else {
+        return Err(dead_address().into_response());
+    };
+    let at = FileAt {
+        space: &space,
+        file: &file,
+    };
+    let caller = upload_address_caller(state.library(), at, store, key)
         .await
-        .map_err(|error| verification_error(error).into_response())?
-        .ok_or_else(|| {
-            ApiProblem::new(
-                AUTH_UNAUTHORIZED,
-                "This upload address no longer works. Start the upload again.",
-            )
-            .into_response()
+        .map_err(|error| ApiProblem::internal(error.as_ref()).into_response())?
+        .ok_or_else(|| dead_address().into_response())?;
+    read_namespace(state.library(), &caller, &namespace)
+        .await
+        .map_err(|error| match error {
+            TenantError::Caller(_) | TenantError::NotFound => dead_address().into_response(),
+            error => ApiProblem::from(error).into_response(),
         })?;
-    let slug = Path::<HashMap<String, String>>::from_request_parts(parts, state)
-        .await
-        .ok()
-        .and_then(|Path(mut path)| path.remove("namespace"))
-        .ok_or_else(|| ApiProblem::not_found().into_response())?;
-    read_namespace(state.library(), &caller, &slug)
-        .await
-        .map_err(|error| ApiProblem::from(error).into_response())?;
     Ok(caller)
+}
+
+fn dead_address() -> ApiProblem {
+    ApiProblem::new(
+        AUTH_UNAUTHORIZED,
+        "This upload address no longer works. Start the upload again.",
+    )
 }
 
 async fn empty_report(request: Request) -> Result<(), ApiProblem> {
