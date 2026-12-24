@@ -5,22 +5,23 @@ import type { PinnedRecord } from "@lorebay/ui/pinned";
 import type { SinceYouLookedCounts } from "@lorebay/ui/since-you-looked";
 import "server-only";
 
-import { getSpaceUnseenCounts } from "../../api/catch-up";
+import { getSpaceUnseenCounts, listFeed } from "../../api/catch-up";
 import { listNamespaceResults } from "../../api/files";
 import { listSpacePins } from "../../api/pins";
 import { listSpaceRequestRows } from "../../api/requests";
 import { listTasks, type TaskSummary } from "../../api/tasks";
-import { routePath, type RouteId } from "../../routes";
+import type { RouteId } from "../../routes";
 import { call } from "../../server/caller";
+import { readFrameTimeZone } from "../../server/frame";
 import { walkMembers } from "../../server/people-data";
+import { basedRouteHref } from "../../shell/route-navigation";
 import { ageText } from "../../views/spaces/requests/request";
 import {
   fileKindName,
   fileNameKind,
   sizeText,
 } from "../../views/spaces/tasks/task-page/files-model";
-import type { OverviewSource } from "../../widgets";
-import { readFeed } from "./feed-data";
+import { changeIds, type OverviewSource } from "../../widgets";
 import {
   calendarDayInZone,
   fileVersionHref,
@@ -38,7 +39,6 @@ export type OverviewContext = {
   userId: string;
   personId: string;
   space: { id: string; slug: string; name: string };
-  timeZone: string;
   locale: string;
   webBase: string;
   nowMs: number;
@@ -50,8 +50,8 @@ function page(
   route: RouteId,
   params?: { key: string } | { path: string },
 ) {
-  const path = routePath(route, { namespace, space: space.slug, ...params });
-  return new URL(path.slice(1), webBase.replace(/\/?$/u, "/")).href;
+  const scope = { namespace, space: space.slug, ...params };
+  return basedRouteHref(webBase, route, scope) ?? "";
 }
 
 function age({ t, nowMs }: OverviewContext, iso: string) {
@@ -64,25 +64,25 @@ function agentMark(id: string, name: string) {
   return { id, name, letter, tone };
 }
 
-async function walkRequests({ namespace, space }: OverviewContext) {
-  const rows = [];
+/** Every page of a list, so no count or list stops at the first. */
+async function walk<Item>(
+  read: (
+    cursor?: string,
+  ) => Promise<{ items: Item[]; next_cursor: string | null }>,
+) {
+  const items: Item[] = [];
   let cursor: string | undefined;
   do {
-    const answer = await call(listSpaceRequestRows, {
-      namespace,
-      space: space.id,
-      status: "pending",
-      limit: 100,
-      cursor,
-    });
-    rows.push(...answer.items);
+    const answer = await read(cursor);
+    items.push(...answer.items);
     cursor = answer.next_cursor ?? undefined;
   } while (cursor);
-  return rows;
+  return items;
 }
 
 async function readWaiting(context: OverviewContext) {
-  const { t, timeZone } = context;
+  const { t, namespace, space, nowMs } = context;
+  const timeZone = await readFrameTimeZone();
   const scope = {
     namespace: context.namespace,
     namespaceId: context.namespaceId,
@@ -94,7 +94,15 @@ async function readWaiting(context: OverviewContext) {
     hourCycle: "h23",
     timeZone,
   });
-  const rows = await walkRequests(context);
+  const rows = await walk((cursor) =>
+    call(listSpaceRequestRows, {
+      namespace,
+      space: space.id,
+      status: "pending",
+      limit: 100,
+      cursor,
+    }),
+  );
   return rows.map((row) => {
     const view = requestView(t, row, scope, context.nowMs);
     // A row names its target beside these words, so they must not repeat it.
@@ -106,13 +114,17 @@ async function readWaiting(context: OverviewContext) {
     return {
       request: { ...view, question, target },
       waitsOnId: row.waits_on?.id,
+      // The server lists a decision here only for a reader who may take it.
+      canDecide: row.decisions.length > 0,
       href: page(context, "request", { key: row.key ?? row.id }),
-      due: row.due
-        ? {
-            day: calendarDayInZone(row.due, timeZone),
-            time: clock.format(new Date(row.due)),
-          }
-        : undefined,
+      // A deadline that has passed is no longer coming.
+      due:
+        row.due && Date.parse(row.due) > nowMs
+          ? {
+              day: calendarDayInZone(row.due, timeZone),
+              time: clock.format(new Date(row.due)),
+            }
+          : undefined,
     };
   });
 }
@@ -178,6 +190,10 @@ async function readTasks(context: OverviewContext) {
     ),
     // With more live tasks than these, an agent without one here may have one.
     complete: live.every(({ next_cursor }) => !next_cursor),
+    // Agents in any task, known only when no group has more.
+    tasked: groups.every(({ next_cursor }) => !next_cursor)
+      ? items.flatMap((task) => [task.agent_id, task.planner_agent_id])
+      : undefined,
   };
 }
 
@@ -201,6 +217,7 @@ async function readMembers(context: OverviewContext) {
 
 async function readResults(context: OverviewContext) {
   const { namespace, space, webBase } = context;
+  const timeZone = await readFrameTimeZone();
   const { items } = await call(listNamespaceResults, {
     namespace,
     view: "results",
@@ -246,18 +263,10 @@ async function readResults(context: OverviewContext) {
       waitsOnId: result.waits_on_you ? context.personId : undefined,
       age: delivered.label,
       ageMinutes: delivered.minutes,
-      deliveredOn: calendarDayInZone(result.delivered_at, context.timeZone),
+      deliveredOn: calendarDayInZone(result.delivered_at, timeZone),
     };
   });
 }
-
-const changeIds = {
-  goal_updates: "goal",
-  results: "result",
-  answers: "answer",
-  knowledge: "knowledge",
-  people_and_live_views: "people-and-live-views",
-} as const;
 
 async function readSeen({
   namespace,
@@ -273,11 +282,13 @@ async function readSeen({
 }
 
 async function readActivity(context: OverviewContext) {
-  const { items } = await readFeed(
-    { namespace: context.namespace, space: context.space.id, kind: [] },
-    false,
-    false,
-  );
+  const { items } = await call(listFeed, {
+    namespace: context.namespace,
+    space: context.space.id,
+    kind: [],
+    // The most rows any size draws.
+    limit: 8,
+  });
   return items.map(({ id, record, lines }) => {
     const actor = lines[0]?.actor;
     const name = actor?.name ?? "";
@@ -305,11 +316,14 @@ async function readActivity(context: OverviewContext) {
 }
 
 async function readPins(context: OverviewContext) {
-  const { items } = await call(listSpacePins, {
-    namespace: context.namespace,
-    space: context.space.id,
-    limit: 100,
-  });
+  const items = await walk((cursor) =>
+    call(listSpacePins, {
+      namespace: context.namespace,
+      space: context.space.id,
+      limit: 100,
+      cursor,
+    }),
+  );
   return items.flatMap(({ target, version, newer }): PinnedRecord | never[] => {
     const record = {
       id: target.id,

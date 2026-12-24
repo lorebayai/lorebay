@@ -118,13 +118,16 @@ export const overviewWidgets: Readonly<
 };
 
 // The counts read's kinds, in the order Since you looked draws them.
-export const changeKinds = [
-  "goal_updates",
-  "results",
-  "answers",
-  "knowledge",
-  "people_and_live_views",
-];
+/** The view's name for each kind of change the Web API counts. */
+export const changeIds = {
+  goal_updates: "goal",
+  results: "result",
+  answers: "answer",
+  knowledge: "knowledge",
+  people_and_live_views: "people-and-live-views",
+};
+
+export const changeKinds = Object.keys(changeIds);
 
 /** The only mapping between the Web API's widget codes and the view's kinds. */
 export const homeWidgets: Readonly<Record<string, HomeWidgetDefinition>> = {

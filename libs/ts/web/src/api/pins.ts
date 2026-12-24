@@ -24,8 +24,12 @@ export const listSpacePins = endpoint({
     namespace: z.string(),
     space: z.string(),
     limit: z.number().int().min(1).max(100).optional(),
+    cursor: z.string().optional(),
   }),
-  answer: z.object({ items: z.array(spacePin) }),
+  answer: z.object({
+    items: z.array(spacePin),
+    next_cursor: z.string().nullable(),
+  }),
   surface: "pins",
   caller: "web_session",
 });
