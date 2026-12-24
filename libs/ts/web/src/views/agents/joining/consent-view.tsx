@@ -131,6 +131,8 @@ export type ConsentViewProps =
       state: "connected" | "canceled";
       tool: string;
       request: ConsentRequest;
+      /** The namespace's name, where the page still knows it. */
+      org?: string;
       continueHref?: string;
     }
   | {
@@ -149,6 +151,11 @@ export type ConsentViewProps =
 
 const words = consentWords.prompt;
 
+function confirmLabel(request: ConsentRequest, tool: string) {
+  if (request.kind === "add-tool") return words.continueAs(request.agent.name);
+  return request.kind === "add-agent" ? words.add : words.connect(tool);
+}
+
 function tileParty({ name, initial, tone }: ConsentParty) {
   return { name, mark: <Tile letter={initial} tone={tone} size="lg" /> };
 }
@@ -163,7 +170,7 @@ function ConsentHeading({
   org?: string;
 }) {
   if (request.kind === "add-tool")
-    return words.addToolHeading(tool, request.agent.name);
+    return words.continueHeading(request.agent.name);
   if (request.kind === "add-agent")
     return words.addAgentHeading(tool, request.agent.name);
   return (
@@ -217,10 +224,10 @@ function ConsentParties({
 }
 
 function ToolWarning({ tool }: { tool: ConsentTool }) {
-  if (tool.verified && tool.returnsTo?.kind !== "computer") return null;
+  if (tool.verified && tool.returnsTo?.kind === "web") return null;
   return (
     <Notice variant="tinted" tone="warning">
-      {words.startedIt(tool.name)}
+      {words.startedIt}
     </Notice>
   );
 }
@@ -532,6 +539,7 @@ function Prompt({
       }
       primaryAction={
         <Button
+          className={styles.confirm}
           variant="primary"
           size="lg"
           disabled={!org || offline}
@@ -540,7 +548,9 @@ function Prompt({
           name={form ? "decision" : undefined}
           value={form ? "connect" : undefined}
           loading={busy}
-          loadingLabel={connect ? words.connecting : words.adding}
+          loadingLabel={
+            request.kind === "add-agent" ? words.adding : words.connecting
+          }
           onClick={
             form
               ? undefined
@@ -549,7 +559,7 @@ function Prompt({
                 }
           }
         >
-          {connect ? words.connect(tool.name) : words.add}
+          {confirmLabel(request, tool.name)}
         </Button>
       }
       secondaryAction={
@@ -577,6 +587,11 @@ function Prompt({
         </form>
       )}
       <ToolWarning tool={tool} />
+      {request.kind === "add-tool" && org && (
+        <FocusedPageLead className={styles.breakable}>
+          {words.keeps(request.agent.name, org.name)}
+        </FocusedPageLead>
+      )}
       {namespacePick &&
         (namespacePick.review && form ? (
           <NamespaceReview
@@ -660,20 +675,19 @@ function WrongAccount({
   );
 }
 
-function outcomeTitle(
-  state: "connected" | "canceled",
-  request: ConsentRequest,
-  tool: string,
-) {
+function outcomeTitle({
+  state,
+  request,
+  tool,
+  org,
+}: Extract<ConsentViewProps, { state: "connected" | "canceled" }>) {
   if (state === "canceled")
     return request.kind === "connect"
       ? consentWords.canceled.connect(tool)
       : consentWords.canceled.add;
-  if (request.kind === "add-tool")
-    return consentWords.connected.addTool(tool, request.agent.name);
   if (request.kind === "add-agent")
     return consentWords.connected.addAgent(request.agent.name);
-  return consentWords.connected.connect(tool);
+  return consentWords.connected.connect(tool, org);
 }
 
 function Stopped({ title, lead }: { title: string; lead: readonly string[] }) {
@@ -715,11 +729,7 @@ export function ConsentView(props: ConsentViewProps) {
           titleSize={success ? "headline" : "section"}
           brand={<Logo />}
           trust={success ? <Seal pose="approved" size="moment" /> : undefined}
-          title={
-            <h1 tabIndex={-1}>
-              {outcomeTitle(props.state, props.request, props.tool)}
-            </h1>
-          }
+          title={<h1 tabIndex={-1}>{outcomeTitle(props)}</h1>}
           primaryAction={
             props.continueHref && (
               <Button

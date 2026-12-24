@@ -12,5 +12,6 @@ Its states, in [the wireframes](wireframes.md):
 - [Widgets limited to spaces](wireframes.md#widgets-limited-to-spaces)
 - [Home or a widget that can't load](wireframes.md#home-or-a-widget-that-cant-load)
 - [In no space yet](wireframes.md#in-no-space-yet)
+- [Invitation waiting](wireframes.md#invitation-waiting)
 - [Phone, Home](wireframes.md#phone-home)
 - [Home’s Pinned widget](wireframes.md#homes-pinned-widget)

@@ -1,3 +1,4 @@
+use crate::domain::request_routing::{PlannedRoster, apply_planned_roster};
 use crate::domain::{goal_successor, pass_ineligible_goals};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -58,15 +59,17 @@ pub(crate) async fn goal_departure_roster(
     transaction: &DatabaseTransaction,
     tenant: &str,
     spaces: &[Uuid],
-    (departing, drop_from_roster): (Option<Uuid>, Option<Uuid>),
+    (departing, planned): (Option<Uuid>, Option<(Uuid, PlannedRoster<'_>)>),
 ) -> Result<Vec<member::Model>, SpaceAccessError> {
     let mut roster = MemberRepository::builder()
         .connection(transaction)
         .build()
         .active_in_spaces(tenant, spaces)
         .await?;
-    // A preview drops its target as the write will, without counting them as departing.
-    roster.retain(|row| Some(row.account_id) != drop_from_roster);
+    // A preview applies the write's change first, so it reads the roster the write will read.
+    if let Some((person, change)) = planned {
+        apply_planned_roster(&mut roster, person, change);
+    }
     let mut excluded = state
         .pending_account_deletion_people_in(transaction, require_stored_id(tenant)?)
         .await?;

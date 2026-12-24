@@ -11,14 +11,16 @@ use futures_util::{StreamExt, stream};
 use http_body::Frame;
 use http_body_util::StreamBody;
 use lorebay_http::{
-    ProblemResponse, malformed, payload_too_large, unsupported_media_type, validation_failed,
+    ProblemResponse, malformed, payload_too_large, unnamed_content_type, validation_failed,
 };
+use lorebay_messages::{Message, message};
 use lorebay_problem::{InvalidField, ProblemDocument};
 use tracing::warn;
 use utoipa::openapi::{KnownFormat, ObjectBuilder, RefOr, Schema, SchemaFormat, Type};
 use utoipa::{PartialSchema, ToSchema};
 
 use crate::job::{MAX_EXTENSION_CHARS, SandboxJob, source_limit};
+use crate::messages;
 use crate::problems::{UnrenderableProblem, render_problem};
 use crate::runtime::{CallBudget, JobError, RenderJob, Rendition, RenditionCut, render};
 use crate::sidecar::ServiceState;
@@ -110,13 +112,13 @@ fn invalid_fields(request: &RenderRequest) -> Vec<InvalidField> {
     if request.size > source_limit(request.rendition_kind) {
         errors.push(invalid_field(
             "size",
-            "The source can have at most 40,000,000 bytes, or 100,000,000 for extract.",
+            message!(messages, "renderer-validation-failed-size"),
         ));
     }
     if request.bound == 0 || request.bound > request.rendition_kind.bound_limit() {
         errors.push(invalid_field(
             "bound",
-            "The bound must be positive and within the rendition kind's limit.",
+            message!(messages, "renderer-validation-failed-bound"),
         ));
     }
     errors.extend(hidden_run_errors(request));
@@ -127,18 +129,18 @@ fn invalid_fields(request: &RenderRequest) -> Vec<InvalidField> {
     {
         errors.push(invalid_field(
             "extension",
-            "The extension must have 1 to 32 characters.",
+            message!(messages, "renderer-validation-failed-extension"),
         ));
     }
     if !SIDECAR_KINDS.contains(&request.kind) {
         errors.push(invalid_field(
             "kind",
-            "This renderer doesn't offer that kind.",
+            message!(messages, "renderer-validation-failed-kind"),
         ));
     } else if !offered(request.kind, request.file_kind, request.rendition_kind) {
         errors.push(invalid_field(
             "rendition_kind",
-            "This renderer doesn't make that rendition for that kind and file kind.",
+            message!(messages, "renderer-validation-failed-rendition-kind"),
         ));
     }
     errors
@@ -177,12 +179,12 @@ fn hidden_run_errors(request: &RenderRequest) -> Vec<InvalidField> {
     {
         errors.push(invalid_field(
             "hidden_runs",
-            "Use at most 10,000 hidden runs, each starting before it ends.",
+            message!(messages, "renderer-validation-failed-hidden-runs"),
         ));
     } else if request.rendition_kind == RenditionKind::Extract && !request.hidden_runs.is_empty() {
         errors.push(invalid_field(
             "hidden_runs",
-            "An extract takes no hidden runs.",
+            message!(messages, "renderer-validation-failed-extract-hidden-runs"),
         ));
     }
     if request
@@ -192,7 +194,7 @@ fn hidden_run_errors(request: &RenderRequest) -> Vec<InvalidField> {
     {
         errors.push(invalid_field(
             "text_sha256",
-            "Use the extract's text_sha256: 64 lowercase hex digits.",
+            message!(messages, "renderer-validation-failed-text-sha256"),
         ));
     } else if request.rendition_kind != RenditionKind::Extract
         && request.text_sha256.is_none()
@@ -200,7 +202,7 @@ fn hidden_run_errors(request: &RenderRequest) -> Vec<InvalidField> {
     {
         errors.push(invalid_field(
             "text_sha256",
-            "Send the extract's text_sha256 with its hidden runs.",
+            message!(messages, "renderer-validation-failed-text-sha256-missing"),
         ));
     }
     errors
@@ -214,7 +216,7 @@ fn is_sha256(hash: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn invalid_field(field: &str, detail: &str) -> InvalidField {
+fn invalid_field(field: &str, detail: Message) -> InvalidField {
     InvalidField::builder()
         .field(field)
         .code("invalid")
@@ -227,9 +229,9 @@ fn rejected_json(rejection: JsonRejection) -> Response {
         StatusCode::PAYLOAD_TOO_LARGE => payload_too_large(JSON_BODY_LIMIT),
         StatusCode::UNPROCESSABLE_ENTITY => validation_failed(vec![invalid_field(
             "body",
-            "Use the documented request fields and values.",
+            message!(messages, "renderer-validation-failed-body"),
         )]),
-        StatusCode::UNSUPPORTED_MEDIA_TYPE => unsupported_media_type("this request's content type"),
+        StatusCode::UNSUPPORTED_MEDIA_TYPE => unnamed_content_type(),
         _ => malformed(),
     };
     ProblemResponse::from(problem).into_response()

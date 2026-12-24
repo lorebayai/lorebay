@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useRef, useState } from "react";
 
 import type {
@@ -59,6 +59,7 @@ export function SettingsProfileClient({
   exportHref?: string;
 }) {
   const router = useRouter();
+  const downloadRefused = useSearchParams().get("notice") === "export.refused";
   const refresh = useAppRefresh();
   const [account, setAccount] = useState(initialAccount);
   const [prevInitial, setPrevInitial] = useState(initialAccount);
@@ -215,6 +216,7 @@ export function SettingsProfileClient({
                 setSave({ field, state: "error", message: connectionMissing });
             }}
             exportHref={exportHref}
+            downloadRefused={downloadRefused}
             onRetry={refresh}
           />
         );

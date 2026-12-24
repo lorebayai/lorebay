@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import type { Endpoint } from "./endpoint";
-import { knowledgeProposalReview } from "./decision-review";
+import { knowledgeProposalReview, vendor } from "./decision-review";
 import { targetWrites } from "./inbox-decisions";
 import { asker } from "./requests";
 
@@ -34,6 +34,22 @@ const listItem = z.object({
 
 const versionKind = z.enum(["content", "deletion"]);
 
+const named = z.object({ id: z.string(), name: z.string() });
+
+/** Who wrote a version, who approved it and how. */
+export const knowledgeProvenance = z.object({
+  written_by: z
+    .object({
+      person: named,
+      agent: named.extend({ vendor: vendor.optional() }).nullable(),
+    })
+    .nullable(),
+  approved_by: named.nullable(),
+  at: time,
+  channel: z.string().nullable(),
+  mark: z.string().nullable(),
+});
+
 const knowledgeEntry = z.object({
   rule: z.boolean(),
   rule_notice: z.string().optional(),
@@ -46,16 +62,14 @@ const knowledgeEntry = z.object({
   state: z.enum(["proposed", "in_force", "change_waiting"]),
   summary: z.string().nullable(),
   content: z.string().nullable(),
-  applied_by: z.string().nullable(),
-  applied_at: time.nullable(),
+  provenance: knowledgeProvenance.nullable(),
 });
 
 const historyVersion = z.object({
   rule: z.boolean(),
   version: z.number().int().positive(),
   kind: versionKind,
-  applied_by: z.string(),
-  applied_at: time,
+  provenance: knowledgeProvenance,
   request_key: z.string().nullable(),
 });
 
@@ -369,6 +383,7 @@ export const dismissKnowledge = {
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
 export type KnowledgeListItem = z.output<typeof listItem>;
+export type KnowledgeProvenance = z.output<typeof knowledgeProvenance>;
 export type KnowledgeEntry = z.output<typeof knowledgeEntry>;
 export type KnowledgeVersionItem = z.output<typeof historyVersion>;
 export type KnowledgeWriteResult = z.output<typeof knowledgeWrite>;

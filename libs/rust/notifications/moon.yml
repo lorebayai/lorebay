@@ -10,6 +10,7 @@ dependsOn:
   - "lorebay-http"
   - "lorebay-jobs"
   - "lorebay-live"
+  - "lorebay-messages"
   - "lorebay-problem"
   - "lorebay-renderer"
   - "lorebay-storage"
@@ -36,6 +37,6 @@ tasks:
       - "@group(rust)"
       - "@group(rust-tests)"
       - project: "^"
-        filter: ["src/**/*", "Cargo.toml"]
+        filter: ["src/**/*", "messages/**/*", "Cargo.toml"]
     options:
       cache: false

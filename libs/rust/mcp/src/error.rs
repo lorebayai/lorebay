@@ -13,7 +13,7 @@ use lorebay_http::{
     NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, SERVER_TIMEOUT, server_timeout,
     validation_failed,
 };
-use lorebay_problem::{InvalidField, PreviewItem, Problem};
+use lorebay_problem::{InvalidField, InvalidFieldDocument, PreviewItem, Problem};
 use lorebay_types::Surface;
 use rmcp::model::CallToolResult;
 use serde_json::{Value, json};
@@ -23,7 +23,7 @@ use typed_builder::TypedBuilder;
 pub(super) struct ToolError {
     code: Box<str>,
     detail: Box<str>,
-    errors: Box<[InvalidField]>,
+    errors: Box<[InvalidFieldDocument]>,
     removed: Box<[RemovedTextItem]>,
     suggestion: Option<Box<str>>,
     notice: Option<Box<str>>,
@@ -65,7 +65,7 @@ impl ToolError {
 
     pub fn feature_unsupported(surface: Surface) -> Self {
         let problem = lorebay_http::feature_unsupported(surface.0);
-        Self::operation(problem.code.code, problem.detail)
+        Self::operation(problem.code.code, problem.detail.english())
     }
 
     pub fn from_host(tool: &str, error: &anyhow::Error) -> Self {
@@ -122,8 +122,8 @@ impl ToolError {
         let problem = validation_failed(errors);
         Self {
             code: problem.code.code.into(),
-            detail: problem.detail.into_boxed_str(),
-            errors: problem.errors.into_boxed_slice(),
+            detail: problem.detail.english().into_boxed_str(),
+            errors: problem.errors.iter().map(InvalidField::english).collect(),
             removed: Box::default(),
             suggestion: None,
             notice: None,
@@ -169,6 +169,7 @@ impl ToolError {
             value["reason"] = json!(reason);
         }
         if let Some(preview) = self.context.preview {
+            let preview: Vec<_> = preview.iter().map(PreviewItem::english).collect();
             value["preview"] = json!(preview);
         }
         CallToolResult::structured_error(value)
@@ -194,8 +195,8 @@ impl ToolError {
     fn from_problem(problem: Problem) -> Self {
         Self {
             code: problem.code.code.into(),
-            detail: problem.detail.into_boxed_str(),
-            errors: problem.errors.into_boxed_slice(),
+            detail: problem.detail.english().into_boxed_str(),
+            errors: problem.errors.iter().map(InvalidField::english).collect(),
             removed: Box::default(),
             suggestion: None,
             notice: None,
@@ -489,7 +490,9 @@ pub(super) fn not_found_response() -> Response {
 
 pub(super) fn timeout_notice_response(notice: String) -> Response {
     let mut response = timeout_response();
-    response.extensions_mut().insert(ProblemNotice(notice));
+    response
+        .extensions_mut()
+        .insert(ProblemNotice(notice.into()));
     response
 }
 
@@ -521,7 +524,7 @@ fn task_text_code(error: &TaskTextError) -> &'static str {
     }
 }
 
-fn problem_fields(errors: &[lorebay_problem::InvalidField]) -> Vec<Value> {
+fn problem_fields(errors: &[InvalidFieldDocument]) -> Vec<Value> {
     errors
         .iter()
         .map(|error| json!({"field":error.field,"code":error.code,"detail":error.detail}))

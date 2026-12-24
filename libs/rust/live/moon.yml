@@ -3,6 +3,7 @@ layer: "library"
 
 dependsOn:
   - "lorebay-auth"
+  - "lorebay-messages"
   - "lorebay-problem"
   - "lorebay-config"
   - "lorebay-core"
@@ -28,7 +29,7 @@ tasks:
       - "@group(rust)"
       - "@group(rust-tests)"
       - project: "^"
-        filter: ["src/**/*", "Cargo.toml"]
+        filter: ["src/**/*", "messages/**/*", "Cargo.toml"]
     options:
       cache: false
   lint:

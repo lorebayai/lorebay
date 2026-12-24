@@ -77,6 +77,11 @@ export const states = {
   "ask-owner": "No space yet · Ask an owner",
   "ask-long-name": "No space yet · Ask an owner with a long name",
   "personal-empty": "Personal namespace · No space",
+  "connect-ai": "No space yet · Connect your AI",
+  "connect-ai-org": "No space yet · Connect your AI to an organization",
+  invited: "Invitation waiting",
+  "invited-personal": "No space yet · Invitation waiting",
+  "invited-connected": "No space yet · Codex connected, invitation waiting",
 
   suggested: "Suggested template",
   "suggested-widget": "Suggested widget",
@@ -268,6 +273,10 @@ const noActionStates = [
   "ask-owner",
   "ask-long-name",
   "personal-empty",
+  "connect-ai",
+  "connect-ai-org",
+  "invited-personal",
+  "invited-connected",
   "loading",
 ];
 export const initialEdit = [
@@ -382,6 +391,10 @@ export function sampleHomeData(state: keyof typeof states) {
     "ask-owner",
     "ask-long-name",
     "personal-empty",
+    "connect-ai",
+    "connect-ai-org",
+    "invited-personal",
+    "invited-connected",
   ].includes(state);
   const accessibleSpaces = spaces
     .filter(

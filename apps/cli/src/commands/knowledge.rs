@@ -14,7 +14,9 @@ use crate::output::{self, Field, Fields, Outcome};
 use crate::writes::WriteKey;
 
 use super::records::{self, RecordKind};
-use super::{Listing, content, display_field, knowledge_proposals, knowledge_rules, list_page};
+use super::{
+    Listing, content, display_field, display_value, knowledge_proposals, knowledge_rules, list_page,
+};
 
 pub(super) async fn run(command: Command, store: &Store) -> Result<Outcome> {
     match command {
@@ -313,17 +315,20 @@ async fn history(
             .columns(vec![
                 "Version",
                 "Kind",
-                "Applied by",
-                "Applied at",
+                "Written by",
+                "Approved by",
+                "At",
                 "Request",
             ])
             .fields(vec![
                 "version",
                 "kind",
-                "applied_by",
-                "applied_at",
+                "written_by",
+                "approved_by",
+                "at",
                 "request_key",
             ])
+            .display_field(version_field as fn(&Value, &str) -> String)
             .build(),
     )
     .await
@@ -387,26 +392,30 @@ fn entry_outcome(body: Value) -> Outcome {
         ("Kind", "kind"),
         ("Summary", "summary"),
         ("Content", "content"),
-        ("Applied by", "applied_by"),
-        ("Applied at", "applied_at"),
+        ("Written by", "written_by"),
+        ("Approved by", "approved_by"),
+        ("At", "at"),
     ]
     .into_iter()
-    .filter(|(_, field)| !removed || *field != "rule")
-    .map(|(label, field)| {
+    .filter(|(_, field)| !removed || !matches!(*field, "rule" | "written_by"))
+    .filter_map(|(label, field)| {
         let label = match field {
-            "applied_by" if removed => "Removed by",
-            "applied_at" if removed => "Removed at",
+            "approved_by" if removed => "Removed by",
+            "at" if removed => "Removed at",
             _ => label,
         };
-        let value = if removed && field == "state" {
-            "Removed".to_owned()
-        } else {
-            display_field(&body, field)
+        let value = match field {
+            "state" if removed => "Removed".to_owned(),
+            "approved_by" if removed => remover(&body),
+            field => version_field(&body, field),
         };
-        if field == "content" {
-            Field::Multiline(label, value)
+        // A version written directly has no approver, and a reversal no writer.
+        if value.is_empty() && matches!(field, "written_by" | "approved_by") {
+            None
+        } else if field == "content" {
+            Some(Field::Multiline(label, value))
         } else {
-            Field::SingleLine(label, value)
+            Some(Field::SingleLine(label, value))
         }
     })
     .collect();
@@ -417,6 +426,39 @@ fn entry_outcome(body: Value) -> Outcome {
         }
     }
     outcome
+}
+
+/// Reads a field of an entry or a History version, whose writer and approver sit in `provenance`.
+fn version_field(body: &Value, field: &str) -> String {
+    let provenance = &body["provenance"];
+    match field {
+        "written_by" => {
+            let writer = &provenance["written_by"];
+            let person = display_value(&writer["person"]["name"]);
+            match writer["agent"]["name"].as_str() {
+                Some(agent) => format!("{agent} for {person}"),
+                None => person,
+            }
+        }
+        "approved_by" => {
+            let approver = display_value(&provenance["approved_by"]["name"]);
+            match provenance["channel"].as_str() {
+                Some(channel) => format!("{approver}, {channel}"),
+                None => approver,
+            }
+        }
+        "at" => display_value(&provenance["at"]),
+        field => display_field(body, field),
+    }
+}
+
+/// Who removed an entry: its approver, or whoever removed it directly.
+fn remover(body: &Value) -> String {
+    let provenance = &body["provenance"];
+    let person = provenance["approved_by"]["name"]
+        .as_str()
+        .or_else(|| provenance["written_by"]["person"]["name"].as_str());
+    person.unwrap_or_default().to_owned()
 }
 
 async fn approve_proposal(
