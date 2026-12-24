@@ -431,7 +431,8 @@ test.describe("preview tab seal in real browsers", () => {
 
       // 2. Firefox and WebKit (scripts off -> JPEG image, no script runs)
       for (const browserType of [playwright.firefox, playwright.webkit]) {
-        const browser = await browserType.launch();
+        // The project's Chrome channel is a default of every launch, and these two refuse it.
+        const browser = await browserType.launch({ channel: undefined });
         try {
           const context = await browser.newContext({
             viewport: { width: 800, height: 600 },
