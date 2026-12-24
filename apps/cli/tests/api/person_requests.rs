@@ -18,7 +18,7 @@ use crate::helpers::{
     knowledge_context, knowledge_json, knowledge_key, list_items, next_command, output_args,
     parent_submission, person_request_json, propose_rollback, read_entry_version, request_key,
     request_proposal_id, run_list_hint, show_entry, show_person_request, space_path,
-    submit_agent_person_request, team,
+    submit_agent_person_request, team, while_waiting,
 };
 use crate::network::{Proxy, SPACE_LESS_REQUEST};
 use tokio::time::timeout;
@@ -122,8 +122,8 @@ async fn person_request_delete_submits_person_request_without_confirmation() {
             json!({"kind":"entry","id":expected["id"],"key":expected["key"],"path":expected["path"],"title":expected["name"],"version":expected["version"]})
         );
         assert_eq!(
-            &show_entry(&server, &space, expected["key"].as_str().unwrap()).await,
-            expected
+            show_entry(&server, &space, expected["key"].as_str().unwrap()).await,
+            while_waiting(expected)
         );
         if mode == "json" {
             assert_eq!(parent_submission(done_body(&output)), person_request);
@@ -185,7 +185,7 @@ async fn person_request_change_proposes_prior_version_as_rollback() {
         assert_proposal_snapshot(&person_request, &prior, &current);
         assert_eq!(
             show_entry(&server, &space, &knowledge_key(1)).await,
-            current
+            while_waiting(&current)
         );
         person_request_json(&server, &["approve", &request_key(1), "--space", &space]).await;
         let restored = show_entry(&server, &space, &knowledge_key(1)).await;

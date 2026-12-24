@@ -53,6 +53,12 @@ pub async fn show_entry(server: &Server, space: &str, entry: &str) -> Value {
     body(&output).clone()
 }
 
+pub fn while_waiting(entry: &Value) -> Value {
+    let mut entry = entry.clone();
+    entry["state"] = json!("change_waiting");
+    entry
+}
+
 pub async fn content_input(server: &Server, arguments: &[&str], bytes: &[u8]) -> Output {
     let mut child = server.cli(arguments).stdin(Stdio::piped()).spawn().unwrap();
     child.stdin.take().unwrap().write_all(bytes).await.unwrap();

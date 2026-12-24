@@ -3048,10 +3048,9 @@ async fn contributor_vs_owner_knowledge(fixture: &Fixture) -> anyhow::Result<()>
         KnowledgeTarget::new(None, Some(restored.key.clone()))?,
     )
     .await?;
-    assert_eq!(
-        serde_json::to_value(current)?,
-        serde_json::to_value(&restored)?
-    );
+    let mut waiting = serde_json::to_value(&restored)?;
+    waiting["state"] = json!("change_waiting");
+    assert_eq!(serde_json::to_value(current)?, waiting);
     let current_deleted = read_knowledge_entry(
         &fixture.state,
         &fixture.person,
