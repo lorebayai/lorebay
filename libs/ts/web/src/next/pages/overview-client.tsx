@@ -403,12 +403,12 @@ export function OverviewClient(props: OverviewClientProps) {
   const people = count(space.counts.people, "person", "people");
   const shown = panel && widgets[panel];
   // An open panel must not turn into an empty list when its source fails.
-  const unread = (shown?.retry ?? shown?.loading) && {
-    title: shown.title,
-    body: shown.retry && (
-      <OutcomeLine outcome={{ kind: "failed" }} onRetry={shown.retry} />
-    ),
-  };
+  const failure = shown?.retry && (
+    <OutcomeLine outcome={{ kind: "failed" }} onRetry={shown.retry} />
+  );
+  // The waiting panel says so itself, so it stays over the page.
+  const unread = panel !== "waiting" &&
+    (shown?.retry ?? shown?.loading) && { title: shown.title, body: failure };
   const record: SpaceOverviewViewProps["record"] =
     unread ||
     (panel && {
@@ -417,6 +417,7 @@ export function OverviewClient(props: OverviewClientProps) {
       people:
         panel === "waiting"
           ? {
+              failure,
               records: waiting.map((row) => ({
                 request: row.request,
                 person:
