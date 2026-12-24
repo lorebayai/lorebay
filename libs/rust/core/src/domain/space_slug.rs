@@ -58,6 +58,27 @@ pub(super) async fn claim_space_slug(
     Ok(())
 }
 
+/// Claims `slug`; with none, `space` or the next free one, such as `space-2`.
+pub(super) async fn claim_new_space_slug(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    space_id: &str,
+    slug: Option<String>,
+    now: i64,
+) -> Result<String, SpaceError> {
+    if let Some(slug) = slug {
+        claim_space_slug(transaction, tenant, space_id, &slug, now).await?;
+        return Ok(slug);
+    }
+    match claim_space_slug(transaction, tenant, space_id, FALLBACK_SLUG, now).await {
+        Err(SpaceError::SlugTaken { suggestion, .. }) => {
+            claim_space_slug(transaction, tenant, space_id, &suggestion, now).await?;
+            Ok(suggestion)
+        }
+        claimed => claimed.map(|()| FALLBACK_SLUG.into()),
+    }
+}
+
 pub(super) async fn rename_space_slug(
     transaction: &DatabaseTransaction,
     tenant: &str,
@@ -75,6 +96,7 @@ pub(super) async fn rename_space_slug(
 }
 
 pub(super) const SETTINGS_SLUG: &str = "settings";
+const FALLBACK_SLUG: &str = "space";
 const SUGGESTION_BATCH: u64 = 32;
 
 async fn suggest_slug(
