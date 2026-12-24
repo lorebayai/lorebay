@@ -993,7 +993,9 @@ async fn approve_person_request_fails_when_rename_target_belongs_to_another_entr
             read(&server, &owner, &request_key(1)).await["status"],
             "pending"
         );
-        assert_eq!(entry(&server, &owner, &knowledge_key(1)).await, original);
+        let mut waiting = original.clone();
+        waiting["state"] = json!("change_waiting");
+        assert_eq!(entry(&server, &owner, &knowledge_key(1)).await, waiting);
     }
 }
 

@@ -20,7 +20,7 @@ use super::member::reader_active_spaces;
 use crate::domain::stored::stored_id;
 use crate::entity::space::{ActiveModel, Column, Entity, Model, Relation};
 use crate::entity::{member, space_hold, space_person, space_slug, space_tenant};
-use crate::{MembershipPosition, SpaceIdentity, SpaceVisibility, TaskKeyword};
+use crate::{MembershipPosition, SpaceIdentity, SpaceRole, SpaceVisibility, TaskKeyword};
 
 #[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -68,6 +68,44 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
             .select_only()
             .column(Column::Id)
             .filter(Column::TenantId.eq(tenant))
+            .order_by_asc(Column::Id)
+            .into_tuple::<Uuid>()
+            .one(self.connection)
+            .await
+    }
+
+    /// The active space of this name where the person is an Owner and their agent a member.
+    pub async fn owned_with_agent(
+        &self,
+        tenant: Uuid,
+        (person, agent): (Uuid, Uuid),
+        name: &str,
+    ) -> Result<Option<Uuid>, DbErr> {
+        let memberships = Query::select()
+            .column(member::Column::SpaceId)
+            .from(member::Entity)
+            .and_where(member::Column::TenantId.eq(tenant))
+            .and_where(member::Column::AccountId.eq(person))
+            .and_where(member::Column::State.eq("active"))
+            .to_owned();
+        let owned = memberships
+            .clone()
+            .and_where(member::Column::AgentId.is_null())
+            .and_where(member::Column::Role.eq(SpaceRole::Owner.as_str()))
+            .to_owned();
+        let joined = memberships
+            .to_owned()
+            .and_where(member::Column::AgentId.eq(agent))
+            .to_owned();
+        Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(addressable_space((Entity, Column::Id)))
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::Id.in_subquery(owned))
+            .filter(Column::Id.in_subquery(joined))
+            .filter(Column::State.eq("active"))
+            .filter(Column::Name.eq(name))
             .order_by_asc(Column::Id)
             .into_tuple::<Uuid>()
             .one(self.connection)

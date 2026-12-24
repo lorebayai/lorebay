@@ -1,6 +1,9 @@
 use lorebay_core::{
-    KnowledgeProposalFilters, NewKnowledgeEntry, PageOptions, PersonRequestContent,
-    PersonRequestSource, TenantKind, delete_tenant, list_knowledge_proposals,
+    Caller, DisplayNameChange, Event, KnowledgeChanges, KnowledgeEntryState,
+    KnowledgeProposalFilters, KnowledgeTarget, KnowledgeWriteOutcome, NewKnowledgeEntry,
+    PageOptions, PersonRequestContent, PersonRequestSource, SpaceRole, TenantKind,
+    VersionedKnowledgeTarget, change_knowledge_entry, create_knowledge_entry,
+    delete_knowledge_entry, delete_tenant, list_knowledge_proposals, read_knowledge_entry,
     submit_person_request,
 };
 use sea_orm::sea_query::{Alias, Expr, Query};
@@ -8,7 +11,125 @@ use sea_orm::{ConnectionTrait, DbBackend, ExprTrait, Statement};
 use serde_json::json;
 use uuid::Uuid;
 
-use super::super::helpers::{Fixture, SPACE, TENANT_ID, with_postgres, with_sqlite};
+use super::super::helpers::{
+    Fixture, SPACE, TENANT_ID, wait_for_events, with_postgres, with_sqlite,
+};
+use super::writes::{direct_entry, member, new_entry, person};
+
+/// An owner's entry with a Contributor's change to its summary waiting.
+async fn waiting_change(fixture: &Fixture) -> anyhow::Result<(Caller, String)> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    let created = fixture
+        .state
+        .run_write(async |write| {
+            create_knowledge_entry(write, &fixture.person, SPACE, new_entry("Guide")?).await
+        })
+        .await?;
+    let key = direct_entry(created)?.entry.key;
+    let proposed = change_summary(fixture, &bob, &key, 1, "Bob's summary").await?;
+    anyhow::ensure!(matches!(proposed, KnowledgeWriteOutcome::Proposed(_)));
+    Ok((bob, key))
+}
+
+async fn change_summary(
+    fixture: &Fixture,
+    caller: &Caller,
+    key: &str,
+    version: i64,
+    summary: &str,
+) -> anyhow::Result<KnowledgeWriteOutcome<lorebay_core::KnowledgeEntryWrite>> {
+    let target =
+        VersionedKnowledgeTarget::new(KnowledgeTarget::new(None, Some(key.to_owned()))?, version)?;
+    let changes = KnowledgeChanges::new(
+        None,
+        DisplayNameChange::Keep,
+        Some(summary.to_owned()),
+        None,
+        None,
+    )?;
+    Ok(fixture
+        .state
+        .run_write(async |write| {
+            change_knowledge_entry(write, caller, SPACE, target, changes).await
+        })
+        .await?)
+}
+
+#[tokio::test]
+async fn get_knowledge_says_change_waiting_while_proposal_is_open() {
+    with_postgres(async |fixture| assert_change_waiting(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_change_waiting(fixture).await.unwrap()).await;
+}
+
+async fn assert_change_waiting(fixture: &Fixture) -> anyhow::Result<()> {
+    let (_, key) = waiting_change(fixture).await?;
+    let target = KnowledgeTarget::new(None, Some(key))?;
+    let entry = read_knowledge_entry(&fixture.state, &fixture.person, SPACE, target).await?;
+    assert_eq!(entry.state, KnowledgeEntryState::ChangeWaiting);
+    Ok(())
+}
+
+#[tokio::test]
+async fn change_knowledge_entry_tells_proposer_when_proposal_no_longer_applies() {
+    with_postgres(async |fixture| assert_proposer_told_once(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_proposer_told_once(fixture).await.unwrap()).await;
+}
+
+async fn assert_proposer_told_once(fixture: &Fixture) -> anyhow::Result<()> {
+    let (bob, key) = waiting_change(fixture).await?;
+    change_summary(fixture, &fixture.person, &key, 1, "Landed first").await?;
+    change_summary(fixture, &fixture.person, &key, 2, "Landed second").await?;
+    let edited = |event: &Event| event.kind == "knowledge.edited";
+    let events = wait_for_events(&fixture.database, 2, edited).await?;
+    let told: Vec<_> = events
+        .iter()
+        .filter(|event| event.kind == "knowledge.out_of_date")
+        .map(|event| {
+            let record = event.refs.record.as_ref();
+            (
+                event.recipients.clone(),
+                record.and_then(|record| record.key.clone()),
+            )
+        })
+        .collect();
+    assert_eq!(told, [(vec![Uuid::parse_str(&bob.person_id)?], Some(key))]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn change_knowledge_entry_tells_nobody_when_write_changes_nothing() {
+    with_postgres(async |fixture| assert_nobody_told(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_nobody_told(fixture).await.unwrap()).await;
+}
+
+async fn assert_nobody_told(fixture: &Fixture) -> anyhow::Result<()> {
+    let (bob, key) = waiting_change(fixture).await?;
+    let target = KnowledgeTarget::new(None, Some(key))?;
+    let target = VersionedKnowledgeTarget::new(target, 1)?;
+    let removal = target.clone();
+    fixture
+        .state
+        .run_write(async |write| delete_knowledge_entry(write, &bob, SPACE, removal).await)
+        .await?;
+    // Clearing a name that was never set changes nothing.
+    let same = KnowledgeChanges::new(None, DisplayNameChange::Clear, None, None, None)?;
+    fixture
+        .state
+        .run_write(async |write| {
+            change_knowledge_entry(write, &fixture.person, SPACE, target, same).await
+        })
+        .await?;
+    let edited = |event: &Event| event.kind == "knowledge.edited";
+    let events = wait_for_events(&fixture.database, 1, edited).await?;
+    assert!(
+        events
+            .iter()
+            .all(|event| event.kind != "knowledge.out_of_date")
+    );
+    Ok(())
+}
 
 async fn assert_refuses_erased_tenant(fixture: &Fixture) {
     fixture.space().await;

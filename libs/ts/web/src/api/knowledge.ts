@@ -43,7 +43,7 @@ const knowledgeEntry = z.object({
   name: z.string(),
   version: z.number().int().positive().nullable(),
   kind: versionKind.nullable(),
-  state: z.enum(["proposed", "in_force"]),
+  state: z.enum(["proposed", "in_force", "change_waiting"]),
   summary: z.string().nullable(),
   content: z.string().nullable(),
   applied_by: z.string().nullable(),

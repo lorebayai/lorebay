@@ -23,7 +23,7 @@ const Page = withAuthPageRetry(async function NewPasswordPage() {
       passwordRule={mode === "run" ? passwordRule : host.passwordRule?.sentence}
       recovery={{
         forgotPasswordHref: entryAddress("forgot_password"),
-        startHref: entryAddress("start"),
+        newerEmail: mode === "hosted",
       }}
     />
   );

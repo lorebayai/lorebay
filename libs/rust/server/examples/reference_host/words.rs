@@ -4,8 +4,11 @@ pub fn words() -> ServerWords {
     ServerWords::default()
         .entry(ServerWordPlace::RequestWaiting, |input| Some(format!("{} waits on {}; open {} (request {}).", input.key, input.person, input.destination, input.request_id)))
         .entry(ServerWordPlace::FirstSpaceNextStep, |input| {
-            let create = if input.sponsor_can_create_spaces && !input.agent.is_empty() { " or create a space for them" } else { "" };
-            Some(format!("Ask {} for a space's join prompt{create}.", input.sponsor))
+            Some(if input.sponsor_can_create_spaces {
+                format!("Ask {} what to make a space for, or for a space's join prompt.", input.sponsor)
+            } else {
+                format!("Ask {} for a space's join prompt.", input.sponsor)
+            })
         })
         .entry(ServerWordPlace::AgentNoSpace, |input| Some(format!("{} needs a space. Ask {} for its join prompt.", input.agent, input.sponsor)))
         .entry(ServerWordPlace::InboxTail, |input| {

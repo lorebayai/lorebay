@@ -69,6 +69,18 @@ export function refusalNotice(
   };
 }
 
+/** These ask for the same details again, so the typed password stays. */
+const sameAgain = new Set([
+  "bot_check.failed",
+  "idempotency.in_progress",
+  "unavailable",
+]);
+
+/** The answer, where it refused what was typed and the password is typed again. */
+export function refusedPassword(result: AuthState<unknown, unknown> | null) {
+  if (result?.ok === false && !sameAgain.has(result.code)) return result;
+}
+
 /** Names the pending action, so only the button that started it shows progress. */
 export function usePressedAction({
   pending,
