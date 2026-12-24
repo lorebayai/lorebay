@@ -58,6 +58,7 @@ export const Idle: Story = {
   args: { records: [], presence: storyAtWorkNowIdle },
 };
 export const Empty: Story = { args: { size: "S", records: [] } };
+export const MoreThanShown: Story = { args: { size: "M", atLeast: true } };
 export const ByGoal: Story = { args: { defaultOrder: "goal" } };
 export const WorstCase: Story = {
   args: {

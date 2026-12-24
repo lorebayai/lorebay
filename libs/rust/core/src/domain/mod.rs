@@ -182,7 +182,9 @@ pub enum CallerError {
     AgentNoSpace(String),
     #[error("Not found")]
     AgentNotFound,
-    #[error("Choose an agent with get_session_start before calling this operation.")]
+    #[error(
+        "Choose an agent with get_session_start, then pass its agent_id and your session_id on this call."
+    )]
     AgentNotNamed,
     #[error("An agent is required")]
     AgentRequired,

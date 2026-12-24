@@ -1058,7 +1058,9 @@ async fn assert_join_connect_steps(server: &Server, space: &str, codex_prompt: &
     assert!(
         body(&claude)["connect_message"]
             .as_str()
-            .is_some_and(|message| message.contains("--config mcp_url='"))
+            .is_some_and(|message| {
+                message.contains("claude mcp add --transport http --scope user lorebay-")
+            })
     );
     let cursor = server
         .run(&["space", "join-prompt", space, "--tool", "cursor"])

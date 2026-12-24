@@ -34,6 +34,7 @@
 }
 
 .waitingRow {
+  flex-wrap: nowrap;
   -webkit-tap-highlight-color: transparent;
   border-radius: var(--radius-sm);
   color: inherit;
@@ -45,6 +46,7 @@
 }
 
 .waitingAge {
+  flex-shrink: 0;
   margin-inline-start: auto;
 }
 
