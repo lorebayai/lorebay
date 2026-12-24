@@ -1632,17 +1632,15 @@ function OverviewStory({
           checks: ["passed", "unchecked", "unchecked"],
         }
       : undefined,
-    footer:
-      state === "setup-personal-line" && setupVisible && !answer ? (
-        <Button
-          variant="ghost"
-          onClick={() => {
-            setDecision(true);
-          }}
-        >
-          1 waiting on you · Open
-        </Button>
-      ) : undefined,
+    waitingLine:
+      requestStates.includes(state) && !answer
+        ? {
+            count: 1,
+            onOpen: () => {
+              setDecision(true);
+            },
+          }
+        : undefined,
     suggestion: suggestion && (
       <Notice>
         2 goals due in 4 weeks.{" "}
