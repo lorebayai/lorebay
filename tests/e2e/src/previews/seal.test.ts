@@ -186,7 +186,7 @@ function buildSealSvg(catchers: Catchers): string {
   } catch {}
 
   const srcdocFrame = document.createElementNS(XHTML, "iframe");
-  srcdocFrame.srcdoc = "<!doctype html><script>fetch(" + ${JSON.stringify(`${httpBase}/srcdoc-fetch`)} + ").catch(()=>{});</" + "script>";
+  srcdocFrame.srcdoc = ${JSON.stringify(`<!doctype html><script>fetch(${JSON.stringify(`${httpBase}/srcdoc-fetch`)}).catch(() => {});</script>`)};
   const markDone = () => { root.dataset.done = "1"; };
   srcdocFrame.addEventListener("load", markDone);
   host.appendChild(srcdocFrame);
