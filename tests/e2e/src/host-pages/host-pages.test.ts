@@ -192,22 +192,54 @@ publicTest.describe("public audience", () => {
       ).toBeVisible();
     },
   );
-});
-for (const variant of ["signed_out", "permission"] as const) {
-  const audienceTest = test.extend({ variant });
-  audienceTest.describe(variant, () => {
-    audienceTest(
-      `web/host-pages/access: Refuse ${variant === "signed_out" ? "a signed-in reader of a signed-out page" : "a reader without the permission"}`,
+  for (const refusal of [
+    "caller.account_deleted",
+    "session.ended",
+    "caller.account_stopped",
+  ]) {
+    publicTest(
+      `web/host-pages/access: Serve an any page as signed out after ${refusal}`,
       async ({ target, discovery, hostRun, signIn }) => {
         const org = await target.makeOrg(1);
         const { page } = await signIn(org, personAt(org, 0));
-        await page.goto(discovery.bases.web + "/help");
-        await expectGenericPage(page);
-        expect(hostRun.backend.counts.payload).toBe(0);
+        hostRun.backend.set({ refusal });
+        const address = discovery.bases.web + "/help?bare=1";
+        expect((await page.goto(address))?.status()).toBe(200);
+        await expect(
+          page.getByRole("heading", { name: "Directory", exact: true }),
+        ).toBeVisible();
       },
     );
-  });
-}
+  }
+});
+const permissionTest = test.extend({ variant: "permission" });
+permissionTest.describe("permission", () => {
+  permissionTest(
+    "web/host-pages/access: Refuse a reader without the permission",
+    async ({ target, discovery, hostRun, signIn }) => {
+      const org = await target.makeOrg(1);
+      const { page } = await signIn(org, personAt(org, 0));
+      await page.goto(discovery.bases.web + "/help");
+      await expectGenericPage(page);
+      expect(hostRun.backend.counts.payload).toBe(0);
+    },
+  );
+});
+
+const signedOutTest = test.extend({ variant: "signed_out" });
+signedOutTest.describe("signed_out", () => {
+  signedOutTest(
+    "web/host-pages/access: Send a signed-in reader of a signed-out page to its next page",
+    async ({ target, discovery, signIn }) => {
+      const org = await target.makeOrg(1);
+      const { page } = await signIn(org, personAt(org, 0));
+      await page.goto(discovery.bases.web + "/help?next=/settings/profile");
+      await page.waitForURL(discovery.bases.web + "/settings/profile");
+      await page.goto(discovery.bases.web + "/help");
+      await page.waitForURL(discovery.bases.web + "/");
+    },
+  );
+});
 
 const staticTest = test.extend({ variant: "static" });
 staticTest.describe("static precedence", () => {

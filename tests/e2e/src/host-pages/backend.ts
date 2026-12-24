@@ -35,6 +35,7 @@ const initial = (extraProblem?: string) => ({
   oidc: true,
   signUpMode: "hosted" as "hosted" | "run",
   secondStep: "off" as SecondStep,
+  refusal: undefined as string | undefined,
 });
 type SecondStepCall = Parameters<typeof answerSecondStep>[1];
 
@@ -193,6 +194,10 @@ export async function startBackend(
           commands: [],
         }),
       );
+    if (state.refusal && request.headers.authorization) {
+      response.writeHead(401, { "Content-Type": "application/problem+json" });
+      return response.end(JSON.stringify({ code: state.refusal }));
+    }
     if (path === "/v1/me/profile" && request.method === "GET")
       return json({
         id: "viewer",
