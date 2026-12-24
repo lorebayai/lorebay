@@ -11,6 +11,7 @@ use lorebay_http::{
     ApiTime, DEFAULT_BODY_LIMIT, IdempotencyError, IdempotencyKey, ProblemResponse, malformed,
     payload_too_large, server_internal, validation_failed,
 };
+use lorebay_messages::Message;
 use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem, ProblemDocument};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -256,7 +257,7 @@ fn access_preview(preview: &PersonRemovalPreview) -> PreviewItem {
     } else {
         format!("{name} loses access to {org} now; their work stays as a former member's.")
     };
-    PreviewItem::Line(line)
+    PreviewItem::Line(line.into())
 }
 
 fn render_removal_preview(preview: PersonRemovalPreview) -> Vec<PreviewItem> {
@@ -301,7 +302,12 @@ fn render_removal_preview(preview: PersonRemovalPreview) -> Vec<PreviewItem> {
             [("cli_sign_ins", json!(cli_sign_ins))],
         ));
     }
-    items.extend(server.lines.into_iter().map(PreviewItem::Line));
+    items.extend(
+        server
+            .lines
+            .into_iter()
+            .map(|line| PreviewItem::Line(line.into())),
+    );
     if let Some(refusal) = server.refusal {
         items.push(refusal.preview_item());
     }
@@ -425,7 +431,7 @@ fn parse_role(value: &Value, kind: TenantKind) -> Result<OrgRole, InvalidField> 
 pub(super) fn invalid_field(
     field: impl Into<String>,
     code: impl Into<String>,
-    detail: impl Into<String>,
+    detail: impl Into<Message>,
 ) -> InvalidField {
     InvalidField::builder()
         .field(field)

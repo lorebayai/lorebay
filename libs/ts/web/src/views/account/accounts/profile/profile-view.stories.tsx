@@ -67,6 +67,16 @@ export const DefaultPhone: Story = {
   ...story("default", true),
   name: "Profile, every section on a phone",
 };
+export const DownloadRefused: Story = {
+  ...story("default"),
+  name: "An export download was refused",
+  args: { initial: "default", downloadRefused: true },
+};
+export const DownloadRefusedPhone: Story = {
+  ...story("default", true),
+  name: "An export download was refused on a phone",
+  args: DownloadRefused.args,
+};
 export const EditingAName: Story = {
   ...story("editing"),
   name: "Editing a name",

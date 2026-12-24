@@ -5,6 +5,11 @@ import { matchRoute, routePath } from "../routes";
 import { FrameWebBase } from "../shell/app-frame";
 
 import { useSampleMe } from "./me-navigation";
+import { agentServer, firstSpace, joinTools } from "./people";
+import {
+  ConnectAiCard,
+  ConnectedNextCard,
+} from "../views/agents/connect-ai/connect-ai";
 
 import type { WidgetKind } from "../views/home/home-page/catalog";
 import { widget, widgetKind } from "../views/home/home-page/catalog";
@@ -31,6 +36,7 @@ import { mountedStoryFrame, withStorySearch } from "./frame-search";
 import { Button } from "@lorebay/ui/button";
 import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
+import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { world } from "@lorebay/ui/story-data";
 import { ChevronRight } from "lucide-react";
 import { useContext, useEffect, useState, type ReactNode } from "react";
@@ -253,12 +259,21 @@ function without<T>(values: Readonly<Record<string, T>>, key: string) {
   );
 }
 
+const personalStates = [
+  "personal-empty",
+  "connect-ai",
+  "invited-personal",
+  "invited-connected",
+];
+
 function accountMode(state: State): HomeMode {
   if (state === "loading") return "loading";
   if (state === "offline" || state === "offline-populated") return "offline";
-  if (["no-space", "ask-owner", "ask-long-name"].includes(state))
+  if (
+    ["no-space", "ask-owner", "ask-long-name", "connect-ai-org"].includes(state)
+  )
     return "no-space";
-  if (state === "personal-empty") return "personal";
+  if (personalStates.includes(state)) return "personal";
   if (state === "unknown-address") return "unknown";
   if (state === "forbidden-address") return "no-access";
   return "ready";
@@ -475,14 +490,13 @@ function HomeScenario({
       waiting: current.filter((request) => request.target.spaceId === space.id)
         .length,
     })),
-    namespace:
-      state === "personal-empty"
-        ? {
-            name: world.me.name,
-            initial: world.me.initial,
-            href: routePath("namespace", { namespace: world.me.personal }),
-          }
-        : sharedFrame.namespace,
+    namespace: personalStates.includes(state)
+      ? {
+          name: world.me.name,
+          initial: world.me.initial,
+          href: routePath("namespace", { namespace: world.me.personal }),
+        }
+      : sharedFrame.namespace,
     viewer: data.viewer
       ? {
           name: "Dana Brooks",
@@ -702,6 +716,42 @@ function HomeScenario({
             username: "jordan",
           }),
         }
+      }
+      inboxBanner={
+        state.startsWith("invited") && (
+          <SlotPlaceholder name="inboxBanner" layout="block" />
+        )
+      }
+      homeEmpty={
+        state === "personal-empty" && (
+          <SlotPlaceholder name="homeEmpty" layout="block" />
+        )
+      }
+      emptyCard={
+        state === "invited-connected" ? (
+          <ConnectedNextCard
+            tool="codex"
+            label="Codex"
+            message={firstSpace.message("Codex")}
+            phone={phone}
+            tools={joinTools(agentServer)}
+            onChoose={() => undefined}
+            secondary
+          />
+        ) : ["connect-ai", "connect-ai-org", "invited-personal"].includes(
+            state,
+          ) ? (
+          <ConnectAiCard
+            organization={
+              state === "connect-ai-org" ? world.org.name : undefined
+            }
+            tools={joinTools(agentServer)}
+            phone={phone}
+            address={`https://${agentServer}${routePath("home")}?namespace=01981c3e-7b10-7cc2-9f0e-4a7d2b6c8e15`}
+            onChoose={() => undefined}
+            line={<SlotPlaceholder name="inboxEmpty" layout="block" />}
+          />
+        ) : undefined
       }
       personal={{
         state: "ready",

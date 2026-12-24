@@ -835,8 +835,8 @@ async fn approve_person_request_succeeds_when_admin_approves_own_person_request(
         "bob's own proposal"
     );
     let current = entry(&server, &bob, &knowledge_key(1)).await;
-    assert_eq!(current["applied_by"], "bob");
-    assert_eq!(current["approval_mark"], "bob's own proposal");
+    assert_eq!(current["provenance"]["approved_by"]["name"], "bob");
+    assert_eq!(current["provenance"]["mark"], "bob's own proposal");
     let agent = authorize_for(&server, &bob, "Writer").await;
     let task = create_task(&server, &agent, "team", "Work").await;
     submit_from_task(&server, &agent, &task).await;
@@ -852,7 +852,10 @@ async fn approve_person_request_succeeds_when_admin_approves_own_person_request(
         &[],
     )
     .await;
-    assert_eq!(versions["items"][0]["approval_mark"], "bob's own proposal");
+    assert_eq!(
+        versions["items"][0]["provenance"]["mark"],
+        "bob's own proposal"
+    );
 }
 
 #[tokio::test]
@@ -890,7 +893,7 @@ async fn approve_person_request_succeeds_when_another_contributor_approves() {
         "charlie"
     );
     assert_eq!(
-        entry(&server, &bob, &knowledge_key(1)).await["applied_by"],
+        entry(&server, &bob, &knowledge_key(1)).await["provenance"]["approved_by"]["name"],
         "charlie"
     );
 }
@@ -1326,7 +1329,7 @@ async fn approve_person_request_adds_version_with_approver_and_person_request() 
     let history = versions(&server, &bob, &knowledge_key(1)).await;
     assert_eq!(history.as_array().unwrap().len(), 2);
     assert_version(&history[0], 2, "content", "bob", Some(&request_key(1)));
-    assert_eq!(history[0]["applied_at"], latest["applied_at"]);
+    assert_eq!(history[0]["provenance"]["at"], latest["provenance"]["at"]);
     assert_eq!(history[1], before[0]);
     assert_eq!(
         prior_entry(&server, &bob, &knowledge_key(1), 1).await["content"],
@@ -1516,9 +1519,10 @@ async fn approve_person_request_renames_entry_with_version() {
     let renamed = entry(&server, &owner, &knowledge_key(1)).await;
     assert_eq!(renamed["path"], "docs/Guide");
     assert_eq!(renamed["version"], 2);
-    for field in ["key", "content", "summary", "applied_by"] {
+    for field in ["key", "content", "summary"] {
         assert_eq!(renamed[field], original[field]);
     }
+    assert_eq!(renamed["provenance"]["approved_by"]["name"], "alice");
     let history = versions(&server, &owner, &knowledge_key(1)).await;
     assert_eq!(history.as_array().unwrap().len(), 2);
     assert_version(&history[0], 2, "content", "alice", Some(&request_key(1)));

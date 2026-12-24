@@ -8,9 +8,12 @@ import {
 
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import css from "./join-space-view.module.css";
+import { useTranslations } from "#translator";
 
 export type JoinSpaceViewProps = {
   space: DirectorySpace;
+  /** Reached by an address under the space, such as a task's. */
+  linked?: boolean;
   outcome?: WriteOutcome;
   phone?: boolean;
   onJoin: () => void;
@@ -18,10 +21,12 @@ export type JoinSpaceViewProps = {
 
 export function JoinSpaceView({
   space,
+  linked = false,
   outcome,
   phone = false,
   onJoin,
 }: JoinSpaceViewProps) {
+  const t = useTranslations();
   return (
     <div className={css.join}>
       <SpaceTile space={space} large />
@@ -33,6 +38,7 @@ export function JoinSpaceView({
         </p>
       )}
       <PeopleFacts space={space} className={css.facts} />
+      {linked && <p className={css.offer}>{t("web.spaces.joinSpace.offer")}</p>}
       <Button
         variant="primary"
         size={phone ? "touch" : "lg"}

@@ -2,11 +2,13 @@
 
 `lorebay-config` provides sectioned server configuration. `load_sections`
 applies a JSON file, a dotenv file, and environment variables in that order
-over the target type's serde defaults. Variables use
-`<PREFIX>__<SECTION>__<FIELD>`, and the loader rejects unknown keys in known
-sections while ignoring unrecognized top-level keys. `comma_list` reads
-lists from a JSON array or a comma-separated string. Errors use `SectionsError`,
-and fallback notices use `ConfigDiagnostic` and `DiagnosticLevel`.
+over the target type's serde defaults and returns `Loaded<T>` with the settings
+and every unknown key path (top-level or nested). Variables use
+`<PREFIX>__<SECTION>__<FIELD>`. Callers pass `Loaded.unknown` to `Checks::new`,
+check each section through `Group`, and call `Checks::finish` to return
+`SectionsError::Problems`. `comma_list` reads lists from a JSON array or a
+comma-separated string. Errors use `SectionsError`, and fallback notices use
+`ConfigDiagnostic` and `DiagnosticLevel`.
 Call `process_environment(prefix)` to populate `SectionSources::environment`.
 
 ## Usage

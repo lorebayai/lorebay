@@ -900,6 +900,7 @@ function convert(entry: CatalogEntry): Entry {
       ...approvers[entry.approver],
       date: entry.date,
       isoDate: isoDate(entry.date),
+      note: "On the web",
     },
     writtenBy: {
       name: quillName,

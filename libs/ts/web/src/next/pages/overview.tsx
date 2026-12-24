@@ -15,17 +15,17 @@ export async function readOverview(
   { namespace, space, navigation }: Awaited<ReturnType<typeof readSpacePage>>,
   userId: string,
 ): Promise<OverviewClientProps> {
-  const [{ widgets }, { frame }, timeZone, discovery, locale] =
-    await Promise.all([
-      call(getSpaceLayout, { namespace: namespace.slug, space: space.id }),
-      readFrameProjection(),
-      readFrameTimeZone(),
-      readDiscovery(),
-      getLocale(),
-    ]);
+  const [layout, { frame }, timeZone, discovery, locale] = await Promise.all([
+    call(getSpaceLayout, { namespace: namespace.slug, space: space.id }),
+    readFrameProjection(),
+    readFrameTimeZone(),
+    readDiscovery(),
+    getLocale(),
+  ]);
   const archived = space.state === "archived";
   const asOf = Date.now();
   return {
+    namespaceId: namespace.id,
     navigation: {
       namespace: namespace.slug,
       released: [...navigation.released],
@@ -46,7 +46,7 @@ export async function readOverview(
       id: namespace.person_id ?? userId,
       name: frame.viewer.name,
     },
-    layout: widgets,
+    layout,
     headline: archived
       ? "This space is archived."
       : space.held

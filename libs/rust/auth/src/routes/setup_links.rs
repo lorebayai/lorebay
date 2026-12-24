@@ -684,7 +684,7 @@ fn ambiguous_name_problem(name: &str, choices: Vec<AmbiguousPersonChoice>) -> Pr
         })
         .collect();
     let mut problem = validation_failed(errors);
-    problem.detail = format!("Several people are named {name}, so add one with --id.");
+    problem.detail = format!("Several people are named {name}, so add one with --id.").into();
     problem.into()
 }
 

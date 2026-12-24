@@ -2,7 +2,7 @@ use std::num::{NonZeroU32, NonZeroUsize};
 use std::ops::RangeInclusive;
 use std::time::Duration;
 
-use lorebay_config::{SectionsError, parse_whole_duration};
+use lorebay_config::{Group, parse_whole_duration};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 use typed_builder::TypedBuilder;
@@ -10,7 +10,7 @@ use typed_builder::TypedBuilder;
 /// The server config's `core` section.
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Config {
     /// Least time between saves of an agent's last call: whole seconds, `1s` to `1h`.
     #[builder(default = DEFAULT_AGENT_ACTIVITY_SAVED_EVERY)]
@@ -28,22 +28,21 @@ pub struct Config {
 }
 
 impl Config {
-    /// Refuses a value out of its range, naming its key.
-    pub fn validate(&self) -> Result<(), SectionsError> {
+    /// Checks core settings through `group`, reporting any out-of-range value.
+    pub fn check(&self, group: &mut Group<'_>) {
         let every = self.agent_activity_saved_every;
         if every.subsec_nanos() != 0 || !AGENT_ACTIVITY_SAVED_EVERY_RANGE.contains(&every) {
-            return Err(SectionsError::Invalid {
-                key: "core.agent_activity_saved_every".into(),
-                reason: "expected a whole duration from 1s to 1h".into(),
-            });
+            group.refuse(
+                "agent_activity_saved_every",
+                "a whole duration from 1s to 1h",
+            );
         }
-        if self.exports_at_once.get() > EXPORTS_AT_ONCE_MAX {
-            return Err(SectionsError::Invalid {
-                key: "core.exports_at_once".into(),
-                reason: "expected a whole number from 1 to 16".into(),
-            });
-        }
-        Ok(())
+        group.count(
+            "exports_at_once",
+            Some(self.exports_at_once.get()),
+            DEFAULT_EXPORTS_AT_ONCE.get(),
+            1..=EXPORTS_AT_ONCE_MAX,
+        );
     }
 }
 

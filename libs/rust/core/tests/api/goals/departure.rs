@@ -1,12 +1,17 @@
+use std::sync::Arc;
+
 use lorebay_core::{
-    AskQuestion, Caller, SpaceMemberError, SpaceRole, SpaceRoleCapError, SpaceRoleCapInput,
-    TenantKind, archive_space, ask_question, change_space_role_cap, get_goal, read_person_request,
-    read_space, read_space_member, remove_person, remove_person_as, remove_space_member,
+    AskQuestion, Caller, LibraryState, PersonGrantChanges, SpaceMemberError, SpaceRole,
+    SpaceRoleCapError, SpaceRoleCapInput, TenantKind, archive_space, ask_question,
+    change_person_grants, change_space_role_cap, get_goal, read_person_request, read_space,
+    read_space_member, remove_person, remove_person_as, remove_space_member,
 };
 use serde_json::{Value, json};
 
 use super::{databases, input, member, set};
-use crate::helpers::{Fixture, SPACE, change_space_member_role};
+use crate::helpers::{
+    Fixture, Gates, SPACE, TestCallerResolver, change_space_member_role, org_member, state,
+};
 
 const CODE: &str = "goal.owner_required";
 const DETAIL: &str = "This change would leave a goal without an eligible owner. Arrange an Owner or Admin in the space first.";
@@ -54,11 +59,13 @@ async fn last_owner_goal_refuses_viewer_cap_atomically() {
                     .unwrap();
             }
             let before = snapshot(f, &reader, &f.person, &request, &goal.key).await;
+            let previewed = change_cap(&f.state, &f.person, SpaceRole::Viewer, false).await;
             let error = cap(f, &f.person, SpaceRole::Viewer).await.unwrap_err();
             assert_eq!(
                 snapshot(f, &reader, &f.person, &request, &goal.key).await,
                 before
             );
+            assert_problem(previewed.unwrap_err());
             assert_problem(error);
         }
     })
@@ -102,6 +109,85 @@ async fn ownerless_goal_refuses_member_leaving_and_viewer_demotion_atomically() 
 }
 
 #[tokio::test]
+async fn role_cap_preview_lists_goal_that_passes_to_owner() {
+    databases(async |f| {
+        f.space().await;
+        let bob = member(f, "bob", SpaceRole::Contributor).await;
+        let goal = set(f, &bob, SPACE, input()).await.unwrap();
+        let listed = previewed_goals(&f.state, &bob).await;
+        assert_eq!(
+            listed,
+            Some(vec![(goal.key.clone(), f.person.person_id().to_owned())])
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn role_cap_preview_names_promoted_admin_when_last_owner_holds_goal() {
+    databases(async |f| {
+        f.space().await;
+        let bob = member(f, "bob", SpaceRole::Admin).await;
+        let goal = set(f, &f.person, SPACE, input()).await.unwrap();
+        let listed = previewed_goals(&f.state, &f.person).await;
+        assert_eq!(
+            listed,
+            Some(vec![(goal.key.clone(), bob.person_id().to_owned())])
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn role_cap_preview_skips_promoted_admin_whose_account_is_being_deleted() {
+    databases(async |f| {
+        f.space().await;
+        let bob = member(f, "bob", SpaceRole::Admin).await;
+        let carol = member(f, "carol", SpaceRole::Admin).await;
+        let goal = set(f, &f.person, SPACE, input()).await.unwrap();
+        let state = deleting_state(f, &bob);
+        let listed = previewed_goals(&state, &f.person).await;
+        change_cap(&state, &f.person, SpaceRole::Viewer, true)
+            .await
+            .unwrap();
+        let passed = get_goal(&state, &carol, SPACE, &goal.key, None)
+            .await
+            .unwrap();
+        assert_eq!(listed, Some(vec![(goal.key, carol.person_id().to_owned())]));
+        assert_eq!(passed.goal.owner.id.to_string(), carol.person_id());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn role_cap_preview_takes_ownerless_fallback_when_new_owner_is_capped() {
+    databases(async |f| {
+        f.space().await;
+        let bob = member(f, "bob", SpaceRole::Admin).await;
+        let carol = member(f, "carol", SpaceRole::Admin).await;
+        cap(f, &carol, SpaceRole::Admin).await.unwrap();
+        let resolver = TestCallerResolver::default();
+        let (_, dave) = org_member(&f.state, &resolver, &f.person, "dave", &[]).await;
+        f.state
+            .run_write(async |write| {
+                let grants = PersonGrantChanges::new(Some(Some("fallback".into())))?;
+                let tenant = &f.person.tenant_id;
+                change_person_grants(write, tenant, TenantKind::Org, &dave, grants).await
+            })
+            .await
+            .unwrap();
+        set(f, &bob, SPACE, input()).await.unwrap();
+        let state = deleting_state(f, &bob);
+        let listed = previewed_goals(&state, &f.person).await;
+        change_cap(&state, &f.person, SpaceRole::Viewer, true)
+            .await
+            .unwrap();
+        assert_eq!(listed, Some(Vec::new()));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn contributor_sets_ownerless_goal_but_cannot_abandon_it() {
     databases(async |f| {
         f.space().await;
@@ -131,6 +217,27 @@ async fn contributor_sets_ownerless_goal_but_cannot_abandon_it() {
         );
     })
     .await;
+}
+
+/// The fixture's state under a Host that is deleting `person`'s account.
+fn deleting_state(f: &Fixture, person: &Caller) -> LibraryState {
+    let mut resolver = TestCallerResolver::default();
+    resolver.deleting.push(person.person_id().parse().unwrap());
+    let gates = Gates {
+        caller: Some(Arc::new(resolver)),
+        ..Gates::default()
+    };
+    state(f.database.clone(), gates)
+}
+
+async fn previewed_goals(state: &LibraryState, person: &Caller) -> Option<Vec<(String, String)>> {
+    let refused = change_cap(state, person, SpaceRole::Viewer, false).await;
+    let Err(SpaceRoleCapError::Preview(preview)) = refused else {
+        return None;
+    };
+    let goals = preview.spaces.iter().flat_map(|space| &space.goals);
+    let listed = goals.map(|goal| (goal.key.clone(), goal.recipient.id.clone()));
+    Some(listed.collect())
 }
 
 async fn question(f: &Fixture, agent: &Caller, owner: &Caller) -> String {
@@ -173,7 +280,16 @@ async fn snapshot(
 }
 
 async fn cap(f: &Fixture, person: &Caller, role: SpaceRole) -> Result<(), SpaceRoleCapError> {
-    f.state
+    change_cap(&f.state, person, role, true).await
+}
+
+async fn change_cap(
+    state: &LibraryState,
+    person: &Caller,
+    role: SpaceRole,
+    confirm: bool,
+) -> Result<(), SpaceRoleCapError> {
+    state
         .run_write(async |write| {
             change_space_role_cap(
                 write,
@@ -181,7 +297,7 @@ async fn cap(f: &Fixture, person: &Caller, role: SpaceRole) -> Result<(), SpaceR
                 TenantKind::Org,
                 person.person_id(),
                 SpaceRoleCapInput::new(Some(role), "Team policy").unwrap(),
-                true,
+                confirm,
             )
             .await
         })

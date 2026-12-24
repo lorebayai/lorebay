@@ -20,13 +20,26 @@ export type SpaceLayout = {
     afterToolbar?: ReactNode;
     onVersions?: () => void;
     template?: string;
+    /** A new one starts the draft over from `items`. */
+    session?: string | number;
+    saving?: boolean;
+    saveDisabled?: boolean;
     cancel: () => void;
-    save: (items: readonly PageWidget[], template?: string) => void;
+    /** `replaced`: a template was picked or reset to since the draft started. */
+    save: (
+      items: readonly PageWidget[],
+      template: string | undefined,
+      replaced: boolean,
+    ) => void;
     conflict?: {
       title: string;
       dismiss: () => void;
       latest: () => void;
-      overwrite: (items: readonly PageWidget[], template?: string) => void;
+      overwrite: (
+        items: readonly PageWidget[],
+        template: string | undefined,
+        replaced: boolean,
+      ) => void;
     };
     catalog?: {
       context?: "home" | "overview" | "files";
@@ -59,13 +72,16 @@ export function useSpaceLayout(
   versionsReleased: boolean,
 ): Pick<WidgetPageProps, "items" | "onEdit" | "edit"> {
   const editor = layout.editor;
-  const [editing, setEditing] = useState(Boolean(editor));
+  const session = editor ? (editor.session ?? "") : null;
+  const [started, setStarted] = useState(session);
   const [draft, setDraft] = useState(layout.items);
   const [template, setTemplate] = useState(editor?.template);
-  if (editing !== Boolean(editor)) {
-    setEditing(Boolean(editor));
+  const [replaced, setReplaced] = useState(false);
+  if (started !== session) {
+    setStarted(session);
     setDraft(layout.items);
     setTemplate(editor?.template);
+    setReplaced(false);
   }
   if (!editor) return { items: layout.items, onEdit: layout.onEdit };
   const catalog = editor.catalog;
@@ -74,6 +90,7 @@ export function useSpaceLayout(
     if (next) {
       setTemplate(next.id);
       setDraft(next.items);
+      setReplaced(true);
     }
   }
   function chooser(templates: boolean) {
@@ -148,12 +165,13 @@ export function useSpaceLayout(
       ),
     };
   }
-  const reset =
-    catalog && catalog.templates.length && template
-      ? () => {
-          applyTemplate(template);
-        }
-      : undefined;
+  // A layout saved from a template that isn't offered has nothing to go back to.
+  const own = catalog?.templates.find((t) => t.id === template);
+  const reset = own
+    ? () => {
+        applyTemplate(own.id);
+      }
+    : undefined;
   const versions = versionsReleased ? editor.onVersions : undefined;
   const edit: WidgetPageEdit = {
     afterToolbar: versions ? (
@@ -185,9 +203,11 @@ export function useSpaceLayout(
     ),
     items: draft,
     onItemsChange: setDraft,
+    saving: editor.saving,
+    saveDisabled: editor.saveDisabled,
     onCancel: editor.cancel,
     onSave: () => {
-      editor.save(draft, template);
+      editor.save(draft, template, replaced);
     },
     onReset: versions ? undefined : reset,
     gallery: chooser(false),
@@ -197,7 +217,8 @@ export function useSpaceLayout(
           title: editor.conflict.title,
           onDismiss: editor.conflict.dismiss,
           onUseLatest: editor.conflict.latest,
-          onSaveMine: () => editor.conflict?.overwrite(draft, template),
+          onSaveMine: () =>
+            editor.conflict?.overwrite(draft, template, replaced),
         }
       : undefined,
   };

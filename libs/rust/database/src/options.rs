@@ -19,6 +19,7 @@ use fluent_uri::Uri;
 use fluent_uri::pct_enc::EStr;
 #[cfg(feature = "sqlite")]
 use fluent_uri::pct_enc::encoder::Query;
+use lorebay_config::Group;
 use lorebay_types::Secret;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 use sea_orm::ConnectOptions;
@@ -30,7 +31,7 @@ use sea_orm::{DatabaseConnection, DbErr, RuntimeErr};
 #[cfg(feature = "sqlite")]
 use sqlx::ConnectOptions as _;
 #[cfg(feature = "sqlite")]
-use sqlx::sqlite::SqliteConnectOptions;
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqliteSynchronous};
 use thiserror::Error;
 #[cfg(feature = "sqlite")]
 use tokio::fs;
@@ -99,6 +100,38 @@ impl DatabaseOptions {
         })
     }
 
+    /// Checks `database_url` through `group` without exposing the URL value.
+    pub fn check(url: Option<&Secret<String>>, group: &mut Group<'_>) -> Option<Self> {
+        let Some(url) = url.filter(|url| !url.expose().is_empty()) else {
+            group.refuse(
+                "database_url",
+                "a persistent sqlite: or postgres:// connection URL",
+            );
+            return None;
+        };
+        let Ok(options) = Self::from_url(url.clone()) else {
+            group.refuse(
+                "database_url",
+                "a sqlite: or postgres:// connection URL with a host or Unix socket",
+            );
+            return None;
+        };
+        match options.is_transient() {
+            Ok(false) => Some(options),
+            Ok(true) => {
+                group.refuse(
+                    "database_url",
+                    "a persistent database; in-memory and temporary databases are unsupported",
+                );
+                None
+            }
+            Err(_) => {
+                group.refuse("database_url", "a valid persistent sqlite: connection URL");
+                None
+            }
+        }
+    }
+
     pub fn backend(&self) -> Backend {
         self.backend
     }
@@ -154,24 +187,17 @@ impl DatabaseOptions {
             }
             #[cfg(feature = "sqlite")]
             (Backend::Sqlite, mode) => {
-                let filename = prepare_sqlite_file(self.url.expose())
+                let (filename, writable) = prepare_sqlite_file(self.url.expose())
                     .await
                     .map_err(|error| DbErr::Conn(RuntimeErr::SqlxError(error.into())))?;
+                // A rollback journal's per-write file syncs stall past `WRITE_BOUND` on a busy disk.
+                let write_ahead =
+                    matches!(mode, PoolMode::Runtime(..)) && writable && !self.is_transient()?;
                 let mut options = self.connect_options();
                 options
                     .max_connections(1)
-                    .acquire_timeout(DATABASE_ACQUIRE_TIMEOUT)
-                    .map_sqlx_sqlite_opts(move |options| {
-                        let options = if let Some(filename) = &filename {
-                            options.filename(filename)
-                        } else {
-                            options
-                        };
-                        options
-                            .create_if_missing(false)
-                            .foreign_keys(true)
-                            .busy_timeout(WRITE_BOUND)
-                    });
+                    .acquire_timeout(DATABASE_ACQUIRE_TIMEOUT);
+                configure_sqlite_open(&mut options, filename, write_ahead);
                 if let PoolMode::Runtime(deadline) = mode {
                     configure_sqlite_deadline(&mut options, deadline);
                 }
@@ -317,8 +343,9 @@ fn sqlite_is_transient(url: &str) -> Result<bool, sqlx::Error> {
     }))
 }
 
+/// Creates a missing database file; gives any replacement filename and whether SQLite may write.
 #[cfg(feature = "sqlite")]
-async fn prepare_sqlite_file(url: &str) -> Result<Option<String>, sqlx::Error> {
+async fn prepare_sqlite_file(url: &str) -> Result<(Option<String>, bool), sqlx::Error> {
     let options: SqliteConnectOptions = url.parse()?;
     let filename = options.get_filename();
     let options = options.clone().filename("");
@@ -347,7 +374,7 @@ async fn prepare_sqlite_file(url: &str) -> Result<Option<String>, sqlx::Error> {
                 wraps_filename = true;
                 vfs = SqliteVfs::from_name(name.as_bytes());
             }
-            ("immutable", "true") => return Ok(None),
+            ("immutable", "true") => return Ok((None, false)),
             _ => {}
         }
     }
@@ -359,7 +386,7 @@ async fn prepare_sqlite_file(url: &str) -> Result<Option<String>, sqlx::Error> {
     if mode == SqliteMode::Create {
         create_sqlite_file(filename, vfs).await?;
     }
-    Ok(None)
+    Ok((None, mode != SqliteMode::ReadOnly))
 }
 
 #[cfg(feature = "sqlite")]
@@ -378,11 +405,11 @@ fn has_outer_sqlite_mode(url: &str) -> bool {
 async fn prepare_native_sqlite_file(
     filename: &str,
     mut mode: SqliteMode,
-) -> Result<Option<String>, sqlx::Error> {
+) -> Result<(Option<String>, bool), sqlx::Error> {
     let uri = parse_sqlite_file_uri(filename)?;
     let authority = uri.authority().map(|authority| authority.as_str());
     if authority.is_some_and(|authority| !matches!(authority, "" | "localhost")) {
-        return Ok(None);
+        return Ok((None, false));
     }
     let mut adjusted_query = Vec::new();
     let mut adjusted = false;
@@ -432,12 +459,14 @@ async fn prepare_native_sqlite_file(
     }
     // SQLite reports the invalid option after reading the prepared prefix.
     adjusted_query.extend(parameters.map(EStr::as_str));
-    Ok(adjusted.then(|| {
+    let filename = adjusted.then(|| {
         let authority = authority.map_or_else(String::new, |authority| format!("//{authority}"));
         let path = uri.path();
         let query = adjusted_query.join("&");
         format!("file:{authority}{path}?{query}")
-    }))
+    });
+    let writable = mode != SqliteMode::ReadOnly && !immutable.unwrap_or_default();
+    Ok((filename, writable))
 }
 
 #[cfg(feature = "sqlite")]
@@ -554,6 +583,32 @@ async fn resolve_sqlite_unix_file(filename: &Path) -> io::Result<PathBuf> {
         }
     }
     Ok(resolved)
+}
+
+#[cfg(feature = "sqlite")]
+fn configure_sqlite_open(
+    options: &mut ConnectOptions,
+    filename: Option<String>,
+    write_ahead: bool,
+) {
+    options.map_sqlx_sqlite_opts(move |options| {
+        let options = if let Some(filename) = &filename {
+            options.filename(filename)
+        } else {
+            options
+        };
+        let options = options
+            .create_if_missing(false)
+            .foreign_keys(true)
+            .busy_timeout(WRITE_BOUND);
+        if write_ahead {
+            options
+                .journal_mode(SqliteJournalMode::Wal)
+                .synchronous(SqliteSynchronous::Normal)
+        } else {
+            options
+        }
+    });
 }
 
 #[cfg(feature = "sqlite")]

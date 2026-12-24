@@ -22,6 +22,18 @@ Stories in Storybook
 - No agents
 - No agents · phone
 
+## A link into the space
+
+Any address under the space, such as a task's, an entry's or its members',
+shows the same column with “You can join this space.” above Join, whether or
+not the address names a thing. Once they join, the address shows what it
+names.
+
+Stories in Storybook
+
+- A link into the space
+- A link into the space · phone
+
 ## Joining
 
 Join keeps its place and shows it is working, and can’t be pressed again.

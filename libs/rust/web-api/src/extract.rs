@@ -11,7 +11,9 @@ use lorebay_core::{
     Caller, OPENED_SIGNAL_SURFACE, WriteOperation, check_comment_namespace, check_pin_call,
     require_space_layouts, resolve_caller_namespace as read_namespace,
 };
-use lorebay_http::{DEFAULT_BODY_LIMIT, malformed, payload_too_large, unsupported_media_type};
+use lorebay_http::{
+    DEFAULT_BODY_LIMIT, malformed, missing_content_type, payload_too_large, unsupported_media_type,
+};
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
@@ -162,12 +164,10 @@ impl<S: Send + Sync, T: DeserializeOwned, const LIMIT: usize> FromRequest<S> for
         DefaultBodyLimit::max(LIMIT).apply(&mut request);
         match Json::<T>::from_request(request, state).await {
             Ok(Json(value)) => Ok(Self(value)),
-            Err(JsonRejection::MissingJsonContentType(_)) => Err(unsupported_media_type(
-                content_type
-                    .as_deref()
-                    .unwrap_or("a body without a Content-Type"),
-            )
-            .into()),
+            Err(JsonRejection::MissingJsonContentType(_)) => Err(content_type
+                .as_deref()
+                .map_or_else(missing_content_type, unsupported_media_type)
+                .into()),
             Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
                 Err(payload_too_large(LIMIT).into())
             }

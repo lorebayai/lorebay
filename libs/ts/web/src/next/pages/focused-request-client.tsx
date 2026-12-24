@@ -14,6 +14,7 @@ import type {
   Request,
 } from "../../views/spaces/requests/request";
 import {
+  FailedRequestDrawer,
   FocusedRequestRecovery,
   FocusedRequestView,
 } from "../../views/spaces/requests/focused-request/focused-request-view";
@@ -128,17 +129,22 @@ function withSettledProposals(
 export function FocusedRequestClient({
   variant,
   model,
+  failure,
   navigation,
   phone: phoneOverride,
   back,
   onClose,
+  finalFocus,
 }: {
   variant: "page" | "drawer";
   model: FocusedRequestModel | undefined;
+  /** The request couldn't be read, so the drawer offers to read it again. */
+  failure?: { detail?: string };
   navigation: RouteNavigation;
   phone?: boolean;
   back?: { href: string; label: string };
   onClose?: () => void;
+  finalFocus?: string;
 }) {
   const t = useTranslations();
   const router = useRouter();
@@ -204,7 +210,23 @@ export function FocusedRequestClient({
     });
   }, [onClose, pathname, router]);
 
-  if (!model) return null;
+  if (!model) {
+    if (!failure) return null;
+    return (
+      <FailedRequestDrawer
+        phone={phone}
+        open={!leaving}
+        detail={
+          failure.detail ??
+          t("web.requests.read.unavailable", { brand: t("brand") })
+        }
+        back={back?.label}
+        onClose={closeDrawer}
+        onRetry={refresh}
+        finalFocus={finalFocus}
+      />
+    );
+  }
 
   const currentModel = model;
   const activeHold = currentModel.status === "pending" ? hold : undefined;
@@ -444,6 +466,7 @@ export function FocusedRequestClient({
       recovery={recovery}
       readOnlyHint={currentModel.readOnlyHint}
       back={back}
+      finalFocus={finalFocus}
     />
   );
   return (

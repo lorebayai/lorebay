@@ -14,6 +14,10 @@
   min-inline-size: 0;
 }
 
+.page:focus {
+  outline: none;
+}
+
 .intro {
   display: grid;
   gap: var(--space-xs);

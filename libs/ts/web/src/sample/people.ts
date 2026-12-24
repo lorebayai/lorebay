@@ -55,6 +55,9 @@ const plannedLaunchTask = {
 
 const provider = "lorebay.example.com";
 export const agentServer = provider;
+/** What the server words for a person to paste into Claude Code. */
+export const pluginRequest =
+  "Please add Lorebay's plugin to Claude Code. First tell me what it runs, and wait for my yes. Then run: `claude plugin install lorebay --marketplace https://github.com/lorebayai/lorebay.git#main`. If that is refused, tell me and don't try another way.";
 const addressFor = () => agentsHref;
 const codes = { crew: "crew-48q", research: "research-92m", ops: "ops-13r" };
 export function joinTargets(name?: string) {

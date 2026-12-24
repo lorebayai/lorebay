@@ -6,6 +6,7 @@ import {
   agentsHref,
   joinTargets,
   joinTools,
+  pluginRequest,
 } from "../../../sample/people";
 import {
   refuseClipboard,
@@ -58,6 +59,43 @@ export const CopyTheJoinPromptNoConnection: Story = {
 export const CopyTheJoinPromptNoConnectionPhone: Story = {
   ...story("join-prompt-ready", true),
   name: "Copy the join prompt, no connected tool on a phone",
+};
+
+export const PluginSuggested: Story = {
+  ...story("plugin-join"),
+  name: "Plugin suggested",
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByRole("button", { name: "Copy the request" }),
+    ).toBeVisible();
+  },
+};
+
+export const PluginSuggestedPhone: Story = {
+  ...story("plugin-join", true),
+  name: "Plugin suggested on a phone",
+  play: PluginSuggested.play,
+};
+
+export const PluginSuggestedAfterConnecting: Story = {
+  ...story("plugin-connected"),
+  name: "Plugin suggested after connecting",
+};
+
+export const PluginRequestCopyRefused: Story = {
+  ...PluginSuggested,
+  name: "Plugin request copy refused",
+  beforeEach: refuseClipboard,
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Copy the request" }),
+    );
+    await expect(
+      await page.findByLabelText("Text to copy by hand"),
+    ).toHaveTextContent(pluginRequest);
+  },
 };
 
 export const MessageShown: Story = {

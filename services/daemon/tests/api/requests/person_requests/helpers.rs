@@ -293,8 +293,14 @@ pub fn assert_version(
 ) {
     assert_eq!(version["version"], number);
     assert_eq!(version["kind"], kind);
-    assert_eq!(version["applied_by"], person);
-    assert!(version["applied_at"].is_string());
+    let provenance = &version["provenance"];
+    // A request's version is applied by its approver, a direct write by its writer.
+    let applied_by = match person_request {
+        Some(_) => &provenance["approved_by"],
+        None => &provenance["written_by"]["person"],
+    };
+    assert_eq!(applied_by["name"], person);
+    assert!(provenance["at"].is_string());
     assert_eq!(version["request_key"], json!(person_request));
 }
 

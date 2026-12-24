@@ -1,8 +1,12 @@
+use std::sync::Arc;
+
+use futures_util::future::BoxFuture;
 use lorebay_core::RemovalConfirmation;
 use lorebay_core::{
-    AgentDepartureInput, AgentMembershipEffect, CallTarget, DecisionTarget, NewSpace, NotMeRead,
-    NotMeRequestInput, PersonRequest, PersonRequestTarget, RequestForm, WriteOperation,
-    add_space_member, end_agent_work, not_me_request, read_not_me_states, remove_agent,
+    AgentDepartureInput, AgentMembershipEffect, AllowAll, Allowance, CallContext, CallOperation,
+    CallTarget, CallerPolicy, DecisionTarget, NewSpace, NotMeRead, NotMeRequestInput,
+    PersonRequest, PersonRequestTarget, RequestForm, SeenMark, SeenObject, WriteOperation,
+    add_space_member, end_agent_work, mark_seen, not_me_request, read_not_me_states, remove_agent,
     submit_person_requests,
 };
 use lorebay_core::{
@@ -23,8 +27,8 @@ use uuid::Uuid;
 
 use super::super::events::{WAIT, eventually};
 use super::super::helpers::{
-    Fixture, Gates, Pause, SPACE, TIMEOUT, browser, change_space_member_role, new_task, next_pid,
-    page, target, with_postgres,
+    Fixture, Gate, Gates, Pause, SPACE, TIMEOUT, browser, change_space_member_role, new_task,
+    next_pid, page, target, with_postgres,
 };
 use super::host_kinds::{approve_outside, ask_outside, registered_people, registered_with};
 use super::writes::{create, grants, member, person, proposal, rejection, role, submitted_hash};
@@ -164,6 +168,77 @@ async fn opening_subject(fixture: &Fixture) -> (Caller, String) {
     let agent = fixture.agent_named(&bob, "Writer").await;
     let task = new_task(&fixture.state, &agent, "Concurrent opening").await;
     (agent, task.task_id.expose().to_owned())
+}
+
+struct HoldMark(Arc<Gate>);
+
+impl CallerPolicy for HoldMark {
+    fn permissions<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, anyhow::Result<Vec<String>>> {
+        AllowAll.permissions(tx, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+        Box::pin(async move {
+            // A mark asks this after it locks the space row and before it locks the task row.
+            if call.operation == CallOperation::Write(WriteOperation::MarkSeen) {
+                self.0.hold().await?;
+            }
+            Ok(Allowance::Allowed)
+        })
+    }
+}
+
+#[tokio::test]
+async fn seen_mark_and_task_submission_both_succeed_when_mark_holds_space() {
+    with_postgres(async |fixture| {
+        fixture.space().await;
+        let task = fixture.task("Confirm the release").await;
+        let task = task.task_id.expose().to_owned();
+        let held = Pause::default();
+        let marking = fixture.state_with(Gates {
+            seen_state: true,
+            caller_policy: Some(Arc::new(HoldMark(held.gate()))),
+            ..Gates::default()
+        });
+        let mut viewer = browser(&fixture.person);
+        viewer.account_id = Some(Uuid::now_v7().to_string());
+        let object = SeenObject {
+            kind: "task".into(),
+            id: task.clone(),
+        };
+        let mark = SeenMark::Open {
+            object,
+            request: None,
+        };
+        let marked =
+            tokio::spawn(
+                async move { mark_seen(&marking, &viewer, "team", Some(SPACE), mark).await },
+            );
+        held.reached().await;
+        let (second, mut pid) = fixture.state_reporting_pid();
+        let mut submitting = submit_task(second, fixture.agent.clone(), task);
+        let pid = next_pid(&mut pid).await;
+        // Test writes have no time limit, so a submission that waits shows as a lock waiter.
+        let submitted = tokio::select! {
+            submitted = &mut submitting => Some(submitted),
+            () = fixture.wait_for_lock(pid) => None,
+        };
+        held.release();
+        submitted
+            .expect("the submission waited for the mark")
+            .unwrap()
+            .unwrap();
+        marked.await.unwrap().unwrap();
+    })
+    .await;
 }
 
 #[tokio::test]

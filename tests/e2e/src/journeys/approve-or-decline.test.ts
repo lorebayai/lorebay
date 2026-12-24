@@ -263,6 +263,11 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
           session.page,
           org.web ?? discovery.bases.web,
         );
+        const beside = test.needs("surface.overview");
+        const opensAt = (key: string) =>
+          beside
+            ? focused.overviewRequestAddress(org.slug, space.slug, key).href
+            : focused.requestAddress(org.slug, space.slug, key).href;
         const standaloneQuestion = toolRecord<{ id: string; key: string }>(
           await toolWrite(agent, "ask_question", {
             space_id: space.id,
@@ -294,6 +299,11 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
           space.slug,
           standaloneApproval.key,
         );
+        if (beside) {
+          await observerView.expectReadOnly(
+            "Publish v3.2 release notes publicly",
+          );
+        }
         cliRefusal(
           await observerSession.cli.run(
             "request",
@@ -310,28 +320,40 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
           space.slug,
           standaloneQuestion.id,
         );
-        await expect(session.page).toHaveURL(
-          focused.requestAddress(org.slug, space.slug, standaloneQuestion.key)
-            .href,
-        );
-        await expect(
-          session.page
-            .locator('a[aria-current="page"]')
-            .filter({ hasText: /^(Overview|Goals|Tasks|Knowledge)$/u }),
-        ).toHaveCount(0);
+        await expect(session.page).toHaveURL(opensAt(standaloneQuestion.key));
+        const currentSection = session.page
+          .locator('a[aria-current="page"]')
+          .filter({ hasText: /^(Overview|Goals|Tasks|Knowledge)$/u });
+        if (beside) {
+          await expect(currentSection.first()).toHaveText("Overview");
+        } else {
+          await expect(currentSection).toHaveCount(0);
+        }
 
         await session.page.goto(
           focused.namespaceRequestAddress(org.slug, standaloneApproval.id).href,
         );
-        await expect(session.page).toHaveURL(
-          focused.requestAddress(org.slug, space.slug, standaloneApproval.key)
-            .href,
-        );
+        await expect(session.page).toHaveURL(opensAt(standaloneApproval.key));
 
         const missingSpaceReq = await session.page.goto(
           focused.requestAddress(org.slug, space.slug, "R-99999").href,
         );
         expect(missingSpaceReq?.status()).toBe(404);
+        for (const search of [
+          "?request=R-99999",
+          "?request=not-a-request",
+          "?request=",
+          "?request=R-1&request=R-2",
+        ]) {
+          const address = focused.overviewRequestAddress(
+            org.slug,
+            space.slug,
+            "",
+          );
+          address.search = search;
+          const missing = await session.page.goto(address.href);
+          expect(missing?.status()).toBe(404);
+        }
         const invalidNamespaceReq = await session.page.goto(
           focused.namespaceRequestAddress(org.slug, "not-a-request").href,
         );

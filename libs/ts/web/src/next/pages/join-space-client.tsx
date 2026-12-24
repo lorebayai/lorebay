@@ -17,9 +17,11 @@ const unavailable =
 export function JoinSpaceClient({
   namespace,
   space,
+  linked,
 }: {
   namespace: string;
   space: DirectorySpace;
+  linked: boolean;
 }) {
   const router = useRouter();
   const phone = usePhone();
@@ -63,6 +65,7 @@ export function JoinSpaceClient({
   return (
     <JoinSpaceView
       space={space}
+      linked={linked}
       outcome={outcome}
       phone={phone}
       onJoin={() => {

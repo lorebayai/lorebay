@@ -57,6 +57,9 @@ export type WidgetPageEdit = {
   onCancel: () => void;
   onSave: () => void;
   onReset?: () => void;
+  /** A save is on its way: Save and Save mine show it, Cancel waits and the draft takes no change. */
+  saving?: boolean;
+  saveDisabled?: boolean;
   gallery?: LayoutChooser;
   templates?: LayoutChooser;
   conflict?: {
@@ -344,6 +347,7 @@ export function WidgetPage({
                 leadingIcon={LayoutGrid}
                 aria-haspopup="dialog"
                 ref={templateTrigger}
+                inert={editing.saving}
                 onClick={() => {
                   templates.onOpenChange(true);
                 }}
@@ -356,6 +360,7 @@ export function WidgetPage({
                 variant="ghost"
                 size="page-action"
                 leadingIcon={RotateCcw}
+                inert={editing.saving}
                 onClick={editing.onReset}
               >
                 Reset to template
@@ -368,6 +373,7 @@ export function WidgetPage({
                 leadingIcon={Plus}
                 aria-haspopup="dialog"
                 ref={addTrigger}
+                inert={editing.saving}
                 onClick={() => {
                   gallery.onOpenChange(true);
                 }}
@@ -378,6 +384,7 @@ export function WidgetPage({
             <Button
               variant="ghost"
               size="page-action"
+              disabled={editing.saving}
               onClick={() => {
                 editing.onCancel();
                 returnFocus();
@@ -389,6 +396,9 @@ export function WidgetPage({
               variant="primary"
               size="page-action"
               ref={saveTrigger}
+              loading={editing.saving}
+              disabled={editing.saveDisabled}
+              focusableWhenDisabled={editing.saveDisabled}
               onClick={() => {
                 saving.current = true;
                 editing.onSave();
@@ -403,7 +413,7 @@ export function WidgetPage({
       <div
         className={css.work}
         data-editing={editing && !phone ? "" : undefined}
-        inert={phone && editing ? true : undefined}
+        inert={editing && (phone || editing.saving) ? true : undefined}
       >
         <Columns
           items={current}
@@ -447,6 +457,7 @@ export function WidgetPage({
                   leadingIcon={LayoutGrid}
                   aria-haspopup="dialog"
                   ref={templateTrigger}
+                  inert={editing.saving}
                   onClick={() => {
                     templates.onOpenChange(true);
                   }}
@@ -459,6 +470,7 @@ export function WidgetPage({
                   variant="ghost"
                   size="touch"
                   leadingIcon={RotateCcw}
+                  inert={editing.saving}
                   onClick={editing.onReset}
                 >
                   Reset to template
@@ -471,6 +483,7 @@ export function WidgetPage({
                   leadingIcon={Plus}
                   aria-haspopup="dialog"
                   ref={addTrigger}
+                  inert={editing.saving}
                   onClick={() => {
                     gallery.onOpenChange(true);
                   }}
@@ -481,6 +494,8 @@ export function WidgetPage({
               {editing.afterToolbar}
             </>
           }
+          saving={editing.saving}
+          saveDisabled={editing.saveDisabled}
           onItemsChange={editing.onItemsChange}
           onSave={() => {
             saving.current = true;
@@ -544,7 +559,7 @@ export function WidgetPage({
           >
             <DialogHeader>
               <DialogTitle>{conflict.title}</DialogTitle>
-              <DialogClose />
+              <DialogClose disabled={editing.saving} />
               <DialogDescription>
                 Choose which layout everyone will see.
               </DialogDescription>
@@ -552,6 +567,7 @@ export function WidgetPage({
             <DialogFooter>
               <Button
                 size="page-action"
+                disabled={editing.saving}
                 onClick={() => {
                   conflict.onUseLatest();
                   returnFocus();
@@ -562,6 +578,7 @@ export function WidgetPage({
               <Button
                 size="page-action"
                 variant="primary"
+                loading={editing.saving}
                 onClick={() => {
                   conflict.onSaveMine();
                   returnFocus();

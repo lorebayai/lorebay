@@ -1,6 +1,6 @@
-use std::num::NonZeroU64;
-
+use lorebay_config::Group;
 use serde::Deserialize;
+use tracing_subscriber::EnvFilter;
 use typed_builder::TypedBuilder;
 use url::Url;
 
@@ -19,8 +19,8 @@ pub struct Config {
     #[builder(default = None)]
     pub otlp_endpoint: Option<Url>,
     /// The interval in milliseconds between exports of buffered data.
-    #[builder(default = default_export_interval())]
-    pub export_interval_ms: NonZeroU64,
+    #[builder(default = None)]
+    pub export_interval_ms: Option<u64>,
 }
 
 /// The log format serialized as `json` or `text` in configuration.
@@ -52,14 +52,25 @@ impl Default for Config {
             log_filter: DEFAULT_LOG_FILTER.into(),
             log_format: LogFormat::default(),
             otlp_endpoint: None,
-            export_interval_ms: default_export_interval(),
+            export_interval_ms: None,
         }
     }
 }
 
-const DEFAULT_LOG_FILTER: &str = "info";
-const DEFAULT_EXPORT_INTERVAL_MS: u64 = 10_000;
-
-fn default_export_interval() -> NonZeroU64 {
-    NonZeroU64::new(DEFAULT_EXPORT_INTERVAL_MS).unwrap_or(NonZeroU64::MIN)
+impl Config {
+    /// Checks `log_filter` and `export_interval_ms` through `group`.
+    pub fn check(&self, group: &mut Group<'_>) {
+        if EnvFilter::try_new(&self.log_filter).is_err() {
+            group.refuse("log_filter", "a valid tracing filter directive");
+        }
+        group.count(
+            "export_interval_ms",
+            self.export_interval_ms,
+            DEFAULT_EXPORT_INTERVAL_MS,
+            1..,
+        );
+    }
 }
+
+pub(crate) const DEFAULT_EXPORT_INTERVAL_MS: u64 = 10_000;
+const DEFAULT_LOG_FILTER: &str = "info";
