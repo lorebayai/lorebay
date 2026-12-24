@@ -244,6 +244,7 @@ pub async fn session_namespace(
 }
 
 /// Delivers session start after a committed join, omitting it if a caller check refuses.
+/// It asks for a first goal where the space has none.
 pub async fn deliver_join_session(
     state: &LibraryState,
     caller: &Caller,
@@ -252,8 +253,23 @@ pub async fn deliver_join_session(
 ) -> Result<Option<SessionDelivery>, DeliveryError> {
     match deliver_session(state, caller, target, request).await {
         Err(error) if error.is_caller_refusal() => Ok(None),
+        // Asked on every join answer, so a replayed key answers as the first call did.
+        Ok(Some(SessionDelivery::Start(mut start))) => {
+            ask_for_first_goal(state, &mut start).await?;
+            Ok(Some(SessionDelivery::Start(start)))
+        }
         result => result,
     }
+}
+
+/// Adds to the opening of a session start, once, a request for the space's first goal.
+pub async fn ask_for_first_goal(
+    state: &LibraryState,
+    start: &mut SessionStart,
+) -> Result<(), DeliveryError> {
+    state
+        .run_server_read(async |handle| add_first_goal_ask(handle.transaction(), start).await)
+        .await
 }
 
 /// Delivers authorized session start or space-switch Part 5 after the main call completes.
@@ -307,16 +323,17 @@ pub async fn deliver_session(
     run_delivery_write(state, &selected_caller, (&request, ids, &tagged_key), plan).await
 }
 
-async fn ask_for_first_goal(
+async fn add_first_goal_ask(
     tx: &DatabaseTransaction,
     start: &mut SessionStart,
 ) -> Result<(), DeliveryError> {
     let goals = GoalRepository::builder().connection(tx).build();
-    if goals.any_in_space(parse_id(&start.space_id)?).await? {
-        return Ok(());
-    }
     let ask = format!("No goals yet. Ask {} what to work on.", start.sponsor.name);
     let text = start.text.expose();
+    // A join right after a lead's OK is asked by both, so look before adding.
+    if text.contains(&ask) || goals.any_in_space(parse_id(&start.space_id)?).await? {
+        return Ok(());
+    }
     let text = match text.split_once("\n\n") {
         Some((opening, rest)) => format!("{opening} {ask}\n\n{rest}"),
         None => format!("{text} {ask}"),
@@ -822,7 +839,7 @@ async fn build_delivery_result(
         assemble_session_start_in(state, read_handle, caller, (agent, sponsor, posts), part5)
             .await?;
     if first {
-        ask_for_first_goal(tx, &mut start).await?;
+        add_first_goal_ask(tx, &mut start).await?;
     }
     record_session_start_floor_in(
         write,
