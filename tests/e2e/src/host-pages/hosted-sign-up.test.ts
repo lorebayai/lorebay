@@ -224,6 +224,22 @@ test("web/account/accounts: Sign up again in a browser whose account was deleted
   expect(hostRun.backend.calls.at(-1)).toMatchObject({ call: "handOffSignUp" });
 });
 
+test("web/account/accounts: Show an error where a gateway refuses the sign-in check", async ({
+  page,
+  discovery,
+  hostRun,
+}) => {
+  const web = discovery.bases.web;
+  await page.goto(confirmAddress(web, "reset", "recovery"));
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect(page).toHaveURL(/\/new-password/);
+
+  hostRun.backend.set({ gatewayRefuses: true });
+  await page.goto(web + "/sign-up");
+  await expect(page.getByRole("link", { name: "Try again" })).toBeVisible();
+  await expect(page).toHaveURL(web + "/sign-up");
+});
+
 test("web/account/accounts: Keep sign-up as it is where the server runs it", async ({
   page,
   discovery,

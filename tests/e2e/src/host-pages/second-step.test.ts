@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 
-import { expect, personAt } from "../index";
+import { expect, isSignInFor, personAt } from "../index";
 import { test as base } from "./fixture";
 import { secondStepFixture } from "./second-step-backend";
 
@@ -129,4 +129,18 @@ test("web/account/accounts: Return to an unfinished setup without another backup
     page.getByRole("button", { name: "Set up authenticator" }),
   ).toBeVisible();
   await expect(page.getByLabel("Authenticator code")).toHaveCount(0);
+});
+
+test("web/account/accounts: Count a refused sign-in as signed out on the second step", async ({
+  target,
+  discovery,
+  hostRun,
+  signIn,
+}) => {
+  const org = await target.makeOrg(1);
+  const { page } = await signIn(org, personAt(org, 0));
+  hostRun.backend.set({ refusal: "auth.unauthorized" });
+  const web = discovery.bases.web;
+  await page.goto(secondStepAddress(web));
+  await page.waitForURL((url) => isSignInFor(url, web, new URL(settings, web)));
 });

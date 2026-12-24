@@ -202,8 +202,6 @@ export function personAt(org: Org, index: number): Person {
 export interface Space {
   readonly id: string;
   readonly slug: string;
-  /** Present where the server offers short links. */
-  readonly short_link: string;
 }
 
 /** A Space role a person joins with; `member change` raises one to admin. */
