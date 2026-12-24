@@ -98,7 +98,7 @@ export interface Slots {
   readonly storageFooter?: (ctx: HostContext) => ReactNode;
   readonly spaceAdvancedSettings?: (ctx: HostContext) => ReactNode;
   readonly visibilityConfirmNotice?: (ctx: HostContext) => ReactNode;
-  /** Drawn while Add people's name matches nobody; it reads the dialog with `useAddPeopleForm`. */
+  /** Takes the place of Add people's not-in-org line; it reads the dialog with `useAddPeopleForm`. */
   readonly addPeopleOutside?: (ctx: HostContext) => ReactNode;
   readonly personalSpaceLineEnd?: (ctx: HostContext) => ReactNode;
   readonly setupCardLine?: (ctx: HostContext) => ReactNode;

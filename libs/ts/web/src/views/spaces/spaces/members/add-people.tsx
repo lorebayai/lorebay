@@ -190,6 +190,10 @@ export function AddPeople({
     pick: setId,
     close: onClose,
   };
+  const fill =
+    typeof addPeopleOutside === "function"
+      ? outside && addPeopleOutside(hostForm)
+      : addPeopleOutside;
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -230,7 +234,9 @@ export function AddPeople({
     >
       <form id={form} className={css.form} onSubmit={submit}>
         <Field>
-          <FieldLabel>Find a person</FieldLabel>
+          <FieldLabel>
+            {hasFill ? "Name or email address" : "Find a person"}
+          </FieldLabel>
           <Input
             type="search"
             value={name}
@@ -270,22 +276,18 @@ export function AddPeople({
             <bdi>{selected.name}</bdi> is already in this space.
           </Notice>
         )}
-        {outside && (
-          <>
+        {outside &&
+          (filled(fill) ? (
+            <AddPeopleHostContext.Provider
+              value={{ form: hostForm, actionSlot, takeAction }}
+            >
+              {fill}
+            </AddPeopleHostContext.Provider>
+          ) : (
             <Notice>
               <bdi>{name.trim()}</bdi> is not in <bdi>{org}</bdi>.
             </Notice>
-            {hasFill && (
-              <AddPeopleHostContext.Provider
-                value={{ form: hostForm, actionSlot, takeAction }}
-              >
-                {typeof addPeopleOutside === "function"
-                  ? addPeopleOutside(hostForm)
-                  : addPeopleOutside}
-              </AddPeopleHostContext.Provider>
-            )}
-          </>
-        )}
+          ))}
         {!already && selected && effectiveRole && (
           <>
             {available.length === 1 ? (
