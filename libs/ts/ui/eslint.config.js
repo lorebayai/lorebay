@@ -52,7 +52,7 @@ export default defineConfig([
   },
   ...[
     {
-      files: ["src/styles/**", "src/icon/**"],
+      files: ["src/styles/**", "src/icon/**", "src/format/**"],
       layers: [
         "brand",
         "primitives",

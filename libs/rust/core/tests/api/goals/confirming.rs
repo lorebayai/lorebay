@@ -15,7 +15,7 @@ use super::findings::{
     Team, change, check, goal, pass, pass_fail, record, start, team, try_record,
 };
 use super::health::tick;
-use super::pursuit::{arrivals, assert_refused, at, disconnect, read, release};
+use super::pursuit::{arrivals, assert_refused, at, disconnect, pursue, read, release};
 use super::tasks::{start as start_task, try_plan};
 use super::*;
 use crate::helpers::Gates;
@@ -171,7 +171,7 @@ async fn confirm_goal_achieves_goal_and_ends_its_work() {
         assert_eq!(
             preview(&t, &f.person).await["effects"],
             json!([
-                "Takes Quill off G-1",
+                "Takes sam's Quill off G-1",
                 "cancels 1 planned task",
                 format!("tells {}'s agent", work.key)
             ])
@@ -394,14 +394,50 @@ async fn claimed_pass_waits_until_owner_checks_it() {
         };
         assert_eq!(
             wait.detail,
-            "Only Quill says C-1 passes. This server has no step-up page, so check C-1 yourself, then confirm G-1."
+            "Only sam's Quill says C-1 passes. This server has no step-up page, so check C-1 yourself, then confirm G-1."
         );
         record(&t, &f.person, "C-1", pass()).await;
         let checked = preview(&t, &f.person).await;
         let wording = &checked["checks"][0]["wording"]["parts"][0];
         assert_eq!(wording["quoted"], "The release is usable", "{checked}");
-        assert_eq!(checked["checks"][0]["corroboration"], "Quill says it passes");
+        assert_eq!(
+            checked["checks"][0]["corroboration"],
+            "sam's Quill says it passes"
+        );
         assert_eq!(achieve(&t, &f.person).await.state, GoalState::Achieved);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn achievement_request_source_names_agent_person_for_another_reader() {
+    databases(async |f| {
+        let t = team(f).await;
+        let mut terms = input();
+        terms.checks = vec![pass_fail("The release is usable")];
+        t.state
+            .run_write(async |write| set_goal(write, &t.sam, SPACE, terms).await)
+            .await
+            .unwrap();
+        pursue(&t.state, &t.quill, "G-1").await.unwrap();
+        record(&t, &t.quill, "C-1", pass()).await;
+        let key = request_key(&read(&t.state, &t.sam, "G-1").await).to_owned();
+        let asked = serde_json::to_value(
+            read_person_request(&t.state, &t.dana, SPACE, &key)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(asked["words"]["checks"][0]["source"], "sam's Quill");
+        let ConfirmGoalOutcome::Waiting(wait) =
+            confirm(&t, &t.sam, GoalConfirm::default()).await.unwrap()
+        else {
+            panic!("confirmed a claim");
+        };
+        assert_eq!(
+            wait.detail,
+            "Only Quill says C-1 passes. This server has no step-up page, so check C-1 yourself, then confirm G-1."
+        );
     })
     .await;
 }

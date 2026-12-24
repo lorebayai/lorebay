@@ -191,7 +191,7 @@ pub(super) async fn summaries(
         summary_review_context(handle, &records).await?;
     let mut waiting_holding = waiting_holding_for(handle, &records, db_now).await?;
     let names = names_for(
-        &caller.tenant_id,
+        caller,
         handle,
         &records,
         open_results

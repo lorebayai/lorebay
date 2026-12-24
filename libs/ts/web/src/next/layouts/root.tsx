@@ -12,6 +12,7 @@ import { isReleased } from "../../capabilities";
 import { readInboxDocumentRestriction } from "../../server/address";
 import { call } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
+import { readFrameTimeZone } from "../../server/frame";
 import { getViewer } from "../../server/session";
 import { AppNavigation } from "../../shell/navigation";
 import { BaseMessages } from "../messages";
@@ -38,18 +39,21 @@ export default async function RootLayout({
   await connection();
   const locale = await getLocale();
   const restriction = await readInboxDocumentRestriction();
-  const appearance =
+  const [appearance, timeZone] =
     restriction === "scope-denied"
-      ? null
+      ? []
       : await getViewer()
           .then(async (viewer) => {
-            if (!viewer) return null;
+            if (!viewer) return [];
             const released = await readReleasedSurfaces();
-            return isReleased("appearance", released)
-              ? call(getAppearance, {})
-              : null;
+            return Promise.all([
+              isReleased("appearance", released)
+                ? call(getAppearance, {}).catch(() => null)
+                : null,
+              readFrameTimeZone().catch(() => undefined),
+            ]);
           })
-          .catch(() => null);
+          .catch(() => []);
   return (
     <html
       lang={locale}
@@ -62,7 +66,7 @@ export default async function RootLayout({
       data-underline-links={appearance?.underline_links ? "" : undefined}
     >
       <body>
-        <BaseMessages>
+        <BaseMessages timeZone={timeZone}>
           <AppNavigation>{children}</AppNavigation>
         </BaseMessages>
       </body>
