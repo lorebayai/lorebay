@@ -42,6 +42,7 @@ import {
   type ReactNode,
 } from "react";
 import { Paper, type Doc } from "@lorebay/ui/result-reader";
+import { useFormats } from "@lorebay/ui/format";
 import { Mark, Name, StepsLine, Who } from "./frame";
 import { TaskRecordFacts } from "./task-record";
 import { isReleased } from "../../../../capabilities";
@@ -49,7 +50,7 @@ import {
   followRouteLink,
   sceneRouteHref,
 } from "../../../../shell/route-navigation";
-import { fileKindName, sizeText } from "./files-model";
+import { fileKindName } from "./files-model";
 import { HostText } from "./host-text";
 import { AskSponsor } from "./task-waiting";
 import type { Scene } from "./model";
@@ -495,7 +496,7 @@ function Drafts({
   navigate: (href: string) => void;
 }) {
   const t = useTranslations();
-  const locale = useLocale();
+  const format = useFormats();
   const headingId = useId();
   return (
     <section className={css.drafts} aria-labelledby={headingId}>
@@ -529,9 +530,7 @@ function Drafts({
                         kind && fileKindName(t, kind)
                       )
                     }
-                    size={
-                      size === undefined ? undefined : sizeText(locale, size)
-                    }
+                    size={size === undefined ? undefined : format.size(size)}
                     unscanned={unscanned}
                     href={href ?? url}
                     target={url ? "_blank" : undefined}

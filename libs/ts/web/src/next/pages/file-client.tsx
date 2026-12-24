@@ -27,7 +27,6 @@ import {
   type FileActionResult,
 } from "../../views/spaces/files/file-view/file-view";
 import type { LinkCardRecord } from "../../views/spaces/files/link-card/link-card-view";
-import { sizeText } from "../../views/spaces/tasks/task-page/files-model";
 import {
   duplicateStoredFileNames,
   fileBasename,
@@ -91,7 +90,7 @@ function siblingFileRecord(
         size: sibling.link
           ? ""
           : sibling.size !== undefined
-            ? sizeText(locale, sibling.size)
+            ? formats(locale).size(sibling.size)
             : "",
         author: {
           ...spaceActor(sibling.agent_name),
@@ -127,7 +126,7 @@ function versionCopy(
     number,
     basis: 1,
     date: formats(locale, timeZone).date(version.created_at, readAt),
-    size: sizeText(locale, version.size),
+    size: formats(locale).size(version.size),
     author: { ...spaceActor(author.name), harness: author.vendor?.name },
     state: version.state,
     scanned: version.scanned,

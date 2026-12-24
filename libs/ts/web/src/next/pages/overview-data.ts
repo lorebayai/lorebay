@@ -19,7 +19,6 @@ import { basedRouteHref } from "../../shell/route-navigation";
 import {
   fileKindName,
   fileNameKind,
-  sizeText,
 } from "../../views/spaces/tasks/task-page/files-model";
 import { changeIds, type OverviewSource } from "../../widgets";
 import {
@@ -244,7 +243,9 @@ async function readResults(context: OverviewContext) {
         name: file.title,
         kind: spaceFileKindLabel(file.kind),
         facts:
-          file.size === undefined ? "" : sizeText(context.locale, file.size),
+          file.size === undefined
+            ? ""
+            : formats(context.locale).size(file.size),
         preview:
           file.kind === "image"
             ? {

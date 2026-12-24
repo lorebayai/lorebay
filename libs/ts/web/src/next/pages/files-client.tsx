@@ -35,10 +35,7 @@ import { useAppRefresh } from "../../shell/navigation";
 import type { SpaceLayout } from "../../views/spaces/spaces/space-layout-editor";
 import { workState } from "../../views/spaces/files/file-view/work-state";
 import { FilesPageView } from "../../views/spaces/files/files-page/files-page-view";
-import {
-  fileNameKind,
-  sizeText,
-} from "../../views/spaces/tasks/task-page/files-model";
+import { fileNameKind } from "../../views/spaces/tasks/task-page/files-model";
 import { widgets } from "../../widgets";
 import {
   calendarDayInZone,
@@ -328,8 +325,7 @@ export function FilesClient({
     );
     const actor = spaceActor(result.agent.name);
     const kindLabel = spaceFileKindLabel(chosen.kind);
-    const facts =
-      chosen.size !== undefined ? sizeText(locale, chosen.size) : "";
+    const facts = chosen.size !== undefined ? format.size(chosen.size) : "";
     const isImage =
       chosen.kind === "image" || fileNameKind(chosen.title) === "image";
     return [
@@ -540,7 +536,7 @@ export function FilesClient({
                   ? [linkHost(file.link.address)]
                   : [
                       file.size !== undefined
-                        ? sizeText(locale, file.size)
+                        ? format.size(file.size)
                         : undefined,
                     ]),
                 file.summary,
