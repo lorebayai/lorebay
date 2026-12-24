@@ -62,6 +62,8 @@ export type DeadlineRecord = DeadlineRecordBase &
         kind: "request";
         asker: DeadlineActor;
         recipient: string;
+        /** Decides with `viewerId` whether the request waits on the reader, whatever the names. */
+        recipientId?: string;
         due: string;
         time: string;
       }
@@ -76,6 +78,8 @@ export type DeadlinesProps = Omit<
   /** The current ISO calendar day in the space's time zone. */
   today: string;
   viewer?: string;
+  /** The reader's ID. Without it and `recipientId`, `viewer` is compared with the recipient's name. */
+  viewerId?: string;
   /** Saved Space IDs for results, independent of the frame's scope controls. */
   scopeIds?: readonly string[];
   seeAll?:
@@ -134,14 +138,27 @@ function ownerMark(
       };
 }
 
-function chartItem(record: DeadlineRecord, viewer?: string): TimelineChartItem {
+function waitsOnReader(
+  { recipient, recipientId }: Extract<DeadlineRecord, { kind: "request" }>,
+  viewer?: string,
+  viewerId?: string,
+) {
+  return viewerId === undefined && recipientId === undefined
+    ? recipient.trim() === viewer
+    : viewerId !== undefined && recipientId === viewerId;
+}
+
+function chartItem(
+  record: DeadlineRecord,
+  viewer?: string,
+  viewerId?: string,
+): TimelineChartItem {
   const item = { id: record.id, label: record.title };
   if (record.kind === "request") {
     const recipientName = record.recipient.trim();
-    const recipient =
-      recipientName && recipientName === viewer
-        ? "you"
-        : firstName(recipientName);
+    const mine =
+      recipientName !== "" && waitsOnReader(record, viewer, viewerId);
+    const recipient = mine ? "you" : firstName(recipientName);
     return {
       ...item,
       kind: "point",
@@ -155,7 +172,7 @@ function chartItem(record: DeadlineRecord, viewer?: string): TimelineChartItem {
             object="request"
             state="waiting"
             who={record.recipient}
-            viewer={viewer}
+            viewer={mine ? recipientName : undefined}
           />
         ),
       },
@@ -237,6 +254,7 @@ export function Deadlines({
   records,
   today,
   viewer,
+  viewerId,
   scopeIds,
   size = "M",
   state,
@@ -261,7 +279,9 @@ export function Deadlines({
       : size === "L"
         ? scheduled.slice(0, 8)
         : scheduled;
-  const chartItems = rows.map(({ record }) => chartItem(record, viewer));
+  const chartItems = rows.map(({ record }) =>
+    chartItem(record, viewer, viewerId),
+  );
   const noRowsState = scheduled.length
     ? { ...emptyState, message: "Only standing deadlines in 4 weeks." }
     : emptyState;
