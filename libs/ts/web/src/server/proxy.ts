@@ -25,6 +25,7 @@ import {
   inboxDocumentHeader,
   languageHeader,
   namespaceHeader,
+  signInEndedHeader,
   webAddress,
   type InboxDocumentRestriction,
 } from "./address";
@@ -44,7 +45,11 @@ import {
 } from "./locale";
 import { collectNamespaces, resolveNamespace } from "./namespace";
 import { requestLocale } from "./request-locale";
-import { sessionRefusalAddress, signInAddress } from "./session";
+import {
+  endedSignInAddress,
+  sessionRefusalAddress,
+  signInAddress,
+} from "./session";
 import {
   deviceCookie,
   sessionCookie,
@@ -148,6 +153,7 @@ async function refreshChanges(
   session: SessionState["kind"];
   verified?: Extract<SessionState, { kind: "signed_in" }> | null;
   changes?: CookieChanges;
+  ended?: true;
 }> {
   const cookies = Object.fromEntries(
     request.cookies.getAll().map(({ name, value }) => [name, value]),
@@ -168,6 +174,7 @@ async function refreshChanges(
   if (result.kind === "refused")
     return {
       session: "signed_out",
+      ended: true,
       verified: null,
       changes: host.session.clear(cookies),
     };
@@ -387,7 +394,10 @@ export function createProxy(
       !(accountRoute && fetchesAccountPage(request.headers));
 
     const nonce = isDocument ? randomBytes(16).toString("base64") : undefined;
-    const { session, verified, changes } = await refreshChanges(host, request);
+    const { session, verified, changes, ended } = await refreshChanges(
+      host,
+      request,
+    );
     for (const change of changes?.cookies ?? []) {
       if (change.maxAge === 0) request.cookies.delete(change.name);
       else request.cookies.set(change.name, change.value);
@@ -407,7 +417,10 @@ export function createProxy(
           : verified === null
             ? {
                 kind: "redirect" as const,
-                address: signInAddress(host.bases, address),
+                address: (ended ? endedSignInAddress : signInAddress)(
+                  host.bases,
+                  address,
+                ),
               }
             : session === "unreachable"
               ? { kind: "unavailable" as const }
@@ -437,6 +450,7 @@ export function createProxy(
       cspHeader,
       namespaceHeader,
       addressHeader,
+      signInEndedHeader,
       inboxDocumentHeader,
       ...accountDocumentHeaders,
     ]) {
@@ -446,6 +460,7 @@ export function createProxy(
     const from = headers.get("next-url");
     if (from !== null && samePath(from, path)) headers.delete("next-url");
     headers.set(addressHeader, address);
+    if (ended) headers.set(signInEndedHeader, "1");
     if (namespace !== null)
       headers.set(namespaceHeader, encodeURIComponent(namespace));
     if (document) writeAccountDocument(headers, document);

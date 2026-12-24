@@ -209,6 +209,8 @@ function initialRefusal(state: WaysInState): SignInRefusal | undefined {
     case "sign-in:uses-google":
     case "sign-in:fresh-wrong":
       return { kind: "wrong-credentials" };
+    case "sign-in:ended":
+      return { kind: "ended" };
     case "sign-in:unconfirmed":
       return { kind: "unconfirmed-email" };
     case "sign-in:rate":
@@ -269,6 +271,7 @@ const formScreens = new Set<Screen>([
   "sign-in:default",
   "sign-in:errors",
   "sign-in:wrong",
+  "sign-in:ended",
   "sign-in:uses-google",
   "sign-in:unconfirmed",
   "sign-in:rate",
@@ -921,6 +924,7 @@ function WaysInScenario({
       case "new-password:expired":
         return (
           <ExpiredEmailLinkView
+            newerEmail
             onSendNewLink={() => {
               go("forgot-password:default");
             }}
@@ -965,12 +969,7 @@ function WaysInScenario({
         return (
           <PasswordSavedView
             action={{
-              label:
-                entry.returnTo === waysInAddresses.cli
-                  ? "Continue to the CLI"
-                  : entry.returnTo
-                    ? "Open the link"
-                    : "Continue",
+              label: entry.returnTo ? "Open the link" : "Continue",
               onOpen: () => {
                 land(entry, "inbox");
               },

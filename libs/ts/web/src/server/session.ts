@@ -1,13 +1,13 @@
 import "server-only";
 
 import { host } from "@host";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
 
 import { routePath } from "../routes";
 import type { Bases } from "../host";
-import { webAddress } from "./address";
+import { signInEndedHeader, webAddress } from "./address";
 import { WebApiError } from "./caller";
 import type { SessionCookies } from "./session-cookie";
 
@@ -21,8 +21,12 @@ export class AccountStoreUnreachable extends Error {
 }
 
 const readSession = cache(async () => {
+  // A cookie expired earlier in the request stays in the store with an empty value.
   const values: SessionCookies = Object.fromEntries(
-    (await cookies()).getAll().map(({ name, value }) => [name, value]),
+    (await cookies())
+      .getAll()
+      .filter(({ value }) => value !== "")
+      .map(({ name, value }) => [name, value]),
   );
   const state = await host.session.read(values);
   if (state.kind === "unreachable") throw new AccountStoreUnreachable();
@@ -38,8 +42,11 @@ export const getViewer = cache(async (): Promise<Viewer | null> => {
 /** Returns the viewer or sends the browser to sign in and return here. */
 export async function requireViewer(path: string): Promise<Viewer> {
   const viewer = await getViewer();
-  if (!viewer) redirect(signInAddress(host.bases, path, "sign_in").href);
-  return viewer;
+  if (viewer) return viewer;
+  const address = (await headers()).has(signInEndedHeader)
+    ? endedSignInAddress(host.bases, path)
+    : signInAddress(host.bases, path, "sign_in");
+  redirect(address.href);
 }
 
 /** Reads the bearer for the session already checked on this request. */
@@ -54,6 +61,13 @@ export function signInAddress(
 ) {
   const address = webAddress(bases, routePath(entry));
   address.searchParams.set("next", path);
+  return address;
+}
+
+/** The sign-in page, saying why the browser is there. */
+export function endedSignInAddress(bases: Bases, path: string) {
+  const address = signInAddress(bases, path, "sign_in");
+  address.searchParams.set("notice", "session.ended");
   return address;
 }
 
@@ -75,6 +89,7 @@ export function sessionRefusalAddress(
 
   switch (error.code) {
     case "session.ended":
+      return endedSignInAddress(bases, path);
     case "caller.account_stopped":
       return signInAddress(bases, path, "sign_in");
     case "session.fresh_sign_in_required": {
