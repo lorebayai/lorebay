@@ -12,7 +12,7 @@ import {
 
 // Under these names no page or API call takes a recovery link's session for a sign-in.
 const prefix = "__Host-lorebay-held.";
-// What is held serves only the link that opened it.
+// What is held serves only the link that opened it, until that link's proof ends.
 const linkCookie = "__Host-lorebay-held-link";
 
 const digest = (code: string) =>
@@ -24,9 +24,10 @@ export function holdRecovery(
   opened: readonly CookieChange[],
 ): CookieChange[] {
   const maxAge = opened.find(({ name }) => name === recoveryCookie)?.maxAge;
-  if (!maxAge) return [];
+  if (!maxAge || maxAge < 0) return [];
+  const until = Date.now() + maxAge * 1000;
   return [
-    cookieChange(linkCookie, digest(code), maxAge),
+    cookieChange(linkCookie, `${digest(code)}.${String(until)}`, maxAge),
     ...opened
       .filter((cookie) => cookie.maxAge > 0)
       .map(({ name, value }) => cookieChange(prefix + name, value, maxAge)),
@@ -38,12 +39,17 @@ export function heldRecovery(
   cookies: SessionCookies,
   code: string,
 ): CookieChange[] | undefined {
-  if (cookies[linkCookie] !== digest(code)) return;
+  const [link, until] = (cookies[linkCookie] ?? "").split(".");
+  const left = Math.floor((Number(until) - Date.now()) / 1000);
+  if (link !== digest(code) || !(left > 0)) return;
   return Object.entries(cookies)
     .filter(([name]) => name.startsWith(prefix))
-    .map(([name, value]) =>
-      cookieChange(name.slice(prefix.length), value, cookieMaxAge),
-    );
+    .map(([held, value]) => {
+      const name = held.slice(prefix.length);
+      // Nothing extends the proof's end.
+      const maxAge = name === recoveryCookie ? left : cookieMaxAge;
+      return cookieChange(name, value, maxAge);
+    });
 }
 
 export function forgetRecovery(cookies: SessionCookies): CookieChange[] {

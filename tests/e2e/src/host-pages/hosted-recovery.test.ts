@@ -1,6 +1,6 @@
-import type { Page } from "@playwright/test";
+import type { Browser, Page } from "@playwright/test";
 
-import { expect } from "../index";
+import { expect, Shell } from "../index";
 import { test as base } from "./fixture";
 
 const test = base.extend({ variant: "hosted" });
@@ -40,11 +40,26 @@ async function signIns(page: Page) {
   );
 }
 
+async function held(page: Page) {
+  const cookies = await page.context().cookies();
+  return cookies.filter(({ name }) => name.startsWith("__Host-lorebay-held"));
+}
+
 async function signIn(page: Page, web: string, password: string) {
   await page.goto(web + "/sign-in");
   await page.getByLabel("Email", { exact: true }).fill(person);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
+}
+
+/** Gives this browser a sign-in that passed no page which drops a held link. */
+async function signInElsewhere(browser: Browser, page: Page, web: string) {
+  const other = await browser.newContext();
+  const elsewhere = await other.newPage();
+  await signIn(elsewhere, web, "their-lantern");
+  await expect.poll(() => signIns(elsewhere)).not.toEqual([]);
+  await page.context().addCookies(await other.cookies());
+  await other.close();
 }
 
 test("web/account/accounts: Reset a forgotten password through the account store", async ({
@@ -100,6 +115,7 @@ test("web/account/accounts: Reset a forgotten password through the account store
     ),
   ).toBeVisible();
   expect(await signIns(page)).not.toEqual([]);
+  expect(await held(page)).toEqual([]);
   expect(linkUses(calls)).toBe(1);
   const sent = changes(calls);
   expect(sent.map(({ body }) => body)).toEqual(
@@ -154,6 +170,47 @@ test("web/account/accounts: Finish a reset on the new password page after a seco
     ]),
   );
   expect(new Set(sent.map(({ key }) => key)).size).toBe(4);
+  expect(await held(page)).toEqual([]);
+});
+
+test("web/account/accounts: Forget a held reset link on sign-out", async ({
+  browser,
+  page,
+  discovery,
+}) => {
+  const web = discovery.bases.web;
+  await page.goto(`${web}/auth/confirm?code=reset&kind=recovery`);
+  await save(page, "used-already");
+  await expect(
+    page.getByText("Choose a password you don't use here already."),
+  ).toBeVisible();
+  expect(await held(page)).not.toEqual([]);
+
+  await signInElsewhere(browser, page, web);
+  await page.goto(web + "/help");
+  await new Shell(page, web).signOut();
+  expect(await held(page)).toEqual([]);
+});
+
+test("web/account/accounts: End another sign-in before a reset link's next press", async ({
+  browser,
+  page,
+  discovery,
+  hostRun,
+}) => {
+  const web = discovery.bases.web;
+  await page.goto(`${web}/auth/confirm?code=reset&kind=recovery`);
+  await save(page, "used-already");
+  await expect(
+    page.getByText("Choose a password you don't use here already."),
+  ).toBeVisible();
+
+  await signInElsewhere(browser, page, web);
+  await save(page, "orchard-lantern");
+  await expect(
+    page.getByRole("heading", { name: "Your password is saved" }),
+  ).toBeVisible();
+  expect(hostRun.backend.counts.signOut).toBe(1);
 });
 
 test("web/account/accounts: Say a used reset link may have a newer one", async ({

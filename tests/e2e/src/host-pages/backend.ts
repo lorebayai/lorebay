@@ -99,7 +99,7 @@ export async function startBackend(
 ) {
   let web = "";
   const state = initial(extraProblem);
-  const counts = { payload: 0, extra: 0, namespace: 0 };
+  const counts = { payload: 0, extra: 0, namespace: 0, signOut: 0 };
   const streams = new Set<ServerResponse>();
   const calls: unknown[] = [];
   const namespace = {
@@ -263,6 +263,10 @@ export async function startBackend(
       });
       return;
     }
+    if (path === "/v1/sign-in" && request.method === "DELETE") {
+      counts.signOut++;
+      return json({ outcome: "done" });
+    }
     if (path === "/v1/me/password") {
       void readBody(request).then((body) => {
         const key = request.headers["idempotency-key"];
@@ -410,6 +414,7 @@ export async function startBackend(
       counts.payload = 0;
       counts.extra = 0;
       counts.namespace = 0;
+      counts.signOut = 0;
       calls.length = 0;
     },
     audit() {

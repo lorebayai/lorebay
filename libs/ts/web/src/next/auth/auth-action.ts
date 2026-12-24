@@ -21,6 +21,7 @@ import { call, WebApiError } from "../../server/caller";
 import { startDevice } from "../../server/device";
 import { clearFreshChallenge } from "../../server/fresh-challenge";
 import { gate, withEndedNotice } from "../../server/gate";
+import { forgetRecovery } from "../../server/held-recovery";
 import { safeNext } from "../../server/safe-next";
 import {
   cookieChange,
@@ -281,10 +282,14 @@ export async function endReplacedSession(
     // The new session already exists even if the old one could not be ended.
     ended = host.session.clear(snapshot);
   }
-  // The old session's recovery goes with it; a new recovery link's cookie is written over this.
+  // The old session's recovery and any held link go with it; a new link's cookies are written over this.
   return {
     ...ended,
-    cookies: [...ended.cookies, cookieChange(recoveryCookie, "", 0)],
+    cookies: [
+      ...ended.cookies,
+      cookieChange(recoveryCookie, "", 0),
+      ...forgetRecovery(snapshot),
+    ],
   };
 }
 

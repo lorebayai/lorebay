@@ -2,7 +2,7 @@
 
 import { host } from "@host";
 import { cookies } from "next/headers";
-import { redirect, RedirectType } from "next/navigation";
+import { redirect, RedirectType, unstable_rethrow } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import { z } from "zod";
 
@@ -13,11 +13,7 @@ import { WebApiError } from "../../server/caller";
 import { startDevice } from "../../server/device";
 import { readAccountDiscovery, readDiscovery } from "../../server/discovery";
 import { gateConfirmation } from "../../server/gate";
-import {
-  forgetRecovery,
-  heldRecovery,
-  holdRecovery,
-} from "../../server/held-recovery";
+import { heldRecovery, holdRecovery } from "../../server/held-recovery";
 import { sessionRefusalAddress } from "../../server/session";
 import {
   cookieChange,
@@ -42,7 +38,7 @@ import {
   type AuthFlow,
   type AuthState,
 } from "../auth/auth-action";
-import { endedRecovery } from "../auth/recovery-refusals";
+import { deadLink, endedRecovery } from "../auth/recovery-refusals";
 import { submissionKey } from "../auth/setup-link-submission";
 
 /** A save's answer, with the key to send again while its outcome is unknown. */
@@ -87,40 +83,57 @@ export async function recoveryLinkAction(
     await readCookies(),
     link.data,
   );
-  const fresh = !opened;
   if (!opened) {
     const used = await openRecoveryLink(link.data);
     if ("failure" in used) return used.failure;
     opened = used.opened;
   }
+  // Dated before the save: dating it afterwards would outlast the proof's own end.
+  const held = holdRecovery(link.data, opened);
   const store = await cookies();
-  const snapshot = await readCookies();
-  // The reset replaces the browser's sign-in; a held session must not be ended as that one.
-  const replaced = fresh
-    ? await endReplacedSession(snapshot)
-    : host.session.clear(snapshot);
-  for (const cookie of [
-    ...mergeCookieChanges(replaced, { cookies: opened, headers: {} }, null),
-    ...(fresh
-      ? [...forgetRecovery(snapshot), ...holdRecovery(link.data, opened)]
-      : []),
-  ])
+  // A held session sits under names no sign-out reads, so only another sign-in ends here.
+  const replaced = await endReplacedSession(await readCookies());
+  for (const cookie of mergeCookieChanges(
+    replaced,
+    { cookies: opened, headers: {} },
+    null,
+  ))
     store.set(cookie);
 
-  const result = await savePassword(
-    form,
-    input.data.password,
-    // A second step goes on to the page that saves with the session it has.
-    routePath("new_password"),
-  );
-  if (result.ok || endedRecovery.has(result.code)) await dropHeldRecovery();
+  let result: NewPasswordResult;
+  try {
+    result = await savePassword(
+      form,
+      input.data.password,
+      // A second step goes on to the page that saves with the session it has.
+      routePath("new_password"),
+    );
+  } catch (error) {
+    // A redirect has already settled which session stays.
+    unstable_rethrow(error);
+    await leaveSignedOut(opened);
+    throw error;
+  }
   // Until the password is saved, the link leaves nobody signed in.
   if (!result.ok) {
-    for (const cookie of host.session.clear(await readCookies()).cookies)
-      store.set(cookie);
-    for (const { name } of opened) store.set(cookieChange(name, "", 0));
+    const spent = endedRecovery.has(result.code) || deadLink.has(result.code);
+    await leaveSignedOut(opened, spent ? [] : held);
   }
   return result;
+}
+
+/** Takes back what a link signed in, keeping `held` for its next press. */
+async function leaveSignedOut(
+  opened: readonly CookieChange[],
+  held: readonly CookieChange[] = [],
+) {
+  const store = await cookies();
+  for (const cookie of [
+    ...host.session.clear(await readCookies()).cookies,
+    ...opened.map(({ name }) => cookieChange(name, "", 0)),
+    ...held,
+  ])
+    store.set(cookie);
 }
 
 /** Uses the link, giving the cookies it wrote or the answer the form shows. */
@@ -223,14 +236,8 @@ async function savePassword(
     const store = await cookies();
     for (const change of host.session.clear(await readCookies()).cookies)
       store.set(change);
-    await dropHeldRecovery();
   }
   redirect(address.href, RedirectType.replace);
-}
-
-async function dropHeldRecovery() {
-  const store = await cookies();
-  for (const change of forgetRecovery(await readCookies())) store.set(change);
 }
 
 async function expireRecovery() {
