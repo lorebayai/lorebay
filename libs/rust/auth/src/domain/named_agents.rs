@@ -6,12 +6,13 @@ use lorebay_core::{
     ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, AgentWaiting, Allowance,
     CallTarget, Caller, CallerError, CreatedAgentSpace, DeliveryAgentCheck, DeliveryAgentSource,
     DeliveryError, DeliveryMode, DeliveryRequest, LibrarySettings, LinkKind, NamespaceTaskSummary,
-    NewSpace, PersonalContextDelivery, PersonalContextError, Refusal, RefusalKind, SessionBinding,
-    SessionDelivery, SessionNamespace, SessionSponsor, SessionStart, SessionStartMore, Space,
-    SpaceError, SpaceIdentity, TenantError, TenantKind, VerifiedDeliveryCaller, Write,
-    WriteOperation, admit_named_agent, and_list, create_space_for_agent_in, deliver_join_session,
-    is_admitted_agent, namespace_name, own_space_named, read_space, rename_agent_memberships,
-    reserve_link_token, space_address, space_for_join, valid_link_token,
+    NewSpace, OtherAgentTasks, PersonalContextDelivery, PersonalContextError, Refusal, RefusalKind,
+    SessionBinding, SessionDelivery, SessionNamespace, SessionSponsor, SessionStart,
+    SessionStartMore, Space, SpaceError, SpaceIdentity, TenantError, TenantKind,
+    VerifiedDeliveryCaller, Write, WriteOperation, admit_named_agent, and_list,
+    create_space_for_agent_in, deliver_join_session, is_admitted_agent, namespace_name,
+    own_space_named, read_space, rename_agent_memberships, reserve_link_token, space_address,
+    space_for_join, valid_link_token,
 };
 use lorebay_http::{
     Claim, FreshRun, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
@@ -275,6 +276,9 @@ pub struct NamedJoin {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub more: Option<SessionStartMore>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub other_agent_tasks: Option<OtherAgentTasks>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waiting: Option<AgentWaiting>,
@@ -646,6 +650,7 @@ fn apply_join_session_start(answer: &mut NamedJoin, start: SessionStart) {
     answer.pending = Some(start.pending);
     answer.tasks = Some(start.tasks);
     answer.more = Some(start.more);
+    answer.other_agent_tasks = start.other_agent_tasks;
     answer.waiting = Some(start.waiting);
     answer.space = Some(start.space);
     answer.space_id = Some(start.space_id);

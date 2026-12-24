@@ -1,0 +1,369 @@
+use std::fmt::Display;
+
+use chrono::{DateTime, SecondsFormat, Utc};
+use icu_datetime::fieldsets::zone::ExemplarCity;
+use icu_datetime::fieldsets::{E, MD, T, YMD};
+use icu_datetime::input::{DateTime as IcuDateTime, Time, TimeZone as IcuTimeZone};
+use icu_datetime::{DateTimeFormatter, NoCalendarFormatter};
+use icu_decimal::DecimalFormatter;
+use icu_decimal::input::Decimal;
+use icu_list::ListFormatter;
+use icu_locale::Locale as Tag;
+use jiff::tz::{Offset, TimeZone};
+use jiff::{Timestamp, ZonedDateTime};
+use jiff_icu::ConvertFrom as _;
+
+use crate::{Locale, Marks, Value, message, messages};
+
+/// How a [`Value::Time`] reads. Each example is its English shape.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum TimeStyle {
+    /// `10:02 Berlin time`
+    Clock,
+    /// `Dec 4, 2026`
+    Date,
+    /// `Dec 4, 09:02 UTC`
+    DateClock,
+    /// `10:02 Berlin time on December 4, 2026`
+    LongDateClock,
+    /// `Dec 4`
+    ShortDate,
+    /// `2026-12-04T09:02:00.000Z`; in other languages a UTC date and time.
+    Stamp,
+    /// `Friday`
+    Weekday,
+    /// `Berlin time`
+    Zone,
+}
+
+impl Value {
+    /// The value's words alone in `locale`; `None` where it can't be formatted.
+    pub fn render(&self, locale: &Locale) -> Option<String> {
+        self.worded(*locale, Marks::Plain)
+    }
+
+    pub(crate) fn worded(&self, locale: Locale, marks: Marks) -> Option<String> {
+        match self {
+            Self::Count(count) => Some(count.to_string()),
+            Self::List(parts) => list(parts, locale, marks),
+            Self::Message(message) => message.as_value(locale, marks),
+            Self::Number(number) => grouped(*number, locale),
+            Self::Size(bytes) => size(*bytes, locale),
+            Self::Text(text) => Some(marks.value(text)),
+            // A zone can be built under any name, so its words lose the private marks too.
+            Self::Time { at, zone, style } => time(*at, zone.as_ref(), *style, locale)
+                .map(|words| marks.unisolated().value(&words)),
+        }
+    }
+}
+
+// Units, not limits: any other value would word a size wrongly.
+const KILOBYTE: u64 = 1_000;
+const MEGABYTE: u64 = 1_000_000;
+const MEBIBYTE: u64 = 1_048_576;
+
+#[derive(Clone, Copy)]
+enum DatePart {
+    Long,
+    Medium,
+    MonthDay,
+    Weekday,
+}
+
+enum ZoneName {
+    City(String),
+    /// `UTC`, an offset or an abbreviation, which no language rewords.
+    Short(String),
+}
+
+/// English and the fixture language keep their shapes by hand, so ICU4X never changes their bytes.
+fn by_hand(locale: Locale) -> bool {
+    locale == Locale::ENGLISH || locale == Locale::FIXTURE
+}
+
+fn icu(locale: Locale) -> Option<Tag> {
+    locale.as_str().parse().ok()
+}
+
+fn list(parts: &[Value], locale: Locale, marks: Marks) -> Option<String> {
+    let parts = parts
+        .iter()
+        .map(|part| part.worded(locale, marks))
+        .collect::<Option<Vec<_>>>()?;
+    if !by_hand(locale) {
+        let preferences = (&icu(locale)?).into();
+        let formatter = ListFormatter::try_new_and(preferences, Default::default()).ok()?;
+        return Some(formatter.format(parts.iter()).to_string());
+    }
+    Some(match parts.as_slice() {
+        [] => String::new(),
+        [only] => only.clone(),
+        [init @ .., last] => format!("{} and {last}", init.join(", ")),
+    })
+}
+
+fn grouped(number: impl Display + Into<Decimal>, locale: Locale) -> Option<String> {
+    if by_hand(locale) {
+        return Some(thousands(&number.to_string()));
+    }
+    let preferences = (&icu(locale)?).into();
+    let formatter = DecimalFormatter::try_new(preferences, Default::default()).ok()?;
+    Some(formatter.format(&number.into()).to_string())
+}
+
+/// `-1234567` as `-1,234,567`.
+fn thousands(number: &str) -> String {
+    let digits = number.trim_start_matches('-');
+    let mut words = number[..number.len() - digits.len()].to_owned();
+    for (index, digit) in digits.chars().enumerate() {
+        if index != 0 && (digits.len() - index).is_multiple_of(3) {
+            words.push(',');
+        }
+        words.push(digit);
+    }
+    words
+}
+
+fn size(bytes: u64, locale: Locale) -> Option<String> {
+    let whole = |unit: u64| bytes > 0 && bytes.is_multiple_of(unit);
+    // English groups a count of bytes, never one of a larger unit.
+    let count = |count: u64| {
+        if by_hand(locale) {
+            Some(count.to_string())
+        } else {
+            grouped(count, locale)
+        }
+    };
+    let words = if whole(MEBIBYTE) {
+        let count = Value::Text(count(bytes / MEBIBYTE)?);
+        message!(messages, "formats-mebibytes", count = count)
+    } else if bytes < MEGABYTE && whole(KILOBYTE) {
+        let count = Value::Text(count(bytes / KILOBYTE)?);
+        message!(messages, "formats-kilobytes", count = count)
+    } else {
+        let count = Value::Text(grouped(bytes, locale)?);
+        message!(messages, "formats-bytes", count = count)
+    };
+    words.render(&locale)
+}
+
+fn time(
+    at: DateTime<Utc>,
+    zone: Option<&TimeZone>,
+    style: TimeStyle,
+    locale: Locale,
+) -> Option<String> {
+    if style == TimeStyle::Stamp && by_hand(locale) {
+        return Some(at.to_rfc3339_opts(SecondsFormat::Millis, true));
+    }
+    let zone = zone.filter(|_| style != TimeStyle::Stamp);
+    let local = Timestamp::from_microsecond(at.timestamp_micros())
+        .ok()?
+        .to_zoned_datetime(zone.cloned().unwrap_or(TimeZone::UTC));
+    match style {
+        TimeStyle::Clock => clock(&local, locale),
+        TimeStyle::Date => date(&local, DatePart::Medium, locale),
+        TimeStyle::DateClock => {
+            let day = Value::Text(date(&local, DatePart::MonthDay, locale)?);
+            let clock = Value::Text(clock(&local, locale)?);
+            message!(messages, "formats-date-clock", date = day, clock = clock).render(&locale)
+        }
+        TimeStyle::LongDateClock | TimeStyle::Stamp => {
+            let day = Value::Text(date(&local, DatePart::Long, locale)?);
+            let clock = Value::Text(clock(&local, locale)?);
+            message!(messages, "formats-clock-on-date", clock = clock, date = day).render(&locale)
+        }
+        TimeStyle::ShortDate => date(&local, DatePart::MonthDay, locale),
+        TimeStyle::Weekday => date(&local, DatePart::Weekday, locale),
+        TimeStyle::Zone => match zone_name(&local, locale)? {
+            ZoneName::City(city) => {
+                let city = Value::Text(city);
+                message!(messages, "formats-city-zone", city = city).render(&locale)
+            }
+            ZoneName::Short(zone) => Some(zone),
+        },
+    }
+}
+
+fn date(local: &ZonedDateTime, part: DatePart, locale: Locale) -> Option<String> {
+    if by_hand(locale) {
+        let shape = match part {
+            DatePart::Long => "%B %-d, %Y",
+            DatePart::Medium => "%b %-d, %Y",
+            DatePart::MonthDay => "%b %-d",
+            DatePart::Weekday => "%A",
+        };
+        return Some(local.strftime(shape).to_string());
+    }
+    let preferences = (&icu(locale)?).into();
+    let day = IcuDateTime::convert_from(local.datetime());
+    Some(match part {
+        DatePart::Long => DateTimeFormatter::try_new(preferences, YMD::long())
+            .ok()?
+            .format(&day)
+            .to_string(),
+        DatePart::Medium => DateTimeFormatter::try_new(preferences, YMD::medium())
+            .ok()?
+            .format(&day)
+            .to_string(),
+        DatePart::MonthDay => DateTimeFormatter::try_new(preferences, MD::medium())
+            .ok()?
+            .format(&day)
+            .to_string(),
+        DatePart::Weekday => DateTimeFormatter::try_new(preferences, E::long())
+            .ok()?
+            .format(&day)
+            .to_string(),
+    })
+}
+
+/// A wall time with its zone, such as `10:02 Berlin time`, `09:02 UTC` or `04:02 -05`.
+fn clock(local: &ZonedDateTime, locale: Locale) -> Option<String> {
+    let time = if by_hand(locale) {
+        local.strftime("%H:%M").to_string()
+    } else {
+        let preferences = (&icu(locale)?).into();
+        let formatter = NoCalendarFormatter::try_new(preferences, T::hm()).ok()?;
+        formatter
+            .format(&Time::convert_from(local.time()))
+            .to_string()
+    };
+    let time = Value::Text(time);
+    let words = match zone_name(local, locale)? {
+        ZoneName::City(city) => {
+            let city = Value::Text(city);
+            message!(messages, "formats-city-time", time = time, city = city)
+        }
+        ZoneName::Short(zone) => {
+            let zone = Value::Text(zone);
+            message!(messages, "formats-zoned-time", time = time, zone = zone)
+        }
+    };
+    words.render(&locale)
+}
+
+fn zone_name(local: &ZonedDateTime, locale: Locale) -> Option<ZoneName> {
+    let zone = local.time_zone();
+    let city = zone
+        .iana_name()
+        .filter(|name| !name.starts_with("Etc/"))
+        .and_then(|name| name.rsplit_once('/'))
+        .map(|(_, city)| city.replace('_', " "));
+    let Some(city) = city else {
+        let short = if local.offset() == Offset::UTC {
+            "UTC".to_owned()
+        } else {
+            local.strftime("%Z").to_string()
+        };
+        return Some(ZoneName::Short(short));
+    };
+    if by_hand(locale) {
+        return Some(ZoneName::City(city));
+    }
+    let id = IcuTimeZone::convert_from(zone);
+    // A zone newer than ICU4X's data keeps its English city rather than "unknown location".
+    if id == IcuTimeZone::UNKNOWN {
+        return Some(ZoneName::City(city));
+    }
+    let preferences = (&icu(locale)?).into();
+    let formatter = NoCalendarFormatter::try_new(preferences, ExemplarCity).ok()?;
+    Some(ZoneName::City(
+        formatter.format(&id.without_offset()).to_string(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use jiff::tz::TimeZone;
+
+    use super::TimeStyle;
+    use crate::{Locale, Value};
+
+    const CHINESE: Locale = Locale("zh-CN");
+
+    fn friday_morning(zone: Option<&str>, style: TimeStyle) -> Value {
+        Value::Time {
+            at: "2026-12-04T09:02:00Z".parse().unwrap(),
+            zone: zone.map(|name| TimeZone::get(name).unwrap()),
+            style,
+        }
+    }
+
+    #[test]
+    fn time_styles_keep_english_shapes() {
+        let berlin = Some("Europe/Berlin");
+        for (zone, style, expected) in [
+            (berlin, TimeStyle::Clock, "10:02 Berlin time"),
+            (berlin, TimeStyle::Date, "Dec 4, 2026"),
+            (berlin, TimeStyle::DateClock, "Dec 4, 10:02 Berlin time"),
+            (
+                berlin,
+                TimeStyle::LongDateClock,
+                "10:02 Berlin time on December 4, 2026",
+            ),
+            (berlin, TimeStyle::ShortDate, "Dec 4"),
+            (berlin, TimeStyle::Stamp, "2026-12-04T09:02:00.000Z"),
+            (berlin, TimeStyle::Weekday, "Friday"),
+            (berlin, TimeStyle::Zone, "Berlin time"),
+            (None, TimeStyle::DateClock, "Dec 4, 09:02 UTC"),
+            (Some("UTC"), TimeStyle::Clock, "09:02 UTC"),
+            (Some("Etc/GMT+5"), TimeStyle::Clock, "04:02 -05"),
+            (Some("Etc/GMT+5"), TimeStyle::Zone, "-05"),
+        ] {
+            let words = friday_morning(zone, style).render(&Locale::ENGLISH);
+            assert_eq!(words.as_deref(), Some(expected), "{zone:?} {style:?}");
+        }
+    }
+
+    #[test]
+    fn time_styles_follow_locale() {
+        let berlin = Some("Europe/Berlin");
+        // The joins stay English until `zh-CN` has its formats.
+        for (zone, style, expected) in [
+            (berlin, TimeStyle::Clock, "10:02 柏林 time"),
+            (berlin, TimeStyle::Date, "2026年12月4日"),
+            (berlin, TimeStyle::DateClock, "12月4日, 10:02 柏林 time"),
+            (
+                berlin,
+                TimeStyle::LongDateClock,
+                "10:02 柏林 time on 2026年12月4日",
+            ),
+            (berlin, TimeStyle::ShortDate, "12月4日"),
+            (berlin, TimeStyle::Stamp, "09:02 UTC on 2026年12月4日"),
+            (berlin, TimeStyle::Weekday, "星期五"),
+            (berlin, TimeStyle::Zone, "柏林 time"),
+            (None, TimeStyle::DateClock, "12月4日, 09:02 UTC"),
+            (Some("UTC"), TimeStyle::Clock, "09:02 UTC"),
+            (Some("Etc/GMT+5"), TimeStyle::Clock, "04:02 -05"),
+            (Some("Etc/GMT+5"), TimeStyle::Zone, "-05"),
+        ] {
+            let words = friday_morning(zone, style).render(&CHINESE);
+            assert_eq!(words.as_deref(), Some(expected), "{zone:?} {style:?}");
+        }
+    }
+
+    #[test]
+    fn sizes_and_lists_follow_locale() {
+        let names = Value::List(
+            ["Ana", "Bo", "Cy"]
+                .map(|name| Value::Text(name.into()))
+                .into(),
+        );
+        for (locale, value, expected) in [
+            (Locale::ENGLISH, Value::Size(64_000), "64 KB"),
+            (Locale::ENGLISH, Value::Size(10_485_760), "10 MiB"),
+            (Locale::ENGLISH, Value::Size(1_234), "1,234 bytes"),
+            (Locale::ENGLISH, Value::Number(-1_234_567), "-1,234,567"),
+            (Locale::ENGLISH, names.clone(), "Ana, Bo and Cy"),
+            (CHINESE, Value::Size(64_000), "64 KB"),
+            (CHINESE, Value::Size(10_485_760), "10 MiB"),
+            (CHINESE, Value::Size(1_234), "1,234 bytes"),
+            (CHINESE, Value::Number(-1_234_567), "-1,234,567"),
+            (CHINESE, names, "Ana、Bo和Cy"),
+        ] {
+            let words = value.render(&locale);
+            assert_eq!(words.as_deref(), Some(expected), "{locale:?}");
+        }
+    }
+}
