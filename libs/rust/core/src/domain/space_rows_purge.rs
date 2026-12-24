@@ -300,7 +300,11 @@ pub(super) async fn purge_space_batch(
             terms::Column::GoalId.in_subquery(goal_ids(id)),
             limit,
         ),
-        28 => delete_batch(verifier::Entity, verifier::Column::SpaceId.eq(id), limit),
+        28 => delete_batch(
+            verifier::Entity,
+            verifier::Column::GoalId.in_subquery(goal_ids(id)),
+            limit,
+        ),
         29 => delete_batch(pursuit::Entity, pursuit::Column::SpaceId.eq(id), limit),
         30 => delete_batch(goal::Entity, goal::Column::SpaceId.eq(id), limit),
         31 => delete_batch(hold::Entity, hold::Column::SpaceId.eq(id), limit),
