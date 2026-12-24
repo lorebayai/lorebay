@@ -67,6 +67,8 @@ export type OverviewClientProps = {
   /** A new one for each server render, which reads every source again. */
   asOf: number;
   spaceBanner?: ReactNode;
+  /** A request stands beside the Overview, so no See all panel does. */
+  requestOpen?: boolean;
 };
 
 type Panel = "waiting" | "deadlines" | "pinned";
@@ -230,6 +232,7 @@ export function OverviewClient(props: OverviewClientProps) {
     released: new Set(props.navigation.released),
     permissions: new Set(props.navigation.permissions),
     onNavigate: (href) => {
+      setPanel(undefined);
       if (frame?.navigate) void frame.navigate(href);
       else router.push(href);
     },
@@ -479,7 +482,7 @@ export function OverviewClient(props: OverviewClientProps) {
       spaceBanner={props.spaceBanner}
       layout={{ items }}
       widgets={widgets}
-      record={record}
+      record={props.requestOpen ? undefined : record}
       onCloseRecord={() => {
         setPanel(undefined);
       }}
