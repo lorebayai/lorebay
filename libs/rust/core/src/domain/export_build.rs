@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use bytes::Bytes;
-use chrono::{TimeDelta, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::stream::{self, FuturesUnordered};
 use futures_util::{FutureExt, StreamExt, TryStreamExt, future::BoxFuture};
 use lorebay_http::ApiTime;
@@ -47,7 +47,7 @@ use super::key::{KeyKind, format_key};
 use super::person_request_list::approval_values;
 use super::request_decide::{database_now, live_database_now};
 use crate::entity::{
-    export, space, space_agent_file as file, space_agent_file_version as version,
+    event, export, space, space_agent_file as file, space_agent_file_version as version,
     space_knowledge as knowledge, space_person_request as request, space_task as task,
 };
 use crate::operation::object_refs;
@@ -57,9 +57,10 @@ use crate::repository::{
     current_identity_query, grouped_space_counts, live_versions,
 };
 use crate::{
-    AgentFileError, COMMENTS_SURFACE, Checkpoint, CommentRecordKind, FileStreams, LibraryState,
-    OperationHandle, ResultDeliverable, Task, TaskResultVersion, TenantError, Write,
-    WriteOperation, display_name_or_derived, lock_tenant_for_write, require_live_tenant,
+    Actor, ActorChannel, AgentFileError, COMMENTS_SURFACE, Checkpoint, CommentRecordKind,
+    EXPORT_CREATED, EXPORT_READY, FileStreams, LibraryState, OperationHandle, Refs,
+    ResultDeliverable, Task, TaskResultVersion, TenantError, Write, WriteOperation,
+    display_name_or_derived, lock_tenant_for_write, require_live_tenant,
 };
 
 const BUILD_EXPORTS_LEASE: LeaseKey = LeaseKey::new(17);
@@ -67,6 +68,8 @@ const BATCH: u64 = 100;
 const INDEX_BATCH: usize = 200;
 const RETRY_DELAY: Duration = Duration::from_secs(60);
 const EXPIRY_INTERVAL: Duration = Duration::from_secs(3600);
+// Correctness between servers: the database stamps an export's start, a server's clock its event.
+const CLOCK_SKEW: TimeDelta = TimeDelta::hours(1);
 
 /// Builds export ZIPs and schedules expired bytes for deletion.
 pub struct BuildExportsJob;
@@ -563,7 +566,7 @@ async fn finish_export(write: &mut Write<'_>, attempt: &BuildAttempt<'_>, size: 
             take_bytes(tx, &attempt.location).await?,
             "Export upload is no longer reserved"
         );
-        record(write, &row);
+        record_ready(write, &row, now + READY_LIFETIME).await?;
     } else {
         revoke_blocked(write, &row, now.fixed_offset()).await?;
     }
@@ -604,6 +607,49 @@ fn record(write: &mut Write<'_>, row: &export::Model) {
         &row.tenant_id.to_string(),
         vec![object_refs("export", row.id, row.space_id)],
     );
+}
+
+async fn record_ready(
+    write: &mut Write<'_>,
+    row: &export::Model,
+    expires_at: DateTime<Utc>,
+) -> Result<()> {
+    let from_cli = started_from_cli(write.transaction(), row).await?;
+    write.record_kind_metadata(
+        WriteOperation::AddExportContents,
+        EXPORT_READY,
+        &row.tenant_id.to_string(),
+        (
+            vec![object_refs("export", row.id, row.space_id)],
+            BTreeMap::from([
+                ("expires_at".into(), json!(expires_at)),
+                (
+                    "recipients".into(),
+                    json!((!from_cli).then_some(row.started_by).as_slice()),
+                ),
+            ]),
+        ),
+    );
+    Ok(())
+}
+
+/// The export's row doesn't say where it was started; its `export.created` event does.
+async fn started_from_cli(tx: &DatabaseTransaction, row: &export::Model) -> Result<bool> {
+    let around = (row.started_at - CLOCK_SKEW, row.started_at + CLOCK_SKEW);
+    let events = event::Entity::find()
+        .filter(event::Column::OccurredAt.between(around.0, around.1))
+        .filter(event::Column::TenantId.eq(row.tenant_id))
+        .filter(event::Column::Kind.eq(EXPORT_CREATED.name))
+        .all(tx)
+        .await?;
+    for event in events {
+        let refs: Refs = serde_json::from_value(event.refs)?;
+        if refs.record.is_some_and(|record| record.id == row.id) {
+            let actor: Option<Actor> = event.actor.map(serde_json::from_value).transpose()?;
+            return Ok(actor.is_some_and(|actor| actor.channel == ActorChannel::Cli));
+        }
+    }
+    Ok(false)
 }
 
 #[derive(Default, Clone)]

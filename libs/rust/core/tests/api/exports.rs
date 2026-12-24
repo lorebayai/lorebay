@@ -9,9 +9,10 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
-    Caller, CallerResolver, Export, ExportError, ExportRead, ExportScope, ExportState, FileStreams,
-    FreshAsk, KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry, OrgRole, create_export_in,
-    create_knowledge_entry, export_location_owners, export_purge_functions, get_export,
+    ActorChannel, AllowAll, Caller, CallerResolver, EXPORT_READY, Event, Export, ExportError,
+    ExportRead, ExportScope, ExportState, FileStreams, FreshAsk, KnowledgeWriteOutcome,
+    LibraryState, NewKnowledgeEntry, OrgRole, create_export_in, create_knowledge_entry,
+    export_location_owners, export_purge_functions, get_export, savable_exports_in,
 };
 use lorebay_http::{IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall};
 use lorebay_jobs::Job;
@@ -33,8 +34,8 @@ use uuid::Uuid;
 use super::agent_file_stores::support::{LostPart, StoreFixture, listing};
 use super::agent_file_stores::{run_jobs, run_jobs_with, uploaded_as};
 use super::helpers::{
-    Gates, Pause, Records, SPACE, TIMEOUT, space_uuid, uid, with_blob_stores,
-    with_postgres_blob_store,
+    Gates, Pause, Records, SPACE, TIMEOUT, browser, space_uuid, uid, wait_for_events,
+    with_blob_stores, with_postgres_blob_store,
 };
 use super::isolation::other_tenant;
 
@@ -466,6 +467,128 @@ async fn get_export_returns_export_created_last_when_start_times_are_reversed() 
         build.stop().await;
     })
     .await;
+}
+
+#[tokio::test]
+async fn build_exports_tells_starter_about_export_started_on_web() {
+    with_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let starter = browser(&store.fixture.person);
+        let told = ready_recipients(store, &state, &starter).await;
+        assert_eq!(told, [uid(starter.person_id())]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn build_exports_tells_nobody_about_export_started_from_cli() {
+    with_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let starter = Caller {
+            channel: Some(ActorChannel::Cli),
+            ..store.fixture.person.clone()
+        };
+        let told = ready_recipients(store, &state, &starter).await;
+        assert!(told.is_empty(), "{told:?}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn savable_exports_leaves_out_export_when_starter_lost_permission() {
+    with_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let admin = Caller {
+            org_role: Some(OrgRole::Admin),
+            ..store.fixture.person.clone()
+        };
+        let export = build_export(store, &state, &admin, ExportScope::Namespace).await;
+        assert!(savable(store, &admin, export.id).await);
+
+        let member = Caller {
+            org_role: Some(OrgRole::Member),
+            ..admin
+        };
+        assert!(!savable(store, &member, export.id).await);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn savable_exports_leaves_out_voided_export() {
+    with_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let person = &store.fixture.person;
+        let record_id = create_knowledge(&state, person).await;
+        let export = build_export(store, &state, person, ExportScope::Space(SPACE)).await;
+        assert!(savable(store, person, export.id).await);
+
+        let space_id = space_uuid(&state, person, SPACE).await;
+        let removed = (ScopeKind::Record, record_id);
+        erase_scope(store, removed, uid(&person.tenant_id), Some(space_id)).await;
+        assert!(!savable(store, person, export.id).await);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn savable_exports_leaves_out_export_when_org_was_deleted() {
+    with_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let person = &store.fixture.person;
+        let export = build_export(store, &state, person, ExportScope::Space(SPACE)).await;
+        assert!(savable(store, person, export.id).await);
+
+        let tenant_id = uid(&person.tenant_id);
+        erase_scope(store, (ScopeKind::Tenant, tenant_id), tenant_id, None).await;
+        assert!(!savable(store, person, export.id).await);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn savable_exports_leaves_out_export_for_caller_of_another_org() {
+    with_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let person = &store.fixture.person;
+        let export = build_export(store, &state, person, ExportScope::Space(SPACE)).await;
+        assert!(savable(store, person, export.id).await);
+
+        let stranger = other_tenant(&store.fixture).await;
+        assert!(!savable(store, &stranger, export.id).await);
+    })
+    .await;
+}
+
+/// Builds the caller's space export and returns whom its ready event tells.
+async fn ready_recipients(
+    store: &StoreFixture,
+    state: &LibraryState,
+    caller: &Caller,
+) -> Vec<Uuid> {
+    let export = build_export(store, state, caller, ExportScope::Space(SPACE)).await;
+    let ready = |event: &Event| {
+        let record = event.refs.record.as_ref();
+        event.kind == EXPORT_READY.name && record.is_some_and(|record| record.id == export.id)
+    };
+    let events = wait_for_events(&store.fixture.database, 1, ready)
+        .await
+        .unwrap();
+    events.into_iter().find(ready).unwrap().recipients
+}
+
+async fn savable(store: &StoreFixture, caller: &Caller, id: Uuid) -> bool {
+    let tx = store.fixture.database.begin().await.unwrap();
+    let found = savable_exports_in(&tx, &AllowAll, caller, &[id])
+        .await
+        .unwrap();
+    found.contains_key(&id)
 }
 
 fn fresh_state(store: &StoreFixture, gates: Gates) -> LibraryState {

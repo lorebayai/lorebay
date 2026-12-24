@@ -1377,6 +1377,10 @@ impl LibraryState {
     pub fn events(&self) -> &EventLog {
         &self.events
     }
+
+    pub(crate) fn caller_policy(&self) -> &dyn CallerPolicy {
+        self.caller_policy.as_ref()
+    }
 }
 
 impl fmt::Debug for LibraryState {
