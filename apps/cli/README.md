@@ -66,7 +66,7 @@ cargo run -p lorebay-cli -- request create deploy/staging.md --space acme/team -
 cargo run -p lorebay-cli -- request change K-1 --space acme/team --version 1 --content '# Test'
 cargo run -p lorebay-cli -- request delete K-1 --space acme/team --version 1
 cargo run -p lorebay-cli -- request revise R-1 --space acme/team --proposal-id <proposal-uuid> --summary 'Revised'
-cargo run -p lorebay-cli -- knowledge approve <proposal-uuid> --space acme/team --hash <hash>
+cargo run -p lorebay-cli -- knowledge approve <proposal-uuid> --space acme/team --hash <hash> --no-wait # a Rule change exits 5
 cargo run -p lorebay-cli -- knowledge decline <proposal-uuid> --space acme/team --reason not_needed --text 'Superseded' --hash <hash>
 cargo run -p lorebay-cli -- request approve lorebay.example.com/r/7hq2xk4p
 cargo run -p lorebay-cli -- request answer R-3 'Ship the stable release' --space acme/team

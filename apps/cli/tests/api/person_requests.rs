@@ -6,18 +6,19 @@ use serde_json::{Value, json};
 
 use crate::agent_shell::{agent_shell, find_agent_id, run_shell};
 use crate::helpers::{
-    SECOND_USERNAME, Server, WAIT, api, ask_approval_request, ask_question_request, ask_request,
-    assert_current_request_approval, assert_decision_receipt, assert_human_request_creation,
-    assert_json_error, assert_json_request_decline, assert_keyword_request_pages,
-    assert_knowledge_error, assert_no_knowledge, assert_own_request_approval_refused,
-    assert_pending_request_listing, assert_person_request_error, assert_person_request_fields,
-    assert_person_request_pages, assert_person_request_sources, assert_person_request_usage,
-    assert_request_command_failure, assert_request_decision_failure, assert_request_opened,
-    assert_success, assert_usage, body, change_task, contributor, create,
-    create_contributor_request, create_entry, create_person_request, create_task, done_body,
-    knowledge_context, knowledge_json, knowledge_key, list_items, next_command, output_args,
-    parent_submission, person_request_json, propose_rollback, read_entry_version, request_key,
-    request_proposal_id, run_list_hint, show_entry, show_person_request, space_path,
+    SECOND_USERNAME, Server, WAIT, api, approve_on_step_up_page, ask_approval_request,
+    ask_question_request, ask_request, assert_current_request_approval, assert_decision_receipt,
+    assert_human_request_creation, assert_json_error, assert_json_request_decline,
+    assert_keyword_request_pages, assert_knowledge_error, assert_no_knowledge,
+    assert_own_request_approval_refused, assert_pending_request_listing,
+    assert_person_request_error, assert_person_request_fields, assert_person_request_pages,
+    assert_person_request_sources, assert_person_request_usage, assert_request_command_failure,
+    assert_request_decision_failure, assert_request_opened, assert_success, assert_usage, body,
+    change_task, contributor, create, create_contributor_request, create_entry,
+    create_person_request, create_task, done_body, knowledge_context, knowledge_json,
+    knowledge_key, list_items, next_command, output_args, parent_submission, person_request_json,
+    propose_rollback, read_entry_version, request_key, request_proposal_id, rule_request,
+    run_list_hint, show_entry, show_person_request, space_path, step_up_line,
     submit_agent_person_request, team, while_waiting,
 };
 use crate::network::{Proxy, SPACE_LESS_REQUEST};
@@ -627,6 +628,104 @@ async fn assert_cli_waiting_approval(
     }
     assert_eq!(
         show_person_request(server, space, req_key).await["proposals"][0]["status"],
+        "pending"
+    );
+}
+
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "webbrowser opens the real default browser on macOS and ignores BROWSER"
+)]
+#[tokio::test]
+async fn request_approve_waits_for_the_step_up() {
+    let (server, space, request) = rule_request(&["rule.md"]).await;
+    let key = request["key"].as_str().unwrap();
+    let (opener, marker) = server.browser_opener();
+    let child = server
+        .cli(&["request", "approve", key, "--space", &space])
+        .env("BROWSER", &opener)
+        .spawn()
+        .unwrap();
+    assert_eq!(
+        server.wait_for_browser_url(&marker).await,
+        request["short_link"].as_str().unwrap()
+    );
+    approve_on_step_up_page(&server, &space, &request, &request["proposals"][0]).await;
+    let output = timeout(WAIT, child.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_success(&output);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        step_up_line(&request)
+    );
+    let receipt = format!(
+        "{key} approved by {} on the step-up page · ",
+        server.username
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.starts_with(&receipt), "{stdout}");
+}
+
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "webbrowser opens the real default browser on macOS and ignores BROWSER"
+)]
+#[tokio::test]
+async fn knowledge_approve_waits_for_its_own_change() {
+    let (server, space, request) = rule_request(&["first.md", "second.md"]).await;
+    let change = &request["proposals"][1];
+    let (id, hash) = (change["id"].as_str(), change["hash"].as_str());
+    let (opener, marker) = server.browser_opener();
+    let child = server
+        .cli(&["knowledge", "approve", id.unwrap(), "--space", &space])
+        .args(["--hash", hash.unwrap()])
+        .env("BROWSER", &opener)
+        .spawn()
+        .unwrap();
+    server.wait_for_browser_url(&marker).await;
+    approve_on_step_up_page(&server, &space, &request, change).await;
+    let output = timeout(WAIT, child.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_success(&output);
+    let key = request["key"].as_str().unwrap();
+    // The request is still open, so it records no channel yet.
+    let receipt = format!("{key} approved by {} · ", server.username);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.starts_with(&receipt), "{stdout}");
+    assert_eq!(
+        show_person_request(&server, &space, key).await["status"],
+        "pending"
+    );
+}
+
+#[tokio::test]
+async fn no_wait_leaves_the_rule_change_open() {
+    let (server, space, request) = rule_request(&["rule.md"]).await;
+    let key = request["key"].as_str().unwrap();
+    let change = &request["proposals"][0];
+    let (id, hash) = (change["id"].as_str(), change["hash"].as_str());
+    let (opener, marker) = server.browser_opener();
+    let knowledge = ["knowledge", "approve", id.unwrap(), "--hash", hash.unwrap()];
+    for command in [&["request", "approve", key][..], &knowledge] {
+        let command = [command, &["--space", &space]].concat();
+        let mut asked = server.cli(&command);
+        asked.arg("--no-wait").env("BROWSER", &opener);
+        let asked = timeout(WAIT, asked.output()).await.unwrap().unwrap();
+        for output in [asked, server.run(&command).await] {
+            assert_eq!(output.status.code(), Some(5));
+            assert_eq!(
+                String::from_utf8_lossy(&output.stderr),
+                step_up_line(&request)
+            );
+        }
+    }
+    assert!(!marker.exists());
+    assert_eq!(
+        show_person_request(&server, &space, key).await["proposals"][0]["status"],
         "pending"
     );
 }

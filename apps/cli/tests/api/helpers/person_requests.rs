@@ -8,9 +8,9 @@ use serde_json::{Value, json};
 use url::Url;
 
 use super::{
-    SECOND_USERNAME, Server, assert_success, assert_usage, body, content_input, create_entry,
-    human_time, knowledge_json, knowledge_key, list_items, next_command, output_args,
-    read_entry_version, request_key, run_list_hint, show_entry, space_path,
+    PASSWORD, SECOND_USERNAME, Server, assert_success, assert_usage, body, content_input, create,
+    create_entry, create_task, human_time, knowledge_json, knowledge_key, list_items, next_command,
+    output_args, read_entry_version, request_key, run_list_hint, show_entry, space_path,
 };
 
 pub async fn contributor(server: &Server, space: &str) {
@@ -1229,4 +1229,68 @@ pub async fn assert_json_request_decline(server: &Server, space: &str) {
         shown["proposals"][0]["reject_reason"],
         "Not needed: Not now"
     );
+}
+
+/// A server that shows the step-up page, and an agent's Rule changes in one request.
+pub async fn rule_request(names: &[&str]) -> (Server, String, Value) {
+    let settings = json!({"release": {"step_up": true, "short_links": true}});
+    let server = Server::signed_in_with(settings).await;
+    let space = create(&server, "Team").await;
+    let agent = server.agent("Juno").await;
+    let task = create_task(&server, &space, &agent, "Set rules").await;
+    let mut proposals = Vec::new();
+    for name in names {
+        let entry = create_entry(&server, &space, name, "Rule", "Body").await;
+        proposals.push(
+            json!({"action":"change", "target_key":entry["key"], "version":1,
+            "rule":true, "rationale":"Make it binding"}),
+        );
+    }
+    let submitted = server
+        .json(
+            Method::POST,
+            &format!("{}/knowledge/propose", space_path(&space)),
+            json!({"task_id":task["task_id"], "proposals":proposals}),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    let key = submitted["requests"][0]["key"].as_str().unwrap();
+    let request = show_person_request(&server, &space, key).await;
+    (server, space, request)
+}
+
+/// Gives the step-up for one change and approves it, as the step-up page does.
+pub async fn approve_on_step_up_page(
+    server: &Server,
+    space: &str,
+    request: &Value,
+    change: &Value,
+) {
+    let session = server.web_session(&server.username).await;
+    server
+        .internal_json(
+            Method::POST,
+            "/v1/namespaces/team/step-ups",
+            json!({"request":request["id"], "decision":"approve", "proposal":change["id"],
+                "hash":change["hash"], "password":PASSWORD}),
+            Some(&session),
+        )
+        .await;
+    let id = change["id"].as_str().unwrap();
+    server
+        .internal_json(
+            Method::POST,
+            &format!("/v1/namespaces/team/spaces/{space}/knowledge/proposals/{id}/approve"),
+            json!({"hash":change["hash"]}),
+            Some(&session),
+        )
+        .await;
+}
+
+pub fn step_up_line(request: &Value) -> String {
+    format!(
+        "{} changes a Rule, so it steps up. Approve it on the step-up page: {}\n",
+        request["key"].as_str().unwrap(),
+        request["short_link"].as_str().unwrap()
+    )
 }
