@@ -1949,6 +1949,7 @@ export function InboxClient({
             phone={phone}
             route="inbox"
             line={inboxEmpty}
+            secondary={Boolean(inboxBanner)}
           />
         )
       }

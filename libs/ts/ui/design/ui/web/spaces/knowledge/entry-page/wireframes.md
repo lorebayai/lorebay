@@ -4,6 +4,8 @@ The Entry page screen's text wireframes, one state per heading. [Knowledge scree
 
 ## Entry page
 
+Under the summary, the Byline shows the approver, or the writer of a version written directly. Provenance names who wrote the version and for whom, and who approved it and how, and says when someone approved their own proposal or their own agent's work. A way of approving that isn't known is left out.
+
 Stories in Storybook
 
 - Entry page
@@ -17,7 +19,7 @@ Stories in Storybook
 
 ## Entry history
 
-History shows versions newest first, with their difference and provenance. A relayed approval offers Not me to the person it was recorded for. A removed entry keeps History at its address.
+History shows versions newest first, with their difference and provenance. An approved version reads "Approved on the web", "Approved on the CLI", "Approved in chat, relayed by Juno (Claude)" or, when the way isn't known, "Approved", then who wrote it and for whom. A version written directly reads "Written". A relayed approval offers Not me to the person it was recorded for. A removed entry keeps History at its address and names who removed it.
 
 Stories in Storybook
 

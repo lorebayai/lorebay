@@ -172,6 +172,8 @@ type RowProps = {
   kept?: boolean;
   keepEnd?: boolean;
   wrapReason?: boolean;
+  /** The reason shows in full, and runs to the arrow on a row without a status. */
+  wholeReason?: boolean;
   openLabel?: string;
   "data-member"?: string;
 };
@@ -202,6 +204,7 @@ function RowRecord({
   kept,
   keepEnd,
   wrapReason,
+  wholeReason,
   openLabel,
   "data-member": member,
   attachment,
@@ -255,6 +258,7 @@ function RowRecord({
       data-no-leading={leading == null || undefined}
       data-has-figure={!!figure || undefined}
       data-wrap-reason={wrapReason || undefined}
+      data-whole-reason={wholeReason || undefined}
       data-row-role={!!role || undefined}
     >
       {onOpen && href ? (
