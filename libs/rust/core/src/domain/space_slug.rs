@@ -70,13 +70,15 @@ pub(super) async fn claim_new_space_slug(
         claim_space_slug(transaction, tenant, space_id, &slug, now).await?;
         return Ok(slug);
     }
-    match claim_space_slug(transaction, tenant, space_id, FALLBACK_SLUG, now).await {
-        Err(SpaceError::SlugTaken { suggestion, .. }) => {
-            claim_space_slug(transaction, tenant, space_id, &suggestion, now).await?;
-            Ok(suggestion)
-        }
-        claimed => claimed.map(|()| FALLBACK_SLUG.into()),
+    let repository = SpaceSlugRepository::builder()
+        .connection(transaction)
+        .build();
+    let mut candidate = FALLBACK_SLUG.to_owned();
+    // A rename can take the free one first, so look again until the claim holds.
+    while repository.claim(tenant, &candidate, space_id, now).await? == 0 {
+        candidate = suggest_slug(transaction, tenant, FALLBACK_SLUG).await?;
     }
+    Ok(candidate)
 }
 
 pub(super) async fn rename_space_slug(
