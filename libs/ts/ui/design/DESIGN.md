@@ -1323,7 +1323,8 @@ here.
   against today's pace. On phones, condense the total and stopped-report
   count into one line with the word-size bars below when space is tight.
 - **At work now.** Count distinct agents and show the row counts for
-  Waiting on people, Working, To review, and Failed or quiet. Order
+  Waiting on people, Working, To review, and Failed or quiet. When the
+  rows are only part of the live work, say "At least" that many agents. Order
   within each group by agent name, then age and record ID. By goal
   keeps that order for matching goals. Show up to three rows at S, five
   at M, eight at L, and one on phones. M and L add the sponsor's avatar

@@ -1,6 +1,7 @@
 "use client";
 
 import { Link } from "@lorebay/ui/link";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import type { PageWidget } from "@lorebay/ui/widget-grid";
 import {
   Activity,
@@ -179,7 +180,7 @@ function deadlinesBody(
     rows: due.map((row) => ({
       id: row.request.id,
       title: row.request.question,
-      note: `Due ${day.format(new Date(row.due.day))} · for ${
+      note: `Due ${day.format(new Date(row.due.day))}, ${row.due.time} · for ${
         row.waitsOnId === viewer.id ? "you" : row.request.assignedTo || nobody
       }`,
       credit: credit(row),
@@ -207,11 +208,12 @@ function atWorkData(
   return {
     records,
     presence: free.map(({ agent, joined }) =>
-      joined
+      joined && tasks?.tasked && !tasks.tasked.includes(agent.id)
         ? { agent, space, state: "joined" as const, age: joined }
         : { agent, space, state: "idle" as const },
     ),
     viewer,
+    atLeast: tasks && !tasks.complete,
     counts: tasks?.counts,
     orders: ["group" as const],
   };
@@ -384,7 +386,7 @@ export function OverviewClient(props: OverviewClientProps) {
         },
       },
       empty: false,
-      panel: "pinned",
+      panel: pins.length ? "pinned" : undefined,
     }),
   };
 
@@ -399,36 +401,48 @@ export function OverviewClient(props: OverviewClientProps) {
   }
   const members = link("space_members");
   const people = count(space.counts.people, "person", "people");
-  const record: SpaceOverviewViewProps["record"] = panel && {
-    title: widgets[panel]?.title ?? "",
-    widgetKind: panel,
-    people:
-      panel === "waiting"
-        ? {
-            records: waiting.map(({ request, waitsOnId, href }) => ({
-              request,
-              person:
-                waitsOnId === viewer.id ? "You" : request.assignedTo || nobody,
-              personId: waitsOnId,
-              canDecide: waitsOnId === viewer.id,
-              href,
-            })),
-            readerId: viewer.id,
-            actors: Object.fromEntries(
-              waiting.map(({ request, waitsOnId }) => {
-                const name = request.assignedTo || nobody;
-                return [waitsOnId ?? name, { name, type: "person" as const }];
-              }),
-            ),
-            spaces: {
-              [space.id]: {
-                name: space.name,
-                href: routePath("space", params),
-              },
-            },
-          }
-        : undefined,
+  const shown = panel && widgets[panel];
+  // An open panel must not turn into an empty list when its source fails.
+  const unread = (shown?.retry ?? shown?.loading) && {
+    title: shown.title,
+    body: shown.retry && (
+      <OutcomeLine outcome={{ kind: "failed" }} onRetry={shown.retry} />
+    ),
   };
+  const record: SpaceOverviewViewProps["record"] =
+    unread ||
+    (panel && {
+      title: shown?.title ?? "",
+      widgetKind: panel,
+      people:
+        panel === "waiting"
+          ? {
+              records: waiting.map((row) => ({
+                request: row.request,
+                person:
+                  row.waitsOnId === viewer.id
+                    ? "You"
+                    : row.request.assignedTo || nobody,
+                personId: row.waitsOnId,
+                canDecide: row.canDecide,
+                href: row.href,
+              })),
+              readerId: viewer.id,
+              actors: Object.fromEntries(
+                waiting.map(({ request, waitsOnId }) => {
+                  const name = request.assignedTo || nobody;
+                  return [waitsOnId ?? name, { name, type: "person" as const }];
+                }),
+              ),
+              spaces: {
+                [space.id]: {
+                  name: space.name,
+                  href: routePath("space", params),
+                },
+              },
+            }
+          : undefined,
+    });
 
   return (
     <SpaceOverviewView
