@@ -4139,6 +4139,11 @@ def _read_saved_result(conversation_id: str | None, step_idx: Any) -> str | None
 
 def _swap_prompt_note(session_id: str | None, note: str | None) -> str | None:
     """Sets the session record's hash of a prompt agy may repeat, and returns the one it replaces."""
+    sessions_path = state_paths("antigravity")["sessions"]
+    sessions = read_json(sessions_path).get("sessions")
+    seen = sessions.get(session_id) if isinstance(sessions, dict) else None
+    if not isinstance(seen, dict) or seen.get("repeatable_prompt") == note:
+        return None
     replaced: list[str] = []
 
     def mutate(doc: dict[str, Any]) -> dict[str, Any]:
@@ -4155,7 +4160,7 @@ def _swap_prompt_note(session_id: str | None, note: str | None) -> str | None:
         current[session_id] = updated
         return _sessions_doc(doc, current)
 
-    update_json_file(state_paths("antigravity")["sessions"], mutate)
+    update_json_file(sessions_path, mutate)
     return replaced[0] if replaced else None
 
 
