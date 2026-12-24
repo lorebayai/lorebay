@@ -98,7 +98,6 @@ fn person_request() -> TableCreateStatement {
         .col(uuid_null(SpacePersonRequest::RequesterAgentId))
         .col(text_null(SpacePersonRequest::Operation))
         .col(json_binary_null(SpacePersonRequest::Arguments))
-        .check(("space_person_request_operation_check", control_operation()))
         .col(uuid_null(SpacePersonRequest::ReversesDecision))
         .check((
             "space_person_request_reverses_check",
@@ -180,6 +179,7 @@ fn person_request_checks_and_keys(table: &mut TableCreateStatement) {
             ]),
         ))
         .check(("space_person_request_state_check", person_request_state()))
+        .check(("space_person_request_operation_check", control_operation()))
         .check((
             "space_person_request_link_token_check",
             length(SpacePersonRequest::LinkToken).eq(8),
