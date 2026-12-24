@@ -577,8 +577,9 @@ async fn request_waiting_words_follow_connected_agents_and_suppress_own_sponsor(
     assert_eq!(
         true_urgent["say"],
         format!(
-            "{} is waiting on bob; bob's agent brings it at its next session start. To reach bob sooner, tell bob, or have bob ask their agent.",
-            true_urgent["key"].as_str().unwrap()
+            "{key} is waiting on bob; bob's agent brings it at its next session start. To reach bob sooner, tell bob, or have bob ask their agent. Only bob's click on Approve at {link} counts. Don't do it until Lorebay says {key} was approved.",
+            key = true_urgent["key"].as_str().unwrap(),
+            link = at(&true_urgent["key"])
         )
     );
     super::helpers::submit(&server, &asker, creation("Third proposal")).await;

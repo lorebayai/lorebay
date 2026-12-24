@@ -38,7 +38,7 @@ mod start;
 
 pub use start::{TestIssuer, link_org, start};
 
-/// Asks for approval need a web process. Nothing listens here, and no test reads its pages.
+/// Asks for approval need a web process. Nothing listens here, so a forwarded page answers 500.
 const WEB_PROCESS_URL: &str = "http://127.0.0.1:9";
 
 #[derive(Clone, Debug, TypedBuilder)]
