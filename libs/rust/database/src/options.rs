@@ -19,6 +19,7 @@ use fluent_uri::Uri;
 use fluent_uri::pct_enc::EStr;
 #[cfg(feature = "sqlite")]
 use fluent_uri::pct_enc::encoder::Query;
+use lorebay_config::Group;
 use lorebay_types::Secret;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 use sea_orm::ConnectOptions;
@@ -97,6 +98,38 @@ impl DatabaseOptions {
             url,
             backend,
         })
+    }
+
+    /// Checks `database_url` through `group` without exposing the URL value.
+    pub fn check(url: Option<&Secret<String>>, group: &mut Group<'_>) -> Option<Self> {
+        let Some(url) = url.filter(|url| !url.expose().is_empty()) else {
+            group.refuse(
+                "database_url",
+                "a persistent sqlite: or postgres:// connection URL",
+            );
+            return None;
+        };
+        let Ok(options) = Self::from_url(url.clone()) else {
+            group.refuse(
+                "database_url",
+                "a sqlite: or postgres:// connection URL with a host or Unix socket",
+            );
+            return None;
+        };
+        match options.is_transient() {
+            Ok(false) => Some(options),
+            Ok(true) => {
+                group.refuse(
+                    "database_url",
+                    "a persistent database; in-memory and temporary databases are unsupported",
+                );
+                None
+            }
+            Err(_) => {
+                group.refuse("database_url", "a valid persistent sqlite: connection URL");
+                None
+            }
+        }
     }
 
     pub fn backend(&self) -> Backend {

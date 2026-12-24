@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::Result;
-use lorebay_config::{SectionSources, SectionsError, load_sections};
+use lorebay_config::{Checks, SectionSources, SectionsError, load_sections};
 use lorebay_messages::Catalogs;
 use lorebay_renderer::{SandboxConfig, SandboxRuntime, SidecarConfig, SidecarError};
 use reqwest::{Client, StatusCode};
@@ -85,7 +85,9 @@ fn load_sections_rejects_misspelled_renderer_keys() -> Result<()> {
             .collect::<BTreeMap<_, _>>(),
         )
         .build();
-    let valid: SidecarConfig = load_sections(&sources)?;
+    let loaded = load_sections::<SidecarConfig>(&sources)?;
+    assert!(loaded.unknown.is_empty());
+    let valid = loaded.settings;
     assert_eq!(
         valid.listen_address,
         "127.0.0.1:8110".parse()?,
@@ -95,19 +97,26 @@ fn load_sections_rejects_misspelled_renderer_keys() -> Result<()> {
         valid.sandbox.max_concurrent, 2,
         "a documented nested variable overrides its default"
     );
-    for key in [
-        "LOREBAY_RENDERER__LISTEN_ADRESS",
-        "LOREBAY_RENDERER__SANDBOX__MAX_CONCURENT",
+    for (variable, expected) in [
+        ("LOREBAY_RENDERER__LISTEN_ADRESS", "listen_adress"),
+        (
+            "LOREBAY_RENDERER__SANDBOX__MAX_CONCURENT",
+            "sandbox.max_concurent",
+        ),
     ] {
-        sources.environment.insert(key.to_owned(), "2".to_owned());
+        sources
+            .environment
+            .insert(variable.to_owned(), "2".to_owned());
+        let loaded = load_sections::<SidecarConfig>(&sources)?;
         assert!(
             matches!(
-                load_sections::<SidecarConfig>(&sources),
-                Err(SectionsError::Invalid { .. })
+                Checks::new(loaded.unknown).finish(),
+                Err(SectionsError::Problems(problems))
+                    if problems.iter().any(|problem| problem.key() == expected)
             ),
             "misspelled variables cannot silently leave the default in force"
         );
-        sources.environment.remove(key);
+        sources.environment.remove(variable);
     }
     Ok(())
 }
