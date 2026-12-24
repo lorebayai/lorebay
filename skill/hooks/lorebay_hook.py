@@ -1481,7 +1481,7 @@ def _write_shell_pointer(harness: str, mcp_url: str, session_id: str) -> None:
         _write_codex_agent_shell_pointer(mcp_url, session_id)
 
 
-def handle_session_start(payload: dict[str, Any]) -> int:
+def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) -> int:
     ctx = _session_hook_context(payload)
     if ctx is None:
         harness = detect_harness()
@@ -1667,7 +1667,8 @@ def handle_session_start(payload: dict[str, Any]) -> int:
             updated = dict(entry)
             raw_count = updated.get("prompt_count")
             base_count = raw_count if isinstance(raw_count, int) and not isinstance(raw_count, bool) else 0
-            updated["awaiting_agent_prompt"] = base_count + 2
+            # A start at a prompt waits for the next one; any other also has the first prompt still to come.
+            updated["awaiting_agent_prompt"] = base_count + (1 if at_prompt else 2)
             updated["user_answered_agent_prompt"] = False
             updated["server"] = mcp_url
             updated["tenant"] = updated.get("tenant") or namespace
@@ -2352,7 +2353,7 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
     session_rec = sessions.get(session_id)
     if not isinstance(session_rec, dict) or _normalize_url(session_rec.get("server")) != mcp_url:
         # agy runs SessionStart only for a new conversation.
-        return handle_session_start(payload) if harness == "antigravity" else 0
+        return handle_session_start(payload, at_prompt=True) if harness == "antigravity" else 0
     awaiting = session_rec.get("awaiting_agent_prompt")
     if isinstance(awaiting, int) and not isinstance(awaiting, bool):
         def bump_prompt_count(doc: dict[str, Any]) -> dict[str, Any]:

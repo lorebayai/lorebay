@@ -5327,6 +5327,23 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             self.assertEqual(sum(r["path"].endswith("/session-start") for r in server.state["requests"]), 1)
             self.assertIn(NO_ANSWER_LINE, _injected_text(unreached))
 
+    def test_antigravity_answer_confirms_choice_when_prompt_started_session(self):
+        several = {"instruction": "select", "agents": [{"id": "a-1", "name": "Harbor"}, {"id": "a-2", "name": "Tern"}]}
+        with _fake_server_ctx(lambda _q, _a, _n: (200, several)) as server, _hook_tmpdir() as tmp:
+            root = Path(tmp)
+            env, data_dir = _setup_antigravity_env(root, f"http://127.0.0.1:{server.server_address[1]}/mcp/acme")
+            sid = str(uuid.uuid4())
+
+            asked = _antigravity_turn(env, sid, root, "fix the login")
+            _antigravity_turn(env, sid, root, "Harbor")
+            named = json.dumps({"agent": {"id": "a-1", "name": "Harbor"}})
+            call = _antigravity_call("get_session_start", {"agent_id": "a-1"})
+            _antigravity("PostToolUse", _antigravity_payload(sid, root, toolCall=call, error="", result=named), env)
+
+            self.assertIn("select", _injected_text(asked))
+            [choice] = json.loads((data_dir / "choices.json").read_text(encoding="utf-8"))["folders"].values()
+            self.assertEqual((choice["agent_id"], choice["confirmed"]), ("a-1", True))
+
     def test_antigravity_commands_print_their_lines(self):
         answer = {"agent": {"id": "a-1", "name": "Harbor"}}
         with _fake_server_ctx(lambda _q, _a, _n: (200, answer)) as server, _hook_tmpdir() as tmp:
