@@ -485,7 +485,12 @@ export async function readInboxReview(
   const { space, target, words } = row;
   if (!space || row.state !== "open") return;
   if (isKnowledgeProposal(row))
-    return readKnowledgeBatch(namespace, space.slug, row.id, viewerPersonId);
+    return readKnowledgeBatch(
+      namespace,
+      await readSpace(namespace, space.slug),
+      row,
+      viewerPersonId,
+    );
   if (!target) return;
   const scope = { namespace, space: space.slug };
   if (

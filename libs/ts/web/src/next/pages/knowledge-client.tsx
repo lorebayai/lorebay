@@ -111,6 +111,7 @@ import { usePhone } from "./use-phone";
 export interface KnowledgeClientProps {
   scene: {
     namespace: string;
+    namespaceId: string;
     spaceId: string;
     spaceSlug: string;
     navigation: RouteNavigation;
@@ -396,6 +397,9 @@ function KnowledgeWorkspace({
     Record<string, ReviewProposal>
   >({});
   const [focusOutcome, setFocusOutcome] = useState<WriteOutcome | undefined>();
+  const [takenBack, setTakenBack] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [revisedProposals, setRevisedProposals] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -1283,8 +1287,8 @@ function KnowledgeWorkspace({
           : p,
       ),
       ...Object.values(settledProposals).filter((p) => !live.has(p.id)),
-    ];
-  }, [review, revisedProposals, settledProposals]);
+    ].map((p) => withTakenBack(p, takenBack, viewer.name));
+  }, [review, revisedProposals, settledProposals, takenBack, viewer.name]);
 
   // Sticky: typing the text back must not drop the page.
   if (gone && unsaved && !kept) setKept(true);
@@ -1395,8 +1399,8 @@ function KnowledgeWorkspace({
     const binding = review?.bindings[changeId];
     if (!binding) return undefined;
     const result = await withdrawProposalAction({
-      namespace: scene.namespace,
-      space: scene.spaceSlug,
+      namespace: scene.namespaceId,
+      space: scene.spaceId,
       request: binding.requestId,
       proposal: binding.proposalUuid,
       idempotencyKey: idempotencyKeyFor(`take-back|${binding.proposalUuid}`),
@@ -1410,21 +1414,8 @@ function KnowledgeWorkspace({
     }
     attemptRef.current = undefined;
     setSettledBodies((prev) => rememberBodies(resolved.root, new Map(prev)));
-    setSettledProposals((prev) => ({
-      ...prev,
-      [proposal.id]: {
-        ...proposal,
-        condition: "decided",
-        changes: proposal.changes.map((change) =>
-          change.id === changeId
-            ? {
-                ...change,
-                withdrawn: { by: viewer.name, requestKey: proposal.id },
-              }
-            : change,
-        ),
-      },
-    }));
+    setSettledProposals((prev) => ({ ...prev, [proposal.id]: proposal }));
+    setTakenBack((previous) => new Set(previous).add(changeId));
     router.refresh();
     return undefined;
   }
@@ -1466,7 +1457,7 @@ function KnowledgeWorkspace({
           navigate(knowledgeBase);
         }}
         onSettle={settleProposal}
-        onTakeBack={takeBack}
+        onTakeBack={canWrite ? takeBack : undefined}
       />
     );
   }
@@ -1511,7 +1502,17 @@ function KnowledgeWorkspace({
           });
       }}
       onApproveAll={() => {}}
-      onTakeBack={takeBack}
+      onTakeBack={
+        canWrite
+          ? async (proposal, changeId) => {
+              setFocusOutcome(undefined);
+              const outcome = await takeBack(proposal, changeId);
+              if (outcome?.kind !== "refused") return outcome;
+              setFocusOutcome(outcome);
+              return undefined;
+            }
+          : undefined
+      }
     />
   );
 
@@ -1548,7 +1549,7 @@ function KnowledgeWorkspace({
         phone={phone}
         canReview={canWrite && Boolean(review)}
         waiting={review?.waiting}
-        sent={canWrite ? review?.sent : undefined}
+        own={canWrite ? review?.own : undefined}
         changeLink={changeLink}
         canEdit={canEditHere}
         canFix={false}
@@ -1758,6 +1759,29 @@ function KnowledgeWorkspace({
       {!(phone && editor) && confirmationPresence}
     </>
   );
+}
+
+/** `proposal` with the changes taken back on this page, ahead of the refreshed read. */
+function withTakenBack(
+  proposal: ReviewProposal,
+  takenBack: ReadonlySet<string>,
+  by: string,
+): ReviewProposal {
+  if (!proposal.changes.some(({ id }) => takenBack.has(id))) return proposal;
+  const withdrawal = { by, requestKey: proposal.id };
+  const changes = proposal.changes.map((change) =>
+    takenBack.has(change.id)
+      ? { ...change, withdrawn: change.withdrawn ?? withdrawal }
+      : change,
+  );
+  return changes.every(({ withdrawn }) => withdrawn)
+    ? {
+        ...proposal,
+        changes,
+        condition: "decided",
+        withdrawal: proposal.withdrawal ?? withdrawal,
+      }
+    : { ...proposal, changes };
 }
 
 function rememberBodies(folder: Folder, bodies: Map<string, string>) {

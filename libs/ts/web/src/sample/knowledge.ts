@@ -1410,8 +1410,10 @@ const mine: ReviewProposal = {
   condition: "own-party",
   group: "agents",
   mine: "person",
+  leftToAdmin: true,
   changes: newEntry.changes.map((change) => ({
     ...change,
+    mayTakeBack: true,
     noDeclineDecision: true,
   })),
 };
@@ -1422,6 +1424,7 @@ const mineStale: ReviewProposal = {
   folder: stale.folder,
   changes: stale.changes.map((change) => ({
     ...change,
+    mayTakeBack: true,
     noDeclineDecision: true,
   })),
 };
@@ -1433,6 +1436,7 @@ const agentStale: ReviewProposal = {
   condition: "own-party",
   group: "agents",
   mine: "agent",
+  leftToAdmin: true,
 };
 
 // The text it would undo is no longer in the entry.
@@ -1441,6 +1445,14 @@ const reversalStale: ReviewProposal = {
   id: "R-52",
   condition: "reversing",
   changes: [{ ...crew.changes[0], before: "Crew includes up to 30 users." }],
+};
+
+// Opened by its address: the list only counts it.
+const othersRule: ReviewProposal = {
+  ...rule,
+  condition: "viewer",
+  adminDecides: true,
+  group: "also",
 };
 
 const decided: ReviewProposal = {
@@ -1552,6 +1564,7 @@ export const reviewOptions = {
   "review-agent-stale": "Review · your agent’s change needs redoing",
   "review-reversal-stale": "Review · a reversal that no longer fits",
   "review-contributor": "Review · Contributor",
+  "review-others-rule": "Review · another’s Rule change",
   "review-decided": "Review · decided elsewhere",
   "review-mixed": "Review · partly stale, one declined",
   "review-empty": "Review · nothing waiting",
@@ -1583,6 +1596,7 @@ const reviewExamples: Readonly<Record<string, ReviewProposal>> = {
   "review-mine-stale": mineStale,
   "review-agent-stale": agentStale,
   "review-reversal-stale": reversalStale,
+  "review-others-rule": othersRule,
   "review-decided": decided,
   "review-mixed": mixed,
 };
@@ -1646,6 +1660,7 @@ export function reviewFixture(state: string) {
     "review-mine",
     "review-mine-stale",
     "review-agent-stale",
+    "review-others-rule",
   ].includes(state);
   const empty = ["review-empty", "quiet", "empty", "empty-connect"].includes(
     state,
@@ -1656,7 +1671,11 @@ export function reviewFixture(state: string) {
     .filter(({ id }) => !contributor || id !== "R-15")
     .map((proposal) => {
       if (contributor && proposal.group === "agents") {
-        return { ...proposal, condition: "own-party" as const };
+        return {
+          ...proposal,
+          condition: "own-party" as const,
+          leftToAdmin: true,
+        };
       }
       return (also && proposal.id === "R-34") ||
         (onlyOthers && proposal.group === "you")

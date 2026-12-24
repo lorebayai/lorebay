@@ -44,7 +44,6 @@ import type {
   InboxWriteReceipt,
 } from "../../views/catch-up/notifications/inbox/inbox-model";
 import { InboxView } from "../../views/catch-up/notifications/inbox/inbox-view";
-import { TakeBackProposal } from "../../views/spaces/requests/waiting-on-you/review-evidence";
 import { TakeBackDialog } from "../../views/catch-up/notifications/inbox/take-back-dialog";
 import {
   type DecisionDetails,
@@ -55,6 +54,7 @@ import type {
   focusInbox,
   olderInbox,
   refreshInbox,
+  takeBackKnowledge,
   InboxDetail,
   InboxFocus,
   InboxIntent,
@@ -63,7 +63,6 @@ import type {
   InboxSubmission,
   PrepareInboxSubmission,
 } from "../actions/inbox";
-import { withdrawProposalAction } from "../actions/knowledge";
 import type { KnowledgeReview } from "../../api/decision-review";
 import type { GoalDecisionResult } from "../../views/spaces/goals/confirm-achieved/confirm-achieved-view";
 import type {
@@ -391,12 +390,14 @@ export function InboxClient({
     focusInbox: typeof focusInbox;
     olderInbox: typeof olderInbox;
     refreshInbox: typeof refreshInbox;
+    takeBackKnowledge: typeof takeBackKnowledge;
     prepare: PrepareInboxSubmission;
   };
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const { focusInbox, olderInbox, refreshInbox, prepare } = actions;
+  const { focusInbox, olderInbox, refreshInbox, takeBackKnowledge, prepare } =
+    actions;
   const refreshPage = useAppRefresh();
   const navigate = useAppNavigate();
   const pageRoutes = usePageRoutes();
@@ -1927,36 +1928,36 @@ export function InboxClient({
     () => ({ [frame.namespace.name]: orgActor }),
     [frame.namespace.name, orgActor],
   );
+  // A repeat of one take back is the same write.
+  const takeBackKeys = useRef(new Map<string, string>());
   async function takeBack(
-    proposal: KnowledgeReview,
+    change: KnowledgeReview,
   ): Promise<GoalDecisionResult> {
     if (!selectedSpace) return;
-    const result = await withdrawProposalAction({
-      namespace: scope.namespace,
-      space: selectedSpace.slug,
-      request: proposal.request.id,
-      proposal: proposal.id,
-      idempotencyKey: newIdempotencyKey(),
+    const attempt = `${change.request.id}|${change.id}`;
+    const idempotencyKey =
+      takeBackKeys.current.get(attempt) ?? newIdempotencyKey();
+    takeBackKeys.current.set(attempt, idempotencyKey);
+    const result = await takeBackKnowledge(scope, {
+      space: selectedSpace.id,
+      request: change.request.id,
+      proposal: change.id,
+      idempotencyKey,
     });
-    if (result.ok) {
-      // A withdrawn request answers only as a link, so the record closes.
-      changeFilters(latest.current.filters);
-      setReceipt({
-        row: proposal.request.id,
-        message: "You took this change back.",
-        refused: false,
-        closed: true,
-      });
-      return;
-    }
-    setFocus(undefined);
-    void refresh(latest.current.filters);
-    return result.code === "unavailable"
-      ? { kind: "unknown", message: result.detail }
-      : {
-          kind: "refused",
-          message: result.detail ?? "Lorebay couldn’t take this change back.",
-        };
+    if (!result.ok && result.code === "unavailable")
+      return { kind: "unknown", message: result.detail };
+    takeBackKeys.current.delete(attempt);
+    // A withdrawn request answers only as a link, so the record closes and the list says what happened.
+    changeFilters(latest.current.filters);
+    setReceipt({
+      row: change.request.id,
+      message: result.ok
+        ? "You took this change back."
+        : (result.detail ?? "Lorebay couldn’t take this change back."),
+      refused: !result.ok,
+      closed: true,
+    });
+    return undefined;
   }
 
   const view = (
@@ -2127,15 +2128,17 @@ export function InboxClient({
         const source = rows.find((item) => itemId(item) === next.id);
         if (!source) return;
         select({ position: next, source });
+        // A record that closed with a message may be picked again.
+        if (selectedId !== next.id || receipt?.closed) setReceipt(undefined);
         if (selectedId !== next.id) {
           focusSequence.current++;
           setFocus(undefined);
           setFocusError(undefined);
-          setReceipt(undefined);
         }
       }}
       onDecision={decide}
       onUndo={undo}
+      onWithdrawChange={takeBack}
       onTakeBack={async (subject, binding) => {
         await reversal(subject, binding, false);
       }}
@@ -2166,5 +2169,5 @@ export function InboxClient({
       }}
     />
   );
-  return <TakeBackProposal value={takeBack}>{view}</TakeBackProposal>;
+  return view;
 }

@@ -130,8 +130,12 @@ export const knowledgeProposalReview = requestKnowledgeReview
     out_of_date: z.boolean(),
     rule_change: z.boolean(),
     viewed: z.boolean(),
-    // The page sets this for the reader's own; the server does not send it.
+    // The page sets these for its reader; the server does not send them.
     mine: z.enum(["person", "agent"]).optional(),
+    mayTakeBack: z.boolean().optional(),
+    leftToAdmin: z.boolean().optional(),
+    /** A reversal that no longer fits, which can only be dismissed. */
+    unfit: z.boolean().optional(),
     similar: lines.optional(),
     before: z
       .object({

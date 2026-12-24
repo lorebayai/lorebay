@@ -61,21 +61,21 @@ export const QuietPhone: Story = {
   ...story("quiet", true),
   name: "Nothing waiting on a phone",
 };
-export const Sent: Story = {
-  ...story("sent"),
-  name: "A change you sent is waiting",
+export const OwnChange: Story = {
+  ...story("own"),
+  name: "A change from you or your agents is waiting",
 };
-export const SentPhone: Story = {
-  ...story("sent", true),
-  name: "A change you sent is waiting on a phone",
+export const OwnChangePhone: Story = {
+  ...story("own", true),
+  name: "A change from you or your agents is waiting on a phone",
 };
-export const SentRedo: Story = {
-  ...story("sent-redo"),
-  name: "A change you sent needs redoing",
+export const OwnChangeRedo: Story = {
+  ...story("own-redo"),
+  name: "A change from you or your agents needs redoing",
 };
-export const SentRedoPhone: Story = {
-  ...story("sent-redo", true),
-  name: "A change you sent needs redoing on a phone",
+export const OwnChangeRedoPhone: Story = {
+  ...story("own-redo", true),
+  name: "A change from you or your agents needs redoing on a phone",
 };
 export const KnowledgeWithNoEntries: Story = {
   ...story("empty"),

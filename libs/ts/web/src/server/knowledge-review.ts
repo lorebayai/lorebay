@@ -32,6 +32,11 @@ import type {
 import { ageText } from "../views/spaces/requests/request";
 import { call, WebApiError } from "./caller";
 import { collectPages, mergeEntry, projectEntry } from "./knowledge";
+import {
+  mayReadPending,
+  ownChangeRights,
+  type SpaceStanding,
+} from "./knowledge-own-change";
 
 export interface ProposalChangeBinding {
   proposalUuid: string;
@@ -51,8 +56,8 @@ export interface KnowledgeReviewData {
   bindings: Readonly<Record<string, ProposalChangeBinding>>;
   focusedKey?: string;
   focusedRequestId?: string;
-  /** Pending changes the reader wrote by hand. */
-  sent?: { waiting: number; redo: number };
+  /** Pending changes from the reader or their agents. */
+  own?: { waiting: number; redo: number };
   /** Request IDs by review row, for the rows that wait on the viewer. */
   waitingOnViewer: Readonly<Record<string, string>>;
   ruleLimit?: RuleLimit;
@@ -111,8 +116,8 @@ function readerGroup(
 ): ReviewProposal["group"] {
   if (whoseChange(req, viewerPersonId)) return "agents";
   // An out-of-date change waits on nobody.
-  if (req.proposals.length > 0 && req.proposals.every((p) => p.outdated))
-    return "also";
+  const pending = req.proposals.filter((p) => p.status === "pending");
+  if (pending.length > 0 && pending.every((p) => p.outdated)) return "also";
   return viewerPersonId && req.waits_on?.id === viewerPersonId ? "you" : "also";
 }
 
@@ -423,12 +428,31 @@ export async function readWayToChange({
   };
 }
 
-function sentByHand(
+const changesRule = (item: KnowledgeProposalItem) =>
+  item.rule_change === true || item.new_rule != null;
+
+/** `req` with only the pending changes this reader's list holds. */
+function readableRequest<T extends SpaceRequest>(
+  req: T,
+  standing: SpaceStanding,
+  viewerPersonId: string | undefined,
+): T | undefined {
+  const mine = whoseChange(req, viewerPersonId);
+  const proposals = req.proposals.filter(
+    (p) =>
+      (p.status !== "pending" && p.status !== "stale") ||
+      mayReadPending(standing, { mine, rule: changesRule(p) }),
+  );
+  if (req.proposals.length && !proposals.length) return undefined;
+  return { ...req, proposals };
+}
+
+function ownOpen(
   rows: readonly SpaceRequest[],
   viewerPersonId: string | undefined,
 ) {
   const open = rows
-    .filter((row) => whoseChange(row, viewerPersonId) === "person")
+    .filter((row) => whoseChange(row, viewerPersonId))
     .flatMap((row) => row.proposals.filter((p) => p.status === "pending"));
   if (!open.length) return undefined;
   const redo = open.filter((p) => p.outdated).length;
@@ -440,6 +464,7 @@ export async function readKnowledgeReviewData({
   space,
   root,
   timeZone,
+  standing,
   viewerPersonId,
   focusRequestKey,
   includeAllOpen,
@@ -448,6 +473,7 @@ export async function readKnowledgeReviewData({
   space: string;
   root: Folder;
   timeZone: string;
+  standing: SpaceStanding;
   viewerPersonId?: string;
   focusRequestKey?: string;
   includeAllOpen: boolean;
@@ -481,12 +507,21 @@ export async function readKnowledgeReviewData({
       return isKnowledgeRequest(detail) ? detail : undefined;
     });
   const focusLower = focusRequestKey?.toLowerCase();
+  const isFocus = (row: SpaceRequest) =>
+    (row.key ?? row.id).toLowerCase() === focusLower;
+  // A change opened by its address is whole for everyone in the space; the list is not.
   const [focus, ...others] = await Promise.all([
     focusRequestKey ? readDetail(focusRequestKey) : undefined,
     ...(includeAllOpen
       ? proposalRows
-          .filter((row) => (row.key ?? row.id).toLowerCase() !== focusLower)
-          .map((row) => readDetail(row.key ?? row.id))
+          .filter(
+            (row) =>
+              !isFocus(row) && readableRequest(row, standing, viewerPersonId),
+          )
+          .map(async (row) => {
+            const detail = await readDetail(row.key ?? row.id);
+            return detail && readableRequest(detail, standing, viewerPersonId);
+          })
       : []),
   ]);
   const seen = new Set<string>();
@@ -587,6 +622,12 @@ export async function readKnowledgeReviewData({
             : "viewer"
           : undefined;
     const first = req.proposals[0];
+    const rights = (item: KnowledgeProposalItem) =>
+      ownChangeRights(standing, {
+        mine,
+        open: item.status === "pending",
+        approves: canApproveProposal(item),
+      });
     const changes: ReviewChange[] = req.proposals.map((item) => {
       const baseEntry = baseEntries.get(baseKeyOf(item));
       const baseContent = baseEntry?.content ?? "";
@@ -704,6 +745,7 @@ export async function readKnowledgeReviewData({
           ? { withdrawn: mapWithdrawal(locale, req, timeZone, nowMs, item) }
           : {}),
         revision: String(item.revision),
+        ...(rights(item).mayTakeBack ? { mayTakeBack: true } : {}),
         // A Rule change takes a step-up, and this server offers none.
         ...(item.rule_change ? { unapprovable: true } : {}),
         ...(item.status === "pending" && !canApproveProposal(item)
@@ -734,15 +776,23 @@ export async function readKnowledgeReviewData({
       rationale: first?.rationale ?? "",
       group: readerGroup(req, viewerPersonId),
       ...(mine ? { mine } : {}),
+      ...(req.proposals.some((item) => rights(item).leftToAdmin)
+        ? { leftToAdmin: true }
+        : {}),
+      ...(standing.role === "contributor" &&
+      !mine &&
+      req.proposals.some(changesRule)
+        ? { adminDecides: true }
+        : {}),
       changes,
       ...(condition ? { condition } : {}),
       ...(withdrawal ? { withdrawal } : {}),
     };
   });
 
-  const sent = sentByHand(proposalRows, viewerPersonId);
+  const own = ownOpen(proposalRows, viewerPersonId);
   return {
-    ...(sent ? { sent } : {}),
+    ...(own ? { own } : {}),
     root: nextRoot,
     proposals,
     decisions,

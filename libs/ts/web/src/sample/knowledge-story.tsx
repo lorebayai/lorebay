@@ -686,10 +686,10 @@ function KnowledgeScenario({
 
             edge={libraryEdges.has(edge) ? edge : undefined}
             waiting={waiting}
-            sent={
-              state === "sent"
+            own={
+              state === "own"
                 ? { waiting: 1, redo: 0 }
-                : state === "sent-redo"
+                : state === "own-redo"
                   ? { waiting: 0, redo: 1 }
                   : undefined
             }

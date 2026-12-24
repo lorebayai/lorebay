@@ -1033,6 +1033,7 @@ function KnowledgeRecordStory({
           "Keep the words in customer materials aligned with the approved plan sheet.",
         group: "you",
         condition: state === "rule-own" ? "own-party" : undefined,
+        leftToAdmin: state === "rule-own",
         changes: [
           {
             id: "entry-rule-change",

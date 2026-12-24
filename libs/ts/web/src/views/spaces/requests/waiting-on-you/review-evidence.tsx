@@ -23,7 +23,6 @@ import { RelativeTime } from "@lorebay/ui/relative-time";
 import { StatusLabel } from "@lorebay/ui/status-label";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
-  createContext,
   useContext,
   useRef,
   useState,
@@ -75,6 +74,8 @@ export type KnowledgeReviewActions = {
   decline: (
     id: string,
   ) => ((reason: string, fields?: DecisionDetails) => void) | undefined;
+  /** Set where the reader may take the change back. */
+  takeBack?: (id: string) => (() => Promise<GoalDecisionResult>) | undefined;
 };
 
 function ReviewLink({
@@ -706,16 +707,12 @@ function proposalFacts(
   };
 }
 
-/** Takes back a change the reader wrote; the page that can provides it. */
-export const TakeBackProposal = createContext<
-  ((proposal: KnowledgeReview) => Promise<GoalDecisionResult>) | undefined
->(undefined);
-
 export function KnowledgeProposal({
   proposal,
   phone,
   approve,
   decline,
+  takeBack,
   suspended,
   around,
   headingLevel = 3,
@@ -728,6 +725,7 @@ export function KnowledgeProposal({
   phone: boolean;
   approve?: () => void;
   decline?: ReturnType<KnowledgeReviewActions["decline"]>;
+  takeBack?: ReturnType<NonNullable<KnowledgeReviewActions["takeBack"]>>;
   suspended?: boolean;
 }) {
   const t = useTranslations();
@@ -737,21 +735,21 @@ export function KnowledgeProposal({
   const root = useRef<HTMLDivElement>(null);
   const { change, proposed_by: proposer, before } = proposal;
   const { entry } = change;
-  const takeBack = useContext(TakeBackProposal);
   const byHand = proposal.mine === "person";
   const open = proposal.state === "open";
-  // Their own hand change is taken back, not declined, once it is out of date or not theirs to approve.
+  const outdated = proposal.out_of_date || proposal.unfit;
+  // Their own hand change is taken back, not declined, once it is out of date or someone else's to approve.
   const declines =
-    byHand && open && (proposal.out_of_date || !approve) ? undefined : decline;
+    byHand && open && (outdated || proposal.leftToAdmin) ? undefined : decline;
   const line = !open
     ? undefined
-    : proposal.out_of_date
-      ? proposer.kind === "lorebay"
-        ? "The entry changed since, so this can’t be undone here. Edit the entry, or dismiss this."
-        : redoLine(proposal.mine, proposer.name, !!declines)
-      : proposal.mine && !approve
-        ? `${byHand ? "You" : "Your agent"} proposed this, so an owner or admin approves it.`
-        : undefined;
+    : proposal.unfit
+      ? "The entry changed since, so this can’t be undone here. Edit the entry, or dismiss this."
+      : proposal.out_of_date && proposer.kind !== "lorebay"
+        ? redoLine(proposal.mine, proposer.name, !!declines, !!takeBack)
+        : proposal.leftToAdmin
+          ? `${byHand ? "You" : "Your agent"} proposed this, so an owner or admin approves it.`
+          : undefined;
   const Title = headingTags[headingLevel];
   // Without a title of its own, the evidence's headings sit where the title would.
   const sub = around?.named ? headingLevel : headingLevel === 2 ? 3 : 4;
@@ -807,9 +805,7 @@ export function KnowledgeProposal({
         }
         notices={
           line ? (
-            <Notice tone={proposal.out_of_date ? "warning" : "info"}>
-              {line}
-            </Notice>
+            <Notice tone={outdated ? "warning" : "info"}>{line}</Notice>
           ) : (
             proposal.out_of_date && (
               <Notice tone="warning">
@@ -954,7 +950,7 @@ export function KnowledgeProposal({
           />
         </div>
       ) : (
-        (approve || declines || (byHand && open && takeBack)) && (
+        (approve || declines || takeBack) && (
           <div
             className={decisionCss.actions}
             data-stacked={phone || undefined}
@@ -965,12 +961,12 @@ export function KnowledgeProposal({
                 Approve change
               </Button>
             )}
-            {byHand && open && takeBack && (
+            {takeBack && (
               <TakeBack
                 phone={phone}
                 size={actionSize}
                 disabled={suspended}
-                onTakeBack={() => takeBack(proposal)}
+                onTakeBack={takeBack}
               />
             )}
             {declines && (
@@ -985,7 +981,7 @@ export function KnowledgeProposal({
               >
                 {proposer.kind !== "lorebay"
                   ? "Decline…"
-                  : proposal.out_of_date
+                  : outdated
                     ? "Dismiss"
                     : "Dismiss proposal"}
               </Button>
@@ -1372,6 +1368,7 @@ export function SelectedReview({
           }
           approve={knowledge?.approve(proposal.id)}
           decline={knowledge?.decline(proposal.id)}
+          takeBack={knowledge?.takeBack?.(proposal.id)}
           suspended={knowledgeSuspended}
         />
       ));

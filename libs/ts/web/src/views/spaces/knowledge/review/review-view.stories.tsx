@@ -118,6 +118,14 @@ export const ReviewReversalStalePhone: Story = {
   ...story("review-reversal-stale", true),
   name: "Review · a reversal that no longer fits on a phone",
 };
+export const ReviewOthersRule: Story = {
+  ...story("review-others-rule"),
+  name: "Review · another’s Rule change",
+};
+export const ReviewOthersRulePhone: Story = {
+  ...story("review-others-rule", true),
+  name: "Review · another’s Rule change on a phone",
+};
 export const ReviewFolder: Story = {
   ...story("review-folder"),
   name: "Review · by folder",

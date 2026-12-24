@@ -93,8 +93,8 @@ export interface KnowledgeViewProps extends SceneNavigation {
   asOf?: string;
   spaceName?: string;
   waiting?: Waiting;
-  /** The reader's own pending changes written by hand, told on the first page. */
-  sent?: { waiting: number; redo: number };
+  /** Pending changes from the reader or their agents, told on the first page. */
+  own?: { waiting: number; redo: number };
   /** Where the open entry's waiting line leads this reader. */
   changeLink?: ChangeLink;
   entryComments?: { entryId: string; record: RecordComments };
@@ -120,14 +120,14 @@ export interface KnowledgeViewProps extends SceneNavigation {
   onFix: (entry: Entry) => void;
 }
 
-function sentSentence({ waiting, redo }: { waiting: number; redo: number }) {
+function ownSentence({ waiting, redo }: { waiting: number; redo: number }) {
   if (redo)
     return redo === 1
-      ? "1 change you sent needs redoing."
-      : `${String(redo)} changes you sent need redoing.`;
+      ? "1 change from you or your agents needs redoing."
+      : `${String(redo)} changes from you or your agents need redoing.`;
   return waiting === 1
-    ? "1 change you sent is waiting for approval."
-    : `${String(waiting)} changes you sent are waiting for approval.`;
+    ? "1 change from you or your agents is waiting for approval."
+    : `${String(waiting)} changes from you or your agents are waiting for approval.`;
 }
 
 function retryKnowledge() {
@@ -207,7 +207,7 @@ function KnowledgeLibrary(
     canFix,
     canSeeProposed = canReview,
     waiting,
-    sent,
+    own,
     edge,
     asOf,
     baseHref,
@@ -849,7 +849,7 @@ function KnowledgeLibrary(
           }}
         />
       )}
-      {sent &&
+      {own &&
         canWrite &&
         !listBlocked &&
         !searching &&
@@ -866,7 +866,7 @@ function KnowledgeLibrary(
                 });
               }}
             >
-              {sentSentence(sent)}
+              {ownSentence(own)}
             </Link>
           </p>
         )}

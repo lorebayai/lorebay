@@ -470,7 +470,7 @@ export function FocusedReview({
     if (target === "sheet")
       sheetFoot.current?.closest<HTMLElement>('[role="dialog"]')?.focus();
     else activeHeading.current?.focus();
-  }, [decisions, proposal.condition]);
+  }, [decisions, proposal.condition, proposal.changes]);
 
   useLayoutEffect(() => {
     // The pane can end below the fold; the review actions stay in view beside the thread.
@@ -641,9 +641,11 @@ export function FocusedReview({
     mine: proposal.mine,
     onTakeBack:
       onTakeBack &&
-      ((changeId: string) => {
-        settleFocus.current = commentsSheet ? "sheet" : "heading";
-        return onTakeBack(proposal, changeId);
+      (async (changeId: string) => {
+        const target = commentsSheet ? "sheet" : "heading";
+        const unanswered = await onTakeBack(proposal, changeId);
+        if (!unanswered) settleFocus.current = target;
+        return unanswered;
       }),
     decidedElsewhere,
     form,
@@ -972,7 +974,9 @@ export function FocusedReview({
   );
   const viewerFoot = (
     <CapabilityLine cause="read-only" className={css.outcome}>
-      Viewers can read this proposal.
+      {proposal.adminDecides
+        ? "An owner or admin decides this Rule change."
+        : "Viewers can read this proposal."}
     </CapabilityLine>
   );
   function changeFoot(change: Change) {
@@ -1185,7 +1189,7 @@ export function FocusedReview({
           {approvable ? "approving" : "deciding"}.
         </p>
       )}
-      {ownParty && pending.length > 0 && (approvable || proposal.mine) && (
+      {proposal.leftToAdmin && pending.length > 0 && (
         <p className={css.outcome}>
           {proposal.mine === "person" ? "You" : "Your agent"} proposed this, so
           an owner or admin approves it.

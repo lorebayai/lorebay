@@ -19,6 +19,7 @@ import {
 } from "../../api/inbox-decisions";
 import { getInboxUpdate, markInboxRead } from "../../api/notifications";
 import { notMe, requiresInboxHandoff, type NotMe } from "../../api/requests";
+import { withdrawKnowledgeProposal } from "../../api/knowledge";
 import { getKnowledge, getTask } from "../../api/objects";
 import { getNamespace } from "../../api/namespaces";
 import { isReleased } from "../../capabilities";
@@ -332,6 +333,31 @@ async function commentDestination(
       }
     }
   }
+}
+
+const takeBackSchema = z.strictObject({
+  space: z.uuidv7(),
+  request: z.uuidv7(),
+  proposal: z.uuidv7(),
+  idempotencyKey: z.uuidv7(),
+});
+
+// Knowledge's own action needs its pages released; the Inbox offers this without them.
+export async function takeBackKnowledge(
+  scope: InboxScope,
+  write: z.input<typeof takeBackSchema>,
+) {
+  "use server";
+
+  return answerAction(async () => {
+    await authorize(scope);
+    const { idempotencyKey, ...input } = takeBackSchema.parse(write);
+    await call(
+      withdrawKnowledgeProposal,
+      { namespace: scope.namespaceId, ...input },
+      { idempotencyKey },
+    );
+  }, "Lorebay couldn’t take this change back. Try again.");
 }
 
 export async function focusInbox(scope: InboxScope, focus: InboxFocus) {

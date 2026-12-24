@@ -25,6 +25,7 @@ import {
 import { ArrowLeft } from "lucide-react";
 import {
   useContext,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -245,6 +246,13 @@ function KnowledgeReview({
   const page = useRef<HTMLElement>(null);
   const restoreRow = useRef<string>(undefined);
   const [focusPane, setFocusPane] = useState(false);
+  const [refusal, setRefusal] = useState<GoalDecisionResult>();
+  const pageHeading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    // The refresh after a refusal can remove the row, taking its button and dialog with it.
+    if (refusal && document.activeElement === document.body)
+      pageHeading.current?.focus();
+  }, [refusal, proposals]);
   const t = useTranslations();
   const queue = proposals
     .map((proposal) => {
@@ -313,7 +321,16 @@ function KnowledgeReview({
     );
   }
 
+  async function takeBack(proposal: ReviewProposal, changeId: string) {
+    setRefusal(undefined);
+    const outcome = await onTakeBack?.(proposal, changeId);
+    if (outcome?.kind !== "refused") return outcome;
+    setRefusal(outcome);
+    return undefined;
+  }
+
   function choose(id: string, keyboard: boolean) {
+    setRefusal(undefined);
     restoreRow.current = id;
     setFocusPane(keyboard);
     setSelected(id);
@@ -436,12 +453,14 @@ function KnowledgeReview({
         </Button>
       )}
       <header className={css.title}>
-        <h1>Review</h1>
+        <h1 ref={pageHeading} tabIndex={-1}>
+          Review
+        </h1>
         <AgeLine hours={waits} phone={phone} />
       </header>
       {spaceBanner}
       <FrameOfflineNotice />
-      <OutcomeLine outcome={outcome} />
+      <OutcomeLine outcome={refusal ?? outcome} />
       {current && signal?.(current)}
       <div
         className={css.split}
@@ -539,7 +558,9 @@ function KnowledgeReview({
               if (selected === undefined) setSelected(current.id);
               settle(current, { [id]: decision });
             }}
-            onTakeBack={onTakeBack}
+            onTakeBack={onTakeBack && takeBack}
+            // The phone's pane covers the page's line.
+            outcome={phone ? refusal : undefined}
             onApproveAll={(results) => {
               if (selected === undefined) setSelected(current.id);
               settle(current, results);

@@ -151,6 +151,7 @@ async function readKnowledgePage(params: Params, search: Search) {
         space: page.space.slug,
         root: resolvedBase.root,
         timeZone,
+        standing: page.space,
         viewerPersonId: page.namespace.person_id,
         focusRequestKey: requestKey,
         includeAllOpen: reviewView,
@@ -316,6 +317,7 @@ async function KnowledgePage({
         key={viewStateKey(reader, namespace.id, space.id)}
         scene={{
           namespace: namespace.slug,
+          namespaceId: namespace.id,
           spaceId: space.id,
           spaceSlug: space.slug,
           navigation,

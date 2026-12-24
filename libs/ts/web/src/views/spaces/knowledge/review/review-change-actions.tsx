@@ -228,7 +228,7 @@ export function ReviewChangeActions({
     );
   }
 
-  const takeBack = mine === "person" && onTakeBack && (
+  const takeBack = change.mayTakeBack && onTakeBack && (
     <TakeBack
       phone={phone}
       size={actionSize}
@@ -257,7 +257,9 @@ export function ReviewChangeActions({
     const declinable = declines && mine !== "person";
     return (
       <div className={css.outcomes}>
-        <p className={css.outcome}>{redoLine(mine, agent, declinable)}</p>
+        <p className={css.outcome}>
+          {redoLine(mine, agent, declinable, Boolean(takeBack))}
+        </p>
         {(takeBack || declinable) && (
           <div className={css.actions}>
             {takeBack}
