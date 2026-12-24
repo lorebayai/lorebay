@@ -828,10 +828,11 @@ async fn resolution_channel_and_tool(
     }
     if from_step_up_page && caller.channel == Some(ActorChannel::Web) {
         let person_id = require_stored_id(caller.person_id())?;
-        let tool = super::step_ups::fresh_opener_in(transaction, request_id, person_id)
-            .await?
-            .and_then(|opener| opener.tool_name);
-        return Ok(("step_up", None, tool));
+        if let Some(opener) =
+            super::step_ups::fresh_opener_in(transaction, request_id, person_id).await?
+        {
+            return Ok(("step_up", None, opener.tool_name));
+        }
     }
     let (channel, device) = super::request_decide::decided_channel_and_device(caller);
     Ok((channel, device, None))

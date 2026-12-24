@@ -565,10 +565,10 @@ async fn receipt_names_what_sent_the_person() {
 async fn assert_opener_case(team: &RuleTeam, web: &Value, title: &str, mode: &str) {
     let req = propose_rule_via_mcp(team, title).await;
     let req_id = req["id"].as_str().unwrap();
-    let expected_opener = match mode {
+    let (expected_opener, expected_channel) = match mode {
         "cli" => {
             assert_cli_waits_for_step_up(team, &req).await;
-            json!({"kind": "cli"})
+            (json!({"kind": "cli"}), APPROVED_CHANNEL)
         }
         "tool" | "aged" => {
             let refusal = call_error(
@@ -592,15 +592,18 @@ async fn assert_opener_case(team: &RuleTeam, web: &Value, title: &str, mode: &st
                     .await
                     .unwrap();
                 db.close().await.unwrap();
-                Value::Null
+                (Value::Null, "on the web")
             } else {
-                json!({"kind": "tool", "name": "Juno"})
+                (
+                    json!({"kind": "tool", "name": "Juno"}),
+                    "on the step-up page, opened from Juno",
+                )
             }
         }
-        _ => Value::Null,
+        _ => (Value::Null, "on the web"),
     };
 
-    assert_read_opener_and_channel(team, web, &req, expected_opener, mode == "tool").await;
+    assert_read_opener_and_channel(team, web, &req, expected_opener, expected_channel).await;
     let _ = req_id;
 }
 
@@ -609,7 +612,7 @@ async fn assert_read_opener_and_channel(
     web: &Value,
     req: &Value,
     expected_opener: Value,
-    from_juno: bool,
+    expected_channel: &str,
 ) {
     let req_path = format!("{}/{}", requests_path(), req["id"].as_str().unwrap());
     let cli_read = list_page(&team.server, &team.sam, &req_path, &[]).await;
@@ -639,11 +642,6 @@ async fn assert_read_opener_and_channel(
         StatusCode::OK,
     )
     .await;
-    let expected_channel = if from_juno {
-        "on the step-up page, opened from Juno"
-    } else {
-        APPROVED_CHANNEL
-    };
     assert_eq!(approved["resolution"]["channel"], expected_channel);
 }
 
