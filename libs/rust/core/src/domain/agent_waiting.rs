@@ -326,10 +326,10 @@ pub(super) fn worded_request(
     let line = if generic {
         format!("A request is waiting · open in Lorebay: {address}")
     } else {
-        let asker = item.requester_agent_name.as_ref().map_or_else(
-            || item.requested_by.clone(),
-            |agent| format!("{agent} for {}", item.requested_by),
-        );
+        let asker = item
+            .requester_agent_name
+            .clone()
+            .unwrap_or_else(|| item.requested_by.clone());
         let blocking = if item.blocking { " · blocking" } else { "" };
         match (&item.space, &item.key) {
             (Some(space), Some(key)) => format!(

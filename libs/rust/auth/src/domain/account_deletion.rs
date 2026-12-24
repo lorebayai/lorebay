@@ -98,11 +98,28 @@ pub(crate) async fn account_is_live_in(
     if account.is_none() {
         return Ok(false);
     }
-    match refuse_deleted_account(transaction, account_id).await {
+    match refuse_inactive_account(transaction, account_id).await {
         Ok(()) => Ok(true),
-        Err(AccessError::AccountDeleted) => Ok(false),
+        Err(AccessError::AccountDeleted | AccessError::AccountStopped) => Ok(false),
         Err(error) => Err(error.into()),
     }
+}
+
+pub(crate) async fn refuse_inactive_account<C: ConnectionTrait>(
+    connection: &C,
+    account_id: Uuid,
+) -> Result<(), AccessError> {
+    refuse_deleted_account(connection, account_id).await?;
+    if AccountRepository::builder()
+        .connection(connection)
+        .build()
+        .by_id(account_id)
+        .await?
+        .is_some_and(|account| account.stopped_at.is_some())
+    {
+        return Err(AccessError::AccountStopped);
+    }
+    Ok(())
 }
 
 pub(crate) async fn refuse_deleted_account<C: ConnectionTrait>(

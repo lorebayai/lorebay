@@ -10,6 +10,7 @@ use super::{
     GoalAgent, GoalCheck, GoalDecider, GoalError, GoalEvidence, GoalFinding, GoalFindingSource,
     GoalInPlace, GoalReading,
 };
+use crate::domain::agent_names::{agent_name, agent_names_for};
 use crate::domain::notification_reads::format_month_day;
 use crate::domain::space_access::AuthorizedSpace;
 use crate::entity::{space_goal, space_goal_finding, space_goal_term_check};
@@ -17,7 +18,7 @@ use crate::repository::{
     GoalFindingRepository, GoalTermCheckRepository, GoalTermsRepository, MemberRepository,
     unique_uuids,
 };
-use crate::{LibraryState, PersonRef, SpaceRole};
+use crate::{Caller, LibraryState, PersonRef, SpaceRole};
 
 pub(super) const CLAIMED_PASS: &str = "claimed_pass";
 pub(super) const FAILED: &str = "failed";
@@ -53,7 +54,7 @@ pub(super) struct Board {
 impl Board {
     /// Reads the findings behind a goal's checks at a terms version, and `named` ones beside them.
     pub(super) async fn load(
-        (tx, state): (&DatabaseTransaction, &LibraryState),
+        (tx, state, caller): (&DatabaseTransaction, &LibraryState, Option<&Caller>),
         row: &space_goal::Model,
         space: &AuthorizedSpace,
         (checks, version): (&[space_goal_term_check::Model], i64),
@@ -92,6 +93,7 @@ impl Board {
             &tenant,
             &[row.space_id],
             &unique_uuids(&agents),
+            caller,
         )
         .await?;
         // A repeat may name the decider of an earlier wording.
@@ -108,6 +110,23 @@ impl Board {
             space: space.space.name.clone(),
             today: state.read_time().date_naive(),
         })
+    }
+
+    /// Renames loaded agents for `reader_person`, adding another person's name.
+    pub(super) async fn qualify_agents_for(
+        &mut self,
+        tx: &DatabaseTransaction,
+        (tenant, space): (&str, Uuid),
+        reader_person: &str,
+    ) -> Result<(), GoalError> {
+        if self.agents.is_empty() {
+            return Ok(());
+        }
+        let names = agent_names_for(tx, tenant, &[space], reader_person).await?;
+        for (&id, agent) in &mut self.agents {
+            agent.name = agent_name(&names, id)?;
+        }
+        Ok(())
     }
 
     /// The finding that sets a check's state on its current wording, if one does.

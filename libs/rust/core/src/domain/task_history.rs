@@ -4,7 +4,7 @@ use serde::Serialize;
 use serde_json::Value;
 use typed_builder::TypedBuilder;
 
-use super::agent_names::agent_names;
+use super::agent_names::agent_names_for_caller;
 use super::task_marks::{add_agent_marks, checkpoint_slot};
 use super::tasks::{checkpoint_page, named_checkpoint, readable_task, task_in_space};
 use super::{Checkpoint, PageOptions, PageSizeError, TaskError, TaskTarget};
@@ -122,13 +122,14 @@ async fn history_page(
 
 pub(super) async fn checkpoint_preview(
     transaction: &DatabaseTransaction,
+    caller: &Caller,
     task: &space_task::Model,
     size: CheckpointSize,
 ) -> Result<AgentCheckpointPreview, TaskError> {
     let checkpoints = CheckpointRepository::builder()
         .connection(transaction)
         .build();
-    let names = agent_names(transaction, &[task.space_id]).await?;
+    let names = agent_names_for_caller(transaction, &[task.space_id], caller).await?;
     let mut preview = AgentCheckpointPreview {
         items: Vec::new(),
         omitted: u64::try_from(task.checkpoint_count).map_err(anyhow::Error::from)?,

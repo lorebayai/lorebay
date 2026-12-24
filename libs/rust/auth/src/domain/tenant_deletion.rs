@@ -11,7 +11,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::access::{AccessError, linked_caller_person, tenant_kind};
-use super::account_deletion::refuse_deleted_account;
+use super::account_deletion::refuse_inactive_account;
 use super::stored::{stored_id, stored_time};
 use super::write::{PreparedWrite, finish_write};
 use crate::AuthState;
@@ -546,7 +546,7 @@ async fn held_caller(
         .as_deref()
         .and_then(stored_id)
         .ok_or(TenantError::NotFound)?;
-    refuse_deleted_account(transaction, account)
+    refuse_inactive_account(transaction, account)
         .await
         .map_err(deletion_access_error)?;
     let (_, org_role) =
@@ -564,6 +564,7 @@ async fn held_caller(
 fn deletion_access_error(error: AccessError) -> TenantDeletionError {
     match error {
         AccessError::AccountDeleted => TenantError::Caller(CallerError::AccountDeleted).into(),
+        AccessError::AccountStopped => TenantError::Caller(CallerError::AccountStopped).into(),
         AccessError::Tenant(error) => error.into(),
         other => TenantDeletionError::Unavailable(other.into()),
     }

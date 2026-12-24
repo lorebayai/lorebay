@@ -429,6 +429,10 @@ pub const ACCOUNT_DELETED: EventKind = EventKind {
     name: "account.deleted",
     version: 1,
 };
+pub const ACCOUNT_STOP_CHANGED: EventKind = EventKind {
+    name: "account.stop_changed",
+    version: 1,
+};
 
 /// A kind and its schema version, defined beside the write operations that record it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, TypedBuilder)]
@@ -547,6 +551,7 @@ const CORE_KINDS: &[EventKind] = &[
     ACCOUNT_CREATED,
     ACCOUNT_DELETION_STARTED,
     ACCOUNT_DELETED,
+    ACCOUNT_STOP_CHANGED,
 ];
 const LEFT: &str = "left";
 const PERSON: &str = "person";
@@ -599,6 +604,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ApprovePersonalContextProposal => "ApprovePersonalContextProposal",
         WriteOperation::BindAgentSession => "BindAgentSession",
         WriteOperation::CancelTask => "CancelTask",
+        WriteOperation::ChangeAccountStop => "ChangeAccountStop",
         WriteOperation::ChangeLapsedClaims => "ChangeLapsedClaims",
         WriteOperation::ChangeQuietFlags => "ChangeQuietFlags",
         WriteOperation::ChangeKnowledgeEntry => "ChangeKnowledgeEntry",
@@ -743,6 +749,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ApprovePersonalContextProposal => None,
         WriteOperation::BindAgentSession => None,
         WriteOperation::CancelTask => Some(crate::TASK_CANCELED),
+        WriteOperation::ChangeAccountStop => Some(ACCOUNT_STOP_CHANGED),
         WriteOperation::ChangeLapsedClaims | WriteOperation::ChangeQuietFlags => None,
         WriteOperation::ChangeKnowledgeEntry => Some(KNOWLEDGE_EDITED),
         WriteOperation::ChangeMember => Some(MEMBER_CHANGED),
@@ -950,6 +957,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::AskQuestion
         | WriteOperation::BindAgentSession
         | WriteOperation::CancelTask
+        | WriteOperation::ChangeAccountStop
         | WriteOperation::ChangeKnowledgeEntry
         | WriteOperation::ChangeLapsedClaims
         | WriteOperation::ChangeMember

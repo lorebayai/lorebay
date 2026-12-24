@@ -413,7 +413,7 @@ async fn decline_knowledge_records_nothing_when_relay_is_refused() {
     assert_eq!(
         error["errors"][0]["detail"],
         format!(
-            "Harbor's change to Harbor guide isn't declined yet (R-1). A relay needs alice's own words, quoted, so alice answers in their own words or at {link}."
+            "bob's Harbor's change to Harbor guide isn't declined yet (R-1). A relay needs alice's own words, quoted, so alice answers in their own words or at {link}."
         )
     );
     assert_pending(&server, &sam, &pending).await;
@@ -468,7 +468,7 @@ async fn assert_shared_channel_refusal(server: &Server, sam: &Value, pending: &V
     assert_eq!(
         error["detail"],
         format!(
-            "Harbor's change to Harbor guide isn't declined yet (R-1). Ledger posts in a shared channel, so alice declines it at {link}."
+            "bob's Harbor's change to Harbor guide isn't declined yet (R-1). Ledger posts in a shared channel, so alice declines it at {link}."
         )
     );
     let path = format!(
@@ -886,7 +886,7 @@ async fn assert_unquoted_answer_refused(
     assert_eq!(
         error["errors"][0]["detail"],
         format!(
-            "Harbor's question on {subject} isn't answered yet ({}). A relay needs alice's own words, quoted, so alice answers in their own words or at {}.",
+            "bob's Harbor's question on {subject} isn't answered yet ({}). A relay needs alice's own words, quoted, so alice answers in their own words or at {}.",
             question["key"].as_str().unwrap(),
             request_link(server, question)
         )
@@ -951,7 +951,7 @@ async fn assert_other_decider_refused(
     assert_eq!(
         error["detail"],
         format!(
-            "Harbor's question on Team · {} Improve guide isn't answered yet ({}). It waits on bob, so bob answers it at {}.",
+            "bob's Harbor's question on Team · {} Improve guide isn't answered yet ({}). It waits on bob, so bob answers it at {}.",
             task["key"].as_str().unwrap(),
             question["key"].as_str().unwrap(),
             request_link(server, &question)

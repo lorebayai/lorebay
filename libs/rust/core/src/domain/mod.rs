@@ -158,8 +158,9 @@ use crate::AGENT_WRITE_LIMIT;
 use lorebay_http::ApiTime;
 use lorebay_messages::{Message, TimeStyle, Value, message};
 use lorebay_types::{
-    CALLER_ACCOUNT_DELETED_CODE, CLI_SIGN_IN_ENDED_CODE, SESSION_ENDED_CODE,
-    SESSION_FRESH_SIGN_IN_REQUIRED_CODE, SESSION_SECOND_STEP_REQUIRED_CODE, Secret,
+    CALLER_ACCOUNT_DELETED_CODE, CALLER_ACCOUNT_STOPPED_CODE, CLI_SIGN_IN_ENDED_CODE,
+    SESSION_ENDED_CODE, SESSION_FRESH_SIGN_IN_REQUIRED_CODE, SESSION_SECOND_STEP_REQUIRED_CODE,
+    Secret,
 };
 use std::time::Duration;
 use thiserror::Error;
@@ -183,6 +184,7 @@ pub enum CliSignInEndReason {
 #[non_exhaustive]
 pub enum CallerError {
     AccountDeleted,
+    AccountStopped,
     AgentDisconnected(Message),
     AgentNoSpace(Message),
     AgentNotFound,
@@ -244,6 +246,7 @@ impl CallerError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::AccountDeleted => CALLER_ACCOUNT_DELETED_CODE,
+            Self::AccountStopped => CALLER_ACCOUNT_STOPPED_CODE,
             Self::AgentRequired => "task.agent_only",
             Self::AgentDisconnected(_) => "agent.disconnected",
             Self::AgentNoSpace(_) => "agent.no_space",
@@ -269,6 +272,7 @@ impl CallerError {
     pub fn message(&self) -> Message {
         match self {
             Self::AccountDeleted => message!(messages, "core-caller-account-deleted"),
+            Self::AccountStopped => message!(messages, "core-caller-account-stopped"),
             Self::AgentDisconnected(sentence)
             | Self::AgentNoSpace(sentence)
             | Self::AgentSignInEnded { sentence, .. }
@@ -433,6 +437,7 @@ pub(crate) mod agent_space_access;
 mod agent_waiting;
 mod agent_waiting_list;
 
+pub use agent_names::qualified_agent_name;
 mod agent_names;
 
 /// Validates the optional opaque session key before a transport selects or drops it.
