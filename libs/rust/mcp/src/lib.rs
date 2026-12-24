@@ -29,7 +29,7 @@ use lorebay_core::{
     deliver_session,
 };
 use lorebay_problem::InvalidField;
-use lorebay_types::Released;
+use lorebay_types::{ReferenceError, Released};
 
 use arguments::Arguments;
 use error::{ToolError, timeout_notice_response, timeout_response};
@@ -397,18 +397,14 @@ impl McpServer {
         let (agent, session) = selectors(tool, caller, request.arguments.as_ref())?;
         lorebay_core::validate_agent_session_key(session)
             .map_err(|error| ToolError::from_host(request.name.as_ref(), &error.into()))?;
-        if caller.is_agent() && request.name.as_ref() != "join_space" {
-            let selected = self
-                .state
-                .select_agent(caller, agent, session)
-                .await
-                .map_err(|error| ToolError::from_host(request.name.as_ref(), &error))?;
-            if request.name.as_ref() != "get_session_start" {
-                selected
-                    .agent()
-                    .map_err(|error| ToolError::from_host(request.name.as_ref(), &error.into()))?;
-            }
-            *caller = selected;
+        // A create that names its agent may come from a sign-in carrying none by that name yet.
+        if caller.is_agent()
+            && request.name.as_ref() != "join_space"
+            && (created_agent_name(&request).is_none() || agent.is_some())
+        {
+            *caller = self
+                .selected_caller(caller, &request, (agent, session))
+                .await?;
         }
         if !matches!(request.name.as_ref(), "get_session_start" | "join_space") {
             lorebay_core::record_agent_call(&self.state, caller)
@@ -433,6 +429,41 @@ impl McpServer {
                 None => Err(error),
             },
         }
+    }
+
+    async fn selected_caller(
+        &self,
+        caller: &Caller,
+        request: &CallToolRequestParams,
+        (agent, session): (Option<&str>, Option<&str>),
+    ) -> Result<Caller, ToolError> {
+        let tool = request.name.as_ref();
+        let selected = self
+            .state
+            .select_agent(caller, agent, session)
+            .await
+            .map_err(|error| ToolError::from_host(tool, &error))?;
+        // A create takes a sign-in with no agent or several: it names one, or says how to.
+        if !matches!(tool, "get_session_start" | "create_space") {
+            selected
+                .agent()
+                .map_err(|error| ToolError::from_host(tool, &error.into()))?;
+        }
+        if let Some(asked) = created_agent_name(request)
+            && selected
+                .agent
+                .as_ref()
+                .is_some_and(|agent| agent.name != asked)
+        {
+            return Err(ToolError::validation_fields(vec![
+                InvalidField::builder()
+                    .field("agent_name")
+                    .code("disagree")
+                    .detail(ReferenceError::Disagree.to_string())
+                    .build(),
+            ]));
+        }
+        Ok(selected)
     }
 
     async fn departure_notice(
@@ -489,6 +520,14 @@ impl McpServer {
             }
         }
     }
+}
+
+/// The name a create gives for its own agent.
+fn created_agent_name(request: &CallToolRequestParams) -> Option<&str> {
+    if request.name != "create_space" {
+        return None;
+    }
+    request.arguments.as_ref()?.get("agent_name")?.as_str()
 }
 
 fn delivery_eligible(result: &CallToolResult) -> bool {

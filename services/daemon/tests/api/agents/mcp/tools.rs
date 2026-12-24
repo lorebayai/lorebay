@@ -11,7 +11,8 @@ use crate::helpers::{
     assert_problem, authorize_for, call, call_error, call_version, confirm_agent_join,
     create_password_session_ok, create_space, create_space_with_slug, exchange_client_with,
     initialize, invoke, invoke_at, list_page, list_response, login, millis, namespace_path,
-    namespace_space_path, request, task_key, two_people, with_millis,
+    namespace_space_path, request, task_key, two_people, two_people_with_personal_spaces,
+    with_millis,
 };
 use crate::spaces::create_with_visibility;
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
@@ -432,6 +433,59 @@ async fn assert_space_cursor_isolation(server: &Server, person: &Value, agent: &
     }
 }
 
+async fn unnamed_connection(server: &Server) -> Value {
+    let client = server.register_client("Research agent").await;
+    let code = server.approve_code(&client).await;
+    let response = server.exchange_code(&client, &code).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.unwrap()
+}
+
+#[tokio::test]
+async fn call_create_space_names_new_agent_that_starts_task_at_once() {
+    let server = two_people().await;
+    let agent = unnamed_connection(&server).await;
+    let arguments = json!({"name":"Spring campaign","agent_name":"Research"});
+    let created = call(&server, &agent, "create_space", arguments).await;
+    let space = &created["space"];
+    let link = space["short_link"].as_str().or(space["address"].as_str());
+    let (link, org) = (
+        link.unwrap(),
+        created["namespace"]["name"].as_str().unwrap(),
+    );
+    assert_eq!(
+        created["message"],
+        format!(
+            "Spring campaign is ready in {org}: {link}. alice owns it, and anyone in {org} can find and join it."
+        )
+    );
+    let task = json!({"space_id":space["id"],"title":"Draft the plan"});
+    let task = call(&server, &agent, "start_task", task).await;
+    assert_eq!(task["holder"], "Research");
+}
+
+#[tokio::test]
+async fn call_create_space_refuses_every_namespace_but_its_own() {
+    let server = two_people_with_personal_spaces().await;
+    let agent = unnamed_connection(&server).await;
+    let key = Uuid::now_v7().to_string();
+    let mut arguments = json!({"name":"Elsewhere","agent_name":"Research","idempotency_key":key});
+    for other in ["bob", "0199f0a0-0000-7000-8000-000000000000", "nowhere"] {
+        arguments["namespace"] = json!(other);
+        let refused = call_error(&server, &agent, "create_space", arguments.clone()).await;
+        assert_eq!(refused["errors"][0]["code"], "other_namespace", "{other}");
+    }
+    arguments.as_object_mut().unwrap().remove("namespace");
+    let created = call(&server, &agent, "create_space", arguments).await;
+    assert_eq!(created["existing"], false);
+    let own = [&created["namespace"]["id"], &json!("team")];
+    for (own, name) in own.into_iter().zip(["By ID", "By slug"]) {
+        let arguments = json!({"name":name,"namespace":own});
+        let named = call(&server, &agent, "create_space", arguments).await;
+        assert_eq!(named["existing"], false, "{name}");
+    }
+}
+
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
@@ -449,9 +503,11 @@ async fn call_create_task_returns_task_id_and_key() {
     let empty = call(&server, &agent, "get_session_start", json!({})).await;
     assert!(empty["connection"].is_string());
     assert!(empty.get("agent").is_none());
+    let nameless = call_error(&server, &agent, "create_space", json!({"name":"Unjoined"})).await;
+    assert_eq!(nameless["code"], "agent.not_named");
     assert_eq!(
-        call_error(&server, &agent, "create_space", json!({"name":"Unjoined"})).await["code"],
-        "agent.not_named"
+        nameless["detail"],
+        "Choose a name for yourself, such as the name your person calls you, and create the space again with it as agent_name."
     );
     let refused = call_error(
         &server,

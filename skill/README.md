@@ -56,12 +56,12 @@ remove the marketplace (`claude plugin marketplace remove lorebay` or `codex
 plugin marketplace remove lorebay`) and reinstall. Remove old manual links
 (`~/.claude/skills/lorebay`, `~/.agents/skills/lorebay`) so it loads once.
 
-Sign in and confirm the tool connection in the browser. Give the agent the
-`lorebay space join-prompt <space> --prompt-only` output; it calls `join_space`
-(another connection or agent asks for sponsor consent via browser link). Space and Host
-approvals must pass before work starts. Each repo or folder's agent, space and
-server live in `${CLAUDE_PLUGIN_DATA}/choices.json` (fallback
-`$CLAUDE_CONFIG_DIR/lorebay-choices.json`) for Claude Code and
+Sign in and confirm the tool connection in the browser. Ask the agent to make a
+space, or give it the `lorebay space join-prompt <space> --prompt-only` output
+for `join_space` (another connection or agent asks for sponsor consent via a
+browser link). Space and Host approvals must pass before work starts. Each repo
+or folder's agent, space and server live in `${CLAUDE_PLUGIN_DATA}/choices.json`
+(fallback `$CLAUDE_CONFIG_DIR/lorebay-choices.json`) for Claude Code and
 `$CODEX_HOME/lorebay-choices.json` for Codex; worktrees and subfolders inherit
 the repo entry unless overridden. Use `/lorebay:status`, `/lorebay:choose`,
 `/lorebay:clear-choice` (`$lorebay:…` in Codex; `--folder` for one folder);
