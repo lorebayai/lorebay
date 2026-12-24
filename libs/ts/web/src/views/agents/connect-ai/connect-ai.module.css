@@ -35,6 +35,50 @@
   overflow-wrap: anywhere;
 }
 
+.ways {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-self: stretch;
+  column-gap: var(--space-md);
+}
+
+.again.again {
+  padding-inline: 0;
+}
+
+@media (pointer: coarse) {
+  .again.again,
+  .another.another {
+    min-block-size: var(--space-target-touch);
+  }
+}
+
+.below {
+  flex-basis: 100%;
+  min-inline-size: 0;
+}
+
+/* The panel clips while it opens; the choices inside need room for their focus rings. */
+.choice {
+  --focus-room: calc(var(--space-focus-offset) + var(--space-focus-ring));
+
+  flex-basis: calc(100% + 2 * var(--focus-room));
+  min-inline-size: 0;
+  margin-inline: calc(-1 * var(--focus-room));
+}
+
+.choice > div {
+  padding: var(--focus-room);
+}
+
+.offer {
+  justify-self: stretch;
+  min-inline-size: 0;
+  padding-block-start: var(--space-sm);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
 .connected {
   display: flex;
   gap: var(--space-xs);

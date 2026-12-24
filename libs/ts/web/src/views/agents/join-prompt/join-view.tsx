@@ -244,8 +244,8 @@ function PluginSuggestion({
   );
 }
 
-/** The suggestion in the join control, which “Not now” closes until the page loads again. */
-function OfferedPlugin({
+/** The suggestion with its “Not now”, which closes it until the page loads again. */
+export function OfferedPlugin({
   plugin,
   phone,
   offline,

@@ -298,7 +298,7 @@ function AgentSetup({
           followRouteLink(event, empty.createSpaceHref, onNavigate);
       }}
     >
-      {join || empty.connect ? "or create it here" : "Create a space"}
+      {join || empty.connect ? "or create a space yourself" : "Create a space"}
     </Link>
   );
   const lined = filled(setupLine);
