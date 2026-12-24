@@ -13,7 +13,10 @@ use uuid::Uuid;
 use super::agent_names::agent_names;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::display_name_or_derived;
-use super::knowledge_diff::{find_content_version, proposal_difference_within_budget};
+use super::knowledge_diff::{
+    KnowledgeProposalBefore, compares_text, find_content_version, proposal_before,
+    proposal_difference_within_budget,
+};
 use super::knowledge_hash::proposal_hash;
 use super::knowledge_input::{
     KNOWLEDGE_CONTENT_MAX_CHARACTERS, derive_knowledge_display_name, validate_knowledge_path,
@@ -255,6 +258,8 @@ pub struct KnowledgeProposalChange {
     pub entry: Option<KnowledgeProposalEntryAfter>,
     pub difference: KnowledgeProposalDifference,
     pub folder: Vec<String>,
+    /// The difference's last row compares the text.
+    pub text_changed: bool,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -273,6 +278,8 @@ pub struct KnowledgeProposalReview {
     pub viewed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub similar: Option<Vec<String>>,
+    /// The entry in force; nothing for a new entry.
+    pub before: Option<KnowledgeProposalBefore>,
     pub placement: String,
     pub effects: Vec<String>,
     pub change: KnowledgeProposalChange,
@@ -1130,6 +1137,7 @@ fn build_review(
     let parts = ReviewParts {
         title: resolved.title,
         rule_change,
+        before: proposal_before(child, entry, &lookups.versions),
         placement,
         effects,
         change,
@@ -1158,6 +1166,7 @@ fn approval_rights(
 struct ReviewParts {
     title: String,
     rule_change: bool,
+    before: Option<KnowledgeProposalBefore>,
     placement: String,
     effects: Vec<String>,
     change: KnowledgeProposalChange,
@@ -1190,6 +1199,7 @@ fn assemble_review(
         rule_change: parts.rule_change,
         viewed: row.can_approve && parts.delivered_whole,
         similar: None,
+        before: parts.before,
         placement: parts.placement,
         effects: parts.effects,
         change: parts.change,
@@ -1435,6 +1445,7 @@ fn build_change(
         entry: entry_after,
         difference,
         folder,
+        text_changed: compares_text(child, entry, versions),
     };
     (change, !body_too_large && !diff_too_large)
 }

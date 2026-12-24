@@ -200,6 +200,12 @@ const ruleChange: Proposal = {
   written_for: 4,
   viewed: false,
   similar: undefined,
+  before: {
+    name: planEntry.name,
+    path: planEntry.path,
+    summary: planEntry.summary,
+    rule: planEntry.rule,
+  },
   placement: "Stays in Pricing, between Discounts and Enterprise.",
   effects: [
     "5 entries link here.",
@@ -210,6 +216,7 @@ const ruleChange: Proposal = {
     hash: "long-rule",
     folder: ["Discounts", "Crew plan", "Enterprise"],
     difference: [planDifference, "Attaches crew-plan-sheet.csv"],
+    text_changed: true,
     entry: planEntry,
   },
 };

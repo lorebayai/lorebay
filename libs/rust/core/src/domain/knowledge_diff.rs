@@ -1,3 +1,5 @@
+use serde::Serialize;
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::knowledge::display_name_or_derived;
@@ -13,6 +15,16 @@ const MIN_FOLD_WORDS: usize = 8;
 const UNFOLD_CHANGED_WORD_LIMIT: usize = 200;
 
 pub(super) const KNOWLEDGE_DIFFERENCE_MAX_CHARACTERS: usize = KNOWLEDGE_CONTENT_MAX_CHARACTERS * 2;
+
+/// The entry in force that a proposal changes or removes.
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KnowledgeProposalBefore {
+    pub name: String,
+    pub path: String,
+    pub summary: String,
+    pub rule: bool,
+}
 
 enum DiffOp<'a> {
     Delete(&'a [&'a str]),
@@ -54,6 +66,33 @@ pub(super) fn proposal_difference_within_budget(
         rows.push(row);
     }
     Ok(rows)
+}
+
+/// Nothing for a new entry, which has nothing in force.
+pub(super) fn proposal_before(
+    child: &proposal::Model,
+    entry: &entry::Model,
+    versions: &[version::Model],
+) -> Option<KnowledgeProposalBefore> {
+    if child.action == "create" {
+        return None;
+    }
+    let old = change_baseline(child, entry, versions);
+    Some(KnowledgeProposalBefore {
+        name: display_name_or_derived(old.path, old.display_name),
+        path: old.path.to_owned(),
+        summary: old.summary.to_owned(),
+        rule: old.rule,
+    })
+}
+
+/// Whether the difference ends in a row that compares the text.
+pub(super) fn compares_text(
+    child: &proposal::Model,
+    entry: &entry::Model,
+    versions: &[version::Model],
+) -> bool {
+    build_difference(child, entry, versions).1.is_some()
 }
 
 fn build_difference<'a>(
