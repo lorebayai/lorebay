@@ -6,14 +6,16 @@ use axum::extract::FromRef;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use lorebay_auth::{
-    AccountInbound, AgentSignInTimers, AuthState, Identity, OrgTenant, OutsideAccount,
-    ProfileChange, SignUpMode, account_purge_functions, change_profile, default_account_store,
+    AccountInbound, AuthState, Identity, OrgTenant, OutsideAccount, ProfileChange, SignUpMode,
+    TimersConfig, account_purge_functions, change_profile, default_account_store,
     default_sign_up_policy, delete_account, state as auth_state, token_verifier,
 };
+use lorebay_config::Checks;
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, migrate};
 use lorebay_http::default_rate_limit_store;
 use lorebay_notifications::{
-    Choice, DigestFrequency, DigestSetting, QuietDays, notification_preferences, set_digest_setting,
+    Choice, DigestFrequency, DigestSetting, DigestTimer, QuietDays, notification_preferences,
+    set_digest_setting,
 };
 use lorebay_server::{AppState, OssMigrator, Server, ServerListeners};
 use lorebay_storage::{
@@ -49,7 +51,7 @@ pub(super) async fn run() -> Result<()> {
 
     let db = connect(&fixture).await?;
     let auth = pre_upgrade_auth(&fixture, &db).await?;
-    let (berlin, off, erased) = seed_pre_upgrade(&fixture, &auth, &db).await?;
+    let (berlin, off, erased) = seed_pre_upgrade(&auth, &db).await?;
     let off_before = read_setting(&db, off).await?.context("off")?;
     db.connection().clone().close().await?;
 
@@ -82,13 +84,13 @@ async fn pre_upgrade_auth(fixture: &Fixture, database: &Database) -> Result<Auth
         ..StorageConfig::default()
     };
     let (bases, org, mut p) = (c.bases.resolve()?, OrgTenant::default(), Parts::default());
-    let t = &c.timers;
+    let mut checks = Checks::new(Vec::new());
+    let mut settings = c.identity.check(&mut checks.root().group("identity"));
+    let timers = TimersConfig::default().check(&mut checks.root().group("timers"), &mut settings);
+    checks.finish()?;
     p.insert(c.identity.clone());
-    p.insert(AgentSignInTimers {
-        unused: t.sign_in_unused,
-        disconnect: t.sign_in_disconnect,
-        retention: t.sign_in_retention,
-    });
+    p.insert(settings);
+    p.insert(timers);
     p.insert(org.clone());
     p.insert(database.clone());
     p.insert(database.connection().clone());
@@ -102,8 +104,8 @@ async fn pre_upgrade_auth(fixture: &Fixture, database: &Database) -> Result<Auth
     p.insert(Arc::new(SystemClock) as Arc<dyn Clock>);
     p.insert(default_key_provider(&s) as Arc<dyn KeyProvider>);
     p.insert(bases.clone());
-    p.insert(default_account_store(&c.identity));
-    p.insert(default_rate_limit_store(&c.http));
+    p.insert(default_account_store());
+    p.insert(default_rate_limit_store());
     p.insert(default_sign_up_policy(&c.identity));
     let id = Identity::new(&c.identity, bases.api.as_str(), &p, org).await?;
     p.insert(Arc::new(id));
@@ -111,11 +113,7 @@ async fn pre_upgrade_auth(fixture: &Fixture, database: &Database) -> Result<Auth
     auth_state(&p)
 }
 
-async fn seed_pre_upgrade(
-    fixture: &Fixture,
-    auth: &AuthState,
-    db: &Database,
-) -> Result<(Uuid, Uuid, Uuid)> {
+async fn seed_pre_upgrade(auth: &AuthState, db: &Database) -> Result<(Uuid, Uuid, Uuid)> {
     let inbound = AccountInbound::new(auth.clone());
     let (berlin, off, erased) = (
         inbound.ensure_account(outside("pre-berlin")).await?,
@@ -133,7 +131,7 @@ async fn seed_pre_upgrade(
         .quiet_days(QuietDays::Skip)
         .zone(TimeZone::UTC)
         .build();
-    set_digest_setting(db, &pref, &SystemClock, fixture.config.timers.digest).await?;
+    set_digest_setting(db, &pref, &SystemClock, DigestTimer::default().0).await?;
     assert!(read_setting(db, berlin).await?.is_none() && read_setting(db, erased).await?.is_none());
     Ok((berlin, off, erased))
 }

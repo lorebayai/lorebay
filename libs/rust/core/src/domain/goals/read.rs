@@ -221,7 +221,7 @@ async fn goal_work(
     let tx = handle.transaction();
     let now = state.now_millis()?;
     let db_now = live_database_now(tx).await?;
-    let timers = &state.settings().task_timers;
+    let timers = &state.settings().core.task_timers;
     let snapshot =
         TaskSnapshot::for_spaces(tx, &[goal.space_id], None, db_now, timers.claim_lease).await?;
     let tasks = TaskRepository::builder()

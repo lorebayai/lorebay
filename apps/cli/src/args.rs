@@ -5,13 +5,14 @@ use lorebay_types::parse_file_version;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-pub(crate) const JOIN_PROMPT_TOOLS: [&str; 7] = [
+pub(crate) const JOIN_PROMPT_TOOLS: [&str; 8] = [
     "claude-app",
     "claude-code",
     "codex",
     "cursor",
     "copilot-cli",
     "gemini-cli",
+    "antigravity",
     "other",
 ];
 
@@ -1332,6 +1333,20 @@ pub(crate) enum NamespaceCommand {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum PersonCommand {
+    /// Add a person to the org.
+    Add {
+        #[arg(help = "The person's name")]
+        name: String,
+        #[arg(
+            long,
+            value_name = "ID",
+            conflicts_with = "username",
+            help = "The person's ID or username"
+        )]
+        id: Option<String>,
+        #[arg(long, help = "Username for a new account")]
+        username: Option<String>,
+    },
     /// Change a person's name or org role.
     #[command(group(ArgGroup::new("person_changes").required(true).multiple(true).args(["name", "role"])))]
     Change {

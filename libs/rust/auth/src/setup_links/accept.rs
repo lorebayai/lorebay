@@ -447,7 +447,7 @@ pub(super) async fn lock_account(
     let account = AccountRepository {
         connection: transaction,
     }
-    .lock_share(account_id)
+    .lock_for_no_key_update(account_id)
     .await?;
     check_account_deletion(transaction, account_id).await?;
     account.ok_or(SetupLinkError::NotFound)

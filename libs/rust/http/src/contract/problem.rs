@@ -160,7 +160,7 @@ pub struct ProblemSettings {
     #[builder(default = Arc::new(Catalogs::new(&[&lorebay_problem::MESSAGES, &crate::MESSAGES])))]
     pub catalogs: Arc<Catalogs>,
     /// The `Accept-Language` entries read from a request.
-    #[builder(default = Config::default().accept_language_entries)]
+    #[builder(default = Config::default().accept_language_entries())]
     pub accept_language_entries: usize,
 }
 
