@@ -57,6 +57,8 @@ pub(crate) const SESSION_IDLE_MILLIS: i64 = 400 * DAY_MILLIS;
 pub(crate) enum SessionError {
     #[error("This account was deleted.")]
     AccountDeleted,
+    #[error("{}", CallerError::AccountStopped)]
+    AccountStopped,
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
@@ -87,6 +89,7 @@ impl From<AccessError> for SessionError {
                 Self::Internal(anyhow::anyhow!("This tool connection ended: {reason}"))
             }
             AccessError::AccountDeleted => Self::AccountDeleted,
+            AccessError::AccountStopped => Self::AccountStopped,
             AccessError::Database(error) => Self::Database(error),
             AccessError::Internal(error) => Self::Internal(error),
             other => Self::Internal(other.into()),
@@ -283,6 +286,9 @@ pub(crate) async fn write_session_and_device(
         .await?
         .ok_or(SessionError::Failed)?;
     refuse_deleted_account(transaction, account.id).await?;
+    if account.stopped_at.is_some() {
+        return Err(SessionError::Failed);
+    }
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     let signed_in_at = stored_time(now)?;
     let session_id = primary_key();

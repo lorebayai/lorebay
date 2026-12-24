@@ -2,7 +2,9 @@ use lorebay_core::{
     Caller, CallerError, OrgRole, Person, PersonDetails, PersonError, Tenant, TenantError,
     TenantKind, Write, WriteOperation, lock_tenant_for_person_change, person_by_id,
 };
-use lorebay_http::{CALLER_ACCOUNT_DELETED, NOT_FOUND_GENERIC, SERVER_INTERNAL};
+use lorebay_http::{
+    CALLER_ACCOUNT_DELETED, CALLER_ACCOUNT_STOPPED, NOT_FOUND_GENERIC, SERVER_INTERNAL,
+};
 use lorebay_types::is_id_shaped;
 use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
@@ -12,7 +14,7 @@ use uuid::Uuid;
 use crate::SetupLinkJoined;
 use crate::domain::access::{AccessError, tenant_kind};
 use crate::domain::account::{OrgJoin, add_linked_person};
-use crate::domain::account_deletion::refuse_deleted_account;
+use crate::domain::account_deletion::{refuse_deleted_account, refuse_inactive_account};
 use crate::domain::primary_key;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::{account, account_person};
@@ -24,6 +26,8 @@ use crate::{AuthState, begin_org_write};
 pub enum AddOrgPersonError {
     #[error("This account was deleted.")]
     AccountDeleted,
+    #[error("{}", CallerError::AccountStopped)]
+    AccountStopped,
     #[error("This account already belongs to the org.")]
     AlreadyMember,
     #[error(transparent)]
@@ -58,6 +62,7 @@ impl AddOrgPersonError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::AccountDeleted => CALLER_ACCOUNT_DELETED.code,
+            Self::AccountStopped => CALLER_ACCOUNT_STOPPED.code,
             Self::AlreadyMember => "person.already_member",
             Self::Caller(error) => error.code(),
             Self::Internal(_) => SERVER_INTERNAL.code,
@@ -80,6 +85,7 @@ impl From<AccessError> for AddOrgPersonError {
     fn from(error: AccessError) -> Self {
         match error {
             AccessError::AccountDeleted => Self::AccountDeleted,
+            AccessError::AccountStopped => Self::AccountStopped,
             error => Self::Internal(error.into()),
         }
     }
@@ -180,7 +186,7 @@ pub(crate) async fn authorize_org_add(
     if !actor_present {
         return Err(OrgAddAuthError::Add(AddOrgPersonError::NotFound));
     }
-    refuse_deleted_account(transaction, auth.actor_account_id)
+    refuse_inactive_account(transaction, auth.actor_account_id)
         .await
         .map_err(|error| OrgAddAuthError::Add(error.into()))?;
     let tenant_id = auth.tenant_id.to_string();

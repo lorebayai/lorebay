@@ -4,6 +4,7 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
+use lorebay_core::CallerError;
 use lorebay_http::IdempotencyKey;
 use lorebay_messages::{Message, message};
 use lorebay_problem::{ErrorCode, Problem};
@@ -121,6 +122,8 @@ pub enum AccountChangeError {
     #[error("This account was deleted.")]
     AccountDeleted,
     #[error("{}", self.message().english())]
+    AccountStopped,
+    #[error("{}", self.message().english())]
     EmailUnavailable,
     #[error("This request key expired. Start the change again.")]
     KeyExpired,
@@ -147,6 +150,7 @@ pub enum AccountChangeError {
 impl AccountChangeError {
     pub(crate) fn message(&self) -> Message {
         match self {
+            Self::AccountStopped => CallerError::AccountStopped.message(),
             Self::EmailUnavailable => email_unavailable_message(),
             Self::PasswordRule { sentence } => sentence.clone(),
             Self::PasswordUnchanged => message!(messages, "password-unchanged"),

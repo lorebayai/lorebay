@@ -151,7 +151,7 @@ enum AuditRepresentation {
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (
             status = 401,
-            description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; agent_sign_in.ended; session.ended",
+            description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; agent_sign_in.ended; session.ended",
             body = ProblemDocument,
             content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))

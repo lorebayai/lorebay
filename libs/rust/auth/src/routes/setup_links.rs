@@ -17,8 +17,8 @@ use lorebay_core::{
 use lorebay_database::begin_read;
 use lorebay_http::WriteOutcome;
 use lorebay_http::{
-    ApiTime, CALLER_ACCOUNT_DELETED, DEFAULT_BODY_LIMIT, IdempotencyError, IdempotencyKey,
-    ProblemResponse, RouteLimits, feature_unsupported, malformed,
+    ApiTime, CALLER_ACCOUNT_DELETED, CALLER_ACCOUNT_STOPPED, DEFAULT_BODY_LIMIT, IdempotencyError,
+    IdempotencyKey, ProblemResponse, RouteLimits, feature_unsupported, malformed,
     method_not_allowed as method_problem, payload_too_large, validation_failed,
     with_request_limits,
 };
@@ -80,7 +80,7 @@ pub(super) struct CodeQuery {
             headers(("Cache-Control" = String, description = "no-store"), ("Pragma" = String, description = "no-cache"))
         ),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized, caller.account_deleted, cli_sign_in.ended, or session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json",
+        (status = 401, description = "auth.unauthorized, caller.account_deleted, caller.account_stopped, cli_sign_in.ended, or session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))
         ),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
@@ -636,6 +636,9 @@ fn direct_add_problem_response(error: PersonAddError) -> ProblemResponse {
         PersonAddError::AccountDeleted => AuthProblem::from(CallerError::AccountDeleted)
             .into_problem()
             .into(),
+        PersonAddError::AccountStopped => AuthProblem::from(CallerError::AccountStopped)
+            .into_problem()
+            .into(),
         PersonAddError::AmbiguousName { name, choices } => ambiguous_name_problem(&name, choices),
         PersonAddError::Caller(CallerError::PersonRequired) => person_only(),
         PersonAddError::Caller(CallerError::Refused(refusal)) => refused(refusal),
@@ -721,6 +724,7 @@ fn acceptance_problem(error: SetupLinkError) -> Response {
 fn setup_link_problem(error: SetupLinkError) -> ProblemResponse {
     let code = match error {
         SetupLinkError::AccountDeleted => CALLER_ACCOUNT_DELETED,
+        SetupLinkError::AccountStopped => CALLER_ACCOUNT_STOPPED,
         SetupLinkError::Caller(error) => return AuthProblem::from(error).into_problem().into(),
         SetupLinkError::Changed => PERSON_SETUP_LINK_CHANGED,
         SetupLinkError::Ended => SETUP_LINK_ENDED,

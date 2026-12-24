@@ -11,7 +11,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::domain::account::account_scoped_record;
-use crate::domain::account_deletion::{refuse_deleted_account, refuse_deleted_identity};
+use crate::domain::account_deletion::{refuse_deleted_identity, refuse_inactive_account};
 use crate::domain::primary_key;
 use crate::domain::recovery_proof::{RECOVERY_WINDOW, RecoveryProof, mint};
 use crate::domain::session::{DeviceSignIn, parse_client_agent, record_device, session_is_live};
@@ -220,7 +220,7 @@ async fn find_recorded_session(
         .by_pair(issuer, subject)
         .await?;
     let recorded = if let Some(identity) = identity {
-        refuse_deleted_account(&transaction, identity.account_id)
+        refuse_inactive_account(&transaction, identity.account_id)
             .await
             .map_err(InboundError::from)?;
         recorded_session(&transaction, identity.account_id, session_key, now).await?
@@ -271,7 +271,7 @@ async fn prepare_hosted_session(
 ) -> Result<PreparedWrite<HostedSession>, HostedSessionError> {
     let accounts = AccountRepository::builder().connection(transaction).build();
     let account = accounts.lock_for_no_key_update(account_id).await?;
-    refuse_deleted_account(transaction, account_id)
+    refuse_inactive_account(transaction, account_id)
         .await
         .map_err(InboundError::from)?;
     let account = account.ok_or(HostedSessionError::SessionEnded)?;

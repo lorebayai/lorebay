@@ -149,7 +149,7 @@ fn keyed_ids(space: &str, proposal: Option<Uuid>, keyed: bool) -> Result<Vec<Uui
     responses(
         (status = 200, body = PersonalContextResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "token.personal_context_not_allowed; agent_sign_in.audience_not_allowed; caller.person_only; knowledge.agent_only; access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -191,7 +191,7 @@ pub(crate) async fn read<S: WebApiState>(
     responses(
         (status = 200, description = "Saved Personal context. A repeat with the same Idempotency-Key answers `{\"outcome\":\"done\",\"replayed\":true}`.", body = SetPersonalContextResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "token.personal_context_not_allowed; agent_sign_in.audience_not_allowed; caller.person_only; knowledge.agent_only; access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -289,7 +289,7 @@ pub(crate) async fn set<S: WebApiState>(
     responses(
         (status = 200, description = "Deleted Personal context. A repeat with the same Idempotency-Key answers `{\"outcome\":\"done\",\"replayed\":true}`.", body = DeletePersonalContextResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "token.personal_context_not_allowed; agent_sign_in.audience_not_allowed; caller.person_only; knowledge.agent_only; access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -382,7 +382,7 @@ pub(crate) async fn delete<S: WebApiState>(
     responses(
         (status = 201, description = "Proposed Personal context. A repeat with the same Idempotency-Key answers `{\"outcome\":\"done\",\"replayed\":true}`.", body = ProposePersonalContextResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "token.personal_context_not_allowed; agent_sign_in.audience_not_allowed; caller.person_only; knowledge.agent_only; access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -471,7 +471,7 @@ pub(crate) async fn propose<S: WebApiState>(
     responses(
         (status = 200, description = "Approved Personal context proposal. A repeat with the same Idempotency-Key answers `{\"outcome\":\"done\",\"replayed\":true}`.", body = ApprovePersonalContextResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "token.personal_context_not_allowed; agent_sign_in.audience_not_allowed; caller.person_only; knowledge.agent_only; access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -561,7 +561,7 @@ pub(crate) async fn approve<S: WebApiState>(
     responses(
         (status = 200, description = "Declined Personal context proposal. A repeat with the same Idempotency-Key answers `{\"outcome\":\"done\",\"replayed\":true}`.", body = DeclinePersonalContextResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "token.personal_context_not_allowed; agent_sign_in.audience_not_allowed; caller.person_only; knowledge.agent_only; access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -660,7 +660,7 @@ struct CanonicalProposeArgs<'a> {
     responses(
         (status = 201, body = SubmittedBatchResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "token.personal_context_not_allowed; agent_sign_in.audience_not_allowed; caller.person_only; access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),

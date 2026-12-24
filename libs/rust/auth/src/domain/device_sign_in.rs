@@ -24,7 +24,7 @@ use super::access::{
     AccessError, account_has_active_person, active_account_namespaces, active_linked_person,
     linked_person, lock_account_link,
 };
-use super::account_deletion::refuse_deleted_account;
+use super::account_deletion::refuse_inactive_account;
 use super::authorization::CLI_CLIENT_ID;
 use super::cli_step::{decide_step, step_label};
 use super::person_sign_in::{LoginError, Tokens, create_sign_in, new_refresh_token};
@@ -55,6 +55,8 @@ pub(crate) enum DeviceError {
     AccessDenied,
     #[error("This account was deleted.")]
     AccountDeleted,
+    #[error("{}", self.message().english())]
+    AccountStopped,
     #[error("Authorization is pending")]
     AuthorizationPending,
     #[error(transparent)]
@@ -98,6 +100,7 @@ pub(crate) enum DeviceError {
 impl DeviceError {
     pub(crate) fn message(&self) -> Message {
         match self {
+            Self::AccountStopped => CallerError::AccountStopped.message(),
             Self::Caller(error) => error.message(),
             Self::Idempotency(error) => error.message(),
             Self::NamespaceRequired => {
@@ -137,6 +140,7 @@ impl From<AccessError> for DeviceError {
                 Self::Internal(anyhow::anyhow!("This tool connection ended: {reason}"))
             }
             AccessError::AccountDeleted => Self::AccountDeleted,
+            AccessError::AccountStopped => Self::AccountStopped,
             AccessError::Database(error) => Self::Database(error),
             AccessError::Internal(error) => Self::Internal(error),
             AccessError::Tenant(error) => Self::Tenant(error),
@@ -897,7 +901,7 @@ async fn authorize_device_repeat(
     decision: DeviceDecision,
 ) -> Result<(), DeviceError> {
     let read = begin_read(state.database.connection()).await?;
-    refuse_deleted_account(&read, account_id).await?;
+    refuse_inactive_account(&read, account_id).await?;
     AccountRepository::builder()
         .connection(&read)
         .build()

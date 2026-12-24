@@ -49,6 +49,8 @@ pub(crate) struct PasswordRecovery {
 pub(crate) enum PasswordChangeError {
     #[error("This account was deleted.")]
     AccountDeleted,
+    #[error("{}", self.message().english())]
+    AccountStopped,
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
@@ -66,6 +68,7 @@ pub(crate) enum PasswordChangeError {
 impl PasswordChangeError {
     pub(crate) fn message(&self) -> Message {
         match self {
+            Self::AccountStopped => CallerError::AccountStopped.message(),
             Self::Caller(error) => error.message(),
             Self::Idempotency(error) => error.message(),
             Self::Store(error) => error.message(),
@@ -85,6 +88,7 @@ impl From<ProfileError> for PasswordChangeError {
     fn from(error: ProfileError) -> Self {
         match error {
             ProfileError::AccountDeleted => Self::AccountDeleted,
+            ProfileError::AccountStopped => Self::AccountStopped,
             ProfileError::Caller(error) => Self::Caller(error),
             ProfileError::Idempotency(error) => Self::Idempotency(error),
             ProfileError::NotFound => Self::NotFound,
@@ -483,6 +487,7 @@ fn password_refusal(error: PasswordError) -> PasswordChangeError {
 fn session_refusal(error: SessionError) -> PasswordChangeError {
     match error {
         SessionError::AccountDeleted => PasswordChangeError::AccountDeleted,
+        SessionError::AccountStopped => PasswordChangeError::AccountStopped,
         SessionError::NotFound => PasswordChangeError::NotFound,
         error => PasswordChangeError::Unavailable(error.into()),
     }

@@ -1,12 +1,16 @@
 use lorebay_core::{
     Caller, CallerError, Namespace, OrgRole, Person, PersonError, TenantError, require_live_tenant,
 };
-use lorebay_http::{CALLER_ACCOUNT_DELETED, NOT_FOUND_GENERIC, SERVER_INTERNAL, VALIDATION_FAILED};
+use lorebay_http::{
+    CALLER_ACCOUNT_DELETED, CALLER_ACCOUNT_STOPPED, NOT_FOUND_GENERIC, SERVER_INTERNAL,
+    VALIDATION_FAILED,
+};
 use sea_orm::{ConnectionTrait, DbErr};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::domain::access::AccessError;
 use crate::domain::stored::{require_stored_id, stored_id};
 use crate::repository::account_person::AccountPersonRepository;
 
@@ -15,6 +19,8 @@ use crate::repository::account_person::AccountPersonRepository;
 pub enum OrgPersonError {
     #[error("This account was deleted.")]
     AccountDeleted,
+    #[error("{}", CallerError::AccountStopped)]
+    AccountStopped,
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
@@ -102,6 +108,7 @@ impl OrgPersonError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::AccountDeleted => CALLER_ACCOUNT_DELETED.code,
+            Self::AccountStopped => CALLER_ACCOUNT_STOPPED.code,
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => SERVER_INTERNAL.code,
             Self::InvalidChange { .. } | Self::PersonalNamespaceRole => VALIDATION_FAILED.code,
@@ -119,6 +126,18 @@ impl From<TenantError> for OrgPersonError {
             TenantError::Database(error) => Self::Database(error),
             TenantError::Internal(error) => Self::Internal(error),
             TenantError::NotFound => Self::NotFound,
+            other => Self::Internal(other.into()),
+        }
+    }
+}
+
+impl From<AccessError> for OrgPersonError {
+    fn from(error: AccessError) -> Self {
+        match error {
+            AccessError::AccountDeleted => Self::AccountDeleted,
+            AccessError::AccountStopped => Self::AccountStopped,
+            AccessError::Database(error) => Self::Database(error),
+            AccessError::Tenant(error) => error.into(),
             other => Self::Internal(other.into()),
         }
     }

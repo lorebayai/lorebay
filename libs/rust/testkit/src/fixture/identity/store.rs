@@ -299,6 +299,7 @@ macro_rules! __identity_store {
             fn inbound_change_error(error: InboundError) -> AccountChangeError {
                 match error {
                     InboundError::AccountDeleted => AccountChangeError::AccountDeleted,
+                    InboundError::AccountStopped => AccountChangeError::AccountStopped,
                     InboundError::NotFound => AccountChangeError::NotFound,
                     _ => AccountChangeError::Unsettled,
                 }

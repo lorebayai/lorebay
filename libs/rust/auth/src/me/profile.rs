@@ -72,7 +72,7 @@ pub(crate) struct AccountRecord {
     operation_id = "get_profile",
     responses(
         (status = 200, body = AccountRecord),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
@@ -133,7 +133,7 @@ pub(crate) struct ChangeProfileRequest {
     responses(
         (status = 200, body = WriteResult<AccountRecord>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; session.ended; cli_sign_in.ended; caller.account_deleted", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; session.ended; cli_sign_in.ended; caller.account_deleted; caller.account_stopped", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 402, description = "Host Entitlements refusal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; caller.browser_only; session.provider_sign_in_required; Host caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
@@ -357,6 +357,7 @@ pub(crate) fn profile_problem(
         ProfileError::Idempotency(error) => idempotency_problem(error),
         ProfileError::Caller(error) => error.into(),
         ProfileError::AccountDeleted => CallerError::AccountDeleted.into(),
+        ProfileError::AccountStopped => CallerError::AccountStopped.into(),
         ProfileError::NotFound => not_found_problem().into(),
         ProfileError::InvalidTimeZone => invalid_time_zone(),
         ProfileError::Person(PersonError::InvalidName) => invalid_name(),
