@@ -315,8 +315,7 @@ export function OverviewClient(props: OverviewClientProps) {
   const own = waiting.filter(({ waitsOnId }) => waitsOnId === viewer.id);
   const only = own.length === 1 ? own[0] : undefined;
   const onlyHref =
-    only &&
-    peopleRequestHref(webBase, navigation, only.request, only.href);
+    only && peopleRequestHref(webBase, navigation, only.request, only.href);
   const waitingLine: SpaceOverviewViewProps["waitingLine"] = own.length
     ? onlyHref
       ? { count: 1, href: onlyHref }
