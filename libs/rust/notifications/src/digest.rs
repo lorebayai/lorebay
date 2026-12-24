@@ -57,8 +57,21 @@ pub struct DigestAsk {
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct DigestContributions {
-    pub requests: Vec<RenderedText>,
+    /// Every request waiting on the reader, in Waiting on you's order; the digest lists the first.
+    pub requests: Vec<DigestRequest>,
     pub goals: Vec<DigestSpace>,
+}
+
+/// One request waiting on the reader.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct DigestRequest {
+    /// The subject names what waits, each line says who asks what, the preheader can head the mail,
+    /// and the action links the request.
+    pub text: RenderedText,
+    pub blocking: bool,
+    /// When it began to wait on the reader.
+    pub waiting_since: DateTime<Utc>,
 }
 
 /// One space's changed goals, headed by the space's name.
@@ -85,7 +98,6 @@ pub struct DigestUpdates {
     pub total: u64,
 }
 
-// TODO(#447): implement the request and goal sections over Core's reads.
 /// Adds no requests or goals to an Inbox digest.
 pub struct NoDigestSections;
 

@@ -172,7 +172,8 @@ async fn org_deletion_renders_from_kept_facts() -> Result<()> {
     with_database(async |db| {
         let personal = (Uuid::now_v7(), Uuid::now_v7());
         let clock = Arc::new(TestClock::new(DELETED_AT.parse()?));
-        let (event, names, directory) = deleted_org(db, personal)?;
+        let (event, names, mut directory) = deleted_org(db, personal)?;
+        let removal = other_news(&event, &mut directory)?;
         seed_directory(db, event.tenant_id, &directory).await?;
         let timer = DEFAULT_DIGEST_TIMER;
         seed_schedule(db, &clock, ACCOUNT, (8, "Europe/Berlin"), timer).await?;
@@ -193,12 +194,9 @@ async fn org_deletion_renders_from_kept_facts() -> Result<()> {
             "the Inbox names the deleted org and its deleter from the moment's kept names"
         );
 
-        clock.set(DIGEST_AT.parse()?);
-        run_digest(db, &directory, &clock, timer, (ACCOUNT, 1)).await?;
-        let emails = delivered(db, directory, clock).await?;
+        let emails = delivered(db, directory.clone(), clock.clone(), ORG_DELETED).await?;
         let notice = emails
-            .iter()
-            .find(|email| email.class == EmailClass::Transactional)
+            .first()
             .context("the deletion always sends its email")?;
         assert_eq!(
             notice.subject, DELETION,
@@ -208,13 +206,37 @@ async fn org_deletion_renders_from_kept_facts() -> Result<()> {
             notice.text.contains(DELETION) && notice.html.contains(DELETION),
             "the deletion's email body carries the same line as its subject"
         );
-        assert_deletion_digest(&emails)?;
+        let events = append_with_facts(&db.database, &removal, &names).await?;
+        let read = producer.read(&db.database, &events).await?;
+        commit_part(&db.database, &producer, &events[0], &read, None).await?;
+        clock.set(DIGEST_AT.parse()?);
+        run_digest(db, &directory, &clock, timer, (ACCOUNT, 1)).await?;
+        assert_removal_digest(&delivered(db, directory, clock, DIGEST_TYPE_KEY).await?)?;
         Ok(())
     })
     .await
 }
 
-fn assert_deletion_digest(emails: &[RenderedEmail]) -> Result<()> {
+/// A removal no mail told of, since the deletion's own email keeps the deletion out of the digest.
+fn other_news(deletion: &Event, directory: &mut Directory) -> Result<Event> {
+    let mut removal = tenancy_moment(
+        "person.removed",
+        "RemovePerson",
+        deletion.tenant_id.context("missing org")?,
+        deletion.actor.as_ref().map(|actor| actor.person_id),
+        json!({}),
+    )?;
+    removal.recipients = deletion.recipients.clone();
+    removal.occurred_at = deletion.occurred_at;
+    let gone = CurrentNotification::Ready(NotificationFacts::default());
+    directory
+        .current
+        .insert((ACCOUNT, removal.id), gone.clone());
+    directory.current_digest.insert((ACCOUNT, removal.id), gone);
+    Ok(removal)
+}
+
+fn assert_removal_digest(emails: &[RenderedEmail]) -> Result<()> {
     let digest = emails
         .iter()
         .find(|email| email.class == EmailClass::Activity)
@@ -224,9 +246,10 @@ fn assert_deletion_digest(emails: &[RenderedEmail]) -> Result<()> {
         (&digest.html, "href=\"https://lorebay.example.com/team/\""),
     ] {
         assert!(
-            part.contains(DELETION),
-            "a digest page renders the unread deletion from the moment's kept names"
+            part.contains("You were removed from Cartography by Sam"),
+            "a digest page renders the unread removal from the moment's kept names"
         );
+        assert!(!part.contains(DELETION), "the deletion was already mailed");
         assert!(
             part.contains("new for you · Dec 4") && part.contains(home),
             "a Personal digest is for the reader, and a deleted org links their Home"
@@ -309,26 +332,20 @@ async fn delivered(
     db: &TestDatabase,
     directory: Directory,
     clock: Arc<TestClock>,
+    key: &str,
 ) -> Result<Vec<RenderedEmail>> {
     let notifier = Arc::new(CapturingNotifier::default());
     let settings = worker_settings(directory, clock, notifier.clone(), Some(keys()?))?;
     let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
-    let outcome = async {
-        let mut outcomes = Vec::new();
-        for key in [ORG_DELETED, DIGEST_TYPE_KEY] {
-            let row = delivery_when(db, ACCOUNT, |row| {
-                row.type_key == key && (row.state != DeliveryState::Pending || row.reason.is_some())
-            })
-            .await?;
-            outcomes.push((row.state, row.reason));
-        }
-        Ok::<_, anyhow::Error>(outcomes)
-    }
+    let row = delivery_when(db, ACCOUNT, |row| {
+        row.type_key == key && (row.state != DeliveryState::Pending || row.reason.is_some())
+    })
     .await;
     jobs.stop().await;
+    let row = row?;
     assert_eq!(
-        outcome?,
-        [(DeliveryState::Sent, None), (DeliveryState::Sent, None)],
+        (row.state, row.reason),
+        (DeliveryState::Sent, None),
         "the deletion's email and the digest render without current names"
     );
     Ok(notifier.emails())
