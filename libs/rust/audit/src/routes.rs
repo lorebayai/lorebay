@@ -20,6 +20,7 @@ use lorebay_http::{
     method_not_allowed, server_internal, server_timeout, set_openapi_bearer_auth,
     validation_failed,
 };
+use lorebay_messages::Message;
 use lorebay_problem::{InvalidField, Problem, ProblemDocument};
 use lorebay_types::{CursorBinding, KeysetPosition, SortKey, encode_keyset_cursor};
 use serde::Deserialize;
@@ -392,7 +393,7 @@ fn parse_api_time(value: &str) -> Result<DateTime<Utc>, ()> {
         .map_err(|_| ())
 }
 
-fn invalid_field(field: &'static str, detail: &'static str) -> InvalidField {
+fn invalid_field(field: &'static str, detail: impl Into<Message>) -> InvalidField {
     InvalidField::builder()
         .field(field)
         .code("invalid")

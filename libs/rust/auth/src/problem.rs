@@ -15,8 +15,8 @@ use lorebay_http::{
     IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError,
     NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, SESSION_ENDED,
     SESSION_FRESH_SIGN_IN_REQUIRED, feature_unsupported, invalid_cursor, invalid_limit, malformed,
-    payload_too_large, prepend_problem_notice, server_internal, server_timeout,
-    unsupported_media_type, validation_failed,
+    missing_content_type, payload_too_large, prepend_problem_notice, server_internal,
+    server_timeout, unsupported_media_type, validation_failed,
 };
 use lorebay_messages::Message;
 use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem, ProblemMembers};
@@ -560,12 +560,10 @@ pub(crate) async fn read_json<T: DeserializeOwned>(
     DefaultBodyLimit::max(DEFAULT_BODY_LIMIT).apply(&mut request);
     match Json::<T>::from_request(request, state).await {
         Ok(Json(value)) => Ok(value),
-        Err(JsonRejection::MissingJsonContentType(_)) => Err(unsupported_media_type(
-            content_type
-                .as_deref()
-                .unwrap_or("a body without a Content-Type"),
-        )
-        .into()),
+        Err(JsonRejection::MissingJsonContentType(_)) => Err(content_type
+            .as_deref()
+            .map_or_else(missing_content_type, unsupported_media_type)
+            .into()),
         Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
             Err(payload_too_large(DEFAULT_BODY_LIMIT).into())
         }
@@ -667,7 +665,7 @@ pub(crate) fn sign_up_provider_email_unverified() -> Problem {
 }
 
 pub(crate) fn idempotency_problem(error: IdempotencyError) -> AuthProblem {
-    let detail = error.to_string();
+    let detail = error.message();
     let code = match error {
         IdempotencyError::InProgress => IDEMPOTENCY_IN_PROGRESS,
         IdempotencyError::KeyExpired => IDEMPOTENCY_KEY_EXPIRED,
