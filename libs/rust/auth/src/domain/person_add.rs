@@ -209,7 +209,7 @@ enum Step4Target {
 enum ResolvedTarget {
     Existing { account_id: Uuid, already_in: bool },
     New { username: TenantSlug, name: String },
-    UnfinishedUsername { username: TenantSlug },
+    UnfinishedUsername { username: TenantSlug, account_id: Uuid },
 }
 
 impl ResolvedTarget {
@@ -289,7 +289,9 @@ async fn read_add_plan(
     let plan = match resolved {
         ResolvedTarget::New { username, name } => AddPlan::New { username, name },
         ResolvedTarget::Existing { account_id, .. } => AddPlan::Existing(account_id),
-        ResolvedTarget::UnfinishedUsername { username } => AddPlan::UnfinishedUsername(username),
+        ResolvedTarget::UnfinishedUsername { username, .. } => {
+            AddPlan::UnfinishedUsername(username)
+        }
     };
     Ok(ReadOutcome::Proceed(plan))
 }
@@ -347,8 +349,9 @@ async fn preview_add_entitlements(
     resolved: &ResolvedTarget,
 ) -> Result<(), PersonAddError> {
     let offer_account = match resolved {
-        ResolvedTarget::New { .. } | ResolvedTarget::UnfinishedUsername { .. } => primary_key(),
-        ResolvedTarget::Existing { account_id, .. } => *account_id,
+        ResolvedTarget::New { .. } => primary_key(),
+        ResolvedTarget::Existing { account_id, .. }
+        | ResolvedTarget::UnfinishedUsername { account_id, .. } => *account_id,
     };
     let offer = PersonAddOffer::builder()
         .account(offer_account)
@@ -400,6 +403,7 @@ async fn resolve_by_username(
     {
         return Ok(ResolvedTarget::UnfinishedUsername {
             username: username.clone(),
+            account_id: account.id,
         });
     }
     Err(PersonAddError::SlugTaken {
