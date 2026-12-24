@@ -160,6 +160,10 @@ async fn create_space_refuses_taken_slug_when_creates_race_in_tenant() {
             .unwrap();
         assert_eq!(read.name, first.name);
         assert_eq!(read.about, first.about);
+        space_changes(fixture).await;
+        fixture.join_agent(&fixture.agent, SPACE).await;
+        assert_agent_roster(fixture).await;
+        agent_controls::check(fixture).await.unwrap();
     })
     .await;
 }
@@ -1320,6 +1324,20 @@ async fn list_space_members_names_renamed_agent() {
     with_sqlite(async |fixture, _| {
         fixture.space().await;
         assert_agent_roster(fixture).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn remove_agent_and_demotion_settle_its_work_and_joins() {
+    with_postgres(async |fixture| {
+        fixture.space().await;
+        agent_controls::check(fixture).await.unwrap();
+    })
+    .await;
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        agent_controls::check(fixture).await.unwrap();
     })
     .await;
 }

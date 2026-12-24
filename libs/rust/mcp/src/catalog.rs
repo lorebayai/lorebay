@@ -21,6 +21,7 @@ pub(crate) enum ToolName {
     AcceptTask,
     AddCheckpoint,
     AddFinding,
+    AddRound,
     AnswerRequest,
     ApproveKnowledge,
     AskApproval,
@@ -75,6 +76,7 @@ impl ToolName {
             Self::AcceptTask => "accept_task",
             Self::AddCheckpoint => "add_checkpoint",
             Self::AddFinding => "add_finding",
+            Self::AddRound => "add_round",
             Self::ApproveKnowledge => "approve_knowledge",
             Self::NotMeKnowledge => "not_me_knowledge",
             Self::AnswerRequest => "answer_request",
@@ -156,6 +158,7 @@ pub(crate) fn tool_target(
     let arg = |key: &str| tool_argument(arguments, key);
     match name {
         ToolName::AddFinding
+        | ToolName::AddRound
         | ToolName::GetGoal
         | ToolName::JoinGoal
         | ToolName::PursueGoal
@@ -270,6 +273,7 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         goals::join_goal(),
         goals::release_goal(),
         goals::add_finding(),
+        goals::add_round(),
         knowledge::get_knowledge(),
         knowledge::propose_knowledge(),
         knowledge::list_person_requests(),

@@ -3,8 +3,10 @@ use std::collections::HashMap;
 use std::iter;
 use std::slice::from_ref;
 
+use chrono::{DateTime, Utc};
 use lorebay_types::SortKey;
 use sea_orm::DatabaseTransaction;
+use sea_orm::prelude::DateTimeWithTimeZone;
 use uuid::Uuid;
 
 use super::check_state::{Board, PASSED};
@@ -27,8 +29,9 @@ use crate::domain::task_list;
 use crate::entity::{space_goal, space_goal_terms};
 use crate::repository::{
     GoalCheckRepository, GoalFindingRepository, GoalPageQuery, GoalPursuitRepository,
-    GoalRepository, GoalTermCheckRepository, GoalTermsRepository, MemberRepository,
-    PersonRequestRepository, SpaceSlugRepository, TaskRepository, TaskSnapshot, goal_rank,
+    GoalRepository, GoalRoundRepository, GoalTermCheckRepository, GoalTermsRepository,
+    MemberRepository, PersonRequestRepository, SpaceSlugRepository, TaskRepository, TaskSnapshot,
+    goal_rank,
 };
 use crate::{
     CallTarget, Caller, LibraryState, LinkKind, OperationAccess, OperationHandle, PageOptions,
@@ -202,14 +205,63 @@ async fn read_record(
     let goal = render((tx, state, caller), row.clone(), authorized, version).await?;
     let no_agent = no_agent(tx, caller, authorized, &goal).await?;
     let work = goal_work(handle, state, caller, &row).await?;
+    let doing_now = doing_now(tx, state, &row, &goal).await?;
     Ok(GoalRead {
         checks: goal.terms.checks.clone(),
         goal,
         no_agent,
         work,
         latest_update: None,
-        doing_now: None,
+        doing_now,
     })
+}
+
+async fn doing_now(
+    tx: &DatabaseTransaction,
+    state: &LibraryState,
+    row: &space_goal::Model,
+    goal: &Goal,
+) -> Result<Option<GoalDoingNow>, GoalError> {
+    if goal.state != GoalState::Active || goal.pursuer.is_none() {
+        return Ok(None);
+    }
+    let Some(pursuit) = GoalPursuitRepository::builder()
+        .connection(tx)
+        .build()
+        .latest_for(&[row.id])
+        .await?
+        .into_iter()
+        .find(|pursuit| pursuit.ended_at.is_none())
+    else {
+        return Ok(None);
+    };
+    let Some(round) = GoalRoundRepository::builder()
+        .connection(tx)
+        .build()
+        .latest_for_pursuit(pursuit.id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(GoalDoingNow {
+        headline: round.headline,
+        age: doing_now_age(state.read_time(), round.created_at),
+    }))
+}
+
+fn doing_now_age(now: DateTime<Utc>, at: DateTimeWithTimeZone) -> String {
+    let minutes = now
+        .signed_duration_since(at.with_timezone(&Utc))
+        .num_minutes();
+    if minutes < 1 {
+        "just now".to_owned()
+    } else if minutes < 60 {
+        format!("{minutes} min ago")
+    } else if minutes < 1_440 {
+        format!("{} h ago", minutes / 60)
+    } else {
+        format!("{} d ago", minutes / 1_440)
+    }
 }
 
 async fn goal_work(

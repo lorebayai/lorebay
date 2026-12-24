@@ -4,10 +4,10 @@ use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
     Caller, CliSignInEndReason, LibraryState, NewTenant, OperationWriteRecord, Person,
-    PersonAddOffer, PersonChange, PersonDetails, PersonError, RecordRef, Refs, RoleChange,
-    TenantDetails, TenantKind, TenantSlug, Write, WriteOperation, WriteScope, add_person,
-    add_person_as, add_person_for, add_person_from_setup_link, change_person_with_role,
-    create_tenant, lock_tenant_for_person_change, people_in_tenant, person_by_id, remove_person,
+    PersonAddOffer, PersonAddVia, PersonChange, PersonDetails, PersonError, RecordRef, Refs,
+    RoleChange, TenantDetails, TenantKind, TenantSlug, Write, WriteOperation, WriteScope,
+    add_person, add_person_for, add_person_from_setup_link, change_person_with_role, create_tenant,
+    lock_tenant_for_person_change, people_in_tenant, person_by_id, remove_person,
     tenant_slug_availability,
 };
 use lorebay_database::Database;
@@ -157,6 +157,8 @@ pub(crate) struct NewAccountRow {
     #[builder(default = None)]
     pub(crate) email_verified_at: Option<DateTime<FixedOffset>>,
     pub(crate) username_confirmed: bool,
+    #[builder(default = None)]
+    pub(crate) adding_tenant_id: Option<Uuid>,
     pub(crate) created_at: DateTime<FixedOffset>,
 }
 
@@ -280,10 +282,13 @@ pub(crate) async fn add_linked_person(
         let target_id = join.person_id.to_string();
         if let Some(offer) = join.setup_offer {
             add_person_from_setup_link(write, caller, details, offer).await?
-        } else if caller.person_id() == target_id {
-            add_person_as(write, caller, details).await?
         } else {
-            add_person_for(write, caller, &target_id, details).await?
+            let offer = PersonAddOffer::builder()
+                .account(join.account_id)
+                .role(join.new_link_role)
+                .via(PersonAddVia::Caller)
+                .build();
+            add_person_for(write, caller, &target_id, details, offer).await?
         }
     } else {
         add_person(
@@ -309,6 +314,11 @@ pub(crate) async fn add_linked_person(
             .insert(model)
             .await?;
     }
+    AccountRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .clear_adding_tenant(join.account_id)
+        .await?;
     Ok(person)
 }
 
@@ -427,6 +437,7 @@ async fn insert_account(
             account::Model {
                 id: ids.account_id,
                 namespace_tenant_id: ids.tenant_id,
+                adding_tenant_id: row.adding_tenant_id,
                 name: row.name,
                 email: row.email,
                 email_key: row.email_key,
@@ -470,11 +481,11 @@ async fn join_org(
 ) -> Result<()> {
     let transaction = begin_org_write(database).await?;
     let result = async {
-        // FOR SHARE conflicts with change_profile's NO KEY UPDATE, so a join or a return reads committed profile values.
+        // FOR NO KEY UPDATE conflicts with change_profile and clears adding_tenant_id without a lock upgrade.
         let account = AccountRepository::builder()
             .connection(&transaction)
             .build()
-            .lock_share(account_id)
+            .lock_for_no_key_update(account_id)
             .await?
             .context("missing account")?;
         lock_tenant_for_person_change(&transaction, org_tenant_id).await?;
