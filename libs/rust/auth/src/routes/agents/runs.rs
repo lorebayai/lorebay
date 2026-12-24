@@ -53,7 +53,7 @@ pub(crate) struct AddRunResponse {
     responses(
         (status = 201, body = AddRunResponse),
         (status = 402, description = "agent_sign_in.too_many", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "access.person_required; session.fresh_sign_in_required", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; session.fresh_sign_in_required", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "agent_sign_in.too_many_connects", body = ProblemDocument, content_type = "application/problem+json",
