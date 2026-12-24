@@ -1,18 +1,22 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use lorebay_core::{
-    AcceptTaskInput, Caller, DoneLatelyGoals, DoneLatelySeries, LinkAddress, NamedSpace,
-    NewAgentFileLink, NewSpace, NewTask, ResultDeliverable, ReviewerRef, SpaceVisibility,
-    TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTarget, TaskTitle,
-    accept_task, archive_space, create_space, create_task, finish_task, link_agent_file,
-    list_latest_results, read_done_lately, read_space, set_goal,
+    AcceptTaskInput, Caller, CancelTaskInput, CreatedTask, DeclineTaskInput, DoneLatelyGoals,
+    DoneLatelySeries, FileAt, FileVersionState, LinkAddress, NamedSpace, NewAgentFileLink,
+    NewSpace, NewTask, ResultDeliverable, ReturnTaskInput, ReviewerRef, SpaceFileFilters,
+    SpaceVisibility, TaskCancelCode, TaskCancelReason, TaskDeclineReason, TaskEnding,
+    TaskFinishInput, TaskReason, TaskResultDraft, TaskResultInput, TaskTarget, TaskTitle,
+    accept_task, archive_space, cancel_task, claim_task, create_space, create_task, decline_task,
+    finish_task, link_agent_file, list_latest_results, list_space_files, read_done_lately,
+    read_space, read_space_file, return_task, set_goal,
 };
 use lorebay_storage::{Scope, ScopeKind};
 
 use super::goals::input as goal_input;
 use super::helpers::{
     Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, finish_registration, org_member, page,
-    register, with_postgres, with_sqlite,
+    register, target, with_postgres, with_sqlite,
 };
 use super::isolation::other_tenant;
 use super::pins::{space_id, tombstone};
@@ -280,6 +284,60 @@ async fn list_latest_results_leaves_out_a_result_whose_file_or_link_is_erased() 
     .await;
 }
 
+#[tokio::test]
+async fn declined_work_leaves_latest_results_and_its_files_say_declined() {
+    databases(async |fixture| {
+        fixture.space().await;
+        let kept = finished_with_file(fixture, "Payroll").await;
+        accept(fixture, kept.task_id.expose()).await;
+        let declined = finished_with_file(fixture, "Vendor refunds").await;
+        let verdict = DeclineTaskInput::builder()
+            .version(1)
+            .reason(TaskDeclineReason::NotNeeded)
+            .build();
+        fixture
+            .state
+            .run_write(async |write| {
+                decline_task(write, &fixture.person, target(&declined), verdict).await
+            })
+            .await
+            .unwrap();
+
+        let titles = latest_titles(fixture).await;
+        let states = file_states(fixture).await;
+
+        assert_eq!(titles, ["Payroll"]);
+        let turned_down = Some(FileVersionState::Declined);
+        assert_eq!(states["Vendor refunds"].0, [turned_down, turned_down]);
+        assert_eq!(states["Payroll"].0, [Some(FileVersionState::Final), None]);
+        assert_eq!(states["Vendor refunds"].1, ["declined", "declined"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn canceled_work_leaves_latest_results_and_its_files_say_canceled() {
+    databases(async |fixture| {
+        fixture.space().await;
+        let kept = finished_with_file(fixture, "Payroll").await;
+        accept(fixture, kept.task_id.expose()).await;
+        let canceled = finished_with_file(fixture, "Vendor refunds").await;
+        return_and_cancel(fixture, &canceled).await;
+
+        let titles = latest_titles(fixture).await;
+        let states = file_states(fixture).await;
+
+        assert_eq!(titles, ["Payroll"]);
+        assert_eq!(
+            states["Vendor refunds"].0[0],
+            Some(FileVersionState::Canceled)
+        );
+        assert_eq!(states["Payroll"].0[0], Some(FileVersionState::Final));
+        assert_eq!(states["Vendor refunds"].1, ["canceled", "canceled"]);
+    })
+    .await;
+}
+
 fn named<'a>(slug_or_id: Option<&'a str>, id: Option<&'a str>) -> NamedSpace<'a> {
     NamedSpace { slug_or_id, id }
 }
@@ -308,6 +366,98 @@ async fn create(fixture: &Fixture, input: NewSpace) {
         .await
         .unwrap();
     fixture.join_agent(&fixture.agent, &space.0.slug).await;
+}
+
+/// A finished task whose result holds a stored file and a link.
+async fn finished_with_file(fixture: &Fixture, title: &str) -> CreatedTask {
+    let task = fixture.task(title).await;
+    let store = register(&fixture.state, &fixture.streams, &fixture.agent, &task).await;
+    finish_registration(fixture, &task, store).await;
+    link(fixture, &fixture.agent, target(&task)).await;
+    finish(fixture, &fixture.agent, task.task_id.expose(), None).await;
+    task
+}
+
+async fn link(fixture: &Fixture, agent: &Caller, target: TaskTarget<'_>) {
+    let link = NewAgentFileLink::builder()
+        .address(LinkAddress::try_from("https://example.com/notes".to_owned()).unwrap())
+        .build();
+    fixture
+        .state
+        .run_write(async |write| {
+            link_agent_file(write, agent, target, link).await?;
+            Ok::<_, lorebay_core::AgentFileError>(())
+        })
+        .await
+        .unwrap();
+}
+
+/// Returns the finished result, takes the task again and cancels it.
+async fn return_and_cancel(fixture: &Fixture, task: &CreatedTask) {
+    let back = ReturnTaskInput::builder()
+        .version(1)
+        .reason(TaskReason::try_from("Check the totals".to_owned()).unwrap())
+        .build();
+    fixture
+        .state
+        .run_write(async |write| return_task(write, &fixture.person, target(task), back).await)
+        .await
+        .unwrap();
+    fixture
+        .state
+        .run_write(async |write| claim_task(write, &fixture.agent, target(task)).await)
+        .await
+        .unwrap();
+    let cancel = CancelTaskInput::builder()
+        .reason(TaskCancelReason::Agent {
+            code: TaskCancelCode::Stopped,
+            words: TaskReason::try_from("No longer needed".to_owned()).unwrap(),
+            of: None,
+        })
+        .build();
+    fixture
+        .state
+        .run_write(async |write| cancel_task(write, &fixture.agent, target(task), cancel).await)
+        .await
+        .unwrap();
+}
+
+async fn latest_titles(fixture: &Fixture) -> Vec<String> {
+    list_latest_results(&fixture.state, &fixture.person, named(None, None), page())
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|item| item.task.title)
+        .collect()
+}
+
+/// By task title: what the space's list says of the file and the link, and what reading the file
+/// says of it and of its version.
+async fn file_states(
+    fixture: &Fixture,
+) -> HashMap<String, (Vec<Option<FileVersionState>>, Vec<String>)> {
+    let filters = SpaceFileFilters::default();
+    let groups = list_space_files(&fixture.state, &fixture.person, "team", page(), filters)
+        .await
+        .unwrap()
+        .items;
+    let mut states = HashMap::new();
+    for group in groups {
+        let at = FileAt {
+            space: "team",
+            file: &group.files[0].file.id,
+        };
+        let read = read_space_file(&fixture.state, &fixture.streams, &fixture.person, at, None)
+            .await
+            .unwrap();
+        let read = serde_json::to_value(read).unwrap();
+        let read = [&read["state"], &read["versions"][0]["state"]]
+            .map(|state| state.as_str().unwrap_or_default().to_owned());
+        let listed = group.files.iter().map(|file| file.file.state).collect();
+        states.insert(group.task.title, (listed, read.to_vec()));
+    }
+    states
 }
 
 /// A task finished with one link as its result's file.
@@ -340,21 +490,7 @@ async fn finished_by(
         .run_write(async |write| create_task(write, agent, space, task).await)
         .await
         .unwrap();
-    let target = || TaskTarget {
-        path_space: None,
-        task_id: task.task_id.expose(),
-    };
-    let link = NewAgentFileLink::builder()
-        .address(LinkAddress::try_from("https://example.com/notes".to_owned()).unwrap())
-        .build();
-    fixture
-        .state
-        .run_write(async |write| {
-            link_agent_file(write, agent, target(), link).await?;
-            Ok::<_, lorebay_core::AgentFileError>(())
-        })
-        .await
-        .unwrap();
+    link(fixture, agent, target(&task)).await;
     finish(fixture, agent, task.task_id.expose(), reviewer).await;
     task.task_id.expose().to_owned()
 }

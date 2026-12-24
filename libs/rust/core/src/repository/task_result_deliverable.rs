@@ -1,13 +1,14 @@
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    QueryTrait, UpdateMany,
+    ColumnTrait, ConnectionTrait, DbErr, EntityTrait, JoinType, QueryFilter, QueryOrder,
+    QuerySelect, QueryTrait, RelationTrait, UpdateMany,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::{RESULT_BATCH, delete_by_uuid_batched, for_results_batched, insert_batched};
-use crate::entity::space_task_result_deliverable::{ActiveModel, Column, Entity, Model};
+use crate::entity::space_task_result as task_result;
+use crate::entity::space_task_result_deliverable::{ActiveModel, Column, Entity, Model, Relation};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -28,6 +29,30 @@ impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
             result_ids,
         )
         .await
+    }
+
+    /// The file, version and verdict of each finished result's files, oldest result first.
+    pub async fn verdicts_of_files(
+        &self,
+        file_ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, Option<i64>, String)>, DbErr> {
+        let mut rows = Vec::new();
+        for chunk in file_ids.chunks(RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .select_only()
+                    .columns([Column::FileId, Column::FileVersionNumber])
+                    .column(task_result::Column::ReviewState)
+                    .join(JoinType::InnerJoin, Relation::SpaceTaskResult.def())
+                    .filter(Column::FileId.is_in(chunk.iter().copied()))
+                    .filter(task_result::Column::Version.gt(0))
+                    .order_by_asc(task_result::Column::Version)
+                    .into_tuple::<(Uuid, Option<i64>, String)>()
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
     }
 
     pub async fn delete_for_results(&self, result_ids: &[Uuid]) -> Result<(), DbErr> {

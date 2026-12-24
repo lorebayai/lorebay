@@ -108,6 +108,10 @@ pub enum AgentFileError {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FileVersionState {
+    /// The work was canceled. Answered only; never stored.
+    Canceled,
+    /// The work was declined. Answered only; never stored.
+    Declined,
     Draft,
     Final,
     Superseded,
@@ -116,6 +120,8 @@ pub enum FileVersionState {
 impl FileVersionState {
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
+            Self::Canceled => "canceled",
+            Self::Declined => "declined",
             Self::Draft => "draft",
             Self::Final => "final",
             Self::Superseded => "superseded",

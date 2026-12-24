@@ -16,6 +16,7 @@ use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::request_decide::live_database_now;
 use super::space_access::check_active_person;
 use super::task_result_sections::load_deliverables_for_results;
+use super::task_state::TaskState;
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
 use crate::entity::{
     member, space_agent_file as file, space_agent_file_version as version, space_task,
@@ -170,6 +171,7 @@ async fn result_rows(
                 .equals((space_task::Entity, space_task::Column::ResultVersion)),
         )
         .filter(result::Column::Version.gt(0))
+        .filter(standing_result())
         .filter(Expr::not_exists(non_removal_tombstones(
             ScopeKind::Record,
             Expr::col((space_task::Entity, space_task::Column::Id)),
@@ -191,6 +193,16 @@ async fn result_rows(
         .limit(limit)
         .all(tx)
         .await?)
+}
+
+/// Accepted work stays; other work leaves once it is declined or its task canceled.
+fn standing_result() -> Condition {
+    let kept = Condition::all()
+        .add(result::Column::ReviewState.ne(TaskReviewState::Declined.as_str()))
+        .add(space_task::Column::State.ne(TaskState::Canceled.as_str()));
+    Condition::any()
+        .add(result::Column::ReviewState.eq(TaskReviewState::Accepted.as_str()))
+        .add(kept)
 }
 
 /// What `requested` keeps, as a subquery on the outer result.
