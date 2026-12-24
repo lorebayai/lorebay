@@ -113,6 +113,32 @@ export const getJoinPrompt = endpoint({
   caller: "web_session",
 });
 
+/** What connects one tool; a person with no space has no join code. */
+export const toolConnectAnswer = z.object({
+  mcp_address: z.string(),
+  prompt: z.string().nullable(),
+  connect_message: z.string().nullable(),
+  connect_step: z.string().nullable(),
+  connected_tool: z.string().nullable(),
+});
+export type ToolConnectAnswer = z.output<typeof toolConnectAnswer>;
+
+export const getAccountJoinPrompt = endpoint({
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/join-prompt",
+  input: z.object({
+    namespace: z.string().min(1),
+    tool: joinPromptTool.optional(),
+    connect_step: z.boolean().optional(),
+  }),
+  answer: toolConnectAnswer.extend({
+    namespace: z.object({ id: z.string(), slug: z.string(), name: z.string() }),
+    in_space: z.boolean(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+});
+
 export const rotateJoinCode = endpoint({
   method: "POST",
   path: "/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code",

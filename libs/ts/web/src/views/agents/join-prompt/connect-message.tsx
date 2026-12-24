@@ -22,7 +22,7 @@ export type MessageToolId = "claude-code" | "codex";
 export const messageWords = {
   "claude-code": {
     sentence:
-      "Copy this message into Claude Code. It connects Claude Code to Lorebay and joins ",
+      "Copy this message into Claude Code. It connects Claude Code to Lorebay",
     steps: [
       "Paste it into Claude Code.",
       "When it asks, type /reload-plugins and then “go on”.",
@@ -34,8 +34,7 @@ export const messageWords = {
     done: "When Claude Code says it joined, you're done.",
   },
   codex: {
-    sentence:
-      "Copy this message into Codex. It connects Codex to Lorebay and joins ",
+    sentence: "Copy this message into Codex. It connects Codex to Lorebay",
     steps: [
       "Paste it into Codex.",
       "Sign in when your browser opens, and press Connect.",
@@ -63,7 +62,8 @@ export function ConnectMessage({
   onCopied,
 }: {
   tool: MessageToolId;
-  space: string;
+  /** Absent for a person in no space, whose message makes one. */
+  space?: string;
   message?: string;
   byHand?: string;
   connected?: boolean;
@@ -89,7 +89,13 @@ export function ConnectMessage({
     <section className={styles.stack}>
       <p id={label}>
         {words.sentence}
-        <bdi>{space}</bdi>.
+        {space !== undefined && (
+          <>
+            {" and joins "}
+            <bdi>{space}</bdi>
+          </>
+        )}
+        .
       </p>
       {message ? (
         <>

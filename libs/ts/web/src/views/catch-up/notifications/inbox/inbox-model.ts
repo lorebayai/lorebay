@@ -86,6 +86,8 @@ export type InboxViewProps = InboxContentProps & (FramedInbox | UnframedInbox);
 interface InboxContentProps {
   namespaceId: string;
   inboxBanner?: ReactNode;
+  /** In place of the empty Waiting on you, while nothing was resolved today either. */
+  emptyCard?: ReactNode;
   inboxPaneDetails?: Readonly<Record<string, ReactNode>>;
   navigation: RouteNavigation;
   webBase?: string;

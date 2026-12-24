@@ -848,25 +848,6 @@ export function agentFilters(
   ];
 }
 
-export function sampleAgentsRow(spaceName?: string): AgentRecord {
-  return {
-    id: "sample-agent",
-    name: "Your agent",
-    harness: "claude-code",
-    vendor: "Claude Code",
-    tone: "tint-2",
-    status: "Working",
-    statusLabel: "Working",
-    line: "Checking the launch links",
-    connection: "live",
-    connectionLabel: "Connected",
-    spaces: spaceName
-      ? [{ id: "sample-space", name: spaceName, role: "Contributor" }]
-      : [],
-    signsIn: [],
-  };
-}
-
 const waitingKinds: Readonly<Record<string, string>> = {
   question: "Question",
   approval: "Approval",
