@@ -24,7 +24,10 @@ const STATE: &str = "state + /?&=%# unchanged";
 
 #[tokio::test]
 async fn get_sign_in_request_returns_tool_person_and_tenant() {
-    let server = Server::start().await;
+    let server = Server::configured(|config| {
+        config.as_object_mut().unwrap().remove("web_process_url");
+    })
+    .await;
     let input = registered_request(&server).await;
     let session = create_password_session_ok(&server, DEVICE_A).await;
     assert_retired_consent_absent(&server, &input, &session).await;

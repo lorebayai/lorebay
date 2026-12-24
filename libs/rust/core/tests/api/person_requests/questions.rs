@@ -33,7 +33,7 @@ use uuid::Uuid;
 
 use super::super::catch_up::{index_change_at, request_event};
 use super::super::helpers::{
-    Fixture, Gates, SPACE, append, change_space_member_role, new_task, target, title,
+    Fixture, Gates, SPACE, append, browser, change_space_member_role, new_task, target, title,
     wait_for_events, with_postgres, with_sqlite,
 };
 use super::writes::{member, person, proposal};
@@ -711,7 +711,7 @@ async fn decisions_and_stale(fixture: &Fixture) -> anyhow::Result<()> {
         .run_write(async |write| {
             approve_request(
                 write,
-                &bob,
+                &browser(&bob),
                 SPACE,
                 &approval.request.details.id,
                 RequestApproval::default(),
@@ -947,7 +947,7 @@ async fn approval_decisions(fixture: &Fixture, bob: &Caller) -> anyhow::Result<(
         .run_write(async |write| {
             approve_request(
                 write,
-                bob,
+                &browser(bob),
                 SPACE,
                 &one.request.details.id,
                 RequestApproval::default(),
@@ -1799,7 +1799,25 @@ pub(super) async fn hold_question(
     .await
 }
 
-async fn approval(
+#[tokio::test]
+async fn answer_request_says_where_approval_is_approved_when_agent_sends_no_quote() {
+    with_postgres(async |fixture| answers_approval(fixture).await).await;
+    with_sqlite(async |fixture, _| answers_approval(fixture).await).await;
+}
+
+async fn answers_approval(fixture: &Fixture) {
+    fixture.space().await;
+    let asked = approval(fixture, &fixture.agent, &fixture.person, None).await;
+    let id = asked.unwrap().request.details.id;
+    let sent = json!({"text":"Yes"});
+    let error = answer(fixture, &fixture.agent, &id, sent)
+        .await
+        .unwrap_err();
+    let error = error.to_string();
+    assert!(error.contains("This is an Approval"), "{error}");
+}
+
+pub(super) async fn approval(
     fixture: &Fixture,
     asker: &Caller,
     to: &Caller,

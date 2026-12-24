@@ -550,6 +550,8 @@ export async function readKnowledgeReviewData({
           ? { withdrawn: mapWithdrawal(locale, req, timeZone, nowMs, item) }
           : {}),
         revision: String(item.revision),
+        // A Rule change takes a step-up, and this server offers none.
+        ...(item.rule_change ? { unapprovable: true } : {}),
       };
     });
     const person = req.requester_agent_name

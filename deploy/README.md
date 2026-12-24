@@ -9,6 +9,10 @@ Follow the [native installation guide](native/README.md) for systemd services
 behind nginx on a supported Linux host, or the [Docker Compose guide](docker/README.md)
 for the container deployment.
 
+A person approves what an agent asks only on the web, so the server needs its
+web process, with the space pages or the Inbox on. Without them an agent's ask
+is refused.
+
 `hash-password` reads a password from standard input, removes one final line
 ending and prints an Argon2id PHC hash; it starts no server and accepts no
 password argument. The users file is a YAML list or JSON array; each hash is

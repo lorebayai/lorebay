@@ -23,7 +23,6 @@ pub(crate) enum ToolName {
     AddFinding,
     AnswerRequest,
     ApproveKnowledge,
-    ApproveRequest,
     AskApproval,
     AskQuestion,
     CancelTask,
@@ -78,7 +77,6 @@ impl ToolName {
             Self::ApproveKnowledge => "approve_knowledge",
             Self::NotMeKnowledge => "not_me_knowledge",
             Self::AnswerRequest => "answer_request",
-            Self::ApproveRequest => "approve_request",
             Self::DeclineRequest => "decline_request",
             Self::AskApproval => "ask_approval",
             Self::AskQuestion => "ask_question",
@@ -203,7 +201,6 @@ pub(crate) fn tool_target(
             .map(|id| OwnedCallTarget::Object(TargetKind::File, id))
             .or_else(|| arg("task_id").map(|id| OwnedCallTarget::Object(TargetKind::Task, id))),
         ToolName::AnswerRequest
-        | ToolName::ApproveRequest
         | ToolName::DeclineRequest
         | ToolName::NotMeRequest
         | ToolName::GetPersonRequest
@@ -277,7 +274,6 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         knowledge::decline_knowledge(),
         knowledge::not_me_request(),
         knowledge::answer_request(),
-        knowledge::approve_request(),
         knowledge::decline_request(),
         knowledge::get_personal_context(),
         knowledge::set_personal_context(),

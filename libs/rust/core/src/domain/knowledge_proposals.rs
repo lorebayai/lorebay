@@ -1365,15 +1365,20 @@ fn proposal_effects(
     } else {
         0
     };
-    if !old_is_rule && !new_is_rule {
-        return Vec::new();
+    let mut effects = Vec::new();
+    if old_is_rule || new_is_rule {
+        let after_chars = current_rule_chars
+            .saturating_sub(old_chars)
+            .saturating_add(new_chars);
+        let before_share = usage(0, current_rule_chars).share;
+        let after_share = usage(0, after_chars).share;
+        effects.push(rules_effect(before_share, after_share, new_is_rule));
     }
-    let after_chars = current_rule_chars
-        .saturating_sub(old_chars)
-        .saturating_add(new_chars);
-    let before_share = usage(0, current_rule_chars).share;
-    let after_share = usage(0, after_chars).share;
-    vec![rules_effect(before_share, after_share, new_is_rule)]
+    // The page offers no way to approve a Rule change, so it says why.
+    if super::knowledge_rules::is_rule_change(entry, child) {
+        effects.push(super::knowledge_rules::RULE_STEP_UP_UNAVAILABLE_DETAIL.to_owned());
+    }
+    effects
 }
 
 fn build_change(

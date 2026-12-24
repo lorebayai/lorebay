@@ -4,7 +4,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
-use super::{KnowledgeProposal, KnowledgeTarget};
+use super::{KnowledgeProposal, KnowledgeTarget, StepUpWait};
 
 use super::{
     CallerError, KnowledgeChanges, KnowledgeError, KnowledgeInputError, NewKnowledgeEntry,
@@ -275,6 +275,12 @@ pub enum PersonRequestError {
     Knowledge(KnowledgeError),
     #[error("Knowledge name is already in use")]
     NameTaken,
+    /// The person's own approval over a channel that isn't their browser; nothing was recorded.
+    #[error("{}", .0.detail)]
+    NeedsClick(StepUpWait),
+    /// No page of this server could approve what was asked, so nothing was asked.
+    #[error("{0}")]
+    NoApprovalPage(String),
     #[error("{0}")]
     NotDecider(String),
     #[error("Request not found")]
@@ -326,7 +332,8 @@ impl PersonRequestError {
             Self::PreviewChanged { .. } => "request.preview_changed",
             Self::AlreadyDecided(_) => "request.already_decided",
             Self::AlreadyStale(_) => "request.already_stale",
-            Self::BrowserOnly => "caller.browser_only",
+            Self::BrowserOnly | Self::NeedsClick(_) => "caller.browser_only",
+            Self::NoApprovalPage(_) => "server.feature_unsupported",
             Self::NotDecider(_) => "request.not_decider",
             Self::RelayNotAllowed(_) => "request.relay_not_allowed",
             Self::TooManyCharacters { .. } | Self::Validation { .. } => "validation.failed",

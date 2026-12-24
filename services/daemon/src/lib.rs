@@ -19,6 +19,8 @@ pub async fn run(config: ServerConfig, command: ServerCommand) -> Result<()> {
     let mut builder = Server::builder(config.clone())
         .command(command)
         .mcp_server_name("lorebayd")
+        // lorebayd sends every page through the web process, so without one it shows none.
+        .serves_pages(config.web_process_url.is_some())
         .migrations(HostMigrations::of::<migration::Migrator>())
         .users_file_accounts(Arc::new(accounts::DaemonUsersFileAccounts));
     if config.users_file.is_none() {
