@@ -4068,7 +4068,7 @@ impl CallerPolicy for JoinLimit {
                     );
                     join
                 }
-                Self::LockedRole(_) => false,
+                Self::LockedRole(_) | Self::Members => false,
                 Self::Observe(calls) => {
                     if join {
                         calls.fetch_add(1, Ordering::SeqCst);
