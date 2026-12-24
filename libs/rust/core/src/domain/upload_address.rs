@@ -2,21 +2,39 @@ use aws_lc_rs::constant_time::verify_slices_are_equal;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use uuid::Uuid;
 
-use super::agent_file_stores::version_erasure;
+use super::agent_file_stores::check_part_admission;
 use super::stored::{stored_id, wire_time};
 use super::time::now_millis;
 use crate::repository::AgentFileVersionRepository;
-use crate::{ActorChannel, Caller, CallerError, FileAt, LibraryState, TenantError};
+use crate::{ActorChannel, AgentFileError, Caller, CallerError, FileAt, LibraryState, TenantError};
 
 /// The agent a store's upload address `key` stands for, to send that store's bytes and nothing else.
-/// `None` for another key, store, space or file, a store that is finished, ended, erased or
-/// expired, and a sign-in that no longer holds the agent. `at` takes the IDs the address holds.
+/// `None` for another key, store, space or file, and wherever that agent's own token could not send
+/// a part that may still be committed. `at` takes the IDs the address holds.
 pub async fn upload_address_caller(
     state: &LibraryState,
     at: FileAt<'_>,
     store: &str,
     key: &str,
-) -> anyhow::Result<Option<Caller>> {
+) -> Result<Option<Caller>, AgentFileError> {
+    let Some(caller) = signed_caller(state, &at, store, key).await? else {
+        return Ok(None);
+    };
+    match check_part_admission(state, &caller, &at, store).await {
+        Ok(()) => Ok(Some(caller)),
+        Err(error) if error.is_server_fault() => Err(error),
+        // Whoever holds a stale address learns no name from its refusal.
+        Err(_) => Ok(None),
+    }
+}
+
+/// The signed-in agent `key` names, while the store is open at `at`.
+async fn signed_caller(
+    state: &LibraryState,
+    at: &FileAt<'_>,
+    store: &str,
+    key: &str,
+) -> Result<Option<Caller>, AgentFileError> {
     let Some((store, sign_in)) =
         stored_id(store).and_then(|store| Some((store, signer(state, store, key)?)))
     else {
@@ -45,9 +63,6 @@ pub async fn upload_address_caller(
             let Some(agent) = row.agent_id else {
                 return Ok(None);
             };
-            if version_erasure(handle.transaction(), &row).await?.is_some() {
-                return Ok(None);
-            }
             let caller = state
                 .signed_in_agent(handle.transaction(), row.tenant_id, sign_in, agent)
                 .await;
@@ -56,9 +71,8 @@ pub async fn upload_address_caller(
                     channel: Some(ActorChannel::WebApi),
                     ..caller
                 })),
-                // Whoever holds a stale address learns no name from its refusal.
                 Err(error) if error.is::<CallerError>() || error.is::<TenantError>() => Ok(None),
-                Err(error) => Err(error),
+                Err(error) => Err(error.into()),
             }
         })
         .await

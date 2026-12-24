@@ -26,7 +26,7 @@ pub struct Config {
     /// The old slugs a namespace keeps, positive, 10 by default. Lowering it frees none; a namespace at or past it adds none.
     #[builder(default = None)]
     pub kept_slugs_max: Option<u32>,
-    /// How long a started file upload and its address last, `1s` to `24h`; `24h` by default.
+    /// How long a started file upload and its address last, `1s` to `24h`; `1h` by default.
     #[builder(default = None)]
     pub upload_store_lifetime: Option<DurationText>,
     /// The sub-tasks an agent's read of a task names before it counts the rest: 1 to 100, 10 by default.
@@ -194,5 +194,6 @@ const OTHER_AGENT_TASKS_NAMED_MAX: usize = 100;
 const DEFAULT_REQUEST_REMINDER: Duration = Duration::from_secs(4 * 3600);
 // A multipart write must finish before the one-day lifecycle and local orphan cleanup.
 const UPLOAD_STORE_LIFETIME_RANGE: RangeInclusive<Duration> =
-    Duration::from_secs(1)..=DEFAULT_UPLOAD_STORE_LIFETIME;
-const DEFAULT_UPLOAD_STORE_LIFETIME: Duration = Duration::from_secs(24 * 3600);
+    Duration::from_secs(1)..=Duration::from_secs(24 * 3600);
+// The address sends bytes without a token, so it lasts a short time.
+const DEFAULT_UPLOAD_STORE_LIFETIME: Duration = Duration::from_secs(3600);

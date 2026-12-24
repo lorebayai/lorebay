@@ -360,6 +360,29 @@ impl AgentFileError {
             Self::Text { .. } => "validation.failed",
         }
     }
+
+    /// Whether the server failed, rather than refusing the caller or the bytes.
+    pub fn is_server_fault(&self) -> bool {
+        matches!(
+            self,
+            Self::Database(_)
+                | Self::Internal(_)
+                | Self::Storage(_)
+                | Self::Tenant(TenantError::Database(_) | TenantError::Internal(_))
+                | Self::Access(
+                    TaskAccessError::Database(_)
+                        | TaskAccessError::Internal(_)
+                        | TaskAccessError::Space(
+                            SpaceAccessError::Database(_)
+                                | SpaceAccessError::Internal(_)
+                                | SpaceAccessError::StalePlan
+                                | SpaceAccessError::Tenant(
+                                    TenantError::Database(_) | TenantError::Internal(_),
+                                ),
+                        ),
+                )
+        )
+    }
 }
 
 pub async fn delete_agent_file(

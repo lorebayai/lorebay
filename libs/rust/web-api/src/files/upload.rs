@@ -62,6 +62,48 @@ struct UploadProgress {
     received: u64,
 }
 
+impl UploadCaller {
+    /// The address's request may go unread, so its reads leave the agent's departure notice.
+    fn library(&self, state: &LibraryState) -> LibraryState {
+        match self {
+            Self::Address(_) => state.keeping_departures(),
+            Self::Token(_) => state.clone(),
+        }
+    }
+
+    /// A refusal of who may act can name people, so the address tells only of its bytes and the server.
+    fn refusal(&self, error: AgentFileError) -> ApiProblem {
+        let told = error.is_server_fault()
+            || matches!(
+                error,
+                AgentFileError::LargerThanDeclared
+                    | AgentFileError::PartChanged { .. }
+                    | AgentFileError::PartMisaligned
+                    | AgentFileError::PartTooLarge
+                    | AgentFileError::StoreIncomplete { .. }
+            );
+        match self {
+            Self::Address(_) if !told => dead_address(),
+            _ => error.into(),
+        }
+    }
+}
+
+impl<S: WebApiState> FromRequestParts<S> for UploadCaller {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Response> {
+        match address_key(parts) {
+            Some((store, key)) => key_caller(parts, state, (&store, &key))
+                .await
+                .map(Self::Address),
+            None => NamespaceCaller::from_request_parts(parts, state)
+                .await
+                .map(|NamespaceCaller(caller)| Self::Token(caller)),
+        }
+    }
+}
+
 #[utoipa::path(
     post,
     path = "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/upload",
@@ -146,43 +188,6 @@ pub(super) async fn upload<S: WebApiState>(
     }
 }
 
-impl UploadCaller {
-    /// The address's request may go unread, so its reads leave the agent's departure notice.
-    fn library(&self, state: &LibraryState) -> LibraryState {
-        match self {
-            Self::Address(_) => state.keeping_departures(),
-            Self::Token(_) => state.clone(),
-        }
-    }
-
-    /// A refusal of who may act can name people, so the address answers each with one sentence.
-    fn refusal(&self, error: AgentFileError) -> ApiProblem {
-        let code = error.code();
-        let about_bytes = ["file.", "server.", "storage.", "validation."]
-            .iter()
-            .any(|kind| code.starts_with(kind));
-        match self {
-            Self::Address(_) if !about_bytes => dead_address(),
-            _ => error.into(),
-        }
-    }
-}
-
-impl<S: WebApiState> FromRequestParts<S> for UploadCaller {
-    type Rejection = Response;
-
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Response> {
-        match address_key(parts) {
-            Some((store, key)) => key_caller(parts, state, (&store, &key))
-                .await
-                .map(Self::Address),
-            None => NamespaceCaller::from_request_parts(parts, state)
-                .await
-                .map(|NamespaceCaller(caller)| Self::Token(caller)),
-        }
-    }
-}
-
 /// The store and key of a part sent without a token; a report always takes one.
 fn address_key(parts: &Parts) -> Option<(String, String)> {
     if parts.headers.contains_key(header::AUTHORIZATION) {
@@ -210,7 +215,7 @@ async fn key_caller<S: WebApiState>(
     };
     let caller = upload_address_caller(state.library(), at, store, key)
         .await
-        .map_err(|error| ApiProblem::internal(error.as_ref()).into_response())?
+        .map_err(|error| ApiProblem::from(error).into_response())?
         .ok_or_else(|| dead_address().into_response())?;
     read_namespace(state.library(), &caller, &namespace)
         .await

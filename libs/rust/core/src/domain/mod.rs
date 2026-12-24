@@ -130,7 +130,6 @@ pub use step_ups::*;
 pub use task_access::TaskAccessError;
 pub use task_endings::*;
 pub use task_filter::*;
-mod upload_address;
 pub use task_group::*;
 pub use task_history::*;
 pub use task_holds::*;
@@ -371,6 +370,7 @@ mod tenant_input;
 mod tenant_rows_purge;
 mod tenants;
 mod time;
+mod upload_address;
 mod waiting_requests;
 
 mod account_join_prompt;

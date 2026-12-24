@@ -938,7 +938,7 @@ pub(super) async fn erased_version(
         .map(|tombstone| ErasedFileVersion { number, tombstone }))
 }
 
-pub(super) async fn version_erasure(
+async fn version_erasure(
     db: &impl ConnectionTrait,
     row: &version::Model,
 ) -> Result<Option<String>, StorageError> {
@@ -1780,6 +1780,41 @@ async fn read_store(
         .await
 }
 
+/// Refuses what a part's own write refuses, and a store whose task is no longer its agent's to report.
+pub(super) async fn check_part_admission(
+    state: &LibraryState,
+    caller: &Caller,
+    at: &FileAt<'_>,
+    store: &str,
+) -> Result<(), AgentFileError> {
+    state
+        .run_retrying_write(async |write| {
+            let (task, _) = begin_part(write, caller, at, store).await?;
+            check_file_report((write.state(), write.handle()), &task, caller).await?;
+            write.finish_without_record();
+            Ok(())
+        })
+        .await
+}
+
+/// Begins a part's write with every check of who may send it to this store.
+async fn begin_part(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    at: &FileAt<'_>,
+    store: &str,
+) -> Result<(space_task::Model, version::Model), AgentFileError> {
+    write
+        .begin_operation(
+            caller,
+            WriteOperation::CompleteAgentFile,
+            store_target(Some(at), store),
+        )
+        .await??;
+    let (task, _, row) = checked_store(write.access(), caller, Some(at), store, false).await?;
+    Ok((task, row))
+}
+
 async fn checked_store(
     access: OperationAccess<'_>,
     caller: &Caller,
@@ -2070,15 +2105,7 @@ async fn commit_part(
     receipt: Part,
 ) -> Result<StoreProgress, AgentFileError> {
     let number = receipt.number;
-    write
-        .begin_operation(
-            caller,
-            WriteOperation::CompleteAgentFile,
-            store_target(Some(&part.at), part.store),
-        )
-        .await??;
-    let (_, _, row) =
-        checked_store(write.access(), caller, Some(&part.at), part.store, false).await?;
+    let (_, row) = begin_part(write, caller, &part.at, part.store).await?;
     if !part_open(&row, part.offset)? {
         write.finish_without_record();
         return Ok(StoreProgress {
@@ -2125,15 +2152,7 @@ async fn claim_part(
     sealed: &SealedPart,
     ours: Option<&Upload>,
 ) -> Result<(Claim, bool), AgentFileError> {
-    write
-        .begin_operation(
-            caller,
-            WriteOperation::CompleteAgentFile,
-            store_target(Some(&part.at), part.store),
-        )
-        .await??;
-    let (_, _, row) =
-        checked_store(write.access(), caller, Some(&part.at), part.store, false).await?;
+    let (_, row) = begin_part(write, caller, &part.at, part.store).await?;
     write.finish_without_record();
     if !part_open(&row, part.offset)? {
         return Ok((Claim::Progress(received(&row)?), false));

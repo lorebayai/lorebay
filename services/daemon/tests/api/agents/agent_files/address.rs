@@ -9,9 +9,10 @@ use uuid::Uuid;
 
 use super::helpers::{complete, register, registration};
 use crate::helpers::{
-    Server, assert_problem, authorize_for, list_page, login, namespace_path, request,
+    Server, assert_problem, authorize_for, call, confirm_agent_join, held_upload, list_page, login,
+    namespace_path, namespace_space_path, request,
 };
-use crate::tasks::helpers::{SPACE, create, setup, space_member};
+use crate::tasks::helpers::{SPACE, create, setup, space_member, tasks_path};
 
 #[tokio::test]
 async fn upload_file_counts_inline_content_and_ignores_size() {
@@ -109,8 +110,14 @@ async fn upload_file_content_returns_unauthorized_when_person_was_removed_from_s
     space_member(&server, &person, Method::POST, "contributor").await;
     let agent = authorize_for(&server, &bob, "Bob agent").await;
     let task = create(&server, &agent, SPACE, "Removed sponsor").await;
+    let mut held = Vec::new();
+    for _ in 0..4 {
+        let open = register(&server, &agent, &task, 4).await;
+        held.push(held_upload(&server, &agent, &open).await);
+    }
     let store = register(&server, &agent, &task, 4).await;
     space_member(&server, &person, Method::DELETE, "").await;
+    // All four places are taken, so the refusal comes before one is asked for.
     assert_refused(part(&server, store["upload"].as_str().unwrap()).await).await;
     // The part's answer may go unread, so the departure notice waits for the agent's next call.
     assert_problem(
@@ -119,6 +126,20 @@ async fn upload_file_content_returns_unauthorized_when_person_was_removed_from_s
         "space.sponsor_removed",
     )
     .await;
+    drop(held);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn upload_file_content_returns_unauthorized_when_task_is_held_by_another_agent() {
+    let (server, person, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Handed over").await;
+    let store = register(&server, &agent, &task, 4).await;
+    finish_and_return(&server, &person, &agent, &task).await;
+    let peer = authorize_for(&server, &person, "Peer").await;
+    let claim = json!({"task_id":task["task_id"]});
+    call(&server, &peer, "claim_task", claim).await;
+    assert_refused(part(&server, store["upload"].as_str().unwrap()).await).await;
     server.stop().await;
 }
 
@@ -173,6 +194,31 @@ async fn upload_file_content_returns_unauthorized_when_agent_is_disconnected() {
 }
 
 #[tokio::test]
+async fn upload_file_content_returns_unauthorized_when_agent_reconnected_after_disconnect() {
+    let (server, person, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Reconnected agent").await;
+    let store = register(&server, &agent, &task, 4).await;
+    // The agent can claim a returned task again, so only the disconnect can have ended the upload.
+    finish_and_return(&server, &person, &agent, &task).await;
+    let agents = list_page(&server, &person, &namespace_path("/agents"), &[]).await;
+    let id = agents["items"][0]["id"].as_str().unwrap();
+    // A second agent keeps the sign-in live, so the address's sign-in outlasts the disconnect.
+    join_beside(&server, &person, &agent, "Second").await;
+    let path = namespace_path(&format!("/agents/{id}/disconnect"));
+    let confirm = json!({"confirm":true});
+    let disconnected = request(&server, &person, Method::POST, &path, confirm).await;
+    assert_eq!(disconnected.status(), StatusCode::OK);
+    join_beside(&server, &person, &agent, "Research agent").await;
+    let session = json!({"agent_id":id,"session_id":"again"});
+    let started = call(&server, &agent, "get_session_start", session).await;
+    assert_eq!(started["agent"]["id"], id);
+    let claim = json!({"task_id":task["task_id"],"agent_id":id,"session_id":"again"});
+    call(&server, &agent, "claim_task", claim).await;
+    assert_refused(part(&server, store["upload"].as_str().unwrap()).await).await;
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn upload_file_content_returns_unauthorized_when_namespace_is_another() {
     let (server, _, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Other namespace").await;
@@ -183,6 +229,32 @@ async fn upload_file_content_returns_unauthorized_when_namespace_is_another() {
         .replace("/namespaces/team/", "/namespaces/alice/");
     assert_refused(part(&server, &outside).await).await;
     server.stop().await;
+}
+
+/// Finishes `task` and has its person return it, so that it can be claimed again.
+async fn finish_and_return(server: &Server, person: &Value, agent: &Value, task: &Value) {
+    let done = json!({"task_id":task["task_id"],"state":"done","result":{"headline":"Done"}});
+    call(server, agent, "finish_task", done).await;
+    let path = format!("{}/{}/return", tasks_path(), task["key"].as_str().unwrap());
+    let verdict = json!({"version":1, "reason":"Once more"});
+    let returned = request(server, person, Method::POST, &path, verdict).await;
+    assert_eq!(returned.status(), StatusCode::OK);
+}
+
+/// Connects `name` on a sign-in that carries another agent, which the person confirms.
+async fn join_beside(server: &Server, person: &Value, agent: &Value, name: &str) {
+    let space = namespace_space_path(SPACE);
+    let prompt_path = format!("{space}/join-prompt?tool=other");
+    let prompt = list_page(server, person, &prompt_path, &[]).await;
+    let body = json!({"name":name, "new_agent":true, "code":prompt["join_code"]});
+    let path = format!("{space}/join");
+    let mut joined = request(server, agent, Method::POST, &path, body.clone()).await;
+    // A name the person already has is refused once, offering it.
+    if joined.status() == StatusCode::CONFLICT {
+        joined = request(server, agent, Method::POST, &path, body).await;
+    }
+    assert_eq!(joined.status(), StatusCode::ACCEPTED);
+    confirm_agent_join(server, person, &joined.json().await.unwrap()).await;
 }
 
 /// Sends four bytes to `address` with no token, as an agent's own shell does.
