@@ -45,12 +45,14 @@ function returnTarget({ trigger, fallbackId }: AgentPaneFocusReturn) {
 }
 
 export function AgentPane({ phone, overlay, ...props }: PaneProps) {
-  if (phone || overlay) return <DialogPane {...props} phone={phone} />;
+  if (phone || overlay)
+    return <DialogPane {...props} phone={phone} overlay={overlay} />;
   return <DesktopPane {...props} />;
 }
 
 function DialogPane({
   phone,
+  overlay,
   title,
   children,
   onClose,
@@ -77,7 +79,8 @@ function DialogPane({
         inert={!open}
         className={styles.phonePane}
         layout={full ? "full" : "divided"}
-        initialFocus="content"
+        // Over a page a computer focuses the first control; a phone pane stays at its top.
+        initialFocus={overlay && !phone ? undefined : "content"}
         finalFocus={focusReturn && (() => returnTarget(focusReturn))}
       >
         {full ? (
