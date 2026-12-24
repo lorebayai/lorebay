@@ -335,7 +335,7 @@ async fn history(
         .as_array()
         .ok_or_else(invalid_response)?
         .clone();
-    let rows = items
+    let rows: Vec<_> = items
         .iter()
         .map(|item| {
             listing
